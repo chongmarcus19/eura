@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <thread>
 #include <ctime>
+#include <fstream>
+#include <cstdio>
 
 FrameCapture::FrameCapture(int cameraIndex, int frameWidth, int frameHeight, double targetFPS)
     : cameraIndex_(cameraIndex)
@@ -212,7 +214,7 @@ std::string FrameCapture::generateFilename(const std::string& sessionId, int fra
                                           const std::string& angle) {
     std::stringstream ss;
     ss << sessionId << "_frame_" << std::setfill('0') << std::setw(4) << frameNumber
-       << "_" << angle << "_" << getCurrentTimestamp() << ".png";
+       << "_" << angle << "_" << getCurrentTimestamp() << ".jpg";
     
     return ss.str();
 }
@@ -224,17 +226,28 @@ bool FrameCapture::saveFrameAtomic(const cv::Mat& frame, const std::string& file
     }
 
     try {
-        // Create temporary filename
+        // Create temporary filename for the final image
         std::string tempFilepath = filepath + ".tmp";
 
-        // Set PNG compression parameters
-        std::vector<int> compression_params;
-        compression_params.push_back(cv::IMWRITE_PNG_COMPRESSION);
-        compression_params.push_back(6); // Compression level 6 (0-9, higher = more compression)
-
-        // Write to temporary file
-        if (!cv::imwrite(tempFilepath, frame, compression_params)) {
-            std::cerr << "Error: Failed to write temporary file: " << tempFilepath << std::endl;
+        // Use Python script to save as JPEG with codec support
+        std::string command = "python convert_frame.py " + 
+                             std::to_string(frame.cols) + " " +
+                             std::to_string(frame.rows) + " " +
+                             "jpeg \"" + tempFilepath + "\"";
+        
+        // Execute Python script and pass frame data via stdin
+        FILE* pipe = _popen(command.c_str(), "wb");
+        if (!pipe) {
+            std::cerr << "Error: Could not execute Python converter" << std::endl;
+            return false;
+        }
+        
+        // Write raw BGR data to Python script's stdin
+        size_t bytes_written = fwrite(frame.data, 1, frame.total() * frame.elemSize(), pipe);
+        int exit_code = _pclose(pipe);
+        
+        if (exit_code != 0 || bytes_written != frame.total() * frame.elemSize()) {
+            std::cerr << "Error: Python conversion failed (exit code: " << exit_code << ")" << std::endl;
             return false;
         }
 

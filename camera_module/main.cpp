@@ -101,8 +101,11 @@ Config parseArguments(int argc, char* argv[]) {
 }
 
 int main() {
+    std::cout << "DEBUG: Program starting..." << std::endl;
+    std::cout.flush();
     std::cout << "=== Mira AI Fashion Assistant - Camera Module ===" << std::endl;
     std::cout << "Starting up with default settings..." << std::endl;
+    std::cout.flush();
 
     // Default parameters
     int cameraIndex = 0;
