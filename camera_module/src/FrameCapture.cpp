@@ -97,8 +97,9 @@ int FrameCapture::captureSession(int durationSeconds, const std::string& outputD
     cv::Mat frame;
 
     while (std::chrono::steady_clock::now() < endTime) {
+
         auto currentTime = std::chrono::steady_clock::now();
-        
+
         // Check if it's time for the next frame
         if (currentTime >= nextFrameTime) {
             // Read frame from camera
@@ -110,7 +111,7 @@ int FrameCapture::captureSession(int durationSeconds, const std::string& outputD
             // Generate filename and save frame
             std::string filename = generateFilename(currentSessionId_, framesCaptured + 1, "front");
             std::string filepath = outputDir + "/" + filename;
-            
+
             if (saveFrameAtomic(frame, filepath)) {
                 framesCaptured++;
                 std::cout << "Captured frame " << framesCaptured << ": " << filename << std::endl;
@@ -118,8 +119,10 @@ int FrameCapture::captureSession(int durationSeconds, const std::string& outputD
                 std::cerr << "Warning: Failed to save frame " << framesCaptured + 1 << std::endl;
             }
 
-            // Calculate next frame time
-            nextFrameTime = currentTime + std::chrono::duration<double>(frameInterval);
+            // Calculate next frame time (fix type mismatch for MSVC)
+            nextFrameTime = currentTime + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(frameInterval)
+            );
         }
 
         // Small sleep to prevent busy waiting
@@ -209,7 +212,7 @@ std::string FrameCapture::generateFilename(const std::string& sessionId, int fra
                                           const std::string& angle) {
     std::stringstream ss;
     ss << sessionId << "_frame_" << std::setfill('0') << std::setw(4) << frameNumber
-       << "_" << angle << "_" << getCurrentTimestamp() << ".jpg";
+       << "_" << angle << "_" << getCurrentTimestamp() << ".png";
     
     return ss.str();
 }
@@ -224,10 +227,10 @@ bool FrameCapture::saveFrameAtomic(const cv::Mat& frame, const std::string& file
         // Create temporary filename
         std::string tempFilepath = filepath + ".tmp";
 
-        // Set JPEG quality parameters
+        // Set PNG compression parameters
         std::vector<int> compression_params;
-        compression_params.push_back(cv::IMWRITE_JPEG_QUALITY);
-        compression_params.push_back(90); // Quality 90%
+        compression_params.push_back(cv::IMWRITE_PNG_COMPRESSION);
+        compression_params.push_back(6); // Compression level 6 (0-9, higher = more compression)
 
         // Write to temporary file
         if (!cv::imwrite(tempFilepath, frame, compression_params)) {
