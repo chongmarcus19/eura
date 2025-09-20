@@ -1,12 +1,59 @@
 #include "include/FrameCapture.h"
+#include <opencv2/opencv.hpp>
 #include <iostream>
 #include <string>
 #include <cstdlib>
 #include <csignal>
 #include <memory>
+#include <fstream>
+#include <sstream>
 
 // Global pointer for signal handling
 std::unique_ptr<FrameCapture> g_frameCapture = nullptr;
+
+/**
+ * Load environment variables from .env file
+ */
+void loadEnvironmentFile(const std::string& envPath = "../.env") {
+    std::ifstream file(envPath);
+    if (!file.is_open()) {
+        std::cerr << "Warning: Could not open .env file at " << envPath << std::endl;
+        return;
+    }
+    
+    std::string line;
+    while (std::getline(file, line)) {
+        // Skip empty lines and comments
+        if (line.empty() || line[0] == '#') continue;
+        
+        // Find the = separator
+        size_t equalPos = line.find('=');
+        if (equalPos == std::string::npos) continue;
+        
+        std::string key = line.substr(0, equalPos);
+        std::string value = line.substr(equalPos + 1);
+        
+        // Remove quotes if present
+        if (value.length() >= 2 && value[0] == '"' && value[value.length()-1] == '"') {
+            value = value.substr(1, value.length() - 2);
+        }
+        
+        // Set environment variable
+        #ifdef _WIN32
+            _putenv_s(key.c_str(), value.c_str());
+        #else
+            setenv(key.c_str(), value.c_str(), 1);
+        #endif
+    }
+}
+
+/**
+ * Get environment variable with default fallback
+ */
+std::string getEnvVar(const std::string& key, const std::string& defaultValue) {
+    const char* env = std::getenv(key.c_str());
+    return env ? std::string(env) : defaultValue;
+}
 
 /**
  * Signal handler for graceful shutdown
@@ -22,98 +69,34 @@ void signalHandler(int signum) {
     exit(signum);
 }
 
-/**
- * Print usage information
- */
-void printUsage(const char* programName) {
-    std::cout << "Mira AI Fashion Assistant - Camera Module" << std::endl;
-    std::cout << "=========================================" << std::endl;
-    std::cout << std::endl;
-    std::cout << "Usage: " << programName << " [OPTIONS]" << std::endl;
-    std::cout << std::endl;
-    std::cout << "Options:" << std::endl;
-    std::cout << "  -h, --help              Show this help message" << std::endl;
-    std::cout << "  -c, --camera INDEX      Camera index (default: 0)" << std::endl;
-    std::cout << "  -w, --width WIDTH       Frame width (default: 640)" << std::endl;
-    std::cout << "  -h, --height HEIGHT     Frame height (default: 480)" << std::endl;
-    std::cout << "  -f, --fps FPS           Target FPS (default: 2.5)" << std::endl;
-    std::cout << "  -d, --duration SECONDS  Capture duration (default: 10)" << std::endl;
-    std::cout << "  -o, --output DIR        Output directory (default: ../frames/)" << std::endl;
-    std::cout << "  -s, --session ID        Session ID (auto-generated if not provided)" << std::endl;
-    std::cout << "  --single                Capture single frame only" << std::endl;
-    std::cout << "  --test                  Test camera initialization only" << std::endl;
-    std::cout << std::endl;
-    std::cout << "Examples:" << std::endl;
-    std::cout << "  " << programName << "                    # Basic capture with defaults" << std::endl;
-    std::cout << "  " << programName << " --fps 3 --duration 15    # 3 FPS for 15 seconds" << std::endl;
-    std::cout << "  " << programName << " --test                   # Test camera only" << std::endl;
-    std::cout << "  " << programName << " --single --output ./test/ # Single frame capture" << std::endl;
-}
-
-/**
- * Parse command line arguments
- */
-struct Config {
-    int cameraIndex = 0;
-    int frameWidth = 640;
-    int frameHeight = 480;
-    double targetFPS = 2.5;
-    int duration = 10;
-    std::string outputDir = "../frames/";
-    std::string sessionId = "";
-    bool singleFrame = false;
-    bool testOnly = false;
-    bool showHelp = false;
-};
-
-Config parseArguments(int argc, char* argv[]) {
-    Config config;
-    
-    for (int i = 1; i < argc; i++) {
-        std::string arg = argv[i];
-        
-        if (arg == "-h" || arg == "--help") {
-            config.showHelp = true;
-        } else if ((arg == "-c" || arg == "--camera") && i + 1 < argc) {
-            config.cameraIndex = std::atoi(argv[++i]);
-        } else if ((arg == "-w" || arg == "--width") && i + 1 < argc) {
-            config.frameWidth = std::atoi(argv[++i]);
-        } else if ((arg == "--height") && i + 1 < argc) {
-            config.frameHeight = std::atoi(argv[++i]);
-        } else if ((arg == "-f" || arg == "--fps") && i + 1 < argc) {
-            config.targetFPS = std::atof(argv[++i]);
-        } else if ((arg == "-d" || arg == "--duration") && i + 1 < argc) {
-            config.duration = std::atoi(argv[++i]);
-        } else if ((arg == "-o" || arg == "--output") && i + 1 < argc) {
-            config.outputDir = argv[++i];
-        } else if ((arg == "-s" || arg == "--session") && i + 1 < argc) {
-            config.sessionId = argv[++i];
-        } else if (arg == "--single") {
-            config.singleFrame = true;
-        } else if (arg == "--test") {
-            config.testOnly = true;
-        } else {
-            std::cerr << "Unknown argument: " << arg << std::endl;
-        }
-    }
-    
-    return config;
-}
-
 int main() {
-    std::cout << "DEBUG: Program starting..." << std::endl;
-    std::cout.flush();
-    std::cout << "=== Mira AI Fashion Assistant - Camera Module ===" << std::endl;
-    std::cout << "Starting up with default settings..." << std::endl;
-    std::cout.flush();
+    try {
+        // Try to set OpenCV to use Windows native GUI backend
+        cv::setUseOptimized(true);
+        
+        std::cout << "=== Mira AI Fashion Assistant - Camera Module ===" << std::endl;
+        std::cout << "Starting up with default settings..." << std::endl;
+        std::cout.flush();
+    } catch (const std::exception& e) {
+        std::cerr << "ERROR in startup: " << e.what() << std::endl;
+        return 1;
+    } catch (...) {
+        std::cerr << "UNKNOWN ERROR in startup" << std::endl;
+        return 1;
+    }
 
-    // Default parameters
+    // Load environment variables from .env file
+    loadEnvironmentFile();
+
+    // Default parameters (now configurable via .env)
     int cameraIndex = 0;
     int frameWidth = 640;
     int frameHeight = 480;
-    double targetFPS = 2.5;
+    double targetFPS = 0.5;  // 0.5 FPS = 1 frame every 2 seconds
     int duration = 10;
-    std::string outputDir = "../frames/";
+    std::string outputDir = getEnvVar("FRAMES_OUTPUT_DIR", "../frames/");
+
+    std::cout << "Using frames output directory: " << outputDir << std::endl;
 
     // Register signal handlers for graceful shutdown
     signal(SIGINT, signalHandler);
@@ -137,12 +120,13 @@ int main() {
         std::cout << "Camera ready! Resolution: " << resolution.first << "x" << resolution.second << std::endl;
 
         std::cout << std::endl << "Starting capture session..." << std::endl;
-        std::cout << "Press Ctrl+C to stop early" << std::endl;
+        std::cout << "Opening live preview window..." << std::endl;
 
         int framesCaptured = g_frameCapture->captureSession(
             duration,
             outputDir,
-            ""
+            "",
+            true  // Enable built-in preview window
         );
 
         if (framesCaptured > 0) {

@@ -205,3 +205,30 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# C++/CMake build artifacts
+build/
+*.exe
+*.dll
+*.pdb
+*.obj
+*.lib
+*.exp
+*.log
+*.tmp
+*.user
+*.suo
+*.aps
+*.ncb
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+
+# Ignore frame output
+default/
+frames/

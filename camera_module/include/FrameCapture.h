@@ -5,6 +5,10 @@
 #include <string>
 #include <chrono>
 #include <memory>
+#include <thread>
+#include <queue>
+#include <mutex>
+#include <atomic>
 
 /**
  * FrameCapture class for Mira AI Fashion Assistant
@@ -41,11 +45,13 @@ public:
      * @param durationSeconds Duration to capture frames (default: 10 seconds)
      * @param outputDir Directory to save frames (default: "../frames/")
      * @param sessionId Unique session identifier
+     * @param showPreview Show live video preview window (default: true)
      * @return Number of frames successfully captured
      */
     int captureSession(int durationSeconds = 10, 
                       const std::string& outputDir = "../frames/",
-                      const std::string& sessionId = "");
+                      const std::string& sessionId = "",
+                      bool showPreview = true);
 
     /**
      * Capture a single frame and save it
@@ -84,6 +90,13 @@ public:
      */
     std::string getCurrentSessionId() const;
 
+    /**
+     * Clear all files from the frames directory
+     * @param outputDir Directory to clear (default: "../frames/")
+     * @return true if directory was cleared successfully
+     */
+    bool clearFramesDirectory(const std::string& outputDir = "../frames/");
+
 private:
     cv::VideoCapture camera_;
     int cameraIndex_;
@@ -92,6 +105,24 @@ private:
     double targetFPS_;
     bool initialized_;
     std::string currentSessionId_;
+
+    // Background frame saving
+    struct FrameSaveTask {
+        cv::Mat frame;
+        std::string filepath;
+        std::string filename;
+        int frameNumber;
+    };
+    
+    std::queue<FrameSaveTask> frameSaveQueue_;
+    std::thread frameSaveThread_;
+    std::mutex queueMutex_;
+    std::atomic<bool> shouldStopSaveThread_;
+    
+    /**
+     * Background thread function for saving frames without blocking preview
+     */
+    void frameSaveWorker();
 
     /**
      * Generate a unique session ID based on timestamp
@@ -109,6 +140,16 @@ private:
     std::string generateFilename(const std::string& sessionId,
                                 int frameNumber,
                                 const std::string& angle);
+
+    /**
+     * Queue a frame for background saving (non-blocking)
+     * @param frame OpenCV Mat containing the frame
+     * @param filepath Full path where to save the frame
+     * @param filename Filename for console output
+     * @param frameNumber Frame number for console output
+     */
+    void saveFrameAsync(const cv::Mat& frame, const std::string& filepath, 
+                       const std::string& filename, int frameNumber);
 
     /**
      * Save frame to file with atomic write (temp file + rename)
