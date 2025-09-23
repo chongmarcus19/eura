@@ -70,7 +70,9 @@ void loadEnvironmentFile(const std::string& envPath = ".env") {
  * Call Python script to analyze captured frames
  */
 bool runFashionAnalysis() {
-    std::string pythonScript = "mira_fashion_analysis.py";
+    // Get Python script path from environment variable
+    const char* envScriptPath = std::getenv("FASHION_ANALYSIS_SCRIPT");
+    std::string pythonScript = envScriptPath ? envScriptPath : "mira_fashion_analysis.py";
     
     // Check if Python script exists
     if (!std::filesystem::exists(pythonScript)) {
@@ -80,8 +82,12 @@ bool runFashionAnalysis() {
     
     std::cout << "Launching Mira's fashion analysis..." << std::endl;
     
-    // Create Python command
-    std::string pythonCommand = "python " + pythonScript;
+    // Get frames directory from environment variable
+    const char* envOutputDir = std::getenv("FRAMES_OUTPUT_DIR");
+    std::string framesDir = envOutputDir ? envOutputDir : "frames/";
+    
+    // Create Python command with frames directory as argument
+    std::string pythonCommand = "python \"" + pythonScript + "\" \"" + framesDir + "\"";
     
     // Execute Python script
     int result = system(pythonCommand.c_str());

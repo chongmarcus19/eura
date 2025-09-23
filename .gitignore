@@ -227,6 +227,7 @@ build/
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
+CMakeLists.txt
 Makefile
 
 # Ignore frame output
