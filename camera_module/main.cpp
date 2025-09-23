@@ -6,18 +6,37 @@
 #include <csignal>
 #include <memory>
 #include <fstream>
-#include <sstream>
+#include <filesystem>
+#include <vector>
 
-// Global pointer for signal handling
-std::unique_ptr<FrameCapture> g_frameCapture = nullptr;
+// Global pointer for signal handling - initialize to null
+FrameCapture* g_frameCapture = nullptr;
 
 /**
  * Load environment variables from .env file
  */
-void loadEnvironmentFile(const std::string& envPath = "../.env") {
-    std::ifstream file(envPath);
+void loadEnvironmentFile(const std::string& envPath = ".env") {
+    std::vector<std::string> searchPaths = {
+        envPath,           // Current directory
+        "../" + envPath,   // Parent directory (Mira root)
+        "../../" + envPath // Grandparent directory (just in case)
+    };
+    
+    std::ifstream file;
+    std::string usedPath;
+    
+    // Try each path until we find the .env file
+    for (const auto& path : searchPaths) {
+        file.open(path);
+        if (file.is_open()) {
+            usedPath = path;
+            std::cout << "Found .env file at: " << path << std::endl;
+            break;
+        }
+    }
+    
     if (!file.is_open()) {
-        std::cerr << "Warning: Could not open .env file at " << envPath << std::endl;
+        std::cerr << "Warning: Could not find .env file in any of the expected locations" << std::endl;
         return;
     }
     
@@ -48,11 +67,32 @@ void loadEnvironmentFile(const std::string& envPath = "../.env") {
 }
 
 /**
- * Get environment variable with default fallback
+ * Call Python script to analyze captured frames
  */
-std::string getEnvVar(const std::string& key, const std::string& defaultValue) {
-    const char* env = std::getenv(key.c_str());
-    return env ? std::string(env) : defaultValue;
+bool runFashionAnalysis() {
+    std::string pythonScript = "mira_fashion_analysis.py";
+    
+    // Check if Python script exists
+    if (!std::filesystem::exists(pythonScript)) {
+        std::cerr << "Error: Python analysis script not found: " << pythonScript << std::endl;
+        return false;
+    }
+    
+    std::cout << "Launching Mira's fashion analysis..." << std::endl;
+    
+    // Create Python command
+    std::string pythonCommand = "python " + pythonScript;
+    
+    // Execute Python script
+    int result = system(pythonCommand.c_str());
+    
+    if (result == 0) {
+        std::cout << "Fashion analysis completed successfully!" << std::endl;
+        return true;
+    } else {
+        std::cout << "Fashion analysis encountered an error (exit code: " << result << ")" << std::endl;
+        return false;
+    }
 }
 
 /**
@@ -61,8 +101,9 @@ std::string getEnvVar(const std::string& key, const std::string& defaultValue) {
 void signalHandler(int signum) {
     std::cout << "\nInterrupt signal (" << signum << ") received. Shutting down gracefully..." << std::endl;
     
-    if (g_frameCapture) {
-        g_frameCapture.reset(); // This will call the destructor and release the camera
+    if (g_frameCapture != nullptr) {
+        delete g_frameCapture; // Clean up raw pointer
+        g_frameCapture = nullptr;
     }
     
     std::cout << "Cleanup completed. Exiting." << std::endl;
@@ -70,20 +111,11 @@ void signalHandler(int signum) {
 }
 
 int main() {
-    try {
-        // Try to set OpenCV to use Windows native GUI backend
-        cv::setUseOptimized(true);
-        
-        std::cout << "=== Mira AI Fashion Assistant - Camera Module ===" << std::endl;
-        std::cout << "Starting up with default settings..." << std::endl;
-        std::cout.flush();
-    } catch (const std::exception& e) {
-        std::cerr << "ERROR in startup: " << e.what() << std::endl;
-        return 1;
-    } catch (...) {
-        std::cerr << "UNKNOWN ERROR in startup" << std::endl;
-        return 1;
-    }
+    printf("Program started!\n");
+    fflush(stdout);
+    
+    std::cout << "=== Mira AI Fashion Assistant - Camera Module ===" << std::endl;
+    std::cout << "Starting up..." << std::endl;
 
     // Load environment variables from .env file
     loadEnvironmentFile();
@@ -94,7 +126,10 @@ int main() {
     int frameHeight = 480;
     double targetFPS = 0.5;  // 0.5 FPS = 1 frame every 2 seconds
     int duration = 10;
-    std::string outputDir = getEnvVar("FRAMES_OUTPUT_DIR", "../frames/");
+    
+    // Get output directory from environment, fallback to default
+    const char* envOutputDir = std::getenv("FRAMES_OUTPUT_DIR");
+    std::string outputDir = envOutputDir ? envOutputDir : "frames/";
 
     std::cout << "Using frames output directory: " << outputDir << std::endl;
 
@@ -103,7 +138,7 @@ int main() {
     signal(SIGTERM, signalHandler);
 
     try {
-        g_frameCapture = std::make_unique<FrameCapture>(
+        g_frameCapture = new FrameCapture(
             cameraIndex,
             frameWidth,
             frameHeight,
@@ -134,17 +169,45 @@ int main() {
             std::cout << "Total frames captured: " << framesCaptured << std::endl;
             std::cout << "Session ID: " << g_frameCapture->getCurrentSessionId() << std::endl;
             std::cout << "Frames saved to: " << outputDir << std::endl;
+            
+            // Run fashion analysis with Python
+            std::cout << std::endl << "=== Mira's Fashion Analysis ===" << std::endl;
+            runFashionAnalysis();
+            
+            // Clean up
+            delete g_frameCapture;
+            g_frameCapture = nullptr;
+            
             return 0;
         } else {
             std::cerr << "Error: No frames were captured" << std::endl;
+            
+            // Clean up
+            delete g_frameCapture;
+            g_frameCapture = nullptr;
+            
             return 1;
         }
 
     } catch (const std::exception& e) {
         std::cerr << "Exception occurred: " << e.what() << std::endl;
+        
+        // Clean up
+        if (g_frameCapture != nullptr) {
+            delete g_frameCapture;
+            g_frameCapture = nullptr;
+        }
+        
         return 1;
     } catch (...) {
         std::cerr << "Unknown exception occurred" << std::endl;
+        
+        // Clean up
+        if (g_frameCapture != nullptr) {
+            delete g_frameCapture;
+            g_frameCapture = nullptr;
+        }
+        
         return 1;
     }
 
