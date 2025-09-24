@@ -82,12 +82,20 @@ bool runFashionAnalysis() {
     
     std::cout << "Launching Mira's fashion analysis..." << std::endl;
     
-    // Get frames directory from environment variable
-    const char* envOutputDir = std::getenv("FRAMES_OUTPUT_DIR");
-    std::string framesDir = envOutputDir ? envOutputDir : "frames/";
+    // Get the directory of the Python script to set as working directory
+    std::filesystem::path scriptPath(pythonScript);
+    std::string workingDir = scriptPath.parent_path().string();
+    if (workingDir.empty()) {
+        workingDir = ".";  // Current directory if no path specified
+    }
     
-    // Create Python command with frames directory as argument
-    std::string pythonCommand = "python \"" + pythonScript + "\" \"" + framesDir + "\"";
+    // Create Python command with working directory change
+    std::string pythonCommand;
+#ifdef _WIN32
+    pythonCommand = "cd /d \"" + workingDir + "\" && python \"" + pythonScript + "\"";
+#else
+    pythonCommand = "cd \"" + workingDir + "\" && python \"" + pythonScript + "\"";
+#endif
     
     // Execute Python script
     int result = system(pythonCommand.c_str());

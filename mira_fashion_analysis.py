@@ -28,7 +28,7 @@ def load_env_file(env_path=".env"):
                     value = value[1:-1]
                 os.environ[key] = value
 
-def get_latest_session_frames(frames_dir="../frames"):
+def get_latest_session_frames(frames_dir="frames"):
     """Find all frames from the most recent session"""
     try:
         frame_files = list(Path(frames_dir).glob("session_*.jpg"))
