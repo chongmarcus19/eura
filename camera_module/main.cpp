@@ -110,6 +110,50 @@ bool runFashionAnalysis() {
 }
 
 /**
+ * Run person detection without preview window
+ * Returns true if person is detected, false otherwise
+ */
+bool runPersonDetection() {
+    std::cout << "=== Person Detection ===" << std::endl;
+    std::cout << "🔍 Running background person detection (no preview window)..." << std::endl;
+    
+    // Get configuration from environment variables
+    const char* envCameraId = std::getenv("CAMERA_ID");
+    const char* envConfidence = std::getenv("DETECTION_CONFIDENCE");
+    const char* envWaitTime = std::getenv("MAX_WAIT_TIME");
+    
+    std::string cameraId = envCameraId ? envCameraId : "0";
+    std::string confidence = envConfidence ? envConfidence : "0.5";
+    std::string waitTime = envWaitTime ? envWaitTime : "30";
+    
+    // Create Python command for background detection
+    std::string pythonScript = "mira_person_detection_check.py";
+    std::string workingDir = "C:~/Projects/Mira";
+    std::string pythonCommand;
+    
+#ifdef _WIN32
+    pythonCommand = "cd /d \"" + workingDir + "\" && python \"" + pythonScript + "\" --camera " + cameraId + 
+                   " --confidence " + confidence + " --max-wait " + waitTime;
+#else
+    pythonCommand = "cd \"" + workingDir + "\" && python \"" + pythonScript + "\" --camera " + cameraId + 
+                   " --confidence " + confidence + " --max-wait " + waitTime;
+#endif
+    
+    std::cout << "Executing background detection: " << pythonCommand << std::endl;
+    
+    // Execute Python script
+    int result = system(pythonCommand.c_str());
+    
+    if (result == 0) {
+        std::cout << "✅ Person detected successfully!" << std::endl;
+        return true;
+    } else {
+        std::cout << "❌ Person detection failed or no person found (exit code: " << result << ")" << std::endl;
+        return false;
+    }
+}
+
+/**
  * Signal handler for graceful shutdown
  */
 void signalHandler(int signum) {
@@ -152,6 +196,21 @@ int main() {
     signal(SIGTERM, signalHandler);
 
     try {
+        // Step 1: Person Detection (no window)
+        std::cout << std::endl << "=== STEP 1: PERSON DETECTION ===" << std::endl;
+        bool personDetected = runPersonDetection();
+        
+        if (!personDetected) {
+            std::cerr << "❌ No person detected. Aborting capture session." << std::endl;
+            std::cerr << "Please ensure you are visible to the camera and try again." << std::endl;
+            return 1;
+        }
+
+        std::cout << "✅ Person detected! Initializing camera for frame capture..." << std::endl;
+        
+        // Step 2: Camera Initialization (after person detection)
+        std::cout << std::endl << "=== STEP 2: CAMERA INITIALIZATION ===" << std::endl;
+        
         g_frameCapture = new FrameCapture(
             cameraIndex,
             frameWidth,
@@ -168,7 +227,9 @@ int main() {
         auto resolution = g_frameCapture->getResolution();
         std::cout << "Camera ready! Resolution: " << resolution.first << "x" << resolution.second << std::endl;
 
-        std::cout << std::endl << "Starting capture session..." << std::endl;
+        // Step 3: Frame Capture (window opens here)
+        std::cout << std::endl << "=== STEP 3: FRAME CAPTURE ===" << std::endl;
+        std::cout << "📸 Starting frame capture session..." << std::endl;
         std::cout << "Opening live preview window..." << std::endl;
 
         int framesCaptured = g_frameCapture->captureSession(
