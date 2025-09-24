@@ -67,6 +67,100 @@ void loadEnvironmentFile(const std::string& envPath = ".env") {
 }
 
 /**
+ * Run clothing segmentation on captured frames
+ */
+bool runClothingSegmentation() {
+    // Get Python script path from environment variable
+    const char* envScriptPath = std::getenv("CLOTHING_SEGMENTATION_SCRIPT");
+    std::string pythonScript = envScriptPath ? envScriptPath : "mira_clothing_pipeline.py";
+    
+    // Try different paths for the Python script
+    std::vector<std::string> searchPaths = {
+        pythonScript,                    // Current directory
+        "../" + pythonScript,           // Parent directory
+        "../../" + pythonScript,        // Grandparent directory (project root)
+        "../../../" + pythonScript      // Great-grandparent (just in case)
+    };
+    
+    std::string actualScriptPath;
+    for (const auto& path : searchPaths) {
+        if (std::filesystem::exists(path)) {
+            actualScriptPath = path;
+            pythonScript = path;
+            break;
+        }
+    }
+    
+    if (actualScriptPath.empty()) {
+        std::cerr << "Warning: Clothing segmentation script not found in any expected location" << std::endl;
+        std::cerr << "Searched for: " << pythonScript << std::endl;
+        std::cerr << "Skipping clothing segmentation step." << std::endl;
+        return false;
+    }
+    
+    std::cout << "Found clothing segmentation script at: " << actualScriptPath << std::endl;
+    
+    std::cout << "🧥 Launching clothing segmentation analysis..." << std::endl;
+    
+    // Get the directory of the Python script to set as working directory
+    std::filesystem::path scriptPath(pythonScript);
+    std::string workingDir = std::filesystem::absolute(scriptPath.parent_path()).string();
+    if (workingDir.empty()) {
+        workingDir = ".";  // Current directory if no path specified
+    }
+    
+    std::cout << "Working directory: " << workingDir << std::endl;
+    
+    // Get configuration from environment variables
+    const char* envSamModel = std::getenv("SAM_MODEL_TYPE");
+    const char* envTransparency = std::getenv("USE_TRANSPARENCY");
+    const char* envFramesDir = std::getenv("FRAMES_OUTPUT_DIR");
+    const char* envOutputDir = std::getenv("CLOTHING_OUTPUT_DIR");
+    
+    std::string samModel = envSamModel ? envSamModel : "vit_b";
+    std::string framesDir = envFramesDir ? envFramesDir : "frames";
+    std::string outputDir = envOutputDir ? envOutputDir : "clothing_analysis";
+    bool useTransparency = envTransparency ? (std::string(envTransparency) != "false") : true;
+    
+    // Create Python command with parameters
+    std::string pythonCommand;
+#ifdef _WIN32
+    pythonCommand = "cd /d \"" + workingDir + "\" && python \"" + pythonScript + "\"";
+#else
+    pythonCommand = "cd \"" + workingDir + "\" && python \"" + pythonScript + "\"";
+#endif
+    
+    // Add command line arguments
+    pythonCommand += " --frames-dir \"" + framesDir + "\"";
+    pythonCommand += " --output-dir \"" + outputDir + "\"";
+    pythonCommand += " --sam-model " + samModel;
+    if (!useTransparency) {
+        pythonCommand += " --no-transparency";
+    }
+    
+    // Add test mode if enabled
+    const char* envTestMode = std::getenv("TEST_MODE");
+    if (envTestMode && (std::string(envTestMode) == "true" || std::string(envTestMode) == "1")) {
+        pythonCommand += " --max-frames 1";
+        std::cout << "🧪 TEST MODE: Processing only 1 frame for clothing segmentation" << std::endl;
+    }
+    
+    std::cout << "Executing clothing segmentation: " << pythonCommand << std::endl;
+    
+    // Execute Python script
+    int result = system(pythonCommand.c_str());
+    
+    if (result == 0) {
+        std::cout << "✅ Clothing segmentation completed successfully!" << std::endl;
+        return true;
+    } else {
+        std::cout << "⚠️ Clothing segmentation encountered an issue (exit code: " << result << ")" << std::endl;
+        std::cout << "Continuing with fashion analysis..." << std::endl;
+        return false;
+    }
+}
+
+/**
  * Call Python script to analyze captured frames
  */
 bool runFashionAnalysis() {
@@ -183,7 +277,15 @@ int main() {
     int frameWidth = 640;
     int frameHeight = 480;
     double targetFPS = 0.5;  // 0.5 FPS = 1 frame every 2 seconds
-    int duration = 10;
+    // Check for test mode
+    const char* envTestMode = std::getenv("TEST_MODE");
+    bool testMode = envTestMode && (std::string(envTestMode) == "true" || std::string(envTestMode) == "1");
+    
+    int duration = testMode ? 2 : 10;  // 2 seconds in test mode, 10 seconds normal
+    
+    if (testMode) {
+        std::cout << "🧪 TEST MODE ENABLED - Using 2 second capture duration" << std::endl;
+    }
     
     // Get output directory from environment, fallback to default
     const char* envOutputDir = std::getenv("FRAMES_OUTPUT_DIR");
@@ -245,8 +347,12 @@ int main() {
             std::cout << "Session ID: " << g_frameCapture->getCurrentSessionId() << std::endl;
             std::cout << "Frames saved to: " << outputDir << std::endl;
             
+            // Run clothing segmentation analysis
+            std::cout << std::endl << "=== STEP 4: CLOTHING SEGMENTATION ===" << std::endl;
+            runClothingSegmentation();
+            
             // Run fashion analysis with Python
-            std::cout << std::endl << "=== Mira's Fashion Analysis ===" << std::endl;
+            std::cout << std::endl << "=== STEP 5: MIRA'S FASHION ANALYSIS ===" << std::endl;
             runFashionAnalysis();
             
             // Clean up
