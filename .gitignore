@@ -233,3 +233,5 @@ Makefile
 # Ignore frame output
 default/
 frames/
+/clothing_analysis
+CLOTHING_SEGMENTATION_README.md

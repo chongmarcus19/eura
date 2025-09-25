@@ -49,16 +49,31 @@ class MiraClothingPipeline:
         print(f"   Output directory: {self.output_dir}")
     
     def _cleanup_old_data(self):
-        """Clean up old clothing analysis data to prevent accumulation"""
+        """Clean up old clothing cutouts to prevent accumulation"""
         import shutil
         
-        if self.output_dir.exists():
-            print("🗑️  Cleaning up old clothing analysis data...")
+        # Only clean the cutouts directory at the beginning of a new session
+        cutouts_dir = self.output_dir / "cutouts"
+        if cutouts_dir.exists():
+            print("🗑️  Cleaning up old clothing cutouts...")
             try:
-                shutil.rmtree(self.output_dir)
-                print("   ✅ Old data cleaned")
+                # Remove all files in cutouts directory but keep the directory
+                for file_path in cutouts_dir.iterdir():
+                    if file_path.is_file():
+                        file_path.unlink()
+                print("   ✅ Old cutouts cleaned")
             except Exception as e:
-                print(f"   ⚠️  Warning: Could not clean old data: {e}")
+                print(f"   ⚠️  Warning: Could not clean old cutouts: {e}")
+        
+        # Also clean the old clothing_cutouts directory structure if it exists
+        old_cutouts_dir = self.output_dir / "clothing_cutouts"
+        if old_cutouts_dir.exists():
+            print("🗑️  Cleaning up old session-based cutouts...")
+            try:
+                shutil.rmtree(old_cutouts_dir)
+                print("   ✅ Old session cutouts cleaned")
+            except Exception as e:
+                print(f"   ⚠️  Warning: Could not clean old session cutouts: {e}")
     
     def initialize_segmentation(self, sam_model: str = "vit_b"):
         """Initialize the clothing segmentation system"""

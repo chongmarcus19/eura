@@ -122,12 +122,16 @@ bool runClothingSegmentation() {
     std::string outputDir = envOutputDir ? envOutputDir : "clothing_analysis";
     bool useTransparency = envTransparency ? (std::string(envTransparency) != "false") : true;
     
+    // Get Python executable from environment
+    const char* envPythonExe = std::getenv("PYTHON_EXECUTABLE");
+    std::string pythonExe = envPythonExe ? envPythonExe : "python";
+    
     // Create Python command with parameters
     std::string pythonCommand;
 #ifdef _WIN32
-    pythonCommand = "cd /d \"" + workingDir + "\" && python \"" + pythonScript + "\"";
+    pythonCommand = "cd /d \"" + workingDir + "\" && \"" + pythonExe + "\" \"" + pythonScript + "\"";
 #else
-    pythonCommand = "cd \"" + workingDir + "\" && python \"" + pythonScript + "\"";
+    pythonCommand = "cd \"" + workingDir + "\" && \"" + pythonExe + "\" \"" + pythonScript + "\"";
 #endif
     
     // Add command line arguments
@@ -183,12 +187,16 @@ bool runFashionAnalysis() {
         workingDir = ".";  // Current directory if no path specified
     }
     
+    // Get Python executable from environment
+    const char* envPythonExe = std::getenv("PYTHON_EXECUTABLE");
+    std::string pythonExe = envPythonExe ? envPythonExe : "python";
+    
     // Create Python command with working directory change
     std::string pythonCommand;
 #ifdef _WIN32
-    pythonCommand = "cd /d \"" + workingDir + "\" && python \"" + pythonScript + "\"";
+    pythonCommand = "cd /d \"" + workingDir + "\" && \"" + pythonExe + "\" \"" + pythonScript + "\"";
 #else
-    pythonCommand = "cd \"" + workingDir + "\" && python \"" + pythonScript + "\"";
+    pythonCommand = "cd \"" + workingDir + "\" && \"" + pythonExe + "\" \"" + pythonScript + "\"";
 #endif
     
     // Execute Python script

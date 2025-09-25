@@ -360,7 +360,8 @@ class ClothingSegmentation:
         """
         print(f"✂️  Creating clothing cutouts...")
         
-        cutout_dir = Path(output_dir) / "clothing_cutouts" / session_id
+        # Store cutouts directly in the cutouts directory
+        cutout_dir = Path(output_dir) / "cutouts"
         cutout_dir.mkdir(parents=True, exist_ok=True)
         
         saved_files = []
@@ -372,28 +373,44 @@ class ClothingSegmentation:
             
             try:
                 if use_transparency:
+                    # Ensure mask is boolean for proper indexing
+                    binary_mask = mask.astype(bool)
+                    
                     # Create RGBA image with transparency
                     result = np.zeros((image.shape[0], image.shape[1], 4), dtype=np.uint8)
-                    result[..., :3] = image  # Copy RGB channels
-                    result[..., 3] = (mask * 255).astype(np.uint8)  # Alpha channel from mask
                     
-                    # Convert to BGRA for OpenCV
-                    result_bgra = cv2.cvtColor(result, cv2.COLOR_RGBA2BGRA)
+                    # Copy RGB channels - only for masked pixels to preserve colors
+                    if len(image.shape) == 3:
+                        result[binary_mask, :3] = image[binary_mask]  # Only copy masked pixels
+                    else:
+                        result[binary_mask, :3] = np.stack([image[binary_mask]]*3, axis=-1)
+                    
+                    # Set alpha channel - 255 for clothing, 0 for background
+                    result[binary_mask, 3] = 255
+                    result[~binary_mask, 3] = 0
                     
                     filename = f"{session_id}_clothing_{i+1:02d}_{clothing_type.replace('/', '_')}_conf{confidence:.2f}.png"
                     filepath = cutout_dir / filename
                     
-                    cv2.imwrite(str(filepath), result_bgra)
+                    # Save as PNG with transparency (OpenCV handles RGBA correctly with IMWRITE_PNG_COMPRESSION)
+                    cv2.imwrite(str(filepath), result, [cv2.IMWRITE_PNG_COMPRESSION, 9])
                     
                 else:
-                    # Create image with white background
+                    # Create image with white background, preserving colors
+                    binary_mask = mask.astype(bool)
                     result = np.full_like(image, 255, dtype=np.uint8)  # White background
-                    result[mask] = image[mask]  # Copy masked region
+                    
+                    # Copy only the masked region with original colors
+                    if len(image.shape) == 3:
+                        result[binary_mask] = image[binary_mask]
+                    else:
+                        result[binary_mask] = np.stack([image[binary_mask]]*3, axis=-1)
                     
                     filename = f"{session_id}_clothing_{i+1:02d}_{clothing_type.replace('/', '_')}_conf{confidence:.2f}.jpg"
                     filepath = cutout_dir / filename
                     
-                    cv2.imwrite(str(filepath), result)
+                    # Save with high quality to preserve colors
+                    cv2.imwrite(str(filepath), result, [cv2.IMWRITE_JPEG_QUALITY, 95])
                 
                 saved_files.append(str(filepath))
                 print(f"   ✅ Saved: {filename}")
