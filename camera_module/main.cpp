@@ -222,14 +222,17 @@ bool runPersonDetection() {
     
     // Create Python command for background detection
     std::string pythonScript = "mira_person_detection_check.py";
-    std::string workingDir = "C:~/Projects/Mira";
+    const char* envRootDir = std::getenv("MIRA_ROOT_DIR");
+    std::string workingDir = envRootDir ? envRootDir : ".";
+    const char* envPythonExe = std::getenv("PYTHON_EXECUTABLE");
+    std::string pythonExe = envPythonExe ? envPythonExe : "python";
     std::string pythonCommand;
     
 #ifdef _WIN32
-    pythonCommand = "cd /d \"" + workingDir + "\" && python \"" + pythonScript + "\" --camera " + cameraId + 
+    pythonCommand = "cd /d \"" + workingDir + "\" && \"" + pythonExe + "\" \"" + pythonScript + "\" --camera " + cameraId + 
                    " --confidence " + confidence + " --max-wait " + waitTime;
 #else
-    pythonCommand = "cd \"" + workingDir + "\" && python \"" + pythonScript + "\" --camera " + cameraId + 
+    pythonCommand = "cd \"" + workingDir + "\" && \"" + pythonExe + "\" \"" + pythonScript + "\" --camera " + cameraId + 
                    " --confidence " + confidence + " --max-wait " + waitTime;
 #endif
     
