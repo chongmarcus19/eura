@@ -67,104 +67,6 @@ void loadEnvironmentFile(const std::string& envPath = ".env") {
 }
 
 /**
- * Run clothing segmentation on captured frames
- */
-bool runClothingSegmentation() {
-    // Get Python script path from environment variable
-    const char* envScriptPath = std::getenv("CLOTHING_SEGMENTATION_SCRIPT");
-    std::string pythonScript = envScriptPath ? envScriptPath : "mira_clothing_pipeline.py";
-    
-    // Try different paths for the Python script
-    std::vector<std::string> searchPaths = {
-        pythonScript,                    // Current directory
-        "../" + pythonScript,           // Parent directory
-        "../../" + pythonScript,        // Grandparent directory (project root)
-        "../../../" + pythonScript      // Great-grandparent (just in case)
-    };
-    
-    std::string actualScriptPath;
-    for (const auto& path : searchPaths) {
-        if (std::filesystem::exists(path)) {
-            actualScriptPath = path;
-            pythonScript = path;
-            break;
-        }
-    }
-    
-    if (actualScriptPath.empty()) {
-        std::cerr << "Warning: Clothing segmentation script not found in any expected location" << std::endl;
-        std::cerr << "Searched for: " << pythonScript << std::endl;
-        std::cerr << "Skipping clothing segmentation step." << std::endl;
-        return false;
-    }
-    
-    std::cout << "Found clothing segmentation script at: " << actualScriptPath << std::endl;
-    
-    std::cout << "🧥 Launching clothing segmentation analysis..." << std::endl;
-    
-    // Get the directory of the Python script to set as working directory
-    std::filesystem::path scriptPath(pythonScript);
-    std::string workingDir = std::filesystem::absolute(scriptPath.parent_path()).string();
-    if (workingDir.empty()) {
-        workingDir = ".";  // Current directory if no path specified
-    }
-    
-    std::cout << "Working directory: " << workingDir << std::endl;
-    
-    // Get configuration from environment variables
-    const char* envSamModel = std::getenv("SAM_MODEL_TYPE");
-    const char* envTransparency = std::getenv("USE_TRANSPARENCY");
-    const char* envFramesDir = std::getenv("FRAMES_OUTPUT_DIR");
-    const char* envOutputDir = std::getenv("CLOTHING_OUTPUT_DIR");
-    
-    std::string samModel = envSamModel ? envSamModel : "vit_b";
-    std::string framesDir = envFramesDir ? envFramesDir : "frames";
-    std::string outputDir = envOutputDir ? envOutputDir : "clothing_analysis";
-    bool useTransparency = envTransparency ? (std::string(envTransparency) != "false") : true;
-    
-    // Get Python executable from environment
-    const char* envPythonExe = std::getenv("PYTHON_EXECUTABLE");
-    std::string pythonExe = envPythonExe ? envPythonExe : "python";
-    
-    // Create Python command with parameters
-    std::string pythonCommand;
-#ifdef _WIN32
-    pythonCommand = "cd /d \"" + workingDir + "\" && \"" + pythonExe + "\" \"" + pythonScript + "\"";
-#else
-    pythonCommand = "cd \"" + workingDir + "\" && \"" + pythonExe + "\" \"" + pythonScript + "\"";
-#endif
-    
-    // Add command line arguments
-    pythonCommand += " --frames-dir \"" + framesDir + "\"";
-    pythonCommand += " --output-dir \"" + outputDir + "\"";
-    pythonCommand += " --sam-model " + samModel;
-    if (!useTransparency) {
-        pythonCommand += " --no-transparency";
-    }
-    
-    // Add test mode if enabled
-    const char* envTestMode = std::getenv("TEST_MODE");
-    if (envTestMode && (std::string(envTestMode) == "true" || std::string(envTestMode) == "1")) {
-        pythonCommand += " --max-frames 1";
-        std::cout << "🧪 TEST MODE: Processing only 1 frame for clothing segmentation" << std::endl;
-    }
-    
-    std::cout << "Executing clothing segmentation: " << pythonCommand << std::endl;
-    
-    // Execute Python script
-    int result = system(pythonCommand.c_str());
-    
-    if (result == 0) {
-        std::cout << "✅ Clothing segmentation completed successfully!" << std::endl;
-        return true;
-    } else {
-        std::cout << "⚠️ Clothing segmentation encountered an issue (exit code: " << result << ")" << std::endl;
-        std::cout << "Continuing with fashion analysis..." << std::endl;
-        return false;
-    }
-}
-
-/**
  * Call Python script to analyze captured frames
  */
 bool runFashionAnalysis() {
@@ -211,52 +113,7 @@ bool runFashionAnalysis() {
     }
 }
 
-/**
- * Run person detection without preview window
- * Returns true if person is detected, false otherwise
- */
-bool runPersonDetection() {
-    std::cout << "=== Person Detection ===" << std::endl;
-    std::cout << "🔍 Running background person detection (no preview window)..." << std::endl;
-    
-    // Get configuration from environment variables
-    const char* envCameraId = std::getenv("CAMERA_ID");
-    const char* envConfidence = std::getenv("DETECTION_CONFIDENCE");
-    const char* envWaitTime = std::getenv("MAX_WAIT_TIME");
-    
-    std::string cameraId = envCameraId ? envCameraId : "0";
-    std::string confidence = envConfidence ? envConfidence : "0.5";
-    std::string waitTime = envWaitTime ? envWaitTime : "30";
-    
-    // Create Python command for background detection
-    std::string pythonScript = "mira_person_detection_check.py";
-    const char* envRootDir = std::getenv("MIRA_ROOT_DIR");
-    std::string workingDir = envRootDir ? envRootDir : ".";
-    const char* envPythonExe = std::getenv("PYTHON_EXECUTABLE");
-    std::string pythonExe = envPythonExe ? envPythonExe : "python";
-    std::string pythonCommand;
-    
-#ifdef _WIN32
-    pythonCommand = "cd /d \"" + workingDir + "\" && \"" + pythonExe + "\" \"" + pythonScript + "\" --camera " + cameraId + 
-                   " --confidence " + confidence + " --max-wait " + waitTime;
-#else
-    pythonCommand = "cd \"" + workingDir + "\" && \"" + pythonExe + "\" \"" + pythonScript + "\" --camera " + cameraId + 
-                   " --confidence " + confidence + " --max-wait " + waitTime;
-#endif
-    
-    std::cout << "Executing background detection: " << pythonCommand << std::endl;
-    
-    // Execute Python script
-    int result = system(pythonCommand.c_str());
-    
-    if (result == 0) {
-        std::cout << "✅ Person detected successfully!" << std::endl;
-        return true;
-    } else {
-        std::cout << "❌ Person detection failed or no person found (exit code: " << result << ")" << std::endl;
-        return false;
-    }
-}
+
 
 /**
  * Signal handler for graceful shutdown
@@ -309,20 +166,8 @@ int main() {
     signal(SIGTERM, signalHandler);
 
     try {
-        // Step 1: Person Detection (no window)
-        std::cout << std::endl << "=== STEP 1: PERSON DETECTION ===" << std::endl;
-        bool personDetected = runPersonDetection();
-        
-        if (!personDetected) {
-            std::cerr << "❌ No person detected. Aborting capture session." << std::endl;
-            std::cerr << "Please ensure you are visible to the camera and try again." << std::endl;
-            return 1;
-        }
-
-        std::cout << "✅ Person detected! Initializing camera for frame capture..." << std::endl;
-        
-        // Step 2: Camera Initialization (after person detection)
-        std::cout << std::endl << "=== STEP 2: CAMERA INITIALIZATION ===" << std::endl;
+        // Step 1: Camera Initialization
+        std::cout << std::endl << "=== STEP 1: CAMERA INITIALIZATION ===" << std::endl;
         
         g_frameCapture = new FrameCapture(
             cameraIndex,
@@ -340,8 +185,8 @@ int main() {
         auto resolution = g_frameCapture->getResolution();
         std::cout << "Camera ready! Resolution: " << resolution.first << "x" << resolution.second << std::endl;
 
-        // Step 3: Frame Capture (window opens here)
-        std::cout << std::endl << "=== STEP 3: FRAME CAPTURE ===" << std::endl;
+        // Step 2: Frame Capture (window opens here)
+        std::cout << std::endl << "=== STEP 2: FRAME CAPTURE ===" << std::endl;
         std::cout << "📸 Starting frame capture session..." << std::endl;
         std::cout << "Opening live preview window..." << std::endl;
 
@@ -358,12 +203,8 @@ int main() {
             std::cout << "Session ID: " << g_frameCapture->getCurrentSessionId() << std::endl;
             std::cout << "Frames saved to: " << outputDir << std::endl;
             
-            // Run clothing segmentation analysis
-            std::cout << std::endl << "=== STEP 4: CLOTHING SEGMENTATION ===" << std::endl;
-            runClothingSegmentation();
-            
             // Run fashion analysis with Python
-            std::cout << std::endl << "=== STEP 5: MIRA'S FASHION ANALYSIS ===" << std::endl;
+            std::cout << std::endl << "=== STEP 3: MIRA'S FASHION ANALYSIS ===" << std::endl;
             runFashionAnalysis();
             
             // Clean up
