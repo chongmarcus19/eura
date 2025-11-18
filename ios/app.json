@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "Mira",
+    "slug": "mira-ios",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F7F6F3"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.mira.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Mira needs access to your camera to help you visualize and analyze your outfits.",
+        "NSMicrophoneUsageDescription": "Mira uses your microphone for voice commands and 'Hey Mira' wake word detection.",
+        "NSSpeechRecognitionUsageDescription": "Mira uses speech recognition to understand your styling requests and questions."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#F7F6F3"
+      },
+      "package": "com.mira.app",
+      "edgeToEdgeEnabled": true,
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-camera",
+      "expo-av",
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "newArchEnabled": true
+          }
+        }
+      ]
+    ]
+  }
+}
