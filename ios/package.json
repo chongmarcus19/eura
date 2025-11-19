@@ -1,7 +1,7 @@
 {
   "name": "ios",
   "version": "1.0.0",
-  "main": "index.ts",
+  "main": "index.js",
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
@@ -29,6 +29,7 @@
     "expo-build-properties": "^1.0.9",
     "expo-camera": "^17.0.9",
     "expo-linear-gradient": "^15.0.7",
+    "expo-linking": "^8.0.9",
     "expo-speech": "^14.0.7",
     "expo-status-bar": "~3.0.8",
     "lucide-react-native": "^0.554.0",

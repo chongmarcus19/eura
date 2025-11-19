@@ -15,7 +15,7 @@ interface Message {
 }
 
 export function LiveScreen() {
-  const { colors } = useTheme();
+  const { colors, colorScheme } = useTheme();
   const sidebarContext = useSidebar();
   const { setSidebarVisible, setActiveScreen } = sidebarContext;
   const [orbState, setOrbState] = useState<'idle' | 'listening' | 'thinking'>('idle');

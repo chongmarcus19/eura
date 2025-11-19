@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, TouchableOpacity, Modal, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Camera, Grid, Sparkles, User, X } from 'lucide-react-native';
-import Animated, { FadeIn, FadeOut, SlideInLeft, SlideOutLeft } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, SlideInLeft, SlideOutLeft, withSpring, withTiming } from 'react-native-reanimated';
 import { useSidebar } from '../navigation/RootNavigator';
 import { MiraOrb } from './MiraOrb';
 
@@ -60,13 +60,14 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
       <View className="flex-1 flex-row">
         {/* Sidebar */}
         <Animated.View
-          entering={SlideInLeft.duration(300)}
-          exiting={SlideOutLeft.duration(300)}
-          className="w-80 bg-[#F7F6F3] h-full"
+          entering={SlideInLeft.duration(250).damping(20).stiffness(90)}
+          exiting={SlideOutLeft.duration(250).damping(20).stiffness(90)}
+          style={{ backgroundColor: '#F7F6F3' }}
+          className="w-80 h-full"
         >
           <SafeAreaView className="flex-1">
             {/* Header */}
-            <View className="p-8 border-b border-[#E6E5E1]">
+            <View style={{ borderBottomWidth: 1, borderBottomColor: '#E6E5E1' }} className="p-8">
               <View className="flex-row items-center justify-between mb-4">
                 <View className="flex-row items-center gap-3">
                   <View style={{ transform: [{ scale: 0.6 }] }}>
@@ -128,10 +129,16 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
         </Animated.View>
 
         {/* Backdrop */}
-        <Pressable 
-          className="flex-1 bg-black/50" 
-          onPress={onClose}
-        />
+        <Animated.View
+          entering={FadeIn.duration(250)}
+          exiting={FadeOut.duration(25)}
+          style={{ flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.5)' }}
+        >
+          <Pressable 
+            style={{ flex: 1 }}
+            onPress={onClose}
+          />
+        </Animated.View>
       </View>
     </Modal>
   );

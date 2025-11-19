@@ -1,26 +1,187 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, ScrollView, TouchableOpacity } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Pressable, TextInput, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Menu, Shuffle, Scan } from 'lucide-react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import { Menu, Shuffle, Scan, Sparkles, Save, Share, X, Calendar, Plus } from 'lucide-react-native';
+import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { Button } from '../components/ui/Button';
+import { Dialog } from '../components/ui/Dialog';
 import { useSidebar } from '../navigation/RootNavigator';
+import { useTheme } from '../theme/ThemeContext';
+
+interface OutfitItem {
+  id: number;
+  name: string;
+  category: string;
+}
 
 export function OutfitLabScreen() {
   const { setSidebarVisible, setActiveScreen } = useSidebar();
+  const { colors } = useTheme();
   const [activeTab, setActiveTab] = useState('build');
+  const [isBuilding, setIsBuilding] = useState(false);
+  const [currentOutfit, setCurrentOutfit] = useState<OutfitItem[]>([]);
+  const [outfitName, setOutfitName] = useState('');
+  const [showSaveDialog, setShowSaveDialog] = useState(false);
+  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  const [showScheduleDialog, setShowScheduleDialog] = useState(false);
+  const [selectedOutfit, setSelectedOutfit] = useState<typeof savedOutfits[0] | null>(null);
+  const [showOutfitDetailDialog, setShowOutfitDetailDialog] = useState(false);
+  const [scheduledOutfits, setScheduledOutfits] = useState<{ [key: string]: typeof savedOutfits[0] }>({});
+  const [showSaveWithDateDialog, setShowSaveWithDateDialog] = useState(false);
 
   useEffect(() => {
     setActiveScreen('OutfitLab');
   }, []);
 
   // Mock saved outfits
-  const mockOutfits = [
-    { id: 1, name: 'Office Chic', items: 3 },
-    { id: 2, name: 'Weekend Casual', items: 4 },
-    { id: 3, name: 'Date Night', items: 5 },
-    { id: 4, name: 'Brunch Vibes', items: 3 },
+  const [savedOutfits, setSavedOutfits] = useState([
+    { id: 1, name: 'Office Chic', items: 3, pieces: ['Black Blazer', 'White Tee', 'Gray Pants'] },
+    { id: 2, name: 'Weekend Casual', items: 4, pieces: ['Blue Jeans', 'White Tee', 'Sneakers', 'Denim Jacket'] },
+    { id: 3, name: 'Date Night', items: 5, pieces: ['Black Dress', 'Heels', 'Clutch', 'Gold Earrings', 'Red Lipstick'] },
+    { id: 4, name: 'Brunch Vibes', items: 3, pieces: ['Floral Dress', 'Sandals', 'Sun Hat'] },
+  ]);
+
+  // Mock available items
+  const availableItems: OutfitItem[] = [
+    { id: 1, name: 'Black Blazer', category: 'outerwear' },
+    { id: 2, name: 'White Tee', category: 'tops' },
+    { id: 3, name: 'Blue Jeans', category: 'bottoms' },
+    { id: 4, name: 'Floral Dress', category: 'dresses' },
+    { id: 5, name: 'Leather Jacket', category: 'outerwear' },
+    { id: 6, name: 'Silk Blouse', category: 'tops' },
+    { id: 7, name: 'Wide Pants', category: 'bottoms' },
+    { id: 8, name: 'Sneakers', category: 'accessories' },
   ];
+
+  const handleRandomOutfit = () => {
+    // Generate a random outfit with 3-5 items
+    const numItems = Math.floor(Math.random() * 3) + 3;
+    const shuffled = [...availableItems].sort(() => 0.5 - Math.random());
+    const randomOutfit = shuffled.slice(0, numItems);
+    setCurrentOutfit(randomOutfit);
+    setIsBuilding(true);
+  };
+
+  const handleVisualizeOutfit = () => {
+    if (currentOutfit.length === 0) {
+      Alert.alert('No Outfit', 'Please add items to your outfit first.');
+      return;
+    }
+    Alert.alert('Visualize', 'Opening AR visualization...');
+  };
+
+  const handleBuildOutfit = () => {
+    setIsBuilding(true);
+    setCurrentOutfit([]);
+  };
+
+  const handleAskMira = () => {
+    Alert.alert(
+      'Ask Mira',
+      'What would you like help with?\n\n• Suggest an outfit\n• Match colors\n• Style advice\n• Occasion-based recommendations',
+      [
+        { text: 'Suggest Outfit', onPress: handleRandomOutfit },
+        { text: 'Style Advice', onPress: () => {} },
+        { text: 'Cancel', style: 'cancel' },
+      ]
+    );
+  };
+
+  const addItemToOutfit = (item: OutfitItem) => {
+    if (!currentOutfit.find((i) => i.id === item.id)) {
+      setCurrentOutfit([...currentOutfit, item]);
+    }
+  };
+
+  const removeItemFromOutfit = (itemId: number) => {
+    setCurrentOutfit(currentOutfit.filter((item) => item.id !== itemId));
+  };
+
+  const handleSaveOutfit = () => {
+    if (currentOutfit.length === 0) {
+      Alert.alert('Empty Outfit', 'Please add items to your outfit before saving.');
+      return;
+    }
+    setShowSaveDialog(true);
+  };
+
+  const confirmSaveOutfit = () => {
+    if (!outfitName.trim()) {
+      Alert.alert('Name Required', 'Please enter a name for your outfit.');
+      return;
+    }
+    const newOutfit = {
+      id: savedOutfits.length + 1,
+      name: outfitName,
+      items: currentOutfit.length,
+      pieces: currentOutfit.map((item) => item.name),
+    };
+    setSavedOutfits([...savedOutfits, newOutfit]);
+    setShowSaveDialog(false);
+    setOutfitName('');
+    setIsBuilding(false);
+    setCurrentOutfit([]);
+    setActiveTab('saved');
+    Alert.alert('Success', `"${outfitName}" has been saved to your outfits!`);
+  };
+
+  const handleScheduleOutfit = (outfit: typeof savedOutfits[0], date: Date) => {
+    const dateKey = date.toISOString().split('T')[0];
+    setScheduledOutfits((prev) => ({ ...prev, [dateKey]: outfit }));
+    Alert.alert('Outfit Scheduled', `"${outfit.name}" has been scheduled for ${date.toLocaleDateString()}.`);
+    setShowScheduleDialog(false);
+    setSelectedDate(null);
+  };
+
+  const handleViewOutfitDetails = (outfit: typeof savedOutfits[0]) => {
+    setSelectedOutfit(outfit);
+    setShowOutfitDetailDialog(true);
+  };
+
+  const handleSaveWithDate = () => {
+    if (currentOutfit.length === 0) {
+      Alert.alert('Empty Outfit', 'Please add items to your outfit before saving.');
+      return;
+    }
+    setShowSaveWithDateDialog(true);
+  };
+
+  const confirmSaveWithDate = (date: Date) => {
+    if (!outfitName.trim()) {
+      Alert.alert('Name Required', 'Please enter a name for your outfit.');
+      return;
+    }
+    const newOutfit = {
+      id: savedOutfits.length + 1,
+      name: outfitName,
+      items: currentOutfit.length,
+      pieces: currentOutfit.map((item) => item.name),
+    };
+    setSavedOutfits([...savedOutfits, newOutfit]);
+    const dateKey = date.toISOString().split('T')[0];
+    setScheduledOutfits((prev) => ({ ...prev, [dateKey]: newOutfit }));
+    setShowSaveWithDateDialog(false);
+    setShowSaveDialog(false);
+    setOutfitName('');
+    setIsBuilding(false);
+    setCurrentOutfit([]);
+    setActiveTab('calendar');
+    Alert.alert('Success', `"${outfitName}" has been saved and scheduled for ${date.toLocaleDateString()}!`);
+  };
+
+  const getScheduledOutfitForDate = (date: Date) => {
+    const dateKey = date.toISOString().split('T')[0];
+    return scheduledOutfits[dateKey];
+  };
+
+  const removeScheduledOutfit = (date: Date) => {
+    const dateKey = date.toISOString().split('T')[0];
+    setScheduledOutfits((prev) => {
+      const updated = { ...prev };
+      delete updated[dateKey];
+      return updated;
+    });
+  };
 
   const tabs = [
     { value: 'build', label: 'Build' },
@@ -29,35 +190,47 @@ export function OutfitLabScreen() {
   ];
 
   return (
-    <View className="flex-1 bg-[#F7F6F3]">
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
       <SafeAreaView className="flex-1">
         {/* Header */}
-        <View className="px-4 py-3 border-b border-[#E6E5E1]">
+        <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }} className="px-4 py-3">
           <View className="flex-row items-center justify-between mb-4">
             <TouchableOpacity 
               onPress={() => setSidebarVisible(true)}
               className="w-10 h-10 items-center justify-center rounded-full"
             >
-              <Menu color="#0D0D0F" size={24} />
+              <Menu color={colors.foreground} size={24} />
             </TouchableOpacity>
-            <Text className="text-xl font-semibold text-[#0D0D0F]">Outfit Lab</Text>
-            <View className="w-10" />
+            <Text style={{ color: colors.foreground }} className="text-xl font-semibold">Outfit Lab</Text>
+            {isBuilding && (
+              <TouchableOpacity
+                onPress={() => {
+                  setIsBuilding(false);
+                  setCurrentOutfit([]);
+                }}
+              >
+                <X color={colors.foreground} size={24} />
+              </TouchableOpacity>
+            )}
+            {!isBuilding && <View className="w-10" />}
           </View>
 
           {/* Tabs */}
-          <View className="flex-row bg-[#E6E5E1] rounded-2xl p-1">
+          <View style={{ backgroundColor: colors.secondary }} className="flex-row rounded-2xl p-1">
             {tabs.map((tab) => (
               <TouchableOpacity
                 key={tab.value}
                 onPress={() => setActiveTab(tab.value)}
-                className={`flex-1 py-2.5 rounded-xl ${
-                  activeTab === tab.value ? 'bg-white' : ''
-                }`}
+                style={{
+                  backgroundColor: activeTab === tab.value ? colors.card : 'transparent',
+                }}
+                className="flex-1 py-2.5 rounded-xl"
               >
                 <Text
-                  className={`text-center font-medium ${
-                    activeTab === tab.value ? 'text-[#0D0D0F]' : 'text-[#1C1C20]/60'
-                  }`}
+                  style={{
+                    color: activeTab === tab.value ? colors.foreground : colors.mutedForeground,
+                  }}
+                  className="text-center font-medium"
                 >
                   {tab.label}
                 </Text>
@@ -69,58 +242,212 @@ export function OutfitLabScreen() {
         <ScrollView className="flex-1 px-4 pt-4" showsVerticalScrollIndicator={false}>
           {activeTab === 'build' && (
             <View className="gap-6 pb-8">
-              {/* AI Tools */}
-              <View className="flex-row gap-3">
-                <TouchableOpacity className="flex-1 p-4 rounded-2xl bg-[#E6E5E1] border-2 border-[#E6E5E1]">
-                  <Shuffle size={24} color="#1C1C20" style={{ alignSelf: 'center', marginBottom: 8 }} />
-                  <Text className="text-[#0D0D0F] text-center font-medium">Random</Text>
-                </TouchableOpacity>
-                <TouchableOpacity className="flex-1 p-4 rounded-2xl bg-[#E6E5E1] border-2 border-[#E6E5E1]">
-                  <Scan size={24} color="#1C1C20" style={{ alignSelf: 'center', marginBottom: 8 }} />
-                  <Text className="text-[#0D0D0F] text-center font-medium">Visualize</Text>
-                </TouchableOpacity>
-              </View>
+              {!isBuilding ? (
+                <>
+                  {/* AI Tools */}
+                  <View className="flex-row gap-3">
+                    <TouchableOpacity
+                      onPress={handleRandomOutfit}
+                      style={{
+                        backgroundColor: colors.secondary,
+                        borderWidth: 2,
+                        borderColor: colors.border,
+                      }}
+                      className="flex-1 p-4 rounded-2xl"
+                    >
+                      <Shuffle size={24} color={colors.foreground} style={{ alignSelf: 'center', marginBottom: 8 }} />
+                      <Text style={{ color: colors.foreground }} className="text-center font-medium">Random</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={handleVisualizeOutfit}
+                      style={{
+                        backgroundColor: colors.secondary,
+                        borderWidth: 2,
+                        borderColor: colors.border,
+                      }}
+                      className="flex-1 p-4 rounded-2xl"
+                    >
+                      <Scan size={24} color={colors.foreground} style={{ alignSelf: 'center', marginBottom: 8 }} />
+                      <Text style={{ color: colors.foreground }} className="text-center font-medium">Visualize</Text>
+                    </TouchableOpacity>
+                  </View>
 
-              {/* Build Area */}
-              <View className="gap-4">
-                <View className="flex-row items-center justify-between">
-                  <Text className="text-lg font-semibold text-[#0D0D0F]">Your Outfit</Text>
-                  <TouchableOpacity>
-                    <Text className="text-[#A2A7F2] font-medium">Ask Mira</Text>
-                  </TouchableOpacity>
-                </View>
+                  {/* Build Area */}
+                  <View className="gap-4">
+                    <View className="flex-row items-center justify-between">
+                      <Text style={{ color: colors.foreground }} className="text-lg font-semibold">Your Outfit</Text>
+                      <TouchableOpacity onPress={handleAskMira}>
+                        <Text style={{ color: colors.primary }} className="font-medium">Ask Mira</Text>
+                      </TouchableOpacity>
+                    </View>
 
-                <View className="border-2 border-dashed border-[#E6E5E1] rounded-2xl p-8 items-center">
-                  <Text className="text-[#1C1C20]/60 mb-4">Start building your outfit</Text>
-                  <Button className="rounded-full bg-[#A2A7F2] px-6">
-                    <Text className="text-[#F7F6F3] font-semibold">Build Outfit</Text>
-                  </Button>
-                </View>
-              </View>
-
-              {/* Recent Items */}
-              <View>
-                <Text className="text-lg font-semibold text-[#0D0D0F] mb-3">Recent Items</Text>
-                <View className="flex-row flex-wrap gap-2">
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map((item) => (
                     <View
-                      key={item}
-                      className="w-[23%] aspect-square rounded-xl bg-gradient-to-br from-[#E6E5E1] to-[#D1D0CC]"
-                    />
-                  ))}
-                </View>
-              </View>
+                      style={{
+                        borderWidth: 2,
+                        borderColor: colors.border,
+                        borderStyle: 'dashed',
+                      }}
+                      className="rounded-2xl p-8 items-center"
+                    >
+                      <Text style={{ color: colors.mutedForeground }} className="mb-4">Start building your outfit</Text>
+                      <TouchableOpacity
+                        onPress={handleBuildOutfit}
+                        style={{ backgroundColor: colors.primary }}
+                        className="rounded-full px-6 py-3"
+                      >
+                        <Text style={{ color: colors.primaryForeground }} className="font-semibold">Build Outfit</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+
+                  {/* Recent Items */}
+                  <View>
+                    <Text style={{ color: colors.foreground }} className="text-lg font-semibold mb-3">Recent Items</Text>
+                    <View className="flex-row flex-wrap gap-2">
+                      {availableItems.slice(0, 8).map((item) => (
+                        <TouchableOpacity
+                          key={item.id}
+                          onPress={() => {
+                            handleBuildOutfit();
+                            addItemToOutfit(item);
+                          }}
+                          style={{ backgroundColor: colors.secondary }}
+                          className="w-[23%] aspect-square rounded-xl items-center justify-center"
+                        >
+                          <Text style={{ color: colors.mutedForeground }} className="text-xs text-center px-1">
+                            {item.name}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
+                </>
+              ) : (
+                <>
+                  {/* Building Mode */}
+                  <View className="gap-4">
+                    {/* Current Outfit */}
+                    <View
+                      style={{
+                        backgroundColor: colors.card,
+                        borderWidth: 2,
+                        borderColor: colors.primary,
+                      }}
+                      className="rounded-2xl p-6"
+                    >
+                      <Text style={{ color: colors.foreground }} className="text-lg font-semibold mb-4">Current Outfit</Text>
+                      {currentOutfit.length === 0 ? (
+                        <Text style={{ color: colors.mutedForeground }} className="text-center py-8">
+                          Add items to your outfit
+                        </Text>
+                      ) : (
+                        <View className="gap-2">
+                          {currentOutfit.map((item) => (
+                            <View
+                              key={item.id}
+                              style={{ backgroundColor: colors.secondary }}
+                              className="flex-row items-center justify-between p-3 rounded-xl"
+                            >
+                              <Text style={{ color: colors.foreground }} className="font-medium">{item.name}</Text>
+                              <TouchableOpacity onPress={() => removeItemFromOutfit(item.id)}>
+                                <X size={20} color={colors.foreground} />
+                              </TouchableOpacity>
+                            </View>
+                          ))}
+                        </View>
+                      )}
+                      {currentOutfit.length > 0 && (
+                        <View className="gap-2 mt-4">
+                          <View className="flex-row gap-2">
+                            <TouchableOpacity
+                              onPress={handleSaveOutfit}
+                              style={{ backgroundColor: colors.primary }}
+                              className="flex-1 flex-row items-center justify-center gap-2 p-3 rounded-xl"
+                            >
+                              <Save size={20} color={colors.primaryForeground} />
+                              <Text style={{ color: colors.primaryForeground }} className="font-semibold">Save</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              onPress={() => Alert.alert('Share', 'Sharing outfit...')}
+                              style={{
+                                backgroundColor: colors.secondary,
+                                borderWidth: 2,
+                                borderColor: colors.border,
+                              }}
+                              className="flex-1 flex-row items-center justify-center gap-2 p-3 rounded-xl"
+                            >
+                              <Share size={20} color={colors.foreground} />
+                              <Text style={{ color: colors.foreground }} className="font-semibold">Share</Text>
+                            </TouchableOpacity>
+                          </View>
+                          <TouchableOpacity
+                            onPress={handleSaveWithDate}
+                            style={{
+                              backgroundColor: colors.secondary,
+                              borderWidth: 2,
+                              borderColor: colors.border,
+                            }}
+                            className="flex-row items-center justify-center gap-2 p-3 rounded-xl"
+                          >
+                            <Calendar size={20} color={colors.foreground} />
+                            <Text style={{ color: colors.foreground }} className="font-semibold">Save & Schedule</Text>
+                          </TouchableOpacity>
+                        </View>
+                      )}
+                    </View>
+
+                    {/* Available Items */}
+                    <View>
+                      <Text style={{ color: colors.foreground }} className="text-lg font-semibold mb-3">Add Items</Text>
+                      <View className="flex-row flex-wrap gap-2">
+                        {availableItems.map((item) => (
+                          <TouchableOpacity
+                            key={item.id}
+                            onPress={() => addItemToOutfit(item)}
+                            disabled={currentOutfit.some((i) => i.id === item.id)}
+                            style={{
+                              backgroundColor: currentOutfit.some((i) => i.id === item.id)
+                                ? colors.primary
+                                : colors.secondary,
+                              opacity: currentOutfit.some((i) => i.id === item.id) ? 0.5 : 1,
+                            }}
+                            className="w-[31%] aspect-square rounded-xl items-center justify-center p-2"
+                          >
+                            <Text
+                              style={{
+                                color: currentOutfit.some((i) => i.id === item.id)
+                                  ? colors.primaryForeground
+                                  : colors.foreground,
+                              }}
+                              className="text-xs text-center"
+                            >
+                              {item.name}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    </View>
+                  </View>
+                </>
+              )}
             </View>
           )}
 
           {activeTab === 'calendar' && (
             <View className="gap-6 pb-8">
-              <View className="bg-white rounded-2xl p-4 border border-[#E6E5E1]">
-                <Text className="text-center text-[#0D0D0F] mb-4 font-semibold">November 2025</Text>
+              <View
+                style={{
+                  backgroundColor: colors.card,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                }}
+                className="rounded-2xl p-4"
+              >
+                <Text style={{ color: colors.foreground }} className="text-center mb-4 font-semibold">November 2025</Text>
                 <View className="gap-2">
                   <View className="flex-row justify-between">
                     {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((day) => (
-                      <Text key={day} className="text-[#1C1C20]/60 w-10 text-center">
+                      <Text key={day} style={{ color: colors.mutedForeground }} className="w-10 text-center">
                         {day}
                       </Text>
                     ))}
@@ -129,21 +456,30 @@ export function OutfitLabScreen() {
                     <View key={weekIndex} className="flex-row justify-between">
                       {[...Array(7)].map((_, dayIndex) => {
                         const dayNum = weekIndex * 7 + dayIndex - 2;
+                        const isSelected = dayNum === 18;
                         return (
                           <TouchableOpacity
                             key={dayIndex}
-                            className={`w-10 h-10 items-center justify-center rounded-full ${
-                              dayNum === 15 ? 'bg-[#A2A7F2]' : ''
-                            }`}
+                            onPress={() => {
+                              if (dayNum > 0 && dayNum <= 30) {
+                                setSelectedDate(new Date(2025, 10, dayNum));
+                              }
+                            }}
+                            style={{
+                              backgroundColor: isSelected ? colors.primary : 'transparent',
+                            }}
+                            className="w-10 h-10 items-center justify-center rounded-full"
                           >
                             <Text
-                              className={
-                                dayNum === 15
-                                  ? 'text-[#F7F6F3] font-semibold'
+                              style={{
+                                color: isSelected
+                                  ? colors.primaryForeground
                                   : dayNum > 0 && dayNum <= 30
-                                  ? 'text-[#0D0D0F]'
-                                  : 'text-[#1C1C20]/30'
-                              }
+                                  ? colors.foreground
+                                  : colors.mutedForeground,
+                                fontWeight: isSelected ? 'bold' : 'normal',
+                                opacity: dayNum > 0 && dayNum <= 30 ? 1 : 0.3,
+                              }}
                             >
                               {dayNum > 0 && dayNum <= 30 ? dayNum : ''}
                             </Text>
@@ -156,35 +492,96 @@ export function OutfitLabScreen() {
               </View>
 
               <View>
-                <Text className="text-lg font-semibold text-[#0D0D0F] mb-3">Monday, November 17</Text>
-                <View className="p-4 rounded-2xl border-2 border-dashed border-[#E6E5E1] items-center">
-                  <Text className="text-[#1C1C20]/60 mb-4">No outfits scheduled for this day</Text>
-                  <Button className="rounded-full bg-[#A2A7F2] px-6">
-                    <Text className="text-[#F7F6F3] font-semibold">Schedule an Outfit</Text>
-                  </Button>
-                </View>
+                <Text style={{ color: colors.foreground }} className="text-lg font-semibold mb-3">
+                  {selectedDate ? selectedDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : 'Monday, November 18'}
+                </Text>
+                {(() => {
+                  const outfit = getScheduledOutfitForDate(selectedDate || new Date(2025, 10, 18));
+                  return outfit ? (
+                    <View
+                      style={{
+                        backgroundColor: colors.card,
+                        borderWidth: 2,
+                        borderColor: colors.border,
+                      }}
+                      className="p-4 rounded-2xl"
+                    >
+                      <View className="flex-row items-center justify-between mb-3">
+                        <Text style={{ color: colors.foreground }} className="font-semibold text-lg">{outfit.name}</Text>
+                        <TouchableOpacity
+                          onPress={() => removeScheduledOutfit(selectedDate || new Date(2025, 10, 18))}
+                        >
+                          <X size={20} color={colors.foreground} />
+                        </TouchableOpacity>
+                      </View>
+                      <Text style={{ color: colors.mutedForeground }} className="mb-2">{outfit.items} items</Text>
+                      <View className="gap-2">
+                        {outfit.pieces.map((piece, idx) => (
+                          <View
+                            key={idx}
+                            style={{ backgroundColor: colors.secondary }}
+                            className="p-3 rounded-xl"
+                          >
+                            <Text style={{ color: colors.foreground }}>{piece}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  ) : (
+                    <View
+                      style={{
+                        borderWidth: 2,
+                        borderColor: colors.border,
+                        borderStyle: 'dashed',
+                      }}
+                      className="p-4 rounded-2xl items-center"
+                    >
+                      <Calendar size={48} color={colors.mutedForeground} style={{ marginBottom: 16 }} />
+                      <Text style={{ color: colors.mutedForeground }} className="mb-4">No outfits scheduled for this day</Text>
+                      <TouchableOpacity
+                        onPress={() => setShowScheduleDialog(true)}
+                        style={{ backgroundColor: colors.primary }}
+                        className="rounded-full px-6 py-3"
+                      >
+                        <Text style={{ color: colors.primaryForeground }} className="font-semibold">Schedule an Outfit</Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })()}
               </View>
             </View>
           )}
 
           {activeTab === 'saved' && (
             <View className="gap-3 pb-8">
-              {mockOutfits.map((outfit, index) => (
+              {savedOutfits.map((outfit, index) => (
                 <Animated.View
                   key={outfit.id}
                   entering={FadeIn.delay(index * 100)}
                 >
-                  <TouchableOpacity className="p-4 rounded-2xl border-2 border-[#E6E5E1] bg-white">
+                  <TouchableOpacity
+                    onPress={() => handleViewOutfitDetails(outfit)}
+                    style={{
+                      backgroundColor: colors.card,
+                      borderWidth: 2,
+                      borderColor: colors.border,
+                    }}
+                    className="p-4 rounded-2xl"
+                  >
                     <View className="flex-row items-center justify-between">
                       <View className="flex-1">
-                        <Text className="text-[#0D0D0F] font-semibold mb-1">{outfit.name}</Text>
-                        <Text className="text-[#1C1C20]/70">{outfit.items} items</Text>
+                        <Text style={{ color: colors.foreground }} className="font-semibold mb-1">{outfit.name}</Text>
+                        <Text style={{ color: colors.mutedForeground }}>{outfit.items} items</Text>
+                        <Text style={{ color: colors.mutedForeground }} className="text-xs mt-1">
+                          {outfit.pieces.slice(0, 2).join(', ')}{outfit.pieces.length > 2 ? '...' : ''}
+                        </Text>
                       </View>
                       <View className="flex-row gap-2">
                         {[1, 2, 3].map((i) => (
                           <View
                             key={i}
-                            className="w-12 h-16 rounded-lg bg-gradient-to-br from-[#E6E5E1] to-[#D1D0CC]"
+                            style={{ backgroundColor: colors.secondary }}
+                            className="w-12 h-16 rounded-lg"
                           />
                         ))}
                       </View>
@@ -195,6 +592,172 @@ export function OutfitLabScreen() {
             </View>
           )}
         </ScrollView>
+
+        {/* Save Outfit Dialog */}
+        <Dialog visible={showSaveDialog} onClose={() => setShowSaveDialog(false)} title="Save Outfit">
+          <View className="gap-4">
+            <Text style={{ color: colors.foreground }}>Give your outfit a name:</Text>
+            <TextInput
+              value={outfitName}
+              onChangeText={setOutfitName}
+              placeholder="e.g., Date Night"
+              placeholderTextColor={colors.mutedForeground}
+              style={{
+                backgroundColor: colors.secondary,
+                color: colors.foreground,
+                borderWidth: 1,
+                borderColor: colors.border,
+              }}
+              className="p-4 rounded-xl"
+            />
+            <View className="flex-row gap-3">
+              <TouchableOpacity
+                onPress={() => setShowSaveDialog(false)}
+                style={{ backgroundColor: colors.secondary }}
+                className="flex-1 p-4 rounded-xl items-center"
+              >
+                <Text style={{ color: colors.foreground }} className="font-semibold">Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={confirmSaveOutfit}
+                style={{ backgroundColor: colors.primary }}
+                className="flex-1 p-4 rounded-xl items-center"
+              >
+                <Text style={{ color: colors.primaryForeground }} className="font-semibold">Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Dialog>
+
+        {/* Save with Date Dialog */}
+        <Dialog visible={showSaveWithDateDialog} onClose={() => setShowSaveWithDateDialog(false)} title="Save & Schedule Outfit">
+          <View className="gap-4">
+            <Text style={{ color: colors.foreground }}>Give your outfit a name:</Text>
+            <TextInput
+              value={outfitName}
+              onChangeText={setOutfitName}
+              placeholder="e.g., Date Night"
+              placeholderTextColor={colors.mutedForeground}
+              style={{
+                backgroundColor: colors.secondary,
+                color: colors.foreground,
+                borderWidth: 1,
+                borderColor: colors.border,
+              }}
+              className="p-4 rounded-xl"
+            />
+            <Text style={{ color: colors.foreground }}>Select a date:</Text>
+            <View className="gap-2">
+              {[...Array(7)].map((_, index) => {
+                const date = new Date();
+                date.setDate(date.getDate() + index);
+                return (
+                  <TouchableOpacity
+                    key={index}
+                    onPress={() => confirmSaveWithDate(date)}
+                    style={{
+                      backgroundColor: colors.secondary,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                    }}
+                    className="p-4 rounded-xl"
+                  >
+                    <Text style={{ color: colors.foreground }} className="font-medium">
+                      {date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        </Dialog>
+
+        {/* Outfit Detail Dialog */}
+        <Dialog visible={showOutfitDetailDialog} onClose={() => setShowOutfitDetailDialog(false)} title={selectedOutfit?.name || 'Outfit Details'}>
+          {selectedOutfit && (
+            <View className="gap-4">
+              <View
+                style={{
+                  backgroundColor: colors.secondary,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                }}
+                className="aspect-[4/5] rounded-2xl items-center justify-center"
+              >
+                <Text style={{ color: colors.mutedForeground }}>Outfit Preview</Text>
+              </View>
+              <View>
+                <Text style={{ color: colors.foreground }} className="font-semibold mb-2">{selectedOutfit.items} Items</Text>
+                <View className="gap-2">
+                  {selectedOutfit.pieces.map((piece, idx) => (
+                    <View
+                      key={idx}
+                      style={{ backgroundColor: colors.secondary }}
+                      className="p-3 rounded-xl"
+                    >
+                      <Text style={{ color: colors.foreground }}>{piece}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+              <View className="flex-row gap-3">
+                <TouchableOpacity
+                  onPress={() => {
+                    setShowOutfitDetailDialog(false);
+                    setShowScheduleDialog(true);
+                  }}
+                  style={{
+                    backgroundColor: colors.secondary,
+                    borderWidth: 2,
+                    borderColor: colors.border,
+                  }}
+                  className="flex-1 flex-row items-center justify-center gap-2 p-4 rounded-xl"
+                >
+                  <Calendar size={20} color={colors.foreground} />
+                  <Text style={{ color: colors.foreground }} className="font-semibold">Schedule</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => Alert.alert('Share', `Sharing "${selectedOutfit.name}"...`)}
+                  style={{
+                    backgroundColor: colors.secondary,
+                    borderWidth: 2,
+                    borderColor: colors.border,
+                  }}
+                  className="flex-1 flex-row items-center justify-center gap-2 p-4 rounded-xl"
+                >
+                  <Share size={20} color={colors.foreground} />
+                  <Text style={{ color: colors.foreground }} className="font-semibold">Share</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+        </Dialog>
+
+        {/* Schedule Dialog */}
+        <Dialog visible={showScheduleDialog} onClose={() => setShowScheduleDialog(false)} title="Schedule Outfit">
+          <View className="gap-4">
+            <Text style={{ color: colors.foreground }}>Select an outfit to schedule:</Text>
+            <ScrollView className="max-h-60" showsVerticalScrollIndicator={false}>
+              {savedOutfits.map((outfit) => (
+                <TouchableOpacity
+                  key={outfit.id}
+                  onPress={() => {
+                    handleScheduleOutfit(outfit, selectedDate || new Date());
+                  }}
+                  style={{
+                    backgroundColor: colors.secondary,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                  }}
+                  className="p-4 rounded-xl mb-2"
+                >
+                  <Text style={{ color: colors.foreground }} className="font-medium">{outfit.name}</Text>
+                  <Text style={{ color: colors.mutedForeground }} className="text-sm">{outfit.items} items</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        </Dialog>
       </SafeAreaView>
     </View>
   );
