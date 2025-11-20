@@ -28,6 +28,7 @@ export function OutfitLabScreen() {
   const [showOutfitDetailDialog, setShowOutfitDetailDialog] = useState(false);
   const [scheduledOutfits, setScheduledOutfits] = useState<{ [key: string]: typeof savedOutfits[0] }>({});
   const [showSaveWithDateDialog, setShowSaveWithDateDialog] = useState(false);
+  const [showScheduleWithCalendarDialog, setShowScheduleWithCalendarDialog] = useState(false);
 
   useEffect(() => {
     setActiveScreen('OutfitLab');
@@ -144,6 +145,18 @@ export function OutfitLabScreen() {
       return;
     }
     setShowSaveWithDateDialog(true);
+  };
+
+  const handleScheduleWithCalendar = (date: Date) => {
+    if (!selectedOutfit) {
+      Alert.alert('No Outfit Selected', 'Please select an outfit to schedule.');
+      return;
+    }
+    const dateKey = date.toISOString().split('T')[0];
+    setScheduledOutfits((prev) => ({ ...prev, [dateKey]: selectedOutfit }));
+    Alert.alert('Outfit Scheduled', `"${selectedOutfit.name}" has been scheduled for ${date.toLocaleDateString()}.`);
+    setShowScheduleWithCalendarDialog(false);
+    setSelectedDate(null);
   };
 
   const confirmSaveWithDate = (date: Date) => {
@@ -380,18 +393,18 @@ export function OutfitLabScreen() {
                               <Text style={{ color: colors.foreground }} className="font-semibold">Share</Text>
                             </TouchableOpacity>
                           </View>
-                          <TouchableOpacity
-                            onPress={handleSaveWithDate}
-                            style={{
-                              backgroundColor: colors.secondary,
-                              borderWidth: 2,
-                              borderColor: colors.border,
-                            }}
-                            className="flex-row items-center justify-center gap-2 p-3 rounded-xl"
-                          >
-                            <Calendar size={20} color={colors.foreground} />
-                            <Text style={{ color: colors.foreground }} className="font-semibold">Save & Schedule</Text>
-                          </TouchableOpacity>
+                            <TouchableOpacity
+                              onPress={handleSaveWithDate}
+                              style={{
+                                backgroundColor: colors.secondary,
+                                borderWidth: 2,
+                                borderColor: colors.border,
+                              }}
+                              className="flex-row items-center justify-center gap-2 p-3 rounded-xl"
+                            >
+                              <Calendar size={20} color={colors.foreground} />
+                              <Text style={{ color: colors.foreground }} className="font-semibold">Save & Schedule</Text>
+                            </TouchableOpacity>
                         </View>
                       )}
                     </View>
@@ -647,27 +660,60 @@ export function OutfitLabScreen() {
               className="p-4 rounded-xl"
             />
             <Text style={{ color: colors.foreground }}>Select a date:</Text>
-            <View className="gap-2">
-              {[...Array(7)].map((_, index) => {
-                const date = new Date();
-                date.setDate(date.getDate() + index);
-                return (
-                  <TouchableOpacity
-                    key={index}
-                    onPress={() => confirmSaveWithDate(date)}
-                    style={{
-                      backgroundColor: colors.secondary,
-                      borderWidth: 1,
-                      borderColor: colors.border,
-                    }}
-                    className="p-4 rounded-xl"
-                  >
-                    <Text style={{ color: colors.foreground }} className="font-medium">
-                      {date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+            <View
+              style={{
+                backgroundColor: colors.card,
+                borderWidth: 1,
+                borderColor: colors.border,
+              }}
+              className="rounded-2xl p-4"
+            >
+              <Text style={{ color: colors.foreground }} className="text-center mb-4 font-semibold">November 2025</Text>
+              <View className="gap-2">
+                <View className="flex-row justify-between">
+                  {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((day) => (
+                    <Text key={day} style={{ color: colors.mutedForeground }} className="w-10 text-center">
+                      {day}
                     </Text>
-                  </TouchableOpacity>
-                );
-              })}
+                  ))}
+                </View>
+                {[...Array(5)].map((_, weekIndex) => (
+                  <View key={weekIndex} className="flex-row justify-between">
+                    {[...Array(7)].map((_, dayIndex) => {
+                      const dayNum = weekIndex * 7 + dayIndex - 2;
+                      const isSelected = dayNum === 18;
+                      return (
+                        <TouchableOpacity
+                          key={dayIndex}
+                          onPress={() => {
+                            if (dayNum > 0 && dayNum <= 30) {
+                              confirmSaveWithDate(new Date(2025, 10, dayNum));
+                            }
+                          }}
+                          style={{
+                            backgroundColor: isSelected ? colors.primary : 'transparent',
+                          }}
+                          className="w-10 h-10 items-center justify-center rounded-full"
+                        >
+                          <Text
+                            style={{
+                              color: isSelected
+                                ? colors.primaryForeground
+                                : dayNum > 0 && dayNum <= 30
+                                ? colors.foreground
+                                : colors.mutedForeground,
+                              fontWeight: isSelected ? 'bold' : 'normal',
+                              opacity: dayNum > 0 && dayNum <= 30 ? 1 : 0.3,
+                            }}
+                          >
+                            {dayNum > 0 && dayNum <= 30 ? dayNum : ''}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                ))}
+              </View>
             </View>
           </View>
         </Dialog>
@@ -704,7 +750,8 @@ export function OutfitLabScreen() {
                 <TouchableOpacity
                   onPress={() => {
                     setShowOutfitDetailDialog(false);
-                    setShowScheduleDialog(true);
+                    setSelectedOutfit(selectedOutfit);
+                    setShowScheduleWithCalendarDialog(true);
                   }}
                   style={{
                     backgroundColor: colors.secondary,
@@ -756,6 +803,68 @@ export function OutfitLabScreen() {
                 </TouchableOpacity>
               ))}
             </ScrollView>
+          </View>
+        </Dialog>
+
+        {/* Schedule with Calendar Dialog */}
+        <Dialog visible={showScheduleWithCalendarDialog} onClose={() => setShowScheduleWithCalendarDialog(false)} title="Schedule Outfit">
+          <View className="gap-4">
+            <Text style={{ color: colors.foreground }}>Select a date to schedule "{selectedOutfit?.name}":</Text>
+            <View
+              style={{
+                backgroundColor: colors.card,
+                borderWidth: 1,
+                borderColor: colors.border,
+              }}
+              className="rounded-2xl p-4"
+            >
+              <Text style={{ color: colors.foreground }} className="text-center mb-4 font-semibold">November 2025</Text>
+              <View className="gap-2">
+                <View className="flex-row justify-between">
+                  {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((day) => (
+                    <Text key={day} style={{ color: colors.mutedForeground }} className="w-10 text-center">
+                      {day}
+                    </Text>
+                  ))}
+                </View>
+                {[...Array(5)].map((_, weekIndex) => (
+                  <View key={weekIndex} className="flex-row justify-between">
+                    {[...Array(7)].map((_, dayIndex) => {
+                      const dayNum = weekIndex * 7 + dayIndex - 2;
+                      const isSelected = dayNum === 18;
+                      return (
+                        <TouchableOpacity
+                          key={dayIndex}
+                          onPress={() => {
+                            if (dayNum > 0 && dayNum <= 30) {
+                              handleScheduleWithCalendar(new Date(2025, 10, dayNum));
+                            }
+                          }}
+                          style={{
+                            backgroundColor: isSelected ? colors.primary : 'transparent',
+                          }}
+                          className="w-10 h-10 items-center justify-center rounded-full"
+                        >
+                          <Text
+                            style={{
+                              color: isSelected
+                                ? colors.primaryForeground
+                                : dayNum > 0 && dayNum <= 30
+                                ? colors.foreground
+                                : colors.mutedForeground,
+                              fontWeight: isSelected ? 'bold' : 'normal',
+                              opacity: dayNum > 0 && dayNum <= 30 ? 1 : 0.3,
+                            }}
+                          >
+                            {dayNum > 0 && dayNum <= 30 ? dayNum : ''}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                ))}
+              </View>
+            </View>
           </View>
         </Dialog>
       </SafeAreaView>

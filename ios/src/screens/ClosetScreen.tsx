@@ -218,46 +218,46 @@ export function ClosetScreen() {
         </View>
 
         {/* Grid */}
-        <Pressable
-          onPress={() => setShowSortDropdown(false)}
-          className="flex-1"
+        <ScrollView 
+          className="flex-1 px-4 pt-4 pb-20" 
+          showsVerticalScrollIndicator={false}
+          scrollEventThrottle={16}
+          onScrollBeginDrag={() => setShowSortDropdown(false)}
         >
-          <ScrollView className="flex-1 px-4 pt-4" showsVerticalScrollIndicator={false}>
-            <View className="flex-row flex-wrap justify-between pb-20">
-              {filteredItems.map((item, index) => (
-                <Animated.View
-                  key={item.id}
-                  entering={FadeIn.delay(index * 50)}
-                  className="w-[48%] mb-4"
+          <View className="flex-row flex-wrap justify-between">
+            {filteredItems.map((item, index) => (
+              <Animated.View
+                key={item.id}
+                entering={FadeIn.delay(index * 50)}
+                className="w-[48%] mb-4"
+              >
+                <View
+                  style={{ backgroundColor: colors.secondary }}
+                  className="aspect-[4/5] rounded-2xl items-center justify-center overflow-hidden"
                 >
-                  <View
-                    style={{ backgroundColor: colors.secondary }}
-                    className="aspect-[4/5] rounded-2xl items-center justify-center overflow-hidden"
-                  >
-                    <Text style={{ color: colors.mutedForeground }} className="text-center px-2 opacity-40">
-                      {item.name}
-                    </Text>
-                  </View>
-                  <Pressable
-                    onPress={() => toggleFavorite(item.id)}
-                    style={{ backgroundColor: colors.card }}
-                    className="absolute top-3 right-3 p-2 rounded-full shadow-sm"
-                  >
-                    <Heart
-                      size={16}
-                      color={favorites.includes(item.id) ? colors.primary : colors.foreground}
-                      fill={favorites.includes(item.id) ? colors.primary : 'transparent'}
-                    />
-                  </Pressable>
-                  <View className="mt-2">
-                    <Text style={{ color: colors.foreground }} className="font-medium">{item.name}</Text>
-                    <Text style={{ color: colors.mutedForeground }} className="text-sm">{item.color}</Text>
-                  </View>
-                </Animated.View>
-              ))}
-            </View>
-          </ScrollView>
-        </Pressable>
+                  <Text style={{ color: colors.mutedForeground }} className="text-center px-2 opacity-40">
+                    {item.name}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => toggleFavorite(item.id)}
+                  style={{ backgroundColor: colors.card }}
+                  className="absolute top-3 right-3 p-2 rounded-full shadow-sm"
+                >
+                  <Heart
+                    size={16}
+                    color={favorites.includes(item.id) ? colors.primary : colors.foreground}
+                    fill={favorites.includes(item.id) ? colors.primary : 'transparent'}
+                  />
+                </Pressable>
+                <View className="mt-2">
+                  <Text style={{ color: colors.foreground }} className="font-medium">{item.name}</Text>
+                  <Text style={{ color: colors.mutedForeground }} className="text-sm">{item.color}</Text>
+                </View>
+              </Animated.View>
+            ))}
+          </View>
+        </ScrollView>
 
         {/* Floating Add Button */}
         <Animated.View
