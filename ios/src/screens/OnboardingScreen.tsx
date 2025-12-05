@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Pressable } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Pressable, Alert, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -9,12 +9,18 @@ import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { MiraOrb } from '../components/MiraOrb';
 import { RootStackParamList } from '../types/navigation';
+import { useAuth } from '../contexts/AuthContext';
 
 type OnboardingNavigationProp = NativeStackNavigationProp<RootStackParamList, 'Onboarding'>;
 
 export function OnboardingScreen() {
   const navigation = useNavigation<OnboardingNavigationProp>();
+  const { login, register, isLoading: authLoading } = useAuth();
   const [currentStep, setCurrentStep] = useState(0);
+  const [authMode, setAuthMode] = useState<'welcome' | 'login' | 'register'>('welcome');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authName, setAuthName] = useState('');
   const [formData, setFormData] = useState({
     name: '',
     age: '',
@@ -45,6 +51,32 @@ export function OnboardingScreen() {
     }
   };
 
+  const handleLogin = async () => {
+    if (!authEmail || !authPassword) {
+      Alert.alert('Error', 'Please enter email and password');
+      return;
+    }
+    try {
+      await login({ email: authEmail, password: authPassword });
+      navigation.replace('Main', { screen: 'Live' });
+    } catch (err: any) {
+      Alert.alert('Login Failed', err.message || 'Invalid credentials');
+    }
+  };
+
+  const handleRegister = async () => {
+    if (!authEmail || !authPassword || !authName) {
+      Alert.alert('Error', 'Please fill in all fields');
+      return;
+    }
+    try {
+      await register({ email: authEmail, password: authPassword, name: authName });
+      navigation.replace('Main', { screen: 'Live' });
+    } catch (err: any) {
+      Alert.alert('Registration Failed', err.message || 'Could not create account');
+    }
+  };
+
   const handleNext = () => {
     if (currentStep < totalSteps - 1) {
       setCurrentStep(currentStep + 1);
@@ -63,6 +95,128 @@ export function OnboardingScreen() {
     navigation.replace('Main', { screen: 'Live' });
   };
 
+  // Render login form
+  if (authMode === 'login') {
+    return (
+      <View className="flex-1 bg-[#F7F6F3]">
+        <SafeAreaView className="flex-1">
+          <View className="flex-1 px-6 pt-8">
+            <TouchableOpacity onPress={() => setAuthMode('welcome')} className="mb-6">
+              <ChevronLeft size={24} color="#0D0D0F" />
+            </TouchableOpacity>
+            <Text className="text-3xl font-semibold text-[#0D0D0F] mb-2">Welcome back</Text>
+            <Text className="text-base text-[#1C1C20]/70 mb-8">Sign in to continue</Text>
+            
+            <View className="gap-4">
+              <View>
+                <Text className="text-[#0D0D0F] mb-2 font-medium">Email</Text>
+                <Input
+                  placeholder="Enter your email"
+                  value={authEmail}
+                  onChangeText={setAuthEmail}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                />
+              </View>
+              <View>
+                <Text className="text-[#0D0D0F] mb-2 font-medium">Password</Text>
+                <Input
+                  placeholder="Enter your password"
+                  value={authPassword}
+                  onChangeText={setAuthPassword}
+                  secureTextEntry
+                />
+              </View>
+            </View>
+
+            <Button
+              onPress={handleLogin}
+              className="mt-8 bg-[#A2A7F2] rounded-full h-12"
+              disabled={authLoading}
+            >
+              {authLoading ? (
+                <ActivityIndicator color="#F7F6F3" />
+              ) : (
+                <Text className="text-[#F7F6F3] font-semibold text-base">Sign In</Text>
+              )}
+            </Button>
+
+            <TouchableOpacity onPress={() => setAuthMode('register')} className="mt-4">
+              <Text className="text-center text-[#1C1C20]/70">
+                Don't have an account? <Text className="text-[#A2A7F2] font-medium">Sign up</Text>
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </SafeAreaView>
+      </View>
+    );
+  }
+
+  // Render register form
+  if (authMode === 'register') {
+    return (
+      <View className="flex-1 bg-[#F7F6F3]">
+        <SafeAreaView className="flex-1">
+          <View className="flex-1 px-6 pt-8">
+            <TouchableOpacity onPress={() => setAuthMode('welcome')} className="mb-6">
+              <ChevronLeft size={24} color="#0D0D0F" />
+            </TouchableOpacity>
+            <Text className="text-3xl font-semibold text-[#0D0D0F] mb-2">Create account</Text>
+            <Text className="text-base text-[#1C1C20]/70 mb-8">Join Mira to get started</Text>
+            
+            <View className="gap-4">
+              <View>
+                <Text className="text-[#0D0D0F] mb-2 font-medium">Name</Text>
+                <Input
+                  placeholder="Enter your name"
+                  value={authName}
+                  onChangeText={setAuthName}
+                />
+              </View>
+              <View>
+                <Text className="text-[#0D0D0F] mb-2 font-medium">Email</Text>
+                <Input
+                  placeholder="Enter your email"
+                  value={authEmail}
+                  onChangeText={setAuthEmail}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                />
+              </View>
+              <View>
+                <Text className="text-[#0D0D0F] mb-2 font-medium">Password</Text>
+                <Input
+                  placeholder="Create a password"
+                  value={authPassword}
+                  onChangeText={setAuthPassword}
+                  secureTextEntry
+                />
+              </View>
+            </View>
+
+            <Button
+              onPress={handleRegister}
+              className="mt-8 bg-[#A2A7F2] rounded-full h-12"
+              disabled={authLoading}
+            >
+              {authLoading ? (
+                <ActivityIndicator color="#F7F6F3" />
+              ) : (
+                <Text className="text-[#F7F6F3] font-semibold text-base">Create Account</Text>
+              )}
+            </Button>
+
+            <TouchableOpacity onPress={() => setAuthMode('login')} className="mt-4">
+              <Text className="text-center text-[#1C1C20]/70">
+                Already have an account? <Text className="text-[#A2A7F2] font-medium">Sign in</Text>
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </SafeAreaView>
+      </View>
+    );
+  }
+
   const renderStep = () => {
     switch (currentStep) {
       case 0:
@@ -77,9 +231,25 @@ export function OnboardingScreen() {
             <Text className="text-lg text-center text-[#1C1C20] mb-2">
               Your AI fashion stylist
             </Text>
-            <Text className="text-base text-center text-[#1C1C20]/70 max-w-sm">
+            <Text className="text-base text-center text-[#1C1C20]/70 max-w-sm mb-8">
               Let's get to know you so I can help you look and feel amazing every day.
             </Text>
+            
+            {/* Auth buttons */}
+            <View className="w-full gap-3">
+              <Button
+                onPress={() => setAuthMode('login')}
+                className="bg-[#A2A7F2] rounded-full h-12"
+              >
+                <Text className="text-[#F7F6F3] font-semibold text-base">Sign In</Text>
+              </Button>
+              <Button
+                onPress={() => setAuthMode('register')}
+                className="bg-transparent border-2 border-[#A2A7F2] rounded-full h-12"
+              >
+                <Text className="text-[#A2A7F2] font-semibold text-base">Create Account</Text>
+              </Button>
+            </View>
           </View>
         );
 
@@ -449,7 +619,8 @@ export function OnboardingScreen() {
           {renderStep()}
         </Animated.View>
 
-        {/* Navigation */}
+        {/* Navigation - hide on step 0 since we have auth buttons there */}
+        {currentStep > 0 && (
         <View className="p-6 border-t border-[#E6E5E1]">
           <View className="flex-row gap-3">
             {currentStep > 0 && (
@@ -480,6 +651,7 @@ export function OnboardingScreen() {
             </TouchableOpacity>
           )}
         </View>
+        )}
       </SafeAreaView>
     </View>
   );

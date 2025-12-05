@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, Pressable, ScrollView, TouchableOpacity } from 'react-native';
+import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Menu, Mic, MicOff, Video, X } from 'lucide-react-native';
+import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, PhoneOff } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from 'react-native-reanimated';
 import { MiraOrb } from '../components/MiraOrb';
 import { Button } from '../components/ui/Button';
 import { useTheme } from '../theme/ThemeContext';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSidebar } from '../navigation/RootNavigator';
+import { useLiveKit, ConnectionStatus, AgentState } from '../hooks/useLiveKit';
+import { VideoView } from '@livekit/react-native';
 
 interface Message {
   role: 'user' | 'mira';
@@ -18,73 +20,83 @@ export function LiveScreen() {
   const { colors, colorScheme } = useTheme();
   const sidebarContext = useSidebar();
   const { setSidebarVisible, setActiveScreen } = sidebarContext;
-  const [orbState, setOrbState] = useState<'idle' | 'listening' | 'thinking'>('idle');
-  const [isConversing, setIsConversing] = useState(false);
-  const [conversation, setConversation] = useState<Message[]>([]);
-  const [isMuted, setIsMuted] = useState(false);
   const [showGreeting, setShowGreeting] = useState(true);
-  const [audioLevel, setAudioLevel] = useState(0);
+
+  // LiveKit integration
+  const {
+    connectionStatus,
+    error,
+    room,
+    localParticipant,
+    remoteParticipants,
+    agentState,
+    agentTranscript,
+    userTranscript,
+    isVideoEnabled,
+    isAudioEnabled,
+    toggleVideo,
+    toggleAudio,
+    connect,
+    disconnect,
+    audioLevel,
+  } = useLiveKit();
+
+  // Map agent state to orb state
+  const getOrbState = (): 'idle' | 'listening' | 'thinking' => {
+    switch (agentState) {
+      case 'listening':
+        return 'listening';
+      case 'thinking':
+        return 'thinking';
+      case 'speaking':
+        return 'idle'; // Orb pulses during speaking
+      default:
+        return 'idle';
+    }
+  };
+
+  // Build conversation from transcripts
+  const conversation: Message[] = [];
+  if (userTranscript) {
+    conversation.push({ role: 'user', text: userTranscript });
+  }
+  if (agentTranscript) {
+    conversation.push({ role: 'mira', text: agentTranscript });
+  }
 
   useEffect(() => {
     setActiveScreen('Live');
     console.log('LiveScreen mounted, sidebar context:', sidebarContext);
   }, []);
 
-  const handleAskMira = () => {
-    if (isConversing) {
-      setIsConversing(false);
-      setOrbState('idle');
-      setConversation([]);
-      return;
+  const handleConnect = async () => {
+    if (connectionStatus === 'connected') {
+      await disconnect();
+    } else {
+      await connect();
+      setShowGreeting(false);
     }
-
-    setOrbState('listening');
-    setIsConversing(true);
-
-    // Simulate listening
-    setTimeout(() => {
-      setOrbState('thinking');
-      const mockQueries = [
-        'How does my outfit look?',
-        'What should I wear to a wedding?',
-        'Can you suggest something casual?',
-        'Help me match this top',
-      ];
-      const randomQuery = mockQueries[Math.floor(Math.random() * mockQueries.length)];
-      setConversation([{ role: 'user', text: randomQuery }]);
-    }, 2000);
-
-    // Simulate Mira's response
-    setTimeout(() => {
-      setOrbState('idle');
-      const mockResponses = [
-        "Your outfit looks great! The colors complement each other nicely. You might want to add a statement necklace to elevate the look.",
-        "For a wedding, I'd suggest a midi dress in a jewel tone. Would you like me to show you some options from your closet?",
-        "Let's go casual chic! I'm thinking your white tee with those blue jeans and a blazer. Want to try it?",
-        "That top would look amazing with your black pants. Add some gold accessories for a polished finish!",
-      ];
-      const randomResponse = mockResponses[Math.floor(Math.random() * mockResponses.length)];
-      setConversation((prev) => [...prev, { role: 'mira', text: randomResponse }]);
-
-      // End conversation after response
-      setTimeout(() => {
-        setIsConversing(false);
-        setConversation([]);
-      }, 5000);
-    }, 4000);
   };
 
-  const toggleMute = () => {
-    setIsMuted(!isMuted);
-  };
+  // Get local video track for preview
+  const localVideoTrack = localParticipant?.getTrackPublications()
+    .find((pub) => pub.track?.kind === 'video')?.track;
 
   return (
     <View className="flex-1 bg-[#1C1C20]">
-      {/* Mock Camera Preview */}
-      <LinearGradient
-        colors={['#1C1C20', '#0D0D0F', '#1C1C20']}
-        style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
-      />
+      {/* Camera Preview - shows local video when connected */}
+      {connectionStatus === 'connected' && localVideoTrack ? (
+        <VideoView
+          videoTrack={localVideoTrack}
+          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+          mirror={true}
+        />
+      ) : (
+        <LinearGradient
+          colors={['#1C1C20', '#0D0D0F', '#1C1C20']}
+          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+        />
+      )}
 
       <SafeAreaView className="flex-1">
         {/* Menu Button */}
@@ -189,6 +201,18 @@ export function LiveScreen() {
           </ScrollView>
         )}
 
+        {/* Connection Error */}
+        {error && (
+          <Animated.View
+            entering={FadeIn}
+            className="absolute top-24 left-6 right-6 z-10"
+          >
+            <View className="bg-red-500/90 rounded-xl p-4">
+              <Text className="text-white text-center">{error}</Text>
+            </View>
+          </Animated.View>
+        )}
+
         {/* Bottom Controls */}
         <View className="absolute bottom-0 left-0 right-0 pb-16 pt-24 z-10">
           <LinearGradient
@@ -196,30 +220,97 @@ export function LiveScreen() {
             style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
           />
 
+          {/* Connection Status */}
+          {connectionStatus === 'connecting' && (
+            <View className="items-center mb-4">
+              <ActivityIndicator color="#A2A7F2" />
+              <Text className="text-[#E6E5E1]/70 mt-2">Connecting to Mira...</Text>
+            </View>
+          )}
+
           {/* Help Text */}
-          {!isConversing && !showGreeting && (
+          {connectionStatus === 'disconnected' && !showGreeting && (
             <Text className="text-center text-[#E6E5E1]/70 mb-8 px-6">
-              {!isMuted
-                ? 'Tap the orb or say "Hey Mira" to start a conversation'
-                : 'Tap the orb to get styling advice'}
+              Tap the orb to connect with Mira
             </Text>
           )}
 
-          {isConversing && (
+          {connectionStatus === 'connected' && (
             <Text className="text-center text-[#E6E5E1]/50 mb-6 px-6">
-              Tap the orb to stop
+              {agentState === 'listening' ? "I'm listening..." : 
+               agentState === 'thinking' ? "Let me think..." :
+               agentState === 'speaking' ? "Speaking..." :
+               "Tap the orb to disconnect"}
             </Text>
           )}
 
           {/* Mira Orb */}
           <View className="items-center">
             <MiraOrb
-              state={orbState}
+              state={getOrbState()}
               size="lg"
-              onPress={handleAskMira}
+              onPress={handleConnect}
               audioLevel={audioLevel}
             />
           </View>
+
+          {/* Media Controls - show when connected */}
+          {connectionStatus === 'connected' && (
+            <Animated.View 
+              entering={FadeIn}
+              className="flex-row justify-center gap-4 mt-6"
+            >
+              <TouchableOpacity
+                onPress={toggleAudio}
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 24,
+                  backgroundColor: isAudioEnabled ? 'rgba(162, 167, 242, 0.3)' : 'rgba(239, 68, 68, 0.3)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {isAudioEnabled ? (
+                  <Mic color="#F7F6F3" size={24} />
+                ) : (
+                  <MicOff color="#EF4444" size={24} />
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={toggleVideo}
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 24,
+                  backgroundColor: isVideoEnabled ? 'rgba(162, 167, 242, 0.3)' : 'rgba(239, 68, 68, 0.3)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {isVideoEnabled ? (
+                  <Video color="#F7F6F3" size={24} />
+                ) : (
+                  <VideoOff color="#EF4444" size={24} />
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={disconnect}
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 24,
+                  backgroundColor: 'rgba(239, 68, 68, 0.8)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <PhoneOff color="#F7F6F3" size={24} />
+              </TouchableOpacity>
+            </Animated.View>
+          )}
         </View>
       </SafeAreaView>
     </View>

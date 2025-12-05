@@ -1,15 +1,19 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Pressable, TextInput, Alert } from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import { View, Text, ScrollView, TouchableOpacity, Pressable, TextInput, Alert, ActivityIndicator, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Menu, Shuffle, Scan, Sparkles, Save, Share, X, Calendar, Plus } from 'lucide-react-native';
+import { Menu, Shuffle, Scan, Sparkles, Save, Share, X, Calendar, Plus, AlertCircle } from 'lucide-react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { Button } from '../components/ui/Button';
 import { Dialog } from '../components/ui/Dialog';
 import { useSidebar } from '../navigation/RootNavigator';
 import { useTheme } from '../theme/ThemeContext';
+import { closetService } from '../services/api/closet.service';
+import { outfitService } from '../services/api/outfit.service';
+import { ClothingItem, Outfit, CreateOutfitRequest } from '../services/api/types';
 
-interface OutfitItem {
-  id: number;
+// Legacy interface for current outfit building
+interface OutfitBuildItem {
+  id: string;
   name: string;
   category: string;
 }
@@ -19,46 +23,69 @@ export function OutfitLabScreen() {
   const { colors } = useTheme();
   const [activeTab, setActiveTab] = useState('build');
   const [isBuilding, setIsBuilding] = useState(false);
-  const [currentOutfit, setCurrentOutfit] = useState<OutfitItem[]>([]);
+  const [currentOutfit, setCurrentOutfit] = useState<OutfitBuildItem[]>([]);
   const [outfitName, setOutfitName] = useState('');
   const [showSaveDialog, setShowSaveDialog] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [showScheduleDialog, setShowScheduleDialog] = useState(false);
-  const [selectedOutfit, setSelectedOutfit] = useState<typeof savedOutfits[0] | null>(null);
+  const [selectedOutfit, setSelectedOutfit] = useState<Outfit | null>(null);
   const [showOutfitDetailDialog, setShowOutfitDetailDialog] = useState(false);
-  const [scheduledOutfits, setScheduledOutfits] = useState<{ [key: string]: typeof savedOutfits[0] }>({});
+  const [scheduledOutfits, setScheduledOutfits] = useState<{ [key: string]: Outfit }>({});
   const [showSaveWithDateDialog, setShowSaveWithDateDialog] = useState(false);
   const [showScheduleWithCalendarDialog, setShowScheduleWithCalendarDialog] = useState(false);
 
-  useEffect(() => {
-    setActiveScreen('OutfitLab');
+  // API state
+  const [savedOutfits, setSavedOutfits] = useState<Outfit[]>([]);
+  const [availableItems, setAvailableItems] = useState<ClothingItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Fetch data from API
+  const fetchData = useCallback(async (showRefresh = false) => {
+    if (showRefresh) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
+    setError(null);
+
+    try {
+      const [outfitsResponse, itemsResponse] = await Promise.all([
+        outfitService.getOutfits(),
+        closetService.getItems(),
+      ]);
+
+      setSavedOutfits(outfitsResponse.outfits);
+      setAvailableItems(itemsResponse.items);
+    } catch (err: any) {
+      console.error('Error fetching outfit lab data:', err);
+      setError(err.message || 'Failed to load data');
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
   }, []);
 
-  // Mock saved outfits
-  const [savedOutfits, setSavedOutfits] = useState([
-    { id: 1, name: 'Office Chic', items: 3, pieces: ['Black Blazer', 'White Tee', 'Gray Pants'] },
-    { id: 2, name: 'Weekend Casual', items: 4, pieces: ['Blue Jeans', 'White Tee', 'Sneakers', 'Denim Jacket'] },
-    { id: 3, name: 'Date Night', items: 5, pieces: ['Black Dress', 'Heels', 'Clutch', 'Gold Earrings', 'Red Lipstick'] },
-    { id: 4, name: 'Brunch Vibes', items: 3, pieces: ['Floral Dress', 'Sandals', 'Sun Hat'] },
-  ]);
+  useEffect(() => {
+    setActiveScreen('OutfitLab');
+    fetchData();
+  }, []);
 
-  // Mock available items
-  const availableItems: OutfitItem[] = [
-    { id: 1, name: 'Black Blazer', category: 'outerwear' },
-    { id: 2, name: 'White Tee', category: 'tops' },
-    { id: 3, name: 'Blue Jeans', category: 'bottoms' },
-    { id: 4, name: 'Floral Dress', category: 'dresses' },
-    { id: 5, name: 'Leather Jacket', category: 'outerwear' },
-    { id: 6, name: 'Silk Blouse', category: 'tops' },
-    { id: 7, name: 'Wide Pants', category: 'bottoms' },
-    { id: 8, name: 'Sneakers', category: 'accessories' },
-  ];
-
-  const handleRandomOutfit = () => {
-    // Generate a random outfit with 3-5 items
+  const handleRandomOutfit = async () => {
+    if (availableItems.length === 0) {
+      Alert.alert('No Items', 'Add items to your closet first to generate outfits.');
+      return;
+    }
+    // Generate a random outfit with 3-5 items from available items
     const numItems = Math.floor(Math.random() * 3) + 3;
     const shuffled = [...availableItems].sort(() => 0.5 - Math.random());
-    const randomOutfit = shuffled.slice(0, numItems);
+    const randomOutfit = shuffled.slice(0, Math.min(numItems, shuffled.length)).map(item => ({
+      id: item.id,
+      name: item.name,
+      category: item.category,
+    }));
     setCurrentOutfit(randomOutfit);
     setIsBuilding(true);
   };
@@ -88,13 +115,17 @@ export function OutfitLabScreen() {
     );
   };
 
-  const addItemToOutfit = (item: OutfitItem) => {
+  const addItemToOutfit = (item: ClothingItem) => {
     if (!currentOutfit.find((i) => i.id === item.id)) {
-      setCurrentOutfit([...currentOutfit, item]);
+      setCurrentOutfit([...currentOutfit, {
+        id: item.id,
+        name: item.name,
+        category: item.category,
+      }]);
     }
   };
 
-  const removeItemFromOutfit = (itemId: number) => {
+  const removeItemFromOutfit = (itemId: string) => {
     setCurrentOutfit(currentOutfit.filter((item) => item.id !== itemId));
   };
 
@@ -106,35 +137,52 @@ export function OutfitLabScreen() {
     setShowSaveDialog(true);
   };
 
-  const confirmSaveOutfit = () => {
+  const confirmSaveOutfit = async () => {
     if (!outfitName.trim()) {
       Alert.alert('Name Required', 'Please enter a name for your outfit.');
       return;
     }
-    const newOutfit = {
-      id: savedOutfits.length + 1,
-      name: outfitName,
-      items: currentOutfit.length,
-      pieces: currentOutfit.map((item) => item.name),
-    };
-    setSavedOutfits([...savedOutfits, newOutfit]);
-    setShowSaveDialog(false);
-    setOutfitName('');
-    setIsBuilding(false);
-    setCurrentOutfit([]);
-    setActiveTab('saved');
-    Alert.alert('Success', `"${outfitName}" has been saved to your outfits!`);
+    
+    setIsSaving(true);
+    try {
+      const newOutfit = await outfitService.createOutfit({
+        name: outfitName,
+        itemIds: currentOutfit.map(item => item.id),
+        occasion: '',
+        season: '',
+        tags: [],
+      });
+      
+      setSavedOutfits(prev => [...prev, newOutfit]);
+      setShowSaveDialog(false);
+      setOutfitName('');
+      setIsBuilding(false);
+      setCurrentOutfit([]);
+      setActiveTab('saved');
+      Alert.alert('Success', `"${outfitName}" has been saved to your outfits!`);
+    } catch (err: any) {
+      console.error('Error saving outfit:', err);
+      Alert.alert('Error', err.message || 'Failed to save outfit');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleScheduleOutfit = (outfit: typeof savedOutfits[0], date: Date) => {
-    const dateKey = date.toISOString().split('T')[0];
-    setScheduledOutfits((prev) => ({ ...prev, [dateKey]: outfit }));
-    Alert.alert('Outfit Scheduled', `"${outfit.name}" has been scheduled for ${date.toLocaleDateString()}.`);
-    setShowScheduleDialog(false);
-    setSelectedDate(null);
+  const handleScheduleOutfit = async (outfit: Outfit, date: Date) => {
+    try {
+      await outfitService.scheduleOutfit(outfit.id, date.toISOString());
+      const dateKey = date.toISOString().split('T')[0];
+      setScheduledOutfits((prev) => ({ ...prev, [dateKey]: outfit }));
+      Alert.alert('Outfit Scheduled', `"${outfit.name}" has been scheduled for ${date.toLocaleDateString()}.`);
+      setShowScheduleDialog(false);
+      setSelectedDate(null);
+    } catch (err: any) {
+      console.error('Error scheduling outfit:', err);
+      Alert.alert('Error', err.message || 'Failed to schedule outfit');
+    }
   };
 
-  const handleViewOutfitDetails = (outfit: typeof savedOutfits[0]) => {
+  const handleViewOutfitDetails = (outfit: Outfit) => {
     setSelectedOutfit(outfit);
     setShowOutfitDetailDialog(true);
   };
@@ -159,27 +207,41 @@ export function OutfitLabScreen() {
     setSelectedDate(null);
   };
 
-  const confirmSaveWithDate = (date: Date) => {
+  const confirmSaveWithDate = async (date: Date) => {
     if (!outfitName.trim()) {
       Alert.alert('Name Required', 'Please enter a name for your outfit.');
       return;
     }
-    const newOutfit = {
-      id: savedOutfits.length + 1,
-      name: outfitName,
-      items: currentOutfit.length,
-      pieces: currentOutfit.map((item) => item.name),
-    };
-    setSavedOutfits([...savedOutfits, newOutfit]);
-    const dateKey = date.toISOString().split('T')[0];
-    setScheduledOutfits((prev) => ({ ...prev, [dateKey]: newOutfit }));
-    setShowSaveWithDateDialog(false);
-    setShowSaveDialog(false);
-    setOutfitName('');
-    setIsBuilding(false);
-    setCurrentOutfit([]);
-    setActiveTab('calendar');
-    Alert.alert('Success', `"${outfitName}" has been saved and scheduled for ${date.toLocaleDateString()}!`);
+    
+    setIsSaving(true);
+    try {
+      const newOutfit = await outfitService.createOutfit({
+        name: outfitName,
+        itemIds: currentOutfit.map(item => item.id),
+        occasion: '',
+        season: '',
+        tags: [],
+      });
+      
+      // Schedule the outfit
+      await outfitService.scheduleOutfit(newOutfit.id, date.toISOString());
+      
+      setSavedOutfits(prev => [...prev, newOutfit]);
+      const dateKey = date.toISOString().split('T')[0];
+      setScheduledOutfits((prev) => ({ ...prev, [dateKey]: newOutfit }));
+      setShowSaveWithDateDialog(false);
+      setShowSaveDialog(false);
+      setOutfitName('');
+      setIsBuilding(false);
+      setCurrentOutfit([]);
+      setActiveTab('calendar');
+      Alert.alert('Success', `"${outfitName}" has been saved and scheduled for ${date.toLocaleDateString()}!`);
+    } catch (err: any) {
+      console.error('Error saving outfit:', err);
+      Alert.alert('Error', err.message || 'Failed to save outfit');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const getScheduledOutfitForDate = (date: Date) => {
@@ -252,8 +314,47 @@ export function OutfitLabScreen() {
           </View>
         </View>
 
-        <ScrollView className="flex-1 px-4 pt-4" showsVerticalScrollIndicator={false}>
-          {activeTab === 'build' && (
+        <ScrollView 
+          className="flex-1 px-4 pt-4" 
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={() => fetchData(true)}
+              tintColor={colors.primary}
+            />
+          }
+        >
+          {/* Loading State */}
+          {isLoading && (
+            <View className="flex-1 items-center justify-center py-20">
+              <ActivityIndicator size="large" color={colors.primary} />
+              <Text style={{ color: colors.mutedForeground }} className="mt-4">
+                Loading...
+              </Text>
+            </View>
+          )}
+
+          {/* Error State */}
+          {error && !isLoading && (
+            <View className="flex-1 items-center justify-center py-20">
+              <AlertCircle size={48} color={colors.destructive} />
+              <Text style={{ color: colors.destructive }} className="mt-4 text-center">
+                {error}
+              </Text>
+              <TouchableOpacity
+                onPress={() => fetchData()}
+                style={{ backgroundColor: colors.primary }}
+                className="mt-4 px-6 py-3 rounded-full"
+              >
+                <Text style={{ color: colors.primaryForeground }} className="font-medium">
+                  Retry
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {!isLoading && !error && activeTab === 'build' && (
             <View className="gap-6 pb-8">
               {!isBuilding ? (
                 <>
@@ -446,7 +547,7 @@ export function OutfitLabScreen() {
             </View>
           )}
 
-          {activeTab === 'calendar' && (
+          {!isLoading && !error && activeTab === 'calendar' && (
             <View className="gap-6 pb-8">
               <View
                 style={{
@@ -527,15 +628,15 @@ export function OutfitLabScreen() {
                           <X size={20} color={colors.foreground} />
                         </TouchableOpacity>
                       </View>
-                      <Text style={{ color: colors.mutedForeground }} className="mb-2">{outfit.items} items</Text>
+                      <Text style={{ color: colors.mutedForeground }} className="mb-2">{outfit.items?.length || 0} items</Text>
                       <View className="gap-2">
-                        {outfit.pieces.map((piece, idx) => (
+                        {(outfit.items || []).map((item, idx) => (
                           <View
                             key={idx}
                             style={{ backgroundColor: colors.secondary }}
                             className="p-3 rounded-xl"
                           >
-                            <Text style={{ color: colors.foreground }}>{piece}</Text>
+                            <Text style={{ color: colors.foreground }}>{item.name}</Text>
                           </View>
                         ))}
                       </View>
@@ -565,9 +666,19 @@ export function OutfitLabScreen() {
             </View>
           )}
 
-          {activeTab === 'saved' && (
+          {!isLoading && !error && activeTab === 'saved' && (
             <View className="gap-3 pb-8">
-              {savedOutfits.map((outfit, index) => (
+              {savedOutfits.length === 0 ? (
+                <View className="items-center justify-center py-20">
+                  <Text style={{ color: colors.mutedForeground }} className="text-center text-lg">
+                    No saved outfits yet
+                  </Text>
+                  <Text style={{ color: colors.mutedForeground }} className="text-center mt-2">
+                    Build your first outfit to get started!
+                  </Text>
+                </View>
+              ) : (
+                savedOutfits.map((outfit, index) => (
                 <Animated.View
                   key={outfit.id}
                   entering={FadeIn.delay(index * 100)}
@@ -584,9 +695,9 @@ export function OutfitLabScreen() {
                     <View className="flex-row items-center justify-between">
                       <View className="flex-1">
                         <Text style={{ color: colors.foreground }} className="font-semibold mb-1">{outfit.name}</Text>
-                        <Text style={{ color: colors.mutedForeground }}>{outfit.items} items</Text>
+                        <Text style={{ color: colors.mutedForeground }}>{outfit.items?.length || 0} items</Text>
                         <Text style={{ color: colors.mutedForeground }} className="text-xs mt-1">
-                          {outfit.pieces.slice(0, 2).join(', ')}{outfit.pieces.length > 2 ? '...' : ''}
+                          {outfit.items?.slice(0, 2).map(i => i.name).join(', ')}{(outfit.items?.length || 0) > 2 ? '...' : ''}
                         </Text>
                       </View>
                       <View className="flex-row gap-2">
@@ -601,7 +712,8 @@ export function OutfitLabScreen() {
                     </View>
                   </TouchableOpacity>
                 </Animated.View>
-              ))}
+              ))
+              )}
             </View>
           )}
         </ScrollView>
@@ -733,15 +845,15 @@ export function OutfitLabScreen() {
                 <Text style={{ color: colors.mutedForeground }}>Outfit Preview</Text>
               </View>
               <View>
-                <Text style={{ color: colors.foreground }} className="font-semibold mb-2">{selectedOutfit.items} Items</Text>
+                <Text style={{ color: colors.foreground }} className="font-semibold mb-2">{selectedOutfit.items?.length || 0} Items</Text>
                 <View className="gap-2">
-                  {selectedOutfit.pieces.map((piece, idx) => (
+                  {(selectedOutfit.items || []).map((item, idx) => (
                     <View
                       key={idx}
                       style={{ backgroundColor: colors.secondary }}
                       className="p-3 rounded-xl"
                     >
-                      <Text style={{ color: colors.foreground }}>{piece}</Text>
+                      <Text style={{ color: colors.foreground }}>{item.name}</Text>
                     </View>
                   ))}
                 </View>
@@ -799,7 +911,7 @@ export function OutfitLabScreen() {
                   className="p-4 rounded-xl mb-2"
                 >
                   <Text style={{ color: colors.foreground }} className="font-medium">{outfit.name}</Text>
-                  <Text style={{ color: colors.mutedForeground }} className="text-sm">{outfit.items} items</Text>
+                  <Text style={{ color: colors.mutedForeground }} className="text-sm">{outfit.items?.length || 0} items</Text>
                 </TouchableOpacity>
               ))}
             </ScrollView>
