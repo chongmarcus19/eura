@@ -30,10 +30,10 @@ export const API_CONFIG = {
   /**
    * Base URL for the API
    * BACKEND: Set this to your API server URL
-   * Development: http://localhost:3000/api
-   * Production: https://api.mira.app/api
+   * Development: http://localhost:8000
+   * Production: https://api.mira.app
    */
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api',
+  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000',
   
   /**
    * Request timeout in milliseconds

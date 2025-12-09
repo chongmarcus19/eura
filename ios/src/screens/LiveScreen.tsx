@@ -9,7 +9,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSidebar } from '../navigation/RootNavigator';
 import { useLiveKit, ConnectionStatus, AgentState } from '../hooks/useLiveKit';
-import { VideoView } from '@livekit/react-native';
+// import { VideoView } from '@livekit/react-native';  // TODO: Re-enable for native builds
 
 interface Message {
   role: 'user' | 'mira';
@@ -85,6 +85,7 @@ export function LiveScreen() {
   return (
     <View className="flex-1 bg-[#1C1C20]">
       {/* Camera Preview - shows local video when connected */}
+      {/* TODO: Re-enable VideoView when LiveKit is properly configured
       {connectionStatus === 'connected' && localVideoTrack ? (
         <VideoView
           videoTrack={localVideoTrack}
@@ -92,11 +93,12 @@ export function LiveScreen() {
           mirror={true}
         />
       ) : (
+      */}
         <LinearGradient
           colors={['#1C1C20', '#0D0D0F', '#1C1C20']}
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
         />
-      )}
+      {/* )} */}
 
       <SafeAreaView className="flex-1">
         {/* Menu Button */}

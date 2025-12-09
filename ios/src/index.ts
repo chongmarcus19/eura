@@ -15,9 +15,6 @@ export { useVoiceActivation, useSpeechRecognition, useTextToSpeech } from './hoo
 export { ThemeProvider, useTheme } from './theme/ThemeContext';
 export { colors } from './theme/colors';
 
-// Services
-export * from './services/api';
-
 // Utils
 export { cn } from './utils/cn';
 export { MiraVoiceModule } from './utils/nativeVoiceModule';

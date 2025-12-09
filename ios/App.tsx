@@ -3,13 +3,13 @@ import React from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer } from '@react-navigation/native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { registerGlobals } from '@livekit/react-native';
+// import { registerGlobals } from '@livekit/react-native';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { AuthProvider } from './src/contexts/AuthContext';
 import { RootNavigator } from './src/navigation/RootNavigator';
 
 // Register LiveKit globals for WebRTC support
-registerGlobals();
+// registerGlobals();  // TODO: Re-enable when LiveKit is properly configured for native builds
 
 function AppContent() {
   const { colorScheme } = useTheme();
