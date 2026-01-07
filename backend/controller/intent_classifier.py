@@ -1,0 +1,282 @@
+"""
+Intent classification for Mira controller.
+Uses OpenAI to understand user requests and extract intents with parameters.
+Supports multi-intent requests (e.g., "Rate this and add to closet").
+"""
+
+import logging
+import json
+from typing import List, Dict, Optional
+from pathlib import Path
+import sys
+
+# Add backend to path
+backend_path = Path(__file__).parent.parent
+sys.path.insert(0, str(backend_path))
+
+from services.llm import OpenAIClient
+
+logger = logging.getLogger(__name__)
+
+
+async def classify_intents(
+    user_input: str,
+    conversation_history: Optional[List[Dict]] = None,
+    pending_clarification: Optional[str] = None,
+    current_flow: Optional[str] = None
+) -> List[Dict]:
+    """
+    Classify user intent(s) using OpenAI.
+    Handles multiple intents in a single request.
+    
+    Args:
+        user_input: What the user said/typed
+        conversation_history: Recent exchanges for context (optional)
+        pending_clarification: If set, treat this as a clarification response
+        current_flow: Current conversation flow ('idle', 'rating', 'generation', 'addition', 'search')
+    
+    Returns:
+        List of intent dictionaries, ordered by execution priority
+        
+        Example output:
+        [
+            {
+                'intent': 'rate_outfit',
+                'params': {},
+                'priority': 1
+            },
+            {
+                'intent': 'add_to_closet',
+                'params': {},
+                'priority': 2
+            }
+        ]
+    
+    Supported intents:
+        - analyze_outfit: User wants general feedback/analysis on current outfit (e.g., "how do I look", "what do you think", "does this look good", "thoughts on this")
+        - rate_outfit: User explicitly wants numerical rating/score (e.g., "rate my outfit", "give me a score", "rate this out of 10")
+        - generate_outfit: User wants outfit suggestions
+        - suggest_improvements: User wants specific changes
+        - find_complementary: User wants matching items
+        - add_to_closet: Save item/outfit to closet
+        - remove_from_closet: Delete item from closet
+        - get_item_info: Ask about specific item
+        - show_closet: View closet contents
+        - general_chat: ONLY simple greetings, thanks, goodbyes (hi, thanks, bye) - NOT outfit comments
+        - small_talk: Casual conversation, emotions, sharing personal things (e.g., "I had a bad day", "I'm excited for tonight", "feeling cozy today")
+        - fashion_question: Questions about fashion advice, styling tips, fashion knowledge (e.g., "what colors go with navy?", "how to style a leather jacket?", "what's the difference between chinos and khakis?")
+        - clarification_response: User is answering a clarifying question (only when pending_clarification is set)
+        - unclear: Cannot determine intent
+    """
+    
+    logger.info(f"Classifying intent for: {user_input[:50]}... (flow={current_flow or 'idle'})")
+    
+    # If there's a pending clarification, this is likely an answer
+    if pending_clarification:
+        logger.info(f"Treating as clarification response for: {pending_clarification}")
+        return [{
+            'intent': 'clarification_response',
+            'params': {
+                'field': pending_clarification,
+                'response': user_input
+            },
+            'priority': 1
+        }]
+    
+    # Quick check for simple chat (saves OpenAI API call)
+    chat_type = classify_chat_type(user_input)
+    if chat_type != 'unknown':
+        logger.info(f"Fast-path classification: {chat_type}")
+        return [{
+            'intent': 'general_chat',
+            'params': {'chat_type': chat_type},
+            'priority': 1
+        }]
+    
+    # Build conversation context if provided
+    context_str = ""
+    if conversation_history:
+        recent = conversation_history[-2:]  # Last 2 exchanges
+        context_lines = []
+        for exchange in recent:
+            context_lines.append(f"User: {exchange['user']}")
+            context_lines.append(f"Mira: {exchange['mira']}")
+        context_str = "\n".join(context_lines)
+    
+    # Build prompt
+    # Include flow context for better understanding of follow-ups
+    flow_context_str = ""
+    if current_flow and current_flow != 'idle':
+        flow_descriptions = {
+            'rating': "Mira just rated the user's outfit. Follow-ups like 'add it', 'what would you change' relate to the rated outfit.",
+            'generation': "Mira just suggested an outfit. Follow-ups like 'something different', 'more casual', 'I like it' relate to the suggestion.",
+            'addition': "Mira just added item(s) to closet. Follow-ups like 'actually it's blue', 'that's wrong' are corrections.",
+            'search': "Mira just showed complementary item suggestions. Follow-ups like 'the second one', 'something brighter' relate to those."
+        }
+        flow_context_str = f"\nCurrent conversation flow: {current_flow}\nContext: {flow_descriptions.get(current_flow, '')}\n"
+    
+    prompt = f"""You are Mira, an AI fashion stylist. Analyze the user's request and identify ALL intents and their parameters.
+
+{f"Recent conversation:{chr(10)}{context_str}{chr(10)}" if context_str else ""}{flow_context_str}User said: "{user_input}"
+
+Available intents:
+- analyze_outfit: User wants general feedback/analysis on their outfit (e.g., "how do I look", "what do you think", "does this look good", "thoughts?", "how's this outfit")
+- rate_outfit: User explicitly wants numerical rating/score (e.g., "rate my outfit", "give me a score", "rate this", "score out of 10")
+- generate_outfit: User wants outfit suggestions/creation
+- refine_outfit: User wants to MODIFY the last suggestion - "something different", "more casual", "less formal", "try again", "another option" (valid in generation/rating flow)
+- select_previous: User wants to go back to an earlier suggestion - "the first one", "go back", "the previous one", "second option" (valid in generation flow)
+- reject_item: User wants to REPLACE a specific item with something else - "change the top", "different pants", "switch the shoes", "not that shirt", "can you change the pants", "something else for the top" (valid in generation/rating flow)
+- suggest_improvements: User wants styling tips or feedback on their OWN outfit from a photo (NOT changing generated items)
+- find_complementary: User wants items that match something specific
+- add_to_closet: User wants to save current item/outfit
+- remove_from_closet: User wants to delete an item
+- get_item_info: User asking about details of a specific item
+- show_closet: User wants to see their wardrobe
+- general_chat: ONLY greetings (hi, hey, hello), thanks, goodbyes, confirmations (yes, ok, sure) - NO outfit-related statements
+- small_talk: Casual conversation, sharing feelings/emotions, personal updates (e.g., "I had a bad day", "feeling tired", "excited for my date", "just got promoted")
+- fashion_question: General fashion advice or knowledge questions NOT about their current outfit (e.g., "what colors match with navy?", "how do I style a leather jacket?", "what's business casual?", "tell me about denim jackets")
+- unclear: Cannot determine what user wants - LAST RESORT only
+
+For each intent found, extract relevant parameters:
+- seed_item: Specific item mentioned (e.g., "grey hoodie", "that top")
+- occasion: Event type (date, work, casual, formal, party)
+- category: Item category (pants, shoes, upper_clothes, etc.)
+- color: Color preference mentioned
+- style: Style preference (casual, formal, streetwear, cozy)
+- season: Season mentioned (winter, summer, fall, spring)
+- weather: Weather mentioned (rainy, cold, hot)
+- formality_adjustment: For refine_outfit - "more_casual", "more_formal", or null
+- selection_index: For select_previous - which suggestion (1=first, 2=second, etc.)
+- rejected_category: For reject_item - which item category to reject (e.g., "upper_clothes", "pants", "shoes")
+
+IMPORTANT:
+- If user asks "how do I look", "what do you think", "does this work" -> analyze_outfit (general feedback)
+- If user says "rate my outfit", "give me a score", "rate this" -> rate_outfit (explicit numerical rating)
+- If user shares emotions/personal things -> small_talk (e.g., "I'm nervous", "had a rough day")
+- If user asks fashion knowledge questions -> fashion_question (e.g., "what matches navy?", "how to wear blazers?")
+- "change the top", "switch the pants", "different shoes", "can you change the X" -> reject_item (user wants to REPLACE an item in the suggestion)
+- "something different", "try again", "another one", "more casual" -> refine_outfit (user wants a NEW outfit)
+- "the first one", "go back to option 2" -> select_previous with selection_index
+- suggest_improvements is for feedback on user's OWN photo/outfit, NOT for changing Mira's suggestions
+- If multiple intents, order by logical execution priority (1 = first)
+- Extract all parameters mentioned in the request
+- For vague references like "that one", "it", note in params
+- Only use unclear if NOTHING fits - it's the absolute last resort
+
+Respond with ONLY valid JSON array, no other text:
+[
+  {{
+    "intent": "intent_name",
+    "params": {{"key": "value"}},
+    "priority": 1
+  }}
+]"""
+
+    try:
+        # Call OpenAI
+        client = OpenAIClient()
+        response = client.analyze_with_text(
+            prompt=prompt,
+            max_tokens=250,
+            temperature=0.2  # Low temp for more consistent classification
+        )
+        
+        # Parse JSON response
+        response_text = response.get('response', '[]')
+        
+        # Extract JSON from markdown code blocks if present
+        if '```json' in response_text:
+            import re
+            json_match = re.search(r'```json\s*\n(.*?)\n```', response_text, re.DOTALL)
+            if json_match:
+                response_text = json_match.group(1)
+        elif '```' in response_text:
+            # Try plain code blocks
+            import re
+            json_match = re.search(r'```\s*\n(.*?)\n```', response_text, re.DOTALL)
+            if json_match:
+                response_text = json_match.group(1)
+        
+        # Parse JSON
+        intents = json.loads(response_text.strip())
+        
+        # Validate structure
+        if not isinstance(intents, list):
+            logger.error(f"Invalid intent format: {intents}")
+            return [{'intent': 'unclear', 'params': {}, 'priority': 1}]
+        
+        # Ensure all required fields
+        validated_intents = []
+        for intent_data in intents:
+            if not isinstance(intent_data, dict) or 'intent' not in intent_data:
+                continue
+            
+            validated_intents.append({
+                'intent': intent_data.get('intent', 'unclear'),
+                'params': intent_data.get('params', {}),
+                'priority': intent_data.get('priority', 999)
+            })
+        
+        # Sort by priority
+        validated_intents.sort(key=lambda x: x['priority'])
+        
+        if not validated_intents:
+            logger.warning("No valid intents parsed, returning unclear")
+            return [{'intent': 'unclear', 'params': {}, 'priority': 1}]
+        
+        logger.info(f"Classified {len(validated_intents)} intent(s): {[i['intent'] for i in validated_intents]}")
+        return validated_intents
+        
+    except json.JSONDecodeError as e:
+        logger.error(f"Failed to parse intent JSON: {e}")
+        logger.error(f"Response was: {response_text}")
+        return [{'intent': 'unclear', 'params': {}, 'priority': 1}]
+        
+    except Exception as e:
+        logger.error(f"Intent classification failed: {e}")
+        return [{'intent': 'unclear', 'params': {}, 'priority': 1}]
+
+
+def classify_chat_type(user_input: str) -> str:
+    """
+    Classify general chat type (greeting, thanks, etc.) without OpenAI.
+    Used as fallback for simple conversational patterns.
+    
+    IMPORTANT: Only matches SHORT, simple phrases to avoid false positives.
+    Complex requests should fall through to OpenAI classification.
+    
+    Args:
+        user_input: User's message
+    
+    Returns:
+        Chat type: 'greeting', 'thanks', 'goodbye', 'confirmation', or 'unknown'
+    """
+    text = user_input.lower().strip()
+    
+    # Remove punctuation for comparison
+    import string
+    text_clean = text.rstrip(string.punctuation)
+    
+    # Greetings - exact matches or starts with
+    greeting_patterns = ['hi', 'hey', 'hello', 'hi mira', 'hey mira', 'hello mira', 
+                        'good morning', 'good afternoon', 'good evening', 'sup', "what's up"]
+    for pattern in greeting_patterns:
+        if text_clean == pattern or (len(text_clean) <= 15 and text_clean.startswith(pattern + ' ')):
+            return 'greeting'
+    
+    # Thanks - exact matches
+    thanks_patterns = ['thanks', 'thank you', 'thanks mira', 'thank you mira', 'thx', 'ty', 'appreciate it']
+    if text_clean in thanks_patterns:
+        return 'thanks'
+    
+    # Goodbyes - exact matches
+    goodbye_patterns = ['bye', 'goodbye', 'see you', 'talk later', 'gotta go', 'bye mira', 'see ya']
+    if text_clean in goodbye_patterns:
+        return 'goodbye'
+    
+    # Confirmations - exact matches only
+    confirmation_patterns = ['yes', 'yeah', 'yep', 'sure', 'ok', 'okay', 'sounds good', 'perfect', 'yup']
+    if text_clean in confirmation_patterns:
+        return 'confirmation'
+    
+    return 'unknown'

@@ -1,0 +1,795 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Image, Alert } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Camera, CameraView } from 'expo-camera';
+import { Track } from 'livekit-client';
+import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera } from 'lucide-react-native';
+import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS } from 'react-native-reanimated';
+import { GestureDetector, Gesture } from 'react-native-gesture-handler';
+import { MiraOrb } from '../components/MiraOrb';
+import { Button } from '../components/ui/Button';
+import { useTheme } from '../theme/ThemeContext';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useSidebar } from '../navigation/RootNavigator';
+import { useLiveKit, ConnectionStatus, AgentState } from '../hooks/useLiveKit';
+import { VideoView } from '@livekit/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { outfitService } from '../services/api/outfit.service';
+
+interface Message {
+  role: 'user' | 'mira';
+  text: string;
+}
+
+export function LiveScreen() {
+  const { colors, colorScheme } = useTheme();
+  const sidebarContext = useSidebar();
+  const { setSidebarVisible, setActiveScreen } = sidebarContext;
+  const [showGreeting, setShowGreeting] = useState(false);
+  const [hasPermission, setHasPermission] = useState<boolean | null>(null);
+  const [videoError, setVideoError] = useState<string | null>(null);
+  const [isVisualizingOutfit, setIsVisualizingOutfit] = useState(false);
+  const [isSavingOutfit, setIsSavingOutfit] = useState(false);
+  const [visualizedImage, setVisualizedImage] = useState<string | null>(null);
+  
+  // Feature flag: disable VideoView if it causes issues
+  const USE_LIVEKIT_VIDEO = true; // Set to false to disable VideoView completely
+
+  // LiveKit integration
+  const {
+    connectionStatus,
+    error,
+    room,
+    localParticipant,
+    remoteParticipants,
+    agentState,
+    agentTranscript,
+    userTranscript,
+    isVideoEnabled,
+    isAudioEnabled,
+    toggleVideo,
+    toggleAudio,
+    flipCamera,
+    connect,
+    disconnect,
+    audioLevel,
+    currentOutfit,
+    dismissOutfit,
+  } = useLiveKit();
+
+  // Map agent state to orb state
+  const getOrbState = (): 'idle' | 'listening' | 'thinking' => {
+    switch (agentState) {
+      case 'listening':
+        return 'listening';
+      case 'thinking':
+        return 'thinking';
+      case 'speaking':
+        return 'idle'; // Orb pulses during speaking
+      default:
+        return 'idle';
+    }
+  };
+
+  // Build conversation from transcripts
+  const conversation: Message[] = [];
+  if (userTranscript) {
+    conversation.push({ role: 'user', text: userTranscript });
+  }
+  if (agentTranscript) {
+    conversation.push({ role: 'mira', text: agentTranscript });
+  }
+
+  useEffect(() => {
+    setActiveScreen('Live');
+    console.log('LiveScreen mounted, sidebar context:', sidebarContext);
+    
+    // Check if user has seen greeting before
+    (async () => {
+      try {
+        const hasSeenGreeting = await AsyncStorage.getItem('hasSeenMiraGreeting');
+        if (!hasSeenGreeting) {
+          setShowGreeting(true);
+        }
+      } catch (error) {
+        console.error('Error loading greeting status:', error);
+      }
+    })();
+    
+    // Request camera permissions
+    (async () => {
+      const { status } = await Camera.requestCameraPermissionsAsync();
+      setHasPermission(status === 'granted');
+    })();
+  }, []);
+
+  // Manage camera state based on active screen
+  useEffect(() => {
+    const manageCameraState = async () => {
+      // Only manage camera if we're connected to LiveKit
+      if (connectionStatus !== 'connected' || !room?.localParticipant) {
+        return;
+      }
+
+      const isOnLiveScreen = sidebarContext.activeScreen === 'Live';
+      
+      if (isOnLiveScreen && !isVideoEnabled) {
+        // Re-enable camera when returning to Live screen
+        console.log('Returning to Live screen - enabling camera');
+        // Small delay to ensure UI updates smoothly
+        setTimeout(async () => {
+          await room.localParticipant.setCameraEnabled(true);
+        }, 100);
+      } else if (!isOnLiveScreen && isVideoEnabled) {
+        // Disable camera when leaving Live screen (but keep mic enabled)
+        console.log(`Navigating to ${sidebarContext.activeScreen} - disabling camera`);
+        await room.localParticipant.setCameraEnabled(false);
+      }
+    };
+
+    manageCameraState();
+  }, [sidebarContext.activeScreen, connectionStatus, room, isVideoEnabled]);
+
+  const handleConnect = async () => {
+    if (connectionStatus === 'connected') {
+      await disconnect();
+    } else {
+      await connect();
+      // Save that user has seen greeting
+      try {
+        await AsyncStorage.setItem('hasSeenMiraGreeting', 'true');
+      } catch (error) {
+        console.error('Error saving greeting status:', error);
+      }
+      setShowGreeting(false);
+    }
+  };
+
+  const handleVisualizeOutfit = async () => {
+    if (!currentOutfit || currentOutfit.length === 0) return;
+    
+    setIsVisualizingOutfit(true);
+    try {
+      const itemIds = currentOutfit.map(item => item.item_id);
+      console.log('Visualizing outfit with itemIds:', itemIds);
+      const result = await outfitService.visualizeOutfit({ itemIds });
+      console.log('Visualize result:', result);
+      
+      if (result.success && result.image) {
+        setVisualizedImage(result.image);
+      } else {
+        Alert.alert('Error', result.error || 'Failed to visualize outfit');
+      }
+    } catch (error: any) {
+      console.error('Error visualizing outfit:', error);
+      Alert.alert('Error', error.message || 'Failed to visualize outfit');
+    } finally {
+      setIsVisualizingOutfit(false);
+    }
+  };
+
+  const handleSaveOutfit = async () => {
+    if (!currentOutfit || currentOutfit.length === 0) return;
+    
+    setIsSavingOutfit(true);
+    try {
+      const itemIds = currentOutfit.map(item => item.item_id);
+      await outfitService.createOutfit({
+        name: `Mira's ${currentOutfit[0]?.display_name || 'Outfit'}`,
+        itemIds: itemIds,
+      });
+      
+      Alert.alert('Saved!', 'Outfit saved to your wardrobe');
+      
+      // Auto-dismiss after 2 seconds
+      setTimeout(() => {
+        dismissOutfit();
+        setVisualizedImage(null);
+      }, 2000);
+    } catch (error: any) {
+      console.error('Error saving outfit:', error);
+      Alert.alert('Error', 'Failed to save outfit');
+    } finally {
+      setIsSavingOutfit(false);
+    }
+  };
+
+  // Get local video track for preview
+  const localVideoTrack = localParticipant?.getTrackPublications()
+    .find((pub) => pub.track?.kind === 'video')?.track;
+
+  // Debug video track state
+  useEffect(() => {
+    if (connectionStatus === 'connected' && isVideoEnabled) {
+      console.log('Video state debug:', {
+        localParticipant: !!localParticipant,
+        videoTrack: !!localVideoTrack,
+        trackType: localVideoTrack?.kind,
+        trackEnabled: localVideoTrack?.isMuted === false
+      });
+    }
+  }, [connectionStatus, isVideoEnabled, localParticipant, localVideoTrack]);
+
+  // Double tap gesture to flip camera
+  // Using maxDeltaX/Y to prevent accidental triggers from drags
+  // Using runOnJS to ensure state updates happen on JS thread
+  const doubleTap = Gesture.Tap()
+    .numberOfTaps(2)
+    .maxDuration(300)  // Must complete within 300ms
+    .maxDelay(200)     // Taps must be within 200ms of each other
+    .maxDeltaX(20)     // Allow small movement between taps
+    .maxDeltaY(20)
+    .onStart(() => {
+      console.log('[DoubleTap] Gesture started');
+    })
+    .onEnd(() => {
+      console.log('[DoubleTap] Gesture detected!');
+      if (connectionStatus === 'connected' && isVideoEnabled) {
+        console.log('[DoubleTap] Calling flipCamera...');
+        runOnJS(flipCamera)();
+      } else {
+        console.log('[DoubleTap] Cannot flip: not connected or video disabled', {
+          connectionStatus,
+          isVideoEnabled
+        });
+      }
+    })
+    .onFinalize(() => {
+      console.log('[DoubleTap] Gesture finalized');
+    });
+
+  // Swipe down gesture to dismiss outfit
+  const swipeDown = Gesture.Pan()
+    .activeOffsetY(10)  // Start recognizing after 10px vertical movement
+    .failOffsetY(-10)   // Fail if swiping up
+    .onEnd((event) => {
+      // Only allow swipe down (positive y velocity)
+      if (event.translationY > 100 && event.velocityY > 500) {
+        dismissOutfit();
+        setVisualizedImage(null);
+      }
+    });
+
+  // Permission check
+  if (hasPermission === null) {
+    return (
+      <View className="flex-1 bg-[#1C1C20] items-center justify-center">
+        <ActivityIndicator color="#A2A7F2" size="large" />
+        <Text className="text-[#E6E5E1] mt-4">Requesting camera permission...</Text>
+      </View>
+    );
+  }
+
+  if (hasPermission === false) {
+    return (
+      <View className="flex-1 bg-[#1C1C20] items-center justify-center px-6">
+        <Text className="text-[#E6E5E1] text-center mb-4">Camera access is required for Mira to see your outfits</Text>
+        <TouchableOpacity
+          onPress={async () => {
+            const { status } = await Camera.requestCameraPermissionsAsync();
+            setHasPermission(status === 'granted');
+          }}
+          className="bg-[#A2A7F2] px-6 py-3 rounded-full"
+        >
+          <Text className="text-[#F7F6F3] font-semibold">Grant Permission</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View className="flex-1 bg-[#1C1C20]">
+        {/* Camera Background - LiveKit video track or fallback */}
+        {/* Wrap video area with double-tap gesture */}
+        <GestureDetector gesture={doubleTap}>
+          <View 
+            key={`video-${isVideoEnabled}`}
+            style={{ 
+              position: 'absolute', 
+              top: 0, 
+              left: 0, 
+              right: 0, 
+              height: currentOutfit && currentOutfit.length > 0 
+                ? (visualizedImage ? '25%' : '50%') 
+                : '100%',
+            }}
+          >
+            {connectionStatus === 'connected' && isVideoEnabled ? (
+              (() => {
+                try {
+                  // Try LiveKit VideoView if enabled, track is available and no previous error
+                  if (USE_LIVEKIT_VIDEO && !videoError && localVideoTrack && localVideoTrack.kind === 'video') {
+                    return (
+                      <VideoView
+                        style={{ flex: 1 }}
+                        videoTrack={localVideoTrack as any}
+                        mirror={true}
+                      />
+                    );
+                  } else {
+                    // Fallback to CameraView
+                    console.log('Using CameraView fallback:', { 
+                      useVideoFlag: USE_LIVEKIT_VIDEO,
+                      videoError, 
+                      hasTrack: !!localVideoTrack,
+                      trackKind: localVideoTrack?.kind 
+                    });
+                    return (
+                      <CameraView
+                        style={StyleSheet.absoluteFill}
+                        facing="front"
+                      />
+                    );
+                  }
+                } catch (error: any) {
+                  console.error('Video rendering error:', error);
+                  setVideoError(error?.message || 'Video render failed');
+                  return (
+                    <CameraView
+                      style={StyleSheet.absoluteFill}
+                      facing="front"
+                    />
+                  );
+                }
+              })()
+            ) : (
+              <LinearGradient
+                colors={['#1C1C20', '#0D0D0F', '#1C1C20']}
+                style={StyleSheet.absoluteFill}
+              />
+            )}
+          </View>
+        </GestureDetector>
+
+      <SafeAreaView className="flex-1" pointerEvents="box-none">
+        {/* Menu Button */}
+        <View style={{ position: 'absolute', top: 60, left: 16, zIndex: 9999 }} pointerEvents="box-none">
+          <TouchableOpacity 
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: 24,
+              backgroundColor: 'rgba(13, 13, 15, 0.4)',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+            onPress={() => {
+              console.log('Menu button pressed');
+              setSidebarVisible(true);
+            }}
+          >
+            <Menu color="#F7F6F3" size={24} />
+          </TouchableOpacity>
+        </View>
+
+        {/* Greeting Overlay */}
+        {showGreeting && (
+          <Animated.View
+            entering={FadeIn}
+            exiting={FadeOut}
+            className="absolute inset-0 z-40 items-center justify-center px-6 bg-charcoal/60"
+          >
+            <Pressable
+              className="absolute inset-0"
+              onPress={() => setShowGreeting(false)}
+            />
+            <Animated.View
+              entering={SlideInDown.springify()}
+              className="bg-[#F7F6F3] rounded-3xl p-10 shadow-2xl border border-[#E6E5E1] mx-6"
+            >
+              <Text className="text-2xl font-semibold text-[#0D0D0F] mb-3 text-center">
+                Hi, I'm Mira
+              </Text>
+              <Text className="text-[#1C1C20] mb-8 text-center">
+                Your AI fashion stylist, ready to help you look amazing every day
+              </Text>
+
+              <View className="items-center gap-5">
+                <View className="flex-row items-center gap-2 px-5 py-3 rounded-full bg-[#A2A7F2]/10 border border-[#A2A7F2]/30">
+                  <Mic color="#A2A7F2" size={16} />
+                  <Text className="text-[#0D0D0F]">
+                    Tap the orb to start
+                  </Text>
+                </View>
+
+                <TouchableOpacity
+                  onPress={async () => {
+                    try {
+                      await AsyncStorage.setItem('hasSeenMiraGreeting', 'true');
+                    } catch (error) {
+                      console.error('Error saving greeting status:', error);
+                    }
+                    setShowGreeting(false);
+                  }}
+                  className="w-full rounded-full h-12 bg-[#A2A7F2] items-center justify-center shadow-lg"
+                >
+                  <Text className="text-[#F7F6F3] font-semibold">Get Started</Text>
+                </TouchableOpacity>
+              </View>
+            </Animated.View>
+          </Animated.View>
+        )}
+
+        {/* Conversation Bubbles */}
+        {conversation.length > 0 && (
+          <ScrollView
+            className="absolute top-24 left-0 right-0 px-6 z-10"
+            contentContainerStyle={{ gap: 12 }}
+          >
+            {conversation.map((message, index) => (
+              <Animated.View
+                key={index}
+                entering={FadeIn.delay(index * 200)}
+                className={`flex-row ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
+              >
+                <View
+                  className={`max-w-[80%] p-5 rounded-2xl shadow-lg ${
+                    message.role === 'user'
+                      ? 'bg-[#E6E5E1] rounded-tr-sm'
+                      : 'bg-[#A2A7F2] rounded-tl-sm'
+                  }`}
+                >
+                  <Text
+                    className={
+                      message.role === 'user'
+                        ? 'text-[#0D0D0F]'
+                        : 'text-[#F7F6F3]'
+                    }
+                  >
+                    {message.text}
+                  </Text>
+                </View>
+              </Animated.View>
+            ))}
+          </ScrollView>
+        )}
+
+        {/* Connection Error */}
+        {error && (
+          <Animated.View
+            entering={FadeIn}
+            className="absolute top-24 left-6 right-6 z-10"
+          >
+            <View className="bg-red-500/90 rounded-xl p-4">
+              <Text className="text-white text-center">{error}</Text>
+            </View>
+          </Animated.View>
+        )}
+
+        {/* Video Error */}
+        {videoError && (
+          <Animated.View
+            entering={FadeIn}
+            className="absolute top-36 left-6 right-6 z-10"
+          >
+            <View className="bg-orange-500/90 rounded-xl p-4">
+              <Text className="text-white text-center">Video: {videoError}</Text>
+              <TouchableOpacity 
+                onPress={() => setVideoError(null)}
+                className="mt-2 bg-white/20 rounded px-3 py-1"
+              >
+                <Text className="text-white text-center text-sm">Retry</Text>
+              </TouchableOpacity>
+            </View>
+          </Animated.View>
+        )}
+
+        {/* Bottom Controls */}
+        <View className="absolute bottom-0 left-0 right-0 pb-16 pt-24 z-10">
+          <LinearGradient
+            colors={['rgba(13, 13, 15, 0)', 'rgba(13, 13, 15, 0.8)']}
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+          />
+
+          {/* Connection Status */}
+          {connectionStatus === 'connecting' && (
+            <View className="items-center mb-4">
+              <ActivityIndicator color="#A2A7F2" />
+              <Text className="text-[#E6E5E1]/70 mt-2">Connecting to Mira...</Text>
+            </View>
+          )}
+
+          {/* Help Text */}
+          {connectionStatus === 'disconnected' && !showGreeting && (
+            <Text className="text-center text-[#E6E5E1]/70 mb-8 px-6">
+              Tap the orb to connect with Mira
+            </Text>
+          )}
+
+          {connectionStatus === 'connected' && (
+            <Text className="text-center text-[#E6E5E1]/50 mb-6 px-6">
+              {agentState === 'listening' ? "I'm listening..." : 
+               agentState === 'thinking' ? "Let me think..." :
+               agentState === 'speaking' ? "Speaking..." :
+               "Tap the orb to disconnect"}
+            </Text>
+          )}
+
+          {/* Mira Orb */}
+          <View className="items-center">
+            <MiraOrb
+              state={getOrbState()}
+              size="lg"
+              onPress={handleConnect}
+              audioLevel={audioLevel}
+            />
+          </View>
+
+          {/* Media Controls - show when connected */}
+          {connectionStatus === 'connected' && (
+            <Animated.View 
+              entering={FadeIn}
+              className="flex-row justify-center gap-4 mt-6"
+            >
+              <TouchableOpacity
+                onPress={toggleAudio}
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 24,
+                  backgroundColor: isAudioEnabled ? 'rgba(162, 167, 242, 0.3)' : 'rgba(239, 68, 68, 0.3)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {isAudioEnabled ? (
+                  <Mic color="#F7F6F3" size={24} />
+                ) : (
+                  <MicOff color="#EF4444" size={24} />
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={toggleVideo}
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 24,
+                  backgroundColor: isVideoEnabled ? 'rgba(162, 167, 242, 0.3)' : 'rgba(239, 68, 68, 0.3)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {isVideoEnabled ? (
+                  <Video color="#F7F6F3" size={24} />
+                ) : (
+                  <VideoOff color="#EF4444" size={24} />
+                )}
+              </TouchableOpacity>
+            </Animated.View>
+          )}
+        </View>
+
+        {/* Flip Camera Button - Bottom Right (iPhone style) */}
+        {connectionStatus === 'connected' && isVideoEnabled && (
+          <Animated.View
+            entering={FadeIn}
+            style={{
+              position: 'absolute',
+              bottom: 32,
+              right: 24,
+              zIndex: 20,
+            }}
+          >
+            <TouchableOpacity
+              onPress={() => {
+                console.log('Flip button pressed');
+                flipCamera();
+              }}
+              style={{
+                width: 48,
+                height: 48,
+                borderRadius: 24,
+                backgroundColor: 'rgba(13, 13, 15, 0.6)',
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderWidth: 1,
+                borderColor: 'rgba(230, 229, 225, 0.1)',
+              }}
+            >
+              <SwitchCamera color="#F7F6F3" size={24} />
+            </TouchableOpacity>
+          </Animated.View>
+        )}
+
+        {/* Outfit Preview Section */}
+        {currentOutfit && currentOutfit.length > 0 && (
+          <GestureDetector gesture={swipeDown}>
+            <Animated.View
+              entering={SlideInDown.duration(400)}
+              exiting={SlideOutDown.duration(300)}
+              style={{
+                position: 'absolute',
+                bottom: 0,
+                left: 0,
+                right: 0,
+                backgroundColor: colors.card,
+                borderTopLeftRadius: 24,
+                borderTopRightRadius: 24,
+                paddingTop: 20,
+                paddingBottom: 40,
+                paddingHorizontal: 20,
+                zIndex: 30,
+                shadowColor: '#000',
+                shadowOffset: { width: 0, height: -4 },
+                shadowOpacity: 0.3,
+                shadowRadius: 12,
+                elevation: 10,
+              }}
+            >
+            {/* Close Button */}
+            <TouchableOpacity
+              onPress={() => {
+                dismissOutfit();
+                setVisualizedImage(null);
+              }}
+              style={{
+                position: 'absolute',
+                top: 16,
+                right: 16,
+                width: 32,
+                height: 32,
+                borderRadius: 16,
+                backgroundColor: colors.secondary,
+                alignItems: 'center',
+                justifyContent: 'center',
+                zIndex: 10,
+              }}
+            >
+              <X size={18} color={colors.foreground} />
+            </TouchableOpacity>
+
+            <Text 
+              style={{ 
+                color: colors.foreground, 
+                fontSize: 18, 
+                fontWeight: '600',
+                marginBottom: 16,
+              }}
+            >
+              Your Outfit
+            </Text>
+
+            <ScrollView 
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingBottom: 10 }}
+            >
+            {/* Outfit Items */}
+            <View style={{ flexDirection: 'row', gap: 12, marginBottom: 20 }}>
+              {currentOutfit.map((item, index) => (
+                <View 
+                  key={`${item.item_id}-${index}`}
+                  style={{ flex: 1, alignItems: 'center' }}
+                >
+                  <View
+                    style={{
+                      width: '100%',
+                      aspectRatio: 3/4,
+                      borderRadius: 16,
+                      backgroundColor: colors.secondary,
+                      overflow: 'hidden',
+                      marginBottom: 8,
+                    }}
+                  >
+                    <Image
+                      source={{ uri: `data:image/jpeg;base64,${item.image}` }}
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                      }}
+                      resizeMode="cover"
+                    />
+                  </View>
+                  <Text
+                    style={{
+                      color: colors.foreground,
+                      fontSize: 13,
+                      fontWeight: '500',
+                      textAlign: 'center',
+                    }}
+                    numberOfLines={2}
+                  >
+                    {item.display_name}
+                  </Text>
+                </View>
+              ))}
+            </View>
+            {/* Visualization Display */}
+            {visualizedImage && (
+              <View style={{ marginBottom: 20 }}>
+                <Text 
+                  style={{ 
+                    color: colors.foreground, 
+                    fontSize: 16, 
+                    fontWeight: '600',
+                    marginBottom: 12,
+                  }}
+                >
+                  Composed Outfit
+                </Text>
+                <View
+                  style={{
+                    width: '100%',
+                    aspectRatio: 3/4,
+                    borderRadius: 20,
+                    backgroundColor: colors.secondary,
+                    overflow: 'hidden',
+                  }}
+                >
+                  <Image
+                    source={{ uri: `data:image/png;base64,${visualizedImage}` }}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                    }}
+                    resizeMode="contain"
+                  />
+                </View>
+              </View>
+            )}
+            {/* Action Buttons */}
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              {!visualizedImage && (
+                <TouchableOpacity
+                  onPress={handleVisualizeOutfit}
+                  disabled={isVisualizingOutfit}
+                  style={{
+                  flex: 1,
+                  backgroundColor: colors.primary,
+                  paddingVertical: 14,
+                  borderRadius: 12,
+                  alignItems: 'center',
+                  opacity: isVisualizingOutfit ? 0.6 : 1,
+                  flexDirection: 'row',
+                  justifyContent: 'center',
+                }}
+              >
+                {isVisualizingOutfit && (
+                  <ActivityIndicator 
+                    size="small" 
+                    color={colors.primaryForeground} 
+                    style={{ marginRight: 8 }} 
+                  />
+                )}
+                <Text style={{ color: colors.primaryForeground, fontWeight: '600', fontSize: 15 }}>
+                  {isVisualizingOutfit ? 'Visualizing...' : 'Visualize'}
+                </Text>
+              </TouchableOpacity>
+              )}
+
+              <TouchableOpacity
+                onPress={handleSaveOutfit}
+                disabled={isSavingOutfit}
+                style={{
+                  flex: 1,
+                  backgroundColor: colors.secondary,
+                  paddingVertical: 14,
+                  borderRadius: 12,
+                  alignItems: 'center',
+                  opacity: isSavingOutfit ? 0.6 : 1,
+                  flexDirection: 'row',
+                  justifyContent: 'center',
+                }}
+              >
+                {isSavingOutfit && (
+                  <ActivityIndicator 
+                    size="small" 
+                    color={colors.foreground} 
+                    style={{ marginRight: 8 }} 
+                  />
+                )}
+                <Text style={{ color: colors.foreground, fontWeight: '600', fontSize: 15 }}>
+                  {isSavingOutfit ? 'Saving...' : 'Save'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+            </ScrollView>
+            </Animated.View>
+          </GestureDetector>
+        )}
+      </SafeAreaView>
+    </View>
+    </View>
+  );
+}

@@ -1,0 +1,279 @@
+"""
+Authentication and security utilities for Mira API.
+Handles JWT token creation/validation, password hashing, and user authentication.
+"""
+
+import os
+import hashlib
+import secrets
+from datetime import datetime, timedelta
+from typing import Optional, Tuple
+from pathlib import Path
+
+import jwt
+from passlib.context import CryptContext
+from fastapi import HTTPException, Depends, status
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+# Load environment variables
+from dotenv import load_dotenv
+env_path = Path(__file__).parent.parent / '.env'
+load_dotenv(env_path)
+
+# JWT Configuration
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", secrets.token_urlsafe(32))
+JWT_ALGORITHM = "HS256"
+JWT_ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
+JWT_REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("JWT_REFRESH_TOKEN_EXPIRE_DAYS", "7"))
+
+# Password hashing
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+# HTTP Bearer security scheme
+security = HTTPBearer()
+
+
+def hash_password(password: str) -> str:
+    """Hash a password using bcrypt."""
+    return pwd_context.hash(password)
+
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    """Verify a password against its hash."""
+    return pwd_context.verify(plain_password, hashed_password)
+
+
+def create_access_token(
+    user_id: str,
+    email: str,
+    expires_delta: Optional[timedelta] = None
+) -> str:
+    """
+    Create a JWT access token.
+    
+    Args:
+        user_id: User UUID
+        email: User email
+        expires_delta: Optional custom expiration time
+    
+    Returns:
+        JWT token string
+    """
+    if expires_delta:
+        expire = datetime.utcnow() + expires_delta
+    else:
+        expire = datetime.utcnow() + timedelta(minutes=JWT_ACCESS_TOKEN_EXPIRE_MINUTES)
+    
+    payload = {
+        "sub": user_id,
+        "email": email,
+        "type": "access",
+        "exp": expire,
+        "iat": datetime.utcnow()
+    }
+    
+    return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+
+
+def create_refresh_token(
+    user_id: str,
+    expires_delta: Optional[timedelta] = None
+) -> Tuple[str, datetime, str]:
+    """
+    Create a JWT refresh token.
+    
+    Args:
+        user_id: User UUID
+        expires_delta: Optional custom expiration time
+    
+    Returns:
+        Tuple of (token, expiration datetime, token_hash for storage)
+    """
+    if expires_delta:
+        expire = datetime.utcnow() + expires_delta
+    else:
+        expire = datetime.utcnow() + timedelta(days=JWT_REFRESH_TOKEN_EXPIRE_DAYS)
+    
+    # Generate a unique token ID
+    jti = secrets.token_urlsafe(16)
+    
+    payload = {
+        "sub": user_id,
+        "type": "refresh",
+        "jti": jti,
+        "exp": expire,
+        "iat": datetime.utcnow()
+    }
+    
+    token = jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    
+    return token, expire, token_hash
+
+
+def decode_token(token: str) -> dict:
+    """
+    Decode and validate a JWT token.
+    
+    Args:
+        token: JWT token string
+    
+    Returns:
+        Decoded token payload
+    
+    Raises:
+        HTTPException: If token is invalid or expired
+    """
+    try:
+        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+        return payload
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token has expired",
+            headers={"WWW-Authenticate": "Bearer", "X-Error-Code": "AUTH_TOKEN_EXPIRED"}
+        )
+    except jwt.InvalidTokenError as e:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token",
+            headers={"WWW-Authenticate": "Bearer", "X-Error-Code": "AUTH_TOKEN_INVALID"}
+        )
+
+
+def get_token_hash(token: str) -> str:
+    """Get SHA256 hash of a token for storage/lookup."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security)
+) -> dict:
+    """
+    FastAPI dependency to get the current authenticated user from JWT token.
+    
+    Args:
+        credentials: HTTP Bearer credentials from request
+    
+    Returns:
+        Dict with user_id and email from token
+    
+    Raises:
+        HTTPException: If authentication fails
+    """
+    token = credentials.credentials
+    payload = decode_token(token)
+    
+    if payload.get("type") != "access":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token type",
+            headers={"WWW-Authenticate": "Bearer", "X-Error-Code": "AUTH_TOKEN_INVALID"}
+        )
+    
+    user_id = payload.get("sub")
+    email = payload.get("email")
+    
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token payload",
+            headers={"WWW-Authenticate": "Bearer", "X-Error-Code": "AUTH_TOKEN_INVALID"}
+        )
+    
+    return {"user_id": user_id, "email": email}
+
+
+async def get_current_user_optional(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(HTTPBearer(auto_error=False))
+) -> Optional[dict]:
+    """
+    FastAPI dependency to optionally get the current authenticated user.
+    Returns None if no valid token is provided (instead of raising an error).
+    Useful for endpoints that can work with or without authentication.
+    
+    Args:
+        credentials: HTTP Bearer credentials from request (optional)
+    
+    Returns:
+        Dict with user_id and email from token, or None if not authenticated
+    """
+    if credentials is None:
+        return None
+    
+    try:
+        token = credentials.credentials
+        payload = decode_token(token)
+        
+        if payload.get("type") != "access":
+            return None
+        
+        user_id = payload.get("sub")
+        email = payload.get("email")
+        
+        if not user_id:
+            return None
+        
+        return {"user_id": user_id, "email": email}
+    except HTTPException:
+        return None
+
+
+class RateLimiter:
+    """
+    Simple in-memory rate limiter.
+    For production, use Redis-based rate limiting.
+    """
+    
+    def __init__(self):
+        self._requests = {}
+    
+    def is_rate_limited(
+        self,
+        key: str,
+        limit: int,
+        window_seconds: int
+    ) -> Tuple[bool, int, int]:
+        """
+        Check if a key is rate limited.
+        
+        Args:
+            key: Identifier (e.g., user_id or IP)
+            limit: Maximum requests allowed
+            window_seconds: Time window in seconds
+        
+        Returns:
+            Tuple of (is_limited, remaining, reset_time)
+        """
+        now = datetime.utcnow()
+        window_start = now - timedelta(seconds=window_seconds)
+        
+        # Clean old entries
+        if key in self._requests:
+            self._requests[key] = [
+                ts for ts in self._requests[key]
+                if ts > window_start
+            ]
+        else:
+            self._requests[key] = []
+        
+        current_count = len(self._requests[key])
+        remaining = max(0, limit - current_count)
+        
+        # Calculate reset time
+        if self._requests[key]:
+            oldest = min(self._requests[key])
+            reset_time = int((oldest + timedelta(seconds=window_seconds) - now).total_seconds())
+        else:
+            reset_time = window_seconds
+        
+        if current_count >= limit:
+            return True, 0, reset_time
+        
+        # Record this request
+        self._requests[key].append(now)
+        return False, remaining - 1, reset_time
+
+
+# Global rate limiter instance
+rate_limiter = RateLimiter()

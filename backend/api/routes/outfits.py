@@ -1,0 +1,1138 @@
+"""
+Outfit management routes for Mira API.
+Handles outfit CRUD operations, AI-powered generation, and scheduling.
+"""
+
+from fastapi import APIRouter, HTTPException, status, Depends, Query
+from fastapi.responses import Response
+from typing import Dict, Any, Optional, List
+from datetime import datetime, date
+import logging
+import uuid
+import os
+from pathlib import Path
+import sys
+
+# Add backend to path
+backend_path = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(backend_path))
+
+from api.schemas import (
+    ApiResponse, CreateOutfitRequest, UpdateOutfitRequest, OutfitResponse,
+    RateOutfitRequest, GenerateOutfitRequest, RandomizeOutfitRequest,
+    ScheduleOutfitRequest, VisualizeOutfitRequest, VisualizeOutfitResponse,
+    VisualizeOutfitByItemsRequest
+)
+from api.auth import get_current_user, get_current_user_optional, rate_limiter
+from api.models import ScheduledOutfitModel
+from services.storage.closet_db import ClosetDatabase
+from methods.generation import create_outfit, suggest_complementary_items
+from methods.rating import score_outfit_from_items
+from methods.visualization import visualize_outfit
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/outfits", tags=["Outfit Management"])
+
+# Initialize services
+db = ClosetDatabase()
+scheduled_model = ScheduledOutfitModel()
+
+# Get API base URL for generating full image URLs
+def get_base_url() -> str:
+    """Get the public API base URL for generating full image URLs."""
+    return os.getenv('PUBLIC_API_URL', 'http://203.0.113.10:8000')
+
+
+def item_to_response(item: Dict, base_url: str = "") -> Dict:
+    """Convert database item to API response format."""
+    semantic_data = item.get('semantic_data', {}) or {}
+    
+    category_mapping = {
+        'upper_clothes': 'Tops',
+        'pants': 'Bottoms',
+        'dress': 'Dresses',
+        'outerwear': 'Outerwear',
+        'shoes': 'Shoes',
+        'accessories': 'Accessories'
+    }
+    
+    category = item.get('category', 'Unknown')
+    mapped_category = category_mapping.get(category.lower(), category)
+    
+    return {
+        "id": str(item['item_id']),
+        "userId": str(item['user_id']),
+        "name": item.get('name') or semantic_data.get('description', f"{item.get('color', '')} {category}".strip()),
+        "category": mapped_category,
+        "subcategory": item.get('subcategory') or semantic_data.get('type', ''),
+        "color": item.get('color') or semantic_data.get('primary_color', ''),
+        "secondaryColor": semantic_data.get('secondary_color'),
+        "pattern": semantic_data.get('pattern'),
+        "brand": item.get('brand'),
+        "size": item.get('size'),
+        "material": item.get('material') or semantic_data.get('material'),
+        "occasions": semantic_data.get('occasions', []),
+        "seasons": [item.get('season')] if item.get('season') else [],
+        "imageUrl": f"{base_url}/closet/items/{item['item_id']}/image",
+        "thumbnailUrl": f"{base_url}/closet/items/{item['item_id']}/thumbnail",
+        "purchaseDate": str(item['purchase_date']) if item.get('purchase_date') else None,
+        "purchasePrice": float(item['purchase_price']) if item.get('purchase_price') else None,
+        "notes": item.get('notes'),
+        "wearCount": item.get('wear_count', 0) or 0,
+        "lastWornDate": str(item['last_worn_date']) if item.get('last_worn_date') else None,
+        "isFavorite": item.get('is_favorite', False) or False,
+        "tags": semantic_data.get('tags', []) or [],
+        "createdAt": item['created_at'].isoformat() if item.get('created_at') else datetime.utcnow().isoformat(),
+        "updatedAt": item['updated_at'].isoformat() if item.get('updated_at') else datetime.utcnow().isoformat()
+    }
+
+
+def outfit_to_response(outfit: Dict, items: List[Dict], base_url: str = "") -> Dict:
+    """Convert database outfit to API response format."""
+    context = outfit.get('context', {}) or {}
+    
+    # Generate preview image URL if preview exists
+    preview_url = None
+    if outfit.get('preview_image'):
+        outfit_id = str(outfit['outfit_id'])
+        preview_url = f"{base_url}/outfits/{outfit_id}/preview-image"
+    
+    return {
+        "id": str(outfit['outfit_id']),
+        "userId": str(outfit['user_id']),
+        "name": outfit.get('name') or f"Outfit {str(outfit['outfit_id'])[:8]}",
+        "items": [item_to_response(item, base_url) for item in items],
+        "itemIds": [str(item['item_id']) for item in items],
+        "occasion": outfit.get('event'),
+        "season": outfit.get('season'),
+        "weather": outfit.get('weather'),
+        "notes": outfit.get('notes'),
+        "rating": outfit.get('rating'),
+        "wearCount": outfit.get('wear_count', 0) or 0,
+        "lastWornDate": str(outfit['last_worn_date']) if outfit.get('last_worn_date') else None,
+        "isFavorite": outfit.get('is_favorite', False) or False,
+        "isGenerated": outfit.get('is_generated', False) or False,
+        "tags": outfit.get('tags', []) or [],
+        "previewImageUrl": preview_url,
+        "createdAt": outfit['created_at'].isoformat() if outfit.get('created_at') else datetime.utcnow().isoformat(),
+        "updatedAt": outfit['updated_at'].isoformat() if outfit.get('updated_at') else datetime.utcnow().isoformat()
+    }
+
+
+@router.get("", response_model=ApiResponse)
+async def get_outfits(
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=100),
+    occasion: Optional[str] = None,
+    season: Optional[str] = None,
+    is_favorite: Optional[bool] = Query(None, alias="isFavorite"),
+    tags: Optional[str] = None,
+    sort_by: str = Query("createdAt", alias="sortBy"),
+    sort_order: str = Query("desc", alias="sortOrder"),
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get paginated list of user's outfits.
+    """
+    outfits = db.get_user_outfits(user_id=current_user["user_id"], limit=1000)
+    
+    # Apply filters
+    if occasion:
+        outfits = [o for o in outfits if o.get('event') == occasion]
+    
+    if season:
+        outfits = [o for o in outfits if o.get('season') == season]
+    
+    if is_favorite is not None:
+        outfits = [o for o in outfits if o.get('is_favorite', False) == is_favorite]
+    
+    if tags:
+        tag_list = [t.strip() for t in tags.split(',')]
+        outfits = [
+            o for o in outfits
+            if any(t in (o.get('tags') or []) for t in tag_list)
+        ]
+    
+    # Sort
+    sort_key_mapping = {
+        'createdAt': 'created_at',
+        'updatedAt': 'updated_at',
+        'name': 'name',
+        'rating': 'rating'
+    }
+    sort_key = sort_key_mapping.get(sort_by, 'created_at')
+    reverse = sort_order.lower() == 'desc'
+    outfits.sort(key=lambda x: x.get(sort_key) or datetime.min, reverse=reverse)
+    
+    # Pagination
+    total = len(outfits)
+    total_pages = (total + limit - 1) // limit
+    offset = (page - 1) * limit
+    paginated_outfits = outfits[offset:offset + limit]
+    
+    # Get items for each outfit
+    response_outfits = []
+    for outfit in paginated_outfits:
+        # Handle item_ids which could be a list, string (PostgreSQL array), or None
+        item_ids_raw = outfit.get('item_ids')
+        item_ids = []
+        
+        if item_ids_raw:
+            if isinstance(item_ids_raw, list):
+                item_ids = item_ids_raw
+            elif isinstance(item_ids_raw, str):
+                # PostgreSQL array comes as string like "{uuid1,uuid2,uuid3}"
+                # Remove braces and split by comma
+                item_ids_str = item_ids_raw.strip('{}')
+                if item_ids_str:
+                    item_ids = [id.strip() for id in item_ids_str.split(',') if id.strip()]
+            elif isinstance(item_ids_raw, dict):
+                # Sometimes might come as dict, skip it
+                item_ids = []
+        
+        items = []
+        for item_id in item_ids:
+            if item_id:  # Skip None/empty values
+                try:
+                    item = db.get_item(str(item_id))
+                    if item:
+                        items.append(item)
+                except Exception as e:
+                    logger.warning(f"Failed to get item {item_id}: {e}")
+                    continue
+        
+        response_outfits.append(outfit_to_response(outfit, items, get_base_url()))
+    
+    return {
+        "success": True,
+        "data": response_outfits,
+        "pagination": {
+            "page": page,
+            "limit": limit,
+            "total": total,
+            "totalPages": total_pages,
+            "hasMore": page < total_pages
+        }
+    }
+
+
+@router.get("/{outfit_id}/preview-image")
+async def get_outfit_preview_image(
+    outfit_id: str,
+    current_user: dict = Depends(get_current_user_optional)
+) -> Response:
+    """
+    Get outfit preview image.
+    """
+    outfit = db.get_outfit(outfit_id)
+    
+    if not outfit:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Outfit not found"
+        )
+    
+    # Verify ownership if user is authenticated
+    if current_user and str(outfit['user_id']) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    preview_image = db.get_outfit_preview_image(outfit_id)
+    
+    if not preview_image:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Preview image not found"
+        )
+    
+    return Response(
+        content=preview_image,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400"}
+    )
+
+
+@router.get("/{outfit_id}", response_model=ApiResponse)
+async def get_outfit(
+    outfit_id: str,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get a single outfit by ID.
+    """
+    outfit = db.get_outfit(outfit_id)
+    
+    if not outfit:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Outfit not found",
+            headers={"X-Error-Code": "OUTFIT_NOT_FOUND"}
+        )
+    
+    # Verify ownership
+    if str(outfit['user_id']) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    # Get items
+    item_ids = db.get_outfit_items(outfit_id)
+    items = []
+    for item_id in item_ids:
+        item = db.get_item(str(item_id))
+        if item:
+            items.append(item)
+    
+    return {
+        "success": True,
+        "data": outfit_to_response(outfit, items, get_base_url())
+    }
+
+
+@router.post("", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
+async def create_outfit_endpoint(
+    request: CreateOutfitRequest,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Create a new outfit manually.
+    """
+    # Verify all items belong to user and collect for preview generation
+    items = []
+    for item_id in request.item_ids:
+        item = db.get_item(item_id)
+        if not item:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Item {item_id} not found",
+                headers={"X-Error-Code": "ITEM_NOT_FOUND"}
+            )
+        if str(item['user_id']) != current_user["user_id"]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied to one or more items"
+            )
+        items.append(item)
+    
+    # Generate preview image
+    from methods.outfit_preview import generate_outfit_preview
+    preview_image = None
+    try:
+        preview_image = generate_outfit_preview(items)
+        if preview_image:
+            logger.info(f"Generated preview image: {len(preview_image)} bytes")
+    except Exception as e:
+        logger.error(f"Failed to generate preview image: {e}")
+    
+    # Create outfit with preview
+    outfit_id = db.create_outfit(
+        user_id=current_user["user_id"],
+        item_ids=request.item_ids,
+        event=request.occasion,
+        context={
+            "season": request.season,
+            "weather": request.weather,
+            "notes": request.notes,
+            "tags": request.tags
+        },
+        preview_image=preview_image
+    )
+    
+    # Update additional fields
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            UPDATE outfits 
+            SET name = %s, season = %s, weather = %s, notes = %s, tags = %s,
+                is_generated = %s, updated_at = %s
+            WHERE outfit_id = %s
+        """, (
+            request.name, request.season, request.weather, request.notes,
+            request.tags, False, datetime.utcnow(), outfit_id
+        ))
+    
+    # Get created outfit (items already fetched above)
+    outfit = db.get_outfit(outfit_id)
+    
+    logger.info(f"Outfit created: {outfit_id} for user {current_user['email']}")
+    
+    return {
+        "success": True,
+        "data": outfit_to_response(outfit, items, get_base_url()),
+        "message": "Outfit created successfully"
+    }
+
+
+@router.put("/{outfit_id}", response_model=ApiResponse)
+async def update_outfit_endpoint(
+    outfit_id: str,
+    request: UpdateOutfitRequest,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Update an existing outfit.
+    """
+    outfit = db.get_outfit(outfit_id)
+    
+    if not outfit:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Outfit not found",
+            headers={"X-Error-Code": "OUTFIT_NOT_FOUND"}
+        )
+    
+    # Verify ownership
+    if str(outfit['user_id']) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    # If updating items, verify ownership
+    if request.item_ids:
+        for item_id in request.item_ids:
+            item = db.get_item(item_id)
+            if not item:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Item {item_id} not found"
+                )
+            if str(item['user_id']) != current_user["user_id"]:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access denied to one or more items"
+                )
+        
+        # Update outfit items (delete existing, add new)
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM outfit_items WHERE outfit_id = %s", (outfit_id,))
+            for position, item_id in enumerate(request.item_ids, start=1):
+                cursor.execute(
+                    "INSERT INTO outfit_items (outfit_id, item_id, position) VALUES (%s, %s, %s)",
+                    (outfit_id, item_id, position)
+                )
+    
+    # Update outfit fields
+    updates = []
+    params = []
+    
+    if request.name is not None:
+        updates.append("name = %s")
+        params.append(request.name)
+    
+    if request.occasion is not None:
+        updates.append("event = %s")
+        params.append(request.occasion)
+    
+    if request.season is not None:
+        updates.append("season = %s")
+        params.append(request.season)
+    
+    if request.weather is not None:
+        updates.append("weather = %s")
+        params.append(request.weather)
+    
+    if request.notes is not None:
+        updates.append("notes = %s")
+        params.append(request.notes)
+    
+    if request.tags is not None:
+        updates.append("tags = %s")
+        params.append(request.tags)
+    
+    updates.append("updated_at = %s")
+    params.append(datetime.utcnow())
+    params.append(outfit_id)
+    
+    if updates:
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                f"UPDATE outfits SET {', '.join(updates)} WHERE outfit_id = %s",
+                params
+            )
+    
+    # Get updated outfit
+    updated_outfit = db.get_outfit(outfit_id)
+    item_ids = db.get_outfit_items(outfit_id)
+    items = [db.get_item(str(id)) for id in item_ids if db.get_item(str(id))]
+    
+    logger.info(f"Outfit updated: {outfit_id}")
+    
+    return {
+        "success": True,
+        "data": outfit_to_response(updated_outfit, items, get_base_url()),
+        "message": "Outfit updated successfully"
+    }
+
+
+@router.delete("/{outfit_id}", response_model=ApiResponse)
+async def delete_outfit(
+    outfit_id: str,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Delete an outfit.
+    """
+    outfit = db.get_outfit(outfit_id)
+    
+    if not outfit:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Outfit not found",
+            headers={"X-Error-Code": "OUTFIT_NOT_FOUND"}
+        )
+    
+    # Verify ownership
+    if str(outfit['user_id']) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    db.delete_outfit(outfit_id)
+    
+    logger.info(f"Outfit deleted: {outfit_id}")
+    
+    return {
+        "success": True,
+        "message": "Outfit deleted successfully"
+    }
+
+
+@router.post("/{outfit_id}/favorite", response_model=ApiResponse)
+async def toggle_outfit_favorite(
+    outfit_id: str,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Toggle favorite status for an outfit.
+    """
+    outfit = db.get_outfit(outfit_id)
+    
+    if not outfit:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Outfit not found",
+            headers={"X-Error-Code": "OUTFIT_NOT_FOUND"}
+        )
+    
+    # Verify ownership
+    if str(outfit['user_id']) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    # Toggle favorite
+    new_favorite = not (outfit.get('is_favorite', False) or False)
+    
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE outfits SET is_favorite = %s, updated_at = %s WHERE outfit_id = %s",
+            (new_favorite, datetime.utcnow(), outfit_id)
+        )
+    
+    # Get updated outfit
+    updated_outfit = db.get_outfit(outfit_id)
+    item_ids = db.get_outfit_items(outfit_id)
+    items = [db.get_item(str(id)) for id in item_ids if db.get_item(str(id))]
+    
+    return {
+        "success": True,
+        "data": outfit_to_response(updated_outfit, items, get_base_url())
+    }
+
+
+@router.post("/{outfit_id}/rate", response_model=ApiResponse)
+async def rate_outfit(
+    outfit_id: str,
+    request: RateOutfitRequest,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Rate an outfit.
+    """
+    outfit = db.get_outfit(outfit_id)
+    
+    if not outfit:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Outfit not found",
+            headers={"X-Error-Code": "OUTFIT_NOT_FOUND"}
+        )
+    
+    # Verify ownership
+    if str(outfit['user_id']) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    # Update rating
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE outfits SET rating = %s, updated_at = %s WHERE outfit_id = %s",
+            (request.rating, datetime.utcnow(), outfit_id)
+        )
+    
+    # Get updated outfit
+    updated_outfit = db.get_outfit(outfit_id)
+    item_ids = db.get_outfit_items(outfit_id)
+    items = [db.get_item(str(id)) for id in item_ids if db.get_item(str(id))]
+    
+    return {
+        "success": True,
+        "data": outfit_to_response(updated_outfit, items, get_base_url())
+    }
+
+
+@router.post("/generate", response_model=ApiResponse)
+async def generate_outfit(
+    request: GenerateOutfitRequest,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    AI-Powered Outfit Generation - Core feature for Mira AI.
+    
+    Generates outfit suggestions based on occasion, weather, and preferences.
+    """
+    # Rate limiting: 20 requests per minute
+    is_limited, remaining, reset_time = rate_limiter.is_rate_limited(
+        f"generate:{current_user['user_id']}", limit=20, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many generation requests",
+            headers={
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(reset_time),
+                "X-Error-Code": "RATE_LIMITED"
+            }
+        )
+    
+    try:
+        suggestions = []
+        
+        # Get user's closet items
+        user_items = db.get_user_items(user_id=current_user["user_id"])
+        
+        if not user_items:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No items in closet to generate outfits from"
+            )
+        
+        # Prepare preferences
+        style = None
+        color_prefs = None
+        exclude_ids = None
+        include_ids = None
+        
+        if request.preferences:
+            style = request.preferences.style
+            color_prefs = request.preferences.color_palette
+            exclude_ids = request.preferences.exclude_item_ids
+            include_ids = request.preferences.include_item_ids
+        
+        # Determine season from weather/temperature
+        season = None
+        if request.weather:
+            weather_to_season = {
+                'sunny': 'summer',
+                'hot': 'summer',
+                'cold': 'winter',
+                'rainy': 'fall'
+            }
+            season = weather_to_season.get(request.weather.lower())
+        
+        # Generate multiple outfit suggestions
+        for i in range(min(request.count, 5)):
+            try:
+                # Build a natural language prompt from the request parameters
+                prompt_parts = []
+                if request.occasion:
+                    prompt_parts.append(f"outfit for {request.occasion}")
+                if style:
+                    prompt_parts.append(f"in {style} style")
+                if season:
+                    prompt_parts.append(f"for {season}")
+                if request.weather:
+                    prompt_parts.append(f"in {request.weather} weather")
+                
+                user_prompt = " ".join(prompt_parts) if prompt_parts else "casual outfit"
+                
+                # Use existing generation method (synchronous, run in thread pool)
+                import asyncio
+                loop = asyncio.get_event_loop()
+                result = await loop.run_in_executor(
+                    None,
+                    lambda: create_outfit(
+                        user_id=current_user["user_id"],
+                        user_prompt=user_prompt,
+                        seed_items=include_ids or [],
+                        top_n_candidates=3,
+                        user_profile={
+                            "style_preferences": {"style": style} if style else {},
+                            "color_preferences": {"palette": color_prefs} if color_prefs else {}
+                        }
+                    )
+                )
+                
+                if result and not result.get('error') and result.get('items'):
+                    # result['items'] is a list of item dicts with item_id
+                    outfit_items = result['items']
+                    item_ids = [str(item.get('item_id')) for item in outfit_items]
+                    
+                    # Get full item details from database
+                    items = []
+                    for item_id in item_ids:
+                        item = db.get_item(item_id)
+                        if item:
+                            items.append(item)
+                    
+                    if items:
+                        # Create temporary outfit response
+                        suggestion = {
+                            "outfit": {
+                                "id": str(uuid.uuid4()),
+                                "userId": current_user["user_id"],
+                                "name": f"{request.occasion} Outfit {i+1}",
+                                "items": [item_to_response(item) for item in items],
+                                "itemIds": item_ids,
+                                "occasion": request.occasion,
+                                "season": season,
+                                "weather": request.weather,
+                                "isGenerated": True,
+                                "isFavorite": False,
+                                "wearCount": 0,
+                                "tags": [],
+                                "createdAt": datetime.utcnow().isoformat(),
+                                "updatedAt": datetime.utcnow().isoformat()
+                            },
+                            "matchScore": result.get('score', 0.8) * 100,
+                            "reasoning": result.get('reasoning', 'AI-generated outfit based on your preferences'),
+                            "styleNotes": ', '.join(result.get('strengths', [])) if result.get('strengths') else f'Great choice for {request.occasion}!',
+                            "alternatives": {}
+                        }
+                        suggestions.append(suggestion)
+                        
+            except Exception as e:
+                logger.warning(f"Failed to generate outfit {i+1}: {e}")
+                continue
+        
+        # If no suggestions generated, create a basic one from available items
+        if not suggestions:
+            # Simple fallback: pick random items
+            import random
+            tops = [i for i in user_items if i.get('category', '').lower() in ['upper_clothes', 'top', 'shirt']]
+            bottoms = [i for i in user_items if i.get('category', '').lower() in ['pants', 'bottoms', 'jeans', 'skirt']]
+            
+            if tops and bottoms:
+                top = random.choice(tops)
+                bottom = random.choice(bottoms)
+                
+                suggestion = {
+                    "outfit": {
+                        "id": str(uuid.uuid4()),
+                        "userId": current_user["user_id"],
+                        "name": f"{request.occasion} Outfit",
+                        "items": [item_to_response(top), item_to_response(bottom)],
+                        "itemIds": [str(top['item_id']), str(bottom['item_id'])],
+                        "occasion": request.occasion,
+                        "isGenerated": True,
+                        "isFavorite": False,
+                        "wearCount": 0,
+                        "tags": [],
+                        "createdAt": datetime.utcnow().isoformat(),
+                        "updatedAt": datetime.utcnow().isoformat()
+                    },
+                    "matchScore": 70,
+                    "reasoning": "Basic outfit suggestion from your closet",
+                    "styleNotes": f"A simple combination for {request.occasion}",
+                    "alternatives": {}
+                }
+                suggestions.append(suggestion)
+        
+        return {
+            "success": True,
+            "data": {
+                "suggestions": suggestions,
+                "styleAdvice": f"For {request.occasion}, consider coordinating colors and maintaining a cohesive style."
+            }
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Outfit generation failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Outfit generation failed",
+            headers={"X-Error-Code": "AI_SERVICE_ERROR"}
+        )
+
+
+@router.post("/randomize", response_model=ApiResponse)
+async def randomize_outfit(
+    request: RandomizeOutfitRequest = None,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get a random outfit suggestion.
+    """
+    import random
+    
+    # Get user's items
+    user_items = db.get_user_items(user_id=current_user["user_id"])
+    
+    if not user_items:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No items in closet"
+        )
+    
+    # Filter by constraints
+    constraints = request.constraints if request else {}
+    occasion = constraints.get('occasion')
+    season = constraints.get('season')
+    exclude_recently_worn = constraints.get('excludeRecentlyWorn', False)
+    recent_days = constraints.get('recentDays', 7)
+    
+    # Apply filters
+    filtered_items = user_items
+    
+    if season:
+        filtered_items = [
+            i for i in filtered_items
+            if i.get('season') == season or not i.get('season')
+        ]
+    
+    if exclude_recently_worn:
+        cutoff_date = date.today() - timedelta(days=recent_days)
+        filtered_items = [
+            i for i in filtered_items
+            if not i.get('last_worn_date') or i['last_worn_date'] < cutoff_date
+        ]
+    
+    # Group by category
+    tops = [i for i in filtered_items if i.get('category', '').lower() in ['upper_clothes', 'top', 'shirt']]
+    bottoms = [i for i in filtered_items if i.get('category', '').lower() in ['pants', 'bottoms', 'jeans', 'skirt']]
+    
+    if not tops or not bottoms:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Not enough items for a random outfit"
+        )
+    
+    # Pick random items
+    top = random.choice(tops)
+    bottom = random.choice(bottoms)
+    
+    # Create response
+    outfit_response = {
+        "id": str(uuid.uuid4()),
+        "userId": current_user["user_id"],
+        "name": "Random Outfit",
+        "items": [item_to_response(top), item_to_response(bottom)],
+        "itemIds": [str(top['item_id']), str(bottom['item_id'])],
+        "occasion": occasion,
+        "season": season,
+        "isGenerated": True,
+        "isFavorite": False,
+        "wearCount": 0,
+        "tags": [],
+        "createdAt": datetime.utcnow().isoformat(),
+        "updatedAt": datetime.utcnow().isoformat()
+    }
+    
+    return {
+        "success": True,
+        "data": outfit_response
+    }
+
+
+@router.get("/scheduled", response_model=ApiResponse)
+async def get_scheduled_outfits(
+    start_date: str = Query(..., alias="startDate"),
+    end_date: str = Query(..., alias="endDate"),
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get outfits scheduled for a date range.
+    """
+    scheduled = scheduled_model.get_scheduled_outfits(
+        user_id=current_user["user_id"],
+        start_date=start_date,
+        end_date=end_date
+    )
+    
+    # Get full outfit details for each scheduled item
+    result = []
+    for sch in scheduled:
+        outfit = db.get_outfit(sch['outfitId'])
+        if outfit:
+            item_ids = db.get_outfit_items(sch['outfitId'])
+            items = [db.get_item(str(id)) for id in item_ids if db.get_item(str(id))]
+            
+            result.append({
+                "id": sch['id'],
+                "outfitId": sch['outfitId'],
+                "date": sch['date'],
+                "outfit": outfit_to_response(outfit, items, get_base_url()),
+                "occasion": sch.get('occasion'),
+                "notes": sch.get('notes')
+            })
+    
+    return {
+        "success": True,
+        "data": result
+    }
+
+
+@router.post("/schedule", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
+async def schedule_outfit(
+    request: ScheduleOutfitRequest,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Schedule an outfit for a specific date.
+    """
+    # Verify outfit exists and belongs to user
+    outfit = db.get_outfit(request.outfit_id)
+    
+    if not outfit:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Outfit not found",
+            headers={"X-Error-Code": "OUTFIT_NOT_FOUND"}
+        )
+    
+    if str(outfit['user_id']) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    # Schedule the outfit
+    scheduled = scheduled_model.schedule_outfit(
+        user_id=current_user["user_id"],
+        outfit_id=request.outfit_id,
+        date=request.date,
+        occasion=request.occasion,
+        notes=request.notes
+    )
+    
+    # Get full outfit details
+    item_ids = db.get_outfit_items(request.outfit_id)
+    items = [db.get_item(str(id)) for id in item_ids if db.get_item(str(id))]
+    
+    return {
+        "success": True,
+        "data": {
+            "id": scheduled['id'],
+            "outfitId": scheduled['outfitId'],
+            "date": scheduled['date'],
+            "outfit": outfit_to_response(outfit, items, get_base_url()),
+            "occasion": scheduled.get('occasion'),
+            "notes": scheduled.get('notes')
+        },
+        "message": "Outfit scheduled successfully"
+    }
+
+
+@router.delete("/schedule/{schedule_id}", response_model=ApiResponse)
+async def delete_scheduled_outfit(
+    schedule_id: str,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Remove a scheduled outfit.
+    """
+    deleted = scheduled_model.delete_scheduled_outfit(schedule_id)
+    
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Scheduled outfit not found"
+        )
+    
+    return {
+        "success": True,
+        "message": "Schedule removed"
+    }
+
+
+# Import timedelta for date calculations
+from datetime import timedelta
+import base64
+
+
+# ============================================
+# VISUALIZATION ENDPOINTS
+# ============================================
+
+@router.post("/visualize", response_model=VisualizeOutfitResponse)
+async def visualize_outfit_endpoint(
+    request: VisualizeOutfitRequest,
+    current_user: Optional[dict] = Depends(get_current_user_optional)
+) -> Dict[str, Any]:
+    """
+    Generate a visualization of an outfit on a mannequin.
+    
+    Takes garment images (base64) and composites them onto a mannequin
+    using AI image generation.
+    
+    Note: Authentication is optional for this endpoint to support LiveKit client.
+    """
+    logger.info(f"Visualization request: {len(request.garments)} garments (user: {current_user.get('user_id') if current_user else 'anonymous'})")
+    
+    if not request.garments:
+        return {
+            "success": False,
+            "image": None,
+            "error": "No garments provided"
+        }
+    
+    # Convert to format expected by visualization method
+    garment_data = [
+        {"image": g.image, "category": g.category}
+        for g in request.garments
+    ]
+    
+    # Generate visualization using the method
+    result = visualize_outfit(
+        garment_images=garment_data,
+        mannequin_gender=request.mannequin_gender,
+        mannequin_body_type=request.mannequin_body_type
+    )
+    
+    if not result["success"]:
+        logger.error(f"Visualization failed: {result['error']}")
+        return {
+            "success": False,
+            "image": None,
+            "error": result["error"]
+        }
+    
+    logger.info(f"Visualization successful: {len(result['image_bytes'])} bytes")
+    return {
+        "success": True,
+        "image": result["image"],
+        "error": None
+    }
+
+
+@router.post("/visualize-items", response_model=VisualizeOutfitResponse)
+async def visualize_outfit_by_items(
+    request: VisualizeOutfitByItemsRequest,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Generate a visualization of an outfit using item IDs.
+    
+    This endpoint fetches the images from the database and generates
+    a visualization without requiring the client to send base64 images.
+    More efficient than /visualize endpoint for mobile clients.
+    """
+    import base64
+    
+    logger.info(f"Visualization by items request: {len(request.item_ids)} items (user: {current_user.get('user_id')})")
+    
+    # Validate item count
+    if len(request.item_ids) > 10:
+        return {
+            "success": False,
+            "image": None,
+            "error": "Too many items. Maximum 10 items allowed for visualization."
+        }
+    
+    # Fetch items from database
+    try:
+        items_data = []
+        for item_id in request.item_ids:
+            item = db.get_item(item_id)
+            if not item:
+                logger.warning(f"Item not found: {item_id}")
+                continue
+            
+            # Verify item belongs to user
+            if str(item.get('user_id')) != str(current_user.get('user_id')):
+                logger.warning(f"Item {item_id} does not belong to user {current_user.get('user_id')}")
+                continue
+            
+            # Get item image
+            image_bytes = db.get_item_display_image(item_id) or db.get_item_image(item_id)
+            if not image_bytes:
+                logger.warning(f"No image found for item {item_id}")
+                continue
+            
+            # Convert to base64
+            image_base64 = base64.b64encode(bytes(image_bytes)).decode('utf-8')
+            
+            # Map category to visualization format
+            category_mapping = {
+                'upper_clothes': 'top',
+                'pants': 'pants',
+                'dress': 'dress',
+                'outerwear': 'outerwear',
+                'shoes': 'shoes',
+                'accessories': 'accessories',
+                'skirt': 'skirt',
+                'shorts': 'pants'
+            }
+            
+            category = item.get('category', 'top')
+            mapped_category = category_mapping.get(category.lower(), 'top')
+            
+            items_data.append({
+                "image": image_base64,
+                "category": mapped_category
+            })
+        
+        if not items_data:
+            return {
+                "success": False,
+                "image": None,
+                "error": "No valid items found. Please check item IDs and try again."
+            }
+        
+        logger.info(f"Fetched {len(items_data)} items from database, generating visualization...")
+        
+        # Generate visualization using the method
+        result = visualize_outfit(
+            garment_images=items_data,
+            mannequin_gender=request.mannequin_gender,
+            mannequin_body_type=request.mannequin_body_type
+        )
+        
+        if not result["success"]:
+            logger.error(f"Visualization failed: {result['error']}")
+            return {
+                "success": False,
+                "image": None,
+                "error": result["error"]
+            }
+        
+        logger.info(f"Visualization successful: {len(result['image_bytes'])} bytes")
+        return {
+            "success": True,
+            "image": result["image"],
+            "error": None
+        }
+        
+    except Exception as e:
+        logger.error(f"Error in visualization by items: {str(e)}", exc_info=True)
+        return {
+            "success": False,
+            "image": None,
+            "error": f"Server error: {str(e)}"
+        }

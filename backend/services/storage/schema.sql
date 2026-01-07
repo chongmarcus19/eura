@@ -1,0 +1,411 @@
+-- Mira Closet Database Schema
+-- Complete schema including API extensions for authentication, conversations, and scheduling
+-- Version: 2.0.0
+
+-- Enable required extensions
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS vector;
+
+-- ============================================
+-- USERS TABLE
+-- ============================================
+CREATE TABLE IF NOT EXISTS users (
+    user_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name VARCHAR(255) NOT NULL,
+    email VARCHAR(255) UNIQUE,
+    password_hash VARCHAR(255),
+    avatar TEXT,
+    preferences JSONB DEFAULT '{}',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Note: style_preferences and color_preferences moved to user_style_dna table
+
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+
+-- ============================================
+-- CLOSET ITEMS TABLE
+-- ============================================
+CREATE TABLE IF NOT EXISTS closet_items (
+    item_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL,
+    
+    -- Basic attributes
+    name VARCHAR(255),
+    category VARCHAR(50) NOT NULL,
+    subcategory VARCHAR(100),
+    color VARCHAR(50),
+    style VARCHAR(50),
+    season VARCHAR(20),
+    material VARCHAR(100),
+    brand VARCHAR(100),
+    size VARCHAR(20),
+    
+    -- Image data
+    image_data BYTEA,
+    display_image_data BYTEA,
+    
+    -- ML embeddings (FashionCLIP 512-dim)
+    image_embedding vector(512),
+    text_embedding vector(512),
+    
+    -- Semantic analysis data from CV pipeline
+    semantic_data JSONB DEFAULT '{}',
+    
+    -- Purchase info
+    purchase_date DATE,
+    purchase_price DECIMAL(10, 2),
+    
+    -- Usage tracking
+    wear_count INTEGER DEFAULT 0,
+    last_worn_date DATE,
+    is_favorite BOOLEAN DEFAULT FALSE,
+    
+    -- Notes
+    notes TEXT,
+    
+    -- Timestamps
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    
+    CONSTRAINT fk_user FOREIGN KEY (user_id) 
+        REFERENCES users(user_id) 
+        ON DELETE CASCADE
+);
+
+-- ============================================
+-- OUTFITS TABLE
+-- ============================================
+CREATE TABLE IF NOT EXISTS outfits (
+    outfit_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL,
+    
+    -- Basic info
+    name VARCHAR(255),
+    
+    -- AI scoring
+    score DECIMAL(3, 1) CHECK (score >= 0 AND score <= 10),
+    rating INTEGER CHECK (rating >= 1 AND rating <= 5),
+    reasoning TEXT,
+    
+    -- Context
+    event VARCHAR(255),
+    season VARCHAR(50),
+    weather VARCHAR(50),
+    context JSONB DEFAULT '{}',
+    notes TEXT,
+    
+    -- Usage tracking
+    wear_count INTEGER DEFAULT 0,
+    last_worn_date DATE,
+    is_favorite BOOLEAN DEFAULT FALSE,
+    is_generated BOOLEAN DEFAULT FALSE,
+    
+    -- Tags for organization
+    tags TEXT[],
+    
+    -- Preview image (composite of outfit items)
+    preview_image BYTEA,
+    
+    -- Timestamps
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    
+    CONSTRAINT fk_user_outfit FOREIGN KEY (user_id) 
+        REFERENCES users(user_id) 
+        ON DELETE CASCADE
+);
+
+-- ============================================
+-- OUTFIT ITEMS JUNCTION TABLE (many-to-many)
+-- ============================================
+CREATE TABLE IF NOT EXISTS outfit_items (
+    outfit_id UUID NOT NULL,
+    item_id UUID NOT NULL,
+    position INTEGER NOT NULL,
+    
+    PRIMARY KEY (outfit_id, item_id),
+    
+    CONSTRAINT fk_outfit FOREIGN KEY (outfit_id) 
+        REFERENCES outfits(outfit_id) 
+        ON DELETE CASCADE,
+    
+    CONSTRAINT fk_item FOREIGN KEY (item_id) 
+        REFERENCES closet_items(item_id) 
+        ON DELETE CASCADE
+);
+
+-- ============================================
+-- SCHEDULED OUTFITS TABLE
+-- ============================================
+CREATE TABLE IF NOT EXISTS scheduled_outfits (
+    schedule_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL,
+    outfit_id UUID NOT NULL,
+    scheduled_date DATE NOT NULL,
+    occasion VARCHAR(255),
+    notes TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    
+    CONSTRAINT fk_user_scheduled FOREIGN KEY (user_id)
+        REFERENCES users(user_id)
+        ON DELETE CASCADE,
+    
+    CONSTRAINT fk_outfit_scheduled FOREIGN KEY (outfit_id)
+        REFERENCES outfits(outfit_id)
+        ON DELETE CASCADE
+);
+
+-- ============================================
+-- REFRESH TOKENS TABLE (Authentication)
+-- ============================================
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+    token_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL,
+    token_hash VARCHAR(64) NOT NULL UNIQUE,
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    revoked BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    
+    CONSTRAINT fk_user_refresh FOREIGN KEY (user_id)
+        REFERENCES users(user_id)
+        ON DELETE CASCADE
+);
+
+-- ============================================
+-- PASSWORD RESET TOKENS TABLE
+-- ============================================
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    token_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL,
+    token_hash VARCHAR(64) NOT NULL UNIQUE,
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    used BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    
+    CONSTRAINT fk_user_reset FOREIGN KEY (user_id)
+        REFERENCES users(user_id)
+        ON DELETE CASCADE
+);
+
+-- ============================================
+-- CONVERSATIONS TABLE
+-- ============================================
+CREATE TABLE IF NOT EXISTS conversations (
+    conversation_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL,
+    context JSONB DEFAULT '{}',
+    started_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    ended_at TIMESTAMP WITH TIME ZONE,
+    
+    CONSTRAINT fk_user_conversation FOREIGN KEY (user_id)
+        REFERENCES users(user_id)
+        ON DELETE CASCADE
+);
+
+-- ============================================
+-- CONVERSATION MESSAGES TABLE
+-- ============================================
+CREATE TABLE IF NOT EXISTS conversation_messages (
+    message_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    conversation_id UUID NOT NULL,
+    role VARCHAR(20) NOT NULL CHECK (role IN ('user', 'assistant')),
+    content TEXT NOT NULL,
+    attachments JSONB,
+    suggestions JSONB,
+    actions JSONB,
+    timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    
+    CONSTRAINT fk_conversation_message FOREIGN KEY (conversation_id)
+        REFERENCES conversations(conversation_id)
+        ON DELETE CASCADE
+);
+
+-- ============================================
+-- USER INTEGRATIONS TABLE (OAuth for eBay, Poshmark, etc.)
+-- ============================================
+CREATE TABLE IF NOT EXISTS user_integrations (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL,
+    platform VARCHAR(50) NOT NULL,
+    access_token TEXT NOT NULL,
+    refresh_token TEXT,
+    token_expires_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    
+    CONSTRAINT fk_user_integration FOREIGN KEY (user_id)
+        REFERENCES users(user_id)
+        ON DELETE CASCADE,
+    
+    UNIQUE(user_id, platform)
+);
+
+-- ============================================
+-- MARKETPLACE TABLE (eBay listing tracking)
+-- ============================================
+CREATE TABLE IF NOT EXISTS marketplace (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL,
+    item_id UUID NOT NULL,
+    
+    -- eBay identifiers
+    ebay_inventory_item_id VARCHAR(255),
+    ebay_offer_id VARCHAR(255),
+    ebay_listing_id VARCHAR(255),
+    ebay_listing_url TEXT,
+    
+    -- Listing details
+    price DECIMAL(10, 2) NOT NULL CHECK (price > 0),
+    currency VARCHAR(3) DEFAULT 'USD',
+    condition VARCHAR(50) DEFAULT 'USED_EXCELLENT',
+    listing_title VARCHAR(255) NOT NULL,
+    listing_description TEXT,
+    
+    -- Shipping config
+    shipping_service VARCHAR(100),
+    shipping_cost DECIMAL(10, 2) CHECK (shipping_cost >= 0),
+    handling_time_days INTEGER DEFAULT 3,
+    
+    -- Status & lifecycle
+    status VARCHAR(50) DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'sold', 'cancelled')),
+    removed_from_closet BOOLEAN DEFAULT FALSE,
+    listed_at TIMESTAMP WITH TIME ZONE,
+    sold_at TIMESTAMP WITH TIME ZONE,
+    
+    -- Tracking (optional)
+    view_count INTEGER DEFAULT 0,
+    watcher_count INTEGER DEFAULT 0,
+    last_synced_at TIMESTAMP WITH TIME ZONE,
+    
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    
+    CONSTRAINT fk_user_marketplace FOREIGN KEY (user_id)
+        REFERENCES users(user_id)
+        ON DELETE CASCADE,
+    
+    CONSTRAINT fk_item_marketplace FOREIGN KEY (item_id)
+        REFERENCES closet_items(item_id)
+        ON DELETE CASCADE
+);
+
+-- ============================================
+-- INDEXES FOR PERFORMANCE
+-- ============================================
+
+-- User indexes
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+
+-- Closet item indexes
+CREATE INDEX IF NOT EXISTS idx_closet_user_id ON closet_items(user_id);
+CREATE INDEX IF NOT EXISTS idx_closet_category ON closet_items(category);
+CREATE INDEX IF NOT EXISTS idx_closet_color ON closet_items(color);
+CREATE INDEX IF NOT EXISTS idx_closet_style ON closet_items(style);
+CREATE INDEX IF NOT EXISTS idx_closet_favorite ON closet_items(is_favorite);
+
+-- Outfit indexes
+CREATE INDEX IF NOT EXISTS idx_outfit_user_id ON outfits(user_id);
+CREATE INDEX IF NOT EXISTS idx_outfit_score ON outfits(score);
+CREATE INDEX IF NOT EXISTS idx_outfit_created ON outfits(created_at);
+CREATE INDEX IF NOT EXISTS idx_outfit_favorite ON outfits(is_favorite);
+
+-- Junction table indexes
+CREATE INDEX IF NOT EXISTS idx_outfit_items_outfit ON outfit_items(outfit_id);
+CREATE INDEX IF NOT EXISTS idx_outfit_items_item ON outfit_items(item_id);
+
+-- Scheduled outfits indexes
+CREATE INDEX IF NOT EXISTS idx_scheduled_user ON scheduled_outfits(user_id);
+CREATE INDEX IF NOT EXISTS idx_scheduled_date ON scheduled_outfits(scheduled_date);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_unique ON scheduled_outfits(user_id, scheduled_date, outfit_id);
+
+-- Authentication indexes
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user ON refresh_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_hash ON refresh_tokens(token_hash);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_expires ON refresh_tokens(expires_at);
+CREATE INDEX IF NOT EXISTS idx_password_reset_user ON password_reset_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_password_reset_hash ON password_reset_tokens(token_hash);
+
+-- Conversation indexes
+CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id);
+CREATE INDEX IF NOT EXISTS idx_conversations_started ON conversations(started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_conversation ON conversation_messages(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON conversation_messages(timestamp);
+
+-- Integration indexes
+CREATE INDEX IF NOT EXISTS idx_user_integrations_user_platform ON user_integrations(user_id, platform);
+
+-- Marketplace indexes
+CREATE INDEX IF NOT EXISTS idx_marketplace_user ON marketplace(user_id);
+CREATE INDEX IF NOT EXISTS idx_marketplace_status ON marketplace(status);
+CREATE INDEX IF NOT EXISTS idx_marketplace_item ON marketplace(item_id);
+
+-- ============================================
+-- TRIGGERS FOR AUTO-UPDATE TIMESTAMPS
+-- ============================================
+
+-- Generic updated_at trigger function
+CREATE OR REPLACE FUNCTION update_updated_at_column()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at = CURRENT_TIMESTAMP;
+    RETURN NEW;
+END;
+$$ language 'plpgsql';
+
+-- Apply to users table
+DROP TRIGGER IF EXISTS update_users_updated_at ON users;
+CREATE TRIGGER update_users_updated_at 
+    BEFORE UPDATE ON users
+    FOR EACH ROW 
+    EXECUTE FUNCTION update_updated_at_column();
+
+-- Apply to closet_items table
+DROP TRIGGER IF EXISTS update_closet_items_updated_at ON closet_items;
+CREATE TRIGGER update_closet_items_updated_at 
+    BEFORE UPDATE ON closet_items
+    FOR EACH ROW 
+    EXECUTE FUNCTION update_updated_at_column();
+
+-- Apply to outfits table
+DROP TRIGGER IF EXISTS update_outfits_updated_at ON outfits;
+CREATE TRIGGER update_outfits_updated_at
+    BEFORE UPDATE ON outfits
+    FOR EACH ROW
+    EXECUTE FUNCTION update_updated_at_column();
+
+-- Apply to marketplace table
+DROP TRIGGER IF EXISTS update_marketplace_updated_at ON marketplace;
+CREATE TRIGGER update_marketplace_updated_at
+    BEFORE UPDATE ON marketplace
+    FOR EACH ROW
+    EXECUTE FUNCTION update_updated_at_column();
+
+-- ============================================
+-- CLEANUP FUNCTION FOR EXPIRED TOKENS
+-- ============================================
+CREATE OR REPLACE FUNCTION cleanup_expired_tokens()
+RETURNS void AS $$
+BEGIN
+    DELETE FROM refresh_tokens WHERE expires_at < CURRENT_TIMESTAMP OR revoked = true;
+    DELETE FROM password_reset_tokens WHERE expires_at < CURRENT_TIMESTAMP OR used = true;
+END;
+$$ LANGUAGE plpgsql;
+
+-- ============================================
+-- VECTOR SIMILARITY SEARCH INDEXES
+-- ============================================
+-- These use inner product for normalized FashionCLIP embeddings
+-- Note: Run AFTER data is inserted for better index performance
+
+-- For image-based similarity search
+CREATE INDEX IF NOT EXISTS idx_closet_image_embedding 
+    ON closet_items 
+    USING ivfflat (image_embedding vector_ip_ops)
+    WITH (lists = 100);
+
+-- For text-based similarity search  
+CREATE INDEX IF NOT EXISTS idx_closet_text_embedding 
+    ON closet_items 
+    USING ivfflat (text_embedding vector_ip_ops)
+    WITH (lists = 100);

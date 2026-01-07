@@ -1,0 +1,1988 @@
+"""
+Generation methods for Mira closet system.
+Provides outfit creation and complementary item suggestions.
+"""
+
+import json
+import logging
+import numpy as np
+from typing import List, Dict, Optional, Any
+from pathlib import Path
+import sys
+
+# Add backend to path
+backend_path = Path(__file__).parent.parent
+sys.path.insert(0, str(backend_path))
+
+from methods.retrieval import get_matching_items, get_item_by_id, get_closet_items
+from methods.rating import score_outfit_from_items
+from services.llm import OpenAIClient
+from services.computer_vision import tones_compatible, load_fashionclip_model, generate_text_embedding
+
+logger = logging.getLogger(__name__)
+
+
+# =============================================================================
+# CACHED SINGLETONS
+# =============================================================================
+
+# Global cache for OpenAI client (avoid re-initialization overhead)
+_openai_client_cache = None
+
+
+def get_openai_client():
+    """
+    Get cached OpenAI client instance.
+    Avoids re-initialization overhead on repeated calls.
+    
+    Returns:
+        OpenAIClient instance
+    """
+    global _openai_client_cache
+    
+    if _openai_client_cache is None:
+        _openai_client_cache = OpenAIClient()
+    
+    return _openai_client_cache
+
+
+# =============================================================================
+# OUTFIT TARGET INFERENCE
+# =============================================================================
+
+# Formality mappings for inferring from existing semantic data
+_STYLE_TO_FORMALITY = {
+    'formal': 8, 'business': 7, 'professional': 7, 'elegant': 8,
+    'smart casual': 6, 'smart': 6, 'polished': 6,
+    'casual': 4, 'relaxed': 3, 'comfortable': 3,
+    'athletic': 2, 'sporty': 2, 'activewear': 2,
+    'lounge': 1, 'sleepwear': 1,
+    'streetwear': 4, 'urban': 4, 'vintage': 5, 'bohemian': 4,
+    'preppy': 6, 'classic': 6, 'minimalist': 5,
+}
+
+_OCCASION_TO_FORMALITY = {
+    'black tie': 10, 'gala': 10, 'wedding': 8, 'formal event': 9,
+    'office': 7, 'business': 7, 'interview': 7, 'meeting': 7,
+    'date': 6, 'dinner': 6, 'brunch': 5,
+    'everyday': 4, 'casual': 4, 'weekend': 3,
+    'outdoor': 3, 'travel': 4, 'errands': 3,
+    'gym': 2, 'workout': 2, 'lounge': 1, 'home': 1,
+}
+
+_FEEL_TO_VIBES = {
+    'edgy': ['edgy', 'bold'],
+    'cozy': ['cozy', 'comfortable'],
+    'smart': ['polished', 'put-together'],
+    'professional': ['professional', 'clean'],
+    'summer-ready': ['fresh', 'light'],
+    'relaxed': ['relaxed', 'easy'],
+    'elegant': ['elegant', 'refined'],
+    'sporty': ['athletic', 'active'],
+    'vintage': ['vintage', 'retro'],
+    'minimalist': ['minimal', 'clean'],
+    'bold': ['bold', 'statement'],
+}
+
+
+def infer_formality_from_semantics(semantic_data: Dict) -> int:
+    """
+    Derive formality score (1-10) from existing semantic fields.
+    
+    Uses style, occasion, and feel to estimate formality level.
+    This is a bridge function until we add explicit formality to semantic extraction.
+    
+    Args:
+        semantic_data: Item's semantic_data dict from database
+        
+    Returns:
+        Formality score 1-10 (1=very casual, 10=black tie)
+    """
+    if not semantic_data:
+        return 5  # Default middle
+    
+    scores = []
+    
+    # Check style field
+    style = semantic_data.get('style', '').lower()
+    for key, formality in _STYLE_TO_FORMALITY.items():
+        if key in style:
+            scores.append(formality)
+            break
+    
+    # Check occasion field
+    occasion = semantic_data.get('occasion', '').lower()
+    for key, formality in _OCCASION_TO_FORMALITY.items():
+        if key in occasion:
+            scores.append(formality)
+            break
+    
+    # Check feel field for hints
+    feel = semantic_data.get('feel', '').lower()
+    if 'professional' in feel or 'elegant' in feel:
+        scores.append(7)
+    elif 'cozy' in feel or 'relaxed' in feel:
+        scores.append(3)
+    elif 'edgy' in feel:
+        scores.append(4)
+    
+    if scores:
+        return round(sum(scores) / len(scores))
+    return 5  # Default middle
+
+
+def infer_vibes_from_semantics(semantic_data: Dict) -> List[str]:
+    """
+    Derive vibe tags from existing semantic fields.
+    
+    Maps style, feel, and occasion to a list of aesthetic vibes.
+    This is a bridge function until we add explicit vibes to semantic extraction.
+    
+    Args:
+        semantic_data: Item's semantic_data dict from database
+        
+    Returns:
+        List of 1-3 vibe strings (e.g., ["minimal", "clean"])
+    """
+    if not semantic_data:
+        return ['versatile']
+    
+    vibes = set()
+    
+    # Map feel to vibes
+    feel = semantic_data.get('feel', '').lower()
+    for key, vibe_list in _FEEL_TO_VIBES.items():
+        if key in feel:
+            vibes.update(vibe_list)
+    
+    # Map style to vibes
+    style = semantic_data.get('style', '').lower()
+    if style:
+        vibes.add(style)
+    
+    # Add material-based vibes
+    material = semantic_data.get('material', '').lower()
+    if material in ['leather', 'denim']:
+        vibes.add('edgy')
+    elif material in ['silk', 'satin', 'velvet']:
+        vibes.add('elegant')
+    elif material in ['cotton', 'linen']:
+        vibes.add('casual')
+    elif material in ['wool', 'cashmere']:
+        vibes.add('cozy')
+    
+    # Limit to 3 vibes
+    return list(vibes)[:3] if vibes else ['versatile']
+
+
+def infer_outfit_targets(
+    user_profile: Dict,
+    request_text: str,
+    context: Dict,
+    llm_client: Any
+) -> Dict:
+    """
+    Convert user's free-text request + profile + context into a structured target outfit spec.
+    
+    This function uses the LLM to interpret the user's natural language request and
+    convert it into actionable numeric targets for the outfit generation pipeline.
+    It does NOT fetch any closet items - it only produces a spec describing what
+    kind of outfit the user wants.
+    
+    Args:
+        user_profile: User preferences dict with keys like:
+            - style_preferences: {"vibes": [...], "avoid": [...]}
+            - color_preferences: {"favorites": [...], "avoid": [...]}
+            - formality_range: {"min": 3, "max": 7}
+        request_text: User's natural language request (e.g., "rooftop date, 60°F, comfy but not sloppy")
+        context: Additional context dict with keys like:
+            - weather: {"temp_f": 60, "conditions": "clear"}
+            - time_of_day: "evening"
+            - calendar_event: "date"
+        llm_client: Initialized LLM client (e.g., OpenAIClient instance)
+        
+    Returns:
+        Dict with structured outfit targets:
+        {
+            "target_formality": int (1-10),
+            "target_vibes": List[str],
+            "target_palette": List[str],
+            "layers": {
+                "top": bool,
+                "bottom": bool,
+                "outer": bool,
+                "shoes": bool,
+                "accessories": bool
+            },
+            "risk_tolerance": float (0.0-1.0),
+            # Backward compatibility fields:
+            "occasion": str,
+            "season": str,
+            "weather": str
+        }
+    
+    Note:
+        This is a pure function with no database access. It only interprets
+        the request and returns a spec for downstream filtering/scoring.
+    """
+    logger.info(f"Inferring outfit targets from request: '{request_text[:50]}...'")
+    
+    # Build the prompt
+    system_prompt = """You are a fashion planner for Mira, an AI personal stylist.
+
+Convert the user's outfit request into a precise JSON specification. Do NOT invent clothing items.
+Only describe TARGET attributes that the outfit should have.
+
+CRITICAL RULES:
+1. EXPLICIT COLOR REQUESTS → Put that color FIRST in target_palette
+   - "red outfit" → target_palette: ["red", "burgundy", "black"]
+   - "colorful/bright" → target_palette: ["blue", "yellow", "green", "orange"]
+
+2. WEATHER/TEMPERATURE REQUESTS → Set weather AND layers.outer appropriately
+   - "warm outfit" / "cozy outfit" / "cold weather" → weather: "Cold", layers.outer: true
+   - "cool/breezy outfit" → weather: "Cool", layers.outer: true  
+   - "summer outfit" / "light outfit" → weather: "Hot", layers.outer: false
+   
+3. OCCASION/FORMALITY → Set target_formality correctly
+   - "gym/workout/athletic" → 1-2, vibes: ["sporty", "athletic", "functional"]
+   - "casual/lounging/errands" → 2-4
+   - "brunch/day out/cute outfit" → 4-5, vibes: ["cute", "put-together"]
+   - "date/dinner/evening out" → 5-7, vibes: ["romantic", "elegant", "polished"]
+   - "work/business casual" → 5-6
+   - "formal/interview/wedding" → 7-9
+   - "black tie" → 10
+   
+4. GYM/ATHLETIC requests MUST have sporty vibes, low formality:
+   - "gym outfit" → formality=1-2, vibes=["sporty", "athletic"], NOT "romantic" or "elegant"
+   
+5. DATE requests MUST have romantic/elegant vibes, moderate-high formality:
+   - "date outfit" → formality=5-7, vibes=["romantic", "elegant", "polished"], NOT "sporty"
+
+6. For VAGUE requests ("make me an outfit"), use neutral defaults"""
+
+    # Helper to serialize datetime objects
+    def json_serializer(obj):
+        if hasattr(obj, 'isoformat'):
+            return obj.isoformat()
+        raise TypeError(f'Object of type {type(obj).__name__} is not JSON serializable')
+
+    # TEMPORARILY: Don't pass user_profile to avoid it overriding explicit requests
+    # TODO: Re-enable once preference learning is properly implemented
+    user_content = json.dumps({
+        "request": request_text,
+        "context": context or {}
+    }, indent=2, default=json_serializer)
+    
+    response_schema = """{
+  "target_formality": <int 1-10, where 1=very casual/loungewear, 5=smart casual, 10=black tie>,
+  "target_vibes": [<list of 2-4 aesthetic descriptors like "minimal", "streetwear", "preppy", "edgy", "romantic", "classic">],
+  "target_palette": [<list of 2-4 colors that would work well, e.g., "black", "navy", "cream", "olive">],
+  "layers": {
+    "top": <bool - need a top/shirt?>,
+    "bottom": <bool - need pants/skirt?>,
+    "outer": <bool - need jacket/coat/layer?>,
+    "shoes": <bool - include footwear suggestion?>,
+    "accessories": <bool - include accessories?>
+  },
+  "risk_tolerance": <float 0.0-1.0, where 0=very safe/classic, 1=experimental/bold>,
+  "occasion": "<occasion category like 'date', 'work', 'casual outing'>",
+  "season": "<Spring/Summer/Fall/Winter/All seasons>",
+  "weather": "<Hot/Warm/Mild/Cool/Cold>"
+}"""
+
+    full_prompt = f"""{system_prompt}
+
+USER REQUEST AND CONTEXT:
+{user_content}
+
+Respond with ONLY valid JSON matching this exact schema (no additional text):
+{response_schema}"""
+
+    # Default fallback values
+    defaults = {
+        "target_formality": 5,
+        "target_vibes": ["versatile", "put-together"],
+        "target_palette": ["navy", "white", "gray"],
+        "layers": {
+            "top": True,
+            "bottom": True,
+            "outer": False,
+            "shoes": True,
+            "accessories": False
+        },
+        "risk_tolerance": 0.3,
+        "occasion": "casual",
+        "season": "All seasons",
+        "weather": "Mild"
+    }
+    
+    try:
+        # Call LLM
+        result = llm_client.analyze_with_text(
+            prompt=full_prompt,
+            max_tokens=300,
+            temperature=0.3  # Low temperature for consistent structured output
+        )
+        
+        # Handle response format
+        if isinstance(result, dict):
+            if 'response' in result:
+                # Raw text response - try to parse JSON
+                try:
+                    import re
+                    response_text = result['response']
+                    # Try to extract JSON from markdown code blocks
+                    json_match = re.search(r'```json\s*\n?(.*?)\n?```', response_text, re.DOTALL)
+                    if json_match:
+                        parsed = json.loads(json_match.group(1))
+                    else:
+                        parsed = json.loads(response_text)
+                    result = parsed
+                except json.JSONDecodeError as e:
+                    logger.warning(f"Failed to parse LLM response as JSON: {e}")
+                    return defaults
+            
+            # Validate and fill missing fields
+            targets = {}
+            
+            # target_formality: int 1-10
+            formality = result.get('target_formality')
+            if isinstance(formality, (int, float)) and 1 <= formality <= 10:
+                targets['target_formality'] = int(formality)
+            else:
+                targets['target_formality'] = defaults['target_formality']
+            
+            # target_vibes: list of strings
+            vibes = result.get('target_vibes')
+            if isinstance(vibes, list) and all(isinstance(v, str) for v in vibes):
+                targets['target_vibes'] = vibes[:4]  # Max 4 vibes
+            else:
+                targets['target_vibes'] = defaults['target_vibes']
+            
+            # target_palette: list of colors
+            palette = result.get('target_palette')
+            if isinstance(palette, list) and all(isinstance(c, str) for c in palette):
+                targets['target_palette'] = palette[:4]  # Max 4 colors
+            else:
+                targets['target_palette'] = defaults['target_palette']
+            
+            # layers: dict of bools
+            layers = result.get('layers')
+            if isinstance(layers, dict):
+                targets['layers'] = {
+                    'top': bool(layers.get('top', True)),
+                    'bottom': bool(layers.get('bottom', True)),
+                    'outer': bool(layers.get('outer', False)),
+                    'shoes': bool(layers.get('shoes', True)),
+                    'accessories': bool(layers.get('accessories', False))
+                }
+            else:
+                targets['layers'] = defaults['layers']
+            
+            # risk_tolerance: float 0-1
+            risk = result.get('risk_tolerance')
+            if isinstance(risk, (int, float)) and 0 <= risk <= 1:
+                targets['risk_tolerance'] = float(risk)
+            else:
+                targets['risk_tolerance'] = defaults['risk_tolerance']
+            
+            # Backward compatibility fields
+            targets['occasion'] = result.get('occasion', defaults['occasion'])
+            targets['season'] = result.get('season', defaults['season'])
+            targets['weather'] = result.get('weather', defaults['weather'])
+            
+            logger.info(f"Inferred targets: formality={targets['target_formality']}, "
+                       f"vibes={targets['target_vibes']}, risk={targets['risk_tolerance']}, "
+                       f"weather={targets['weather']}, outer={targets['layers'].get('outer')}")
+            
+            return targets
+            
+        else:
+            logger.warning(f"Unexpected LLM response type: {type(result)}")
+            return defaults
+            
+    except Exception as e:
+        logger.error(f"Failed to infer outfit targets: {e}")
+        return defaults
+
+
+def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = None) -> Dict[str, float]:
+    """
+    Score a single item against the target outfit spec using deterministic rules.
+    
+    This is a pure scoring function that compares item attributes against
+    the structured targets from infer_outfit_targets(). No LLM calls.
+    
+    Args:
+        item: Closet item dict with semantic_data
+        targets: Target spec from infer_outfit_targets()
+        user_profile: Optional user profile with style_preferences and color_preferences
+        
+    Returns:
+        Dict with sub-scores and composite:
+        {
+            "formality_score": 0.0-1.0,
+            "vibe_score": 0.0-1.0,
+            "palette_score": 0.0-1.0,
+            "profile_score": 0.0-1.0,  # How well item matches user's preferences
+            "composite_score": 0.0-1.0
+        }
+    """
+    semantic = item.get('semantic_data', {})
+    
+    # 1. Formality alignment (how close is item formality to target?)
+    # Use explicit formality from semantic_data if available, otherwise fall back to inference
+    if 'formality' in semantic and isinstance(semantic['formality'], (int, float)):
+        item_formality = int(semantic['formality'])
+    else:
+        item_formality = infer_formality_from_semantics(semantic)
+    
+    target_formality = targets.get('target_formality', 5)
+    formality_diff = abs(item_formality - target_formality)
+    # Score: 1.0 if exact match, 0.0 if 10 points away
+    formality_score = max(0.0, 1.0 - (formality_diff / 5.0))
+    
+    # 2. Vibe alignment (how many target vibes does item match?)
+    # Use explicit vibes from semantic_data if available, otherwise fall back to inference
+    if 'vibes' in semantic and isinstance(semantic['vibes'], list):
+        item_vibes = set(v.lower() for v in semantic['vibes'])
+    else:
+        item_vibes = set(v.lower() for v in infer_vibes_from_semantics(semantic))
+    
+    # Add implied vibes based on item type (base_type)
+    # This helps when semantic extraction didn't capture obvious vibes
+    base_type = semantic.get('base_type', '').lower()
+    type_implied_vibes = {
+        'sweater': {'cozy', 'warm', 'comfortable'},
+        'hoodie': {'cozy', 'casual', 'comfortable', 'sporty'},
+        'cardigan': {'cozy', 'classic', 'layered'},
+        'blazer': {'polished', 'sophisticated', 'professional'},
+        'dress shirt': {'polished', 'professional', 'classic'},
+        't-shirt': {'casual', 'relaxed', 'everyday'},
+        'jacket': {'layered', 'versatile'},
+        'leather jacket': {'edgy', 'cool', 'statement'},
+        'trousers': {'polished', 'classic'},
+        'jeans': {'casual', 'versatile', 'everyday'},
+        'shorts': {'casual', 'relaxed', 'summer'},
+    }
+    
+    for item_type, implied in type_implied_vibes.items():
+        if item_type in base_type:
+            item_vibes.update(implied)
+            break
+    
+    target_vibes = set(v.lower() for v in targets.get('target_vibes', []))
+    if target_vibes:
+        # Expand vibes with synonyms for better matching
+        vibe_synonyms = {
+            'elegant': {'elegant', 'sophisticated', 'refined', 'classy', 'chic'},
+            'romantic': {'romantic', 'elegant', 'feminine', 'soft', 'delicate'},
+            'polished': {'polished', 'sophisticated', 'put-together', 'refined', 'classic'},
+            'casual': {'casual', 'relaxed', 'everyday', 'laid-back', 'comfortable'},
+            'classic': {'classic', 'timeless', 'traditional', 'elegant', 'sophisticated'},
+            'sporty': {'sporty', 'athletic', 'activewear', 'gym', 'workout'},
+            'edgy': {'edgy', 'bold', 'streetwear', 'urban', 'statement'},
+            'bohemian': {'bohemian', 'boho', 'artsy', 'eclectic', 'free-spirited'},
+            'minimalist': {'minimalist', 'minimal', 'clean', 'simple', 'understated'},
+            'cozy': {'cozy', 'comfortable', 'warm', 'soft', 'relaxed'},
+            # Colorful/vibrant vibes
+            'colorful': {'colorful', 'vibrant', 'bold', 'playful', 'fun', 'bright', 'multicolor'},
+            'vibrant': {'vibrant', 'colorful', 'bold', 'bright', 'playful', 'fun', 'lively'},
+            'fun': {'fun', 'playful', 'colorful', 'bold', 'quirky', 'whimsical'},
+            'bold': {'bold', 'statement', 'vibrant', 'colorful', 'edgy', 'striking'},
+            'playful': {'playful', 'fun', 'quirky', 'colorful', 'whimsical', 'bold'},
+        }
+        
+        # Expand target vibes with synonyms
+        expanded_targets = set()
+        for vibe in target_vibes:
+            expanded_targets.add(vibe)
+            if vibe in vibe_synonyms:
+                expanded_targets.update(vibe_synonyms[vibe])
+        
+        # Also expand item vibes
+        expanded_item_vibes = set()
+        for vibe in item_vibes:
+            expanded_item_vibes.add(vibe)
+            if vibe in vibe_synonyms:
+                expanded_item_vibes.update(vibe_synonyms[vibe])
+        
+        vibe_overlap = len(expanded_item_vibes & expanded_targets)
+        # Score based on overlap with expanded sets
+        vibe_score = min(1.0, vibe_overlap / max(1, len(target_vibes)))
+        
+        # PENALTY: Incompatible vibes (e.g., sporty item for romantic occasion)
+        sporty_vibes = {'sporty', 'athletic', 'gym', 'workout', 'activewear'}
+        romantic_vibes = {'romantic', 'elegant', 'polished', 'date', 'evening'}
+        casual_vibes = {'casual', 'relaxed', 'everyday', 'loungewear'}
+        formal_vibes = {'formal', 'professional', 'business', 'interview'}
+        
+        item_is_sporty = bool(item_vibes & sporty_vibes)
+        target_is_romantic = bool(target_vibes & romantic_vibes)
+        target_is_formal = bool(target_vibes & formal_vibes)
+        
+        # Sporty items are inappropriate for romantic/formal occasions
+        if item_is_sporty and (target_is_romantic or target_is_formal):
+            vibe_score = max(0.0, vibe_score - 0.5)  # Heavy penalty
+    else:
+        vibe_score = 0.5  # Neutral if no target vibes
+    
+    # 3. Palette alignment (does item color match target palette?)
+    item_color = semantic.get('color', semantic.get('primary_color', '')).lower()
+    item_color_secondary = semantic.get('secondary_color', '').lower()
+    target_palette = [c.lower() for c in targets.get('target_palette', [])]
+    
+    palette_score = 0.0
+    if target_palette:
+        # Detect if this is an explicit color request (small palette = strict matching)
+        strict_color_match = len(target_palette) <= 2
+        
+        # The FIRST color in palette is the primary/requested color
+        primary_target_color = target_palette[0] if target_palette else None
+        
+        # SPECIAL CASE: "multicolor" items should score high for colorful/varied palettes
+        if item_color in ['multicolor', 'multi-color', 'rainbow', 'colorful']:
+            if len(target_palette) >= 3:  # Multiple colors requested = colorful outfit
+                palette_score = 1.0  # Multicolor items are perfect for colorful requests
+            else:
+                palette_score = 0.5  # Neutral for specific color requests
+        else:
+            # Check if item matches the PRIMARY color (highest priority)
+            if primary_target_color:
+                if primary_target_color in item_color or item_color in primary_target_color:
+                    palette_score = 1.0  # Perfect match to primary color
+                elif _colors_similar(item_color, primary_target_color):
+                    palette_score = 0.9  # Close match to primary color
+            
+            # If not primary, check other colors in palette (lower score)
+            if palette_score < 0.5:
+                for target_color in target_palette[1:]:  # Skip primary, check secondary colors
+                    if target_color in item_color or item_color in target_color:
+                        palette_score = 0.6  # Match to secondary palette color
+                        break
+                    if not strict_color_match and _colors_similar(item_color, target_color):
+                        palette_score = max(palette_score, 0.5)
+        
+        # Bonus for secondary color match
+        if item_color_secondary and item_color_secondary not in ['none', 'unknown']:
+            for target_color in target_palette:
+                if target_color in item_color_secondary:
+                    palette_score = min(1.0, palette_score + 0.2)
+                    break
+    else:
+        palette_score = 0.5  # Neutral if no target palette
+    
+    # 4. User profile alignment (does item match user's style/color preferences?)
+    profile_score = 0.5  # Neutral default
+    if user_profile:
+        style_prefs = user_profile.get('style_preferences', {})
+        color_prefs = user_profile.get('color_preferences', {})
+        
+        profile_bonuses = 0
+        profile_checks = 0
+        
+        # =====================================================
+        # NORMALIZE PREFERENCES (support both original and Pinterest formats)
+        # Pinterest fields:
+        #   overall_style -> preferred_style
+        #   color_palette -> color_preferences  
+        #   style_keywords -> vibes
+        #   preferred_fits -> fits
+        # =====================================================
+        
+        # Get preferred style (original: preferred_style, Pinterest: overall_style)
+        user_preferred_style = (
+            style_prefs.get('preferred_style', '') or 
+            style_prefs.get('overall_style', '')
+        ).lower()
+        
+        # Get vibes (original: vibes, Pinterest: style_keywords)
+        user_vibes_list = style_prefs.get('vibes', []) or style_prefs.get('style_keywords', [])
+        user_vibes = set(v.lower() for v in user_vibes_list)
+        
+        # Get color preferences (original: color_preferences, Pinterest: color_palette)
+        user_colors_list = style_prefs.get('color_preferences', []) or style_prefs.get('color_palette', [])
+        user_colors = set(c.lower() for c in user_colors_list)
+        
+        # Get preferred fits (Pinterest-specific)
+        user_fits = set(f.lower() for f in style_prefs.get('preferred_fits', []))
+        
+        # =====================================================
+        # SCORING CHECKS
+        # =====================================================
+        
+        # Check if item style matches user's preferred style
+        item_style = semantic.get('style', '').lower()
+        if user_preferred_style and item_style:
+            profile_checks += 1
+            # Also check against style_keywords for better matching
+            style_words = user_preferred_style.split()
+            if user_preferred_style in item_style or item_style in user_preferred_style:
+                profile_bonuses += 1
+            elif any(word in item_style for word in style_words):
+                profile_bonuses += 0.5  # Partial match
+        
+        # Check if item vibes match user's preferred vibes/keywords
+        if user_vibes and item_vibes:
+            profile_checks += 1
+            overlap = item_vibes & user_vibes
+            if overlap:
+                # Score based on overlap ratio
+                profile_bonuses += min(1.0, len(overlap) / 2)  # 2+ matches = full bonus
+        
+        # Check if item color matches user's color preferences/palette
+        if user_colors and item_color:
+            profile_checks += 1
+            for user_color in user_colors:
+                if user_color in item_color or item_color in user_color or _colors_similar(item_color, user_color):
+                    profile_bonuses += 1
+                    break
+        
+        # Check if item fit matches user's preferred fits (Pinterest-specific)
+        item_fit = semantic.get('fit', '').lower()
+        if user_fits and item_fit:
+            profile_checks += 1
+            if item_fit in user_fits or any(f in item_fit for f in user_fits):
+                profile_bonuses += 1
+        
+        # Check warm/cool tone preferences (original format)
+        if color_prefs.get('warm_tones') and semantic.get('tone', '').lower() == 'warm':
+            profile_checks += 1
+            profile_bonuses += 1
+        elif color_prefs.get('cool_tones') and semantic.get('tone', '').lower() == 'cool':
+            profile_checks += 1
+            profile_bonuses += 1
+        elif color_prefs.get('neutral') and semantic.get('tone', '').lower() == 'neutral':
+            profile_checks += 1
+            profile_bonuses += 1
+        
+        if profile_checks > 0:
+            profile_score = profile_bonuses / profile_checks
+    
+    # 5. Weather appropriateness (critical for warm/cold outfit requests)
+    weather_score = 0.5  # Neutral default
+    target_weather = targets.get('weather', 'Mild')
+    
+    # Determine item warmth from base_type and display_name
+    item_base_type = semantic.get('base_type', '').lower()
+    item_display_name = semantic.get('display_name', '').lower()
+    item_category = item.get('category', '').lower()
+    
+    # Classify item warmth level
+    warm_items = {'jacket', 'coat', 'sweater', 'hoodie', 'cardigan', 'blazer', 'fleece', 'parka', 'pullover', 'knit', 'wool', 'leather jacket'}
+    cool_items = {'t-shirt', 'tee', 'tank', 'shorts', 'short sleeve', 'sleeveless', 'linen', 'sandals'}
+    
+    item_is_warm = any(w in item_base_type or w in item_display_name for w in warm_items)
+    item_is_cool = any(c in item_base_type or c in item_display_name for c in cool_items)
+    
+    if target_weather in ['Cold', 'Cool']:
+        # Want warm items, penalize cool items
+        if item_is_warm:
+            weather_score = 1.0
+        elif item_is_cool:
+            weather_score = 0.1  # Strong penalty for t-shirts/shorts in cold weather
+        else:
+            weather_score = 0.5  # Neutral items like dress pants
+    elif target_weather in ['Hot', 'Warm']:
+        # Want cool/light items, penalize heavy items
+        if item_is_cool:
+            weather_score = 1.0
+        elif item_is_warm:
+            weather_score = 0.2  # Penalty for jackets in hot weather
+        else:
+            weather_score = 0.5
+    else:
+        weather_score = 0.5  # Mild weather - anything goes
+    
+    # Composite score (weighted average)
+    # Base weights (sum to 1.0)
+    formality_weight = 0.30
+    vibe_weight = 0.30
+    palette_weight = 0.20
+    profile_weight = 0.10
+    weather_weight = 0.10
+    
+    # BOOST palette weight for explicit color requests
+    # Detected by:
+    # 1. Small palette (1-2 colors) = very explicit color request
+    # 2. First color is non-neutral (not black/white/grey) = user asked for specific color
+    neutral_colors = {'black', 'white', 'grey', 'gray', 'cream', 'beige', 'tan', 'navy'}
+    primary_color = target_palette[0].lower() if target_palette else ''
+    
+    explicit_color_request = False
+    if len(target_palette) <= 2 and target_palette:
+        explicit_color_request = True
+    elif primary_color and primary_color not in neutral_colors:
+        # User asked for a specific non-neutral color like "red outfit"
+        explicit_color_request = True
+    
+    if explicit_color_request:
+        # User explicitly asked for specific color(s) - boost palette importance
+        palette_weight = 0.40
+        formality_weight = 0.20
+        vibe_weight = 0.20
+    
+    base_composite = (
+        formality_weight * formality_score +
+        vibe_weight * vibe_score +
+        palette_weight * palette_score +
+        profile_weight * profile_score +
+        weather_weight * weather_score
+    )
+    
+    # PRIMARY COLOR MULTIPLIER: When user explicitly asks for a color,
+    # items that match that color get a boost, others get a penalty
+    # This ensures "red outfit" actually selects red items
+    if explicit_color_request and primary_color and primary_color not in neutral_colors:
+        # Check if this item matches the primary color
+        if palette_score >= 0.9:  # Perfect/near-perfect match to primary color
+            primary_color_multiplier = 1.2  # 20% boost
+        elif palette_score >= 0.6:  # Secondary color match
+            primary_color_multiplier = 1.0  # No change
+        else:
+            primary_color_multiplier = 0.8  # 20% penalty for non-matching colors
+        
+        base_composite = base_composite * primary_color_multiplier
+    
+    # CRITICAL: Apply weather as a MULTIPLIER for cold/hot weather
+    # This ensures weather-inappropriate items can't score well regardless of other factors
+    if target_weather in ['Cold', 'Cool', 'Hot', 'Warm']:
+        # weather_score of 0.1 (t-shirt in cold) becomes a 0.4 multiplier (60% penalty)
+        # weather_score of 1.0 (sweater in cold) becomes a 1.0 multiplier (no penalty)
+        # weather_score of 0.5 (neutral) becomes a 0.75 multiplier (25% penalty)
+        weather_multiplier = 0.3 + (0.7 * weather_score)  # Range: 0.3 to 1.0
+        composite = base_composite * weather_multiplier
+    else:
+        composite = base_composite
+    
+    return {
+        'formality_score': round(formality_score, 3),
+        'vibe_score': round(vibe_score, 3),
+        'palette_score': round(palette_score, 3),
+        'profile_score': round(profile_score, 3),
+        'weather_score': round(weather_score, 3),
+        'composite_score': round(composite, 3),
+        'item_formality': item_formality,
+        'item_vibes': list(item_vibes),
+        'item_is_warm': item_is_warm,
+        'item_is_cool': item_is_cool
+    }
+
+
+def _colors_similar(color1: str, color2: str) -> bool:
+    """Check if two colors are similar (for fuzzy palette matching)."""
+    # Color similarity groups
+    color_groups = {
+        'neutrals': {'black', 'white', 'gray', 'grey', 'charcoal', 'cream', 'ivory', 'off-white', 'beige', 'tan'},
+        'blues': {'blue', 'navy', 'cobalt', 'royal blue', 'sky blue', 'light blue', 'dark blue', 'indigo'},
+        'greens': {'green', 'olive', 'forest', 'sage', 'mint', 'emerald', 'hunter', 'khaki'},
+        'browns': {'brown', 'tan', 'camel', 'cognac', 'chocolate', 'coffee', 'rust', 'terracotta'},
+        'reds': {'red', 'burgundy', 'maroon', 'wine', 'crimson', 'cherry', 'scarlet'},
+        'pinks': {'pink', 'blush', 'rose', 'coral', 'salmon', 'fuchsia', 'magenta'},
+        'purples': {'purple', 'violet', 'plum', 'lavender', 'lilac', 'mauve'},
+        'oranges': {'orange', 'rust', 'terracotta', 'peach', 'coral', 'tangerine'},
+        'yellows': {'yellow', 'gold', 'mustard', 'lemon', 'cream'},
+    }
+    
+    c1 = color1.lower().strip()
+    c2 = color2.lower().strip()
+    
+    if c1 == c2:
+        return True
+    
+    for group in color_groups.values():
+        if c1 in group and c2 in group:
+            return True
+    
+    return False
+
+
+def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_profile: Dict = None) -> Dict:
+    """
+    Score a complete outfit combination against target spec.
+    
+    Combines individual item scores and checks outfit-level coherence.
+    
+    Args:
+        outfit_items: List of item dicts that form the outfit
+        targets: Target spec from infer_outfit_targets()
+        user_profile: Optional user profile with style_preferences and color_preferences
+        
+    Returns:
+        Dict with outfit scores:
+        {
+            "item_scores": [score_dict, ...],
+            "avg_formality_score": float,
+            "avg_vibe_score": float,
+            "avg_palette_score": float,
+            "avg_profile_score": float,  # How well items match user preferences
+            "coherence_score": float,  # How well items work together
+            "composite_score": float
+        }
+    """
+    if not outfit_items:
+        return {'composite_score': 0.0, 'error': 'No items'}
+    
+    # Score each item
+    item_scores = [score_item_against_targets(item, targets, user_profile) for item in outfit_items]
+    
+    # Average scores
+    avg_formality = sum(s['formality_score'] for s in item_scores) / len(item_scores)
+    avg_vibe = sum(s['vibe_score'] for s in item_scores) / len(item_scores)
+    avg_palette = sum(s['palette_score'] for s in item_scores) / len(item_scores)
+    avg_profile = sum(s.get('profile_score', 0.5) for s in item_scores) / len(item_scores)
+    avg_weather = sum(s.get('weather_score', 0.5) for s in item_scores) / len(item_scores)
+    
+    # Coherence: check that items work together
+    coherence_score = 1.0
+    
+    # Check for category collisions (e.g., two bottoms)
+    categories_seen = []
+    for item in outfit_items:
+        category = item.get('category', '').lower()
+        base_type = item.get('semantic_data', {}).get('base_type', '').lower()
+        
+        # Normalize categories
+        bottom_types = {'pants', 'shorts', 'skirt', 'trousers', 'jeans', 'bottoms'}
+        top_types = {'shirt', 't-shirt', 'tee', 'blouse', 'top', 'upper_clothes', 'sweater', 'hoodie'}
+        
+        if category in bottom_types or any(bt in base_type for bt in bottom_types):
+            if 'bottom' in categories_seen:
+                logger.warning(f"Category collision: multiple bottoms in outfit")
+                coherence_score -= 0.5  # Heavy penalty for two bottoms
+            categories_seen.append('bottom')
+        elif category in top_types or any(tt in base_type for tt in top_types):
+            if 'top' in categories_seen:
+                # Multiple tops might be OK (layering) but penalize slightly
+                coherence_score -= 0.1
+            categories_seen.append('top')
+    
+    # Check formality spread (items should have similar formality)
+    formalities = [s['item_formality'] for s in item_scores]
+    formality_spread = max(formalities) - min(formalities) if len(formalities) > 1 else 0
+    if formality_spread > 3:
+        coherence_score -= 0.3  # Penalty for mismatched formality
+    
+    # Check tone compatibility
+    tones = []
+    for item in outfit_items:
+        tone = item.get('semantic_data', {}).get('tone', 'neutral')
+        tones.append(tone)
+    
+    if len(tones) >= 2:
+        if not tones_compatible(tones[0], tones[1] if len(tones) > 1 else tones[0]):
+            coherence_score -= 0.2
+    
+    # Check pattern compatibility (max 1 patterned item)
+    patterns = []
+    for item in outfit_items:
+        pattern = item.get('semantic_data', {}).get('pattern', 'plain')
+        if pattern.lower() not in ['plain', 'solid', 'none', 'unknown']:
+            patterns.append(pattern)
+    
+    if len(patterns) > 1:
+        coherence_score -= 0.2  # Penalty for multiple patterns
+    
+    coherence_score = max(0.0, coherence_score)
+    
+    # Final composite (item scores + coherence)
+    avg_item_composite = sum(s['composite_score'] for s in item_scores) / len(item_scores)
+    final_composite = (0.7 * avg_item_composite) + (0.3 * coherence_score)
+    
+    return {
+        'item_scores': item_scores,
+        'avg_formality_score': round(avg_formality, 3),
+        'avg_vibe_score': round(avg_vibe, 3),
+        'avg_palette_score': round(avg_palette, 3),
+        'avg_profile_score': round(avg_profile, 3),
+        'avg_weather_score': round(avg_weather, 3),
+        'coherence_score': round(coherence_score, 3),
+        'composite_score': round(final_composite, 3),
+        'formality_spread': formality_spread
+    }
+
+
+# Global cache for FashionCLIP model (loaded once, reused across all calls)
+_fashionclip_cache = None
+
+
+def get_fashionclip_model():
+    """
+    Get cached FashionCLIP model and processor.
+    Loads once on first call, then reuses for all subsequent calls.
+    
+    Returns:
+        Tuple of (model, processor)
+    
+    Performance:
+        First call: ~2-3 seconds (loads model)
+        Subsequent calls: ~0.001 seconds (returns cached)
+    """
+    global _fashionclip_cache
+    
+    if _fashionclip_cache is None:
+        logger.info("Loading FashionCLIP model (first call, will be cached)...")
+        _fashionclip_cache = load_fashionclip_model()
+        logger.info("✓ FashionCLIP model cached for future use")
+    
+    return _fashionclip_cache
+
+
+def score_outfits_batch(
+    candidates: List[Dict],
+    occasion: str,
+    season: str,
+    weather: str,
+    targets: Optional[Dict] = None,
+    user_profile: Optional[Dict] = None
+) -> List[Dict]:
+    """
+    Score multiple outfit candidates in a single OpenAI API call.
+    
+    Args:
+        candidates: List of candidate outfits with item_details
+        occasion: Event/occasion context
+        season: Season context
+        weather: Weather context
+        targets: Optional target spec for structural context in prompt
+        user_profile: Optional user profile for fallback scoring
+        
+    Returns:
+        List of scored outfits with OpenAI scores and reasoning
+    """
+    if not candidates:
+        return []
+    
+    logger.info(f"Batch scoring {len(candidates)} outfits in single OpenAI call")
+    
+    # Build batch prompt
+    prompt = f"You are a professional fashion stylist. Score these {len(candidates)} outfit combinations for '{occasion}' in {season} with {weather} weather.\n\n"
+    
+    for i, candidate in enumerate(candidates, 1):
+        items = candidate['item_details']
+        prompt += f"**Outfit {i}:**\n"
+        for item in items:
+            semantic = item.get('semantic_data', {})
+            prompt += f"- {item['category']}: {item.get('color', 'unknown color')}, {semantic.get('style', 'casual style')}, {semantic.get('tone', 'neutral')} tone"
+            if semantic.get('pattern') and semantic['pattern'].lower() not in ['plain', 'solid', 'none']:
+                prompt += f", {semantic['pattern']} pattern"
+            prompt += "\n"
+        prompt += f"Embedding score: {candidate.get('composite_score', 0):.2f}\n\n"
+    
+    prompt += """
+For EACH outfit (1, 2, 3, etc.), provide:
+- score: 0-10 rating (consider occasion appropriateness, color harmony, style coherence)
+- reasoning: 2-3 sentence explanation
+- strengths: List of 2-3 positive aspects
+- improvements: List of 1-2 potential improvements
+
+Return as valid JSON array with this exact structure:
+[
+  {
+    "outfit_number": 1,
+    "score": 8.5,
+    "reasoning": "...",
+    "strengths": ["...", "..."],
+    "improvements": ["..."]
+  },
+  ...
+]
+"""
+    
+    try:
+        # Single OpenAI call for all candidates
+        client = get_openai_client()
+        result = client.analyze_with_text(prompt, max_tokens=800, temperature=0.3)
+        
+        # Parse result - could be direct JSON or wrapped in response key
+        if isinstance(result, list):
+            scores = result
+        elif 'response' in result:
+            import json
+            import re
+            response_text = result['response']
+            # Try to extract JSON array from markdown code blocks
+            json_match = re.search(r'```json\s*\n(.*?)\n```', response_text, re.DOTALL)
+            if json_match:
+                scores = json.loads(json_match.group(1))
+            else:
+                # Try direct parse
+                scores = json.loads(response_text)
+        else:
+            scores = result
+        
+        # Merge scores back with candidates
+        scored_outfits = []
+        for i, candidate in enumerate(candidates):
+            # Find matching score
+            score_data = None
+            for s in scores:
+                if s.get('outfit_number') == i + 1:
+                    score_data = s
+                    break
+            
+            if score_data:
+                scored_outfits.append({
+                    **candidate,
+                    'openai_score': score_data.get('score', 5.0),
+                    'score': score_data.get('score', 5.0),
+                    'reasoning': score_data.get('reasoning', 'No reasoning provided'),
+                    'strengths': score_data.get('strengths', []),
+                    'improvements': score_data.get('improvements', [])
+                })
+            else:
+                # Fallback if parsing failed
+                logger.warning(f"Could not find score for outfit {i+1}, using default")
+                scored_outfits.append({
+                    **candidate,
+                    'openai_score': 5.0,
+                    'score': 5.0,
+                    'reasoning': 'Batch scoring parse failed',
+                    'strengths': [],
+                    'improvements': []
+                })
+        
+        logger.info(f"Successfully batch scored {len(scored_outfits)} outfits")
+        return scored_outfits
+        
+    except Exception as e:
+        logger.error(f"Batch scoring failed: {e}, falling back to individual scoring")
+        
+        # Fallback: Score individually (with targets for consistent feedback)
+        from methods.rating import score_outfit_from_items
+        scored_outfits = []
+        for i, candidate in enumerate(candidates):
+            score_result = score_outfit_from_items(
+                item_ids=candidate['items'],
+                occasion=occasion,
+                season=season,
+                weather=weather,
+                targets=targets,
+                user_profile=user_profile
+            )
+            scored_outfits.append({
+                **candidate,
+                'openai_score': score_result.get('score', 0),
+                'score': score_result.get('score', 0),
+                'reasoning': score_result.get('reasoning', ''),
+                'strengths': score_result.get('strengths', []),
+                'improvements': score_result.get('improvements', []),
+                'structural_scores': score_result.get('structural_scores')
+            })
+        
+        return scored_outfits
+
+
+def _load_prompt(prompt_name: str) -> str:
+    """Load prompt template from prompts folder"""
+    prompts_dir = Path(__file__).parent / "prompts"
+    prompt_path = prompts_dir / f"{prompt_name}.txt"
+    
+    if not prompt_path.exists():
+        raise FileNotFoundError(f"Prompt file not found: {prompt_path}")
+    
+    with open(prompt_path, 'r') as f:
+        return f.read()
+
+
+def _extract_outfit_context(user_prompt: str, reference_images: Optional[List[Dict]] = None) -> Dict:
+    """
+    Extract structured context from natural language prompt using OpenAI.
+    
+    Args:
+        user_prompt: User's natural language request
+        reference_images: Optional reference images for visual style extraction
+        
+    Returns:
+        {
+            'occasion': str,
+            'style': str,
+            'formality': str,
+            'mood': str,
+            'season': str,
+            'weather': str,
+            'reference_style': str (if reference provided)
+        }
+    """
+    logger.info(f"Extracting context from prompt: {user_prompt}")
+    
+    try:
+        client = get_openai_client()
+        
+        # If reference images provided, extract visual style first
+        reference_style = None
+        if reference_images:
+            ref = reference_images[0]
+            ref_type = ref.get('type', 'unknown')
+            ref_desc = ref.get('description', 'reference image')
+            ref_data = ref.get('data')
+            
+            logger.info(f"Extracting style from reference: {ref_type} - {ref_desc}")
+            
+            # Build vision prompt based on reference type
+            if ref_type == 'outfit':
+                vision_prompt = """Analyze the outfit in this image and extract key style elements for outfit generation:
+
+1. Overall aesthetic/vibe (e.g., minimalist, streetwear, preppy, edgy)
+2. Color palette (specific colors and combinations)
+3. Formality level (casual, smart-casual, business, formal)
+4. Key style elements (e.g., layering, proportions, textures)
+5. Garment categories present (e.g., hoodie, jeans, sneakers)
+
+Provide a concise style description in 2-3 sentences that captures the essence of this outfit."""
+            
+            elif ref_type == 'inspiration':
+                vision_prompt = f"""This is a style inspiration image ({ref_desc}). Extract the aesthetic and mood for outfit creation:
+
+1. Overall vibe/aesthetic (e.g., vintage, modern, bohemian, athletic)
+2. Color palette and tones
+3. Mood and energy (e.g., relaxed, energetic, elegant, edgy)
+4. Style elements that could translate to clothing
+
+Provide a concise style description in 2-3 sentences."""
+            
+            else:
+                vision_prompt = """Analyze this reference image to extract style elements for outfit generation:
+
+1. Visual aesthetic and mood
+2. Color palette
+3. Style characteristics
+4. How this could inspire an outfit
+
+Provide a concise description in 2-3 sentences."""
+            
+            try:
+                vision_result = client.analyze_with_vision(
+                    prompt=vision_prompt,
+                    images=[ref_data],
+                    max_tokens=200
+                )
+                reference_style = vision_result.get('response', '')
+                logger.info(f"Extracted reference style: {reference_style[:100]}...")
+            except Exception as e:
+                logger.warning(f"Failed to extract reference style: {e}")
+        
+        # Load prompt template
+        prompt_template = _load_prompt("extract_outfit_context")
+        
+        # If we have reference style, modify the prompt to incorporate it
+        if reference_style:
+            # Add reference context to the prompt
+            enhanced_prompt = f"{user_prompt}\n\nREFERENCE STYLE: {reference_style}"
+            prompt = prompt_template.format(user_prompt=enhanced_prompt)
+        else:
+            prompt = prompt_template.format(user_prompt=user_prompt)
+        
+        # Call OpenAI
+        result = client.analyze_with_text(prompt, max_tokens=150, temperature=0.3)
+        
+        # Add reference style to result if present
+        if reference_style:
+            result['reference_style'] = reference_style
+        
+        # If response key exists, it means parsing failed - extract from response
+        if 'response' in result and not all(k in result for k in ['occasion', 'style']):
+            import json
+            import re
+            response_text = result.get('response', '')
+            # Try to extract JSON from markdown code blocks
+            json_match = re.search(r'```json\s*\n(.*?)\n```', response_text, re.DOTALL)
+            if json_match:
+                try:
+                    result = json.loads(json_match.group(1))
+                except:
+                    pass
+        
+        # Validate required fields
+        required_fields = ['occasion', 'style', 'formality', 'mood', 'season', 'weather']
+        for field in required_fields:
+            if field not in result:
+                result[field] = 'Unknown'
+        
+        logger.info(f"Extracted context: {result}")
+        return result
+        
+    except Exception as e:
+        logger.error(f"Failed to extract context: {e}")
+        # Return default context
+        return {
+            'occasion': 'Casual',
+            'style': 'comfortable',
+            'formality': 'casual',
+            'mood': 'relaxed',
+            'season': 'All seasons',
+            'weather': 'Mild'
+        }
+
+
+def suggest_complementary_items(
+    seed_item_id: Optional[str] = None,
+    seed_embedding: Optional[List[float]] = None,
+    seed_category: Optional[str] = None,
+    seed_tone: Optional[str] = None,
+    user_id: Optional[str] = None,
+    category: Optional[str] = None,
+    top_k: int = 5
+) -> Dict:
+    """
+    Find items that complement a seed item.
+    
+    Args:
+        seed_item_id: UUID of the seed item (if from database)
+        seed_embedding: Embedding vector (if from frame analysis)
+        seed_category: Category of seed item (required if using seed_embedding)
+        seed_tone: Tone of seed item (optional, defaults to 'neutral')
+        user_id: User ID (required if using seed_embedding)
+        category: Optional category filter ('upper_clothes', 'pants', etc.)
+        top_k: Number of suggestions to return
+        
+    Returns:
+        {
+            'seed_item': {...} or None,
+            'suggestions': [
+                {
+                    'item_id': str,
+                    'category': str,
+                    'similarity': float,
+                    'tone': str,
+                    'tone_compatible': bool,
+                    ...
+                },
+                ...
+            ]
+        }
+    
+    Use Cases:
+        - "What pants go with this grey hoodie?" (from closet)
+        - "What goes well with this?" (holding item to camera)
+        - Building outfit piece by piece
+    """
+    
+    # Determine which mode: database item or frame embedding
+    if seed_item_id:
+        # Mode 1: Using existing closet item
+        logger.info(f"Finding complementary items for {seed_item_id[:8]}...")
+        
+        # Get seed item
+        seed_item = get_item_by_id(seed_item_id, include_image=True, include_embedding=True)
+        
+        if not seed_item:
+            logger.error(f"Seed item not found: {seed_item_id}")
+            return {
+                'seed_item': None,
+                'suggestions': [],
+                'error': 'Seed item not found'
+            }
+        
+        # Get seed item properties
+        seed_embedding = seed_item['image_embedding']
+        seed_tone = seed_item.get('semantic_data', {}).get('tone', 'neutral')
+        seed_category = seed_item.get('category', '')
+        user_id = seed_item.get('user_id')
+        
+        logger.info(f"Seed item: {seed_category}, tone: {seed_tone}")
+        
+    elif seed_embedding and seed_category and user_id:
+        # Mode 2: Using frame-extracted embedding
+        logger.info(f"Finding complementary items for frame-extracted {seed_category}...")
+        
+        seed_item = None
+        seed_tone = seed_tone or 'neutral'
+        
+        logger.info(f"Seed from frame: {seed_category}, tone: {seed_tone}")
+        
+    else:
+        logger.error("Must provide either seed_item_id OR (seed_embedding + seed_category + user_id)")
+        return {
+            'seed_item': None,
+            'suggestions': [],
+            'error': 'Invalid parameters'
+        }
+    
+    # Find similar items
+    # If category not specified, suggest complementary category
+    if not category:
+        # Simple rule: if upper, suggest lower; if lower, suggest upper
+        if seed_category == 'upper_clothes':
+            category = 'pants'
+        elif seed_category == 'pants':
+            category = 'upper_clothes'
+    
+    # Get matching items by embedding similarity
+    candidates = get_matching_items(
+        user_id=user_id,
+        target_embedding=seed_embedding,
+        top_k=top_k * 2,  # Get extra to filter by tone
+        category=category
+    )
+    
+    # Score candidates by tone compatibility
+    scored_suggestions = []
+    for item in candidates:
+        item_tone = item.get('semantic_data', {}).get('tone', 'neutral')
+        tone_compatible = tones_compatible(seed_tone, item_tone)
+        
+        scored_suggestions.append({
+            **item,
+            'tone': item_tone,
+            'tone_compatible': tone_compatible,
+            'composite_score': item['similarity'] * (1.2 if tone_compatible else 0.8)
+        })
+    
+    # Sort by composite score and take top K
+    scored_suggestions.sort(key=lambda x: x['composite_score'], reverse=True)
+    top_suggestions = scored_suggestions[:top_k]
+    
+    logger.info(f"Found {len(top_suggestions)} complementary items")
+    
+    return {
+        'seed_item': seed_item,  # Will be None if using frame embedding
+        'seed_category': seed_category,
+        'suggestions': top_suggestions
+    }
+
+
+def _get_reference_embedding(seed_items: List[str], context: Dict, model, processor):
+    """
+    Get reference embedding for outfit search.
+    
+    Args:
+        seed_items: Optional list of seed item IDs
+        context: Extracted context dictionary
+        model: FashionCLIP model
+        processor: FashionCLIP processor
+        
+    Returns:
+        reference_embedding: List of floats (512-dim)
+    """
+    if seed_items:
+        seed_item = get_item_by_id(seed_items[0], include_embedding=True)
+        if not seed_item:
+            logger.error("Seed item not found")
+            return None
+        
+        reference_embedding = seed_item['image_embedding']
+        logger.info(f"Using seed item: {seed_item.get('category')}")
+    else:
+        context_text = f"{context['style']} {context['mood']} {context['occasion']}"
+        reference_embedding = generate_text_embedding(context_text, model, processor)
+        if hasattr(reference_embedding, 'tolist'):
+            reference_embedding = reference_embedding.tolist()
+        logger.info("Generated embedding from prompt context")
+    
+    return reference_embedding
+
+
+def _get_candidate_items(
+    user_id: str,
+    reference_embedding: List[float],
+    seed_items: List[str],
+    top_k: int = 3,
+    filters: Optional[Dict] = None
+) -> Dict[str, List[Dict]]:
+    """
+    Get candidate items per category with optional filtering.
+    
+    Args:
+        user_id: User's UUID
+        reference_embedding: Reference embedding for similarity search
+        seed_items: List of seed item IDs to lock categories
+        top_k: Number of items to fetch per category
+        filters: Optional filters {'exclude_items': [...], 'exclude_colors': [...]}
+        
+    Returns:
+        Dictionary mapping category to list of items
+    """
+    categories = {
+        'upper_clothes': [],
+        'pants': []
+    }
+    
+    # Build seed categories dictionary
+    seed_categories = {}
+    if seed_items:
+        for seed_id in seed_items:
+            seed = get_item_by_id(seed_id, include_image=True, include_embedding=True)
+            if seed:
+                seed_categories[seed['category']] = seed
+    
+    # Extract filters if provided
+    exclude_item_ids = set(filters.get('exclude_items', [])) if filters else set()
+    exclude_colors = set(c.lower() for c in filters.get('exclude_colors', [])) if filters else set()
+    
+    for category in ['upper_clothes', 'pants']:
+        if category in seed_categories:
+            # Use seed item for this category
+            categories[category] = [seed_categories[category]]
+            logger.info(f"Using seed {category}")
+        else:
+            # Fetch candidates
+            fetch_count = top_k * 2 if filters else top_k
+            candidates = get_matching_items(
+                user_id=user_id,
+                target_embedding=reference_embedding,
+                top_k=fetch_count,
+                category=category
+            )
+            
+            # Apply filters if needed
+            if filters and (exclude_item_ids or exclude_colors):
+                filtered_candidates = []
+                for item in candidates:
+                    # Exclude specific items
+                    if item['item_id'] in exclude_item_ids:
+                        continue
+                    
+                    # Exclude colors
+                    item_color = item.get('color', '').lower()
+                    if item_color in exclude_colors:
+                        continue
+                    
+                    filtered_candidates.append(item)
+                    
+                    if len(filtered_candidates) >= top_k:
+                        break
+                
+                categories[category] = filtered_candidates
+                logger.info(f"Found {len(filtered_candidates)} {category} candidates after filtering")
+            else:
+                categories[category] = candidates
+                logger.info(f"Found {len(candidates)} {category} candidates")
+    
+    return categories
+
+
+def create_outfit(
+    user_id: str,
+    user_prompt: str,
+    seed_items: List[str] = [],
+    top_n_candidates: int = 3,
+    reference_images: Optional[List[Dict]] = None,
+    user_profile: Optional[Dict] = None,
+    excluded_item_ids: Optional[List[str]] = None
+) -> Dict:
+    """
+    Create a complete outfit based on user prompt and optional seed items.
+    
+    Uses a data-driven approach:
+    1. Infer structured targets from user request (formality, vibes, palette, layers)
+    2. Filter and retrieve items that match targets
+    3. Score combinations deterministically against targets
+    4. Use LLM only for final ranking refinement and explanations
+    
+    Args:
+        user_id: User's UUID
+        user_prompt: Natural language request (e.g., "date night outfit", "casual for rainy day")
+        seed_items: Optional list of item IDs to build around
+        top_n_candidates: Number of candidate outfits to score with OpenAI
+        reference_images: Optional reference images for style matching
+        user_profile: Optional user preferences dict with style_preferences, color_preferences
+        excluded_item_ids: Optional list of item IDs to exclude (for refinement/rejection)
+        
+    Returns:
+        {
+            'outfit_id': str,
+            'items': [
+                {'item_id': str, 'category': str, 'role': 'seed'/'suggested', ...},
+                ...
+            ],
+            'score': float,
+            'reasoning': str,
+            'strengths': List[str],
+            'improvements': List[str],
+            'targets': {...},  # The inferred target spec
+            'target_scores': {...},  # How well outfit matches targets
+            'context': {...}
+        }
+    
+    Use Cases:
+        - "Create a date night outfit"
+        - "Show me something casual for rainy weather"
+        - "Build an outfit around my grey hoodie"
+        - "Make me an outfit like this reference"
+    """
+    import time
+    start_time = time.time()
+    
+    # Input validation
+    if not user_prompt or not isinstance(user_prompt, str):
+        return {'error': 'user_prompt is required and must be a string'}
+    
+    if len(user_prompt) > 500:
+        return {'error': 'user_prompt must be 500 characters or less'}
+    
+    # Initialize exclusion set
+    excluded_ids = set(excluded_item_ids) if excluded_item_ids else set()
+    if excluded_ids:
+        logger.info(f"[USER:{user_id[:8]}] Excluding {len(excluded_ids)} items from generation")
+    
+    if not user_id or not isinstance(user_id, str):
+        return {'error': 'user_id is required and must be a string'}
+    
+    logger.info(f"[USER:{user_id[:8]}] Creating outfit for: '{user_prompt}'")
+    
+    # Initialize LLM client (cached singleton)
+    llm_client = get_openai_client()
+    
+    # Step 1: Infer structured targets from user request
+    # This replaces the old _extract_outfit_context with richer structured output
+    context = {}
+    if reference_images:
+        # Extract visual context from reference first
+        context['reference_images'] = [
+            {'type': ref.get('type'), 'description': ref.get('description')}
+            for ref in reference_images
+        ]
+    
+    targets = infer_outfit_targets(
+        user_profile=user_profile or {},
+        request_text=user_prompt,
+        context=context,
+        llm_client=llm_client
+    )
+    
+    logger.info(f"[USER:{user_id[:8]}] Targets: formality={targets['target_formality']}, "
+               f"vibes={targets['target_vibes']}, palette={targets['target_palette']}")
+    
+    # Step 2: Load FashionCLIP model (cached after first call)
+    model, processor = get_fashionclip_model()
+    
+    # Step 3: Get reference embedding for similarity search
+    # Use target vibes/palette to generate text embedding if no seed items
+    if seed_items:
+        seed_item = get_item_by_id(seed_items[0], include_embedding=True)
+        if not seed_item:
+            return {'error': 'Seed item not found'}
+        reference_embedding = seed_item['image_embedding']
+        logger.info(f"Using seed item embedding: {seed_item.get('category')}")
+    else:
+        # Generate embedding from target spec (richer than old context)
+        # Add weather-specific terms for better item matching
+        weather = targets.get('weather', 'Mild')
+        weather_terms = {
+            'Cold': 'warm layered jacket sweater coat',
+            'Cool': 'layered jacket sweater',
+            'Warm': 'lightweight breathable',
+            'Hot': 'light breathable summer'
+        }
+        weather_modifier = weather_terms.get(weather, '')
+        
+        context_text = f"{weather_modifier} {' '.join(targets['target_vibes'])} {targets['occasion']} outfit"
+        if targets['target_palette']:
+            context_text += f" in {', '.join(targets['target_palette'][:2])} colors"
+        reference_embedding = generate_text_embedding(context_text, model, processor)
+        if hasattr(reference_embedding, 'tolist'):
+            reference_embedding = reference_embedding.tolist()
+        logger.info(f"Generated embedding from targets: '{context_text}'")
+    
+    # Step 4: Get candidate items per category based on layers
+    # Only fetch categories specified in targets['layers']
+    categories_to_fetch = []
+    if targets['layers'].get('top', True):
+        categories_to_fetch.append('upper_clothes')
+    if targets['layers'].get('bottom', True):
+        categories_to_fetch.append('pants')
+    # TODO: Add outer, shoes, accessories when DB supports them
+    
+    # Weather-based item filtering (hard constraints)
+    target_weather = targets.get('weather', 'Mild')
+    
+    def is_weather_appropriate(item: Dict, weather: str) -> bool:
+        """Filter out items that are completely inappropriate for the weather."""
+        semantic = item.get('semantic_data', {})
+        base_type = semantic.get('base_type', '').lower()
+        # Fallback chain: display_name -> name (from item) -> base_type
+        display_name = (semantic.get('display_name') or item.get('name') or base_type or '').lower()
+        
+        # Items to exclude in cold weather
+        cold_exclusions = {'shorts', 't-shirt', 'tee', 'tank top', 'tank', 'sleeveless', 'sandals', 'flip flops', 'short sleeve'}
+        # Items to exclude in hot weather  
+        hot_exclusions = {'coat', 'parka', 'heavy jacket', 'wool', 'fleece', 'puffer', 'down jacket'}
+        
+        # Check base_type FIRST (most reliable), then display_name
+        check_text = f"{base_type} {display_name}"
+        
+        if weather in ['Cold', 'Cool']:
+            # Exclude shorts, t-shirts, tanks, etc.
+            for excl in cold_exclusions:
+                if excl in check_text:
+                    logger.info(f"Weather filter: excluding '{base_type}' for cold weather (matched: {excl})")
+                    return False
+        elif weather in ['Hot', 'Warm']:
+            # Exclude heavy coats, wool, etc.
+            for excl in hot_exclusions:
+                if excl in check_text:
+                    logger.info(f"Weather filter: excluding '{base_type}' for hot weather (matched: {excl})")
+                    return False
+        return True
+    
+    categories = {}
+    for category in categories_to_fetch:
+        # Fetch more candidates to filter by target alignment
+        # Fetch extra when exclusions exist to compensate for filtered items
+        fetch_count = 10 + len(excluded_item_ids) if excluded_item_ids else 10
+        candidates = get_matching_items(
+            user_id=user_id,
+            target_embedding=reference_embedding,
+            top_k=fetch_count,
+            category=category
+        )
+        
+        # Filter out excluded items (for refinement - "show me something different")
+        if excluded_item_ids:
+            original_count = len(candidates)
+            candidates = [item for item in candidates if item.get('item_id') not in excluded_item_ids]
+            if original_count > len(candidates):
+                logger.info(f"[USER:{user_id[:8]}] Excluded {original_count - len(candidates)} items from {category} for refinement")
+        
+        # FIRST: Hard filter by weather appropriateness
+        weather_appropriate = [item for item in candidates if is_weather_appropriate(item, target_weather)]
+        
+        if not weather_appropriate and candidates:
+            # Fallback: if no weather-appropriate items, log warning and use all
+            logger.warning(f"[USER:{user_id[:8]}] No weather-appropriate {category} found, using all candidates")
+            weather_appropriate = candidates
+        
+        # Score each candidate against targets (with user profile for personalization)
+        scored_candidates = []
+        for item in weather_appropriate:
+            target_score = score_item_against_targets(item, targets, user_profile)
+            item['target_score'] = target_score
+            
+            # Combined score: target alignment is MORE important than FashionCLIP similarity
+            # Similarity helps find visually relevant items, but target scoring ensures
+            # they actually fit the occasion/weather/formality requirements
+            sim_score = item.get('similarity', 0.5)
+            combined = (0.2 * sim_score) + (0.8 * target_score['composite_score'])
+            item['combined_score'] = combined
+            
+            scored_candidates.append(item)
+        
+        # Sort by combined score and take top candidates
+        scored_candidates.sort(key=lambda x: x['combined_score'], reverse=True)
+        categories[category] = scored_candidates[:3]
+        
+        if categories[category]:
+            logger.info(f"[USER:{user_id[:8]}] {category}: {len(categories[category])} candidates "
+                       f"(top score: {categories[category][0]['combined_score']:.2f}, "
+                       f"filtered {len(candidates) - len(weather_appropriate)} weather-inappropriate)")
+    
+    # Ensure we have required categories
+    if 'upper_clothes' not in categories:
+        categories['upper_clothes'] = []
+    if 'pants' not in categories:
+        categories['pants'] = []
+    
+    # Step 5: Build candidate outfits with target-aware scoring
+    candidate_outfits = []
+    
+    for upper in categories.get('upper_clothes', []):
+        for lower in categories.get('pants', []):
+            # Score the outfit combination against targets (with user profile for personalization)
+            outfit_score = score_outfit_against_targets([upper, lower], targets, user_profile)
+            
+            # Skip if coherence is too low
+            if outfit_score['coherence_score'] < 0.5:
+                continue
+            
+            # Get tones for display
+            upper_tone = upper.get('semantic_data', {}).get('tone', 'neutral')
+            lower_tone = lower.get('semantic_data', {}).get('tone', 'neutral')
+            
+            candidate_outfits.append({
+                'items': [upper['item_id'], lower['item_id']],
+                'item_details': [upper, lower],
+                'target_scores': outfit_score,
+                'composite_score': outfit_score['composite_score'],
+                'tones': f"{upper_tone}+{lower_tone}"
+            })
+    
+    logger.info(f"[USER:{user_id[:8]}] Generated {len(candidate_outfits)} candidates after target filtering")
+    
+    if not candidate_outfits:
+        logger.warning("No compatible outfit combinations found")
+        return {
+            'error': 'No compatible outfit combinations found',
+            'targets': targets
+        }
+    
+    # Sort by composite score and take top N
+    candidate_outfits.sort(key=lambda x: x['composite_score'], reverse=True)
+    top_candidates = candidate_outfits[:top_n_candidates]
+    
+    # Step 6: Use LLM for final ranking refinement and explanations
+    # Pass target context for better reasoning
+    logger.info(f"[USER:{user_id[:8]}] LLM scoring top {len(top_candidates)} candidates")
+    
+    scored_outfits = score_outfits_batch(
+        candidates=top_candidates,
+        occasion=targets.get('occasion', 'Casual'),
+        season=targets.get('season', 'All seasons'),
+        weather=targets.get('weather', 'Mild'),
+        targets=targets,
+        user_profile=user_profile
+    )
+    
+    # Add metadata to each outfit
+    for i, outfit in enumerate(scored_outfits):
+        outfit['outfit_id'] = f"generated_{user_id}_{i}"
+        outfit['targets'] = targets
+        # Mark seed vs suggested items
+        outfit['items'] = [
+            {
+                **item,
+                'role': 'seed' if item['item_id'] in seed_items else 'suggested'
+            }
+            for item in outfit['item_details']
+        ]
+    
+    # Step 7: Return best outfit (combine LLM score with target score)
+    # Weight: 60% target alignment, 40% LLM reasoning
+    for outfit in scored_outfits:
+        target_composite = outfit.get('target_scores', {}).get('composite_score', 0.5)
+        llm_score = outfit.get('openai_score', 5) / 10.0  # Normalize to 0-1
+        outfit['final_score'] = (0.6 * target_composite) + (0.4 * llm_score)
+    
+    best_outfit = max(scored_outfits, key=lambda x: x['final_score'])
+    
+    # Add match quality indicator for UI feedback
+    target_score = best_outfit['target_scores']['composite_score']
+    if target_score >= 0.7:
+        best_outfit['match_quality'] = 'good'
+    elif target_score >= 0.5:
+        best_outfit['match_quality'] = 'partial'
+        # Note what didn't match well
+        best_outfit['match_notes'] = []
+        if best_outfit['target_scores'].get('palette_score', 1.0) < 0.5:
+            best_outfit['match_notes'].append('color')
+        if best_outfit['target_scores'].get('formality_score', 1.0) < 0.5:
+            best_outfit['match_notes'].append('formality')
+        if best_outfit['target_scores'].get('vibe_score', 1.0) < 0.5:
+            best_outfit['match_notes'].append('style')
+    else:
+        best_outfit['match_quality'] = 'poor'
+        best_outfit['match_notes'] = ['Limited items in closet match this request']
+    
+    elapsed = time.time() - start_time
+    logger.info(f"[USER:{user_id[:8]}] ✓ Best outfit: target={best_outfit['target_scores']['composite_score']:.2f}, "
+               f"llm={best_outfit['openai_score']}/10, final={best_outfit['final_score']:.2f} in {elapsed:.2f}s")
+    
+    return best_outfit
+
+
+def create_outfit_options(
+    user_id: str,
+    user_prompt: str,
+    num_options: int = 3,
+    seed_items: List[str] = [],
+    filters: Optional[Dict] = None,
+    user_profile: Optional[Dict] = None
+) -> List[Dict]:
+    """
+    Generate multiple outfit options for user to choose from.
+    
+    Uses the same target-based approach as create_outfit for consistent scoring.
+    
+    Args:
+        user_id: User's UUID
+        user_prompt: Natural language request (e.g., "date night outfit")
+        num_options: Number of distinct outfits to return (1-5, default 3)
+        seed_items: Optional list of item IDs to build around
+        filters: Optional constraints {
+            'exclude_colors': ['red', 'pink'],
+            'exclude_items': [item_id1, item_id2],
+            'min_score': 7.0
+        }
+        user_profile: Optional user preferences for personalized scoring
+        
+    Returns:
+        List[Dict]: List of outfit dictionaries, each with same structure as create_outfit()
+        Sorted by score (highest first)
+    
+    Use Cases:
+        - "Show me 3 outfit ideas for the wedding"
+        - "Give me options for casual Friday"
+        - "Multiple looks for date night"
+    
+    Performance:
+        - Generates candidates and scores top num_options
+        - Batch scores all in 1 OpenAI call
+        - Complexity: 2 OpenAI calls (same as create_outfit)
+    """
+    import time
+    start_time = time.time()
+    
+    # Input validation
+    if not user_prompt or not isinstance(user_prompt, str):
+        return [{'error': 'user_prompt is required and must be a string'}]
+    
+    if len(user_prompt) > 500:
+        return [{'error': 'user_prompt must be 500 characters or less'}]
+    
+    if not user_id or not isinstance(user_id, str):
+        return [{'error': 'user_id is required and must be a string'}]
+    
+    logger.info(f"[USER:{user_id[:8]}] Creating {num_options} outfit options for: '{user_prompt}'")
+    
+    # Validate num_options
+    if num_options < 1:
+        num_options = 1
+    elif num_options > 5:
+        logger.warning(f"num_options={num_options} too high, capping at 5")
+        num_options = 5
+    
+    # Step 1: Initialize LLM client and infer targets (consistent with create_outfit)
+    llm_client = get_openai_client()
+    
+    targets = infer_outfit_targets(
+        user_profile=user_profile or {},
+        request_text=user_prompt,
+        context={},
+        llm_client=llm_client
+    )
+    
+    logger.info(f"[USER:{user_id[:8]}] Targets: formality={targets['target_formality']}, "
+               f"vibes={targets['target_vibes']}")
+    
+    # Step 2: Load FashionCLIP model (cached)
+    model, processor = get_fashionclip_model()
+    
+    # Step 3: Get reference embedding from targets
+    if seed_items:
+        seed_item = get_item_by_id(seed_items[0], include_embedding=True)
+        if not seed_item:
+            return [{'error': 'Seed item not found'}]
+        reference_embedding = seed_item['image_embedding']
+    else:
+        context_text = f"{' '.join(targets['target_vibes'])} {targets['occasion']} outfit"
+        if targets['target_palette']:
+            context_text += f" in {', '.join(targets['target_palette'][:2])} colors"
+        reference_embedding = generate_text_embedding(context_text, model, processor)
+        if hasattr(reference_embedding, 'tolist'):
+            reference_embedding = reference_embedding.tolist()
+    
+    # Step 4: Get candidate items per category with filters
+    items_per_category = max(6, num_options + 3)
+    
+    # Extract filters
+    exclude_item_ids = set(filters.get('exclude_items', [])) if filters else set()
+    exclude_colors = set(c.lower() for c in filters.get('exclude_colors', [])) if filters else set()
+    
+    categories = {}
+    for category in ['upper_clothes', 'pants']:
+        candidates = get_matching_items(
+            user_id=user_id,
+            target_embedding=reference_embedding,
+            top_k=items_per_category * 2,
+            category=category
+        )
+        
+        # Apply filters and score against targets
+        scored_candidates = []
+        for item in candidates:
+            # Apply exclusion filters
+            if item['item_id'] in exclude_item_ids:
+                continue
+            item_color = item.get('color', '').lower()
+            if item_color in exclude_colors:
+                continue
+            
+            # Score against targets
+            target_score = score_item_against_targets(item, targets, user_profile)
+            item['target_score'] = target_score
+            
+            # Combined score
+            sim_score = item.get('similarity', 0.5)
+            combined = (0.4 * sim_score) + (0.6 * target_score['composite_score'])
+            item['combined_score'] = combined
+            
+            scored_candidates.append(item)
+            
+            if len(scored_candidates) >= items_per_category:
+                break
+        
+        scored_candidates.sort(key=lambda x: x['combined_score'], reverse=True)
+        categories[category] = scored_candidates[:items_per_category]
+    
+    # Step 5: Build candidate outfits with target-aware scoring
+    candidate_outfits = []
+    
+    for upper in categories.get('upper_clothes', []):
+        for lower in categories.get('pants', []):
+            # Score the outfit combination
+            outfit_score = score_outfit_against_targets([upper, lower], targets, user_profile)
+            
+            # Skip if coherence is too low
+            if outfit_score['coherence_score'] < 0.5:
+                continue
+            
+            upper_tone = upper.get('semantic_data', {}).get('tone', 'neutral')
+            lower_tone = lower.get('semantic_data', {}).get('tone', 'neutral')
+            
+            candidate_outfits.append({
+                'items': [upper['item_id'], lower['item_id']],
+                'item_details': [upper, lower],
+                'target_scores': outfit_score,
+                'composite_score': outfit_score['composite_score'],
+                'tones': f"{upper_tone}+{lower_tone}"
+            })
+    
+    logger.info(f"[USER:{user_id[:8]}] Generated {len(candidate_outfits)} candidates after target filtering")
+    
+    if not candidate_outfits:
+        logger.warning("No compatible outfit combinations found")
+        return [{
+            'error': 'No compatible outfit combinations found',
+            'targets': targets
+        }]
+    
+    # Step 6: Sort by composite score and take top candidates for LLM scoring
+    candidate_outfits.sort(key=lambda x: x['composite_score'], reverse=True)
+    top_candidates = candidate_outfits[:num_options * 2]
+    
+    # Step 7: Batch score all candidates (1 OpenAI call)
+    logger.info(f"[USER:{user_id[:8]}] Batch scoring top {len(top_candidates)} candidates")
+    
+    scored_outfits = score_outfits_batch(
+        candidates=top_candidates,
+        occasion=targets.get('occasion', 'Casual'),
+        season=targets.get('season', 'All seasons'),
+        weather=targets.get('weather', 'Mild'),
+        targets=targets,
+        user_profile=user_profile
+    )
+    
+    # Add metadata and compute final scores
+    for i, outfit in enumerate(scored_outfits):
+        outfit['outfit_id'] = f"option_{user_id}_{i}"
+        outfit['targets'] = targets
+        outfit['items'] = [
+            {
+                **item,
+                'role': 'seed' if item['item_id'] in seed_items else 'suggested'
+            }
+            for item in outfit['item_details']
+        ]
+        
+        # Compute final score (60% target + 40% LLM)
+        target_composite = outfit.get('target_scores', {}).get('composite_score', 0.5)
+        llm_score = outfit.get('openai_score', 5) / 10.0
+        outfit['final_score'] = (0.6 * target_composite) + (0.4 * llm_score)
+    
+    # Step 8: Apply minimum score filter if specified
+    if filters and 'min_score' in filters:
+        min_score = filters['min_score']
+        scored_outfits = [o for o in scored_outfits if o.get('score', 0) >= min_score]
+        logger.info(f"Filtered to {len(scored_outfits)} outfits with score >= {min_score}")
+    
+    # Step 9: Sort by final score and return top num_options
+    scored_outfits.sort(key=lambda x: x.get('final_score', 0), reverse=True)
+    final_options = scored_outfits[:num_options]
+    
+    elapsed = time.time() - start_time
+    logger.info(f"[USER:{user_id[:8]}] ✓ Returning {len(final_options)} outfit options in {elapsed:.2f}s")
+    for i, opt in enumerate(final_options, 1):
+        logger.info(f"[USER:{user_id[:8]}]   Option {i}: target={opt.get('target_scores', {}).get('composite_score', 0):.2f}, "
+                   f"llm={opt.get('openai_score', 0)}/10, final={opt.get('final_score', 0):.2f}")
+    
+    return final_options

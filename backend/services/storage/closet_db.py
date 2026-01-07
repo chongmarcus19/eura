@@ -1,0 +1,515 @@
+"""
+PostgreSQL database client for Mira closet management.
+Provides CRUD operations for users, closet items, and outfits.
+"""
+import psycopg2
+from psycopg2.extras import RealDictCursor, Json
+from contextlib import contextmanager
+from typing import List, Dict, Optional
+from datetime import datetime
+import sys
+from pathlib import Path
+
+# Add backend to path for imports
+backend_path = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(backend_path))
+
+from utils.config import DATABASE_CONFIG
+from utils.image_utils import compress_image
+
+
+class ClosetDatabase:
+    """Database client for Mira closet operations"""
+    
+    def __init__(self, config=None):
+        """Initialize database client with connection config"""
+        self.config = config or DATABASE_CONFIG
+    
+    @contextmanager
+    def get_connection(self):
+        """Context manager for database connections with automatic commit/rollback"""
+        conn = psycopg2.connect(**self.config, cursor_factory=RealDictCursor)
+        try:
+            yield conn
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            raise e
+        finally:
+            conn.close()
+    
+    # ==================== USER OPERATIONS ====================
+    
+    def create_user(self, name: str, style_prefs: dict = None, color_prefs: dict = None) -> str:
+        """Create a new user and return user_id.
+        Note: style_prefs and color_prefs are stored in user_style_dna table via trigger."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO users (name)
+                VALUES (%s)
+                RETURNING user_id
+            """, (name,))
+            user_id = str(cursor.fetchone()['user_id'])
+            
+            # If style_prefs provided, update user_style_dna
+            if style_prefs or color_prefs:
+                cursor.execute("""
+                    INSERT INTO user_style_dna (user_id, style_preferences, color_preferences, source)
+                    VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (user_id) 
+                    DO UPDATE SET 
+                        style_preferences = EXCLUDED.style_preferences,
+                        color_preferences = EXCLUDED.color_preferences,
+                        updated_at = CURRENT_TIMESTAMP
+                """, (user_id, Json(style_prefs or {}), Json(color_prefs or {}), 'manual'))
+            
+            return user_id
+    
+    def get_user(self, user_id: str) -> Optional[Dict]:
+        """Get user profile by ID"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM users WHERE user_id = %s", (user_id,))
+            result = cursor.fetchone()
+            return dict(result) if result else None
+    
+    def get_user_style_preferences(self, user_id: str) -> Optional[Dict]:
+        """Get user's style and color preferences from user_style_dna table"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT style_preferences, color_preferences, source, item_count, confidence
+                FROM user_style_dna 
+                WHERE user_id = %s
+            """, (user_id,))
+            result = cursor.fetchone()
+            return dict(result) if result else None
+    
+    def update_user(self, user_id: str, name: str = None, 
+                   style_prefs: dict = None, color_prefs: dict = None) -> bool:
+        """Update user profile.
+        Note: style_prefs and color_prefs are stored in user_style_dna table."""
+        updates = []
+        params = []
+        
+        if name:
+            updates.append("name = %s")
+            params.append(name)
+        
+        # Update user_style_dna if style/color prefs provided
+        if style_prefs is not None or color_prefs is not None:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    INSERT INTO user_style_dna (user_id, style_preferences, color_preferences, source)
+                    VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (user_id) 
+                    DO UPDATE SET 
+                        style_preferences = COALESCE(EXCLUDED.style_preferences, user_style_dna.style_preferences),
+                        color_preferences = COALESCE(EXCLUDED.color_preferences, user_style_dna.color_preferences),
+                        updated_at = CURRENT_TIMESTAMP
+                """, (user_id, Json(style_prefs) if style_prefs is not None else None, 
+                      Json(color_prefs) if color_prefs is not None else None, 'manual'))
+        
+        if not updates:
+            return True  # Return True if style/color prefs were updated
+        
+        params.append(user_id)
+        query = f"UPDATE users SET {', '.join(updates)} WHERE user_id = %s"
+        
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            return cursor.rowcount > 0
+    
+    def delete_user(self, user_id: str) -> bool:
+        """Delete user (cascades to items and outfits)"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
+            return cursor.rowcount > 0
+    
+    # ==================== CLOSET ITEM OPERATIONS ====================
+    
+    def add_item(self, user_id: str, category: str,
+                 color: str = None, style: str = None, season: str = None,
+                 material: str = None, image_data: bytes = None,
+                 display_image_data: bytes = None,
+                 image_embedding: list = None, text_embedding: list = None,
+                 semantic_data: dict = None, compress: bool = False,
+                 compression_quality: int = 85) -> str:
+        """
+        Add clothing item to user's closet with image and embeddings.
+        
+        Args:
+            compress: If True, compress image before storing (default False for optimized cutouts)
+            compression_quality: JPEG quality 1-100 (default 85)
+        
+        Note:
+            Compression is disabled by default because Mira's segmentation pipeline 
+            produces already-optimized JPEG cutouts. Enable compress=True only if 
+            storing large/unoptimized images (e.g., direct user uploads).
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            
+            # Compress image if provided and compression enabled
+            if image_data and compress:
+                original_size = len(image_data)
+                image_data = compress_image(image_data, quality=compression_quality)
+                compressed_size = len(image_data)
+                savings = ((original_size - compressed_size) / original_size) * 100
+                
+                # Add compression info to semantic data
+                if semantic_data is None:
+                    semantic_data = {}
+                semantic_data['compression'] = {
+                    'original_bytes': original_size,
+                    'compressed_bytes': compressed_size,
+                    'savings_percent': round(savings, 1),
+                    'quality': compression_quality
+                }
+            
+            # Convert embeddings to PostgreSQL array format if provided
+            img_emb = image_embedding if image_embedding else None
+            txt_emb = text_embedding if text_embedding else None
+            
+            cursor.execute("""
+                INSERT INTO closet_items 
+                (user_id, category, color, style, season, material, 
+                 image_data, display_image_data, image_embedding, text_embedding, semantic_data)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING item_id
+            """, (user_id, category, color, style, season, material,
+                  image_data, display_image_data, img_emb, txt_emb, Json(semantic_data or {})))
+            return str(cursor.fetchone()['item_id'])
+    
+    def get_item(self, item_id: str) -> Optional[Dict]:
+        """Get single item by ID"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM closet_items WHERE item_id = %s", (item_id,))
+            result = cursor.fetchone()
+            return dict(result) if result else None
+    
+    def get_user_items(self, user_id: str, category: str = None, 
+                      color: str = None, style: str = None, 
+                      season: str = None, material: str = None, 
+                      limit: int = None) -> List[Dict]:
+        """Get user's closet items with optional filters"""
+        query = "SELECT * FROM closet_items WHERE user_id = %s"
+        params = [user_id]
+        
+        if category:
+            query += " AND category = %s"
+            params.append(category)
+        if color:
+            query += " AND color = %s"
+            params.append(color)
+        if style:
+            query += " AND style = %s"
+            params.append(style)
+        if season:
+            query += " AND season = %s"
+            params.append(season)
+        if material:
+            query += " AND material = %s"
+            params.append(material)
+        
+        query += " ORDER BY created_at DESC"
+        
+        if limit:
+            query += " LIMIT %s"
+            params.append(limit)
+        
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            return [dict(row) for row in cursor.fetchall()]
+    
+    def update_item(self, item_id: str, **kwargs) -> bool:
+        """Update item attributes"""
+        allowed_fields = ['category', 'color', 'style', 'season', 'material', 
+                         'image_data', 'image_embedding', 'text_embedding', 'semantic_data']
+        
+        updates = []
+        params = []
+        
+        for field, value in kwargs.items():
+            if field in allowed_fields and value is not None:
+                if field == 'semantic_data':
+                    updates.append(f"{field} = %s")
+                    params.append(Json(value))
+                else:
+                    updates.append(f"{field} = %s")
+                    params.append(value)
+        
+        if not updates:
+            return False
+        
+        params.append(item_id)
+        query = f"UPDATE closet_items SET {', '.join(updates)} WHERE item_id = %s"
+        
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            return cursor.rowcount > 0
+    
+    def delete_item(self, item_id: str) -> bool:
+        """Delete item from closet"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM closet_items WHERE item_id = %s", (item_id,))
+            return cursor.rowcount > 0
+    
+    def get_item_image(self, item_id: str) -> Optional[bytes]:
+        """Get backend image data for an item (transparent PNG for processing)"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT image_data FROM closet_items WHERE item_id = %s", (item_id,))
+            result = cursor.fetchone()
+            return result['image_data'] if result else None
+    
+    def get_item_display_image(self, item_id: str) -> Optional[bytes]:
+        """Get display image data for an item (JPG with blurred background for frontend)"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT display_image_data FROM closet_items WHERE item_id = %s", (item_id,))
+            result = cursor.fetchone()
+            return result['display_image_data'] if result else None
+    
+    def search_similar_items(self, user_id: str, query_embedding: list, 
+                            category: str = None, limit: int = 10) -> List[Dict]:
+        """Find items similar to query embedding using fast inner product (normalized vectors)"""
+        query = """
+            SELECT item_id, category, color, style, semantic_data,
+                   1 - (image_embedding <#> %s::vector) as similarity
+            FROM closet_items
+            WHERE user_id = %s
+              AND image_embedding IS NOT NULL
+        """
+        params = [query_embedding, user_id]
+        
+        if category:
+            query += " AND category = %s"
+            params.append(category)
+        
+        query += " ORDER BY image_embedding <#> %s::vector LIMIT %s"
+        params.extend([query_embedding, limit])
+        
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            return [dict(row) for row in cursor.fetchall()]
+    
+    def search_similar_items_text(self, user_id: str, query_embedding: list, 
+                                  category: str = None, limit: int = 10) -> List[Dict]:
+        """Find items similar to query text embedding using fast inner product (normalized vectors)"""
+        query = """
+            SELECT item_id, category, color, style, semantic_data,
+                   1 - (text_embedding <#> %s::vector) as similarity
+            FROM closet_items
+            WHERE user_id = %s
+              AND text_embedding IS NOT NULL
+        """
+        params = [query_embedding, user_id]
+        
+        if category:
+            query += " AND category = %s"
+            params.append(category)
+        
+        query += " ORDER BY text_embedding <#> %s::vector LIMIT %s"
+        params.extend([query_embedding, limit])
+        
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            return [dict(row) for row in cursor.fetchall()]
+    
+    def get_most_similar_item(self, user_id: str, image_embedding: list) -> Optional[Dict]:
+        """
+        Find the single most similar item to the given embedding.
+        
+        This is a low-level DB operation. For duplicate detection business logic,
+        use methods/retrieval.py:check_duplicate_item() instead.
+        
+        Args:
+            user_id: User's UUID
+            image_embedding: 512-dim FashionCLIP embedding
+        
+        Returns:
+            Dict with item info and similarity score, or None if no items exist:
+            {
+                'item_id': str,
+                'category': str,
+                'color': str,
+                'style': str,
+                'semantic_data': dict,
+                'similarity': float  # 0.0 to 1.0
+            }
+        """
+        query = """
+            SELECT item_id, category, color, style, semantic_data,
+                   1 - (image_embedding <=> %s::vector) as similarity
+            FROM closet_items
+            WHERE user_id = %s
+              AND image_embedding IS NOT NULL
+            ORDER BY image_embedding <=> %s::vector
+            LIMIT 1
+        """
+        
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, [image_embedding, user_id, image_embedding])
+            result = cursor.fetchone()
+            
+            if result:
+                return dict(result)
+            return None
+    
+    # ==================== OUTFIT OPERATIONS ====================
+    
+    def create_outfit(self, user_id: str, item_ids: List[str],
+                     score: float = None, event: str = None,
+                     reasoning: str = None, context: dict = None,
+                     preview_image: bytes = None) -> str:
+        """Create outfit with associated items and optional preview image"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            
+            # Insert outfit
+            cursor.execute("""
+                INSERT INTO outfits (user_id, score, event, reasoning, context, preview_image)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING outfit_id
+            """, (user_id, score, event, reasoning, Json(context or {}), preview_image))
+            outfit_id = str(cursor.fetchone()['outfit_id'])
+            
+            # Insert outfit items (junction table)
+            for position, item_id in enumerate(item_ids, start=1):
+                cursor.execute("""
+                    INSERT INTO outfit_items (outfit_id, item_id, position)
+                    VALUES (%s, %s, %s)
+                """, (outfit_id, item_id, position))
+            
+            return outfit_id
+    
+    def get_outfit(self, outfit_id: str) -> Optional[Dict]:
+        """Get outfit metadata"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM outfits WHERE outfit_id = %s", (outfit_id,))
+            result = cursor.fetchone()
+            return dict(result) if result else None
+    
+    def get_outfit_items(self, outfit_id: str) -> List[str]:
+        """Get list of item IDs in outfit (ordered by position)"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT item_id FROM outfit_items 
+                WHERE outfit_id = %s 
+                ORDER BY position
+            """, (outfit_id,))
+            return [row['item_id'] for row in cursor.fetchall()]
+    
+    def get_outfit_with_items(self, outfit_id: str) -> Optional[Dict]:
+        """Get outfit with full item details"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT 
+                    o.*,
+                    json_agg(
+                        json_build_object(
+                            'item_id', ci.item_id,
+                            'category', ci.category,
+                            'color', ci.color,
+                            'style', ci.style,
+                            'image_path', ci.image_path,
+                            'embedding_path', ci.embedding_path
+                        ) ORDER BY oi.position
+                    ) as items
+                FROM outfits o
+                LEFT JOIN outfit_items oi ON o.outfit_id = oi.outfit_id
+                LEFT JOIN closet_items ci ON oi.item_id = ci.item_id
+                WHERE o.outfit_id = %s
+                GROUP BY o.outfit_id
+            """, (outfit_id,))
+            result = cursor.fetchone()
+            return dict(result) if result else None
+    
+    def get_user_outfits(self, user_id: str, limit: int = 10) -> List[Dict]:
+        """Get user's outfit history with item IDs"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT 
+                    o.*,
+                    ARRAY_AGG(oi.item_id ORDER BY oi.position) as item_ids
+                FROM outfits o
+                LEFT JOIN outfit_items oi ON o.outfit_id = oi.outfit_id
+                WHERE o.user_id = %s
+                GROUP BY o.outfit_id
+                ORDER BY o.created_at DESC
+                LIMIT %s
+            """, (user_id, limit))
+            return [dict(row) for row in cursor.fetchall()]
+    
+    def update_outfit(self, outfit_id: str, score: float = None,
+                     event: str = None, reasoning: str = None,
+                     context: dict = None) -> bool:
+        """Update outfit metadata"""
+        updates = []
+        params = []
+        
+        if score is not None:
+            updates.append("score = %s")
+            params.append(score)
+        if event is not None:
+            updates.append("event = %s")
+            params.append(event)
+        if reasoning is not None:
+            updates.append("reasoning = %s")
+            params.append(reasoning)
+        if context is not None:
+            updates.append("context = %s")
+            params.append(Json(context))
+        
+        if not updates:
+            return False
+        
+        params.append(outfit_id)
+        query = f"UPDATE outfits SET {', '.join(updates)} WHERE outfit_id = %s"
+        
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            return cursor.rowcount > 0
+    
+    def delete_outfit(self, outfit_id: str) -> bool:
+        """Delete outfit (cascades to outfit_items)"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM outfits WHERE outfit_id = %s", (outfit_id,))
+            return cursor.rowcount > 0
+    
+    def get_outfit_preview_image(self, outfit_id: str) -> Optional[bytes]:
+        """Get outfit preview image"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT preview_image FROM outfits WHERE outfit_id = %s", (outfit_id,))
+            result = cursor.fetchone()
+            if result and result['preview_image']:
+                return bytes(result['preview_image'])
+            return None
+    
+    def update_outfit_preview_image(self, outfit_id: str, preview_image: bytes) -> bool:
+        """Update outfit preview image"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE outfits SET preview_image = %s WHERE outfit_id = %s
+            """, (preview_image, outfit_id))
+            return cursor.rowcount > 0

@@ -235,3 +235,46 @@ default/
 frames/
 /clothing_analysis
 CLOTHING_SEGMENTATION_README.md
+
+# Project-specific ignores
+# Virtual environment (don't commit this!)
+backend/legacy/mira_env/
+backend/mira_env/
+
+# Generated/temporary files
+backend/legacy/
+livekit/generated_outfits/
+test_result.txt
+*.tmp
+
+# User data (embeddings, clothing images - these are large binary files)
+backend/data/embeddings/*.npy
+backend/data/text_embeddings/*.npy
+backend/data/clothing_images/
+backend/data/items/*.jpg
+backend/data/items/*.png
+
+# Keep structure but ignore content
+!backend/data/items/.gitkeep
+!backend/data/embeddings/.gitkeep
+!backend/data/text_embeddings/.gitkeep
+!backend/data/clothing_images/.gitkeep
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment files with secrets
+.env
+.env.local
+backend/.env
+
+# iOS build artifacts
+frontend/ios/Pods/
+frontend/ios/build/
+frontend/node_modules/
+frontend/package-lock.json
+
+# Testing outputs
+backend/methods/tests/

@@ -1,0 +1,1063 @@
+"""
+Closet management routes for Mira API.
+Handles CRUD operations for clothing items and image analysis.
+"""
+
+from fastapi import APIRouter, HTTPException, status, Depends, Query, UploadFile, File, Form, Request
+from typing import Dict, Any, Optional, List
+from datetime import datetime, date
+import logging
+import base64
+import uuid
+from pathlib import Path
+import sys
+
+# Add backend to path
+backend_path = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(backend_path))
+
+from api.schemas import (
+    ApiResponse, PaginatedResponse, PaginationInfo,
+    CreateClothingItemRequest, UpdateClothingItemRequest,
+    ClothingItemResponse, WearItemRequest, CategorySummary,
+    ImageAnalysisResponse
+)
+from api.auth import get_current_user
+from services.storage.closet_db import ClosetDatabase
+from services.llm import OpenAIClient
+from services.computer_vision import (
+    generate_image_embedding,
+    generate_text_embedding
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/closet", tags=["Closet Management"])
+
+# Initialize services
+db = ClosetDatabase()
+
+
+def item_to_response(item: Dict, base_url: str = "") -> Dict:
+    """Convert database item to API response format."""
+    semantic_data = item.get('semantic_data', {}) or {}
+    
+    # Map internal category to frontend category
+    category_mapping = {
+        'upper_clothes': 'Tops',
+        'pants': 'Bottoms',
+        'dress': 'Dresses',
+        'outerwear': 'Outerwear',
+        'shoes': 'Shoes',
+        'accessories': 'Accessories',
+        'skirt': 'Bottoms',
+        'shorts': 'Bottoms'
+    }
+    
+    category = item.get('category', 'Unknown')
+    mapped_category = category_mapping.get(category.lower(), category)
+    
+    return {
+        "id": str(item['item_id']),
+        "userId": str(item['user_id']),
+        "name": item.get('name') or semantic_data.get('display_name') or semantic_data.get('description', f"{item.get('color', '')} {category}".strip()),
+        "category": mapped_category,
+        "subcategory": item.get('subcategory') or semantic_data.get('type', ''),
+        "color": item.get('color') or semantic_data.get('primary_color', ''),
+        "secondaryColor": semantic_data.get('secondary_color'),
+        "pattern": semantic_data.get('pattern'),
+        "brand": item.get('brand') or semantic_data.get('brand'),
+        "size": item.get('size'),
+        "material": item.get('material') or semantic_data.get('material'),
+        "occasions": semantic_data.get('occasions', []) if isinstance(semantic_data.get('occasions'), list) else [semantic_data.get('occasion', '')] if semantic_data.get('occasion') else [],
+        "seasons": [item.get('season')] if item.get('season') else semantic_data.get('seasons', []),
+        "imageUrl": f"{base_url}/closet/items/{item['item_id']}/image",
+        "thumbnailUrl": f"{base_url}/closet/items/{item['item_id']}/thumbnail",
+        "purchaseDate": str(item['purchase_date']) if item.get('purchase_date') else None,
+        "purchasePrice": float(item['purchase_price']) if item.get('purchase_price') else None,
+        "notes": item.get('notes'),
+        "wearCount": item.get('wear_count', 0) or 0,
+        "lastWornDate": str(item['last_worn_date']) if item.get('last_worn_date') else None,
+        "isFavorite": item.get('is_favorite', False) or False,
+        "tags": semantic_data.get('tags', []) or [],
+        "createdAt": item['created_at'].isoformat() if item.get('created_at') else datetime.utcnow().isoformat(),
+        "updatedAt": item['updated_at'].isoformat() if item.get('updated_at') else datetime.utcnow().isoformat()
+    }
+
+
+@router.get("/items", response_model=ApiResponse)
+async def get_items(
+    request: Request,
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=100),
+    category: Optional[str] = None,
+    subcategory: Optional[str] = None,
+    color: Optional[str] = None,
+    brand: Optional[str] = None,
+    occasion: Optional[str] = None,
+    season: Optional[str] = None,
+    is_favorite: Optional[bool] = Query(None, alias="isFavorite"),
+    search: Optional[str] = None,
+    sort_by: str = Query("createdAt", alias="sortBy"),
+    sort_order: str = Query("desc", alias="sortOrder"),
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get paginated list of closet items with optional filtering.
+    
+    Supports filtering by category, color, brand, occasion, season,
+    and favorites. Text search available across name, brand, and notes.
+    """
+    # Map frontend category to internal category
+    category_mapping = {
+        'Tops': 'upper_clothes',
+        'Bottoms': 'pants',
+        'Dresses': 'dress',
+        'Outerwear': 'outerwear',
+        'Shoes': 'shoes',
+        'Accessories': 'accessories'
+    }
+    
+    internal_category = category_mapping.get(category) if category else None
+    
+    # Get items from database
+    items = db.get_user_items(
+        user_id=current_user["user_id"],
+        category=internal_category,
+        color=color,
+        season=season
+    )
+    
+    # Apply additional filters not supported by DB query
+    if is_favorite is not None:
+        items = [i for i in items if i.get('is_favorite', False) == is_favorite]
+    
+    if brand:
+        items = [i for i in items if brand.lower() in (i.get('brand') or '').lower()]
+    
+    if search:
+        search_lower = search.lower()
+        items = [
+            i for i in items
+            if search_lower in (i.get('name') or '').lower()
+            or search_lower in (i.get('brand') or '').lower()
+            or search_lower in (i.get('notes') or '').lower()
+            or search_lower in (i.get('semantic_data', {}).get('description') or '').lower()
+        ]
+    
+    # Sort items
+    sort_key_mapping = {
+        'createdAt': 'created_at',
+        'updatedAt': 'updated_at',
+        'name': 'name',
+        'wearCount': 'wear_count',
+        'lastWornDate': 'last_worn_date'
+    }
+    sort_key = sort_key_mapping.get(sort_by, 'created_at')
+    reverse = sort_order.lower() == 'desc'
+    
+    items.sort(key=lambda x: x.get(sort_key) or datetime.min, reverse=reverse)
+    
+    # Pagination
+    total = len(items)
+    total_pages = (total + limit - 1) // limit
+    offset = (page - 1) * limit
+    paginated_items = items[offset:offset + limit]
+    
+    # Get base URL from request
+    base_url = f"{request.url.scheme}://{request.url.netloc}"
+    
+    # Convert to response format
+    response_items = [item_to_response(item, base_url) for item in paginated_items]
+    
+    return {
+        "success": True,
+        "data": response_items,
+        "pagination": {
+            "page": page,
+            "limit": limit,
+            "total": total,
+            "totalPages": total_pages,
+            "hasMore": page < total_pages
+        }
+    }
+
+
+@router.get("/items/{item_id}", response_model=ApiResponse)
+async def get_item(
+    item_id: str,
+    request: Request,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get a single closet item by ID.
+    """
+    item = db.get_item(item_id)
+    
+    if not item:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Item not found",
+            headers={"X-Error-Code": "ITEM_NOT_FOUND"}
+        )
+    
+    # Verify ownership
+    if str(item['user_id']) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    # Get base URL from request
+    base_url = f"{request.url.scheme}://{request.url.netloc}"
+    
+    return {
+        "success": True,
+        "data": item_to_response(item, base_url)
+    }
+
+
+@router.get("/items/{item_id}/image")
+async def get_item_image(
+    item_id: str,
+    token: Optional[str] = Query(None),
+    request: Request = None
+):
+    """
+    Get the display image for a closet item.
+    Supports both Authorization header and ?token= query parameter for React Native Image compatibility.
+    """
+    from fastapi.responses import Response
+    from api.auth import decode_token
+    
+    # Try to get user from query param token first, then from header
+    current_user = None
+    if token:
+        try:
+            payload = decode_token(token)
+            current_user = {"user_id": payload.get("sub"), "email": payload.get("email")}
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid token"
+            )
+    else:
+        # Try to get from Authorization header
+        auth_header = request.headers.get("Authorization") if request else None
+        if auth_header and auth_header.startswith("Bearer "):
+            token = auth_header.replace("Bearer ", "")
+            try:
+                payload = decode_token(token)
+                current_user = {"user_id": payload.get("sub"), "email": payload.get("email")}
+            except Exception as e:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid token"
+                )
+    
+    if not current_user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required"
+        )
+    
+    item = db.get_item(item_id)
+    
+    if not item:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Item not found"
+        )
+    
+    # Get display image or fallback to regular image
+    image_data = db.get_item_display_image(item_id) or db.get_item_image(item_id)
+    
+    if not image_data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Image not found"
+        )
+    
+    return Response(content=bytes(image_data), media_type="image/jpeg")
+
+
+@router.get("/items/{item_id}/thumbnail")
+async def get_item_thumbnail(
+    item_id: str,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Get thumbnail image for a closet item.
+    """
+    # For now, return the same as the regular image
+    # In production, you'd want to generate and cache thumbnails
+    return await get_item_image(item_id)
+
+
+@router.post("/items", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
+async def create_item(
+    req: Request,
+    request: CreateClothingItemRequest,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Create a new closet item.
+    
+    Accepts item metadata and an optional base64-encoded image.
+    Automatically generates embeddings for the item.
+    """
+    # Map frontend category to internal category
+    category_mapping = {
+        'Tops': 'upper_clothes',
+        'Bottoms': 'pants',
+        'Dresses': 'dress',
+        'Outerwear': 'outerwear',
+        'Shoes': 'shoes',
+        'Accessories': 'accessories'
+    }
+    
+    internal_category = category_mapping.get(request.category, request.category.lower())
+    
+    # Process image if provided
+    image_data = None
+    image_embedding = None
+    text_embedding = None
+    
+    if request.image:
+        try:
+            # Decode base64 image
+            image_data = base64.b64decode(request.image)
+            
+            # Generate embeddings
+            try:
+                image_embedding = generate_image_embedding(image_data)
+                if image_embedding is not None:
+                    image_embedding = image_embedding.tolist()
+            except Exception as e:
+                logger.warning(f"Failed to generate image embedding: {e}")
+            
+            # Generate text embedding from description
+            description = f"{request.color or ''} {request.pattern or ''} {request.material or ''} {request.subcategory or ''}".strip()
+            try:
+                text_embedding = generate_text_embedding(description)
+                if text_embedding is not None:
+                    text_embedding = text_embedding.tolist()
+            except Exception as e:
+                logger.warning(f"Failed to generate text embedding: {e}")
+        except Exception as e:
+            logger.error(f"Failed to process image: {e}")
+    
+    # Prepare semantic data
+    semantic_data = {
+        "type": request.subcategory or "",
+        "primary_color": request.color or "",
+        "secondary_color": request.secondary_color,
+        "pattern": request.pattern,
+        "material": request.material,
+        "occasions": request.occasions,
+        "seasons": request.seasons,
+        "tags": request.tags,
+        "description": request.name or ""
+    }
+    
+    # Determine season
+    season = request.seasons[0] if request.seasons else None
+    
+    # Add to database
+    item_id = db.add_item(
+        user_id=current_user["user_id"],
+        category=internal_category,
+        color=request.color,
+        style=request.pattern,
+        season=season,
+        material=request.material,
+        image_data=image_data,
+        display_image_data=image_data,
+        image_embedding=image_embedding,
+        text_embedding=text_embedding,
+        semantic_data=semantic_data
+    )
+    
+    # Update additional fields
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            UPDATE closet_items 
+            SET name = %s, subcategory = %s, brand = %s, size = %s,
+                purchase_date = %s, purchase_price = %s, notes = %s
+            WHERE item_id = %s
+        """, (
+            request.name, request.subcategory, request.brand, request.size,
+            request.purchase_date, request.purchase_price, request.notes,
+            item_id
+        ))
+    
+    # Get created item
+    item = db.get_item(item_id)
+    
+    # Get base URL from request
+    base_url = f"{req.url.scheme}://{req.url.netloc}"
+    
+    logger.info(f"Item created: {item_id} for user {current_user['email']}")
+    
+    return {
+        "success": True,
+        "data": item_to_response(item, base_url),
+        "message": "Item added to closet"
+    }
+
+
+@router.post("/items/upload", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
+async def upload_item(
+    req: Request,
+    file: UploadFile = File(...),
+    name: str = Form(None),
+    category: str = Form(None),
+    subcategory: str = Form(None),
+    color: str = Form(None),
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Upload a clothing item image.
+    
+    Accepts multipart form data with an image file.
+    Optionally analyzes the image to auto-detect attributes.
+    """
+    # Validate file type
+    if not file.content_type.startswith('image/'):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File must be an image",
+            headers={"X-Error-Code": "UNSUPPORTED_FILE_TYPE"}
+        )
+    
+    # Check file size (10MB limit)
+    contents = await file.read()
+    if len(contents) > 10 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File too large (max 10MB)",
+            headers={"X-Error-Code": "FILE_TOO_LARGE"}
+        )
+    
+    # Map category if provided
+    category_mapping = {
+        'Tops': 'upper_clothes',
+        'Bottoms': 'pants',
+        'Dresses': 'dress',
+        'Outerwear': 'outerwear',
+        'Shoes': 'shoes',
+        'Accessories': 'accessories'
+    }
+    
+    internal_category = category_mapping.get(category, 'unknown') if category else 'unknown'
+    
+    # Generate embeddings
+    image_embedding = None
+    text_embedding = None
+    
+    try:
+        image_embedding = generate_image_embedding(contents)
+        if image_embedding is not None:
+            image_embedding = image_embedding.tolist()
+    except Exception as e:
+        logger.warning(f"Failed to generate image embedding: {e}")
+    
+    # Prepare semantic data
+    semantic_data = {
+        "primary_color": color,
+        "type": subcategory
+    }
+    
+    # Add to database
+    item_id = db.add_item(
+        user_id=current_user["user_id"],
+        category=internal_category,
+        color=color,
+        image_data=contents,
+        display_image_data=contents,
+        image_embedding=image_embedding,
+        semantic_data=semantic_data
+    )
+    
+    # Update name if provided
+    if name:
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE closet_items SET name = %s WHERE item_id = %s",
+                (name, item_id)
+            )
+    
+    # Get created item
+    item = db.get_item(item_id)
+    
+    # Get base URL from request
+    base_url = f"{req.url.scheme}://{req.url.netloc}"
+    
+    logger.info(f"Item uploaded: {item_id} for user {current_user['email']}")
+    
+    return {
+        "success": True,
+        "data": item_to_response(item, base_url),
+        "message": "Item added to closet"
+    }
+
+
+@router.put("/items/{item_id}", response_model=ApiResponse)
+async def update_item(
+    item_id: str,
+    req: Request,
+    request: UpdateClothingItemRequest,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Update an existing closet item.
+    
+    Only provided fields are updated.
+    """
+    item = db.get_item(item_id)
+    
+    if not item:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Item not found",
+            headers={"X-Error-Code": "ITEM_NOT_FOUND"}
+        )
+    
+    # Verify ownership
+    if str(item['user_id']) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    # Map frontend category to internal category (handle both lowercase and capitalized)
+    category_mapping = {
+        'Tops': 'upper_clothes',
+        'tops': 'upper_clothes',
+        'Bottoms': 'pants',
+        'bottoms': 'pants',
+        'Dresses': 'dress',
+        'dresses': 'dress',
+        'Outerwear': 'outerwear',
+        'outerwear': 'outerwear',
+        'Shoes': 'shoes',
+        'shoes': 'shoes',
+        'Accessories': 'accessories',
+        'accessories': 'accessories'
+    }
+    
+    # Build update query
+    updates = []
+    params = []
+    
+    if request.name is not None:
+        updates.append("name = %s")
+        params.append(request.name)
+    
+    if request.category is not None:
+        internal_category = category_mapping.get(request.category, request.category.lower())
+        updates.append("category = %s")
+        params.append(internal_category)
+    
+    if request.subcategory is not None:
+        updates.append("subcategory = %s")
+        params.append(request.subcategory)
+    
+    if request.color is not None:
+        updates.append("color = %s")
+        params.append(request.color)
+    
+    if request.brand is not None:
+        updates.append("brand = %s")
+        params.append(request.brand)
+    
+    if request.size is not None:
+        updates.append("size = %s")
+        params.append(request.size)
+    
+    if request.material is not None:
+        updates.append("material = %s")
+        params.append(request.material)
+    
+    if request.notes is not None:
+        updates.append("notes = %s")
+        params.append(request.notes)
+    
+    if request.purchase_date is not None:
+        updates.append("purchase_date = %s")
+        params.append(request.purchase_date)
+    
+    if request.purchase_price is not None:
+        updates.append("purchase_price = %s")
+        params.append(request.purchase_price)
+    
+    # Update semantic data
+    semantic_data = item.get('semantic_data', {}) or {}
+    
+    if request.secondary_color is not None:
+        semantic_data['secondary_color'] = request.secondary_color
+    if request.pattern is not None:
+        semantic_data['pattern'] = request.pattern
+    if request.occasions is not None:
+        semantic_data['occasions'] = request.occasions
+    if request.seasons is not None:
+        semantic_data['seasons'] = request.seasons
+    if request.tags is not None:
+        semantic_data['tags'] = request.tags
+    
+    # Always update semantic_data and updated_at
+    updates.append("semantic_data = %s")
+    updates.append("updated_at = %s")
+    
+    from psycopg2.extras import Json
+    
+    # Add parameters in correct order
+    params.append(Json(semantic_data))  # For semantic_data
+    params.append(datetime.utcnow())     # For updated_at
+    params.append(item_id)               # For WHERE clause
+    
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            f"UPDATE closet_items SET {', '.join(updates)} WHERE item_id = %s",
+            params
+        )
+    
+    # Get updated item
+    updated_item = db.get_item(item_id)
+    
+    # Get base URL from request
+    base_url = f"{req.url.scheme}://{req.url.netloc}"
+    
+    logger.info(f"Item updated: {item_id}")
+    
+    return {
+        "success": True,
+        "data": item_to_response(updated_item, base_url),
+        "message": "Item updated successfully"
+    }
+
+
+@router.delete("/items/{item_id}", response_model=ApiResponse)
+async def delete_item(
+    item_id: str,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Delete a closet item.
+    """
+    item = db.get_item(item_id)
+    
+    if not item:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Item not found",
+            headers={"X-Error-Code": "ITEM_NOT_FOUND"}
+        )
+    
+    # Verify ownership
+    if str(item['user_id']) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    db.delete_item(item_id)
+    
+    logger.info(f"Item deleted: {item_id}")
+    
+    return {
+        "success": True,
+        "message": "Item deleted successfully"
+    }
+
+
+@router.post("/items/{item_id}/favorite", response_model=ApiResponse)
+async def toggle_favorite(
+    item_id: str,
+    req: Request,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Toggle favorite status for an item.
+    """
+    item = db.get_item(item_id)
+    
+    if not item:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Item not found",
+            headers={"X-Error-Code": "ITEM_NOT_FOUND"}
+        )
+    
+    # Verify ownership
+    if str(item['user_id']) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    # Toggle favorite
+    new_favorite = not (item.get('is_favorite', False) or False)
+    
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE closet_items SET is_favorite = %s, updated_at = %s WHERE item_id = %s",
+            (new_favorite, datetime.utcnow(), item_id)
+        )
+    
+    # Get updated item
+    updated_item = db.get_item(item_id)
+    
+    # Get base URL from request
+    base_url = f"{req.url.scheme}://{req.url.netloc}"
+    
+    message = "Item favorited" if new_favorite else "Item unfavorited"
+    
+    return {
+        "success": True,
+        "data": item_to_response(updated_item, base_url),
+        "message": message
+    }
+
+
+@router.post("/items/{item_id}/wear", response_model=ApiResponse)
+async def record_wear(
+    item_id: str,
+    req: Request,
+    request: WearItemRequest = None,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Record that an item was worn (increment wear count).
+    """
+    item = db.get_item(item_id)
+    
+    if not item:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Item not found",
+            headers={"X-Error-Code": "ITEM_NOT_FOUND"}
+        )
+    
+    # Verify ownership
+    if str(item['user_id']) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    # Get wear date
+    wear_date = date.today()
+    if request and request.date:
+        try:
+            wear_date = date.fromisoformat(request.date)
+        except ValueError:
+            pass
+    
+    # Update wear count and last worn date
+    new_wear_count = (item.get('wear_count', 0) or 0) + 1
+    
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            UPDATE closet_items 
+            SET wear_count = %s, last_worn_date = %s, updated_at = %s 
+            WHERE item_id = %s
+        """, (new_wear_count, wear_date, datetime.utcnow(), item_id))
+    
+    # Get updated item
+    updated_item = db.get_item(item_id)
+    
+    # Get base URL from request
+    base_url = f"{req.url.scheme}://{req.url.netloc}"
+    
+    return {
+        "success": True,
+        "data": item_to_response(updated_item, base_url)
+    }
+
+
+@router.get("/categories", response_model=ApiResponse)
+async def get_categories(
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get category summary with counts.
+    """
+    items = db.get_user_items(user_id=current_user["user_id"])
+    
+    # Count by category
+    category_counts = {}
+    category_subcategories = {}
+    
+    category_mapping = {
+        'upper_clothes': 'Tops',
+        'pants': 'Bottoms',
+        'dress': 'Dresses',
+        'outerwear': 'Outerwear',
+        'shoes': 'Shoes',
+        'accessories': 'Accessories',
+        'skirt': 'Bottoms',
+        'shorts': 'Bottoms'
+    }
+    
+    for item in items:
+        internal_category = item.get('category', 'Unknown')
+        category = category_mapping.get(internal_category.lower(), internal_category)
+        
+        if category not in category_counts:
+            category_counts[category] = 0
+            category_subcategories[category] = set()
+        
+        category_counts[category] += 1
+        
+        subcategory = item.get('subcategory') or item.get('semantic_data', {}).get('type', '')
+        if subcategory:
+            category_subcategories[category].add(subcategory)
+    
+    # Build response
+    categories = [
+        {
+            "category": cat,
+            "count": count,
+            "subcategories": list(category_subcategories.get(cat, []))
+        }
+        for cat, count in category_counts.items()
+    ]
+    
+    return {
+        "success": True,
+        "data": categories
+    }
+
+
+@router.post("/analyze-image", response_model=ApiResponse)
+async def analyze_image(
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    AI-powered image analysis to auto-detect item attributes.
+    """
+    # Validate file type
+    if not file.content_type.startswith('image/'):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File must be an image",
+            headers={"X-Error-Code": "UNSUPPORTED_FILE_TYPE"}
+        )
+    
+    contents = await file.read()
+    
+    # Check file size
+    if len(contents) > 10 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File too large (max 10MB)",
+            headers={"X-Error-Code": "FILE_TOO_LARGE"}
+        )
+    
+    try:
+        # Use OpenAI Vision to analyze the image
+        llm_client = OpenAIClient()
+        result = llm_client.analyze_clothing_semantics(contents)
+        
+        if not result.get('success'):
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to analyze image",
+                headers={"X-Error-Code": "AI_SERVICE_ERROR"}
+            )
+        
+        semantics = result.get('semantics', {})
+        
+        # Map to response format
+        category_mapping = {
+            'shirt': 'Tops', 't-shirt': 'Tops', 'blouse': 'Tops', 'sweater': 'Tops',
+            'hoodie': 'Tops', 'jacket': 'Outerwear', 'coat': 'Outerwear',
+            'pants': 'Bottoms', 'jeans': 'Bottoms', 'trousers': 'Bottoms',
+            'shorts': 'Bottoms', 'skirt': 'Bottoms',
+            'dress': 'Dresses', 'gown': 'Dresses',
+            'shoes': 'Shoes', 'sneakers': 'Shoes', 'boots': 'Shoes',
+            'sandals': 'Shoes', 'heels': 'Shoes',
+            'hat': 'Accessories', 'bag': 'Accessories', 'belt': 'Accessories',
+            'watch': 'Accessories', 'jewelry': 'Accessories', 'scarf': 'Accessories'
+        }
+        
+        item_type = semantics.get('type', '').lower()
+        suggested_category = 'Tops'  # Default
+        
+        for key, cat in category_mapping.items():
+            if key in item_type:
+                suggested_category = cat
+                break
+        
+        # Determine occasions
+        style = semantics.get('style', '').lower()
+        occasion = semantics.get('occasion', '').lower()
+        occasions = []
+        
+        if 'casual' in style or 'casual' in occasion:
+            occasions.append('Casual')
+        if 'formal' in style or 'office' in occasion or 'work' in occasion:
+            occasions.append('Work')
+        if 'elegant' in style or 'evening' in occasion:
+            occasions.append('Formal')
+        if 'sporty' in style or 'athletic' in style:
+            occasions.append('Athletic')
+        
+        if not occasions:
+            occasions = ['Casual']
+        
+        # Determine seasons
+        material = semantics.get('material', '').lower()
+        seasons = []
+        
+        if 'wool' in material or 'fleece' in material:
+            seasons = ['Fall', 'Winter']
+        elif 'linen' in material or 'light' in material:
+            seasons = ['Spring', 'Summer']
+        else:
+            seasons = ['Spring', 'Summer', 'Fall', 'Winter']
+        
+        return {
+            "success": True,
+            "data": {
+                "suggestedCategory": suggested_category,
+                "suggestedSubcategory": semantics.get('type', ''),
+                "suggestedColor": semantics.get('primary_color', ''),
+                "suggestedSecondaryColor": semantics.get('secondary_color'),
+                "suggestedPattern": semantics.get('pattern', 'Solid'),
+                "suggestedBrand": None,
+                "suggestedMaterial": semantics.get('material'),
+                "suggestedOccasions": occasions,
+                "suggestedSeasons": seasons,
+                "confidence": 0.85
+            }
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Image analysis failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Image analysis failed",
+            headers={"X-Error-Code": "AI_SERVICE_ERROR"}
+        )
+
+
+@router.post("/items/analyze", response_model=ApiResponse)
+async def analyze_and_add_items(
+    req: Request,
+    request: Dict[str, Any],
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Analyze image using AI segmentation pipeline and add detected items to closet.
+    
+    This endpoint runs the full Mira pipeline:
+    1. Person detection and segmentation
+    2. Clothing item segmentation
+    3. AI analysis of each item (GPT-4V)
+    4. Auto-add to closet with generated metadata
+    
+    Accepts: { "image": "base64_string" }
+    Returns: List of added items with AI-generated metadata
+    """
+    import asyncio
+    import cv2
+    import numpy as np
+    from controller.mira_controller import MiraController
+    
+    try:
+        # Validate request
+        if not request.get('image'):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Image data required",
+                headers={"X-Error-Code": "MISSING_IMAGE"}
+            )
+        
+        logger.info(f"Starting AI analysis for user {current_user['email']}")
+        
+        # Decode base64 image
+        try:
+            image_data = base64.b64decode(request['image'])
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid base64 image data",
+                headers={"X-Error-Code": "INVALID_IMAGE_DATA"}
+            )
+        
+        # Convert to numpy array (RGB)
+        nparr = np.frombuffer(image_data, np.uint8)
+        frame_bgr = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        
+        if frame_bgr is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Could not decode image",
+                headers={"X-Error-Code": "IMAGE_DECODE_ERROR"}
+            )
+        
+        # Convert BGR to RGB for processing
+        frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        
+        logger.info(f"Image decoded: {frame_rgb.shape}")
+        
+        # Initialize MiraController
+        controller = MiraController(user_id=current_user['user_id'])
+        
+        # Process frame through pipeline
+        await controller.process_frame(frame_rgb)
+        logger.info("Frame processed and stored in session")
+        
+        # Count items before
+        items_before = len(db.get_user_items(current_user['user_id']))
+        
+        # Request to add to closet
+        response_text = await controller.process_user_request("Add this to my closet")
+        logger.info(f"Controller response: {response_text}")
+        
+        # Handle duplicate confirmation
+        if "looks like" in response_text.lower() and ("add it anyway" in response_text.lower() or "should i add" in response_text.lower()):
+            logger.info("Duplicate detected, confirming to add anyway...")
+            response_text = await controller.process_user_request("yes, add it anyway")
+        
+        # Get items after
+        items_after = db.get_user_items(current_user['user_id'])
+        items_added = items_after[:len(items_after) - items_before]  # Get newly added items
+        
+        # Get base URL
+        base_url = f"{req.url.scheme}://{req.url.netloc}"
+        
+        # Convert to response format
+        added_items_response = [item_to_response(item, base_url) for item in items_added]
+        
+        logger.info(f"✅ Successfully added {len(added_items_response)} items")
+        
+        return {
+            "success": True,
+            "data": {
+                "items": added_items_response,
+                "count": len(added_items_response),
+                "message": response_text
+            },
+            "message": f"Added {len(added_items_response)} item(s) to closet"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to analyze and add items: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Analysis failed: {str(e)}",
+            headers={"X-Error-Code": "ANALYSIS_FAILED"}
+        )

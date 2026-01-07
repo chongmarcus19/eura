@@ -1,0 +1,21 @@
+"""
+API Routes for Mira Backend
+"""
+
+from .auth import router as auth_router
+from .user import router as user_router
+from .closet import router as closet_router
+from .outfits import router as outfits_router
+from .conversation import router as conversation_router
+from .pinterest import router as pinterest_router
+from .livekit import router as livekit_router
+
+__all__ = [
+    'auth_router',
+    'user_router',
+    'closet_router',
+    'outfits_router',
+    'conversation_router',
+    'pinterest_router',
+    'livekit_router'
+]

@@ -1,0 +1,46 @@
+# Core ML/CV Dependencies
+torch>=1.8.0
+torchvision>=0.9.0
+opencv-python>=4.5.0
+numpy>=1.19.0
+detectron2
+
+# Marqo-FashionCLIP (superior fashion embeddings)
+open_clip_torch>=2.20.0
+transformers>=4.30.0
+
+# Database
+psycopg2-binary>=2.9.0
+
+# Image Processing
+Pillow>=9.0.0
+scikit-image>=0.19.0
+
+# OpenAI Integration
+openai>=1.0.0
+
+# Environment Management
+python-dotenv>=1.0.0
+
+# FastAPI and Web Server
+fastapi>=0.104.1
+uvicorn[standard]>=0.24.0
+pydantic>=2.5.0
+email-validator>=2.1.0
+
+# Authentication
+python-jose[cryptography]>=3.3.0
+passlib[bcrypt]>=1.7.4
+PyJWT>=2.8.0
+
+# File Uploads
+python-multipart>=0.0.6
+
+# LiveKit Voice Agent Dependencies
+livekit>=0.12.0
+livekit-api>=0.6.0
+livekit-agents>=0.8.0
+livekit-plugins-openai>=0.6.0
+livekit-plugins-deepgram>=0.6.0
+livekit-plugins-silero>=0.6.0
+aiohttp>=3.9.1

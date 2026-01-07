@@ -1,0 +1,487 @@
+"""
+OpenAI Client for Mira
+Handles OpenAI API calls for fashion analysis and rating
+"""
+
+import os
+import json
+import base64
+import logging
+from typing import List, Dict, Optional
+from pathlib import Path
+
+try:
+    from openai import OpenAI
+    OPENAI_AVAILABLE = True
+except ImportError:
+    OPENAI_AVAILABLE = False
+    print("⚠️  OpenAI library not available. Install with: pip install openai")
+
+logger = logging.getLogger(__name__)
+
+
+class OpenAIClient:
+    """Client for OpenAI Vision API calls"""
+    
+    def __init__(self, api_key: Optional[str] = None, model: str = "gpt-4o"):
+        """
+        Initialize OpenAI client
+        
+        Args:
+            api_key: OpenAI API key (defaults to OPENAI_API_KEY env var)
+            model: Model to use (default: gpt-4o for vision)
+        """
+        if not OPENAI_AVAILABLE:
+            raise ImportError("OpenAI library required. Install with: pip install openai")
+        
+        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
+        if not self.api_key:
+            raise ValueError("OpenAI API key required. Set OPENAI_API_KEY environment variable.")
+        
+        self.model = model
+        self.client = OpenAI(api_key=self.api_key)
+        logger.info(f"OpenAI client initialized with model: {model}")
+    
+    def encode_image(self, image_data: bytes) -> str:
+        """
+        Encode image bytes to base64 string
+        
+        Args:
+            image_data: Raw image bytes
+            
+        Returns:
+            Base64 encoded string
+        """
+        return base64.b64encode(image_data).decode('utf-8')
+    
+    def analyze_with_vision(
+        self,
+        prompt: str,
+        images: List[bytes],
+        max_tokens: int = 1000,
+        temperature: float = 0.7
+    ) -> Dict:
+        """
+        Call OpenAI Vision API with images and prompt
+        
+        Args:
+            prompt: Text prompt for analysis
+            images: List of image data (bytes)
+            max_tokens: Maximum tokens in response
+            temperature: Sampling temperature (0-2)
+            
+        Returns:
+            Parsed JSON response from OpenAI
+        """
+        # Prepare image content
+        image_content = []
+        for img_data in images:
+            base64_image = self.encode_image(img_data)
+            image_content.append({
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:image/jpeg;base64,{base64_image}"
+                }
+            })
+        
+        # Add text prompt
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    *image_content
+                ]
+            }
+        ]
+        
+        try:
+            logger.info(f"Calling OpenAI API with {len(images)} images")
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                max_tokens=max_tokens,
+                temperature=temperature
+            )
+            
+            # Extract response
+            content = response.choices[0].message.content
+            
+            # Try to parse as JSON (handle markdown code blocks)
+            try:
+                # Remove markdown code blocks if present
+                cleaned_content = content.strip()
+                if cleaned_content.startswith("```json"):
+                    cleaned_content = cleaned_content.replace("```json", "").replace("```", "").strip()
+                elif cleaned_content.startswith("```"):
+                    cleaned_content = cleaned_content.replace("```", "").strip()
+                
+                result = json.loads(cleaned_content)
+                logger.info("Successfully parsed JSON response")
+                return result
+            except json.JSONDecodeError:
+                logger.warning("Response is not valid JSON, returning raw text")
+                return {"response": content}
+                
+        except Exception as e:
+            logger.error(f"OpenAI API call failed: {e}")
+            raise
+    
+    def analyze_with_text(
+        self,
+        prompt: str,
+        max_tokens: int = 500,
+        temperature: float = 0.7
+    ) -> Dict:
+        """
+        Call OpenAI API with text-only prompt (no images)
+        
+        Args:
+            prompt: Text prompt
+            max_tokens: Maximum tokens in response
+            temperature: Sampling temperature
+            
+        Returns:
+            Parsed JSON response
+        """
+        try:
+            logger.info("Calling OpenAI API (text-only)")
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=max_tokens,
+                temperature=temperature
+            )
+            
+            content = response.choices[0].message.content
+            
+            try:
+                result = json.loads(content)
+                return result
+            except json.JSONDecodeError:
+                return {"response": content}
+                
+        except Exception as e:
+            logger.error(f"OpenAI API call failed: {e}")
+            raise
+    
+    def analyze_frame_comprehensive(
+        self,
+        image_data: bytes,
+        include_clipseg_prompt: bool = True
+    ) -> Dict:
+        """
+        BATCHED ANALYSIS: Single API call that returns multiple analyses.
+        Replaces 2-3 separate calls with one comprehensive call.
+        
+        This method combines:
+        - Image type classification (handheld/worn/laid_flat)
+        - Item semantics extraction (category, color, style, formality, vibes)
+        - CLIPSeg prompt generation (for handheld items)
+        
+        Args:
+            image_data: Raw image bytes (JPEG/PNG)
+            include_clipseg_prompt: Whether to generate CLIPSeg prompt (for handheld)
+            
+        Returns:
+            {
+                'image_type': 'handheld' | 'worn' | 'laid_flat',
+                'items_detected': [
+                    {
+                        'base_type': str,
+                        'base_category': str,
+                        'display_name': str,
+                        'color': str,
+                        'style': str,
+                        'season': str,
+                        'material': str,
+                        'description': str,
+                        'formality': int (1-10),
+                        'vibes': List[str],
+                        'seasonality': str
+                    }
+                ],
+                'clipseg_prompt': str (only if handheld and include_clipseg_prompt=True),
+                'item_count': int
+            }
+        
+        Cost savings: ~60-70% reduction vs separate calls
+        """
+        prompt = """Analyze this image comprehensively and return ALL of the following in a single JSON response:
+
+1. IMAGE_TYPE: How is the clothing presented?
+   - "handheld": Being held up by someone (not being worn)
+   - "worn": Being worn on a person's body
+   - "laid_flat": Clothing item laid flat on a surface
+
+2. ITEMS_DETECTED: For EACH visible clothing item, extract:
+   - base_type: Specific type (hoodie, jeans, t-shirt, dress, sneakers, etc.)
+   - base_category: One of: upper_clothes, pants, dress, skirt, shoes, accessories
+   - display_name: Natural conversational name (e.g., "grey hoodie", "blue jeans")
+   - color: Dominant color
+   - color_secondary: Secondary color if any (or "none")
+   - style: casual, formal, sporty, streetwear, minimalist
+   - season: spring, summer, fall, winter, all-season
+   - material: Best guess (cotton, denim, polyester, wool, leather)
+   - description: Brief 1-sentence description
+   - formality: Integer 1-10 (1=loungewear, 5=smart casual, 7=business casual, 10=formal)
+   - vibes: List of 2-3 aesthetic words (e.g., ["edgy", "urban"], ["preppy", "classic"])
+   - seasonality: "all-season", "summer", "winter", "spring/fall"
+
+3. CLIPSEG_PROMPT (only if image_type is "handheld" or "laid_flat"):
+   - Short 5-8 word prompt describing the item for segmentation
+   - Example: "grey hoodie being held up"
+
+Respond with ONLY valid JSON:
+{
+  "image_type": "worn" | "handheld" | "laid_flat",
+  "items_detected": [
+    {
+      "base_type": "...",
+      "base_category": "...",
+      "display_name": "...",
+      "color": "...",
+      "color_secondary": "...",
+      "style": "...",
+      "season": "...",
+      "material": "...",
+      "description": "...",
+      "formality": 5,
+      "vibes": ["...", "..."],
+      "seasonality": "..."
+    }
+  ],
+  "clipseg_prompt": "..." or null,
+  "item_count": 1
+}"""
+
+        try:
+            logger.info("Calling OpenAI API (comprehensive frame analysis - BATCHED)")
+            result = self.analyze_with_vision(
+                prompt=prompt,
+                images=[image_data],
+                max_tokens=800,
+                temperature=0.5
+            )
+            
+            # Validate and fill defaults
+            if not isinstance(result, dict):
+                raise ValueError(f"Unexpected response format: {type(result)}")
+            
+            # Handle case where response is wrapped
+            if 'response' in result and isinstance(result['response'], str):
+                try:
+                    result = json.loads(result['response'])
+                except json.JSONDecodeError:
+                    raise ValueError("Could not parse response as JSON")
+            
+            # Ensure required fields
+            if 'image_type' not in result:
+                result['image_type'] = 'worn'  # Default
+            
+            if 'items_detected' not in result or not result['items_detected']:
+                # Create minimal item from any available data
+                result['items_detected'] = [{
+                    'base_type': 'clothing item',
+                    'base_category': 'upper_clothes',
+                    'display_name': 'clothing item',
+                    'color': 'unknown',
+                    'color_secondary': 'none',
+                    'style': 'casual',
+                    'season': 'all-season',
+                    'material': 'cotton',
+                    'description': 'Clothing item',
+                    'formality': 5,
+                    'vibes': ['versatile'],
+                    'seasonality': 'all-season'
+                }]
+            
+            # Fill in missing fields for each item
+            for item in result['items_detected']:
+                defaults = {
+                    'base_type': 'clothing item',
+                    'base_category': 'upper_clothes',
+                    'display_name': f"{item.get('color', '')} {item.get('base_type', 'item')}".strip(),
+                    'color': 'unknown',
+                    'color_secondary': 'none',
+                    'style': 'casual',
+                    'season': 'all-season',
+                    'material': 'cotton',
+                    'description': 'Clothing item',
+                    'formality': 5,
+                    'vibes': ['versatile'],
+                    'seasonality': 'all-season'
+                }
+                for key, default_val in defaults.items():
+                    if key not in item or not item[key]:
+                        item[key] = default_val
+            
+            result['item_count'] = len(result['items_detected'])
+            
+            logger.info(f"✓ Comprehensive analysis: {result['image_type']}, {result['item_count']} item(s)")
+            return result
+            
+        except Exception as e:
+            logger.error(f"Comprehensive frame analysis failed: {e}")
+            # Return safe defaults
+            return {
+                'image_type': 'worn',
+                'items_detected': [{
+                    'base_type': 'clothing item',
+                    'base_category': 'upper_clothes',
+                    'display_name': 'clothing item',
+                    'color': 'unknown',
+                    'color_secondary': 'none',
+                    'style': 'casual',
+                    'season': 'all-season',
+                    'material': 'cotton',
+                    'description': 'Clothing item',
+                    'formality': 5,
+                    'vibes': ['versatile'],
+                    'seasonality': 'all-season'
+                }],
+                'clipseg_prompt': 'clothing item being held',
+                'item_count': 1,
+                'error': str(e)
+            }
+    
+    def analyze_clothing_semantics(self, image_path_or_data) -> Dict:
+        """
+        Analyze clothing item and extract 10 semantic descriptors
+        
+        Args:
+            image_path_or_data: Path to image file (str/Path) or raw image bytes
+            
+        Returns:
+            Dict with:
+                - success: bool
+                - semantics: Dict with 10 semantic keys
+                - description: Natural language description for text embedding
+                - error: Error message if failed
+        """
+        # Load prompt template
+        prompt_path = Path(__file__).parent / "prompts" / "analyze_clothing_semantics.txt"
+        try:
+            with open(prompt_path, 'r') as f:
+                prompt = f.read().strip()
+        except FileNotFoundError:
+            logger.error(f"Prompt file not found: {prompt_path}")
+            return {
+                'success': False,
+                'error': f"Prompt template not found: {prompt_path}"
+            }
+        
+        # Load image data
+        try:
+            if isinstance(image_path_or_data, (str, Path)):
+                with open(image_path_or_data, 'rb') as f:
+                    image_data = f.read()
+            else:
+                image_data = image_path_or_data
+        except Exception as e:
+            logger.error(f"Failed to load image: {e}")
+            return {
+                'success': False,
+                'error': f"Failed to load image: {e}"
+            }
+        
+        # Call OpenAI Vision API
+        try:
+            response = self.analyze_with_vision(
+                prompt=prompt,
+                images=[image_data],
+                max_tokens=300,
+                temperature=0.7
+            )
+            
+            # Extract semantics from response
+            if isinstance(response, dict):
+                if 'type' in response:
+                    # Direct JSON response with semantic keys
+                    semantics = response
+                elif 'response' in response:
+                    # Wrapped response - try to parse as JSON
+                    try:
+                        import json
+                        semantics = json.loads(response['response'])
+                    except (json.JSONDecodeError, TypeError):
+                        semantics = {}
+                else:
+                    semantics = {}
+            else:
+                semantics = {}
+            
+            # Validate we got the expected keys
+            expected_keys = ['type', 'primary_color', 'secondary_color', 'material', 
+                           'pattern', 'fit', 'style', 'feel', 'design_detail', 'occasion',
+                           'formality', 'vibes', 'seasonality']
+            
+            if not all(key in semantics for key in expected_keys):
+                logger.warning("Response missing some semantic keys")
+                # Fill in missing keys with defaults
+                for key in expected_keys:
+                    if key not in semantics:
+                        if key == 'formality':
+                            semantics[key] = 5  # Default middle formality
+                        elif key == 'vibes':
+                            semantics[key] = ['versatile']  # Default neutral vibes
+                        elif key == 'seasonality':
+                            semantics[key] = 'all-season'  # Default all-season
+                        else:
+                            semantics[key] = 'unknown'
+            
+            # Build natural language description for text embedding
+            description_parts = []
+            if semantics.get('primary_color'):
+                description_parts.append(semantics['primary_color'])
+            if semantics.get('secondary_color') and semantics['secondary_color'].lower() not in ['none', 'unknown']:
+                description_parts.append(f"and {semantics['secondary_color']}")
+            if semantics.get('pattern'):
+                description_parts.append(semantics['pattern'])
+            if semantics.get('material'):
+                description_parts.append(semantics['material'])
+            if semantics.get('type'):
+                description_parts.append(semantics['type'])
+            if semantics.get('fit'):
+                description_parts.append(f"with {semantics['fit']} fit")
+            if semantics.get('style'):
+                description_parts.append(f"{semantics['style']} style")
+            if semantics.get('feel'):
+                description_parts.append(f"{semantics['feel']} feel")
+            if semantics.get('design_detail'):
+                description_parts.append(semantics['design_detail'])
+            if semantics.get('occasion'):
+                description_parts.append(f"for {semantics['occasion']}")
+            # Add vibes to description for richer text embedding
+            if semantics.get('vibes') and isinstance(semantics['vibes'], list):
+                vibes_str = ", ".join(semantics['vibes'])
+                description_parts.append(f"({vibes_str})")
+            if semantics.get('seasonality') and semantics['seasonality'].lower() not in ['unknown', 'all-season']:
+                description_parts.append(f"suitable for {semantics['seasonality']}")
+            
+            description = " ".join(description_parts)
+            
+            # Extract color tone using computer vision
+            try:
+                from services.computer_vision import get_color_tone
+                tone = get_color_tone(image_data)
+                semantics['tone'] = tone
+                logger.info(f"Color tone extracted: {tone}")
+            except Exception as e:
+                logger.warning(f"Failed to extract color tone: {e}")
+                semantics['tone'] = 'neutral'  # Default to neutral
+            
+            logger.info(f"Successfully extracted semantics: {description}")
+            return {
+                'success': True,
+                'semantics': semantics,
+                'description': description,
+                'semantic_count': len([v for v in semantics.values() if v and v.lower() not in ['none', 'unknown']])
+            }
+            
+        except Exception as e:
+            logger.error(f"Semantic analysis failed: {e}")
+            return {
+                'success': False,
+                'error': str(e)
+            }

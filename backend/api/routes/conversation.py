@@ -1,0 +1,497 @@
+"""
+Conversation and AI routes for Mira API.
+Handles chat conversations, voice input, and style advice.
+"""
+
+from fastapi import APIRouter, HTTPException, status, Depends, Query, UploadFile, File
+from typing import Dict, Any, Optional, List
+from datetime import datetime
+import logging
+import uuid
+from pathlib import Path
+import sys
+
+# Add backend to path
+backend_path = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(backend_path))
+
+from api.schemas import (
+    ApiResponse, StartConversationRequest, SendMessageRequest,
+    StyleAdviceRequest
+)
+from api.auth import get_current_user, rate_limiter
+from api.models import ConversationModel
+from controller.mira_controller import MiraController
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/conversation", tags=["Conversation/AI"])
+
+# Initialize models
+conversation_model = ConversationModel()
+
+# Cache for active controllers
+_controllers: Dict[str, MiraController] = {}
+
+
+def get_or_create_controller(user_id: str, session_id: Optional[str] = None) -> MiraController:
+    """Get or create a MiraController for a user session."""
+    key = f"{user_id}:{session_id}" if session_id else user_id
+    
+    if key not in _controllers:
+        _controllers[key] = MiraController(user_id=user_id, session_id=session_id)
+    
+    return _controllers[key]
+
+
+@router.post("/start", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
+async def start_conversation(
+    request: StartConversationRequest = None,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Start a new conversation with Mira AI.
+    
+    Creates a new conversation session and returns a personalized greeting.
+    """
+    # Extract context
+    context = None
+    if request and request.context:
+        context = {
+            "currentOutfit": request.context.current_outfit,
+            "occasion": request.context.occasion,
+            "location": request.context.location,
+            "weather": request.context.weather.model_dump() if request.context.weather else None
+        }
+    
+    # Create conversation in database
+    conversation = conversation_model.create_conversation(
+        user_id=current_user["user_id"],
+        context=context
+    )
+    
+    # Get or create controller
+    controller = get_or_create_controller(
+        user_id=current_user["user_id"],
+        session_id=conversation["id"]
+    )
+    
+    # Generate personalized greeting
+    greeting = "Hi! I'm Mira, your AI fashion assistant. How can I help you today?"
+    
+    if context:
+        if context.get("occasion"):
+            greeting = f"Hi! I see you're planning for {context['occasion']}. I'm excited to help you look your best! What are you thinking?"
+        elif context.get("weather"):
+            weather = context["weather"]
+            if weather.get("condition"):
+                greeting = f"Hi! It's looking {weather['condition'].lower()} out there. Let me help you dress appropriately while still looking great!"
+    
+    # Add greeting message to conversation
+    greeting_message = conversation_model.add_message(
+        conversation_id=conversation["id"],
+        role="assistant",
+        content=greeting
+    )
+    
+    # Process initial message if provided
+    if request and request.initial_message:
+        # Add user message
+        user_message = conversation_model.add_message(
+            conversation_id=conversation["id"],
+            role="user",
+            content=request.initial_message
+        )
+        
+        # Get AI response
+        try:
+            response = await controller.process_user_request(request.initial_message)
+            
+            # Add assistant response
+            assistant_message = conversation_model.add_message(
+                conversation_id=conversation["id"],
+                role="assistant",
+                content=response
+            )
+            
+            conversation["messages"] = [greeting_message, user_message, assistant_message]
+        except Exception as e:
+            logger.error(f"Failed to process initial message: {e}")
+            conversation["messages"] = [greeting_message]
+    else:
+        conversation["messages"] = [greeting_message]
+    
+    return {
+        "success": True,
+        "data": {
+            "conversation": conversation,
+            "greeting": greeting
+        }
+    }
+
+
+@router.post("/{conversation_id}/message", response_model=ApiResponse)
+async def send_message(
+    conversation_id: str,
+    request: SendMessageRequest,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Send a text message in a conversation.
+    """
+    # Rate limiting: 100 requests per minute
+    is_limited, remaining, reset_time = rate_limiter.is_rate_limited(
+        f"message:{current_user['user_id']}", limit=100, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many messages",
+            headers={
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(reset_time)
+            }
+        )
+    
+    # Verify conversation exists and belongs to user
+    conversation = conversation_model.get_conversation(conversation_id)
+    
+    if not conversation:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found"
+        )
+    
+    if conversation["userId"] != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    # Add user message
+    user_message = conversation_model.add_message(
+        conversation_id=conversation_id,
+        role="user",
+        content=request.content,
+        attachments=[a.model_dump() for a in request.attachments] if request.attachments else None
+    )
+    
+    # Get or create controller
+    controller = get_or_create_controller(
+        user_id=current_user["user_id"],
+        session_id=conversation_id
+    )
+    
+    # Process attachments if any
+    if request.attachments:
+        for attachment in request.attachments:
+            if attachment.type == "image":
+                try:
+                    import base64
+                    image_bytes = base64.b64decode(attachment.data)
+                    controller.set_frame(image_bytes)
+                except Exception as e:
+                    logger.warning(f"Failed to process image attachment: {e}")
+    
+    # Get AI response
+    try:
+        response_text = await controller.process_user_request(request.content)
+        
+        # Parse response for suggestions and actions
+        suggestions = None
+        actions = None
+        
+        # Simple heuristic: if response contains outfit recommendations
+        if "outfit" in response_text.lower() or "suggest" in response_text.lower():
+            actions = [{
+                "type": "show_outfit",
+                "label": "View Suggestions",
+                "payload": {"intent": "get_suggestions"}
+            }]
+        
+        # Add assistant message
+        assistant_message = conversation_model.add_message(
+            conversation_id=conversation_id,
+            role="assistant",
+            content=response_text,
+            suggestions=suggestions,
+            actions=actions
+        )
+        
+        return {
+            "success": True,
+            "data": {
+                "userMessage": user_message,
+                "assistantMessage": assistant_message
+            }
+        }
+        
+    except Exception as e:
+        logger.error(f"Failed to process message: {e}", exc_info=True)
+        
+        # Add error message
+        error_message = conversation_model.add_message(
+            conversation_id=conversation_id,
+            role="assistant",
+            content="I'm sorry, I encountered an issue processing your request. Please try again."
+        )
+        
+        return {
+            "success": True,
+            "data": {
+                "userMessage": user_message,
+                "assistantMessage": error_message
+            }
+        }
+
+
+@router.post("/{conversation_id}/voice", response_model=ApiResponse)
+async def send_voice_message(
+    conversation_id: str,
+    audio: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Send voice input for transcription and response.
+    """
+    # Validate file type
+    allowed_types = ['audio/wav', 'audio/mpeg', 'audio/mp3', 'audio/m4a', 'audio/x-m4a', 'audio/mp4']
+    if audio.content_type not in allowed_types:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported audio format",
+            headers={"X-Error-Code": "UNSUPPORTED_FILE_TYPE"}
+        )
+    
+    # Check file size (25MB limit)
+    contents = await audio.read()
+    if len(contents) > 25 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Audio file too large (max 25MB)",
+            headers={"X-Error-Code": "FILE_TOO_LARGE"}
+        )
+    
+    # Verify conversation
+    conversation = conversation_model.get_conversation(conversation_id)
+    
+    if not conversation:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found"
+        )
+    
+    if conversation["userId"] != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    try:
+        # Use OpenAI Whisper for transcription
+        from services.llm import OpenAIClient
+        import tempfile
+        import os
+        
+        llm_client = OpenAIClient()
+        
+        # Save audio to temp file for OpenAI API
+        with tempfile.NamedTemporaryFile(delete=False, suffix='.wav') as tmp:
+            tmp.write(contents)
+            tmp_path = tmp.name
+        
+        try:
+            # Transcribe using OpenAI Whisper
+            with open(tmp_path, 'rb') as audio_file:
+                transcription_response = llm_client.client.audio.transcriptions.create(
+                    model="whisper-1",
+                    file=audio_file
+                )
+            transcription = transcription_response.text
+        finally:
+            os.unlink(tmp_path)
+        
+        # Add user message with transcription
+        user_message = conversation_model.add_message(
+            conversation_id=conversation_id,
+            role="user",
+            content=transcription,
+            attachments=[{"type": "audio", "transcription": transcription}]
+        )
+        
+        # Get AI response
+        controller = get_or_create_controller(
+            user_id=current_user["user_id"],
+            session_id=conversation_id
+        )
+        
+        response_text = await controller.process_user_request(transcription)
+        
+        # Add assistant message
+        assistant_message = conversation_model.add_message(
+            conversation_id=conversation_id,
+            role="assistant",
+            content=response_text
+        )
+        
+        return {
+            "success": True,
+            "data": {
+                "transcription": transcription,
+                "userMessage": user_message,
+                "assistantMessage": assistant_message,
+                "audioResponse": None  # TTS response would go here
+            }
+        }
+        
+    except Exception as e:
+        logger.error(f"Voice processing failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to process voice input",
+            headers={"X-Error-Code": "AI_SERVICE_ERROR"}
+        )
+
+
+@router.get("/{conversation_id}", response_model=ApiResponse)
+async def get_conversation(
+    conversation_id: str,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get a conversation by ID with full message history.
+    """
+    conversation = conversation_model.get_conversation(conversation_id)
+    
+    if not conversation:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found"
+        )
+    
+    if conversation["userId"] != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    return {
+        "success": True,
+        "data": conversation
+    }
+
+
+@router.get("/history", response_model=ApiResponse)
+async def get_conversation_history(
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=100),
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get user's conversation history.
+    """
+    conversations = conversation_model.get_user_conversations(
+        user_id=current_user["user_id"],
+        page=page,
+        limit=limit
+    )
+    
+    return {
+        "success": True,
+        "data": conversations,
+        "pagination": {
+            "page": page,
+            "limit": limit,
+            "total": len(conversations),  # Would need COUNT query for actual total
+            "totalPages": 1,
+            "hasMore": len(conversations) == limit
+        }
+    }
+
+
+@router.delete("/{conversation_id}", response_model=ApiResponse)
+async def delete_conversation(
+    conversation_id: str,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Delete a conversation.
+    """
+    conversation = conversation_model.get_conversation(conversation_id)
+    
+    if not conversation:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found"
+        )
+    
+    if conversation["userId"] != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    conversation_model.delete_conversation(conversation_id)
+    
+    # Clean up controller cache
+    key = f"{current_user['user_id']}:{conversation_id}"
+    if key in _controllers:
+        del _controllers[key]
+    
+    return {
+        "success": True,
+        "message": "Conversation deleted"
+    }
+
+
+@router.post("/style-advice", response_model=ApiResponse)
+async def get_style_advice(
+    request: StyleAdviceRequest,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get quick style advice without a full conversation.
+    """
+    # Rate limiting
+    is_limited, remaining, reset_time = rate_limiter.is_rate_limited(
+        f"advice:{current_user['user_id']}", limit=30, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many requests"
+        )
+    
+    try:
+        # Create a temporary controller
+        controller = MiraController(user_id=current_user["user_id"])
+        
+        # Process the question
+        response = await controller.process_user_request(
+            request.question,
+            return_full_result=True
+        )
+        
+        advice = response.get('response', response) if isinstance(response, dict) else response
+        
+        # Get suggestions if context includes items
+        suggestions = None
+        if request.context and request.context.get('itemIds'):
+            # Could add item-based suggestions here
+            pass
+        
+        return {
+            "success": True,
+            "data": {
+                "advice": advice,
+                "suggestions": suggestions
+            }
+        }
+        
+    except Exception as e:
+        logger.error(f"Style advice failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to get style advice",
+            headers={"X-Error-Code": "AI_SERVICE_ERROR"}
+        )

@@ -1,0 +1,32 @@
+You are a fashion stylist evaluating if two clothing items work well together.
+
+ITEM 1:
+{item1}
+
+ITEM 2:
+{item2}
+
+Assess the visual compatibility of these two items.
+
+IMPORTANT: Use the provided Formality scores and Vibes to assess compatibility:
+- Items with 3+ points formality difference usually clash (e.g., hoodie at 3 + dress pants at 7)
+- Vibes should have some overlap or be complementary (streetwear + formal = clash)
+- Tones should be compatible (warm + cool can clash, neutral works with both)
+
+Consider:
+1. Formality alignment - Is there a significant formality gap?
+2. Vibe coherence - Do the aesthetics complement or clash?
+3. Color coordination and tone harmony
+4. Style matching (casual/formal/etc.)
+5. Pattern/texture harmony
+6. Overall aesthetic coherence
+
+Be specific - reference the actual formality numbers and vibes in your explanation.
+
+Respond in JSON format:
+{{
+  "compatible": <true/false>,
+  "score": <number 0-10>,
+  "reasoning": "<detailed explanation referencing formality/vibes>",
+  "styling_tips": "<how to make them work together, or what to swap>"
+}}

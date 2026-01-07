@@ -1,0 +1,973 @@
+"""
+Database models for Mira API.
+Extends the existing database schema with additional tables for authentication and extended user data.
+"""
+
+import uuid
+from datetime import datetime, timedelta
+from typing import Optional, List, Dict, Any
+import hashlib
+import secrets
+import json
+from pathlib import Path
+import sys
+
+# Add backend to path
+backend_path = Path(__file__).parent.parent
+sys.path.insert(0, str(backend_path))
+
+from services.storage.closet_db import ClosetDatabase
+
+
+class UserModel:
+    """
+    Extended user model for API with authentication support.
+    Wraps the existing ClosetDatabase to add authentication fields.
+    """
+    
+    def __init__(self, db: Optional[ClosetDatabase] = None):
+        self.db = db or ClosetDatabase()
+    
+    def create_user(
+        self,
+        email: str,
+        password_hash: str,
+        name: str,
+        style_profile: Optional[Dict] = None,
+        preferences: Optional[Dict] = None
+    ) -> Optional[Dict]:
+        """
+        Create a new user with authentication support.
+        
+        Args:
+            email: User email address
+            password_hash: Hashed password
+            name: Display name
+            style_profile: Optional style preferences
+            preferences: Optional app preferences
+        
+        Returns:
+            User dict with id, or None if email exists
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            
+            # Check if email already exists
+            cursor.execute("SELECT user_id FROM users WHERE email = %s", (email,))
+            if cursor.fetchone():
+                return None
+            
+            user_id = str(uuid.uuid4())
+            now = datetime.utcnow()
+            
+            # Prepare default preferences
+            default_preferences = {
+                "notifications": True,
+                "darkMode": False,
+                "language": "en",
+                "measurementUnit": "metric"
+            }
+            if preferences:
+                default_preferences.update(preferences)
+            
+            cursor.execute("""
+                INSERT INTO users (
+                    user_id, email, password_hash, name, 
+                    preferences, avatar,
+                    created_at, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING user_id, email, name, avatar, preferences, created_at, updated_at
+            """, (
+                user_id, email, password_hash, name,
+                json.dumps(default_preferences),
+                None,  # avatar
+                now, now
+            ))
+            
+            row = cursor.fetchone()
+            conn.commit()  # Commit user creation first
+            
+        # Create user_style_dna entry if style_profile provided (after user exists)
+        if row and style_profile:
+            style_dna_model = StyleDNAModel(db=self.db)
+            style_dna_model.update_style_dna(
+                user_id=user_id,
+                style_preferences=style_profile,
+                source='manual'
+            )
+        
+        if row:
+            return self._row_to_user_dict(row)
+        return None
+    
+    def get_user_by_email(self, email: str) -> Optional[Dict]:
+        """Get user by email address."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT user_id, email, password_hash, name, avatar,
+                       preferences, created_at, updated_at
+                FROM users WHERE email = %s
+            """, (email,))
+            row = cursor.fetchone()
+            if row:
+                return self._row_to_user_dict(row, include_password=True)
+            return None
+    
+    def get_user_by_id(self, user_id: str) -> Optional[Dict]:
+        """Get user by ID."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT user_id, email, name, avatar,
+                       preferences, created_at, updated_at
+                FROM users WHERE user_id = %s
+            """, (user_id,))
+            row = cursor.fetchone()
+            if row:
+                return self._row_to_user_dict(row)
+            return None
+    
+    def update_user(
+        self,
+        user_id: str,
+        name: Optional[str] = None,
+        avatar: Optional[str] = None,
+        style_profile: Optional[Dict] = None,
+        preferences: Optional[Dict] = None,
+        password_hash: Optional[str] = None
+    ) -> Optional[Dict]:
+        """Update user fields."""
+        updates = []
+        params = []
+        
+        if name is not None:
+            updates.append("name = %s")
+            params.append(name)
+        if avatar is not None:
+            updates.append("avatar = %s")
+            params.append(avatar)
+        if style_profile is not None:
+            # Update style DNA in user_style_dna table instead
+            style_dna_model = StyleDNAModel(db=self.db)
+            style_dna_model.update_style_dna(
+                user_id=user_id,
+                style_preferences=style_profile,
+                source='manual'
+            )
+        if preferences is not None:
+            updates.append("preferences = %s")
+            params.append(json.dumps(preferences))
+        if password_hash is not None:
+            updates.append("password_hash = %s")
+            params.append(password_hash)
+        
+        if not updates:
+            return self.get_user_by_id(user_id)
+        
+        updates.append("updated_at = %s")
+        params.append(datetime.utcnow())
+        params.append(user_id)
+        
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(f"""
+                UPDATE users SET {', '.join(updates)}
+                WHERE user_id = %s
+                RETURNING user_id, email, name, avatar,
+                          preferences, created_at, updated_at
+            """, params)
+            row = cursor.fetchone()
+            if row:
+                return self._row_to_user_dict(row)
+            return None
+    
+    def delete_user(self, user_id: str) -> bool:
+        """Delete user and all associated data."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
+            return cursor.rowcount > 0
+    
+    def get_user_stats(self, user_id: str) -> Dict:
+        """Get user statistics."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            
+            # Count items
+            cursor.execute(
+                "SELECT COUNT(*) FROM closet_items WHERE user_id = %s",
+                (user_id,)
+            )
+            total_items = cursor.fetchone()['count']
+            
+            # Count outfits
+            cursor.execute(
+                "SELECT COUNT(*) FROM outfits WHERE user_id = %s",
+                (user_id,)
+            )
+            total_outfits = cursor.fetchone()['count']
+            
+            # Count favorites (items marked as favorite in semantic_data)
+            cursor.execute("""
+                SELECT COUNT(*) FROM closet_items 
+                WHERE user_id = %s 
+                AND (semantic_data->>'is_favorite')::boolean = true
+            """, (user_id,))
+            result = cursor.fetchone()
+            favorite_items = result['count'] if result else 0
+            
+            return {
+                "totalItems": total_items,
+                "totalOutfits": total_outfits,
+                "favoriteItems": favorite_items
+            }
+    
+    def _row_to_user_dict(self, row: Dict, include_password: bool = False) -> Dict:
+        """Convert database row to user dictionary.
+        Note: Does not fetch style DNA to avoid connection issues.
+        Use get_user_with_style_dna() if you need style preferences."""
+        user_id = str(row['user_id'])
+        
+        user = {
+            "id": user_id,
+            "email": row['email'],
+            "name": row['name'],
+            "avatar": row.get('avatar'),
+            "styleProfile": {},  # Fetch separately via StyleDNAModel if needed
+            "preferences": row.get('preferences') or {
+                "notifications": True,
+                "darkMode": False,
+                "language": "en",
+                "measurementUnit": "metric"
+            },
+            "createdAt": row['created_at'].isoformat() if row.get('created_at') else None,
+            "updatedAt": row['updated_at'].isoformat() if row.get('updated_at') else None
+        }
+        
+        if include_password and 'password_hash' in row:
+            user['password_hash'] = row['password_hash']
+        
+        return user
+    
+    def get_user_with_style_dna(self, user_id: str) -> Optional[Dict]:
+        """Get user by ID with style DNA included."""
+        user = self.get_user_by_id(user_id)
+        if not user:
+            return None
+        
+        # Fetch style DNA
+        style_dna_model = StyleDNAModel(db=self.db)
+        style_dna = style_dna_model.get_style_dna(user_id)
+        if style_dna:
+            user['styleProfile'] = style_dna.get('stylePreferences', {})
+            user['styleDNA'] = style_dna
+        
+        return user
+
+
+class TokenModel:
+    """
+    Token management for refresh tokens.
+    Stores refresh tokens in database for validation and revocation.
+    """
+    
+    def __init__(self, db: Optional[ClosetDatabase] = None):
+        self.db = db or ClosetDatabase()
+    
+    def store_refresh_token(
+        self,
+        user_id: str,
+        token_hash: str,
+        expires_at: datetime
+    ) -> bool:
+        """Store a refresh token."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            try:
+                cursor.execute("""
+                    INSERT INTO refresh_tokens (user_id, token_hash, expires_at, created_at)
+                    VALUES (%s, %s, %s, %s)
+                """, (user_id, token_hash, expires_at, datetime.utcnow()))
+                return True
+            except Exception:
+                return False
+    
+    def validate_refresh_token(self, token_hash: str) -> Optional[str]:
+        """
+        Validate a refresh token and return user_id if valid.
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT user_id, expires_at, revoked 
+                FROM refresh_tokens 
+                WHERE token_hash = %s
+            """, (token_hash,))
+            row = cursor.fetchone()
+            
+            if not row:
+                return None
+            if row['revoked']:
+                return None
+            if row['expires_at'] < datetime.utcnow():
+                return None
+            
+            return str(row['user_id'])
+    
+    def revoke_token(self, token_hash: str) -> bool:
+        """Revoke a refresh token."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE refresh_tokens SET revoked = true 
+                WHERE token_hash = %s
+            """, (token_hash,))
+            return cursor.rowcount > 0
+    
+    def revoke_all_user_tokens(self, user_id: str) -> int:
+        """Revoke all tokens for a user."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE refresh_tokens SET revoked = true 
+                WHERE user_id = %s AND revoked = false
+            """, (user_id,))
+            return cursor.rowcount
+    
+    def cleanup_expired_tokens(self) -> int:
+        """Remove expired tokens from database."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                DELETE FROM refresh_tokens 
+                WHERE expires_at < %s OR revoked = true
+            """, (datetime.utcnow(),))
+            return cursor.rowcount
+
+
+class PasswordResetModel:
+    """
+    Password reset token management.
+    """
+    
+    def __init__(self, db: Optional[ClosetDatabase] = None):
+        self.db = db or ClosetDatabase()
+    
+    def create_reset_token(self, user_id: str) -> str:
+        """Create a password reset token."""
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        expires_at = datetime.utcnow() + timedelta(hours=24)
+        
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            # Invalidate any existing tokens for this user
+            cursor.execute("""
+                UPDATE password_reset_tokens SET used = true 
+                WHERE user_id = %s AND used = false
+            """, (user_id,))
+            
+            cursor.execute("""
+                INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_at)
+                VALUES (%s, %s, %s, %s)
+            """, (user_id, token_hash, expires_at, datetime.utcnow()))
+        
+        return token
+    
+    def validate_and_use_token(self, token: str) -> Optional[str]:
+        """
+        Validate a reset token and mark it as used.
+        Returns user_id if valid.
+        """
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT user_id, expires_at, used 
+                FROM password_reset_tokens 
+                WHERE token_hash = %s
+            """, (token_hash,))
+            row = cursor.fetchone()
+            
+            if not row:
+                return None
+            if row['used']:
+                return None
+            if row['expires_at'] < datetime.utcnow():
+                return None
+            
+            # Mark as used
+            cursor.execute("""
+                UPDATE password_reset_tokens SET used = true 
+                WHERE token_hash = %s
+            """, (token_hash,))
+            
+            return str(row['user_id'])
+
+
+class ConversationModel:
+    """
+    Conversation storage for AI chat sessions.
+    """
+    
+    def __init__(self, db: Optional[ClosetDatabase] = None):
+        self.db = db or ClosetDatabase()
+    
+    def create_conversation(
+        self,
+        user_id: str,
+        context: Optional[Dict] = None
+    ) -> Dict:
+        """Create a new conversation."""
+        conversation_id = str(uuid.uuid4())
+        now = datetime.utcnow()
+        
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO conversations (conversation_id, user_id, context, started_at)
+                VALUES (%s, %s, %s, %s)
+                RETURNING conversation_id, user_id, context, started_at, ended_at
+            """, (conversation_id, user_id, json.dumps(context or {}), now))
+            row = cursor.fetchone()
+            return self._row_to_conversation_dict(row)
+    
+    def get_conversation(self, conversation_id: str) -> Optional[Dict]:
+        """Get a conversation by ID."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT conversation_id, user_id, context, started_at, ended_at
+                FROM conversations WHERE conversation_id = %s
+            """, (conversation_id,))
+            row = cursor.fetchone()
+            if row:
+                conv = self._row_to_conversation_dict(row)
+                conv['messages'] = self.get_messages(conversation_id)
+                return conv
+            return None
+    
+    def get_user_conversations(
+        self,
+        user_id: str,
+        page: int = 1,
+        limit: int = 20
+    ) -> List[Dict]:
+        """Get user's conversation history."""
+        offset = (page - 1) * limit
+        
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT c.conversation_id, c.user_id, c.context, c.started_at, c.ended_at,
+                       COUNT(m.message_id) as message_count,
+                       (SELECT content FROM conversation_messages 
+                        WHERE conversation_id = c.conversation_id 
+                        ORDER BY timestamp DESC LIMIT 1) as last_message_content,
+                       (SELECT timestamp FROM conversation_messages 
+                        WHERE conversation_id = c.conversation_id 
+                        ORDER BY timestamp DESC LIMIT 1) as last_message_timestamp
+                FROM conversations c
+                LEFT JOIN conversation_messages m ON c.conversation_id = m.conversation_id
+                WHERE c.user_id = %s
+                GROUP BY c.conversation_id
+                ORDER BY c.started_at DESC
+                LIMIT %s OFFSET %s
+            """, (user_id, limit, offset))
+            
+            conversations = []
+            for row in cursor.fetchall():
+                conv = {
+                    "id": str(row['conversation_id']),
+                    "startedAt": row['started_at'].isoformat() if row['started_at'] else None,
+                    "endedAt": row['ended_at'].isoformat() if row['ended_at'] else None,
+                    "messageCount": row['message_count'] or 0,
+                    "lastMessage": {
+                        "content": row['last_message_content'] or "",
+                        "timestamp": row['last_message_timestamp'].isoformat() if row['last_message_timestamp'] else None
+                    },
+                    "context": row['context']
+                }
+                conversations.append(conv)
+            return conversations
+    
+    def add_message(
+        self,
+        conversation_id: str,
+        role: str,
+        content: str,
+        attachments: Optional[List[Dict]] = None,
+        suggestions: Optional[List[Dict]] = None,
+        actions: Optional[List[Dict]] = None
+    ) -> Dict:
+        """Add a message to a conversation."""
+        message_id = str(uuid.uuid4())
+        now = datetime.utcnow()
+        
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO conversation_messages 
+                (message_id, conversation_id, role, content, attachments, suggestions, actions, timestamp)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING message_id, role, content, attachments, suggestions, actions, timestamp
+            """, (
+                message_id, conversation_id, role, content,
+                json.dumps(attachments) if attachments else None,
+                json.dumps(suggestions) if suggestions else None,
+                json.dumps(actions) if actions else None,
+                now
+            ))
+            row = cursor.fetchone()
+            return self._row_to_message_dict(row)
+    
+    def get_messages(self, conversation_id: str) -> List[Dict]:
+        """Get all messages in a conversation."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT message_id, role, content, attachments, suggestions, actions, timestamp
+                FROM conversation_messages
+                WHERE conversation_id = %s
+                ORDER BY timestamp ASC
+            """, (conversation_id,))
+            return [self._row_to_message_dict(row) for row in cursor.fetchall()]
+    
+    def end_conversation(self, conversation_id: str) -> bool:
+        """Mark conversation as ended."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE conversations SET ended_at = %s 
+                WHERE conversation_id = %s
+            """, (datetime.utcnow(), conversation_id))
+            return cursor.rowcount > 0
+    
+    def delete_conversation(self, conversation_id: str) -> bool:
+        """Delete a conversation and all its messages."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM conversations WHERE conversation_id = %s",
+                (conversation_id,)
+            )
+            return cursor.rowcount > 0
+    
+    def _row_to_conversation_dict(self, row: Dict) -> Dict:
+        """Convert database row to conversation dictionary."""
+        return {
+            "id": str(row['conversation_id']),
+            "userId": str(row['user_id']),
+            "context": row.get('context') or {},
+            "startedAt": row['started_at'].isoformat() if row.get('started_at') else None,
+            "endedAt": row['ended_at'].isoformat() if row.get('ended_at') else None,
+            "messages": []
+        }
+    
+    def _row_to_message_dict(self, row: Dict) -> Dict:
+        """Convert database row to message dictionary."""
+        return {
+            "id": str(row['message_id']),
+            "role": row['role'],
+            "content": row['content'],
+            "timestamp": row['timestamp'].isoformat() if row.get('timestamp') else None,
+            "attachments": row.get('attachments'),
+            "suggestions": row.get('suggestions'),
+            "actions": row.get('actions')
+        }
+
+
+class ScheduledOutfitModel:
+    """
+    Scheduled outfits for calendar functionality.
+    """
+    
+    def __init__(self, db: Optional[ClosetDatabase] = None):
+        self.db = db or ClosetDatabase()
+    
+    def schedule_outfit(
+        self,
+        user_id: str,
+        outfit_id: str,
+        date: str,
+        occasion: Optional[str] = None,
+        notes: Optional[str] = None
+    ) -> Dict:
+        """Schedule an outfit for a date."""
+        schedule_id = str(uuid.uuid4())
+        
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO scheduled_outfits 
+                (schedule_id, user_id, outfit_id, scheduled_date, occasion, notes)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING schedule_id, outfit_id, scheduled_date, occasion, notes
+            """, (schedule_id, user_id, outfit_id, date, occasion, notes))
+            row = cursor.fetchone()
+            return {
+                "id": str(row['schedule_id']),
+                "outfitId": str(row['outfit_id']),
+                "date": str(row['scheduled_date']),
+                "occasion": row['occasion'],
+                "notes": row['notes']
+            }
+    
+    def get_scheduled_outfits(
+        self,
+        user_id: str,
+        start_date: str,
+        end_date: str
+    ) -> List[Dict]:
+        """Get scheduled outfits for a date range."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT schedule_id, outfit_id, scheduled_date, occasion, notes
+                FROM scheduled_outfits
+                WHERE user_id = %s 
+                AND scheduled_date >= %s 
+                AND scheduled_date <= %s
+                ORDER BY scheduled_date ASC
+            """, (user_id, start_date, end_date))
+            
+            return [{
+                "id": str(row['schedule_id']),
+                "outfitId": str(row['outfit_id']),
+                "date": str(row['scheduled_date']),
+                "occasion": row['occasion'],
+                "notes": row['notes']
+            } for row in cursor.fetchall()]
+    
+    def delete_scheduled_outfit(self, schedule_id: str) -> bool:
+        """Delete a scheduled outfit."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM scheduled_outfits WHERE schedule_id = %s",
+                (schedule_id,)
+            )
+            return cursor.rowcount > 0
+
+
+class StyleDNAModel:
+    """
+    User Style DNA management.
+    Handles style embeddings and preferences from multiple sources (Pinterest, closet, manual).
+    """
+    
+    def __init__(self, db: Optional[ClosetDatabase] = None):
+        self.db = db or ClosetDatabase()
+    
+    def get_style_dna(self, user_id: str) -> Optional[Dict]:
+        """
+        Get user's style DNA.
+        
+        Args:
+            user_id: User ID
+            
+        Returns:
+            Style DNA dict with embedding and preferences, or None if not found
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT user_id, embedding, style_preferences, color_preferences,
+                       source, item_count, cluster_count, confidence,
+                       last_synced_at, created_at, updated_at
+                FROM user_style_dna WHERE user_id = %s
+            """, (user_id,))
+            row = cursor.fetchone()
+            
+            if not row:
+                return None
+            
+            return {
+                "userId": str(row['user_id']),
+                "embedding": row['embedding'],
+                "stylePreferences": row['style_preferences'] or {},
+                "colorPreferences": row['color_preferences'] or {},
+                "source": row['source'],
+                "itemCount": row['item_count'] or 0,
+                "clusterCount": row['cluster_count'],
+                "confidence": row['confidence'] or 0.0,
+                "lastSyncedAt": row['last_synced_at'].isoformat() if row['last_synced_at'] else None,
+                "createdAt": row['created_at'].isoformat() if row['created_at'] else None,
+                "updatedAt": row['updated_at'].isoformat() if row['updated_at'] else None,
+            }
+    
+    def update_style_dna(
+        self,
+        user_id: str,
+        embedding: Optional[List[float]] = None,
+        style_preferences: Optional[Dict] = None,
+        color_preferences: Optional[Dict] = None,
+        source: Optional[str] = None,
+        item_count: Optional[int] = None,
+        cluster_count: Optional[int] = None,
+        confidence: Optional[float] = None
+    ) -> Dict:
+        """
+        Update user's style DNA.
+        
+        Args:
+            user_id: User ID
+            embedding: 512-dim style embedding vector
+            style_preferences: Style preferences dict
+            color_preferences: Color preferences dict
+            source: Source of data ('manual', 'pinterest', 'closet', 'merged')
+            item_count: Number of items/pins analyzed
+            cluster_count: Number of style clusters
+            confidence: Confidence score (0.0-1.0)
+            
+        Returns:
+            Updated style DNA dict
+        """
+        updates = ["updated_at = NOW()"]
+        params = []
+        
+        if embedding is not None:
+            updates.append("embedding = %s")
+            params.append(embedding)
+        
+        if style_preferences is not None:
+            updates.append("style_preferences = %s")
+            params.append(json.dumps(style_preferences))
+        
+        if color_preferences is not None:
+            updates.append("color_preferences = %s")
+            params.append(json.dumps(color_preferences))
+        
+        if source is not None:
+            updates.append("source = %s")
+            params.append(source)
+        
+        if item_count is not None:
+            updates.append("item_count = %s")
+            params.append(item_count)
+        
+        if cluster_count is not None:
+            updates.append("cluster_count = %s")
+            params.append(cluster_count)
+        
+        if confidence is not None:
+            updates.append("confidence = %s")
+            params.append(confidence)
+        
+        # Update last_synced_at if we're updating embedding or preferences
+        if embedding is not None or style_preferences is not None or color_preferences is not None:
+            updates.append("last_synced_at = NOW()")
+        
+        params.append(user_id)
+        
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            
+            # Try update first
+            cursor.execute(f"""
+                UPDATE user_style_dna SET {', '.join(updates)}
+                WHERE user_id = %s
+                RETURNING user_id, embedding, style_preferences, color_preferences,
+                          source, item_count, cluster_count, confidence, 
+                          last_synced_at, created_at, updated_at
+            """, params)
+            
+            row = cursor.fetchone()
+            
+            # If no row was updated, insert a new one
+            if row is None:
+                cursor.execute("""
+                    INSERT INTO user_style_dna (
+                        user_id, embedding, style_preferences, color_preferences,
+                        source, item_count, cluster_count, confidence
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    RETURNING user_id, embedding, style_preferences, color_preferences,
+                              source, item_count, cluster_count, confidence, 
+                              last_synced_at, created_at, updated_at
+                """, (
+                    user_id,
+                    embedding,
+                    json.dumps(style_preferences) if style_preferences else '{}',
+                    json.dumps(color_preferences) if color_preferences else '{}',
+                    source or 'manual',
+                    item_count or 0,
+                    cluster_count or 0,
+                    confidence or 0.0
+                ))
+                row = cursor.fetchone()
+            
+            return {
+                "userId": str(row['user_id']),
+                "embedding": row['embedding'],
+                "stylePreferences": row['style_preferences'] or {},
+                "colorPreferences": row['color_preferences'] or {},
+                "source": row['source'],
+                "itemCount": row['item_count'] or 0,
+                "clusterCount": row['cluster_count'],
+                "confidence": row['confidence'] or 0.0,
+                "lastSyncedAt": row['last_synced_at'].isoformat() if row['last_synced_at'] else None,
+                "createdAt": row['created_at'].isoformat() if row['created_at'] else None,
+                "updatedAt": row['updated_at'].isoformat() if row['updated_at'] else None,
+            }
+    
+    def merge_style_dna(
+        self,
+        user_id: str,
+        new_embedding: List[float],
+        new_preferences: Dict,
+        new_item_count: int,
+        source: str = "pinterest"
+    ) -> Dict:
+        """
+        Merge new style DNA with existing (weighted by item count).
+        
+        This uses a weighted average approach where more items = more influence.
+        For example, if user has 50 closet items analyzed and 100 Pinterest pins,
+        the merged DNA will be 33% closet + 67% Pinterest.
+        
+        Args:
+            user_id: User ID
+            new_embedding: New 512-dim embedding to merge
+            new_preferences: New preferences dict with 'style_preferences' and 'color_preferences'
+            new_item_count: Number of items in new analysis
+            source: Source of new data (default: 'pinterest')
+            
+        Returns:
+            Merged style DNA dict
+        """
+        current = self.get_style_dna(user_id)
+        
+        # If no existing DNA or no existing embedding, just store the new one
+        if not current or not current['embedding']:
+            return self.update_style_dna(
+                user_id=user_id,
+                embedding=new_embedding,
+                style_preferences=new_preferences.get('style_preferences', {}),
+                color_preferences=new_preferences.get('color_preferences', {}),
+                source=source,
+                item_count=new_item_count,
+                cluster_count=new_preferences.get('cluster_count'),
+                confidence=min(1.0, new_item_count / 50.0)  # Confidence based on sample size
+            )
+        
+        # Merge embeddings weighted by item count
+        import numpy as np
+        import json
+        
+        current_count = current['itemCount'] or 0
+        total_count = current_count + new_item_count
+        
+        current_weight = current_count / total_count if total_count > 0 else 0
+        new_weight = new_item_count / total_count if total_count > 0 else 1
+        
+        # Convert to numpy arrays for easier math
+        # Handle different embedding formats (string, list, or already an array)
+        current_embedding_data = current['embedding']
+        if isinstance(current_embedding_data, str):
+            current_embedding_data = json.loads(current_embedding_data)
+        current_emb = np.array(current_embedding_data, dtype=np.float64)
+        new_emb = np.array(new_embedding, dtype=np.float64)
+        
+        # Weighted average
+        merged_embedding = (current_emb * current_weight + new_emb * new_weight).tolist()
+        
+        # Merge preferences (favor newer data for semantic fields)
+        merged_style = {**current['stylePreferences'], **new_preferences.get('style_preferences', {})}
+        merged_colors = {**current['colorPreferences'], **new_preferences.get('color_preferences', {})}
+        
+        # Update with merged data
+        return self.update_style_dna(
+            user_id=user_id,
+            embedding=merged_embedding,
+            style_preferences=merged_style,
+            color_preferences=merged_colors,
+            source="merged",  # Indicate this is a merged result
+            item_count=total_count,
+            cluster_count=new_preferences.get('cluster_count'),
+            confidence=min(1.0, total_count / 50.0)
+        )
+    
+    def delete_style_dna(self, user_id: str) -> bool:
+        """
+        Delete user's style DNA (reset to defaults).
+        
+        Args:
+            user_id: User ID
+            
+        Returns:
+            True if deleted, False if not found
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE user_style_dna
+                SET embedding = NULL,
+                    style_preferences = '{}',
+                    color_preferences = '{}',
+                    source = 'manual',
+                    item_count = 0,
+                    cluster_count = NULL,
+                    confidence = 0.0,
+                    last_synced_at = NULL,
+                    updated_at = NOW()
+                WHERE user_id = %s
+            """, (user_id,))
+            return cursor.rowcount > 0
+    
+    def get_similar_users(
+        self,
+        user_id: str,
+        limit: int = 10,
+        min_confidence: float = 0.5
+    ) -> List[Dict]:
+        """
+        Find users with similar style DNA using vector similarity.
+        
+        Args:
+            user_id: User ID to find similar users for
+            limit: Maximum number of similar users to return
+            min_confidence: Minimum confidence threshold for both users
+            
+        Returns:
+            List of similar users with similarity scores
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            
+            # Get current user's embedding
+            cursor.execute("""
+                SELECT embedding FROM user_style_dna 
+                WHERE user_id = %s AND embedding IS NOT NULL
+            """, (user_id,))
+            
+            row = cursor.fetchone()
+            if not row or not row['embedding']:
+                return []
+            
+            # Find similar users using cosine similarity
+            cursor.execute("""
+                SELECT 
+                    sd.user_id,
+                    sd.source,
+                    sd.item_count,
+                    sd.confidence,
+                    1 - (sd.embedding <=> %s::vector) as similarity
+                FROM user_style_dna sd
+                WHERE sd.user_id != %s
+                  AND sd.embedding IS NOT NULL
+                  AND sd.confidence >= %s
+                ORDER BY sd.embedding <=> %s::vector
+                LIMIT %s
+            """, (row['embedding'], user_id, min_confidence, row['embedding'], limit))
+            
+            return [{
+                "userId": str(row['user_id']),
+                "source": row['source'],
+                "itemCount": row['item_count'],
+                "confidence": row['confidence'],
+                "similarity": float(row['similarity'])
+            } for row in cursor.fetchall()]

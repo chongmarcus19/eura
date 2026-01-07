@@ -1,0 +1,2751 @@
+"""
+Mira Controller - Main orchestration layer.
+Handles user interactions, intent classification, workflow execution, and response formatting.
+"""
+
+import logging
+import asyncio
+from typing import Dict, List, Optional, Tuple
+from pathlib import Path
+import sys
+import numpy as np
+import cv2
+from PIL import Image
+import io
+
+# Add backend to path
+backend_path = Path(__file__).parent.parent
+sys.path.insert(0, str(backend_path))
+
+from controller.session_state import SessionState, ConversationFlow
+from controller.intent_classifier import classify_intents, classify_chat_type
+from controller.response_formatter import (
+    format_rating_response,
+    format_outfit_generation_response,
+    format_complementary_response,
+    format_closet_action_response,
+    format_error_response,
+    format_general_chat_response
+)
+from controller.response_combiner import combine_responses
+
+# Import methods (your existing code - unchanged)
+from methods.rating import score_outfit_from_photo, score_outfit_from_items
+from methods.generation import create_outfit, suggest_complementary_items
+from methods.retrieval import get_item_by_id, get_closet_items
+
+# Import CV services
+from services.computer_vision import (
+    CLIPSegClothingSegmentor,
+    ClothingSegmentor,
+    load_fashionclip_model,
+    generate_image_embedding,
+    generate_text_embedding
+)
+
+# Import database
+from services.storage import ClosetDatabase
+
+# Import LLM services
+from services.llm import OpenAIClient
+
+logger = logging.getLogger(__name__)
+
+
+class MiraController:
+    """
+    Main controller for Mira conversational AI stylist.
+    
+    Orchestrates:
+    - Intent classification (understand user requests)
+    - Workflow execution (call appropriate methods)
+    - Response formatting (convert data to conversation)
+    - Session state management (remember context)
+    
+    Usage:
+        controller = MiraController(user_id="user-123")
+        response = await controller.process_user_request("Create a casual outfit")
+        print(response)  # "I'd suggest a grey hoodie with black pants..."
+    """
+    
+    def __init__(self, user_id: str, session_id: Optional[str] = None):
+        """
+        Initialize controller for a user session.
+        
+        Args:
+            user_id: UUID of the user
+            session_id: Optional session ID (generated if not provided)
+        """
+        self.user_id = user_id
+        # Only pass session_id if explicitly provided
+        if session_id:
+            self.state = SessionState(user_id=user_id, session_id=session_id)
+        else:
+            self.state = SessionState(user_id=user_id)
+        
+        # Initialize CV services (lazy loading for performance)
+        self.clipseg = None
+        self.clothing_segmentor = None
+        self.fashionclip_model = None
+        self.fashionclip_processor = None
+        
+        # Initialize database and LLM clients
+        self.db = ClosetDatabase()
+        self.llm_client = OpenAIClient()
+        
+        session_preview = self.state.session_id[:8] if self.state.session_id else "unknown"
+        logger.info(f"Initialized MiraController for user {user_id[:8]}... session {session_preview}...")
+    
+    # ============================================
+    # PUBLIC API - Main Entry Points
+    # ============================================
+    
+    def set_frame(self, frame_bytes: bytes):
+        """
+        Set the current camera frame for analysis.
+        Called by LiveKit agent when processing video frames.
+        
+        Args:
+            frame_bytes: JPEG/PNG encoded image bytes
+        """
+        self.state.set_frame(frame_bytes)
+    
+    async def process_user_request(self, user_input: str, return_full_result: bool = False) -> str:
+        """
+        Main entry point for all text-based user requests.
+        Handles single or multiple intents in one request.
+        
+        Args:
+            user_input: What the user said (from voice STT, text chat, etc.)
+            return_full_result: If True, returns dict with 'response' and 'data' keys
+        
+        Returns:
+            Text response for TTS or display (or full dict if return_full_result=True)
+        
+        Examples:
+            >>> await controller.process_user_request("Create a casual outfit")
+            "I'd suggest a grey hoodie with black pants..."
+            
+            >>> await controller.process_user_request("Rate this and add to closet")
+            "I'd give this a 7/10! And I've saved it to your closet."
+        """
+        
+        logger.info(f"Processing request: {user_input[:100]}")
+        
+        # Check for duplicate request (within 5 seconds)
+        if self.state.is_duplicate_request(user_input, window_seconds=5):
+            logger.info("Duplicate request detected, using cached response")
+            last_interaction = self.state.get_last_interaction()
+            if last_interaction:
+                return last_interaction['mira']
+        
+        # Check for session timeout (15 min inactivity)
+        if self.state.is_session_expired(timeout_minutes=15):
+            logger.info("Session expired, clearing temporary state")
+            self.state.clear_temporary_state()
+            # Don't clear conversation history - keep context
+        
+        # Update activity timestamp
+        self.state.touch()
+        
+        # Check for flow timeout (5 min) - reset to IDLE if expired
+        flow_was_expired = False
+        expired_flow = None
+        if self.state.is_flow_expired(timeout_minutes=5):
+            expired_flow = self.state.current_flow
+            logger.info(f"Flow {expired_flow.value} expired, resetting to IDLE")
+            self.state.clear_flow()
+            flow_was_expired = True
+        
+        try:
+            # 1. Classify intents (pass flow context for better understanding)
+            intents = await classify_intents(
+                user_input=user_input,
+                conversation_history=self.state.conversation_history,
+                pending_clarification=self.state.pending_clarification,
+                current_flow=self.state.current_flow.value  # NEW: Pass flow state
+            )
+            
+            # Handle clarification responses specially
+            if intents and intents[0]['intent'] == 'clarification_response':
+                # Route to outfit generation which handles clarification
+                result = await self._handle_outfit_generation(
+                    params=intents[0].get('params', {}),
+                    user_input=user_input,
+                    context={}
+                )
+                self.state.add_to_history(user_input, result['response'], ['clarification_response'])
+                
+                # Return full result with data if requested (for images)
+                if return_full_result:
+                    return result
+                return result['response']
+            
+            # Handle unclear requests
+            if not intents or intents[0]['intent'] == 'unclear':
+                response = await self._handle_unclear_request({}, user_input, {})
+                self.state.add_to_history(user_input, response['response'], ['unclear'])
+                return response['response']
+            
+            # 2. Execute handlers in priority order
+            responses = []
+            execution_context = {}  # Pass data between handlers
+            
+            for intent_data in intents:
+                try:
+                    result = await self._execute_handler(
+                        intent=intent_data['intent'],
+                        params=intent_data.get('params', {}),
+                        user_input=user_input,
+                        context=execution_context
+                    )
+                    
+                    responses.append(result)
+                    execution_context[intent_data['intent']] = result
+                    
+                except Exception as e:
+                    logger.error(f"Handler failed for {intent_data['intent']}: {e}")
+                    error_response = {
+                        'response': format_error_response('api_error'),
+                        'data': None
+                    }
+                    responses.append(error_response)
+            
+            # 3. Combine responses
+            if len(responses) == 1:
+                final_response = responses[0]['response']
+            else:
+                final_response = await combine_responses(
+                    responses=responses,
+                    intents=intents,
+                    original_request=user_input,
+                    conversation_history=self.state.conversation_history
+                )
+            
+            # 4. Update conversation history
+            intent_names = [i['intent'] for i in intents]
+            self.state.add_to_history(user_input, final_response, intent_names)
+            
+            logger.info(f"Response: {final_response[:100]}...")
+            
+            # Return full result with data if requested
+            if return_full_result:
+                return {
+                    'response': final_response,
+                    'data': responses[0].get('data') if len(responses) == 1 else [r.get('data') for r in responses]
+                }
+            
+            return final_response
+            
+        except Exception as e:
+            logger.error(f"Request processing failed: {e}", exc_info=True)
+            error_msg = format_error_response('unknown')
+            if return_full_result:
+                return {'response': error_msg, 'data': None}
+            return error_msg
+    
+    async def process_frame(self, frame: np.ndarray):
+        """
+        Process camera frame (async, non-blocking).
+        Stores frame for when user asks about outfit.
+        
+        Args:
+            frame: Camera frame as numpy array (RGB)
+        
+        Note:
+            This is called continuously by camera feed.
+            Frame is stored in state for rating requests.
+        """
+        try:
+            # Convert to bytes for storage
+            from PIL import Image
+            import io
+            
+            img = Image.fromarray(frame)
+            buffer = io.BytesIO()
+            img.save(buffer, format='JPEG')
+            frame_bytes = buffer.getvalue()
+            
+            # Store in state
+            self.state.update_frame(frame_bytes)
+            logger.debug("Updated frame in state")
+            
+        except Exception as e:
+            logger.error(f"Frame processing failed: {e}")
+    
+    async def add_reference_image(self, image_bytes: bytes) -> Dict:
+        """
+        Add reference image to session memory for comparison/inspiration.
+        Classifies image and stores with metadata (not saved to database).
+        
+        Args:
+            image_bytes: JPEG/PNG encoded image
+        
+        Returns:
+            Dict with classification result: {
+                'success': bool,
+                'type': str,
+                'confidence': float,
+                'usable_for': List[str],
+                'description': str,
+                'message': str  # User-friendly feedback
+            }
+        
+        Flow:
+            1. Classify image type (outfit/item/inspiration/location/unknown)
+            2. Store in session.reference_images[] with metadata
+            3. Return classification for user feedback
+        """
+        try:
+            logger.info(f"Adding reference image ({len(image_bytes)} bytes)...")
+            
+            # Step 1: Classify the reference image
+            classification = await self.classify_reference_image(image_bytes)
+            
+            image_type = classification['type']
+            confidence = classification['confidence']
+            usable_for = classification['usable_for']
+            description = classification['description']
+            
+            # Step 2: Store in session memory
+            self.state.add_reference_image(
+                image_data=image_bytes,
+                image_type=image_type,
+                confidence=confidence,
+                usable_for=usable_for,
+                description=description
+            )
+            
+            # Step 3: Generate user feedback message
+            if image_type == 'unknown' or confidence < 0.3:
+                message = "I'm not sure how to use this image for fashion advice. Try uploading outfits, clothing items, or style inspiration."
+                success = False
+            else:
+                # Generate helpful message based on type
+                type_messages = {
+                    'outfit': f"Added outfit reference: {description}. I can compare your outfits to this!",
+                    'item': f"Added clothing item reference: {description}. I can help you find similar items.",
+                    'inspiration': f"Added style inspiration: {description}. I can match this vibe with your closet!",
+                    'location': f"Added location reference: {description}. I can help you dress for this destination!"
+                }
+                message = type_messages.get(image_type, f"Added reference: {description}")
+                success = True
+            
+            ref_count = len(self.state.reference_images)
+            if ref_count > 1:
+                message += f" (Total references: {ref_count}/{self.state.MAX_REFERENCES})"
+            
+            logger.info(f"✓ Reference added: {image_type} ({confidence:.2f}) - {description}")
+            
+            return {
+                'success': success,
+                'type': image_type,
+                'confidence': confidence,
+                'usable_for': usable_for,
+                'description': description,
+                'message': message,
+                'reference_count': ref_count
+            }
+            
+        except Exception as e:
+            logger.error(f"Failed to add reference image: {e}", exc_info=True)
+            return {
+                'success': False,
+                'type': 'unknown',
+                'confidence': 0.0,
+                'usable_for': [],
+                'description': 'error processing image',
+                'message': f"Sorry, I couldn't process that image: {str(e)}"
+            }
+    
+    async def add_item_from_upload(self, image_bytes: bytes) -> Dict:
+        """
+        Add clothing item to closet from uploaded image.
+        Handles worn, handheld, and laid flat items.
+        
+        OPTIMIZED: Uses batched LLM calls for ~60-70% cost reduction.
+        
+        Args:
+            image_bytes: JPEG/PNG encoded image
+        
+        Returns:
+            Dict with item details: {
+                'item_id': str,
+                'display_name': str,
+                'base_type': str,
+                'color': str
+            }
+        
+        Raises:
+            ValueError: If no clothing item detected or processing fails
+        
+        Flow (BATCHED):
+            1. Single API call: image_type + semantics + clipseg_prompt
+            2. Route to appropriate segmentation pipeline (using pre-computed data)
+            3. Generate embeddings (local FashionCLIP)
+            4. Save to closet_items database
+        """
+        try:
+            logger.info("Processing uploaded image for closet (BATCHED)...")
+            
+            # Step 1: BATCHED ANALYSIS - Single API call
+            batched_analysis = await self._analyze_frame_batched(image_bytes)
+            image_type = batched_analysis.get('image_type', 'worn')
+            logger.info(f"Batched analysis: type={image_type}, items={batched_analysis.get('item_count', 0)}")
+            
+            # Step 2: Route to appropriate pipeline (using pre-computed data)
+            if image_type == "handheld" or image_type == "laid_flat":
+                logger.info(f"Using CLIPSeg pipeline for {image_type} item (batched)")
+                processed_items = await self._process_handheld_item_batched(image_bytes, batched_analysis)
+            else:
+                logger.info("Using SegFormer pipeline for worn items (batched)")
+                processed_items = await self._process_worn_items_batched(image_bytes, batched_analysis)
+            
+            if not processed_items:
+                raise ValueError("Could not extract clothing item from image. Please try a clearer photo.")
+            
+            # Step 3: Save ALL items (for worn items, this includes upper_clothes + pants)
+            from PIL import Image
+            import io
+            
+            saved_items = []
+            logger.info(f"Saving {len(processed_items)} items to closet...")
+            
+            for item in processed_items:
+                # Read backend PNG bytes
+                with open(item['backend_path'], 'rb') as f:
+                    image_data = f.read()
+                
+                # Read display JPG bytes  
+                with open(item['display_path'], 'rb') as f:
+                    display_image_data = f.read()
+                
+                # Save to database
+                item_id = self.db.add_item(
+                    user_id=self.user_id,
+                    category=item['semantics'].get('base_category', 'unknown'),
+                    color=item['semantics'].get('color', 'unknown'),
+                    style=item['semantics'].get('style', 'casual'),
+                    season=item['semantics'].get('season', 'all-season'),
+                    material=item['semantics'].get('material', 'unknown'),
+                    image_data=image_data,
+                    display_image_data=display_image_data,
+                    image_embedding=item['image_embedding'],
+                    text_embedding=item['text_embedding'],
+                    semantic_data=item['semantics']
+                )
+                
+                display_name = item['semantics'].get('display_name', 'item')
+                logger.info(f"   ✅ Saved: {display_name} ({item_id})")
+                
+                saved_items.append({
+                    'item_id': item_id,
+                    'display_name': display_name,
+                    'base_type': item['semantics'].get('base_type', 'unknown'),
+                    'color': item['semantics'].get('color', 'unknown')
+                })
+            
+            logger.info(f"✅ Added {len(saved_items)} items to closet")
+            
+            # Return first item for backwards compatibility
+            return saved_items[0]
+            
+        except Exception as e:
+            logger.error(f"Failed to add item from upload: {e}", exc_info=True)
+            raise ValueError(f"Could not process image: {str(e)}")
+    
+    # ============================================
+    # HANDLER ROUTING (Private)
+    # ============================================
+    
+    async def _execute_handler(
+        self,
+        intent: str,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """
+        Route intent to appropriate handler.
+        
+        Args:
+            intent: The intent to execute
+            params: Extracted parameters
+            user_input: Original user input
+            context: Data from previous handlers
+        
+        Returns:
+            {'response': str, 'data': dict}
+        """
+        
+        handlers = {
+            'analyze_outfit': self._handle_outfit_analysis,
+            'rate_outfit': self._handle_outfit_rating,
+            'generate_outfit': self._handle_outfit_generation,
+            'refine_outfit': self._handle_refine_outfit,
+            'select_previous': self._handle_select_previous,
+            'reject_item': self._handle_reject_item,
+            'suggest_improvements': self._handle_improvement_suggestions,
+            'find_complementary': self._handle_complementary_search,
+            'add_to_closet': self._handle_closet_addition,
+            'remove_from_closet': self._handle_closet_removal,
+            'get_item_info': self._handle_item_info_request,
+            'show_closet': self._handle_show_closet,
+            'general_chat': self._handle_general_chat,
+            'small_talk': self._handle_small_talk,
+            'fashion_question': self._handle_fashion_question,
+        }
+        
+        handler = handlers.get(intent, self._handle_unclear_request)
+        
+        logger.info(f"Executing handler for: {intent}")
+        return await handler(params, user_input, context)
+    
+    # ============================================
+    # WORKFLOW HANDLERS (Private)
+    # ============================================
+    
+    async def _handle_outfit_analysis(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """
+        Handle: "How do I look?" / "What do you think?" - General feedback without forced numerical rating
+        
+        Workflow:
+        1. Check for camera frame
+        2. Analyze outfit conversationally using vision
+        3. Provide natural feedback (no score required)
+        4. Store analysis in state
+        """
+        
+        # Check for frame
+        if not self.state.current_frame or self.state.is_frame_stale():
+            return {
+                'response': format_error_response('no_frame'),
+                'data': None
+            }
+        
+        try:
+            # Get context from params or state
+            occasion = params.get('occasion', self.state.context.get('occasion', 'casual'))
+            
+            # NEW: Check for comparison intent
+            comparison_keywords = ['match', 'compare', 'like this', 'similar to', 'versus', 'vs', 'fit this', 'work for', 'vibe']
+            should_compare = any(kw in user_input.lower() for kw in comparison_keywords)
+            
+            # NEW: Get usable references
+            references = None
+            if should_compare and self.state.has_references():
+                references = self.state.get_usable_references('outfit_comparison')
+                if not references:
+                    references = self.state.get_usable_references('vibe_matching')
+                if not references:
+                    references = self.state.reference_images[:1]  # Use first reference
+                
+                if references:
+                    logger.info(f"Using reference for conversational analysis")
+            
+            # Build conversational analysis prompt
+            from services.llm import OpenAIClient
+            client = OpenAIClient()
+            
+            if references:
+                # Comparison mode - include reference
+                ref = references[0]
+                ref_type = ref.get('type', 'reference')
+                ref_desc = ref.get('description', 'the reference image')
+                
+                prompt = f"""You are Mira, a friendly fashion stylist. The user is asking how their current outfit (Image 1) compares to {ref_desc} (Image 2).
+
+Context: They're dressing for {occasion}
+
+Please provide warm, conversational feedback comparing the two:
+- How well do they match in vibe/style?
+- What's working in the comparison?
+- Any friendly suggestions to match better?
+
+Keep it natural and conversational - you're chatting with a friend, not writing a report.
+
+Respond in 2-3 sentences maximum."""
+                
+                images = [self.state.current_frame, ref['data']]
+                result = client.analyze_with_vision(prompt, images)
+            else:
+                # Standard analysis
+                prompt = f"""You are Mira, a friendly fashion stylist. The user is asking for your thoughts on their current outfit.
+
+Context: They're dressing for {occasion}
+
+Please provide warm, conversational feedback on what they're wearing. Be genuine and helpful:
+- Comment on what catches your eye
+- Mention what's working well
+- Suggest any tweaks if needed (but keep it light and friendly)
+- Keep it natural - you're chatting, not grading
+
+Respond in 2-3 sentences maximum. Be conversational, not clinical."""
+
+                result = client.analyze_with_vision(prompt, [self.state.current_frame])
+            response_text = result.get('response', "You look great! That outfit works well for you.")
+            
+            # Store in state for follow-ups
+            self.state.last_rating = {
+                'response': response_text,
+                'frame_data': self.state.current_frame,
+                'type': 'analysis'
+            }
+            
+            return {
+                'response': response_text,
+                'data': {'analysis': response_text}
+            }
+            
+        except Exception as e:
+            logger.error(f"Outfit analysis failed: {e}", exc_info=True)
+            return {
+                'response': format_error_response('api_error'),
+                'data': None
+            }
+    
+    async def _handle_outfit_rating(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """
+        Handle: "Rate my outfit" - Explicit numerical rating request
+        
+        Workflow:
+        1. Check for camera frame
+        2. Check for comparison intent and references
+        3. Call score_outfit_from_photo() with or without references
+        4. Format response with score
+        5. Store in state
+        """
+        
+        # Check for frame
+        if not self.state.current_frame or self.state.is_frame_stale():
+            return {
+                'response': format_error_response('no_frame'),
+                'data': None
+            }
+        
+        try:
+            # Get context from params or state
+            occasion = params.get('occasion', self.state.context.get('occasion', 'casual'))
+            season = params.get('season', self.state.context.get('season', 'current'))
+            weather = params.get('weather', self.state.context.get('weather', 'mild'))
+            
+            # NEW: Check for comparison intent
+            comparison_keywords = ['match', 'compare', 'like this', 'similar to', 'versus', 'vs', 'against', 'fit this', 'work for this']
+            should_compare = any(kw in user_input.lower() for kw in comparison_keywords)
+            
+            # NEW: Get usable references if comparison requested
+            references = None
+            if should_compare and self.state.has_references():
+                references = self.state.get_usable_references('outfit_comparison')
+                if not references:
+                    # Try other use cases
+                    references = self.state.get_usable_references('vibe_matching')
+                
+                if references:
+                    logger.info(f"Using {len(references)} reference(s) for comparison")
+            
+            # Fetch user profile for personalized rating (includes Pinterest style preferences)
+            user_profile = self.db.get_user(self.user_id)
+            if user_profile:
+                # Add style preferences from user_style_dna table
+                style_data = self.db.get_user_style_preferences(self.user_id)
+                if style_data:
+                    user_profile['style_preferences'] = style_data.get('style_preferences', {})
+                    user_profile['color_preferences'] = style_data.get('color_preferences', {})
+                    logger.info(f"Including user style preferences in rating")
+                else:
+                    user_profile['style_preferences'] = {}
+                    user_profile['color_preferences'] = {}
+            
+            # Call rating method
+            score_result = score_outfit_from_photo(
+                image_data=self.state.current_frame,
+                occasion=occasion,
+                season=season,
+                weather=weather,
+                reference_images=references,
+                comparison_mode=should_compare,
+                user_profile=user_profile  # NEW: Pass user preferences for personalized rating
+            )
+            
+            # Format response
+            response_text = format_rating_response(score_result)
+            
+            # Store in state for follow-ups
+            self.state.last_rating = {
+                **score_result,
+                'frame_data': self.state.current_frame
+            }
+            
+            # Set conversation flow to RATING
+            self.state.set_flow(ConversationFlow.RATING)
+            logger.info("Set conversation flow to RATING")
+            
+            # Add proactive suggestion based on score
+            response_text = self._add_proactive_hint(response_text, 'rating', score_result)
+            
+            return {
+                'response': response_text,
+                'data': score_result
+            }
+            
+        except Exception as e:
+            logger.error(f"Outfit rating failed: {e}", exc_info=True)
+            return {
+                'response': format_error_response('api_error'),
+                'data': None
+            }
+    
+    async def _handle_outfit_generation(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """
+        Handle: "Create a casual outfit"
+        
+        Workflow:
+        1. Check for pending clarification response
+        2. Check if clarification needed (vague request)
+        3. Extract context from params
+        4. Check for seed items
+        5. Check for reference images
+        6. Call create_outfit()
+        7. Format response
+        8. Store in state
+        """
+        
+        try:
+            # Check if this is a response to a pending clarification
+            if self.state.pending_clarification:
+                return await self._handle_clarification_response(user_input, params)
+            
+            # Check if we need to ask for more info (vague request)
+            missing_field = self._needs_clarification(params, user_input)
+            if missing_field:
+                return self._ask_clarifying_question(missing_field, user_input, params)
+            
+            # Build prompt from user input + params
+            prompt = user_input
+            
+            # Get seed items if specified
+            seed_items = []
+            if 'seed_item' in params:
+                # TODO: Search closet for mentioned item
+                # For now, use empty seed_items
+                pass
+            
+            # NEW: Check for comparison/inspiration intent
+            comparison_keywords = ['like this', 'similar to', 'match this', 'inspired by', 'like the', 'from this', 'based on', 'matching']
+            should_use_reference = any(kw in user_input.lower() for kw in comparison_keywords)
+            
+            # NEW: Get usable references if requested
+            references = None
+            if should_use_reference and self.state.has_references():
+                # Try outfit, inspiration, or any usable reference
+                references = self.state.get_usable_references('outfit_generation')
+                if not references:
+                    references = self.state.get_usable_references('style_inspiration')
+                if not references and self.state.reference_images:
+                    # Use any reference if user explicitly said "like this"
+                    references = [self.state.reference_images[0]]
+                
+                if references:
+                    logger.info(f"Using {len(references)} reference(s) for outfit generation")
+            
+            # Fetch user profile for personalized scoring
+            user_profile = self.db.get_user(self.user_id)
+            if user_profile:
+                # Add style preferences from user_style_dna table
+                style_data = self.db.get_user_style_preferences(self.user_id)
+                if style_data:
+                    user_profile['style_preferences'] = style_data.get('style_preferences', {})
+                    user_profile['color_preferences'] = style_data.get('color_preferences', {})
+                else:
+                    user_profile['style_preferences'] = {}
+                    user_profile['color_preferences'] = {}
+                logger.info(f"Loaded user profile with style prefs: {user_profile.get('style_preferences', {})}")
+            
+            # Call generation method (YOUR code)
+            outfit_result = create_outfit(
+                user_id=self.user_id,
+                user_prompt=prompt,
+                seed_items=seed_items,
+                top_n_candidates=3,
+                reference_images=references,
+                user_profile=user_profile
+            )
+            
+            # Check for errors
+            if 'error' in outfit_result:
+                return {
+                    'response': outfit_result['error'],
+                    'data': None
+                }
+            
+            # Add images to outfit items
+            import base64
+            outfit_items = outfit_result.get('items', [])
+            for item in outfit_items:
+                try:
+                    # Fetch display image for frontend (JPG with blurred background)
+                    image_data = self.db.get_item_display_image(item['item_id'])
+                    if image_data:
+                        item['image_base64'] = base64.b64encode(image_data).decode('utf-8')
+                    else:
+                        logger.warning(f"No display image found for outfit item {item['item_id'][:8]}")
+                except Exception as e:
+                    logger.warning(f"Could not load image for outfit item {item['item_id'][:8]}: {e}")
+            
+            # Format response
+            response_text = format_outfit_generation_response(outfit_result)
+            
+            # Store in state (legacy field)
+            self.state.last_suggested_outfit = outfit_result
+            
+            # Set conversation flow to GENERATION
+            if self.state.current_flow != ConversationFlow.GENERATION:
+                self.state.set_flow(ConversationFlow.GENERATION, clear_history=True)
+            
+            # Track generation in history (enables "something different", "go back to first")
+            generation_params = {
+                'occasion': params.get('occasion'),
+                'formality': params.get('formality'),
+                'weather': params.get('weather'),
+                'prompt': prompt
+            }
+            self.state.add_to_generation_history(outfit_result, generation_params)
+            
+            logger.info(f"Generation flow: {len(self.state.generation_history)} suggestions in history")
+            
+            # Add proactive suggestion for first generation
+            if len(self.state.generation_history) == 1:
+                response_text = self._add_proactive_hint(response_text, 'generation')
+            
+            return {
+                'response': response_text,
+                'data': outfit_result
+            }
+            
+        except Exception as e:
+            logger.error(f"Outfit generation failed: {e}", exc_info=True)
+            return {
+                'response': format_error_response('api_error'),
+                'data': None
+            }
+    
+    # ============================================
+    # REFINEMENT HANDLERS (Phase 2)
+    # ============================================
+    
+    async def _handle_refine_outfit(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """
+        Handle: "Something different", "more casual", "try again"
+        
+        Uses conversation state to:
+        1. Mark current outfit as rejected
+        2. Adjust formality if requested
+        3. Regenerate excluding rejected items
+        """
+        
+        # Check if we're in an active generation flow
+        if not self.state.has_active_generation():
+            # No active generation - treat as new request
+            logger.info("Refine requested but no active generation, treating as new request")
+            return await self._handle_outfit_generation(params, user_input, context)
+        
+        try:
+            # Mark current outfit as rejected
+            self.state.reject_current_outfit()
+            logger.info("Marked current outfit as rejected")
+            
+            # Get last generation params and adjust if needed
+            last_params = self.state.get_last_generation_params() or {}
+            new_params = {**last_params, **params}  # Merge with any new params
+            
+            # Handle formality adjustments
+            formality_adj = params.get('formality_adjustment')
+            if formality_adj:
+                current_formality = last_params.get('formality', 'casual')
+                formality_scale = ['very_casual', 'casual', 'smart_casual', 'business_casual', 'formal', 'very_formal']
+                
+                try:
+                    current_idx = formality_scale.index(current_formality) if current_formality in formality_scale else 1
+                except ValueError:
+                    current_idx = 1
+                
+                if formality_adj == 'more_casual' and current_idx > 0:
+                    new_params['formality'] = formality_scale[current_idx - 1]
+                elif formality_adj == 'more_formal' and current_idx < len(formality_scale) - 1:
+                    new_params['formality'] = formality_scale[current_idx + 1]
+                
+                logger.info(f"Adjusted formality: {current_formality} -> {new_params.get('formality')}")
+            
+            # Get items to exclude
+            excluded_items = self.state.get_rejected_item_ids()
+            logger.info(f"Excluding {len(excluded_items)} rejected items from regeneration")
+            
+            # Build enhanced prompt
+            prompt = last_params.get('prompt', user_input)
+            if formality_adj == 'more_casual':
+                prompt = f"{prompt} (more casual/relaxed)"
+            elif formality_adj == 'more_formal':
+                prompt = f"{prompt} (more formal/dressy)"
+            
+            # Fetch user profile
+            user_profile = self.db.get_user(self.user_id)
+            if user_profile:
+                # Add style preferences from user_style_dna table
+                style_data = self.db.get_user_style_preferences(self.user_id)
+                if style_data:
+                    user_profile['style_preferences'] = style_data.get('style_preferences', {})
+                    user_profile['color_preferences'] = style_data.get('color_preferences', {})
+                else:
+                    user_profile['style_preferences'] = {}
+                    user_profile['color_preferences'] = {}
+            
+            # Regenerate with exclusions
+            outfit_result = create_outfit(
+                user_id=self.user_id,
+                user_prompt=prompt,
+                seed_items=[],
+                top_n_candidates=3,
+                reference_images=None,
+                user_profile=user_profile,
+                excluded_item_ids=excluded_items  # NEW: Pass exclusions
+            )
+            
+            if 'error' in outfit_result:
+                return {
+                    'response': outfit_result['error'],
+                    'data': None
+                }
+            
+            # Add images to outfit items
+            import base64
+            outfit_items = outfit_result.get('items', [])
+            for item in outfit_items:
+                try:
+                    image_data = self.db.get_item_display_image(item['item_id'])
+                    if image_data:
+                        item['image_base64'] = base64.b64encode(image_data).decode('utf-8')
+                except Exception as e:
+                    logger.warning(f"Could not load image for item {item['item_id'][:8]}: {e}")
+            
+            # Format response with refinement context
+            response_text = format_outfit_generation_response(outfit_result)
+            iteration = len(self.state.generation_history) + 1
+            response_text = f"Here's another option. {response_text}"
+            
+            # Store in state
+            self.state.last_suggested_outfit = outfit_result
+            self.state.add_to_generation_history(outfit_result, new_params)
+            
+            logger.info(f"Refinement complete, now at iteration {iteration}")
+            
+            # Add refinement hint after multiple rejections
+            if iteration >= 3:
+                response_text = self._add_refinement_hint(response_text, iteration)
+            
+            return {
+                'response': response_text,
+                'data': outfit_result
+            }
+            
+        except Exception as e:
+            logger.error(f"Outfit refinement failed: {e}", exc_info=True)
+            return {
+                'response': format_error_response('api_error'),
+                'data': None
+            }
+    
+    async def _handle_select_previous(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """
+        Handle: "The first one", "go back to option 2", "the previous suggestion"
+        
+        Retrieves a previous outfit from generation history.
+        """
+        
+        if not self.state.has_active_generation():
+            return {
+                'response': "I don't have any previous suggestions to go back to. Would you like me to create an outfit for you?",
+                'data': None
+            }
+        
+        # Determine which index to retrieve
+        selection_index = params.get('selection_index')
+        
+        if selection_index is not None:
+            # User specified an index (1-based)
+            index = int(selection_index) - 1
+        else:
+            # "Previous one" or "go back" - get second to last
+            index = len(self.state.generation_history) - 2
+        
+        # Validate index
+        if index < 0:
+            return {
+                'response': "That was actually the first suggestion. Would you like something different instead?",
+                'data': None
+            }
+        
+        # Retrieve the outfit
+        outfit = self.state.get_generation_by_index(index)
+        
+        if outfit is None:
+            total = len(self.state.generation_history)
+            return {
+                'response': f"I only have {total} suggestion{'s' if total != 1 else ''} in history. Which one would you like?",
+                'data': None
+            }
+        
+        # Add images to outfit items
+        import base64
+        outfit_items = outfit.get('items', [])
+        for item in outfit_items:
+            try:
+                image_data = self.db.get_item_display_image(item['item_id'])
+                if image_data:
+                    item['image_base64'] = base64.b64encode(image_data).decode('utf-8')
+            except Exception as e:
+                logger.warning(f"Could not load image for item {item['item_id'][:8]}: {e}")
+        
+        # Format response
+        ordinal = ['first', 'second', 'third', 'fourth', 'fifth'][index] if index < 5 else f"#{index+1}"
+        response_text = f"Here's the {ordinal} suggestion again. "
+        response_text += format_outfit_generation_response(outfit)
+        
+        # Update current suggestion reference
+        self.state.last_suggested_outfit = outfit
+        
+        logger.info(f"Retrieved suggestion #{index+1} from history")
+        
+        return {
+            'response': response_text,
+            'data': outfit
+        }
+    
+    async def _handle_reject_item(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """
+        Handle: "Not that shirt", "different pants", "change the top"
+        
+        Rejects a specific item and regenerates with a replacement.
+        Works in both GENERATION and RATING flows.
+        """
+        
+        # Check if we have an outfit to modify (from generation OR rating)
+        current_outfit = self.state.last_suggested_outfit
+        
+        # If no last_suggested_outfit, check if we're in generation flow with history
+        if not current_outfit and self.state.generation_history:
+            current_outfit = self.state.generation_history[-1].get('outfit')
+        
+        if not current_outfit:
+            return {
+                'response': "I don't have an active outfit to modify. Would you like me to create one?",
+                'data': None
+            }
+        
+        # If we were in RATING flow, switch back to GENERATION
+        if self.state.current_flow != ConversationFlow.GENERATION:
+            self.state.set_flow(ConversationFlow.GENERATION, clear_history=False)
+            logger.info("Switched from RATING to GENERATION flow for item rejection")
+        
+        # Get the rejected category
+        rejected_category = params.get('rejected_category')
+        
+        if not rejected_category:
+            # Try to infer from user input
+            category_keywords = {
+                'upper_clothes': ['shirt', 'top', 'jacket', 'hoodie', 'sweater', 'blouse', 'tee', 't-shirt'],
+                'pants': ['pants', 'jeans', 'trousers', 'shorts', 'bottoms'],
+                'shoes': ['shoes', 'sneakers', 'boots', 'footwear', 'heels', 'sandals'],
+                'dress': ['dress', 'gown'],
+                'outerwear': ['coat', 'jacket', 'blazer', 'cardigan'],
+                'accessories': ['hat', 'scarf', 'belt', 'bag', 'watch', 'jewelry']
+            }
+            
+            input_lower = user_input.lower()
+            for category, keywords in category_keywords.items():
+                if any(kw in input_lower for kw in keywords):
+                    rejected_category = category
+                    break
+        
+        if not rejected_category:
+            return {
+                'response': "Which item would you like me to change? The top, pants, or shoes?",
+                'data': {'awaiting': 'rejected_category'}
+            }
+        
+        # Find the item ID for the rejected category in current outfit
+        current_outfit = self.state.last_suggested_outfit
+        if not current_outfit:
+            return await self._handle_refine_outfit(params, user_input, context)
+        
+        rejected_item_ids = []
+        for item in current_outfit.get('items', []):
+            if item.get('category') == rejected_category:
+                rejected_item_ids.append(item.get('item_id'))
+        
+        # Mark specific items as rejected
+        if rejected_item_ids:
+            self.state.reject_current_outfit(rejected_item_ids)
+            logger.info(f"Rejected {len(rejected_item_ids)} {rejected_category} item(s)")
+        
+        # Regenerate with the rejection
+        return await self._handle_refine_outfit(params, user_input, context)
+    
+    # ============================================
+    # PROACTIVE HINTS & SMART TRANSITIONS (Phase 3)
+    # ============================================
+    
+    def _add_proactive_hint(self, response: str, context_type: str, data: Dict = None) -> str:
+        """
+        Add a proactive follow-up hint to responses.
+        Makes Mira feel more helpful and conversational.
+        
+        Args:
+            response: The base response text
+            context_type: 'generation', 'rating', or 'addition'
+            data: Optional context data (score for rating, items for addition)
+        
+        Returns:
+            Response with proactive hint appended
+        """
+        import random
+        
+        hints = {
+            'generation': [
+                " Want me to try something different, or is this the one?",
+                " Let me know if you'd like to see other options!",
+                " Say 'something different' if this isn't quite right.",
+            ],
+            'rating': {
+                'high': [  # Score 7+
+                    " Looking great! Want me to suggest an outfit with similar vibes?",
+                    " Love this look! Should I save it to your favorites?",
+                ],
+                'medium': [  # Score 4-6
+                    " Want some suggestions to elevate this look?",
+                    " I can suggest some tweaks if you'd like!",
+                ],
+                'low': [  # Score 1-3
+                    " Would you like me to create a better outfit for you?",
+                    " I can definitely help you put together something that works better!",
+                ]
+            },
+            'addition': [
+                " Want me to create an outfit featuring this piece?",
+                " I can suggest what pairs well with this!",
+                " This will look great with some of your other pieces!",
+            ]
+        }
+        
+        if context_type == 'generation':
+            hint = random.choice(hints['generation'])
+        elif context_type == 'rating' and data:
+            score = data.get('score', 5)
+            if score >= 7:
+                hint = random.choice(hints['rating']['high'])
+            elif score >= 4:
+                hint = random.choice(hints['rating']['medium'])
+            else:
+                hint = random.choice(hints['rating']['low'])
+        elif context_type == 'addition':
+            hint = random.choice(hints['addition'])
+        else:
+            return response  # No hint for unknown context
+        
+        return response + hint
+    
+    def _add_refinement_hint(self, response: str, iteration: int) -> str:
+        """
+        Add helpful guidance after multiple refinement attempts.
+        Helps users who are stuck find what they want.
+        
+        Args:
+            response: The base response text
+            iteration: Current iteration number (3+ triggers hint)
+        
+        Returns:
+            Response with refinement hint
+        """
+        if iteration == 3:
+            return response + " If this still isn't right, try telling me more about what you're looking for - a specific color, style, or vibe?"
+        elif iteration == 4:
+            return response + " We've tried a few options. What specifically would make this perfect for you?"
+        elif iteration >= 5:
+            return response + " Let's start fresh - describe your ideal outfit and I'll find it for you!"
+        
+        return response
+    
+    # ============================================
+    # SMART CLARIFYING QUESTIONS
+    # ============================================
+    
+    # Fields that can be clarified with their questions (multiple variants for variety)
+    CLARIFIABLE_FIELDS = {
+        'occasion': {
+            'questions': [
+                "What's the occasion?",
+                "What are you dressing for?",
+                "Where are you headed?",
+                "What's the vibe you're going for?",
+                "Is this for something specific?",
+            ],
+            'priority': 1
+        },
+        'formality': {
+            'questions': [
+                "Casual or more dressed up?",
+                "Something relaxed or put-together?",
+                "Low-key or polished?",
+            ],
+            'priority': 2
+        },
+        'weather': {
+            'questions': [
+                "What's the weather like?",
+                "Hot, cold, or in between?",
+                "Need layers or keeping it light?",
+            ],
+            'priority': 3
+        }
+    }
+    
+    def _needs_clarification(self, params: dict, user_input: str) -> Optional[str]:
+        """
+        Determine if we need more info before generating outfit.
+        Returns the field to clarify, or None if we have enough.
+        
+        Strategy:
+        1. Skip if user explicitly wants quick response
+        2. Check for explicit occasion/weather in params or keywords
+        3. Ask for occasion if request lacks clear context
+        """
+        input_lower = user_input.lower()
+        
+        # Check for skip indicators - user wants quick response
+        skip_phrases = ['just', 'quick', 'any', 'whatever', 'anything', 'surprise me', 
+                       'pick something', 'choose for me', 'you decide', 'don\'t care',
+                       'up to you', 'your choice']
+        if any(phrase in input_lower for phrase in skip_phrases):
+            logger.debug("Skipping clarification - user wants quick response")
+            return None
+        
+        # Check what's already provided in params (from intent classifier)
+        has_occasion = bool(params.get('occasion'))
+        has_weather = bool(params.get('weather'))
+        has_formality = bool(params.get('formality'))
+        
+        # Specific occasion keywords that indicate clear intent
+        # These are strong signals that user knows what they want
+        specific_occasion_keywords = {
+            'gym': ['gym', 'workout', 'exercise', 'running', 'yoga', 'sports', 'athletic'],
+            'work': ['work', 'office', 'meeting', 'interview', 'professional', 'business', 'job'],
+            'date': ['date', 'romantic', 'dinner date', 'first date', 'impress'],
+            'party': ['party', 'club', 'night out', 'going out', 'drinks', 'celebration', 'birthday'],
+            'formal': ['formal', 'wedding', 'gala', 'ceremony', 'black tie', 'cocktail'],
+            'outdoor': ['hiking', 'camping', 'beach', 'picnic', 'barbecue', 'bbq'],
+            'travel': ['travel', 'airport', 'flight', 'trip', 'vacation']
+        }
+        
+        for occasion, keywords in specific_occasion_keywords.items():
+            if any(kw in input_lower for kw in keywords):
+                has_occasion = True
+                params['occasion'] = occasion
+                logger.debug(f"Detected specific occasion: {occasion}")
+                break
+        
+        # Weather keywords
+        weather_keywords = {
+            'cold': ['cold', 'winter', 'freezing', 'snow', 'cozy', 'layered', 'chilly', 'cool weather'],
+            'hot': ['hot', 'summer', 'heat', 'sunny', 'warm weather', 'humid'],
+            'rainy': ['rain', 'rainy', 'wet', 'drizzle']
+        }
+        
+        for weather, keywords in weather_keywords.items():
+            if any(kw in input_lower for kw in keywords):
+                has_weather = True
+                params['weather'] = weather
+                logger.debug(f"Detected weather: {weather}")
+                break
+        
+        # Formality keywords (NOT occasion - just style preference)
+        formality_keywords = {
+            'casual': ['casual', 'relaxed', 'chill', 'comfy', 'comfortable', 'laid back'],
+            'smart_casual': ['smart casual', 'nice but casual', 'put together'],
+            'formal': ['formal', 'dressy', 'elegant', 'fancy', 'polished']
+        }
+        
+        for formality, keywords in formality_keywords.items():
+            if any(kw in input_lower for kw in keywords):
+                has_formality = True
+                params['formality'] = formality
+                logger.debug(f"Detected formality: {formality}")
+                break
+        
+        # Decide if we should ask for clarification
+        # Key insight: Having formality alone (e.g., "casual outfit") is NOT enough context
+        # We want to know the OCCASION (what are you doing?) not just style preference
+        
+        # Count meaningful context signals
+        context_signals = 0
+        if has_occasion:
+            context_signals += 2  # Occasion is most valuable
+        if has_weather:
+            context_signals += 1
+        if has_formality:
+            context_signals += 1
+        
+        # Check for descriptive details that suggest user has thought about it
+        detail_keywords = ['for', 'to', 'at', 'with', 'tonight', 'today', 'tomorrow', 
+                          'this weekend', 'next week', 'morning', 'evening', 'afternoon']
+        has_details = any(kw in input_lower for kw in detail_keywords)
+        if has_details:
+            context_signals += 1
+        
+        # Long detailed requests (10+ words) suggest user has context in mind
+        word_count = len(user_input.split())
+        if word_count >= 10:
+            context_signals += 1
+            logger.debug(f"Long request ({word_count} words) - assuming has context")
+        
+        logger.debug(f"Clarification check: occasion={has_occasion}, weather={has_weather}, "
+                    f"formality={has_formality}, details={has_details}, signals={context_signals}")
+        
+        # Ask for occasion if we don't have enough context
+        # Need at least 2 signals OR specific occasion to skip clarification
+        if context_signals < 2 and not has_occasion:
+            logger.info(f"Request lacks context (signals={context_signals}), asking for occasion")
+            return 'occasion'
+        
+        return None
+    
+    def _ask_clarifying_question(self, field: str, original_request: str, params: dict) -> Dict:
+        """
+        Store state and return a clarifying question.
+        Randomly selects from question variants for natural variety.
+        """
+        import random
+        
+        self.state.pending_clarification = field
+        self.state.original_request = original_request
+        self.state.clarification_context = params.copy()
+        
+        # Pick a random question variant
+        questions = self.CLARIFIABLE_FIELDS[field]['questions']
+        question = random.choice(questions)
+        logger.info(f"Asking clarifying question for '{field}': {question}")
+        
+        return {
+            'response': question,
+            'data': {'awaiting': field, 'type': 'clarification'}
+        }
+    
+    async def _handle_clarification_response(self, user_input: str, params: dict) -> Dict:
+        """
+        Handle user's response to a clarification question.
+        Extracts the answer, clears clarification state, and proceeds with generation.
+        """
+        field = self.state.pending_clarification
+        original_request = self.state.original_request
+        existing_params = self.state.clarification_context or {}
+        
+        logger.info(f"Processing clarification response for '{field}': {user_input}")
+        
+        # Parse the response based on what we asked
+        if field == 'occasion':
+            occasion = self._parse_occasion_response(user_input)
+            existing_params['occasion'] = occasion
+            logger.info(f"Parsed occasion: {occasion}")
+        elif field == 'formality':
+            formality = self._parse_formality_response(user_input)
+            existing_params['formality'] = formality
+        elif field == 'weather':
+            weather = self._parse_weather_response(user_input)
+            existing_params['weather'] = weather
+        
+        # Clear clarification state
+        self.state.pending_clarification = None
+        self.state.original_request = None
+        self.state.clarification_context = {}
+        
+        # Enhance the original request with clarified info
+        enhanced_request = f"{original_request} for {existing_params.get('occasion', 'casual')}"
+        
+        # Now generate with the complete info (recursive call without clarification)
+        return await self._handle_outfit_generation(
+            existing_params, 
+            enhanced_request, 
+            context={}
+        )
+    
+    def _parse_occasion_response(self, response: str) -> str:
+        """Parse user's occasion response into a standard category."""
+        response_lower = response.lower()
+        
+        # Check for formal occasions FIRST (interview, wedding have priority)
+        formal_keywords = ['interview', 'wedding', 'gala', 'ceremony', 'formal', 'fancy', 'elegant', 'special event', 'funeral', 'black tie']
+        if any(kw in response_lower for kw in formal_keywords):
+            return 'formal'
+        
+        occasion_map = {
+            'work': ['work', 'office', 'meeting', 'professional', 'business'],
+            'date': ['date', 'romantic', 'dinner', 'impress', 'special someone', 'partner'],
+            'casual': ['casual', 'chill', 'relaxed', 'hangout', 'nothing special', 'regular', 
+                      'everyday', 'normal', 'mall', 'shopping', 'errands'],
+            'gym': ['gym', 'workout', 'exercise', 'sports', 'running', 'active', 'fitness'],
+            'party': ['party', 'club', 'going out', 'night out', 'drinks', 'bar', 'celebration'],
+            'outdoor': ['outdoor', 'hiking', 'walk', 'park', 'outside', 'nature', 'picnic', 'beach']
+        }
+        
+        for occasion, keywords in occasion_map.items():
+            if any(kw in response_lower for kw in keywords):
+                return occasion
+        
+        # Default to casual if unclear
+        return 'casual'
+    
+    def _parse_formality_response(self, response: str) -> str:
+        """Parse user's formality response."""
+        response_lower = response.lower()
+        
+        if any(w in response_lower for w in ['formal', 'polished', 'put-together', 'dressy', 'fancy']):
+            return 'formal'
+        elif any(w in response_lower for w in ['smart casual', 'neat', 'presentable']):
+            return 'smart_casual'
+        else:
+            return 'casual'
+    
+    def _parse_weather_response(self, response: str) -> str:
+        """Parse user's weather response."""
+        response_lower = response.lower()
+        
+        if any(w in response_lower for w in ['cold', 'freezing', 'chilly', 'winter', 'cool']):
+            return 'Cold'
+        elif any(w in response_lower for w in ['hot', 'warm', 'summer', 'sunny', 'humid']):
+            return 'Hot'
+        else:
+            return 'Mild'
+    
+    async def _handle_improvement_suggestions(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """
+        Handle: "What would you change?"
+        
+        Uses rating from context if available, otherwise rates first.
+        """
+        
+        # Check if rating was just done
+        if 'rate_outfit' in context and context['rate_outfit']['data']:
+            rating_data = context['rate_outfit']['data']
+        elif self.state.last_rating:
+            rating_data = self.state.last_rating
+        else:
+            # Need to rate first
+            rating_result = await self._handle_outfit_rating(params, user_input, context)
+            rating_data = rating_result['data']
+        
+        if not rating_data:
+            return {
+                'response': format_error_response('no_frame'),
+                'data': None
+            }
+        
+        # Extract improvements
+        improvements = rating_data.get('improvements', [])
+        
+        if not improvements:
+            return {
+                'response': "This outfit looks great as is! I don't have any major suggestions.",
+                'data': improvements
+            }
+        
+        # Format suggestions
+        response = "To improve it, I'd suggest: " + "; ".join(improvements[:2]) + "."
+        
+        return {
+            'response': response,
+            'data': improvements
+        }
+    
+    async def _handle_complementary_search(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """
+        Handle: "What goes well with this?" or "What goes well with my black pants?"
+        
+        Workflow (Frame-First):
+        1. Check if frame exists → process frame (Scenario 1)
+        2. If no frame → search closet (Scenario 2 - fallback)
+        3. Call suggest_complementary_items()
+        4. Format response
+        """
+        
+        try:
+            seed_item_desc = params.get('seed_item', '')
+            seed_color = params.get('color')
+            seed_category = params.get('category')  # Category of the seed item
+            
+            # Determine target category for complementary items
+            # If seed is pants → find upper_clothes, and vice versa
+            target_category = None
+            if seed_category == 'pants':
+                target_category = 'upper_clothes'
+            elif seed_category == 'upper_clothes':
+                target_category = 'pants'
+            
+            # SCENARIO 1: Frame exists - analyze what user is holding/wearing
+            if self.state.current_frame and not self.state.is_frame_stale():
+                logger.info("Using frame for complementary search (Scenario 1 - BATCHED)")
+                
+                # Step 1: BATCHED ANALYSIS - Single API call
+                batched_analysis = await self._analyze_frame_batched(self.state.current_frame)
+                image_type = batched_analysis.get('image_type', 'worn')
+                logger.info(f"Batched analysis: type={image_type}, items={batched_analysis.get('item_count', 0)}")
+                
+                # Step 2: Process based on type (using pre-computed data)
+                if image_type == "handheld" or image_type == "laid_flat":
+                    processed_items = await self._process_handheld_item_batched(
+                        self.state.current_frame, 
+                        batched_analysis
+                    )
+                else:  # worn
+                    processed_items = await self._process_worn_items_batched(
+                        self.state.current_frame,
+                        batched_analysis
+                    )
+                
+                if not processed_items:
+                    return {
+                        'response': "I'm having trouble seeing the item clearly. Can you adjust the camera?",
+                        'data': None
+                    }
+                
+                # Step 3: Filter by category if user specified one
+                if seed_category:
+                    # Normalize category names
+                    category_mapping = {
+                        'pants': 'pants',
+                        'jeans': 'pants',
+                        'trousers': 'pants',
+                        'shirt': 'upper_clothes',
+                        'jacket': 'upper_clothes',
+                        'coat': 'upper_clothes',
+                        'top': 'upper_clothes'
+                    }
+                    normalized_category = category_mapping.get(seed_category, seed_category)
+                    
+                    # Filter items
+                    filtered_items = [i for i in processed_items if i['semantics'].get('category') == normalized_category]
+                    
+                    if filtered_items:
+                        processed_items = filtered_items
+                    else:
+                        return {
+                            'response': f"I don't see a {seed_category} in the frame. Can you show it to me?",
+                            'data': None
+                        }
+                
+                # Step 4: Use first item (or best match)
+                seed_item = processed_items[0]
+                seed_embedding = seed_item['image_embedding']
+                seed_item_category = seed_item['semantics'].get('category', 'upper_clothes')
+                seed_tone = seed_item['semantics'].get('tone', 'neutral')
+                
+                logger.info(f"Using frame item: {seed_item_category} (tone: {seed_tone})")
+                
+                # Determine target category if not already set
+                if not target_category:
+                    if seed_item_category == 'pants':
+                        target_category = 'upper_clothes'
+                    elif seed_item_category == 'upper_clothes':
+                        target_category = 'pants'
+                
+                # Step 5: Call complementary search with embedding
+                result = suggest_complementary_items(
+                    seed_embedding=seed_embedding,
+                    seed_category=seed_item_category,
+                    seed_tone=seed_tone,
+                    user_id=self.user_id,
+                    category=target_category,
+                    top_k=3
+                )
+            
+            # SCENARIO 2: No frame - fall back to database search
+            else:
+                logger.info("No frame available, searching closet (Scenario 2 - fallback)")
+                
+                items = get_closet_items(
+                    user_id=self.user_id,
+                    category=seed_category,
+                    color=seed_color
+                )
+                
+                if not items:
+                    # Try without color filter
+                    if seed_color:
+                        items = get_closet_items(
+                            user_id=self.user_id,
+                            category=seed_category
+                        )
+                    
+                    if not items:
+                        return {
+                            'response': f"I don't see any {seed_item_desc} in your closet. Would you like to add some?",
+                            'data': None
+                        }
+                
+                # Use first matching item as seed
+                seed_item_id = items[0]['item_id']
+                logger.info(f"Found seed item in closet: {seed_item_id[:8]}... ({items[0].get('color')} {items[0].get('category')})")
+                
+                # Call complementary search with item_id
+                result = suggest_complementary_items(
+                    seed_item_id=seed_item_id,
+                    category=target_category,
+                    top_k=3
+                )
+            
+            # Check for errors
+            if 'error' in result:
+                return {
+                    'response': result['error'],
+                    'data': None
+                }
+            
+            # Add images to suggestions
+            import base64
+            suggestions = result.get('suggestions', [])
+            for item in suggestions:
+                try:
+                    # Fetch display image for frontend (JPG with blurred background)
+                    image_data = self.db.get_item_display_image(item['item_id'])
+                    if image_data:
+                        item['image_base64'] = base64.b64encode(image_data).decode('utf-8')
+                    else:
+                        logger.warning(f"No display image found for suggestion {item['item_id'][:8]}")
+                except Exception as e:
+                    logger.warning(f"Could not load image for suggestion {item['item_id'][:8]}: {e}")
+            
+            # Format response
+            response_text = format_complementary_response(result)
+            
+            # Store in state
+            self.state.last_suggested_items = suggestions
+            
+            # Set conversation flow to SEARCH
+            self.state.set_flow(ConversationFlow.SEARCH)
+            logger.info("Set conversation flow to SEARCH")
+            
+            return {
+                'response': response_text,
+                'data': result
+            }
+            
+        except Exception as e:
+            logger.error(f"Complementary search failed: {e}", exc_info=True)
+            return {
+                'response': format_error_response('api_error'),
+                'data': None
+            }
+    
+    # ============================================
+    # COMPUTER VISION PIPELINE HELPERS
+    # ============================================
+    
+    def _ensure_cv_models_loaded(self):
+        """Lazy load CV models (only when needed for performance)"""
+        if self.fashionclip_model is None:
+            logger.info("Loading FashionCLIP model...")
+            self.fashionclip_model, self.fashionclip_processor = load_fashionclip_model()
+    
+    def _decode_frame(self, frame_bytes: bytes) -> np.ndarray:
+        """Convert stored frame bytes back to numpy array"""
+        nparr = np.frombuffer(frame_bytes, np.uint8)
+        frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        return frame
+    
+    async def _analyze_frame_batched(self, frame_bytes: bytes) -> Dict:
+        """
+        BATCHED ANALYSIS: Single API call that returns image type + semantics.
+        
+        Replaces separate calls to:
+        - _classify_image_type()
+        - _generate_clipseg_prompt() 
+        - _extract_item_semantics()
+        
+        Cost savings: ~60-70% reduction in API calls
+        
+        Args:
+            frame_bytes: Image as bytes
+            
+        Returns:
+            {
+                'image_type': 'handheld' | 'worn' | 'laid_flat',
+                'items_detected': List[Dict],  # Pre-extracted semantics
+                'clipseg_prompt': str,  # For handheld segmentation
+                'item_count': int
+            }
+        """
+        logger.info("🔄 Using BATCHED frame analysis (single API call)")
+        return self.llm_client.analyze_frame_comprehensive(
+            image_data=frame_bytes,
+            include_clipseg_prompt=True
+        )
+    
+    async def _classify_image_type(self, frame_bytes: bytes) -> str:
+        """
+        Use OpenAI to classify if clothing is handheld, worn, or laid flat.
+        
+        Args:
+            frame_bytes: Image as bytes (from session state)
+        
+        Returns:
+            "handheld", "worn", or "laid_flat"
+        """
+        prompt = """Analyze this image and determine how the clothing item(s) are presented:
+- "handheld": Being held up by someone (not being worn)
+- "worn": Being worn on a person's body
+- "laid_flat": Clothing item laid flat on a surface (bed, floor, table, hanger)
+
+Respond with ONLY one word: "handheld", "worn", or "laid_flat"."""
+        
+        try:
+            result = self.llm_client.analyze_with_vision(
+                prompt=prompt,
+                images=[frame_bytes]
+            )
+            
+            # Extract text from result
+            if isinstance(result, dict):
+                classification = result.get('response', '').strip().lower()
+            else:
+                classification = str(result).strip().lower()
+            
+            if "handheld" in classification:
+                return "handheld"
+            elif "laid_flat" in classification or "laid flat" in classification:
+                return "laid_flat"
+            elif "worn" in classification:
+                return "worn"
+            else:
+                # Default to worn if unclear
+                logger.warning(f"Unclear classification: {result}, defaulting to worn")
+                return "worn"
+        
+        except Exception as e:
+            logger.error(f"Image classification failed: {e}")
+            # Default to worn on error
+            return "worn"
+    
+    async def _generate_clipseg_prompt(self, frame_bytes: bytes) -> str:
+        """
+        Use OpenAI to generate a descriptive prompt for CLIPSeg.
+        
+        Args:
+            frame_bytes: Image as bytes (from session state)
+        
+        Returns:
+            Descriptive prompt like "red shirt being held up in front of camera"
+        """
+        prompt = """Look at this image of a clothing item being held up.
+Create a SHORT, descriptive prompt (5-8 words) that describes what you see.
+Include: color, item type, and the fact it's being held.
+
+Examples:
+- "red shirt being held up"
+- "blue jeans held in front of camera"
+- "black hoodie being displayed"
+
+Respond with ONLY the prompt, nothing else."""
+        
+        try:
+            result = self.llm_client.analyze_with_vision(
+                prompt=prompt,
+                images=[frame_bytes]
+            )
+            
+            # Extract text from result
+            if isinstance(result, dict):
+                prompt_text = result.get('response', 'clothing item being held up').strip()
+            else:
+                prompt_text = str(result).strip()
+            
+            return prompt_text
+        
+        except Exception as e:
+            logger.error(f"Prompt generation failed: {e}")
+            # Fallback generic prompt
+            return "clothing item being held up"
+    
+    async def classify_reference_image(self, image_data: bytes) -> Dict:
+        """
+        Classify a reference image to determine how it can be used.
+        Quick classification to route image appropriately for analysis.
+        
+        Args:
+            image_data: Raw image bytes
+        
+        Returns:
+            {
+                'type': 'outfit' | 'item' | 'inspiration' | 'location' | 'unknown',
+                'confidence': float (0.0-1.0),
+                'usable_for': List[str],
+                'description': str
+            }
+        
+        Types:
+            - outfit: Person wearing complete clothing
+            - item: Individual garments (not worn)
+            - inspiration: Fashion editorial, mood board, color palette
+            - location: Places, destinations, environments (for vibe matching)
+            - unknown: Cannot be used for fashion advice
+        """
+        prompt = """Classify this image for fashion analysis context:
+
+A) Full outfit - Person wearing complete clothing
+B) Clothing items - Individual garments (not worn)
+C) Style inspiration - Fashion editorial, mood board, color palette, style reference
+D) Location/scene - Places, destinations, environments (for vibe matching)
+E) Not fashion-relevant - Cannot be used for fashion advice
+
+Consider:
+- Pinterest boards → C (style inspiration)
+- Vacation destinations → D (location vibe)
+- Architecture with aesthetic → D (can extract colors/vibe)
+- Random unrelated content → E
+
+Return JSON:
+{
+  "type": "A" | "B" | "C" | "D" | "E",
+  "confidence": 0.0-1.0,
+  "usable_for": ["outfit_comparison", "color_extraction", "vibe_matching", "trip_planning"],
+  "brief_description": "what's in the image (10 words max)"
+}
+
+Examples of usable_for:
+- Type A (outfit): ["outfit_comparison", "style_analysis"]
+- Type B (items): ["outfit_comparison", "color_extraction"]
+- Type C (inspiration): ["style_analysis", "vibe_matching", "color_extraction"]
+- Type D (location): ["vibe_matching", "trip_planning", "color_extraction"]
+- Type E (unknown): []
+"""
+        
+        try:
+            logger.info("Classifying reference image...")
+            result = self.llm_client.analyze_with_vision(
+                prompt=prompt,
+                images=[image_data],
+                max_tokens=150,
+                temperature=0.3  # Lower temperature for consistent classification
+            )
+            
+            # Parse result
+            type_letter = result.get('type', 'E').upper()
+            
+            # Map letter to type name
+            type_map = {
+                'A': 'outfit',
+                'B': 'item',
+                'C': 'inspiration',
+                'D': 'location',
+                'E': 'unknown'
+            }
+            
+            image_type = type_map.get(type_letter, 'unknown')
+            confidence = float(result.get('confidence', 0.5))
+            usable_for = result.get('usable_for', [])
+            description = result.get('brief_description', 'reference image')
+            
+            logger.info(f"✓ Reference classified: {image_type} (confidence={confidence:.2f})")
+            
+            return {
+                'type': image_type,
+                'confidence': confidence,
+                'usable_for': usable_for,
+                'description': description
+            }
+        
+        except Exception as e:
+            logger.error(f"Reference image classification failed: {e}")
+            # Return safe default
+            return {
+                'type': 'unknown',
+                'confidence': 0.0,
+                'usable_for': [],
+                'description': 'unable to classify'
+            }
+    
+    async def _extract_item_semantics(self, cutout_image: np.ndarray) -> Dict:
+        """
+        Use OpenAI to extract semantic attributes from a clothing cutout.
+        
+        Args:
+            cutout_image: Cutout as numpy array (BGR format from OpenCV)
+        
+        Returns:
+            Dict with: category, color, style, season, material, description, formality, vibes, seasonality
+        """
+        # Convert BGR to RGB before sending to GPT-4 Vision
+        cutout_rgb = cv2.cvtColor(cutout_image, cv2.COLOR_BGR2RGB)
+        
+        # Convert to bytes
+        _, buffer = cv2.imencode('.jpg', cutout_rgb)
+        cutout_bytes = buffer.tobytes()
+        
+        prompt = """Analyze this clothing item and extract the following attributes:
+
+1. base_type: Specific item type (e.g., hoodie, jeans, t-shirt, dress, sneakers)
+2. base_category: Broad category (upper_clothes, pants, dress, skirt, shoes, accessories)
+3. display_name: Natural name for conversation (e.g., "grey hoodie", "blue jeans", "white t-shirt")
+4. color: dominant color (e.g., black, white, blue, red, grey)
+5. style: casual, formal, sporty, streetwear, minimalist
+6. season: spring, summer, fall, winter, all-season
+7. material: cotton, denim, polyester, wool, leather (best guess)
+8. description: brief 1-sentence description
+9. formality: integer from 1-10 where 1=very casual (gym clothes, loungewear), 5=smart casual, 7=business casual, 10=formal (suit, evening wear)
+10. vibes: list of 2-3 aesthetic energy words (e.g., ["edgy", "urban"], ["preppy", "classic"], ["relaxed", "cozy"])
+11. seasonality: primary seasons this item works for (e.g., "all-season", "summer", "winter", "spring/fall")
+
+Respond in JSON format:
+{
+  "base_type": "...",
+  "base_category": "...",
+  "display_name": "...",
+  "color": "...",
+  "style": "...",
+  "season": "...",
+  "material": "...",
+  "description": "...",
+  "formality": 5,
+  "vibes": ["...", "..."],
+  "seasonality": "..."
+}"""
+        
+        try:
+            result = self.llm_client.analyze_with_vision(
+                prompt=prompt,
+                images=[cutout_bytes]
+            )
+            
+            # Result should already be a dict with the JSON
+            if isinstance(result, dict) and 'base_category' in result:
+                return result
+            elif isinstance(result, dict) and 'response' in result:
+                # Try to parse response field as JSON
+                import json
+                return json.loads(result['response'])
+            else:
+                # Fallback
+                logger.warning(f"Unexpected result format: {result}")
+                raise ValueError("Unexpected result format")
+        
+        except Exception as e:
+            logger.error(f"Semantic extraction failed: {e}")
+            # Return minimal fallback
+            return {
+                'base_type': 'clothing item',
+                'base_category': 'upper_clothes',
+                'display_name': 'clothing item',
+                'color': 'unknown',
+                'style': 'casual',
+                'season': 'all-season',
+                'material': 'cotton',
+                'description': 'Clothing item',
+                'formality': 5,
+                'vibes': ['versatile'],
+                'seasonality': 'all-season'
+            }
+    
+    async def _process_handheld_item(self, frame_bytes: bytes) -> List[Dict]:
+        """
+        Process handheld clothing item using CLIPSeg pipeline.
+        
+        Returns:
+            List of dicts with cutout, semantics, embeddings
+        """
+        try:
+            # Decode frame from bytes
+            frame = self._decode_frame(frame_bytes)
+            
+            # 1. Generate CLIPSeg prompt
+            logger.info("Generating CLIPSeg prompt...")
+            clipseg_prompt = await self._generate_clipseg_prompt(frame_bytes)
+            logger.info(f"CLIPSeg prompt: {clipseg_prompt}")
+            
+            # 2. Initialize CLIPSeg if needed
+            if self.clipseg is None:
+                logger.info("Loading CLIPSeg model...")
+                self.clipseg = CLIPSegClothingSegmentor()
+            
+            # 3. Save frame temporarily
+            temp_path = "/tmp/mira_temp_frame.jpg"
+            cv2.imwrite(temp_path, frame)
+            
+            # 4. Segment with CLIPSeg
+            logger.info("Running CLIPSeg segmentation...")
+            image_array, mask = self.clipseg.segment_with_prompt(
+                image_path=temp_path,
+                text_prompt=clipseg_prompt,
+                threshold=0.4
+            )
+            
+            # 5. Crop clothing item
+            cutout = self.clipseg.crop_clothing_item(image_array, mask)
+            
+            if cutout is None:
+                logger.warning("CLIPSeg failed to extract item")
+                return []
+            
+            # 6. Extract semantics
+            logger.info("Extracting semantic attributes...")
+            semantics = await self._extract_item_semantics(cutout)
+            
+            # 7. Generate embeddings
+            self._ensure_cv_models_loaded()
+            logger.info("Generating FashionCLIP embeddings...")
+            
+            cutout_pil = Image.fromarray(cutout)
+            image_embedding = generate_image_embedding(
+                self.fashionclip_model,
+                self.fashionclip_processor,
+                cutout_pil
+            )
+            
+            text_embedding = generate_text_embedding(
+                semantics.get('description', 'clothing item'),
+                self.fashionclip_model,
+                self.fashionclip_processor
+            )
+            
+            return [{
+                'cutout': cutout,
+                'semantics': semantics,
+                'image_embedding': image_embedding.tolist(),
+                'text_embedding': text_embedding.tolist()
+            }]
+        
+        except Exception as e:
+            logger.error(f"Handheld processing failed: {e}", exc_info=True)
+            return []
+    
+    async def _process_worn_items(self, frame_bytes: bytes) -> List[Dict]:
+        """
+        Process worn clothing items using SegFormer2 pipeline.
+        
+        Returns:
+            List of dicts with cutout, semantics, embeddings (upper_clothes & pants only)
+        """
+        try:
+            # Decode frame from bytes
+            frame = self._decode_frame(frame_bytes)
+            
+            # 1. Initialize SegFormer2 if needed
+            if self.clothing_segmentor is None:
+                logger.info("Loading SegFormer2 model...")
+                self.clothing_segmentor = ClothingSegmentor()
+            
+            # 2. Save frame temporarily with correct color space
+            # Convert BGR to RGB before saving so PIL reads it correctly
+            temp_path = "/tmp/mira_temp_frame.jpg"
+            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            Image.fromarray(frame_rgb, mode='RGB').save(temp_path, format='JPEG', quality=95)
+            
+            # 3. Segment clothing
+            logger.info("Running SegFormer2 segmentation...")
+            original_image, segmentation_map, colored_seg = self.clothing_segmentor.segment_clothing(temp_path)
+            
+            # 4. Extract individual items (only upper_clothes & pants)
+            logger.info("Extracting clothing items...")
+            temp_output_dir = "/tmp/mira_segmented_items"
+            Path(temp_output_dir).mkdir(exist_ok=True)
+            
+            item_paths = self.clothing_segmentor.extract_clothing_items(
+                original_image,
+                segmentation_map,
+                temp_output_dir
+            )
+            
+            if not item_paths:
+                logger.warning("No clothing items extracted")
+                return []
+            
+            # 5. Process each extracted item
+            processed_items = []
+            self._ensure_cv_models_loaded()
+            
+            for item_dict in item_paths:
+                try:
+                    # Get paths
+                    backend_path = item_dict['backend']
+                    display_path = item_dict['display']
+                    
+                    # Load backend image (PNG with transparency) using PIL
+                    cutout_pil = Image.open(backend_path)
+                    if cutout_pil.mode == 'RGBA':
+                        bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
+                        bg.paste(cutout_pil, mask=cutout_pil.split()[3])
+                        cutout_pil = bg
+                    cutout = np.array(cutout_pil)
+                    
+                    # Extract semantics
+                    semantics = await self._extract_item_semantics(cutout)
+                    
+                    # Generate embeddings
+                    image_embedding = generate_image_embedding(
+                        self.fashionclip_model,
+                        self.fashionclip_processor,
+                        cutout_pil
+                    )
+                    
+                    text_embedding = generate_text_embedding(
+                        semantics.get('description', 'clothing item'),
+                        self.fashionclip_model,
+                        self.fashionclip_processor
+                    )
+                    
+                    processed_items.append({
+                        'cutout': cutout,
+                        'backend_path': backend_path,
+                        'display_path': display_path,
+                        'semantics': semantics,
+                        'image_embedding': image_embedding.tolist(),
+                        'text_embedding': text_embedding.tolist()
+                    })
+                
+                except Exception as e:
+                    logger.error(f"Failed to process item: {e}")
+                    continue
+            
+            logger.info(f"Successfully processed {len(processed_items)} items")
+            return processed_items
+        
+        except Exception as e:
+            logger.error(f"Worn items processing failed: {e}", exc_info=True)
+            return []
+    
+    async def _process_handheld_item_batched(
+        self, 
+        frame_bytes: bytes, 
+        batched_analysis: Dict
+    ) -> List[Dict]:
+        """
+        Process handheld item using PRE-COMPUTED batched analysis.
+        Uses CLIPSeg prompt and semantics from single API call.
+        
+        Args:
+            frame_bytes: Raw image bytes
+            batched_analysis: Result from _analyze_frame_batched()
+        
+        Returns:
+            List of dicts with backend_path, display_path, semantics, embeddings
+        """
+        try:
+            frame = self._decode_frame(frame_bytes)
+            
+            # Use CLIPSeg prompt from batched analysis (NO EXTRA API CALL)
+            clipseg_prompt = batched_analysis.get('clipseg_prompt', 'clothing item being held')
+            logger.info(f"Using batched CLIPSeg prompt: {clipseg_prompt}")
+            
+            # Initialize CLIPSeg if needed
+            if self.clipseg is None:
+                logger.info("Loading CLIPSeg model...")
+                self.clipseg = CLIPSegClothingSegmentor()
+            
+            # Save frame temporarily
+            temp_path = "/tmp/mira_temp_frame.jpg"
+            cv2.imwrite(temp_path, frame)
+            
+            # Segment with CLIPSeg
+            logger.info("Running CLIPSeg segmentation...")
+            image_array, mask = self.clipseg.segment_with_prompt(
+                image_path=temp_path,
+                text_prompt=clipseg_prompt,
+                threshold=0.4
+            )
+            
+            # Crop clothing item
+            cutout = self.clipseg.crop_clothing_item(image_array, mask)
+            
+            if cutout is None:
+                logger.warning("CLIPSeg failed to extract item")
+                return []
+            
+            # Use semantics from batched analysis (NO EXTRA API CALL)
+            if batched_analysis.get('items_detected'):
+                semantics = batched_analysis['items_detected'][0]
+                logger.info(f"Using batched semantics: {semantics.get('display_name')}")
+            else:
+                # Fallback to separate call if batched analysis failed
+                logger.warning("Batched semantics missing, falling back to separate call")
+                semantics = await self._extract_item_semantics(cutout)
+            
+            # Generate embeddings (still needed - local model)
+            self._ensure_cv_models_loaded()
+            logger.info("Generating FashionCLIP embeddings...")
+            
+            cutout_pil = Image.fromarray(cutout)
+            image_embedding = generate_image_embedding(
+                self.fashionclip_model,
+                self.fashionclip_processor,
+                cutout_pil
+            )
+            
+            text_embedding = generate_text_embedding(
+                semantics.get('description', 'clothing item'),
+                self.fashionclip_model,
+                self.fashionclip_processor
+            )
+            
+            # Save cutout images (backend PNG + display JPG)
+            from utils.image_utils import create_display_image
+            output_dir = Path("/tmp/mira_segmented_items")
+            output_dir.mkdir(exist_ok=True)
+            
+            # Backend: PNG with transparency
+            backend_path = output_dir / f"handheld_item_backend.png"
+            cutout_rgba = cv2.cvtColor(cutout, cv2.COLOR_BGR2BGRA)
+            cv2.imwrite(str(backend_path), cutout_rgba)
+            
+            # Display: JPG with bokeh blur
+            display_path = output_dir / f"handheld_item_display.jpg"
+            display_img = create_display_image(cutout)
+            cv2.imwrite(str(display_path), display_img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+            
+            return [{
+                'backend_path': str(backend_path),
+                'display_path': str(display_path),
+                'cutout': cutout,
+                'semantics': semantics,
+                'image_embedding': image_embedding.tolist(),
+                'text_embedding': text_embedding.tolist()
+            }]
+        
+        except Exception as e:
+            logger.error(f"Batched handheld processing failed: {e}", exc_info=True)
+            return []
+    
+    async def _process_worn_items_batched(
+        self, 
+        frame_bytes: bytes,
+        batched_analysis: Dict
+    ) -> List[Dict]:
+        """
+        Process worn items using PRE-COMPUTED batched analysis where possible.
+        
+        For worn items, SegFormer extracts multiple items (upper_clothes, pants).
+        We use batched semantics for the FIRST item, then extract individually
+        for additional items (since batched analysis may only have one item's details).
+        
+        Args:
+            frame_bytes: Raw image bytes
+            batched_analysis: Result from _analyze_frame_batched()
+        
+        Returns:
+            List of dicts with backend_path, display_path, semantics, embeddings
+        """
+        try:
+            frame = self._decode_frame(frame_bytes)
+            
+            # Initialize SegFormer2 if needed
+            if self.clothing_segmentor is None:
+                logger.info("Loading SegFormer2 model...")
+                self.clothing_segmentor = ClothingSegmentor()
+            
+            # Save frame temporarily
+            temp_path = "/tmp/mira_temp_frame.jpg"
+            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            Image.fromarray(frame_rgb, mode='RGB').save(temp_path, format='JPEG', quality=95)
+            
+            # Segment clothing
+            logger.info("Running SegFormer2 segmentation...")
+            original_image, segmentation_map, colored_seg = self.clothing_segmentor.segment_clothing(temp_path)
+            
+            # Extract individual items
+            logger.info("Extracting clothing items...")
+            temp_output_dir = "/tmp/mira_segmented_items"
+            Path(temp_output_dir).mkdir(exist_ok=True)
+            
+            item_paths = self.clothing_segmentor.extract_clothing_items(
+                original_image,
+                segmentation_map,
+                temp_output_dir
+            )
+            
+            if not item_paths:
+                logger.warning("No clothing items extracted")
+                return []
+            
+            # Get pre-computed semantics from batched analysis
+            batched_items = batched_analysis.get('items_detected', [])
+            
+            # Process each extracted item
+            processed_items = []
+            self._ensure_cv_models_loaded()
+            
+            for idx, item_dict in enumerate(item_paths):
+                try:
+                    backend_path = item_dict['backend']
+                    display_path = item_dict['display']
+                    
+                    # Load image
+                    cutout_pil = Image.open(backend_path)
+                    if cutout_pil.mode == 'RGBA':
+                        bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
+                        bg.paste(cutout_pil, mask=cutout_pil.split()[3])
+                        cutout_pil = bg
+                    cutout = np.array(cutout_pil)
+                    
+                    # Use batched semantics if available for this index
+                    if idx < len(batched_items):
+                        semantics = batched_items[idx]
+                        logger.info(f"Using batched semantics for item {idx}: {semantics.get('display_name')}")
+                    else:
+                        # Fallback to individual extraction
+                        logger.info(f"Extracting semantics for additional item {idx}...")
+                        semantics = await self._extract_item_semantics(cutout)
+                    
+                    # Generate embeddings (local model - no API call)
+                    image_embedding = generate_image_embedding(
+                        self.fashionclip_model,
+                        self.fashionclip_processor,
+                        cutout_pil
+                    )
+                    
+                    text_embedding = generate_text_embedding(
+                        semantics.get('description', 'clothing item'),
+                        self.fashionclip_model,
+                        self.fashionclip_processor
+                    )
+                    
+                    processed_items.append({
+                        'cutout': cutout,
+                        'backend_path': backend_path,
+                        'display_path': display_path,
+                        'semantics': semantics,
+                        'image_embedding': image_embedding.tolist(),
+                        'text_embedding': text_embedding.tolist()
+                    })
+                
+                except Exception as e:
+                    logger.error(f"Failed to process item {idx}: {e}")
+                    continue
+            
+            logger.info(f"Successfully processed {len(processed_items)} items (batched)")
+            return processed_items
+        
+        except Exception as e:
+            logger.error(f"Batched worn items processing failed: {e}", exc_info=True)
+            return []
+    
+    # ============================================
+    # HANDLER: CLOSET OPERATIONS
+    # ============================================
+    
+    async def _handle_closet_addition(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """
+        Handle: "Add this to my closet"
+        
+        OPTIMIZED CV Pipeline (batched LLM calls):
+        1. Batched analysis: image_type + semantics + clipseg_prompt (SINGLE API CALL)
+        2. Segment: CLIPSeg or SegFormer2
+        3. Generate: FashionCLIP embeddings (local)
+        4. Save: To database
+        
+        Cost savings: ~60-70% reduction in OpenAI API calls
+        """
+        
+        # Check if we have a frame
+        if self.state.current_frame is None:
+            return {
+                'response': "I need to see the clothing item first. Can you show it to the camera?",
+                'data': {'success': False, 'reason': 'no_frame'}
+            }
+        
+        try:
+            logger.info("Starting add-to-closet pipeline (BATCHED)...")
+            
+            # 1. BATCHED ANALYSIS - Single API call for image_type + semantics + clipseg_prompt
+            batched_analysis = await self._analyze_frame_batched(self.state.current_frame)
+            image_type = batched_analysis.get('image_type', 'worn')
+            logger.info(f"Batched analysis: type={image_type}, items={batched_analysis.get('item_count', 0)}")
+            
+            # 2. Process based on type (using pre-computed data)
+            if image_type == "handheld" or image_type == "laid_flat":
+                # Use batched handheld processing (no extra API calls)
+                processed_items = await self._process_handheld_item_batched(
+                    self.state.current_frame, 
+                    batched_analysis
+                )
+                
+                # FALLBACK: If handheld detection fails, try worn pipeline
+                if not processed_items:
+                    logger.warning("Handheld detection failed, falling back to worn pipeline...")
+                    processed_items = await self._process_worn_items_batched(
+                        self.state.current_frame,
+                        batched_analysis
+                    )
+            else:  # worn
+                processed_items = await self._process_worn_items_batched(
+                    self.state.current_frame,
+                    batched_analysis
+                )
+            
+            if not processed_items:
+                return {
+                    'response': format_error_response('detection_failed'),
+                    'data': {'success': False, 'reason': 'detection_failed'}
+                }
+            
+            # 3. Save each item to database
+            saved_items = []
+            for i, item in enumerate(processed_items, 1):
+                try:
+                    semantics = item['semantics']
+                    category = semantics.get('base_category', 'unknown')
+                    logger.info(f"   Item {i}: category={category}, color={semantics.get('color')}")
+                    
+                    # Read backend and display images from disk
+                    with open(item['backend_path'], 'rb') as f:
+                        image_bytes = f.read()
+                    with open(item['display_path'], 'rb') as f:
+                        display_image_bytes = f.read()
+                    
+                    # Add to database
+                    item_id = self.db.add_item(
+                        user_id=self.user_id,
+                        category=category,
+                        color=semantics.get('color', 'unknown'),
+                        style=semantics.get('style', 'casual'),
+                        season=semantics.get('season', 'all-season'),
+                        material=semantics.get('material', 'cotton'),
+                        image_data=image_bytes,
+                        display_image_data=display_image_bytes,
+                        image_embedding=item['image_embedding'],
+                        text_embedding=item['text_embedding'],
+                        semantic_data=semantics
+                    )
+                    
+                    saved_items.append({
+                        'item_id': item_id,
+                        'category': category,
+                        'description': semantics.get('description')
+                    })
+                    
+                    logger.info(f"   ✅ Saved {category} item {item_id} to closet")
+                
+                except Exception as e:
+                    logger.error(f"Failed to save item to DB: {e}")
+                    continue
+            
+            if not saved_items:
+                return {
+                    'response': format_error_response('save_failed'),
+                    'data': {'success': False, 'reason': 'save_failed'}
+                }
+            
+            # 4. Format success response
+            response_text = format_closet_action_response('add', True, {
+                'items_added': len(saved_items),
+                'items': saved_items
+            })
+            
+            # Set conversation flow to ADDITION
+            self.state.set_flow(ConversationFlow.ADDITION)
+            logger.info("Set conversation flow to ADDITION")
+            
+            # Add proactive suggestion after adding to closet
+            response_text = self._add_proactive_hint(response_text, 'addition', {'items': saved_items})
+            
+            return {
+                'response': response_text,
+                'data': {
+                    'success': True,
+                    'items_added': len(saved_items),
+                    'items': saved_items
+                }
+            }
+        
+        except Exception as e:
+            logger.error(f"Closet addition failed: {e}", exc_info=True)
+            return {
+                'response': format_error_response('api_error'),
+                'data': {'success': False, 'reason': 'error'}
+            }
+    
+    async def _handle_closet_removal(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """Handle: "Remove that item from my closet" """
+        
+        # TODO: Implement closet removal
+        response_text = format_closet_action_response('remove', True, None)
+        
+        return {
+            'response': response_text,
+            'data': {'success': True}
+        }
+    
+    async def _handle_item_info_request(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """Handle: "Tell me more about that hoodie" """
+        
+        # TODO: Implement item info retrieval
+        return {
+            'response': "I can provide more details about items! This feature is coming soon.",
+            'data': None
+        }
+    
+    async def _handle_show_closet(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """Handle: "Show me my closet" """
+        
+        try:
+            # Get user's closet items with images
+            items = get_closet_items(
+                self.user_id, 
+                category=params.get('category'),
+                include_images=True
+            )
+            
+            if not items:
+                return {
+                    'response': format_error_response('no_items'),
+                    'data': None
+                }
+            
+            # Encode images as base64
+            import base64
+            for item in items:
+                try:
+                    # Use display image (JPG with blurred background) for frontend
+                    display_image_data = item.get('display_image_data')
+                    if display_image_data:
+                        item['image_base64'] = base64.b64encode(display_image_data).decode('utf-8')
+                        # Remove binary data to keep response clean
+                        item.pop('display_image_data', None)
+                except Exception as e:
+                    logger.warning(f"Could not encode image for item {item['item_id'][:8]}: {e}")
+            
+            # Build response
+            count = len(items)
+            category = params.get('category', 'items')
+            response = f"You have {count} {category} in your closet."
+            
+            return {
+                'response': response,
+                'data': {'items': items, 'count': count}
+            }
+            
+        except Exception as e:
+            logger.error(f"Show closet failed: {e}")
+            return {
+                'response': format_error_response('database_error'),
+                'data': None
+            }
+    
+    async def _handle_general_chat(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """Handle: Greetings, thanks, casual conversation"""
+        
+        chat_type = classify_chat_type(user_input)
+        
+        # For simple greetings/thanks/goodbye, use quick hardcoded responses
+        # These are so common that LLM would be overkill
+        quick_responses = {
+            'greeting': "Hi! How can I help you today?",
+            'goodbye': "See you later! Come back anytime.",
+        }
+        
+        if chat_type in quick_responses:
+            return {
+                'response': quick_responses[chat_type],
+                'data': None
+            }
+        
+        # For thanks, confirmations, and unknown - use LLM for natural response
+        prompt = f"""You are Mira, a friendly AI fashion stylist assistant. The user just said: "{user_input}"
+
+Respond naturally and briefly (1 sentence max). Be warm but concise.
+- If they're saying thanks/appreciation: acknowledge warmly, offer to help more
+- If they're confirming (yes, ok, sure): acknowledge and ask what they'd like to do
+- Otherwise: respond appropriately and keep it fashion-related if relevant
+
+Your response (1 sentence only):"""
+
+        try:
+            result = self.llm_client.analyze_with_text(
+                prompt=prompt,
+                max_tokens=50,
+                temperature=0.7
+            )
+            # analyze_with_text returns {"response": content} for non-JSON
+            if isinstance(result, dict):
+                response_text = result.get('response', str(result))
+            else:
+                response_text = str(result)
+            response_text = response_text.strip().strip('"')
+        except Exception as e:
+            logger.warning(f"LLM failed for general_chat, using fallback: {e}")
+            response_text = format_general_chat_response(chat_type)
+        
+        return {
+            'response': response_text,
+            'data': None
+        }
+    
+    async def _handle_small_talk(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """Handle: Casual conversation, emotional sharing, personal updates"""
+        
+        try:
+            # Use OpenAI for empathetic, context-aware responses
+            prompt = f"""You are Mira, a friendly AI fashion stylist. The user just said: "{user_input}"
+
+Respond warmly and empathetically. Keep it brief (1-2 sentences). If appropriate, gently connect to fashion/style to stay on-brand, but prioritize being supportive.
+
+Examples:
+- "I had a bad day" → "I'm sorry to hear that! Sometimes picking out a great outfit can help lift your spirits. Want me to suggest something cozy?"
+- "I'm so excited for my date tonight!" → "That's amazing! Want me to help you pick the perfect outfit to feel confident?"
+- "Feeling tired today" → "I hear you! A comfy, effortless look might be just what you need. Want some suggestions?"
+
+Your response:"""
+
+            result = self.llm_client.analyze_with_text(
+                prompt=prompt,
+                max_tokens=100,
+                temperature=0.7
+            )
+            
+            response_text = result.get('response', "I'm here for you! How can I help with your style today?")
+            
+            return {
+                'response': response_text,
+                'data': None
+            }
+            
+        except Exception as e:
+            logger.error(f"Small talk handler failed: {e}")
+            # Fallback to generic supportive response
+            return {
+                'response': "I'm here for you! How can I help with your style today?",
+                'data': None
+            }
+    
+    async def _handle_fashion_question(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """Handle: General fashion questions, styling advice, fashion knowledge"""
+        
+        try:
+            # Use OpenAI to answer fashion questions
+            prompt = f"""You are Mira, an expert fashion stylist. The user asked: "{user_input}"
+
+Provide helpful, accurate fashion advice. Be conversational and concise (2-4 sentences). Focus on practical, actionable tips.
+
+Your response:"""
+
+            result = self.llm_client.analyze_with_text(
+                prompt=prompt,
+                max_tokens=200,
+                temperature=0.7
+            )
+            
+            response_text = result.get('response', "Great question! I'd love to help you with that. Could you be more specific about what you're looking for?")
+            
+            return {
+                'response': response_text,
+                'data': {'question': user_input}
+            }
+            
+        except Exception as e:
+            logger.error(f"Fashion question handler failed: {e}")
+            # Fallback response
+            return {
+                'response': "That's a great fashion question! I'd be happy to help. Could you give me a bit more detail?",
+                'data': None
+            }
+    
+    async def _handle_unclear_request(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """Handle: Cannot understand what user wants - ABSOLUTE LAST RESORT"""
+        import random
+        
+        # Short, natural responses - rotate to feel less robotic
+        responses = [
+            "Sorry, I didn't catch that. Could you say it again?",
+            "Hmm, I'm not sure what you mean. Could you rephrase that?",
+            "I didn't quite get that. What would you like help with?",
+            "Could you say that differently? I want to make sure I understand.",
+        ]
+        
+        return {
+            'response': random.choice(responses),
+            'data': None
+        }

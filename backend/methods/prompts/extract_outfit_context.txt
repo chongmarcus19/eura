@@ -1,0 +1,21 @@
+Extract outfit context from this user request and respond with structured JSON.
+
+User Request: "{user_prompt}"
+
+Analyze the request and extract:
+1. Occasion - What event or activity (e.g., "date night", "office", "gym", "casual outing")
+2. Style - Overall aesthetic (e.g., "romantic", "professional", "sporty", "edgy", "comfortable")
+3. Formality - Dress code level (choose one: "casual", "business_casual", "formal")
+4. Mood - Emotional tone (e.g., "confident", "relaxed", "bold", "understated")
+5. Season - Time of year (choose one: "Spring", "Summer", "Fall", "Winter", "All seasons")
+6. Weather - Conditions (choose one: "Hot", "Mild", "Cold", "Rainy", "Snowy")
+
+Respond with ONLY this JSON format (no additional text):
+{{
+  "occasion": "...",
+  "style": "...",
+  "formality": "casual/business_casual/formal",
+  "mood": "...",
+  "season": "Spring/Summer/Fall/Winter/All seasons",
+  "weather": "Hot/Mild/Cold/Rainy/Snowy"
+}}
