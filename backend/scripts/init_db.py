@@ -66,7 +66,7 @@ def run_schema():
         cursor.execute(schema_sql)
         conn.commit()
         print("✅ Schema executed successfully")
-        print("✅ Tables created: users, closet_items, outfits, outfit_items, user_integrations, marketplace")
+        print("✅ Tables created: users, closet_items, outfits, outfit_items")
     
     except Exception as e:
         conn.rollback()
@@ -91,7 +91,7 @@ def verify_tables():
         """)
         
         tables = [row[0] for row in cursor.fetchall()]
-        expected_tables = ['users', 'closet_items', 'outfits', 'outfit_items', 'user_integrations', 'marketplace']
+        expected_tables = ['users', 'closet_items', 'outfits', 'outfit_items']
         
         print("\n📋 Database Tables:")
         for table in tables:
