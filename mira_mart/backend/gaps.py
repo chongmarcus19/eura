@@ -54,6 +54,7 @@ class GapDefinition:
 
 
 # V1 Hardcoded Gaps
+# NOTE: Only using one brand per gap to conserve API calls during testing
 WARDROBE_GAPS = [
     GapDefinition(
         gap_id="white-tshirt",
@@ -62,7 +63,7 @@ WARDROBE_GAPS = [
         keywords=["white t shirt", "crew neck", "cotton", "basic tee"],
         color="white",
         category="tops",
-        brands=["Uniqlo", "Calvin Klein", "Nike"]
+        brands=["Uniqlo"]  # "Calvin Klein", "Nike"
     ),
     
     GapDefinition(
@@ -72,7 +73,7 @@ WARDROBE_GAPS = [
         keywords=["black jeans", "denim", "slim fit", "straight leg"],
         color="black",
         category="bottoms",
-        brands=["Levi's", "Uniqlo", "Calvin Klein"]
+        brands=["Levi's"]  # "Uniqlo", "Calvin Klein"
     ),
     
     GapDefinition(
@@ -82,7 +83,7 @@ WARDROBE_GAPS = [
         keywords=["white sneakers", "casual sneakers", "low top"],
         color="white",
         category="shoes",
-        brands=["Nike", "Adidas", "Converse"]
+        brands=["Nike"]  # "Adidas", "Converse"
     ),
     
     GapDefinition(
@@ -92,7 +93,7 @@ WARDROBE_GAPS = [
         keywords=["navy blazer", "sport coat", "suit jacket"],
         color="navy",
         category="outerwear",
-        brands=["Calvin Klein", "Macy's"]
+        brands=["Calvin Klein"]  # "Macy's"
     ),
     
     GapDefinition(
@@ -102,7 +103,7 @@ WARDROBE_GAPS = [
         keywords=["gray hoodie", "pullover hoodie", "sweatshirt"],
         color="gray",
         category="tops",
-        brands=["Nike", "Uniqlo", "Champion"]
+        brands=["Nike"]  # "Uniqlo", "Champion"
     ),
     
     GapDefinition(
@@ -112,7 +113,7 @@ WARDROBE_GAPS = [
         keywords=["khaki chinos", "beige pants", "casual pants"],
         color="beige",
         category="bottoms",
-        brands=["Uniqlo", "Levi's", "Macy's"]
+        brands=["Uniqlo"]  # "Levi's", "Macy's"
     )
 ]
 
