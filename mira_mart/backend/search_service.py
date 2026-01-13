@@ -117,6 +117,9 @@ class SearchService:
             # Try to extract brand from known patterns
             brand = self._extract_brand(title, source)
             
+            # Use Google Shopping link - it has a "Visit site" button that goes to the actual product
+            product_url = result.get("product_link", "")
+            
             return {
                 "product_id": result.get("product_id", ""),
                 "title": title,
@@ -124,7 +127,7 @@ class SearchService:
                 "price": result.get("price", ""),
                 "currency": "USD",  # SerpAPI typically returns USD
                 "image_url": result.get("thumbnail", ""),
-                "product_url": result.get("link", ""),
+                "product_url": product_url,  # Google Shopping link with "Visit site" option
                 "source": source,
                 "rating": result.get("rating"),
                 "reviews": result.get("reviews")

@@ -55,6 +55,7 @@ class GapDefinition:
 
 # V1 Hardcoded Gaps
 # NOTE: Only using one brand per gap to conserve API calls during testing
+# TESTING MODE: Limited to 1 gap to minimize SerpAPI usage
 WARDROBE_GAPS = [
     GapDefinition(
         gap_id="white-tshirt",
@@ -64,57 +65,28 @@ WARDROBE_GAPS = [
         color="white",
         category="tops",
         brands=["Uniqlo"]  # "Calvin Klein", "Nike"
-    ),
-    
-    GapDefinition(
-        gap_id="black-jeans",
-        title="Black Jeans",
-        description="Versatile black denim that goes with everything",
-        keywords=["black jeans", "denim", "slim fit", "straight leg"],
-        color="black",
-        category="bottoms",
-        brands=["Levi's"]  # "Uniqlo", "Calvin Klein"
-    ),
-    
-    GapDefinition(
-        gap_id="everyday-sneakers",
-        title="Everyday Sneakers",
-        description="Comfortable white sneakers for daily wear",
-        keywords=["white sneakers", "casual sneakers", "low top"],
-        color="white",
-        category="shoes",
-        brands=["Nike"]  # "Adidas", "Converse"
-    ),
-    
-    GapDefinition(
-        gap_id="navy-blazer",
-        title="Navy Blazer",
-        description="A sharp navy blazer for smart-casual occasions",
-        keywords=["navy blazer", "sport coat", "suit jacket"],
-        color="navy",
-        category="outerwear",
-        brands=["Calvin Klein"]  # "Macy's"
-    ),
-    
-    GapDefinition(
-        gap_id="gray-hoodie",
-        title="Gray Hoodie",
-        description="Cozy gray hoodie for casual comfort",
-        keywords=["gray hoodie", "pullover hoodie", "sweatshirt"],
-        color="gray",
-        category="tops",
-        brands=["Nike"]  # "Uniqlo", "Champion"
-    ),
-    
-    GapDefinition(
-        gap_id="khaki-chinos",
-        title="Khaki Chinos",
-        description="Classic khaki chinos - perfect for smart-casual looks",
-        keywords=["khaki chinos", "beige pants", "casual pants"],
-        color="beige",
-        category="bottoms",
-        brands=["Uniqlo"]  # "Levi's", "Macy's"
     )
+    
+    # DISABLED FOR TESTING - Uncomment to add more gaps
+    # GapDefinition(
+    #     gap_id="black-jeans",
+    #     title="Black Jeans",
+    #     description="Versatile black denim that goes with everything",
+    #     keywords=["black jeans", "denim", "slim fit", "straight leg"],
+    #     color="black",
+    #     category="bottoms",
+    #     brands=["Levi's"]
+    # ),
+    # 
+    # GapDefinition(
+    #     gap_id="everyday-sneakers",
+    #     title="Everyday Sneakers",
+    #     description="Comfortable white sneakers for daily wear",
+    #     keywords=["white sneakers", "casual sneakers", "low top"],
+    #     color="white",
+    #     category="shoes",
+    #     brands=["Nike"]
+    # ),
 ]
 
 

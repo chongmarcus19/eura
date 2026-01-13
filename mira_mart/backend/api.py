@@ -16,6 +16,7 @@ from gaps import get_all_gaps, get_gap_by_id
 from mock_closet import get_user_closet
 from search_service import SearchService
 from compatibility import get_compatible_closet_items
+from feed_api import register_feed_routes
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -27,6 +28,9 @@ CORS(app)
 
 # Initialize services
 search_service = SearchService()
+
+# Register feed routes
+register_feed_routes(app)
 
 
 @app.route('/')
