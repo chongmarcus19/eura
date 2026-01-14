@@ -39,6 +39,26 @@ router = APIRouter(prefix="/closet", tags=["Closet Management"])
 db = ClosetDatabase()
 
 
+def get_available_transitions(current_state: str) -> List[Dict]:
+    """Get valid transitions from current lifecycle state."""
+    transitions = {
+        'ACTIVE': [
+            {'state': 'ARCHIVED', 'label': 'Archive', 'description': 'Move out of rotation'},
+            {'state': 'OFFBOARDING', 'label': 'Get rid of', 'description': 'Mark for removal'}
+        ],
+        'ARCHIVED': [
+            {'state': 'ACTIVE', 'label': 'Unarchive', 'description': 'Put back in rotation'},
+            {'state': 'OFFBOARDING', 'label': 'Get rid of', 'description': 'Mark for removal'}
+        ],
+        'OFFBOARDING': [
+            {'state': 'ARCHIVED', 'label': 'Keep it', 'description': 'Move to archive instead'},
+            {'state': 'REMOVED', 'label': 'Confirm removal', 'description': 'Remove from closet'}
+        ],
+        'REMOVED': []  # No transitions available from REMOVED state
+    }
+    return transitions.get(current_state, [])
+
+
 def item_to_response(item: Dict, base_url: str = "") -> Dict:
     """Convert database item to API response format."""
     semantic_data = item.get('semantic_data', {}) or {}
@@ -95,7 +115,8 @@ def item_to_response(item: Dict, base_url: str = "") -> Dict:
         # Lifecycle fields
         "lifecycleState": lifecycle_labels.get(item.get('lifecycle_state'), 'In rotation'),
         "stateUpdatedAt": item['state_updated_at'].isoformat() if item.get('state_updated_at') else None,
-        "removedAt": item['removed_at'].isoformat() if item.get('removed_at') else None
+        "removedAt": item['removed_at'].isoformat() if item.get('removed_at') else None,
+        "availableTransitions": get_available_transitions(item.get('lifecycle_state', 'ACTIVE'))
     }
 
 

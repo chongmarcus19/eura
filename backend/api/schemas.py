@@ -268,6 +268,13 @@ class UpdateClothingItemRequest(BaseModel):
         populate_by_name = True
 
 
+class LifecycleTransition(BaseModel):
+    """Available lifecycle state transition"""
+    state: str
+    label: str
+    description: str
+
+
 class UpdateLifecycleStateRequest(BaseModel):
     """Request to update item lifecycle state"""
     state: LifecycleState
@@ -307,6 +314,7 @@ class ClothingItemResponse(BaseModel):
     lifecycle_state: str = Field(default="In rotation", alias="lifecycleState")
     state_updated_at: Optional[datetime] = Field(None, alias="stateUpdatedAt")
     removed_at: Optional[datetime] = Field(None, alias="removedAt")
+    available_transitions: List[LifecycleTransition] = Field(default_factory=list, alias="availableTransitions")
     
     class Config:
         populate_by_name = True
