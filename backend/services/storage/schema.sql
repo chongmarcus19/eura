@@ -223,74 +223,6 @@ CREATE TABLE IF NOT EXISTS conversation_messages (
 );
 
 -- ============================================
--- USER INTEGRATIONS TABLE (OAuth for eBay, Poshmark, etc.)
--- ============================================
-CREATE TABLE IF NOT EXISTS user_integrations (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID NOT NULL,
-    platform VARCHAR(50) NOT NULL,
-    access_token TEXT NOT NULL,
-    refresh_token TEXT,
-    token_expires_at TIMESTAMP WITH TIME ZONE,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
-    CONSTRAINT fk_user_integration FOREIGN KEY (user_id)
-        REFERENCES users(user_id)
-        ON DELETE CASCADE,
-    
-    UNIQUE(user_id, platform)
-);
-
--- ============================================
--- MARKETPLACE TABLE (eBay listing tracking)
--- ============================================
-CREATE TABLE IF NOT EXISTS marketplace (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID NOT NULL,
-    item_id UUID NOT NULL,
-    
-    -- eBay identifiers
-    ebay_inventory_item_id VARCHAR(255),
-    ebay_offer_id VARCHAR(255),
-    ebay_listing_id VARCHAR(255),
-    ebay_listing_url TEXT,
-    
-    -- Listing details
-    price DECIMAL(10, 2) NOT NULL CHECK (price > 0),
-    currency VARCHAR(3) DEFAULT 'USD',
-    condition VARCHAR(50) DEFAULT 'USED_EXCELLENT',
-    listing_title VARCHAR(255) NOT NULL,
-    listing_description TEXT,
-    
-    -- Shipping config
-    shipping_service VARCHAR(100),
-    shipping_cost DECIMAL(10, 2) CHECK (shipping_cost >= 0),
-    handling_time_days INTEGER DEFAULT 3,
-    
-    -- Status & lifecycle
-    status VARCHAR(50) DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'sold', 'cancelled')),
-    removed_from_closet BOOLEAN DEFAULT FALSE,
-    listed_at TIMESTAMP WITH TIME ZONE,
-    sold_at TIMESTAMP WITH TIME ZONE,
-    
-    -- Tracking (optional)
-    view_count INTEGER DEFAULT 0,
-    watcher_count INTEGER DEFAULT 0,
-    last_synced_at TIMESTAMP WITH TIME ZONE,
-    
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
-    CONSTRAINT fk_user_marketplace FOREIGN KEY (user_id)
-        REFERENCES users(user_id)
-        ON DELETE CASCADE,
-    
-    CONSTRAINT fk_item_marketplace FOREIGN KEY (item_id)
-        REFERENCES closet_items(item_id)
-        ON DELETE CASCADE
-);
-
--- ============================================
 -- INDEXES FOR PERFORMANCE
 -- ============================================
 
@@ -331,14 +263,6 @@ CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id);
 CREATE INDEX IF NOT EXISTS idx_conversations_started ON conversations(started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON conversation_messages(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON conversation_messages(timestamp);
-
--- Integration indexes
-CREATE INDEX IF NOT EXISTS idx_user_integrations_user_platform ON user_integrations(user_id, platform);
-
--- Marketplace indexes
-CREATE INDEX IF NOT EXISTS idx_marketplace_user ON marketplace(user_id);
-CREATE INDEX IF NOT EXISTS idx_marketplace_status ON marketplace(status);
-CREATE INDEX IF NOT EXISTS idx_marketplace_item ON marketplace(item_id);
 
 -- ============================================
 -- TRIGGERS FOR AUTO-UPDATE TIMESTAMPS
