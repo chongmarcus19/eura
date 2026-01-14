@@ -406,6 +406,7 @@ class GenerateOutfitRequest(BaseModel):
     temperature: Optional[float] = None
     preferences: Optional[OutfitGenerationPreferences] = None
     count: int = Field(3, ge=1, le=10)
+    anchor: Optional[Dict] = None  # {"type": "item"|"category", "item_id"|"category": str}
 
 
 class GeneratedOutfitSuggestion(BaseModel):
