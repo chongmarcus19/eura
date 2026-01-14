@@ -28,6 +28,14 @@ class ClothingCategory(str, Enum):
     ACCESSORIES = "Accessories"
 
 
+class LifecycleState(str, Enum):
+    """Lifecycle states for clothing items"""
+    ACTIVE = "ACTIVE"
+    ARCHIVED = "ARCHIVED"
+    OFFBOARDING = "OFFBOARDING"
+    REMOVED = "REMOVED"
+
+
 class Season(str, Enum):
     SPRING = "Spring"
     SUMMER = "Summer"
@@ -260,6 +268,14 @@ class UpdateClothingItemRequest(BaseModel):
         populate_by_name = True
 
 
+class UpdateLifecycleStateRequest(BaseModel):
+    """Request to update item lifecycle state"""
+    state: LifecycleState
+    
+    class Config:
+        use_enum_values = True
+
+
 class ClothingItemResponse(BaseModel):
     """Clothing item response"""
     id: str
@@ -286,6 +302,11 @@ class ClothingItemResponse(BaseModel):
     tags: List[str] = Field(default_factory=list)
     created_at: datetime = Field(alias="createdAt")
     updated_at: datetime = Field(alias="updatedAt")
+    
+    # Lifecycle fields
+    lifecycle_state: str = Field(default="In rotation", alias="lifecycleState")
+    state_updated_at: Optional[datetime] = Field(None, alias="stateUpdatedAt")
+    removed_at: Optional[datetime] = Field(None, alias="removedAt")
     
     class Config:
         populate_by_name = True

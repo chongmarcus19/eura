@@ -622,8 +622,8 @@ async def generate_outfit(
     try:
         suggestions = []
         
-        # Get user's closet items
-        user_items = db.get_user_items(user_id=current_user["user_id"])
+        # Get user's active closet items (excludes archived/offboarding/removed)
+        user_items = db.get_active_items(user_id=current_user["user_id"])
         
         if not user_items:
             raise HTTPException(
@@ -791,8 +791,8 @@ async def randomize_outfit(
     """
     import random
     
-    # Get user's items
-    user_items = db.get_user_items(user_id=current_user["user_id"])
+    # Get user's active items (excludes archived/offboarding/removed)
+    user_items = db.get_active_items(user_id=current_user["user_id"])
     
     if not user_items:
         raise HTTPException(

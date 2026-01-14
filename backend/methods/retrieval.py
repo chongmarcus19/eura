@@ -63,6 +63,7 @@ def get_item_by_id(
 
 def get_closet_items(
     user_id: str,
+    lifecycle_states: List[str] = None,
     category: Optional[str] = None,
     color: Optional[str] = None,
     style: Optional[str] = None,
@@ -77,6 +78,8 @@ def get_closet_items(
     
     Args:
         user_id: UUID of the user
+        lifecycle_states: List of states to include.
+                         None = ['ACTIVE', 'ARCHIVED', 'OFFBOARDING'] (excludes REMOVED)
         category: Filter by category (e.g., 'upper_clothes', 'pants')
         color: Filter by color
         style: Filter by style (e.g., 'casual', 'formal')
@@ -94,6 +97,7 @@ def get_closet_items(
     # Fetch from database with filters
     items = db.get_user_items(
         user_id=user_id,
+        lifecycle_states=lifecycle_states,
         category=category,
         color=color,
         style=style,
