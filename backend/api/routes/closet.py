@@ -20,7 +20,8 @@ from api.schemas import (
     ApiResponse, PaginatedResponse, PaginationInfo,
     CreateClothingItemRequest, UpdateClothingItemRequest,
     ClothingItemResponse, WearItemRequest, CategorySummary,
-    ImageAnalysisResponse
+    ImageAnalysisResponse,
+    LifecycleState, UpdateLifecycleStateRequest
 )
 from api.auth import get_current_user
 from services.storage.closet_db import ClosetDatabase
@@ -41,6 +42,14 @@ db = ClosetDatabase()
 def item_to_response(item: Dict, base_url: str = "") -> Dict:
     """Convert database item to API response format."""
     semantic_data = item.get('semantic_data', {}) or {}
+    
+    # Map lifecycle state to user-friendly labels
+    lifecycle_labels = {
+        'ACTIVE': 'In rotation',
+        'ARCHIVED': 'Out of rotation',
+        'OFFBOARDING': 'Getting rid of',
+        'REMOVED': 'No longer owned'
+    }
     
     # Map internal category to frontend category
     category_mapping = {
@@ -81,7 +90,12 @@ def item_to_response(item: Dict, base_url: str = "") -> Dict:
         "isFavorite": item.get('is_favorite', False) or False,
         "tags": semantic_data.get('tags', []) or [],
         "createdAt": item['created_at'].isoformat() if item.get('created_at') else datetime.utcnow().isoformat(),
-        "updatedAt": item['updated_at'].isoformat() if item.get('updated_at') else datetime.utcnow().isoformat()
+        "updatedAt": item['updated_at'].isoformat() if item.get('updated_at') else datetime.utcnow().isoformat(),
+        
+        # Lifecycle fields
+        "lifecycleState": lifecycle_labels.get(item.get('lifecycle_state'), 'In rotation'),
+        "stateUpdatedAt": item['state_updated_at'].isoformat() if item.get('state_updated_at') else None,
+        "removedAt": item['removed_at'].isoformat() if item.get('removed_at') else None
     }
 
 
@@ -100,6 +114,7 @@ async def get_items(
     search: Optional[str] = None,
     sort_by: str = Query("createdAt", alias="sortBy"),
     sort_order: str = Query("desc", alias="sortOrder"),
+    include_all_states: bool = Query(False, alias="includeAllStates"),
     current_user: dict = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
@@ -107,6 +122,8 @@ async def get_items(
     
     Supports filtering by category, color, brand, occasion, season,
     and favorites. Text search available across name, brand, and notes.
+    
+    By default, excludes REMOVED items. Use includeAllStates=true to see all lifecycle states.
     """
     # Map frontend category to internal category
     category_mapping = {
@@ -120,9 +137,15 @@ async def get_items(
     
     internal_category = category_mapping.get(category) if category else None
     
+    # Determine lifecycle states to include
+    lifecycle_states = None  # Default: ACTIVE, ARCHIVED, OFFBOARDING (excludes REMOVED)
+    if include_all_states:
+        lifecycle_states = ['ACTIVE', 'ARCHIVED', 'OFFBOARDING', 'REMOVED']
+    
     # Get items from database
     items = db.get_user_items(
         user_id=current_user["user_id"],
+        lifecycle_states=lifecycle_states,
         category=internal_category,
         color=color,
         season=season
@@ -671,6 +694,63 @@ async def delete_item(
     return {
         "success": True,
         "message": "Item deleted successfully"
+    }
+
+
+@router.patch("/items/{item_id}/lifecycle", response_model=ApiResponse)
+async def update_item_lifecycle(
+    item_id: str,
+    request: UpdateLifecycleStateRequest,
+    req: Request,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Update item lifecycle state.
+    
+    Validates state transitions:
+    - ACTIVE ↔ ARCHIVED
+    - ACTIVE/ARCHIVED → OFFBOARDING → REMOVED
+    - OFFBOARDING → ARCHIVED (changed mind)
+    """
+    item = db.get_item(item_id)
+    
+    if not item:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Item not found",
+            headers={"X-Error-Code": "ITEM_NOT_FOUND"}
+        )
+    
+    # Verify ownership
+    if str(item['user_id']) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    try:
+        updated_item = db.update_lifecycle_state(item_id, request.state)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+            headers={"X-Error-Code": "INVALID_LIFECYCLE_TRANSITION"}
+        )
+    
+    base_url = f"{req.url.scheme}://{req.url.netloc}"
+    
+    # User-friendly message
+    messages = {
+        'ACTIVE': 'Item returned to rotation',
+        'ARCHIVED': 'Item moved out of rotation',
+        'OFFBOARDING': 'Item marked for removal',
+        'REMOVED': 'Item removed from closet'
+    }
+    
+    return {
+        "success": True,
+        "data": item_to_response(updated_item, base_url),
+        "message": messages.get(request.state, "Lifecycle state updated")
     }
 
 

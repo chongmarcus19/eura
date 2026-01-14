@@ -193,13 +193,32 @@ class ClosetDatabase:
             result = cursor.fetchone()
             return dict(result) if result else None
     
-    def get_user_items(self, user_id: str, category: str = None, 
+    def get_user_items(self, user_id: str, 
+                      lifecycle_states: List[str] = None,
+                      category: str = None, 
                       color: str = None, style: str = None, 
                       season: str = None, material: str = None, 
                       limit: int = None) -> List[Dict]:
-        """Get user's closet items with optional filters"""
+        """
+        Get user's closet items with optional filters.
+        
+        Args:
+            lifecycle_states: List of states to include.
+                             None = ['ACTIVE', 'ARCHIVED', 'OFFBOARDING'] (excludes REMOVED)
+                             ['ACTIVE'] = only active items
+                             Pass all states explicitly to include REMOVED items
+        """
         query = "SELECT * FROM closet_items WHERE user_id = %s"
         params = [user_id]
+        
+        # Filter by lifecycle state (default excludes REMOVED)
+        if lifecycle_states is None:
+            lifecycle_states = ['ACTIVE', 'ARCHIVED', 'OFFBOARDING']
+        
+        if lifecycle_states:
+            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            query += f" AND lifecycle_state IN ({placeholders})"
+            params.extend(lifecycle_states)
         
         if category:
             query += " AND category = %s"
@@ -279,9 +298,19 @@ class ClosetDatabase:
             result = cursor.fetchone()
             return result['display_image_data'] if result else None
     
-    def search_similar_items(self, user_id: str, query_embedding: list, 
+    def search_similar_items(self, user_id: str, query_embedding: list,
+                            lifecycle_states: List[str] = None,
                             category: str = None, limit: int = 10) -> List[Dict]:
-        """Find items similar to query embedding using fast inner product (normalized vectors)"""
+        """
+        Find items similar to query embedding using fast inner product (normalized vectors).
+        
+        Args:
+            lifecycle_states: List of states to include. Default: ['ACTIVE'] (outfit generation use case)
+        """
+        # Default to ACTIVE only for outfit generation
+        if lifecycle_states is None:
+            lifecycle_states = ['ACTIVE']
+        
         query = """
             SELECT item_id, category, color, style, semantic_data,
                    1 - (image_embedding <#> %s::vector) as similarity
@@ -290,6 +319,12 @@ class ClosetDatabase:
               AND image_embedding IS NOT NULL
         """
         params = [query_embedding, user_id]
+        
+        # Add lifecycle filter
+        if lifecycle_states:
+            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            query += f" AND lifecycle_state IN ({placeholders})"
+            params.extend(lifecycle_states)
         
         if category:
             query += " AND category = %s"
@@ -303,9 +338,19 @@ class ClosetDatabase:
             cursor.execute(query, params)
             return [dict(row) for row in cursor.fetchall()]
     
-    def search_similar_items_text(self, user_id: str, query_embedding: list, 
+    def search_similar_items_text(self, user_id: str, query_embedding: list,
+                                  lifecycle_states: List[str] = None,
                                   category: str = None, limit: int = 10) -> List[Dict]:
-        """Find items similar to query text embedding using fast inner product (normalized vectors)"""
+        """
+        Find items similar to query text embedding using fast inner product (normalized vectors).
+        
+        Args:
+            lifecycle_states: List of states to include. Default: ['ACTIVE'] (outfit generation use case)
+        """
+        # Default to ACTIVE only for outfit generation
+        if lifecycle_states is None:
+            lifecycle_states = ['ACTIVE']
+        
         query = """
             SELECT item_id, category, color, style, semantic_data,
                    1 - (text_embedding <#> %s::vector) as similarity
@@ -314,6 +359,12 @@ class ClosetDatabase:
               AND text_embedding IS NOT NULL
         """
         params = [query_embedding, user_id]
+        
+        # Add lifecycle filter
+        if lifecycle_states:
+            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            query += f" AND lifecycle_state IN ({placeholders})"
+            params.extend(lifecycle_states)
         
         if category:
             query += " AND category = %s"
@@ -326,6 +377,98 @@ class ClosetDatabase:
             cursor = conn.cursor()
             cursor.execute(query, params)
             return [dict(row) for row in cursor.fetchall()]
+    
+    # ==================== LIFECYCLE STATE MANAGEMENT ====================
+    
+    def update_lifecycle_state(self, item_id: str, new_state: str) -> Dict:
+        """
+        Update item lifecycle state with transition validation.
+        
+        Allowed transitions:
+        - ACTIVE ↔ ARCHIVED
+        - ACTIVE/ARCHIVED → OFFBOARDING → REMOVED
+        - OFFBOARDING → ARCHIVED (changed mind)
+        
+        Args:
+            item_id: UUID of the item
+            new_state: Target lifecycle state (ACTIVE, ARCHIVED, OFFBOARDING, REMOVED)
+        
+        Returns:
+            Updated item dict
+            
+        Raises:
+            ValueError: If item not found or transition is invalid
+        """
+        # Define allowed transitions
+        ALLOWED_TRANSITIONS = {
+            'ACTIVE': ['ARCHIVED', 'OFFBOARDING'],
+            'ARCHIVED': ['ACTIVE', 'OFFBOARDING'],
+            'OFFBOARDING': ['REMOVED', 'ARCHIVED'],
+            'REMOVED': []  # No transitions allowed from REMOVED
+        }
+        
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            
+            # Get current state
+            cursor.execute(
+                "SELECT lifecycle_state FROM closet_items WHERE item_id = %s", 
+                (item_id,)
+            )
+            result = cursor.fetchone()
+            
+            if not result:
+                raise ValueError(f"Item {item_id} not found")
+            
+            current_state = result['lifecycle_state']
+            
+            # Validate transition
+            if new_state not in ALLOWED_TRANSITIONS.get(current_state, []):
+                allowed = ALLOWED_TRANSITIONS.get(current_state, [])
+                raise ValueError(
+                    f"Invalid transition: {current_state} → {new_state}. "
+                    f"Allowed: {', '.join(allowed) if allowed else 'none'}"
+                )
+            
+            # Update state (trigger will handle timestamps)
+            cursor.execute("""
+                UPDATE closet_items 
+                SET lifecycle_state = %s
+                WHERE item_id = %s
+                RETURNING *
+            """, (new_state, item_id))
+            
+            return dict(cursor.fetchone())
+    
+    def get_active_items(self, user_id: str, **filters) -> List[Dict]:
+        """
+        Get ACTIVE items only (for outfit generation).
+        
+        Args:
+            user_id: UUID of the user
+            **filters: Same filters as get_user_items (category, color, etc.)
+        
+        Returns:
+            List of active items
+        """
+        return self.get_user_items(user_id, lifecycle_states=['ACTIVE'], **filters)
+    
+    def get_all_lifecycle_items(self, user_id: str, **filters) -> List[Dict]:
+        """
+        Get items in ALL lifecycle states including REMOVED (for analytics).
+        
+        Args:
+            user_id: UUID of the user
+            **filters: Same filters as get_user_items
+        
+        Returns:
+            List of all items regardless of lifecycle state
+        """
+        return self.get_user_items(
+            user_id, 
+            lifecycle_states=['ACTIVE', 'ARCHIVED', 'OFFBOARDING', 'REMOVED'], 
+            **filters
+        )
     
     def get_most_similar_item(self, user_id: str, image_embedding: list) -> Optional[Dict]:
         """
