@@ -287,8 +287,13 @@ CRITICAL RULES:
   "risk_tolerance": <float 0.0-1.0, where 0=very safe/classic, 1=experimental/bold>,
   "occasion": "<occasion category like 'date', 'work', 'casual outing'>",
   "season": "<Spring/Summer/Fall/Winter/All seasons>",
-  "weather": "<Hot/Warm/Mild/Cool/Cold>"
-}"""
+  "weather": "<Hot/Warm/Mild/Cool/Cold>",
+  "anchor_category": "<'upper_clothes' | 'pants' | null - which category should anchor this outfit?",
+  "anchor_confidence": <float 0.0-1.0 - how confident? 0.7-0.9=strong contextual clue, 0.4-0.6=weak, <0.4=no preference>,
+  "anchor_reason": "<brief explanation like 'formal_occasion', 'athletic_activity'>"
+}
+
+NOTE: For anchor_category, suggest 'upper_clothes' if tops/shirts should define the look, 'pants' if bottoms should define the look, or null if no clear preference. Do NOT try to detect explicit garment mentions (e.g., 'jeans', 'sweater') - that's handled separately."""
 
     full_prompt = f"""{system_prompt}
 
@@ -391,9 +396,25 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
             targets['season'] = result.get('season', defaults['season'])
             targets['weather'] = result.get('weather', defaults['weather'])
             
+            # Auto-anchor fields (V1.5)
+            anchor_category = result.get('anchor_category')
+            if anchor_category in ['upper_clothes', 'pants']:
+                targets['anchor_category'] = anchor_category
+            else:
+                targets['anchor_category'] = None
+            
+            anchor_confidence = result.get('anchor_confidence')
+            if isinstance(anchor_confidence, (int, float)) and 0 <= anchor_confidence <= 1:
+                targets['anchor_confidence'] = float(anchor_confidence)
+            else:
+                targets['anchor_confidence'] = 0.0
+            
+            targets['anchor_reason'] = result.get('anchor_reason', '')
+            
             logger.info(f"Inferred targets: formality={targets['target_formality']}, "
                        f"vibes={targets['target_vibes']}, risk={targets['risk_tolerance']}, "
-                       f"weather={targets['weather']}, outer={targets['layers'].get('outer')}")
+                       f"weather={targets['weather']}, outer={targets['layers'].get('outer')}, "
+                       f"anchor={targets.get('anchor_category')}:{targets.get('anchor_confidence', 0):.2f}")
             
             return targets
             
@@ -1452,10 +1473,223 @@ def _get_candidate_items(
     return categories
 
 
+# =============================================================================
+# AUTO-ANCHOR DETERMINATION (V1.5)
+# =============================================================================
+
+import re
+
+# Regex patterns for keyword detection with word boundaries
+PANTS_PATTERN = re.compile(
+    r'\b(jeans?|pants?|trousers?|chinos?|shorts?|slacks?|'
+    r'sweatpants?|leggings?|denim)\b',
+    re.IGNORECASE
+)
+UPPER_PATTERN = re.compile(
+    r'\b(shirts?|sweaters?|jackets?|blazers?|hoodies?|coats?|'
+    r'tops?|t-?shirts?|tees?|blouses?)\b',
+    re.IGNORECASE
+)
+
+# Occasion keywords for fallback policy
+ACTIVITY_PANTS_OCCASIONS = {
+    'running', 'workout', 'gym', 'exercise', 'hiking',
+    'walking', 'errands', 'travel', 'airport', 'flight'
+}
+
+SOCIAL_UPPER_OCCASIONS = {
+    'date', 'dinner', 'meeting', 'interview', 'presentation',
+    'party', 'event', 'wedding', 'coffee', 'brunch'
+}
+
+# Configuration constants
+ANCHOR_CONFIDENCE_THRESHOLD = 0.6
+
+
+def _check_explicit_keywords(prompt: str) -> Optional[Dict[str, Any]]:
+    """
+    Check if user explicitly mentioned a garment category.
+    Uses regex to handle punctuation, plurals, and hyphenation.
+    
+    Returns category of first-mentioned garment, or None.
+    
+    Args:
+        prompt: User's text prompt
+        
+    Returns:
+        Dict with category, reason, confidence, source or None
+    """
+    pants_matches = list(PANTS_PATTERN.finditer(prompt))
+    upper_matches = list(UPPER_PATTERN.finditer(prompt))
+    
+    has_pants = len(pants_matches) > 0
+    has_upper = len(upper_matches) > 0
+    
+    if has_pants and not has_upper:
+        return {
+            "category": "pants",
+            "reason": f"keyword:{pants_matches[0].group()}",
+            "confidence": 1.0,
+            "source": "keyword"
+        }
+    elif has_upper and not has_pants:
+        return {
+            "category": "upper_clothes",
+            "reason": f"keyword:{upper_matches[0].group()}",
+            "confidence": 1.0,
+            "source": "keyword"
+        }
+    elif has_pants and has_upper:
+        # Both mentioned - anchor whichever appears first
+        first_pants_pos = pants_matches[0].start()
+        first_upper_pos = upper_matches[0].start()
+        
+        if first_pants_pos < first_upper_pos:
+            return {
+                "category": "pants",
+                "reason": f"keyword:{pants_matches[0].group()}_first",
+                "confidence": 1.0,
+                "source": "keyword"
+            }
+        else:
+            return {
+                "category": "upper_clothes",
+                "reason": f"keyword:{upper_matches[0].group()}_first",
+                "confidence": 1.0,
+                "source": "keyword"
+            }
+    
+    return None
+
+
+def _fallback_policy(targets: Dict) -> Dict[str, Any]:
+    """
+    Fallback anchor determination using occasion + formality.
+    
+    Activity-based occasions → anchor pants (comfort matters)
+    Social occasions → anchor upper (impression matters)
+    Then fallback to formality as tiebreaker.
+    
+    Args:
+        targets: Target spec from infer_outfit_targets()
+        
+    Returns:
+        Dict with category, reason, confidence, source
+    """
+    occasion = (targets.get("occasion") or "").lower()
+    formality = targets.get("target_formality") or 5
+    
+    # Check occasion-specific keywords first
+    occasion_words = set(occasion.split())
+    
+    if occasion_words & ACTIVITY_PANTS_OCCASIONS:
+        return {
+            "category": "pants",
+            "reason": f"activity_occasion:{occasion}",
+            "confidence": 0.5,
+            "source": "fallback"
+        }
+    
+    if occasion_words & SOCIAL_UPPER_OCCASIONS:
+        return {
+            "category": "upper_clothes",
+            "reason": f"social_occasion:{occasion}",
+            "confidence": 0.5,
+            "source": "fallback"
+        }
+    
+    # Fallback to formality-based rules
+    if formality >= 6:
+        return {
+            "category": "upper_clothes",
+            "reason": "formal_default",
+            "confidence": 0.5,
+            "source": "fallback"
+        }
+    elif formality <= 4:
+        return {
+            "category": "pants",
+            "reason": "casual_default",
+            "confidence": 0.5,
+            "source": "fallback"
+        }
+    else:
+        return {
+            "category": "upper_clothes",
+            "reason": "neutral_default",
+            "confidence": 0.5,
+            "source": "fallback"
+        }
+
+
+def determine_anchor(
+    user_prompt: str,
+    targets: Dict,
+    user_profile: Optional[Dict] = None
+) -> Optional[Dict]:
+    """
+    Determine outfit anchor using hybrid 3-tier approach.
+    
+    Tier 1: Explicit keywords (highest priority) - user said "jeans" or "sweater"
+    Tier 2: LLM suggestion (if confident >= 0.6) - contextual understanding
+    Tier 3: Deterministic fallback - occasion + formality rules
+    
+    Args:
+        user_prompt: User's natural language request
+        targets: Target spec from infer_outfit_targets() (includes anchor fields)
+        user_profile: Optional user profile (reserved for future use)
+        
+    Returns:
+        Dict with:
+        {
+            "category": "upper_clothes" | "pants",
+            "reason": str,
+            "confidence": float,
+            "source": "llm" | "keyword" | "fallback"
+        }
+        OR None if anchoring should be skipped
+    """
+    # Tier 1: Check explicit keywords (highest priority)
+    keyword_result = _check_explicit_keywords(user_prompt)
+    if keyword_result:
+        logger.info(f"[ANCHOR] Tier 1 (keyword): {keyword_result['category']} - {keyword_result['reason']}")
+        return keyword_result
+    
+    # Tier 2: Validate and use LLM suggestion if confident
+    llm_confidence = targets.get("anchor_confidence", 0)
+    llm_category = targets.get("anchor_category")
+    llm_reason = targets.get("anchor_reason", "unknown")
+    
+    # Strict validation
+    if (
+        isinstance(llm_confidence, (int, float)) and 
+        llm_confidence >= ANCHOR_CONFIDENCE_THRESHOLD and
+        llm_category in ["upper_clothes", "pants"]
+    ):
+        result = {
+            "category": llm_category,
+            "reason": f"llm:{llm_reason}",
+            "confidence": llm_confidence,
+            "source": "llm"
+        }
+        logger.info(f"[ANCHOR] Tier 2 (LLM): {result['category']} - confidence={llm_confidence:.2f}, reason={llm_reason}")
+        return result
+    
+    # Tier 3: Fallback to deterministic rules
+    result = _fallback_policy(targets)
+    logger.info(f"[ANCHOR] Tier 3 (fallback): {result['category']} - {result['reason']}")
+    return result
+
+
+# =============================================================================
+# OUTFIT GENERATION
+# =============================================================================
+
 def create_outfit(
     user_id: str,
     user_prompt: str,
     seed_items: List[str] = [],
+    anchor: Optional[Dict] = None,
     top_n_candidates: int = 3,
     reference_images: Optional[List[Dict]] = None,
     user_profile: Optional[Dict] = None,
@@ -1474,6 +1708,9 @@ def create_outfit(
         user_id: User's UUID
         user_prompt: Natural language request (e.g., "date night outfit", "casual for rainy day")
         seed_items: Optional list of item IDs to build around
+        anchor: Optional anchor constraint: {"type": "item"|"category", "item_id"|"category": str}
+                - "item": lock specific item into outfit
+                - "category": auto-select best item from category
         top_n_candidates: Number of candidate outfits to score with OpenAI
         reference_images: Optional reference images for style matching
         user_profile: Optional user preferences dict with style_preferences, color_preferences
@@ -1544,6 +1781,27 @@ def create_outfit(
     logger.info(f"[USER:{user_id[:8]}] Targets: formality={targets['target_formality']}, "
                f"vibes={targets['target_vibes']}, palette={targets['target_palette']}")
     
+    # Step 1.5: Auto-anchor determination (decides category only, no item selection yet)
+    auto_anchor = False
+    anchor_reason = None
+    anchor_confidence = None
+    anchor_source = None
+    
+    if anchor is None:
+        # Automatically determine anchor using hybrid approach
+        anchor_result = determine_anchor(user_prompt, targets, user_profile)
+        if anchor_result:
+            anchor = {
+                "type": "category",
+                "category": anchor_result["category"]
+            }
+            auto_anchor = True
+            anchor_reason = anchor_result["reason"]
+            anchor_confidence = anchor_result["confidence"]
+            anchor_source = anchor_result["source"]
+            logger.info(f"[USER:{user_id[:8]}] Auto-anchor: {anchor_result['category']} "
+                       f"(source={anchor_source}, confidence={anchor_confidence:.2f})")
+    
     # Step 2: Load FashionCLIP model (cached after first call)
     model, processor = get_fashionclip_model()
     
@@ -1575,14 +1833,67 @@ def create_outfit(
             reference_embedding = reference_embedding.tolist()
         logger.info(f"Generated embedding from targets: '{context_text}'")
     
+    # Step 3.5: Anchor resolution (AFTER reference_embedding is available)
+    # This locks specific items or categories before general retrieval
+    locked_items = {}  # {category: [item_dict, ...] or item_dict}
+    resolved_anchor_item_id = None
+    resolved_anchor_category = None
+    
+    if anchor:
+        if anchor.get("type") == "item":
+            # HARD ANCHOR: Fetch and lock specific item
+            anchor_item = get_item_by_id(anchor["item_id"])
+            if anchor_item:
+                category = anchor_item["category"]
+                locked_items[category] = anchor_item
+                resolved_anchor_item_id = anchor_item["item_id"]
+                resolved_anchor_category = category
+                logger.info(f"[ANCHOR] Locked item {anchor['item_id']} in slot {category}")
+            else:
+                logger.warning(f"[ANCHOR] Item {anchor['item_id']} not found, falling back to normal generation")
+        
+        elif anchor.get("type") == "category":
+            # SOFT ANCHOR: Retrieve candidates, pick best against targets
+            anchor_category = anchor["category"]
+            candidates = get_matching_items(
+                user_id=user_id,
+                target_embedding=reference_embedding,
+                top_k=10,
+                category=anchor_category
+            )
+            
+            if candidates:
+                # Score each candidate and pick highest
+                for item in candidates:
+                    target_score = score_item_against_targets(item, targets, user_profile)
+                    item['anchor_score'] = target_score['composite_score']
+                
+                # Sort by score and pick best
+                candidates.sort(key=lambda x: x.get('anchor_score', 0), reverse=True)
+                best_item = candidates[0]
+                
+                # OPTIMIZATION: Reuse this candidate list to avoid duplicate retrieval
+                # Include best item + next best alternates for robustness
+                locked_items[anchor_category] = candidates[:3]  # Top 3 candidates
+                resolved_anchor_item_id = best_item["item_id"]
+                resolved_anchor_category = anchor_category
+                
+                logger.info(f"[ANCHOR] Soft anchor selected {best_item['item_id']} "
+                           f"from {anchor_category} (score: {best_item.get('anchor_score', 0):.2f})")
+            else:
+                logger.warning(f"[ANCHOR] No items found in category {anchor_category}, falling back")
+    
     # Step 4: Get candidate items per category based on layers
     # Only fetch categories specified in targets['layers']
-    categories_to_fetch = []
+    all_required_categories = set()
     if targets['layers'].get('top', True):
-        categories_to_fetch.append('upper_clothes')
+        all_required_categories.add('upper_clothes')
     if targets['layers'].get('bottom', True):
-        categories_to_fetch.append('pants')
+        all_required_categories.add('pants')
     # TODO: Add outer, shoes, accessories when DB supports them
+    
+    # Determine which categories still need items (exclude locked ones)
+    categories_to_fetch = list(all_required_categories - set(locked_items.keys()))
     
     # Weather-based item filtering (hard constraints)
     target_weather = targets.get('weather', 'Mild')
@@ -1617,6 +1928,15 @@ def create_outfit(
         return True
     
     categories = {}
+    
+    # Add locked items from anchor (already scored and ready)
+    for category, items_or_item in locked_items.items():
+        if isinstance(items_or_item, list):
+            categories[category] = items_or_item
+        else:
+            categories[category] = [items_or_item]
+    
+    # Fetch remaining categories
     for category in categories_to_fetch:
         # Fetch more candidates to filter by target alignment
         # Fetch extra when exclusions exist to compensate for filtered items
@@ -1727,11 +2047,12 @@ def create_outfit(
     for i, outfit in enumerate(scored_outfits):
         outfit['outfit_id'] = f"generated_{user_id}_{i}"
         outfit['targets'] = targets
-        # Mark seed vs suggested items
+        # Mark seed vs suggested vs anchor items
         outfit['items'] = [
             {
                 **item,
-                'role': 'seed' if item['item_id'] in seed_items else 'suggested'
+                'role': 'anchor' if resolved_anchor_item_id and item['item_id'] == resolved_anchor_item_id
+                       else ('seed' if item['item_id'] in seed_items else 'suggested')
             }
             for item in outfit['item_details']
         ]
@@ -1744,6 +2065,22 @@ def create_outfit(
         outfit['final_score'] = (0.6 * target_composite) + (0.4 * llm_score)
     
     best_outfit = max(scored_outfits, key=lambda x: x['final_score'])
+    
+    # Add anchor metadata to response
+    best_outfit['anchor_used'] = None
+    if anchor and resolved_anchor_item_id:
+        best_outfit['anchor_used'] = {
+            "type": anchor["type"],
+            "item_id": resolved_anchor_item_id,
+            "category": resolved_anchor_category
+        }
+    
+    # Add auto-anchor metadata (V1.5)
+    best_outfit['auto_anchor'] = auto_anchor
+    if auto_anchor:
+        best_outfit['anchor_reason'] = anchor_reason
+        best_outfit['anchor_confidence'] = anchor_confidence
+        best_outfit['anchor_source'] = anchor_source
     
     # Add match quality indicator for UI feedback
     target_score = best_outfit['target_scores']['composite_score']
