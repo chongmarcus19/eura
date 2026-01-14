@@ -16,11 +16,13 @@ logger = logging.getLogger(__name__)
 # Load environment variables from .env file
 try:
     from dotenv import load_dotenv
-    # Look for .env in mira_mart root directory
-    env_path = Path(__file__).parent.parent / '.env'
+    # Look for .env in project root (akanbiwa/Mira/)
+    env_path = Path(__file__).parent.parent.parent / '.env'
     if env_path.exists():
         load_dotenv(env_path)
         logger.info(f"Loaded .env from {env_path}")
+    else:
+        logger.warning(f".env file not found at {env_path}")
 except ImportError:
     # python-dotenv not installed, will use system environment
     logger.warning("python-dotenv not installed, using system environment variables")
