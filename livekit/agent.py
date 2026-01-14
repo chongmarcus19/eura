@@ -133,7 +133,7 @@ async def entrypoint(ctx: JobContext):
         warmup_samples = np.zeros(4800, dtype=np.int16)  # 100ms of silence at 48kHz
         warmup_frame = rtc.AudioFrame(
             data=warmup_samples.tobytes(),
-            sample_rate=48000,
+            sample_rate=48000,  # Must match audio source
             num_channels=1,
             samples_per_channel=4800
         )
@@ -142,8 +142,8 @@ async def entrypoint(ctx: JobContext):
     except Exception as e:
         logger.warning(f"⚠️ STT warmup failed (will work on first real request): {e}")
     
-    # Create audio source for TTS output
-    audio_source = rtc.AudioSource(24000, 1)  # 24kHz mono
+    # Create audio source for TTS output (must match OpenAI TTS: 48kHz mono)
+    audio_source = rtc.AudioSource(48000, 1)  # 48kHz mono
     audio_track = rtc.LocalAudioTrack.create_audio_track("mira-voice", audio_source)
     await ctx.room.local_participant.publish_track(audio_track)
     logger.info("🔊 Audio track published")
@@ -175,8 +175,14 @@ async def entrypoint(ctx: JobContext):
         logger.info(f"🤖 MIRA: {text}")
         
         try:
+            first_frame = True
             async for output in tts.synthesize(text):
-                await audio_source.capture_frame(output.frame)
+                frame = output.frame
+                # On first frame, log the format for debugging
+                if first_frame:
+                    logger.info(f"🔊 TTS frame format: {frame.sample_rate}Hz, {frame.num_channels}ch")
+                    first_frame = False
+                await audio_source.capture_frame(frame)
         except Exception as e:
             logger.error(f"❌ TTS error: {e}")
         finally:
