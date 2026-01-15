@@ -12,10 +12,11 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
-# Directories
-BACKEND_DIR="/home/ubuntu/Mira/backend"
-LIVEKIT_DIR="/home/ubuntu/Mira/livekit"
-FRONTEND_DIR="/home/ubuntu/Mira/frontend"
+# Directories - use relative paths from script location
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BACKEND_DIR="$SCRIPT_DIR/backend"
+LIVEKIT_DIR="$SCRIPT_DIR/livekit"
+FRONTEND_DIR="$SCRIPT_DIR/frontend"
 
 echo -e "${BLUE}================================================${NC}"
 echo -e "${BLUE}     Mira Development Environment Manager${NC}"

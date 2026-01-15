@@ -23,12 +23,11 @@ const getApiBaseUrl = (): string => {
     return 'http://localhost:8000';
   }
 
-  // Production URL - IMPORTANT: Set EXPO_PUBLIC_API_URL environment variable or update this
-  // This should be your backend's public API domain
-  // Public backend URL reachable from Expo Go devices
-  const productionUrl = 'http://203.0.113.10:8000';
-  console.warn('[API] Using production URL (override via EXPO_PUBLIC_API_URL):', productionUrl);
-  return productionUrl;
+  // Production/fallback URL - Set EXPO_PUBLIC_API_URL environment variable to override
+  // Defaults to EC2 instance for team development
+  const fallbackUrl = 'http://203.0.113.10:8000';
+  console.warn('[API] Using fallback URL (set EXPO_PUBLIC_API_URL to override):', fallbackUrl);
+  return fallbackUrl;
 };
 
 // Backend API base URL

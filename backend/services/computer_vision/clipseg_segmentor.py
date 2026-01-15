@@ -254,8 +254,8 @@ def main():
     )
     parser.add_argument(
         "--output", "-o",
-        default="/home/ubuntu/Mira/backend/my_closet/items",
-        help="Output directory for cropped clothing items (default: /home/ubuntu/Mira/backend/my_closet/items)"
+        default="./my_closet/items",
+        help="Output directory for cropped clothing items (default: ./my_closet/items)"
     )
     parser.add_argument(
         "--threshold", "-t",

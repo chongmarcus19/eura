@@ -17,8 +17,6 @@
     "build:production": "eas build --profile production --platform ios"
   },
   "dependencies": {
-    "@livekit/components-react": "^2.9.17",
-    "@livekit/components-styles": "^1.2.0",
     "@livekit/react-native": "^2.9.5",
     "@livekit/react-native-webrtc": "^137.0.2",
     "@react-native-async-storage/async-storage": "^2.2.0",

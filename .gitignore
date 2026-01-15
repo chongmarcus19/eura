@@ -1,6 +1,8 @@
 node_modules/
 frontend/node_modules/
 
+CLAUDE.md
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -272,6 +274,8 @@ backend/data/items/*.png
 .env
 .env.local
 backend/.env
+frontend/.env
+livekit/.env
 
 # iOS build artifacts
 frontend/ios/Pods/
