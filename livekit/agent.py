@@ -563,7 +563,11 @@ async def entrypoint(ctx: JobContext):
                         # Convert to numpy array - use data property
                         width = frame.width
                         height = frame.height
-                        
+
+                        # Log incoming frame resolution on first capture and periodically
+                        if frame_count <= 60 or frame_count % 300 == 0:
+                            logger.info(f"📐 Frame {frame_count}: Incoming resolution {width}x{height}")
+
                         # Get raw bytes from buffer
                         rgba_data = np.frombuffer(rgba_buffer.data, dtype=np.uint8)
                         
@@ -580,12 +584,12 @@ async def entrypoint(ctx: JobContext):
                     # Convert to PIL Image
                     img = Image.fromarray(rgb_frame.astype('uint8'), 'RGB')
                     
-                    # Resize to reduce size (max 640x480)
-                    img.thumbnail((640, 480), Image.Resampling.LANCZOS)
-                    
-                    # Encode as JPEG
+                    # Resize to reduce size (max 1440p in any orientation)
+                    img.thumbnail((2560, 2560), Image.Resampling.LANCZOS)
+
+                    # Encode as JPEG with high quality
                     buffer = io.BytesIO()
-                    img.save(buffer, format='JPEG', quality=85)
+                    img.save(buffer, format='JPEG', quality=92)
                     frame_bytes = buffer.getvalue()
                     
                     # Update latest frame

@@ -98,10 +98,13 @@ export function useLiveKit(): UseLiveKitReturn {
 
       // Create room
       const newRoom = new Room({
-        adaptiveStream: true,
+        adaptiveStream: false, // Disable to maintain consistent resolution
         dynacast: true,
         videoCaptureDefaults: {
-          resolution: VideoPresets.h720.resolution,
+          resolution: VideoPresets.h1080.resolution,
+        },
+        publishDefaults: {
+          videoEncoding: VideoPresets.h1080.encoding,
         },
         audioCaptureDefaults: {
           echoCancellation: true,
