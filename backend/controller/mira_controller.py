@@ -263,7 +263,7 @@ class MiraController:
             
             img = Image.fromarray(frame)
             buffer = io.BytesIO()
-            img.save(buffer, format='JPEG')
+            img.save(buffer, format='JPEG', quality=95)
             frame_bytes = buffer.getvalue()
             
             # Store in state
