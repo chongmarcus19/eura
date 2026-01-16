@@ -2,6 +2,7 @@ node_modules/
 frontend/node_modules/
 
 CLAUDE.md
+USER_MODE_CAMERA_PLAN.md
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

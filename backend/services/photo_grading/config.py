@@ -1,0 +1,64 @@
+"""
+Configuration for photo grading metrics and thresholds
+"""
+
+class GradingConfig:
+    """Centralized configuration for all grading parameters"""
+    
+    # Metric Weights (must sum to 1.0)
+    WEIGHTS = {
+        "blur": 0.20,
+        "lighting": 0.15,
+        "visibility": 0.25,
+        "recognition": 0.20,
+        "resolution": 0.10,
+        "completeness": 0.10
+    }
+    
+    # Overall Pass/Fail Thresholds
+    SCORE_THRESHOLDS = {
+        "excellent": 85,
+        "good": 70,
+        "acceptable": 55,
+        "poor": 0
+    }
+    
+    # Blur Detection Thresholds
+    BLUR_THRESHOLD = 30  # Laplacian variance minimum
+    BLUR_OPTIMAL = 150   # Target variance for scoring
+    
+    # Lighting Quality Thresholds
+    LIGHTING_MIN = 30      # Minimum mean brightness
+    LIGHTING_MAX = 220     # Maximum mean brightness
+    LIGHTING_OPTIMAL = 115 # Target brightness
+    LIGHTING_CONTRAST_MIN = 20  # Minimum std deviation
+    
+    # Resolution Thresholds
+    RESOLUTION_MIN_WIDTH = 800
+    RESOLUTION_MIN_HEIGHT = 600
+    RESOLUTION_OPTIMAL_AREA = 1920 * 1080  # Full HD
+    
+    # Garment Visibility Thresholds
+    VISIBILITY_MIN = 0.70   # 70% of garment must be visible
+    VISIBILITY_MAX = 0.95   # 95% max (too zoomed)
+    VISIBILITY_OPTIMAL = 0.75  # 75% is ideal
+    
+    # Recognition Confidence Thresholds
+    RECOGNITION_CONFIDENCE_MIN = 0.70  # 70% minimum confidence
+    
+    # Completeness Thresholds
+    COMPLETENESS_EDGE_THRESHOLD = 20  # pixels from border
+    
+    # Performance Targets
+    TARGET_GRADING_TIME_MS = 500
+    MAX_CAROUSEL_PHOTOS = 10
+    
+    # Model Paths (will be used when YOLO is added)
+    YOLO_MODEL = "yolov8n-seg"  # nano with segmentation
+    FASHIONCLIP_MODEL = "fashion-clip"
+    
+    @classmethod
+    def validate(cls):
+        """Validate that weights sum to 1.0"""
+        total = sum(cls.WEIGHTS.values())
+        assert abs(total - 1.0) < 0.01, f"Weights must sum to 1.0, got {total}"
