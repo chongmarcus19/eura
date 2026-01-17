@@ -32,6 +32,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 BACKEND_DIR="$PROJECT_ROOT/backend"
 
+# Load environment variables EARLY (needed for TOKEN_SERVER_PORT)
+if [ -f "$SCRIPT_DIR/.env" ]; then
+    export $(cat "$SCRIPT_DIR/.env" | grep -v '^#' | xargs)
+fi
+
+# Get token server port from env or default to 8000
+TOKEN_SERVER_PORT=${TOKEN_SERVER_PORT:-8000}
+
 # Log files
 BACKEND_LOG="$SCRIPT_DIR/backend.log"
 TOKEN_LOG="$SCRIPT_DIR/token_server.log"
@@ -94,9 +102,9 @@ echo "==========================================================================
 echo ""
 echo "Services:"
 echo "  - Backend API: http://localhost:8080"
-echo "  - Token Server: http://localhost:8000"
+echo "  - Token Server: http://localhost:$TOKEN_SERVER_PORT"
 echo "  - Voice Agent: Full STT/TTS/VAD capabilities"
-echo "  - HTML Client: file://$SCRIPT_DIR/client_voice_camera.html"
+echo "  - HTML Client: http://localhost:$TOKEN_SERVER_PORT/client"
 echo ""
 echo "============================================================================="
 echo ""
@@ -167,19 +175,10 @@ python3 token_server.py > "$TOKEN_LOG" 2>&1 &
 TOKEN_PID=$!
 echo "Token Server PID: $TOKEN_PID"
 
-wait_for_service "http://localhost:8000/health" "Token Server" || {
+wait_for_service "http://localhost:$TOKEN_SERVER_PORT/health" "Token Server" || {
     echo -e "${RED}Token server failed. Check: $TOKEN_LOG${NC}"
     cleanup
 }
-
-# Load environment variables
-if [ -f "$SCRIPT_DIR/.env" ]; then
-    export $(cat "$SCRIPT_DIR/.env" | grep -v '^#' | xargs)
-    echo -e "${GREEN}✓ Environment variables loaded${NC}"
-else
-    echo -e "${RED}✗ .env file not found!${NC}"
-    cleanup
-fi
 
 # Start Agent
 echo ""
