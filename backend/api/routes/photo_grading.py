@@ -30,6 +30,10 @@ class GradePhotoRequest(BaseModel):
     """Request model for grading a photo"""
     image: str = Field(..., description="Base64 encoded image")
     is_reference: bool = Field(default=False, description="Whether this is a reference photo (not added to closet)")
+    custom_weights: Optional[Dict[str, float]] = Field(
+        default=None,
+        description="Custom metric weights (must sum to 1.0)"
+    )
     config_overrides: Optional[Dict[str, Any]] = Field(
         default=None,
         description="Optional configuration overrides for thresholds"
@@ -155,6 +159,18 @@ async def grade_photo(request: GradePhotoRequest):
         
         # Create grading config with overrides if provided
         config = GradingConfig()
+        
+        # Apply custom weights if provided
+        if request.custom_weights:
+            # Validate weights sum to approximately 1.0
+            weight_sum = sum(request.custom_weights.values())
+            if not (0.99 <= weight_sum <= 1.01):  # Allow small floating point error
+                raise HTTPException(
+                    status_code=400, 
+                    detail=f"Custom weights must sum to 1.0 (got {weight_sum})"
+                )
+            config.WEIGHTS = request.custom_weights.copy()
+        
         if request.config_overrides:
             # Apply overrides
             for key, value in request.config_overrides.items():

@@ -4,6 +4,9 @@ frontend/node_modules/
 CLAUDE.md
 USER_MODE_CAMERA_PLAN.md
 
+# Testing images
+testing_images/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

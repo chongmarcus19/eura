@@ -32,22 +32,28 @@ def check_blur(image: np.ndarray) -> Dict:
     laplacian = cv2.Laplacian(gray, cv2.CV_64F)
     variance = laplacian.var()
     
-    # Check against threshold
-    if variance < GradingConfig.BLUR_THRESHOLD:
-        return {
-            "pass": False,
-            "score": 0,
-            "feedback": "Too blurry - hold camera steady",
-            "raw_value": variance
-        }
+    # Calculate score (normalize to 0-100 scale)
+    # Very blurry (< 10): 0%
+    # Slightly blurry (10-20): 20-40%
+    # Acceptable (20-50): 40-70%
+    # Good (50-150): 70-90%
+    # Excellent (> 150): 90-100%
+    if variance < 10:
+        score = 0
+        feedback = "Too blurry - hold camera steady"
+    elif variance < 20:
+        score = 20 + (variance - 10) * 2  # 20-40%
+        feedback = "Slightly blurry - try to hold steady"
+    else:
+        score = min(100, 40 + (variance / 300) * 60)
+        feedback = None
     
-    # Calculate score (normalize 30-300 range to 0-100)
-    # Score increases with sharpness, capped at 100
-    score = min(100, (variance / 300) * 100)
+    # Pass threshold: 30% score (variance ~15)
+    passes = score >= 30
     
     return {
-        "pass": True,
+        "pass": passes,
         "score": score,
-        "feedback": None,
+        "feedback": feedback,
         "raw_value": variance
     }

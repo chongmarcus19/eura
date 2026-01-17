@@ -24,14 +24,14 @@ class GradingConfig:
     }
     
     # Blur Detection Thresholds
-    BLUR_THRESHOLD = 30  # Laplacian variance minimum
+    BLUR_THRESHOLD = 20  # Laplacian variance minimum (lowered for real photos)
     BLUR_OPTIMAL = 150   # Target variance for scoring
     
     # Lighting Quality Thresholds
-    LIGHTING_MIN = 30      # Minimum mean brightness
-    LIGHTING_MAX = 220     # Maximum mean brightness
-    LIGHTING_OPTIMAL = 115 # Target brightness
-    LIGHTING_CONTRAST_MIN = 20  # Minimum std deviation
+    LIGHTING_MIN = 25      # Minimum mean brightness
+    LIGHTING_MAX = 245     # Maximum mean brightness (increased for bright backgrounds)
+    LIGHTING_OPTIMAL = 120 # Target brightness
+    LIGHTING_CONTRAST_MIN = 15  # Minimum std deviation (lowered for even lighting)
     
     # Resolution Thresholds
     RESOLUTION_MIN_WIDTH = 800
