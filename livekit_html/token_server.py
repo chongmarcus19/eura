@@ -45,6 +45,7 @@ app.add_middleware(
 LIVEKIT_URL = os.getenv("LIVEKIT_URL")
 LIVEKIT_API_KEY = os.getenv("LIVEKIT_API_KEY")
 LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET")
+LIVEKIT_ROOM_PREFIX = os.getenv("LIVEKIT_ROOM_PREFIX", "")
 
 # Validate credentials on startup
 if not all([LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET]):
@@ -54,6 +55,8 @@ if not all([LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET]):
     )
 
 logger.info(f"Token server initialized with LiveKit URL: {LIVEKIT_URL}")
+if LIVEKIT_ROOM_PREFIX:
+    logger.info(f"Room prefix configured: {LIVEKIT_ROOM_PREFIX}")
 
 
 class TokenRequest(BaseModel):
@@ -101,8 +104,13 @@ async def get_token(request: TokenRequest):
         }
     """
     try:
+        # Apply room prefix if configured
+        actual_room_name = request.room_name
+        if LIVEKIT_ROOM_PREFIX and not request.room_name.startswith(LIVEKIT_ROOM_PREFIX):
+            actual_room_name = f"{LIVEKIT_ROOM_PREFIX}-{request.room_name}"
+        
         logger.info(
-            f"Token request: room={request.room_name}, "
+            f"Token request: room={actual_room_name}, "
             f"identity={request.participant_identity}"
         )
         
@@ -120,7 +128,7 @@ async def get_token(request: TokenRequest):
         # - canPublishData: User can send data messages
         token.with_grants(api.VideoGrants(
             room_join=True,
-            room=request.room_name,
+            room=actual_room_name,
             can_publish=True,
             can_subscribe=True,
             can_publish_data=True,
@@ -131,13 +139,13 @@ async def get_token(request: TokenRequest):
         
         logger.info(
             f"✓ Token generated for {request.participant_identity} "
-            f"in room {request.room_name}"
+            f"in room {actual_room_name}"
         )
         
         return TokenResponse(
             token=jwt_token,
             url=LIVEKIT_URL,
-            room_name=request.room_name,
+            room_name=actual_room_name,
             participant_identity=request.participant_identity
         )
         
@@ -166,7 +174,34 @@ LIVEKIT_DIR = Path(__file__).parent
 
 @app.get("/client")
 async def serve_client():
-    """Serve the voice+camera client HTML"""
+    """Serve the voice+camera client HTML with dynamic port configuration"""
+    from fastapi.responses import HTMLResponse
+    
+    html_path = LIVEKIT_DIR / "client_voice_camera.html"
+    if not html_path.exists():
+        raise HTTPException(status_code=404, detail="Client HTML not found")
+    
+    # Read HTML and inject the port
+    html_content = html_path.read_text()
+    port = os.getenv("TOKEN_SERVER_PORT", "8000")
+    
+    # Inject port as URL parameter redirect
+    redirect_html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta http-equiv="refresh" content="0; url=/static-client?port={port}">
+    </head>
+    <body>Redirecting...</body>
+    </html>
+    """
+    
+    return HTMLResponse(content=redirect_html)
+
+
+@app.get("/static-client")
+async def serve_static_client():
+    """Serve the actual client HTML (called with port parameter)"""
     html_path = LIVEKIT_DIR / "client_voice_camera.html"
     if html_path.exists():
         return FileResponse(html_path, media_type="text/html")
@@ -184,12 +219,15 @@ async def serve_text_client():
 if __name__ == "__main__":
     import uvicorn
     
+    # Get port from environment variable (allows multiple devs to run simultaneously)
+    port = int(os.getenv("TOKEN_SERVER_PORT", "8000"))
+    
     # Run the server
-    # In production, use: uvicorn token_server:app --host 0.0.0.0 --port 8000
-    logger.info("Starting MIRA Token Server on http://0.0.0.0:8000")
+    # In production, use: uvicorn token_server:app --host 0.0.0.0 --port {port}
+    logger.info(f"Starting MIRA Token Server on http://0.0.0.0:{port}")
     uvicorn.run(
         app,
         host="0.0.0.0",
-        port=8000,
+        port=port,
         log_level="info"
     )
