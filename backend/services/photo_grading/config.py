@@ -38,10 +38,10 @@ class GradingConfig:
     RESOLUTION_MIN_HEIGHT = 600
     RESOLUTION_OPTIMAL_AREA = 1920 * 1080  # Full HD
     
-    # Garment Visibility Thresholds
-    VISIBILITY_MIN = 0.70   # 70% of garment must be visible
-    VISIBILITY_MAX = 0.95   # 95% max (too zoomed)
-    VISIBILITY_OPTIMAL = 0.75  # 75% is ideal
+    # Person Visibility Thresholds (for full-body outfit photos)
+    VISIBILITY_MIN = 0.15   # 15% minimum (person visible in frame)
+    VISIBILITY_MAX = 0.60   # 60% max (allows full-body with context)
+    VISIBILITY_OPTIMAL = 0.30  # 30% is ideal for full-body outfit shots
     
     # Recognition Confidence Thresholds
     RECOGNITION_CONFIDENCE_MIN = 0.70  # 70% minimum confidence

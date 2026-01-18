@@ -189,9 +189,33 @@ async def grade_photo(request: GradePhotoRequest):
             # Re-validate after overrides
             config.validate()
         
-        # Grade the image (without detection for now - YOLO metrics will be skipped)
+        # Try to get detection data if detector is available
+        detection_data = None
+        if DETECTOR_AVAILABLE:
+            try:
+                detector = PersonSegmentor(confidence_threshold=0.5)
+                detections = detector.segment_array(image)
+                
+                if detections['num_detections'] > 0:
+                    # Use first/best detection
+                    bbox = detections['boxes'][0] if len(detections['boxes']) > 0 else None
+                    mask = detections['masks'][0] if len(detections['masks']) > 0 else None
+                    confidence = detections['scores'][0] if len(detections['scores']) > 0 else 0
+                    
+                    detection_data = {
+                        'bbox': tuple(bbox) if bbox is not None else None,
+                        'confidence': float(confidence),
+                        'mask': mask
+                    }
+                    logger.info(f"Person detected with confidence: {confidence:.2f}")
+                else:
+                    logger.info("No person detected in image")
+            except Exception as e:
+                logger.warning(f"Person detection failed: {e}")
+        
+        # Grade the image
         grader = PhotoGrader(config)
-        result = grader.grade_image(image, detection_data=None)
+        result = grader.grade_image(image, detection_data=detection_data)
         
         # Format metrics for response (from details dict)
         metrics = {}
