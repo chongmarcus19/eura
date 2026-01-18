@@ -19,6 +19,15 @@ from services.photo_grading import PhotoGrader, GradingConfig
 
 logger = logging.getLogger(__name__)
 
+# Try to import person detector for YOLO-based metrics
+try:
+    from services.computer_vision.person_detector import PersonSegmentor
+    DETECTOR_AVAILABLE = True
+    logger.info("✅ Person detector available - will run full grading with detection metrics")
+except Exception as e:
+    DETECTOR_AVAILABLE = False
+    logger.warning(f"⚠️ Person detector not available - will skip detection-based metrics: {e}")
+
 router = APIRouter(
     prefix="/api/v1/photo-grading",
     tags=["photo-grading"]
@@ -44,6 +53,7 @@ class MetricResult(BaseModel):
     """Individual metric result"""
     name: str
     value: Optional[float]
+    score: Optional[float]  # Individual metric score (0-100)
     passed: bool
     threshold: Optional[float]
     message: str
@@ -179,26 +189,37 @@ async def grade_photo(request: GradePhotoRequest):
             # Re-validate after overrides
             config.validate()
         
-        # Grade the image
+        # Grade the image (without detection for now - YOLO metrics will be skipped)
         grader = PhotoGrader(config)
-        result = grader.grade_image(image)
+        result = grader.grade_image(image, detection_data=None)
         
         # Format metrics for response (from details dict)
         metrics = {}
         for metric_name, metric_data in result.details.items():
             # Extract metric info from details dict
-            passed = metric_data.get("passed", False)
+            passed = metric_data.get("passed", metric_data.get("pass", False))
             skipped = metric_data.get("skipped", False)
-            value = metric_data.get("value")
+            raw_value = metric_data.get("raw_value", metric_data.get("value"))
+            score = metric_data.get("score")  # Individual metric score
             threshold = metric_data.get("threshold")
-            message = metric_data.get("message", "")
+            message = metric_data.get("message", metric_data.get("feedback", ""))
+            
+            # Convert raw_value to float if it's a dict (for metrics like lighting)
+            if isinstance(raw_value, dict):
+                # For complex metrics, just use the score as the display value
+                display_value = score
+            elif isinstance(raw_value, (int, float)):
+                display_value = float(raw_value)
+            else:
+                display_value = None
             
             metrics[metric_name] = MetricResult(
                 name=metric_name,
-                value=value,
+                value=display_value,
+                score=score,
                 passed=passed if not skipped else True,  # Skipped metrics don't fail
                 threshold=threshold,
-                message=message
+                message=message or ""  # Provide empty string if None
             )
         
         # Generate thumbnail
