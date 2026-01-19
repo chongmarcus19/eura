@@ -46,8 +46,8 @@ class GradingConfig:
     # Recognition Confidence Thresholds
     RECOGNITION_CONFIDENCE_MIN = 0.70  # 70% minimum confidence
     
-    # Completeness Thresholds
-    COMPLETENESS_EDGE_THRESHOLD = 20  # pixels from border
+    # Completeness Thresholds (mask-based edge detection)
+    COMPLETENESS_EDGE_THRESHOLD = 5  # pixels from border to check for person mask
     
     # Performance Targets
     TARGET_GRADING_TIME_MS = 500

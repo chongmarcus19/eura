@@ -179,9 +179,9 @@ class PhotoGrader:
                 details=details
             )
         
-        # 6. Completeness check (requires YOLO bbox)
+        # 6. Completeness check (requires YOLO mask)
         completeness_result = check_completeness(
-            detection_data.get('bbox'),
+            detection_data.get('mask'),
             img.shape[:2]
         )
         details['completeness'] = completeness_result
