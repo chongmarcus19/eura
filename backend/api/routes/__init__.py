@@ -9,6 +9,7 @@ from .outfits import router as outfits_router
 from .conversation import router as conversation_router
 from .pinterest import router as pinterest_router
 from .livekit import router as livekit_router
+from .photo_grading import router as photo_grading_router
 
 __all__ = [
     'auth_router',
@@ -17,5 +18,6 @@ __all__ = [
     'outfits_router',
     'conversation_router',
     'pinterest_router',
-    'livekit_router'
+    'livekit_router',
+    'photo_grading_router'
 ]

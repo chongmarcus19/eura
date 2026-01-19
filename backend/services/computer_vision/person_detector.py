@@ -115,6 +115,52 @@ class PersonSegmentor:
             logger.error(f"Segmentation failed: {str(e)}")
             raise
     
+    def segment_array(self, image: np.ndarray) -> Dict:
+        """
+        Perform person segmentation on a numpy array image.
+        This is the same as segment_image but accepts arrays directly.
+        
+        Args:
+            image: Input image as numpy array (BGR format from cv2)
+            
+        Returns:
+            Dict containing segmentation results
+        """
+        try:
+            if image is None:
+                raise ValueError("Input image is None")
+                
+            # Run inference directly on the array
+            outputs = self.predictor(image)
+            
+            # Extract results
+            instances = outputs["instances"].to("cpu")
+            
+            # Filter for person class only
+            if len(instances) > 0:
+                person_mask = instances.pred_classes == self.PERSON_CLASS_ID
+                instances = instances[person_mask]
+                
+                # Select the best person(s) based on size and position
+                instances = self._select_best_persons(instances, image.shape)
+            
+            results = {
+                "image_shape": image.shape,
+                "num_detections": len(instances),
+                "boxes": instances.pred_boxes.tensor.numpy() if len(instances) > 0 else [],
+                "masks": instances.pred_masks.numpy() if len(instances) > 0 else [],
+                "classes": instances.pred_classes.numpy() if len(instances) > 0 else [],
+                "scores": instances.scores.numpy() if len(instances) > 0 else [],
+                "class_names": ["person"] * len(instances) if len(instances) > 0 else []
+            }
+            
+            logger.info(f"Array segmentation completed: {results['num_detections']} persons detected")
+            return results
+            
+        except Exception as e:
+            logger.error(f"Array segmentation failed: {str(e)}")
+            raise
+    
     def _select_best_persons(self, instances, image_shape):
         """
         Select the largest or most central person(s) from detected instances
