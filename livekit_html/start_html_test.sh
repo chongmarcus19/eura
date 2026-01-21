@@ -8,8 +8,8 @@
 # voice capabilities (Deepgram STT, OpenAI TTS, Silero VAD).
 #
 # Services started:
-# 1. Backend API (port 8080) - Main MIRA backend
-# 2. Token Server (port 8000) - LiveKit JWT token generation
+# 1. Backend API (port from .env, default 8080) - Main MIRA backend
+# 2. Token Server (port from .env, default 8765) - LiveKit JWT token generation
 # 3. Voice Agent - Full-featured agent with STT/TTS/VAD
 #
 # Usage:
@@ -37,8 +37,9 @@ if [ -f "$SCRIPT_DIR/.env" ]; then
     export $(cat "$SCRIPT_DIR/.env" | grep -v '^#' | xargs)
 fi
 
-# Get token server port from env or default to 8000
-TOKEN_SERVER_PORT=${TOKEN_SERVER_PORT:-8000}
+# Get ports from env or use defaults
+TOKEN_SERVER_PORT=${TOKEN_SERVER_PORT:-8765}
+BACKEND_PORT=${BACKEND_PORT:-8080}
 
 # Log files
 BACKEND_LOG="$SCRIPT_DIR/backend.log"
@@ -55,14 +56,22 @@ cleanup() {
     echo ""
     echo -e "${YELLOW}Shutting down services...${NC}"
     
-    [ ! -z "$BACKEND_PID" ] && kill $BACKEND_PID 2>/dev/null || true
-    [ ! -z "$TOKEN_PID" ] && kill $TOKEN_PID 2>/dev/null || true
-    [ ! -z "$AGENT_PID" ] && kill $AGENT_PID 2>/dev/null || true
+    # Kill by PID first with SIGKILL (-9) to ensure immediate termination
+    [ ! -z "$BACKEND_PID" ] && kill -9 $BACKEND_PID 2>/dev/null || true
+    [ ! -z "$TOKEN_PID" ] && kill -9 $TOKEN_PID 2>/dev/null || true
+    [ ! -z "$AGENT_PID" ] && kill -9 $AGENT_PID 2>/dev/null || true
     
-    pkill -f "uvicorn.*api.main:app" 2>/dev/null || true
-    pkill -f "token_server.py" 2>/dev/null || true
-    pkill -f "livekit_html.*agent.py" 2>/dev/null || true
+    # Also kill by pattern to catch any child processes
+    pkill -9 -f "uvicorn.*api.main:app" 2>/dev/null || true
+    pkill -9 -f "token_server.py" 2>/dev/null || true
+    pkill -9 -f "agent.py.*dev" 2>/dev/null || true
+    pkill -9 -f "python.*agent.py" 2>/dev/null || true
     
+    # Kill anything on our ports
+    fuser -k $BACKEND_PORT/tcp 2>/dev/null || true
+    fuser -k $TOKEN_SERVER_PORT/tcp 2>/dev/null || true
+    
+    sleep 1
     echo -e "${GREEN}All services stopped${NC}"
     exit 0
 }
@@ -101,7 +110,7 @@ echo "  MIRA HTML Testing Environment"
 echo "============================================================================="
 echo ""
 echo "Services:"
-echo "  - Backend API: http://localhost:8080"
+echo "  - Backend API: http://localhost:$BACKEND_PORT"
 echo "  - Token Server: http://localhost:$TOKEN_SERVER_PORT"
 echo "  - Voice Agent: Full STT/TTS/VAD capabilities"
 echo "  - HTML Client: http://localhost:$TOKEN_SERVER_PORT/client"
@@ -112,57 +121,61 @@ echo ""
 # Clean logs
 rm -f "$BACKEND_LOG" "$TOKEN_LOG" "$AGENT_LOG"
 
-# Kill ALL existing MIRA processes first (VERY aggressive cleanup)
-echo -e "${YELLOW}Stopping any existing MIRA services (checking system-wide)...${NC}"
+# Kill only THIS user's MIRA processes (by directory and port)
+echo -e "${YELLOW}Stopping existing services for this developer (${DEVELOPER_NAME:-default})...${NC}"
 
-# First, check if any processes exist
-EXISTING_PROCESSES=$(ps aux | grep -E "agent.py.*dev|uvicorn.*api.main|token_server.py" | grep -v grep | wc -l)
-if [ $EXISTING_PROCESSES -gt 0 ]; then
-    echo -e "${YELLOW}Found $EXISTING_PROCESSES existing MIRA processes, killing them...${NC}"
-    ps aux | grep -E "agent.py.*dev|uvicorn.*api.main|token_server.py" | grep -v grep | awk '{print $2}' | xargs -r echo "  PIDs:"
-    
-    # Kill with -9 to ensure they die
-    pkill -9 -f "agent.py.*dev" 2>/dev/null || true
-    pkill -9 -f "uvicorn.*api.main:app" 2>/dev/null || true
-    pkill -9 -f "token_server.py" 2>/dev/null || true
-    sleep 3
-    
-    # Verify they're dead
-    REMAINING=$(ps aux | grep -E "agent.py.*dev|uvicorn.*api.main|token_server.py" | grep -v grep | wc -l)
-    if [ $REMAINING -gt 0 ]; then
-        echo -e "${RED}Warning: $REMAINING processes still running!${NC}"
-        ps aux | grep -E "agent.py.*dev|uvicorn.*api.main|token_server.py" | grep -v grep
-        echo -e "${YELLOW}Attempting force kill with sudo...${NC}"
-        sudo pkill -9 -f "agent.py.*dev" 2>/dev/null || true
-        sudo pkill -9 -f "uvicorn.*api.main:app" 2>/dev/null || true
-        sudo pkill -9 -f "token_server.py" 2>/dev/null || true
-        sleep 2
-    fi
+# Kill token server on THIS specific port only
+if lsof -ti:$TOKEN_SERVER_PORT > /dev/null 2>&1; then
+    TOKEN_PIDS=$(lsof -ti:$TOKEN_SERVER_PORT)
+    echo -e "${YELLOW}  Killing token server on port $TOKEN_SERVER_PORT (PIDs: $TOKEN_PIDS)${NC}"
+    kill -9 $TOKEN_PIDS 2>/dev/null || true
+fi
+
+# Kill agent.py processes running from THIS directory only
+AGENT_PIDS=$(lsof +D "$SCRIPT_DIR" 2>/dev/null | grep "python.*agent.py" | awk '{print $2}' | sort -u)
+if [ ! -z "$AGENT_PIDS" ]; then
+    echo -e "${YELLOW}  Killing agents from this directory (PIDs: $AGENT_PIDS)${NC}"
+    echo "$AGENT_PIDS" | xargs -r kill -9 2>/dev/null || true
+fi
+
+# Kill backend processes running from THIS project's backend directory
+BACKEND_PIDS=$(lsof +D "$BACKEND_DIR" 2>/dev/null | grep "python.*uvicorn" | awk '{print $2}' | sort -u)
+if [ ! -z "$BACKEND_PIDS" ]; then
+    echo -e "${YELLOW}  Killing backend from this directory (PIDs: $BACKEND_PIDS)${NC}"
+    echo "$BACKEND_PIDS" | xargs -r kill -9 2>/dev/null || true
+fi
+
+sleep 2
+
+# Verify cleanup
+REMAINING=$(ps aux | grep -E "agent.py.*dev|uvicorn.*api.main|token_server.py" | grep "$SCRIPT_DIR\|$BACKEND_DIR\|:$TOKEN_SERVER_PORT" | grep -v grep | wc -l)
+if [ $REMAINING -gt 0 ]; then
+    echo -e "${YELLOW}  Warning: Some processes may still be running${NC}"
 else
-    echo -e "${GREEN}No existing MIRA processes found${NC}"
+    echo -e "${GREEN}  ✓ Cleanup complete${NC}"
 fi
 
 # Double-check ports are free
-if check_port 8080; then
-    echo -e "${YELLOW}Port 8080 still in use, force killing...${NC}"
-    fuser -k 8080/tcp 2>/dev/null || true
+if check_port $BACKEND_PORT; then
+    echo -e "${YELLOW}Port $BACKEND_PORT still in use, force killing...${NC}"
+    fuser -k $BACKEND_PORT/tcp 2>/dev/null || true
     sleep 1
 fi
 
-if check_port 8000; then
-    echo -e "${YELLOW}Port 8000 still in use, force killing...${NC}"
-    fuser -k 8000/tcp 2>/dev/null || true
+if check_port $TOKEN_SERVER_PORT; then
+    echo -e "${YELLOW}Port $TOKEN_SERVER_PORT still in use, force killing...${NC}"
+    fuser -k ${TOKEN_SERVER_PORT}/tcp 2>/dev/null || true
     sleep 1
 fi
 
 # Start Backend
 echo -e "${BLUE}Starting Backend API...${NC}"
 cd "$BACKEND_DIR"
-python3 -m uvicorn api.main:app --host 0.0.0.0 --port 8080 > "$BACKEND_LOG" 2>&1 &
+python3 -m uvicorn api.main:app --host 0.0.0.0 --port $BACKEND_PORT > "$BACKEND_LOG" 2>&1 &
 BACKEND_PID=$!
 echo "Backend PID: $BACKEND_PID"
 
-wait_for_service "http://localhost:8080/health" "Backend API" || {
+wait_for_service "http://localhost:$BACKEND_PORT/health" "Backend API" || {
     echo -e "${RED}Backend failed. Check: $BACKEND_LOG${NC}"
     cleanup
 }
@@ -185,7 +198,8 @@ echo ""
 echo -e "${BLUE}Starting Voice Agent...${NC}"
 cd "$SCRIPT_DIR"
 # Force unbuffered output and verbose logging
-PYTHONUNBUFFERED=1 LIVEKIT_LOG_LEVEL=info stdbuf -oL -eL python3 -u agent.py dev 2>&1 | tee -a "$AGENT_LOG" &
+# Write directly to log file (backgrounded) so we can capture the Python PID correctly
+PYTHONUNBUFFERED=1 LIVEKIT_LOG_LEVEL=info stdbuf -oL -eL python3 -u agent.py dev >> "$AGENT_LOG" 2>&1 &
 AGENT_PID=$!
 echo "Agent PID: $AGENT_PID"
 
@@ -200,30 +214,35 @@ else
     cleanup
 fi
 
-# Critical: Verify ONLY ONE agent is running (catches duplicate processes)
-AGENT_COUNT=$(ps aux | grep -E "python.*agent.py.*dev" | grep -v grep | wc -l)
+# Critical: Verify ONLY ONE agent is running from THIS directory (catches duplicate processes)
+AGENT_PIDS_IN_DIR=$(lsof +D "$SCRIPT_DIR" 2>/dev/null | grep "python.*agent.py" | awk '{print $2}' | sort -u)
+AGENT_COUNT=$(echo "$AGENT_PIDS_IN_DIR" | grep -c . || echo 0)
+
 if [ $AGENT_COUNT -gt 1 ]; then
     echo ""
-    echo -e "${RED}⚠️  WARNING: Multiple agents detected ($AGENT_COUNT running)!${NC}"
+    echo -e "${RED}⚠️  WARNING: Multiple agents detected in this directory ($AGENT_COUNT running)!${NC}"
     echo -e "${RED}This will cause logs to not appear as agents compete for connections.${NC}"
     echo ""
-    echo "Running agents:"
-    ps aux | grep -E "python.*agent.py.*dev" | grep -v grep
+    echo "Running agents from $SCRIPT_DIR:"
+    if [ -n "$AGENT_PIDS_IN_DIR" ]; then
+        ps -p "$(echo "$AGENT_PIDS_IN_DIR" | tr '\n' ',')" -o pid,cmd | grep agent.py || true
+    fi
     echo ""
-    echo -e "${YELLOW}Killing all agents and restarting...${NC}"
-    pkill -9 -f "agent.py.*dev"
+    echo -e "${YELLOW}Killing all agents from this directory and restarting...${NC}"
+    echo "$AGENT_PIDS_IN_DIR" | xargs -r kill -9
     sleep 2
     
     # Restart agent
     cd "$SCRIPT_DIR"
-    PYTHONUNBUFFERED=1 LIVEKIT_LOG_LEVEL=info stdbuf -oL -eL python3 -u agent.py dev 2>&1 | tee -a "$AGENT_LOG" &
+    PYTHONUNBUFFERED=1 LIVEKIT_LOG_LEVEL=info stdbuf -oL -eL python3 -u agent.py dev >> "$AGENT_LOG" 2>&1 &
     AGENT_PID=$!
     sleep 3
     
-    # Re-check
-    AGENT_COUNT=$(ps aux | grep -E "python.*agent.py.*dev" | grep -v grep | wc -l)
+    # Re-check in this directory only
+    AGENT_PIDS_IN_DIR=$(lsof +D "$SCRIPT_DIR" 2>/dev/null | grep "python.*agent.py" | awk '{print $2}' | sort -u)
+    AGENT_COUNT=$(echo "$AGENT_PIDS_IN_DIR" | grep -c . || echo 0)
     if [ $AGENT_COUNT -ne 1 ]; then
-        echo -e "${RED}Still have $AGENT_COUNT agents! Manual cleanup required.${NC}"
+        echo -e "${RED}Still have $AGENT_COUNT agents in this directory! Manual cleanup required.${NC}"
         cleanup
     fi
     echo -e "${GREEN}✓ Now running with single agent (PID: $AGENT_PID)${NC}"
@@ -235,29 +254,15 @@ echo "==========================================================================
 echo -e "${GREEN}✓ All services running!${NC}"
 echo "============================================================================="
 echo ""
-echo "Next steps:"
-echo "  1. Open HTML client in browser (IMPORTANT: Use HTTP, not file://):"
-echo "     http://localhost:$TOKEN_SERVER_PORT/client"
+echo -e "${BLUE}Open this URL in your browser:${NC}"
 echo ""
-echo "  2. Click 'Connect to MIRA' to join the room"
+echo -e "   ${GREEN}http://localhost:$TOKEN_SERVER_PORT/client?port=$TOKEN_SERVER_PORT&api_port=$BACKEND_PORT${NC}"
 echo ""
-echo "  3. Test features:"
-echo "     - Voice conversation with MIRA"
-echo "     - Upload photos for virtual try-on"
-echo "     - Add items to closet"
-echo "     - Visualize outfits"
-echo ""
-echo "Logs:"
-echo "  Backend:      tail -f $BACKEND_LOG"
-echo "  Token Server: tail -f $TOKEN_LOG"
-echo "  Agent:        tail -f $AGENT_LOG"
-echo ""
-echo "Press CTRL+C to stop all services"
+echo "⏳ Waiting for agent to register with LiveKit Cloud (~15 seconds)..."
+echo "   (You'll see a clear ✅ AGENT READY message when you can connect)"
 echo "============================================================================="
-echo ""
-echo "📺 Conversation Log (your input and MIRA's responses will appear below):"
 echo ""
 
 # Follow agent log with unbuffered tail and grep
 # Show all important logs: user speech, MIRA responses, connections, errors, and agent status
-stdbuf -oL tail -f "$AGENT_LOG" | stdbuf -oL grep --line-buffered -E "USER SAID|MIRA SAYS|===|👤 PARTICIPANT|Speech (started|ended)|Processing with MiraController|VOICE AGENT|READY|⏳|Waiting|🚀|✓|❌|ERROR|WARN" || cat "$AGENT_LOG"
+stdbuf -oL tail -f "$AGENT_LOG" | stdbuf -oL grep --line-buffered -E "USER SAID|MIRA:|===|👤 PARTICIPANT|Speech (started|ended)|Processing with MiraController|VOICE AGENT|READY|⏳|Waiting|🚀|✓|❌|ERROR|WARN" || cat "$AGENT_LOG"

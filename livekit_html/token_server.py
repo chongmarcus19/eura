@@ -126,12 +126,14 @@ async def get_token(request: TokenRequest):
         # - canPublish: User can send audio/video
         # - canSubscribe: User can receive audio/video from others
         # - canPublishData: User can send data messages
+        # - agent: Request an agent to be dispatched to this room
         token.with_grants(api.VideoGrants(
             room_join=True,
             room=actual_room_name,
             can_publish=True,
             can_subscribe=True,
             can_publish_data=True,
+            agent=True,  # This triggers LiveKit to dispatch an agent
         ))
         
         # Generate JWT token (valid for 6 hours by default)
@@ -181,16 +183,16 @@ async def serve_client():
     if not html_path.exists():
         raise HTTPException(status_code=404, detail="Client HTML not found")
     
-    # Read HTML and inject the port
-    html_content = html_path.read_text()
-    port = os.getenv("TOKEN_SERVER_PORT", "8000")
+    # Get ports from environment
+    token_port = os.getenv("TOKEN_SERVER_PORT", "8765")
+    api_port = os.getenv("BACKEND_PORT", "8080")
     
-    # Inject port as URL parameter redirect
+    # Inject ports as URL parameter redirect
     redirect_html = f"""
     <!DOCTYPE html>
     <html>
     <head>
-        <meta http-equiv="refresh" content="0; url=/static-client?port={port}">
+        <meta http-equiv="refresh" content="0; url=/static-client?port={token_port}&api_port={api_port}">
     </head>
     <body>Redirecting...</body>
     </html>
@@ -220,7 +222,7 @@ if __name__ == "__main__":
     import uvicorn
     
     # Get port from environment variable (allows multiple devs to run simultaneously)
-    port = int(os.getenv("TOKEN_SERVER_PORT", "8000"))
+    port = int(os.getenv("TOKEN_SERVER_PORT", "8765"))
     
     # Run the server
     # In production, use: uvicorn token_server:app --host 0.0.0.0 --port {port}
