@@ -9,6 +9,7 @@ import sys
 import asyncio
 import logging
 import warnings
+import threading
 from pathlib import Path
 from dotenv import load_dotenv
 import base64
@@ -65,18 +66,19 @@ logging.getLogger('asyncio').setLevel(logging.CRITICAL)
 async def entrypoint(ctx: JobContext):
     """Voice + Camera agent entrypoint with STT, TTS, and image processing"""
     print(f"\n{'='*70}", flush=True)
-    print(f"🚀 VOICE AGENT STARTING FOR ROOM: {ctx.room.name}", flush=True)
+    print(f"🚀 NEW SESSION - Room: {ctx.room.name}", flush=True)
     print(f"{'='*70}\n", flush=True)
-    logger.info(f"🚀 Voice agent starting for room: {ctx.room.name}")
     
     # Connect to the room (subscribe to both audio and video)
     await ctx.connect(auto_subscribe=AutoSubscribe.SUBSCRIBE_ALL)
     
     # Wait for the first participant
-    print("⏳ Waiting for participant...", flush=True)
+    print("⏳ Waiting for participant to join...", flush=True)
     participant = await ctx.wait_for_participant()
-    print(f"👤 PARTICIPANT JOINED: {participant.identity}", flush=True)
-    logger.info(f"👤 Participant joined: {participant.identity}")
+    
+    print(f"\n{'='*70}", flush=True)
+    print(f"✅ CONNECTED! User: {participant.identity}", flush=True)
+    print(f"{'='*70}\n", flush=True)
     
     # Extract user_id from participant identity (format: "user-{uuid}")
     try:
@@ -878,14 +880,22 @@ if __name__ == "__main__":
         logger.error(f"❌ Missing environment variables: {', '.join(missing_vars)}")
         sys.exit(1)
     
-    logger.info("�️ Starting MIRA Voice Agent")
-    logger.info(f"LiveKit URL: {os.getenv('LIVEKIT_URL')}")
+    # Show clear ready message after agent has time to register with LiveKit Cloud
+    def show_ready_message():
+        import time
+        time.sleep(15)  # Wait for agent to fully register with LiveKit Cloud
+        print("\n" + "="*70, flush=True)
+        print("✅ AGENT READY - You can now connect from the HTML client!", flush=True)
+        print("="*70 + "\n", flush=True)
+        sys.stdout.flush()
+    
+    threading.Thread(target=show_ready_message, daemon=True).start()
     
     # Start the agent in single-process mode for better logging visibility
     cli.run_app(
         WorkerOptions(
             entrypoint_fnc=entrypoint,
-            job_executor_type=JobExecutorType.THREAD,  # Run in same process, not subprocess
-            initialize_process_timeout=120,  # Increase timeout for model loading
+            job_executor_type=JobExecutorType.THREAD,
+            initialize_process_timeout=120,
         )
     )
