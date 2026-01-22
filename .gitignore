@@ -7,6 +7,9 @@ USER_MODE_CAMERA_PLAN.md
 # Testing images
 testing_images/
 
+# Color palette prototype
+color_pallette/README.md
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
