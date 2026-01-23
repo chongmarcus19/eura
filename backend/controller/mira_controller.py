@@ -42,6 +42,8 @@ from services.computer_vision import (
     generate_image_embedding,
     generate_text_embedding
 )
+from services.photo_grading.metrics.visibility import check_visibility
+from services.photo_grading.metrics.completeness import check_completeness
 
 # Import database
 from services.storage import ClosetDatabase
@@ -2200,9 +2202,6 @@ Respond in JSON format:
             )
             
             # Check visibility and completeness thresholds BEFORE processing further
-            from services.photo_grading.metrics.visibility import check_visibility
-            from services.photo_grading.metrics.completeness import check_completeness
-            
             visibility_result = check_visibility(mask, frame.shape[:2])
             
             if not visibility_result["pass"] or visibility_result.get("skipped"):

@@ -259,18 +259,13 @@ livekit/generated_outfits/
 test_result.txt
 *.tmp
 
-# User data (embeddings, clothing images - these are large binary files)
+# User data (large binary files only)
 backend/data/embeddings/*.npy
 backend/data/text_embeddings/*.npy
-backend/data/clothing_images/
+backend/data/clothing_images/*.jpg
+backend/data/clothing_images/*.png
 backend/data/items/*.jpg
 backend/data/items/*.png
-
-# Keep structure but ignore content
-!backend/data/items/.gitkeep
-!backend/data/embeddings/.gitkeep
-!backend/data/text_embeddings/.gitkeep
-!backend/data/clothing_images/.gitkeep
 
 # Database files
 *.db

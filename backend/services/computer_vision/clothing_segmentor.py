@@ -16,6 +16,8 @@ import numpy as np
 from PIL import Image
 import cv2
 import logging
+from services.photo_grading.metrics.visibility import check_visibility
+from services.photo_grading.metrics.completeness import check_completeness
 
 # Get the backend directory path
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
@@ -360,9 +362,6 @@ class ClothingSegmentor:
             mask = (segmentation_map == class_id).astype(np.uint8) * 255
             
             # Check visibility threshold BEFORE processing further
-            from services.photo_grading.metrics.visibility import check_visibility
-            from services.photo_grading.metrics.completeness import check_completeness
-            
             visibility_result = check_visibility(mask, original_np.shape[:2])
             
             if not visibility_result["pass"]:
