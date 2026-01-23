@@ -17,7 +17,7 @@ from PIL import Image
 import cv2
 import logging
 from services.photo_grading.metrics.visibility import check_visibility
-from services.photo_grading.metrics.completeness import check_completeness
+from services.photo_grading.metrics.completeness import check_completeness_v2 as check_completeness
 
 # Get the backend directory path
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent

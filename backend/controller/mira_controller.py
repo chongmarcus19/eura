@@ -43,10 +43,11 @@ from services.computer_vision import (
     generate_text_embedding
 )
 from services.photo_grading.metrics.visibility import check_visibility
-from services.photo_grading.metrics.completeness import check_completeness
+from services.photo_grading.metrics.completeness import check_completeness_v2 as check_completeness
 
 # Import database
 from services.storage import ClosetDatabase
+from services.clothing_taxonomy import classify_clothing_item
 
 # Import LLM services
 from services.llm import OpenAIClient
@@ -422,23 +423,47 @@ class MiraController:
                 with open(item['display_path'], 'rb') as f:
                     display_image_data = f.read()
                 
+                # Extract semantic data
+                semantics = item['semantics']
+                base_type = semantics.get('base_type', 'clothing item')
+                formality = semantics.get('formality', 5)
+                base_category = semantics.get('base_category', 'unknown')
+                
+                # Use hierarchical classification to determine subcategory
+                category, subcategory = classify_clothing_item(base_type, formality)
+                
+                # Override category if classification returns something different
+                if category != base_category and base_category != 'unknown':
+                    # Keep the AI's base_category if it's more specific
+                    category = base_category
+                
+                logger.info(f"   Item: {base_type} (formality={formality}) → {category}/{subcategory}")
+                
                 # Save to database
                 item_id = self.db.add_item(
                     user_id=self.user_id,
-                    category=item['semantics'].get('base_category', 'unknown'),
-                    color=item['semantics'].get('color', 'unknown'),
-                    style=item['semantics'].get('style', 'casual'),
-                    season=item['semantics'].get('season', 'all-season'),
-                    material=item['semantics'].get('material', 'unknown'),
+                    category=category,
+                    color=semantics.get('color', 'unknown'),
+                    style=semantics.get('style', 'casual'),
+                    season=semantics.get('season', 'all-season'),
+                    material=semantics.get('material', 'unknown'),
                     image_data=image_data,
                     display_image_data=display_image_data,
                     image_embedding=item['image_embedding'],
                     text_embedding=item['text_embedding'],
-                    semantic_data=item['semantics']
+                    semantic_data=semantics
                 )
                 
-                display_name = item['semantics'].get('display_name', 'item')
-                logger.info(f"   ✅ Saved: {display_name} ({item_id})")
+                # Update with subcategory and formality
+                with self.db.get_connection() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute(
+                        "UPDATE closet_items SET subcategory = %s, formality = %s WHERE item_id = %s",
+                        (subcategory, formality, item_id)
+                    )
+                
+                display_name = semantics.get('display_name', 'item')
+                logger.info(f"   ✅ Saved {category} item {item_id} to closet")
                 
                 saved_items.append({
                     'item_id': item_id,

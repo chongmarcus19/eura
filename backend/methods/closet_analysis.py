@@ -27,17 +27,96 @@ class ClosetGapAnalyzer:
     6. Seasonal Coverage - Weather/season gaps
     """
     
-    # Benchmark: "Complete Wardrobe" minimums
-    CATEGORY_BENCHMARKS = {
-        'tops': 8,
-        'upper_clothes': 8,
-        'bottoms': 5,
-        'pants': 5,
-        'dresses': 2,
-        'dress': 2,
-        'outerwear': 2,
-        'shoes': 4,
-        'accessories': 3
+    # =============================================================================
+    # HIERARCHICAL BENCHMARKS (Category → Subcategory → Count)
+    # =============================================================================
+    
+    # Male wardrobe benchmarks (simpler, fewer categories)
+    SUBCATEGORY_BENCHMARKS_MALE = {
+        'upper_clothes': {
+            'outerwear': 2,      # Blazer/jacket for professional settings
+            'shirts': 4,         # Dress shirts and casual button-downs
+            'tees': 3,           # Basic t-shirts
+            'tanks': 1,          # Optional: athletic/summer
+            'knitwear': 2        # Sweaters/hoodies
+        },
+        'pants': {
+            'formal': 2,         # Dress pants for work
+            'casual': 3,         # Jeans and chinos
+            'athletic': 2,       # Joggers/sweatpants
+            'shorts': 2          # Summer essential
+        },
+        'shoes': {
+            'athletic': 2,       # Sneakers/running shoes
+            'casual': 2,         # Everyday shoes
+            'formal': 1,         # Dress shoes
+            'boots': 1           # Optional
+        },
+        'accessories': 1,        # Basic accessories (not subcategorized)
+    }
+    
+    # Female wardrobe benchmarks (more complex, more variety needed)
+    SUBCATEGORY_BENCHMARKS_FEMALE = {
+        'upper_clothes': {
+            'outerwear': 3,      # More variety: blazer, casual jacket, coat
+            'shirts': 5,         # Blouses and dress shirts
+            'tees': 3,           # Basic t-shirts
+            'tanks': 2,          # Tank tops for layering
+            'knitwear': 3        # Sweaters/cardigans
+        },
+        'pants': {
+            'formal': 2,         # Dress pants
+            'casual': 3,         # Jeans and casual pants
+            'athletic': 2,       # Leggings/joggers
+            'shorts': 2          # Various styles
+        },
+        'dresses': {
+            'casual': 2,         # Sundresses, casual dresses
+            'formal': 2,         # Cocktail/evening dresses
+            'work': 2            # Professional dresses
+        },
+        'skirts': {
+            'casual': 2,         # Casual skirts
+            'formal': 1          # Pencil skirts
+        },
+        'shoes': {
+            'athletic': 2,       # Sneakers
+            'casual': 3,         # More variety needed
+            'formal': 2,         # Heels/dress shoes
+            'boots': 2           # Ankle and taller boots
+        },
+        'accessories': 5,        # More accessories for variety (not subcategorized)
+        'bags': 3                # Handbags, casual bags, work bag (not subcategorized)
+    }
+    
+    # Neutral/default benchmarks
+    SUBCATEGORY_BENCHMARKS = {
+        'upper_clothes': {
+            'outerwear': 2,
+            'shirts': 4,
+            'tees': 3,
+            'tanks': 1,
+            'knitwear': 2
+        },
+        'pants': {
+            'formal': 2,
+            'casual': 3,
+            'athletic': 2,
+            'shorts': 2
+        },
+        'dresses': {
+            'casual': 1,
+            'formal': 1,
+            'work': 1
+        },
+        'shoes': {
+            'athletic': 2,
+            'casual': 2,
+            'formal': 1,
+            'boots': 1
+        },
+        'accessories': 3,        # Not subcategorized
+        'bags': 2                # Not subcategorized
     }
     
     # Essential basics every closet should have
@@ -85,7 +164,7 @@ class ClosetGapAnalyzer:
             user_id: User ID
             db: ClosetDatabase instance
             style_dna: Optional user style DNA (color preferences, etc.)
-            user_preferences: Optional user preferences (lifestyle, etc.)
+            user_preferences: Optional user preferences (lifestyle, gender, etc.)
             
         Returns:
             {
@@ -99,6 +178,19 @@ class ClosetGapAnalyzer:
         """
         logger.info(f"[ClosetGapAnalysis] Starting analysis for user {user_id[:8]}...")
         
+        # Get gender from user preferences to adjust benchmarks
+        gender = user_preferences.get('gender', 'neutral') if user_preferences else 'neutral'
+        
+        # Select appropriate benchmarks based on gender
+        if gender.lower() in ['female', 'woman', 'f']:
+            benchmarks = self.SUBCATEGORY_BENCHMARKS_FEMALE
+        elif gender.lower() in ['male', 'man', 'm']:
+            benchmarks = self.SUBCATEGORY_BENCHMARKS_MALE
+        else:
+            benchmarks = self.SUBCATEGORY_BENCHMARKS
+        
+        logger.debug(f"[ClosetGapAnalysis] Using {gender} benchmarks with subcategories")
+        
         # Get all active items
         items = db.get_user_items(user_id, lifecycle_states=['ACTIVE'])
         logger.info(f"[ClosetGapAnalysis] Found {len(items)} active items")
@@ -110,7 +202,7 @@ class ClosetGapAnalyzer:
         gaps = []
         
         # 1. Category Coverage
-        category_gaps = self._analyze_category_coverage(items)
+        category_gaps = self._analyze_category_coverage(items, benchmarks)
         gaps.extend(category_gaps)
         
         # 2. Color Diversity
@@ -162,30 +254,74 @@ class ClosetGapAnalyzer:
             "stats": stats
         }
     
-    def _analyze_category_coverage(self, items: List[Dict]) -> List[Dict]:
-        """Check if user has enough items in each category."""
+    def _analyze_category_coverage(self, items: List[Dict], benchmarks: Dict[str, Any]) -> List[Dict]:
+        """
+        Check if user has enough items in each category and subcategory.
+        Now supports hierarchical benchmarks: category → subcategory → count
+        """
         gaps = []
-        category_counts = Counter(item.get('category', 'unknown').lower() for item in items)
         
-        logger.debug(f"[CategoryCoverage] Counts: {dict(category_counts)}")
-        
-        for category, benchmark in self.CATEGORY_BENCHMARKS.items():
-            current = category_counts.get(category, 0)
-            if current < benchmark:
-                deficit = benchmark - current
-                severity = 'high' if current == 0 else 'medium' if current < benchmark / 2 else 'low'
+        # Count items by category and subcategory
+        category_subcategory_counts = {}
+        for item in items:
+            category = (item.get('category') or '').lower()
+            subcategory = (item.get('subcategory') or 'uncategorized').lower()
+            
+            if not category:
+                continue
                 
-                gaps.append({
-                    "type": "category",
-                    "category": category,
-                    "severity": severity,
-                    "description": f"Only {current} {category} - need {deficit} more for variety",
-                    "recommendations": self._get_category_recommendations(category, deficit),
-                    "impact": f"Limited {category} options restrict outfit choices",
-                    "priorityScore": (deficit * 10) + (20 if current == 0 else 0),
-                    "currentCount": current,
-                    "targetCount": benchmark
-                })
+            if category not in category_subcategory_counts:
+                category_subcategory_counts[category] = Counter()
+            category_subcategory_counts[category][subcategory] += 1
+        
+        logger.debug(f"[CategoryCoverage] Hierarchical counts: {dict(category_subcategory_counts)}")
+        
+        # Check each category in benchmarks
+        for category, category_benchmark in benchmarks.items():
+            # Handle both flat (int) and hierarchical (dict) benchmarks
+            if isinstance(category_benchmark, int):
+                # Flat benchmark: just count total items in category
+                total_count = sum(category_subcategory_counts.get(category, {}).values())
+                
+                if total_count < category_benchmark:
+                    deficit = category_benchmark - total_count
+                    severity = 'high' if total_count == 0 else 'medium' if total_count < category_benchmark / 2 else 'low'
+                    
+                    gaps.append({
+                        "type": "category",
+                        "category": category,
+                        "severity": severity,
+                        "description": f"Only {total_count} {category} - need {deficit} more for variety",
+                        "recommendations": self._get_category_recommendations(category, deficit),
+                        "impact": f"Limited {category} options restrict outfit choices",
+                        "priorityScore": (deficit * 10) + (20 if total_count == 0 else 0),
+                        "currentCount": total_count,
+                        "targetCount": category_benchmark
+                    })
+            
+            elif isinstance(category_benchmark, dict):
+                # Hierarchical benchmark: check each subcategory
+                subcategory_counts = category_subcategory_counts.get(category, {})
+                
+                for subcategory, benchmark_count in category_benchmark.items():
+                    current_count = subcategory_counts.get(subcategory, 0)
+                    
+                    if current_count < benchmark_count:
+                        deficit = benchmark_count - current_count
+                        severity = 'high' if current_count == 0 else 'medium' if current_count < benchmark_count / 2 else 'low'
+                        
+                        gaps.append({
+                            "type": "subcategory",
+                            "category": category,
+                            "subcategory": subcategory,
+                            "severity": severity,
+                            "description": f"Only {current_count} {subcategory} ({category}) - need {deficit} more",
+                            "recommendations": self._get_subcategory_recommendations(category, subcategory, deficit),
+                            "impact": f"Missing {subcategory} limits outfit versatility",
+                            "priorityScore": (deficit * 10) + (20 if current_count == 0 else 0),
+                            "currentCount": current_count,
+                            "targetCount": benchmark_count
+                        })
         
         return gaps
     
@@ -274,8 +410,8 @@ class ClosetGapAnalyzer:
         lifestyle = user_preferences.get('lifestyle', 'general') if user_preferences else 'general'
         
         for occasion, (min_form, max_form) in self.FORMALITY_OCCASIONS.items():
-            # Count items in this formality range
-            items_in_range = [f for f in formality_levels if min_form <= f < max_form]
+            # Count items in this formality range (inclusive on both ends)
+            items_in_range = [f for f in formality_levels if min_form <= f <= max_form]
             
             # Determine if this occasion is needed based on lifestyle
             is_needed = self._is_occasion_needed(occasion, lifestyle)
@@ -515,21 +651,26 @@ class ClosetGapAnalyzer:
     def _identify_strengths(self, items: List[Dict], gaps: List[Dict]) -> List[str]:
         """Identify what's working well."""
         strengths = []
-        category_counts = Counter(item.get('category', 'unknown').lower() for item in items)
         
-        # Check categories with good coverage
-        for category, benchmark in self.CATEGORY_BENCHMARKS.items():
-            count = category_counts.get(category, 0)
-            if count >= benchmark:
-                strengths.append(f"Good variety of {category}")
+        # Count by category and subcategory
+        category_counts = Counter(item.get('category', '').lower() for item in items if item.get('category'))
+        category_subcategory_counts = {}
+        for item in items:
+            category = (item.get('category') or '').lower()
+            subcategory = (item.get('subcategory') or '').lower()
+            if category and subcategory:
+                if category not in category_subcategory_counts:
+                    category_subcategory_counts[category] = Counter()
+                category_subcategory_counts[category][subcategory] += 1
+        
+        # Check categories with good variety (>= 3 different subcategories)
+        for category, subcategories in category_subcategory_counts.items():
+            if len(subcategories) >= 3:
+                strengths.append(f"Great {category} variety ({len(subcategories)} types)")
         
         # Check formality coverage
-        formality_levels = [
-            item.get('semantic_data', {}).get('formality')
-            for item in items
-            if item.get('semantic_data', {}).get('formality') is not None
-        ]
-        if formality_levels:
+        formality_levels = [item.get('formality') for item in items if item.get('formality')]
+        if formality_levels and len(formality_levels) > 5:
             if max(formality_levels) - min(formality_levels) >= 5:
                 strengths.append("Wide formality range (casual to formal)")
         
@@ -620,6 +761,45 @@ class ClosetGapAnalyzer:
         if basics:
             return basics[:count]
         return [f"{category} item"] * min(count, 3)
+    
+    def _get_subcategory_recommendations(self, category: str, subcategory: str, count: int) -> List[str]:
+        """Get specific recommendations for a category/subcategory combination."""
+        recommendations_map = {
+            'upper_clothes': {
+                'outerwear': ['blazer', 'casual jacket', 'cardigan'],
+                'shirts': ['white dress shirt', 'blue button-down', 'casual shirt'],
+                'tees': ['white t-shirt', 'black t-shirt', 'gray t-shirt'],
+                'tanks': ['basic tank top', 'athletic tank'],
+                'knitwear': ['crewneck sweater', 'hoodie', 'cardigan']
+            },
+            'pants': {
+                'formal': ['black dress pants', 'navy slacks', 'charcoal trousers'],
+                'casual': ['dark jeans', 'khaki chinos', 'blue jeans'],
+                'athletic': ['black joggers', 'sweatpants', 'leggings'],
+                'shorts': ['chino shorts', 'athletic shorts', 'denim shorts']
+            },
+            'dresses': {
+                'casual': ['sundress', 'maxi dress', 't-shirt dress'],
+                'formal': ['little black dress', 'cocktail dress', 'evening gown'],
+                'work': ['sheath dress', 'shift dress', 'wrap dress']
+            },
+            'skirts': {
+                'casual': ['denim skirt', 'midi skirt', 'maxi skirt'],
+                'formal': ['pencil skirt', 'a-line skirt', 'pleated skirt']
+            },
+            'shoes': {
+                'athletic': ['white sneakers', 'running shoes', 'trainers'],
+                'casual': ['loafers', 'slip-ons', 'sandals'],
+                'formal': ['dress shoes', 'heels', 'oxfords'],
+                'boots': ['ankle boots', 'chelsea boots', 'knee-high boots']
+            }
+        }
+        
+        if category in recommendations_map and subcategory in recommendations_map[category]:
+            items = recommendations_map[category][subcategory]
+            return items[:count]
+        
+        return [f"{subcategory} {category}"] * min(count, 3)
     
     def _get_occasion_recommendations(self, occasion: str) -> List[str]:
         """Get recommendations for specific occasions."""

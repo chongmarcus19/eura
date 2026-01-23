@@ -19,8 +19,8 @@ try:
         check_completeness
     )
 except ImportError:
-    from config import GradingConfig
-    from metrics import (
+    from services.photo_grading.config import GradingConfig
+    from services.photo_grading.metrics import (
         check_blur,
         check_lighting,
         check_resolution,

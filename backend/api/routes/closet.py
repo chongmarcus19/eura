@@ -26,6 +26,7 @@ from api.schemas import (
 from api.auth import get_current_user
 from services.storage.closet_db import ClosetDatabase
 from services.llm import OpenAIClient
+from services.clothing_taxonomy import classify_clothing_item
 from services.computer_vision import (
     generate_image_embedding,
     generate_text_embedding
@@ -422,17 +423,21 @@ async def create_item(
         semantic_data=semantic_data
     )
     
-    # Update additional fields
+    # Update additional fields including formality
     with db.get_connection() as conn:
         cursor = conn.cursor()
+        
+        # Extract formality if available in semantic_data
+        formality = semantic_data.get('formality', 5) if semantic_data else 5
+        
         cursor.execute("""
             UPDATE closet_items 
             SET name = %s, subcategory = %s, brand = %s, size = %s,
-                purchase_date = %s, purchase_price = %s, notes = %s
+                purchase_date = %s, purchase_price = %s, notes = %s, formality = %s
             WHERE item_id = %s
         """, (
             request.name, request.subcategory, request.brand, request.size,
-            request.purchase_date, request.purchase_price, request.notes,
+            request.purchase_date, request.purchase_price, request.notes, formality,
             item_id
         ))
     
@@ -524,14 +529,25 @@ async def upload_item(
         semantic_data=semantic_data
     )
     
-    # Update name if provided
-    if name:
+    # Update name and subcategory if provided
+    if name or subcategory:
         with db.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                "UPDATE closet_items SET name = %s WHERE item_id = %s",
-                (name, item_id)
-            )
+            if name and subcategory:
+                cursor.execute(
+                    "UPDATE closet_items SET name = %s, subcategory = %s WHERE item_id = %s",
+                    (name, subcategory, item_id)
+                )
+            elif name:
+                cursor.execute(
+                    "UPDATE closet_items SET name = %s WHERE item_id = %s",
+                    (name, item_id)
+                )
+            elif subcategory:
+                cursor.execute(
+                    "UPDATE closet_items SET subcategory = %s WHERE item_id = %s",
+                    (subcategory, item_id)
+                )
     
     # Get created item
     item = db.get_item(item_id)
@@ -976,26 +992,25 @@ async def analyze_image(
         
         semantics = result.get('semantics', {})
         
-        # Map to response format
-        category_mapping = {
-            'shirt': 'Tops', 't-shirt': 'Tops', 'blouse': 'Tops', 'sweater': 'Tops',
-            'hoodie': 'Tops', 'jacket': 'Outerwear', 'coat': 'Outerwear',
-            'pants': 'Bottoms', 'jeans': 'Bottoms', 'trousers': 'Bottoms',
-            'shorts': 'Bottoms', 'skirt': 'Bottoms',
-            'dress': 'Dresses', 'gown': 'Dresses',
-            'shoes': 'Shoes', 'sneakers': 'Shoes', 'boots': 'Shoes',
-            'sandals': 'Shoes', 'heels': 'Shoes',
-            'hat': 'Accessories', 'bag': 'Accessories', 'belt': 'Accessories',
-            'watch': 'Accessories', 'jewelry': 'Accessories', 'scarf': 'Accessories'
+        # Extract item type and formality for classification
+        item_type = semantics.get('type', '')
+        formality = semantics.get('formality', 5)
+        
+        # Use hierarchical classification system
+        category, subcategory = classify_clothing_item(item_type, formality)
+        
+        # Map internal category to frontend display format
+        category_display_mapping = {
+            'upper_clothes': 'Tops',
+            'pants': 'Bottoms',
+            'dresses': 'Dresses',
+            'skirts': 'Skirts',
+            'shoes': 'Shoes',
+            'accessories': 'Accessories',
+            'bags': 'Bags'
         }
         
-        item_type = semantics.get('type', '').lower()
-        suggested_category = 'Tops'  # Default
-        
-        for key, cat in category_mapping.items():
-            if key in item_type:
-                suggested_category = cat
-                break
+        suggested_category = category_display_mapping.get(category, 'Tops')
         
         # Determine occasions
         style = semantics.get('style', '').lower()
@@ -1029,7 +1044,8 @@ async def analyze_image(
             "success": True,
             "data": {
                 "suggestedCategory": suggested_category,
-                "suggestedSubcategory": semantics.get('type', ''),
+                "suggestedSubcategory": subcategory,
+                "suggestedType": item_type,  # Keep the specific type
                 "suggestedColor": semantics.get('primary_color', ''),
                 "suggestedSecondaryColor": semantics.get('secondary_color'),
                 "suggestedPattern": semantics.get('pattern', 'Solid'),
@@ -1037,6 +1053,7 @@ async def analyze_image(
                 "suggestedMaterial": semantics.get('material'),
                 "suggestedOccasions": occasions,
                 "suggestedSeasons": seasons,
+                "suggestedFormality": formality,
                 "confidence": 0.85
             }
         }

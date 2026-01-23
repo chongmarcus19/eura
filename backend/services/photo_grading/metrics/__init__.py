@@ -7,7 +7,7 @@ from .lighting import check_lighting
 from .resolution import check_resolution
 from .visibility import check_visibility
 from .recognition import check_recognition
-from .completeness import check_completeness
+from .completeness import check_completeness_v2 as check_completeness
 
 __all__ = [
     'check_blur',
