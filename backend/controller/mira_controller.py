@@ -2517,8 +2517,19 @@ Respond in JSON format:
             for i, item in enumerate(processed_items, 1):
                 try:
                     semantics = item['semantics']
-                    category = semantics.get('base_category', 'unknown')
-                    logger.info(f"   Item {i}: category={category}, color={semantics.get('color')}")
+                    base_type = semantics.get('base_type', 'clothing item')
+                    formality = semantics.get('formality', 5)
+                    base_category = semantics.get('base_category', 'unknown')
+                    
+                    # Use hierarchical classification to determine subcategory
+                    category, subcategory = classify_clothing_item(base_type, formality)
+                    
+                    # Override category if classification returns something different
+                    if category != base_category and base_category != 'unknown':
+                        # Keep the AI's base_category if it's more specific
+                        category = base_category
+                    
+                    logger.info(f"   Item {i}: {base_type} (formality={formality}) → {category}/{subcategory}, color={semantics.get('color')}")
                     
                     # Read backend and display images from disk
                     with open(item['backend_path'], 'rb') as f:
@@ -2540,6 +2551,14 @@ Respond in JSON format:
                         text_embedding=item['text_embedding'],
                         semantic_data=semantics
                     )
+                    
+                    # Update with subcategory and formality
+                    with self.db.get_connection() as conn:
+                        cursor = conn.cursor()
+                        cursor.execute(
+                            "UPDATE closet_items SET subcategory = %s, formality = %s WHERE item_id = %s",
+                            (subcategory, formality, item_id)
+                        )
                     
                     saved_items.append({
                         'item_id': item_id,
