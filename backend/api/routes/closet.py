@@ -1162,3 +1162,66 @@ async def analyze_and_add_items(
             detail=f"Analysis failed: {str(e)}",
             headers={"X-Error-Code": "ANALYSIS_FAILED"}
         )
+
+
+# =============================================================================
+# CLOSET GAP ANALYSIS
+# =============================================================================
+
+@router.get("/gaps", response_model=ApiResponse)
+async def get_closet_gaps(
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Analyze closet for gaps and provide shopping recommendations.
+    
+    Analyzes wardrobe across 6 dimensions:
+    - Category coverage (missing essentials)
+    - Color diversity (neutrals, palette)
+    - Occasion readiness (formality-based)
+    - Item versatility (outfit combinations)
+    - Usage patterns (high-wear items)
+    - Seasonal coverage (weather readiness)
+    
+    Returns actionable gaps with purchase recommendations.
+    """
+    try:
+        user_id = current_user["user_id"]
+        logger.info(f"[GapAnalysis] Starting for user {user_id[:8]}...")
+        
+        # Get user's style DNA for color preferences
+        from api.models import StyleDNAModel
+        style_dna_model = StyleDNAModel(db=db)
+        style_dna = style_dna_model.get_style_dna(user_id)
+        
+        # Get user preferences for lifestyle context
+        from api.models import UserModel
+        user_model = UserModel(db=db)
+        user = user_model.get_user_by_id(user_id)
+        user_preferences = user.get('preferences', {}) if user else {}
+        
+        # Run gap analysis
+        from methods.closet_analysis import ClosetGapAnalyzer
+        analyzer = ClosetGapAnalyzer()
+        gap_report = analyzer.analyze_closet_gaps(
+            user_id=user_id,
+            db=db,
+            style_dna=style_dna,
+            user_preferences=user_preferences
+        )
+        
+        logger.info(f"[GapAnalysis] Complete - Score: {gap_report['overallScore']}, {len(gap_report['gaps'])} gaps found")
+        
+        return {
+            "success": True,
+            "data": gap_report,
+            "message": f"Found {len(gap_report['gaps'])} areas for improvement"
+        }
+        
+    except Exception as e:
+        logger.error(f"[GapAnalysis] Failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e),
+            headers={"X-Error-Code": "GAP_ANALYSIS_FAILED"}
+        )
