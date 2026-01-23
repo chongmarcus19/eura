@@ -2122,11 +2122,21 @@ Respond in JSON format:
             temp_output_dir = "/tmp/mira_segmented_items"
             Path(temp_output_dir).mkdir(exist_ok=True)
             
-            item_paths = self.clothing_segmentor.extract_clothing_items(
+            extraction_result = self.clothing_segmentor.extract_clothing_items(
                 original_image,
                 segmentation_map,
                 temp_output_dir
             )
+            
+            # Handle new dict format (backward compatible)
+            if isinstance(extraction_result, dict):
+                item_paths = extraction_result.get('extracted_items', [])
+                rejected_items = extraction_result.get('rejected_items', [])
+                if rejected_items:
+                    logger.debug(f"Rejected {len(rejected_items)} items during extraction")
+            else:
+                # Fallback for old list format
+                item_paths = extraction_result
             
             if not item_paths:
                 logger.warning("No clothing items extracted")
@@ -2356,11 +2366,21 @@ Respond in JSON format:
             temp_output_dir = "/tmp/mira_segmented_items"
             Path(temp_output_dir).mkdir(exist_ok=True)
             
-            item_paths = self.clothing_segmentor.extract_clothing_items(
+            extraction_result = self.clothing_segmentor.extract_clothing_items(
                 original_image,
                 segmentation_map,
                 temp_output_dir
             )
+            
+            # Handle new dict format (backward compatible)
+            if isinstance(extraction_result, dict):
+                item_paths = extraction_result.get('extracted_items', [])
+                rejected_items = extraction_result.get('rejected_items', [])
+                if rejected_items:
+                    logger.debug(f"Rejected {len(rejected_items)} items during extraction")
+            else:
+                # Fallback for old list format
+                item_paths = extraction_result
             
             if not item_paths:
                 logger.warning("No clothing items extracted")
