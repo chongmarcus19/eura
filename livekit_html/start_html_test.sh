@@ -149,7 +149,7 @@ sleep 2
 
 # Verify cleanup
 REMAINING=$(ps aux | grep -E "agent.py.*dev|uvicorn.*api.main|token_server.py" | grep "$SCRIPT_DIR\|$BACKEND_DIR\|:$TOKEN_SERVER_PORT" | grep -v grep | wc -l)
-if [ $REMAINING -gt 0 ]; then
+if [ "$REMAINING" -gt 0 ]; then
     echo -e "${YELLOW}  Warning: Some processes may still be running${NC}"
 else
     echo -e "${GREEN}  ✓ Cleanup complete${NC}"
@@ -216,9 +216,9 @@ fi
 
 # Critical: Verify ONLY ONE agent is running from THIS directory (catches duplicate processes)
 AGENT_PIDS_IN_DIR=$(lsof +D "$SCRIPT_DIR" 2>/dev/null | grep "python.*agent.py" | awk '{print $2}' | sort -u)
-AGENT_COUNT=$(echo "$AGENT_PIDS_IN_DIR" | grep -c . || echo 0)
+AGENT_COUNT=$(echo "$AGENT_PIDS_IN_DIR" | grep -c . 2>/dev/null || echo 0)
 
-if [ $AGENT_COUNT -gt 1 ]; then
+if [ "$AGENT_COUNT" -gt 1 ]; then
     echo ""
     echo -e "${RED}⚠️  WARNING: Multiple agents detected in this directory ($AGENT_COUNT running)!${NC}"
     echo -e "${RED}This will cause logs to not appear as agents compete for connections.${NC}"
@@ -240,8 +240,8 @@ if [ $AGENT_COUNT -gt 1 ]; then
     
     # Re-check in this directory only
     AGENT_PIDS_IN_DIR=$(lsof +D "$SCRIPT_DIR" 2>/dev/null | grep "python.*agent.py" | awk '{print $2}' | sort -u)
-    AGENT_COUNT=$(echo "$AGENT_PIDS_IN_DIR" | grep -c . || echo 0)
-    if [ $AGENT_COUNT -ne 1 ]; then
+    AGENT_COUNT=$(echo "$AGENT_PIDS_IN_DIR" | grep -c . 2>/dev/null || echo 0)
+    if [ "$AGENT_COUNT" -ne 1 ]; then
         echo -e "${RED}Still have $AGENT_COUNT agents in this directory! Manual cleanup required.${NC}"
         cleanup
     fi

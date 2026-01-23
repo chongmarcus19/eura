@@ -2199,6 +2199,37 @@ Respond in JSON format:
                 threshold=0.4
             )
             
+            # Check visibility and completeness thresholds BEFORE processing further
+            from services.photo_grading.metrics.visibility import check_visibility
+            from services.photo_grading.metrics.completeness import check_completeness
+            
+            visibility_result = check_visibility(mask, frame.shape[:2])
+            
+            if not visibility_result["pass"] or visibility_result.get("skipped"):
+                # If visibility check fails or was skipped (no mask), reject item
+                if not visibility_result.get("skipped"):
+                    logger.warning(f"Item rejected - visibility check failed: {visibility_result['feedback']}")
+                    logger.info(f"   Visibility ratio: {visibility_result.get('raw_value', 0):.2%}")
+                else:
+                    logger.warning("Item rejected - no mask available for visibility check")
+                return []
+            
+            logger.info(f"✅ Visibility check passed: {visibility_result.get('raw_value', 0):.2%} of frame")
+            
+            # Check if item is cut off at edges (using truncation-based scoring)
+            completeness_result = check_completeness(mask, frame.shape[:2])
+            
+            if not completeness_result["pass"]:
+                logger.warning(f"Item rejected - completeness check failed: {completeness_result['feedback']}")
+                edge_analysis = completeness_result.get('raw_value', {})
+                truncation_score = edge_analysis.get('truncation_score', 0)
+                contributing = edge_analysis.get('contributing_edges', [])
+                if contributing:
+                    logger.info(f"   Truncation score: {truncation_score:.3f}, edges: {', '.join(contributing)}")
+                return []
+            
+            logger.info(f"✅ Completeness check passed - item not cut off")
+            
             # Crop clothing item
             cutout = self.clipseg.crop_clothing_item(image_array, mask)
             

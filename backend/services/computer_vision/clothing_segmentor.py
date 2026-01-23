@@ -359,6 +359,39 @@ class ClothingSegmentor:
             # Create mask for this clothing item
             mask = (segmentation_map == class_id).astype(np.uint8) * 255
             
+            # Check visibility threshold BEFORE processing further
+            from services.photo_grading.metrics.visibility import check_visibility
+            from services.photo_grading.metrics.completeness import check_completeness
+            
+            visibility_result = check_visibility(mask, original_np.shape[:2])
+            
+            if not visibility_result["pass"]:
+                # Item doesn't meet visibility threshold - skip it
+                logger.info(f"   ⚠️  {label} rejected - visibility {visibility_result.get('raw_value', 0):.2%} below threshold")
+                continue
+            
+            logger.info(f"   ✅ {label} passed visibility check: {visibility_result.get('raw_value', 0):.2%}")
+            
+            # Determine category for completeness check
+            category = 'upper_clothes' if class_id == 4 else ('pants' if class_id == 6 else None)
+            
+            # Check if item is cut off at edges (truncation-based scoring)
+            completeness_result = check_completeness(
+                mask, 
+                original_np.shape[:2], 
+                category=category
+            )
+            
+            if not completeness_result["pass"]:
+                edge_analysis = completeness_result.get('raw_value', {})
+                truncation_score = edge_analysis.get('truncation_score', 0)
+                contributing = edge_analysis.get('contributing_edges', [])
+                
+                logger.info(f"   ⚠️  {label} rejected - truncation score: {truncation_score:.3f} (edges: {', '.join(contributing)})")
+                continue
+            
+            logger.info(f"   ✅ {label} passed completeness check - not cut off")
+            
             # Check if the item has significant pixels
             if np.sum(mask > 0) > 100:  # Minimum 100 pixels
                 # Refine mask with morphology cleaning and edge feathering
