@@ -1,11 +1,3 @@
-"""
-Completeness Check V2 - Detect truncated clothing items using truncation scoring
-
-KEY IMPROVEMENT: Separates "zoom level" from "truncation"
-- Old approach: Used mask area % as "visibility" (conflated scale with completeness)
-- New approach: Compute truncation score based on edge contact + bbox behavior
-"""
-
 import numpy as np
 from typing import Dict, Optional, Tuple
 

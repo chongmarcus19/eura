@@ -15,6 +15,5 @@ __all__ = [
     'check_resolution',
     'check_visibility',
     'check_recognition',
-    'check_completeness',  # deprecated - use check_completeness_v2
-    'check_completeness_v2'
+    'check_completeness'
 ]
