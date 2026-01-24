@@ -35,7 +35,8 @@ CLOTHING_TAXONOMY = {
             'polo_shirt', 'henley', 'long_sleeve_tee'
         ],
         'tanks': [
-            'tank_top', 'sleeveless_top', 'athletic_tank', 'camisole', 'halter_top'
+            'tank_top', 'sleeveless_top', 'athletic_tank', 'camisole', 'halter_top',
+            'jersey'  # Generic fallback for jerseys (basketball, football, sports)
         ],
         'knitwear': [
             'sweater', 'pullover', 'knit_sweater', 'cashmere_sweater',
@@ -100,7 +101,8 @@ CLOTHING_TAXONOMY = {
         ],
         'boots': [
             'ankle_boots', 'knee_high_boots', 'chelsea_boots',
-            'combat_boots', 'hiking_boots', 'rain_boots'
+            'combat_boots', 'hiking_boots', 'rain_boots',
+            'boots'  # Generic fallback when specific boot type unknown
         ],
         'formal': [
             'dress_shoes', 'oxfords', 'derbies', 'brogues',

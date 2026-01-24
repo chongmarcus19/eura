@@ -36,7 +36,7 @@ dress_shirt, button_down, oxford_shirt, chambray_shirt, casual_shirt, flannel_sh
 t_shirt, tee, graphic_tee, v_neck, crew_neck, polo_shirt, henley, long_sleeve_tee
 
 **Tanks:**
-tank_top, sleeveless_top, athletic_tank, camisole, halter_top
+tank_top, sleeveless_top, athletic_tank, camisole, halter_top, jersey
 
 **Knitwear:**
 sweater, pullover, knit_sweater, cashmere_sweater, hoodie, sweatshirt, zip_hoodie, turtleneck, crewneck
@@ -91,7 +91,7 @@ sneakers, running_shoes, athletic_shoes, trainers, basketball_shoes, tennis_shoe
 loafers, slip_ons, boat_shoes, espadrilles, sandals, flip_flops, slides
 
 **Boots:**
-ankle_boots, knee_high_boots, chelsea_boots, combat_boots, hiking_boots, rain_boots
+ankle_boots, knee_high_boots, chelsea_boots, combat_boots, hiking_boots, rain_boots, boots
 
 **Formal:**
 dress_shoes, oxfords, derbies, brogues, heels, pumps, stilettos, wedges
@@ -154,8 +154,8 @@ Return a JSON object with exactly these fields:
 2. **base_category** should match the top-level category where you found base_type (e.g., puffer_jacket is in UPPER_CLOTHES)
 3. **display_name** should be natural and conversational - combine color + base_type (e.g., "black hoodie", "blue jeans")
 4. **color** and **color_primary** should match (for backward compatibility)
-5. If the item doesn't perfectly match a type, choose the closest match
-6. For ambiguous items (e.g., "athletic jacket"), prefer the most specific type that fits
+5. If the item perfectly matches a specific type, use it (e.g., ankle_boots, chelsea_boots). If you can identify the category but not the specific type, use the generic fallback (e.g., boots, jersey)
+6. For pattern-based items (striped, plaid, checkered), choose the closest base type (e.g., "striped shirt" → dress_shirt or casual_shirt based on formality)
 7. Use null for missing or unclear secondary attributes
 8. Be precise and concise in your descriptions
 9. Return ONLY valid JSON - no additional text or explanation
