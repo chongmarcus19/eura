@@ -979,9 +979,21 @@ async def analyze_image(
         )
     
     try:
-        # Use OpenAI Vision to analyze the image
+        # Use OpenAI Vision with taxonomy-constrained prompt
         llm_client = OpenAIClient()
-        result = llm_client.analyze_clothing_semantics(contents)
+        
+        # Load standardized prompt with taxonomy
+        from pathlib import Path
+        prompt_path = Path(__file__).parent.parent.parent / "services/llm/prompts/analyze_clothing_with_taxonomy.txt"
+        with open(prompt_path, 'r') as f:
+            prompt = f.read().strip()
+        
+        # Analyze with vision
+        result = llm_client.analyze_with_vision(
+            prompt=prompt,
+            image_data=contents,
+            response_format="json"
+        )
         
         if not result.get('success'):
             raise HTTPException(
@@ -990,14 +1002,20 @@ async def analyze_image(
                 headers={"X-Error-Code": "AI_SERVICE_ERROR"}
             )
         
-        semantics = result.get('semantics', {})
+        semantics = result.get('data', {})
         
         # Extract item type and formality for classification
-        item_type = semantics.get('type', '')
+        from services.clothing_taxonomy import validate_base_type
+        base_type = semantics.get('base_type', '')
         formality = semantics.get('formality', 5)
         
+        # Validate and normalize base_type
+        is_valid, normalized_type = validate_base_type(base_type)
+        if is_valid:
+            base_type = normalized_type
+        
         # Use hierarchical classification system
-        category, subcategory = classify_clothing_item(item_type, formality)
+        category, subcategory = classify_clothing_item(base_type, formality)
         
         # Map internal category to frontend display format
         category_display_mapping = {
