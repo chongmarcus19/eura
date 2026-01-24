@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS closet_items (
     name VARCHAR(255),
     category VARCHAR(50) NOT NULL,
     subcategory VARCHAR(100),
+    item_type VARCHAR(100),            -- Specific type (e.g., hoodie, jeans, puffer_jacket)
+    formality INTEGER,                 -- Formality score 1-10
     color VARCHAR(50),
     style VARCHAR(50),
     season VARCHAR(20),
@@ -232,6 +234,8 @@ CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 -- Closet item indexes
 CREATE INDEX IF NOT EXISTS idx_closet_user_id ON closet_items(user_id);
 CREATE INDEX IF NOT EXISTS idx_closet_category ON closet_items(category);
+CREATE INDEX IF NOT EXISTS idx_closet_subcategory ON closet_items(subcategory);
+CREATE INDEX IF NOT EXISTS idx_closet_item_type ON closet_items(item_type);
 CREATE INDEX IF NOT EXISTS idx_closet_color ON closet_items(color);
 CREATE INDEX IF NOT EXISTS idx_closet_style ON closet_items(style);
 CREATE INDEX IF NOT EXISTS idx_closet_favorite ON closet_items(is_favorite);

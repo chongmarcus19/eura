@@ -138,7 +138,8 @@ class ClosetDatabase:
                  display_image_data: bytes = None,
                  image_embedding: list = None, text_embedding: list = None,
                  semantic_data: dict = None, compress: bool = False,
-                 compression_quality: int = 85) -> str:
+                 compression_quality: int = 85,
+                 subcategory: str = None, formality: int = None, item_type: str = None) -> str:
         """
         Add clothing item to user's closet with image and embeddings.
         
@@ -178,11 +179,13 @@ class ClosetDatabase:
             cursor.execute("""
                 INSERT INTO closet_items 
                 (user_id, category, color, style, season, material, 
-                 image_data, display_image_data, image_embedding, text_embedding, semantic_data)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                 image_data, display_image_data, image_embedding, text_embedding, semantic_data,
+                 subcategory, formality, item_type)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING item_id
             """, (user_id, category, color, style, season, material,
-                  image_data, display_image_data, img_emb, txt_emb, Json(semantic_data or {})))
+                  image_data, display_image_data, img_emb, txt_emb, Json(semantic_data or {}),
+                  subcategory, formality, item_type))
             return str(cursor.fetchone()['item_id'])
     
     def get_item(self, item_id: str) -> Optional[Dict]:

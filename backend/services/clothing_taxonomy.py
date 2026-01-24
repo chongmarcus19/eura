@@ -31,7 +31,7 @@ CLOTHING_TAXONOMY = {
             'blouse', 'tunic'
         ],
         'tees': [
-            't-shirt', 'tee', 'graphic_tee', 'v-neck', 'crew_neck',
+            't_shirt', 'tee', 'graphic_tee', 'v_neck', 'crew_neck',
             'polo_shirt', 'henley', 'long_sleeve_tee'
         ],
         'tanks': [
@@ -66,7 +66,7 @@ CLOTHING_TAXONOMY = {
     
     'dresses': {
         'casual': [
-            'sundress', 'maxi_dress', 't-shirt_dress', 'shirt_dress',
+            'sundress', 'maxi_dress', 't_shirt_dress', 'shirt_dress',
             'wrap_dress', 'slip_dress'
         ],
         'formal': [
@@ -95,7 +95,7 @@ CLOTHING_TAXONOMY = {
             'basketball_shoes', 'tennis_shoes'
         ],
         'casual': [
-            'loafers', 'slip-ons', 'boat_shoes', 'espadrilles',
+            'loafers', 'slip_ons', 'boat_shoes', 'espadrilles',
             'sandals', 'flip_flops', 'slides'
         ],
         'boots': [
@@ -247,3 +247,44 @@ def get_all_types_for_prompt() -> str:
         'midi_skirt', 'puffer_jacket', 'trench_coat', 'sneakers', 'ankle_boots',
         'sundress', 'cocktail_dress', 'polo_shirt', 'henley', 'leggings'
     ])
+
+
+def validate_base_type(base_type: str) -> Tuple[bool, Optional[str]]:
+    """
+    Validate that a base_type exists in the taxonomy.
+    
+    Args:
+        base_type: The type string to validate (e.g., "hoodie", "puffer jacket")
+        
+    Returns:
+        Tuple of (is_valid: bool, corrected_type: Optional[str])
+        - If valid: (True, normalized_type)
+        - If fuzzy match found: (True, matched_type)
+        - If not found: (False, None)
+        
+    Example:
+        validate_base_type("hoodie") → (True, "hoodie")
+        validate_base_type("puffer jacket") → (True, "puffer_jacket")
+        validate_base_type("unknown item") → (False, None)
+    """
+    # Normalize input
+    normalized = base_type.lower().replace(' ', '_').replace('-', '_')
+    
+    # Check exact match
+    for category, subcategories in CLOTHING_TAXONOMY.items():
+        for subcategory, types in subcategories.items():
+            if normalized in types:
+                return (True, normalized)
+            
+            # Fuzzy matching for variations
+            for type_variant in types:
+                if type_variant in normalized or normalized in type_variant:
+                    return (True, type_variant)
+                
+                # Check word overlap (e.g., "dress pants" matches "dress_pants")
+                normalized_words = set(normalized.split('_'))
+                variant_words = set(type_variant.split('_'))
+                if normalized_words == variant_words:
+                    return (True, type_variant)
+    
+    return (False, None)

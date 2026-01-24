@@ -47,7 +47,7 @@ from services.photo_grading.metrics.completeness import check_completeness_v2 as
 
 # Import database
 from services.storage import ClosetDatabase
-from services.clothing_taxonomy import classify_clothing_item
+from services.clothing_taxonomy import classify_clothing_item, validate_base_type
 
 # Import LLM services
 from services.llm import OpenAIClient
@@ -429,6 +429,14 @@ class MiraController:
                 formality = semantics.get('formality', 5)
                 base_category = semantics.get('base_category', 'unknown')
                 
+                # Validate and normalize base_type
+                is_valid, normalized_type = validate_base_type(base_type)
+                if is_valid:
+                    base_type = normalized_type
+                    logger.info(f"   ✓ Validated base_type: {base_type}")
+                else:
+                    logger.warning(f"   ⚠️  base_type '{base_type}' not in taxonomy, keeping as-is")
+                
                 # Use hierarchical classification to determine subcategory
                 category, subcategory = classify_clothing_item(base_type, formality)
                 
@@ -439,10 +447,13 @@ class MiraController:
                 
                 logger.info(f"   Item: {base_type} (formality={formality}) → {category}/{subcategory}")
                 
-                # Save to database
+                # Save to database with ALL fields in single INSERT
                 item_id = self.db.add_item(
                     user_id=self.user_id,
                     category=category,
+                    subcategory=subcategory,
+                    item_type=base_type,
+                    formality=formality,
                     color=semantics.get('color', 'unknown'),
                     style=semantics.get('style', 'casual'),
                     season=semantics.get('season', 'all-season'),
@@ -454,16 +465,8 @@ class MiraController:
                     semantic_data=semantics
                 )
                 
-                # Update with subcategory and formality
-                with self.db.get_connection() as conn:
-                    cursor = conn.cursor()
-                    cursor.execute(
-                        "UPDATE closet_items SET subcategory = %s, formality = %s WHERE item_id = %s",
-                        (subcategory, formality, item_id)
-                    )
-                
                 display_name = semantics.get('display_name', 'item')
-                logger.info(f"   ✅ Saved {category} item {item_id} to closet")
+                logger.info(f"   ✅ Saved {category}/{subcategory} item {item_id} to closet")
                 
                 saved_items.append({
                     'item_id': item_id,
@@ -1955,34 +1958,10 @@ Examples of usable_for:
         _, buffer = cv2.imencode('.jpg', cutout_rgb)
         cutout_bytes = buffer.tobytes()
         
-        prompt = """Analyze this clothing item and extract the following attributes:
-
-1. base_type: Specific item type (e.g., hoodie, jeans, t-shirt, dress, sneakers)
-2. base_category: Broad category (upper_clothes, pants, dress, skirt, shoes, accessories)
-3. display_name: Natural name for conversation (e.g., "grey hoodie", "blue jeans", "white t-shirt")
-4. color: dominant color (e.g., black, white, blue, red, grey)
-5. style: casual, formal, sporty, streetwear, minimalist
-6. season: spring, summer, fall, winter, all-season
-7. material: cotton, denim, polyester, wool, leather (best guess)
-8. description: brief 1-sentence description
-9. formality: integer from 1-10 where 1=very casual (gym clothes, loungewear), 5=smart casual, 7=business casual, 10=formal (suit, evening wear)
-10. vibes: list of 2-3 aesthetic energy words (e.g., ["edgy", "urban"], ["preppy", "classic"], ["relaxed", "cozy"])
-11. seasonality: primary seasons this item works for (e.g., "all-season", "summer", "winter", "spring/fall")
-
-Respond in JSON format:
-{
-  "base_type": "...",
-  "base_category": "...",
-  "display_name": "...",
-  "color": "...",
-  "style": "...",
-  "season": "...",
-  "material": "...",
-  "description": "...",
-  "formality": 5,
-  "vibes": ["...", "..."],
-  "seasonality": "..."
-}"""
+        # Load standardized prompt with taxonomy constraints
+        prompt_path = Path(__file__).parent.parent / "services/llm/prompts/analyze_clothing_with_taxonomy.txt"
+        with open(prompt_path, 'r') as f:
+            prompt = f.read().strip()
         
         try:
             result = self.llm_client.analyze_with_vision(
@@ -2521,6 +2500,14 @@ Respond in JSON format:
                     formality = semantics.get('formality', 5)
                     base_category = semantics.get('base_category', 'unknown')
                     
+                    # Validate and normalize base_type
+                    is_valid, normalized_type = validate_base_type(base_type)
+                    if is_valid:
+                        base_type = normalized_type
+                        logger.info(f"   ✓ Validated base_type: {base_type}")
+                    else:
+                        logger.warning(f"   ⚠️  base_type '{base_type}' not in taxonomy, keeping as-is")
+                    
                     # Use hierarchical classification to determine subcategory
                     category, subcategory = classify_clothing_item(base_type, formality)
                     
@@ -2537,10 +2524,13 @@ Respond in JSON format:
                     with open(item['display_path'], 'rb') as f:
                         display_image_bytes = f.read()
                     
-                    # Add to database
+                    # Add to database with ALL fields in single INSERT
                     item_id = self.db.add_item(
                         user_id=self.user_id,
                         category=category,
+                        subcategory=subcategory,
+                        item_type=base_type,
+                        formality=formality,
                         color=semantics.get('color', 'unknown'),
                         style=semantics.get('style', 'casual'),
                         season=semantics.get('season', 'all-season'),
@@ -2551,14 +2541,6 @@ Respond in JSON format:
                         text_embedding=item['text_embedding'],
                         semantic_data=semantics
                     )
-                    
-                    # Update with subcategory and formality
-                    with self.db.get_connection() as conn:
-                        cursor = conn.cursor()
-                        cursor.execute(
-                            "UPDATE closet_items SET subcategory = %s, formality = %s WHERE item_id = %s",
-                            (subcategory, formality, item_id)
-                        )
                     
                     saved_items.append({
                         'item_id': item_id,

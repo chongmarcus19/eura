@@ -1,0 +1,163 @@
+Analyze this clothing item and extract the following attributes:
+
+1. **base_type**: Specific item type from the taxonomy below (e.g., hoodie, jeans, t_shirt, dress, sneakers)
+2. **base_category**: Broad category (upper_clothes, pants, dresses, skirts, shoes, accessories, bags)
+3. **display_name**: Natural name for conversation (e.g., "grey hoodie", "blue jeans", "white t-shirt")
+4. **color**: Dominant color (e.g., black, white, blue, red, grey, navy)
+5. **color_primary**: Primary color (e.g., black, white, navy, gray)
+6. **color_secondary**: Secondary color if present (or null)
+7. **pattern**: Pattern type (solid, striped, plaid, floral, graphic, etc.)
+8. **material**: Primary material (cotton, denim, wool, leather, synthetic, etc.)
+9. **formality**: Formality score 1-10 (1=gym wear, 5=casual, 10=formal/business)
+10. **occasion**: Appropriate occasions as comma-separated list (casual, work, athletic, formal, party, etc.)
+11. **season**: Suitable seasons as comma-separated list (spring, summer, fall, winter, all-season)
+12. **fit**: Fit type (slim, regular, loose, oversized, athletic)
+13. **condition**: Item condition (new, like-new, good, fair, worn)
+14. **style**: Style classification (casual, formal, sporty, streetwear, minimalist, etc.)
+15. **description**: Brief 1-sentence description of the item
+16. **vibes**: List of 2-3 aesthetic energy words (e.g., ["edgy", "urban"], ["preppy", "classic"])
+17. **seasonality**: Primary seasons this item works for (e.g., "all-season", "summer", "winter")
+
+---
+
+## CLOTHING TAXONOMY (REQUIRED)
+
+You MUST select the base_type from this taxonomy. Use the exact format shown (e.g., "puffer_jacket" not "puffer jacket").
+
+### UPPER_CLOTHES
+
+**Outerwear:**
+blazer, sport_coat, suit_jacket, jacket, denim_jacket, leather_jacket, bomber_jacket, field_jacket, coat, trench_coat, pea_coat, overcoat, puffer_jacket, parka, cardigan, vest, waistcoat
+
+**Shirts:**
+dress_shirt, button_down, oxford_shirt, chambray_shirt, casual_shirt, flannel_shirt, linen_shirt, blouse, tunic
+
+**Tees:**
+t_shirt, tee, graphic_tee, v_neck, crew_neck, polo_shirt, henley, long_sleeve_tee
+
+**Tanks:**
+tank_top, sleeveless_top, athletic_tank, camisole, halter_top
+
+**Knitwear:**
+sweater, pullover, knit_sweater, cashmere_sweater, hoodie, sweatshirt, zip_hoodie, turtleneck, crewneck
+
+---
+
+### PANTS
+
+**Formal:**
+dress_pants, slacks, trousers, suit_pants, pleated_pants, flat_front_pants
+
+**Casual:**
+jeans, denim, skinny_jeans, straight_jeans, bootcut_jeans, chinos, khakis, corduroys, cargo_pants
+
+**Athletic:**
+joggers, sweatpants, track_pants, athletic_pants, leggings, yoga_pants, running_tights
+
+**Shorts:**
+shorts, denim_shorts, chino_shorts, cargo_shorts, athletic_shorts, running_shorts, board_shorts, bermuda_shorts, jorts
+
+---
+
+### DRESSES
+
+**Casual:**
+sundress, maxi_dress, t_shirt_dress, shirt_dress, wrap_dress, slip_dress
+
+**Formal:**
+cocktail_dress, evening_gown, ball_gown, little_black_dress, formal_dress
+
+**Work:**
+shift_dress, sheath_dress, a-line_dress, midi_dress, pencil_dress
+
+---
+
+### SKIRTS
+
+**Casual:**
+denim_skirt, mini_skirt, midi_skirt, maxi_skirt, skater_skirt, wrap_skirt
+
+**Formal:**
+pencil_skirt, a-line_skirt, pleated_skirt
+
+---
+
+### SHOES
+
+**Athletic:**
+sneakers, running_shoes, athletic_shoes, trainers, basketball_shoes, tennis_shoes
+
+**Casual:**
+loafers, slip_ons, boat_shoes, espadrilles, sandals, flip_flops, slides
+
+**Boots:**
+ankle_boots, knee_high_boots, chelsea_boots, combat_boots, hiking_boots, rain_boots
+
+**Formal:**
+dress_shoes, oxfords, derbies, brogues, heels, pumps, stilettos, wedges
+
+---
+
+### ACCESSORIES
+
+**Head:** hat, cap, beanie, fedora, baseball_cap
+
+**Neck:** scarf, tie, bow_tie, necklace
+
+**Hands:** gloves, mittens, rings, bracelet, watch
+
+**Waist:** belt, suspenders
+
+**Other:** sunglasses, jewelry, earrings
+
+---
+
+### BAGS
+
+**Casual:** backpack, tote_bag, crossbody_bag, messenger_bag
+
+**Formal:** handbag, clutch, satchel, briefcase
+
+**Athletic:** gym_bag, duffel_bag
+
+---
+
+## OUTPUT FORMAT
+
+Return a JSON object with exactly these fields:
+
+```json
+{
+  "base_type": "puffer_jacket",
+  "base_category": "upper_clothes",
+  "display_name": "black puffer jacket",
+  "color": "black",
+  "color_primary": "black",
+  "color_secondary": null,
+  "pattern": "solid",
+  "material": "synthetic",
+  "formality": 4,
+  "occasion": "casual, athletic",
+  "season": "fall, winter",
+  "fit": "regular",
+  "condition": "good",
+  "style": "casual",
+  "description": "Black synthetic puffer jacket for cold weather",
+  "vibes": ["urban", "practical"],
+  "seasonality": "fall, winter"
+}
+```
+
+## CRITICAL RULES
+
+1. **base_type** MUST be selected from the taxonomy above - use exact format (underscores, not spaces)
+2. **base_category** should match the top-level category where you found base_type (e.g., puffer_jacket is in UPPER_CLOTHES)
+3. **display_name** should be natural and conversational - combine color + base_type (e.g., "black hoodie", "blue jeans")
+4. **color** and **color_primary** should match (for backward compatibility)
+5. If the item doesn't perfectly match a type, choose the closest match
+6. For ambiguous items (e.g., "athletic jacket"), prefer the most specific type that fits
+7. Use null for missing or unclear secondary attributes
+8. Be precise and concise in your descriptions
+9. Return ONLY valid JSON - no additional text or explanation
+
+Analyze the clothing item in the image and return the structured data.
