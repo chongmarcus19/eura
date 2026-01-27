@@ -278,20 +278,17 @@ class DatabasePopulator:
             await controller.process_frame(frame)
             logger.info(f"   Frame stored in session")
             
-            # Request to add to closet
-            response = await controller.process_user_request("Add this to my closet")
-            
-            # Handle duplicate confirmation - say "yes" to add anyway
-            if "looks like" in response.lower() and ("add it anyway" in response.lower() or "should i add" in response.lower()):
-                logger.info(f"   🔄 Duplicate detected, confirming to add anyway...")
-                response = await controller.process_user_request("yes")
+            # Directly call add-to-closet handler (bypass intent classification for efficiency)
+            result = await controller._handle_closet_addition(
+                params={},
+                user_input="",
+                context={}
+            )
             
             # Check if successful
-            if "added" in response.lower() and "trouble" not in response.lower():
-                # Parse response to get item count
-                import re
-                match = re.search(r'(\d+)\s+items?', response)
-                items_added = int(match.group(1)) if match else 1
+            if result.get('data', {}).get('success'):
+                items_added = result['data'].get('items_added', 1)
+                response = result.get('response', '')
                 
                 logger.info(f"   ✅ Success: {items_added} item(s) added")
                 logger.info(f"   Response: {response}")
@@ -299,7 +296,9 @@ class DatabasePopulator:
                 self.stats['items_added'] += items_added
                 return True
             else:
-                logger.warning(f"   ⚠️  Failed: {response}")
+                reason = result.get('data', {}).get('reason', 'unknown')
+                response = result.get('response', 'Failed to add items')
+                logger.warning(f"   ⚠️  Failed ({reason}): {response}")
                 return False
         
         except Exception as e:
