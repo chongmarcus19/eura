@@ -1537,31 +1537,56 @@ Respond in 2-3 sentences maximum. Be conversational, not clinical."""
         context: Dict
     ) -> Dict:
         """
-        Handle: "What goes well with this?" or "What goes well with my black pants?"
+        Handle: "What goes well with this?" or "What pants would go with this floral top?"
         
         Workflow (Frame-First):
         1. Check if frame exists → process frame (Scenario 1)
         2. If no frame → search closet (Scenario 2 - fallback)
         3. Call suggest_complementary_items()
         4. Format response
+        
+        NEW PARAMETERS:
+        - seed_item: Specific item description ("floral top", "black jeans")
+        - seed_category: Expected seed category (disambiguation helper)
+        - target_category: Category to recommend (pants, shoes, upper_clothes)
+        - seed_scope: "item" (single) or "outfit" (ensemble)
         """
         
         try:
             seed_item_desc = params.get('seed_item', '')
+            seed_category = params.get('seed_category')        # Expected seed type (disambiguation)
+            target_category = params.get('target_category')    # What user wants
+            seed_scope = params.get('seed_scope', 'item')      # "item" or "outfit"
             seed_color = params.get('color')
-            seed_category = params.get('category')  # Category of the seed item
             
-            # Determine target category for complementary items
-            # If seed is pants → find upper_clothes, and vice versa
-            target_category = None
-            if seed_category == 'pants':
-                target_category = 'upper_clothes'
-            elif seed_category == 'upper_clothes':
-                target_category = 'pants'
+            # BACKWARD COMPATIBILITY: Handle legacy 'category' parameter
+            if 'category' in params and not target_category and not seed_category:
+                category = params['category']
+                
+                # Simple phrasing heuristics
+                user_lower = user_input.lower()
+                has_demonstrative = any(word in user_lower for word in ['this', 'that', 'these', 'those'])
+                has_possessive = ' my ' in user_lower or user_lower.startswith('my ')
+                
+                if self.state.current_frame and not self.state.is_frame_stale():
+                    if has_demonstrative or not has_possessive:
+                        # "What pants go with this?" → category is target
+                        target_category = category
+                    else:
+                        # "What goes with my jeans?" but frame exists → still default to target
+                        target_category = category
+                else:
+                    # No frame available
+                    if has_possessive or seed_item_desc:
+                        # "What goes with my black jeans?" → category is seed
+                        seed_category = category
+                    else:
+                        # Unclear, default to seed for closet search
+                        seed_category = category
             
             # SCENARIO 1: Frame exists - analyze what user is holding/wearing
             if self.state.current_frame and not self.state.is_frame_stale():
-                logger.info("Using frame for complementary search (Scenario 1 - BATCHED)")
+                logger.info(f"Using frame for complementary search (seed_scope={seed_scope})")
                 
                 # Step 1: BATCHED ANALYSIS - Single API call
                 batched_analysis = await self._analyze_frame_batched(self.state.current_frame)
@@ -1586,59 +1611,97 @@ Respond in 2-3 sentences maximum. Be conversational, not clinical."""
                         'data': None
                     }
                 
-                # Step 3: Filter by category if user specified one
-                if seed_category:
-                    # Normalize category names
-                    category_mapping = {
-                        'pants': 'pants',
-                        'jeans': 'pants',
-                        'trousers': 'pants',
-                        'shirt': 'upper_clothes',
-                        'jacket': 'upper_clothes',
-                        'coat': 'upper_clothes',
-                        'top': 'upper_clothes'
-                    }
-                    normalized_category = category_mapping.get(seed_category, seed_category)
-                    
-                    # Filter items
-                    filtered_items = [i for i in processed_items if i['semantics'].get('category') == normalized_category]
-                    
-                    if filtered_items:
-                        processed_items = filtered_items
-                    else:
-                        return {
-                            'response': f"I don't see a {seed_category} in the frame. Can you show it to me?",
-                            'data': None
-                        }
+                # Step 3: SEED SELECTION (deterministic, not just "first item")
+                semantic_warning = False
                 
-                # Step 4: Use first item (or best match)
-                seed_item = processed_items[0]
-                seed_embedding = seed_item['image_embedding']
-                seed_item_category = seed_item['semantics'].get('category', 'upper_clothes')
-                seed_tone = seed_item['semantics'].get('tone', 'neutral')
-                
-                logger.info(f"Using frame item: {seed_item_category} (tone: {seed_tone})")
+                if seed_scope == "outfit":
+                    # Multi-seed: use all major garments (exclude accessories AND target category)
+                    major_items = [i for i in processed_items 
+                                  if i['semantics'].get('category') in ['upper_clothes', 'pants', 'dress', 'outerwear']]
+                    
+                    # CRITICAL: Exclude target category from seed (avoid bias)
+                    # "Pants for this outfit" should seed from top/jacket, not existing pants
+                    if target_category:
+                        major_items = [i for i in major_items 
+                                      if i['semantics'].get('category') != target_category]
+                    
+                    if not major_items:
+                        # Fallback: use all processed items if filter removed everything
+                        major_items = processed_items
+                    
+                    # Compute combined embedding with normalization
+                    seed_embeddings = []
+                    for item in major_items:
+                        emb = np.array(item['image_embedding'])
+                        # L2 normalize each embedding
+                        emb = emb / (np.linalg.norm(emb) + 1e-8)
+                        seed_embeddings.append(emb)
+                    
+                    # Weighted average (equal weights for now; could use bbox_area * confidence)
+                    combined_embedding = np.mean(seed_embeddings, axis=0)
+                    # L2 normalize final vector
+                    combined_embedding = combined_embedding / (np.linalg.norm(combined_embedding) + 1e-8)
+                    
+                    seed_item = {'image_embedding': combined_embedding.tolist()}
+                    seed_type = None  # Don't pass "outfit" - use None for multi-seed
+                    logger.info(f"Using outfit seed: {len(major_items)} items combined (excluding {target_category})")
+                    
+                    # Check if any items had parsing failures
+                    if any(i['semantics'].get('_parsing_failed') for i in major_items):
+                        semantic_warning = True
+                else:
+                    # Single-seed: pick best matching item using policy
+                    seed_item = self._select_seed_item(processed_items, seed_item_desc, seed_category)
+                    seed_type = seed_item['semantics'].get('category', 'upper_clothes')
+                    
+                    # Check for parsing failures
+                    if seed_item.get('semantics', {}).get('_parsing_failed'):
+                        # Check if we have a usable embedding despite parsing failure
+                        if 'image_embedding' not in seed_item or not seed_item['image_embedding']:
+                            return {
+                                'response': "I'm having trouble analyzing the item. Try re-centering it in the frame or ensuring good lighting.",
+                                'data': None
+                            }
+                        # We have embedding - proceed but warn user
+                        logger.warning("Proceeding with recommendation despite semantic parsing failure")
+                        semantic_warning = True
+                    
+                    logger.info(f"Using frame item: {seed_type} - {seed_item['semantics'].get('display_name')}")
                 
                 # Determine target category if not already set
                 if not target_category:
-                    if seed_item_category == 'pants':
+                    if seed_type == 'pants':
                         target_category = 'upper_clothes'
-                    elif seed_item_category == 'upper_clothes':
+                    elif seed_type == 'upper_clothes':
                         target_category = 'pants'
+                    elif seed_type is None:  # outfit-level
+                        target_category = None  # Find anything that matches the vibe
                 
-                # Step 5: Call complementary search with embedding
-                result = suggest_complementary_items(
-                    seed_embedding=seed_embedding,
-                    seed_category=seed_item_category,
-                    seed_tone=seed_tone,
-                    user_id=self.user_id,
-                    category=target_category,
-                    top_k=3
-                )
+                # Step 4: Call complementary search with embedding
+                if seed_scope == "outfit":
+                    result = suggest_complementary_items(
+                        seed_embedding=seed_item['image_embedding'],
+                        seed_category=None,              # No single category for outfit
+                        seed_tone='neutral',
+                        user_id=self.user_id,
+                        category=target_category,
+                        top_k=3
+                    )
+                else:
+                    seed_tone = seed_item['semantics'].get('tone', 'neutral')
+                    result = suggest_complementary_items(
+                        seed_embedding=seed_item['image_embedding'],
+                        seed_category=seed_type,
+                        seed_tone=seed_tone,
+                        user_id=self.user_id,
+                        category=target_category,
+                        top_k=3
+                    )
             
             # SCENARIO 2: No frame - fall back to database search
             else:
                 logger.info("No frame available, searching closet (Scenario 2 - fallback)")
+                semantic_warning = False
                 
                 items = get_closet_items(
                     user_id=self.user_id,
@@ -1656,13 +1719,18 @@ Respond in 2-3 sentences maximum. Be conversational, not clinical."""
                     
                     if not items:
                         return {
-                            'response': f"I don't see any {seed_item_desc} in your closet. Would you like to add some?",
+                            'response': f"I don't see any {seed_item_desc or seed_category or 'items'} in your closet. Would you like to add some?",
                             'data': None
                         }
                 
                 # Use first matching item as seed
                 seed_item_id = items[0]['item_id']
-                logger.info(f"Found seed item in closet: {seed_item_id[:8]}... ({items[0].get('color')} {items[0].get('category')})")
+                seed_type = items[0]['category']
+                logger.info(f"Found seed item in closet: {seed_item_id[:8]}... ({items[0].get('color')} {seed_type})")
+                
+                # Determine target category
+                if not target_category:
+                    target_category = 'upper_clothes' if seed_type == 'pants' else 'pants'
                 
                 # Call complementary search with item_id
                 result = suggest_complementary_items(
@@ -1695,6 +1763,10 @@ Respond in 2-3 sentences maximum. Be conversational, not clinical."""
             # Format response
             response_text = format_complementary_response(result)
             
+            # Add semantic warning prefix if needed
+            if semantic_warning and suggestions:
+                response_text = "Based on the colors and style I can see, " + response_text[0].lower() + response_text[1:]
+            
             # Store in state
             self.state.last_suggested_items = suggestions
             
@@ -1717,6 +1789,94 @@ Respond in 2-3 sentences maximum. Be conversational, not clinical."""
     # ============================================
     # COMPUTER VISION PIPELINE HELPERS
     # ============================================
+    
+    def _select_seed_item(
+        self, 
+        processed_items: List[Dict], 
+        seed_item_desc: str, 
+        seed_category: Optional[str]
+    ) -> Dict:
+        """
+        Select best seed item from frame using deterministic policy.
+        
+        Priority:
+        1. Match seed_item text description using embedding similarity (if provided)
+        2. Match seed_category (if provided as disambiguation)
+        3. Pick dominant garment using category priority
+        
+        Args:
+            processed_items: List of items extracted from frame
+            seed_item_desc: User's description like "floral top" or "these jeans"
+            seed_category: Expected category like "upper_clothes" or "pants"
+            
+        Returns:
+            Best matching item dict
+        """
+        if not processed_items:
+            raise ValueError("No items to select from")
+        
+        # Rule 1: Match seed_item text description using embeddings
+        if seed_item_desc:
+            self._ensure_cv_models_loaded()
+            
+            # Generate text embedding for user's description
+            query_embedding = generate_text_embedding(
+                seed_item_desc,
+                self.fashionclip_model,
+                self.fashionclip_processor
+            )
+            
+            # Find item with highest cosine similarity
+            best_match = None
+            best_score = -1
+            
+            for item in processed_items:
+                item_emb = np.array(item['text_embedding'])
+                query_emb = np.array(query_embedding)
+                
+                # Cosine similarity
+                similarity = np.dot(query_emb, item_emb) / (
+                    np.linalg.norm(query_emb) * np.linalg.norm(item_emb) + 1e-8
+                )
+                
+                # Optionally gate by seed_category if provided
+                if seed_category and item['semantics'].get('category') != seed_category:
+                    similarity *= 0.5  # Penalize but don't exclude
+                
+                if similarity > best_score:
+                    best_score = similarity
+                    best_match = item
+            
+            if best_match and best_score > 0.3:  # Threshold for confidence
+                logger.info(f"Selected seed by text embedding: '{seed_item_desc}' → {best_match['semantics'].get('display_name')} (score={best_score:.3f})")
+                return best_match
+        
+        # Rule 2: Filter by seed_category if provided (disambiguation)
+        candidates = processed_items
+        if seed_category:
+            category_matches = [i for i in processed_items 
+                               if i['semantics'].get('category') == seed_category]
+            if category_matches:
+                candidates = category_matches
+                logger.info(f"Filtered to {len(candidates)} items matching seed_category={seed_category}")
+        
+        # Rule 3: Pick dominant item using category priority
+        category_priority = {
+            'upper_clothes': 1,
+            'pants': 2,
+            'dress': 1,
+            'outerwear': 1,
+            'shoes': 3,
+            'accessories': 4
+        }
+        
+        candidates.sort(key=lambda x: category_priority.get(
+            x['semantics'].get('category', 'accessories'), 999
+        ))
+        
+        selected = candidates[0]
+        logger.info(f"Selected seed by priority: {selected['semantics'].get('display_name')} ({selected['semantics'].get('category')})")
+        return selected
     
     def _ensure_cv_models_loaded(self):
         """Lazy load CV models (only when needed for performance)"""
@@ -1969,33 +2129,49 @@ Examples of usable_for:
                 images=[cutout_bytes]
             )
             
-            # Result should already be a dict with the JSON
-            if isinstance(result, dict) and 'base_category' in result:
-                return result
-            elif isinstance(result, dict) and 'response' in result:
-                # Try to parse response field as JSON
-                import json
-                return json.loads(result['response'])
-            else:
-                # Fallback
-                logger.warning(f"Unexpected result format: {result}")
-                raise ValueError("Unexpected result format")
-        
+            # Validate result
+            if not result or not isinstance(result, dict):
+                raise ValueError(f"Invalid result type: {type(result)}")
+            
+            # Check for required fields (handle both 'category' and 'base_category')
+            if 'base_category' not in result and 'category' not in result:
+                # Try parsing 'response' field
+                if 'response' in result and result['response']:
+                    import json
+                    result = json.loads(result['response'])
+                else:
+                    raise ValueError("Missing category in result")
+            
+            # SCHEMA CONSISTENCY: normalize to 'category'
+            if 'base_category' in result and 'category' not in result:
+                result['category'] = result['base_category']
+            elif 'category' in result and 'base_category' not in result:
+                result['base_category'] = result['category']
+            
+            return result
+            
         except Exception as e:
             logger.error(f"Semantic extraction failed: {e}")
-            # Return minimal fallback
+            if 'result' in locals() and result:
+                logger.error(f"Raw LLM output: {result}")
+            else:
+                logger.error("No result received from LLM")
+            
+            # Return minimal fallback (don't make up confident values)
             return {
-                'base_type': 'clothing item',
-                'base_category': 'upper_clothes',
+                'base_type': 'unknown',
+                'base_category': 'unknown',
+                'category': 'unknown',  # Consistent key
                 'display_name': 'clothing item',
                 'color': 'unknown',
-                'style': 'casual',
-                'season': 'all-season',
-                'material': 'cotton',
+                'style': 'unknown',
+                'season': 'unknown',
+                'material': 'unknown',
                 'description': 'Clothing item',
-                'formality': 5,
-                'vibes': ['versatile'],
-                'seasonality': 'all-season'
+                'formality': 5,  # Neutral middle value
+                'vibes': [],
+                'seasonality': 'unknown',
+                '_parsing_failed': True  # Flag for higher-level handling
             }
     
     async def _process_handheld_item(self, frame_bytes: bytes) -> List[Dict]:

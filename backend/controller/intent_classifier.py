@@ -138,18 +138,31 @@ Available intents:
 - unclear: Cannot determine what user wants - LAST RESORT only
 
 For each intent found, extract relevant parameters:
-- seed_item: Specific item mentioned (e.g., "grey hoodie", "that top")
+- seed_item: Specific item being REFERENCED (e.g., "this floral top", "my black jeans", "these jeans")
+- seed_category: Expected category of seed item (helps pick right item when multiple visible, e.g., "pants", "upper_clothes")
+- target_category: Category user wants to FIND/recommend (e.g., "pants", "shoes", "upper_clothes")
+- seed_scope: "item" (single piece, default) or "outfit" (whole ensemble)
 - occasion: Event type (date, work, casual, formal, party)
-- category: Item category (pants, shoes, upper_clothes, etc.)
-- color: Color preference mentioned
-- style: Style preference (casual, formal, streetwear, cozy)
+- color: Color preference for TARGET items
+- style: Style preference for TARGET items (casual, formal, streetwear, cozy)
 - season: Season mentioned (winter, summer, fall, spring)
 - weather: Weather mentioned (rainy, cold, hot)
 - formality_adjustment: For refine_outfit - "more_casual", "more_formal", or null
 - selection_index: For select_previous - which suggestion (1=first, 2=second, etc.)
 - rejected_category: For reject_item - which item category to reject (e.g., "upper_clothes", "pants", "shoes")
 
-IMPORTANT:
+IMPORTANT for find_complementary:
+- "What pants go with this?" → target_category="pants", seed_scope="item"
+- "What goes with this floral top?" → seed_item="floral top", seed_category="upper_clothes", seed_scope="item"
+- "What goes with my black jeans?" → seed_item="black jeans", seed_category="pants", seed_scope="item"
+- "What tops match my jeans?" → seed_category="pants", target_category="upper_clothes", seed_scope="item"
+- "Show me pants for this outfit" → target_category="pants", seed_scope="outfit"
+- "What shoes go with this whole look?" → target_category="shoes", seed_scope="outfit"
+- seed_category helps pick the RIGHT seed when multiple items are visible in frame
+- seed_scope="outfit" means combine ALL major garments as seed (not just one item)
+- If user says "this/that" with no specific item name, don't extract seed_category (let frame analysis decide)
+
+IMPORTANT (general):
 - If user asks "how do I look", "what do you think", "does this work" -> analyze_outfit (general feedback)
 - If user says "rate my outfit", "give me a score", "rate this" -> rate_outfit (explicit numerical rating)
 - If user shares emotions/personal things -> small_talk (e.g., "I'm nervous", "had a rough day")
