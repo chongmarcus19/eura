@@ -359,8 +359,8 @@ Respond with ONLY valid JSON:
                 - description: Natural language description for text embedding
                 - error: Error message if failed
         """
-        # Load prompt template
-        prompt_path = Path(__file__).parent / "prompts" / "analyze_clothing_semantics.txt"
+        # Load taxonomy prompt template (standardized)
+        prompt_path = Path(__file__).parent / "prompts" / "analyze_clothing_with_taxonomy.txt"
         try:
             with open(prompt_path, 'r') as f:
                 prompt = f.read().strip()

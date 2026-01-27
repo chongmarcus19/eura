@@ -26,6 +26,7 @@ from api.schemas import (
 from api.auth import get_current_user
 from services.storage.closet_db import ClosetDatabase
 from services.llm import OpenAIClient
+from services.clothing_taxonomy import classify_clothing_item
 from services.computer_vision import (
     generate_image_embedding,
     generate_text_embedding
@@ -422,17 +423,21 @@ async def create_item(
         semantic_data=semantic_data
     )
     
-    # Update additional fields
+    # Update additional fields including formality
     with db.get_connection() as conn:
         cursor = conn.cursor()
+        
+        # Extract formality if available in semantic_data
+        formality = semantic_data.get('formality', 5) if semantic_data else 5
+        
         cursor.execute("""
             UPDATE closet_items 
             SET name = %s, subcategory = %s, brand = %s, size = %s,
-                purchase_date = %s, purchase_price = %s, notes = %s
+                purchase_date = %s, purchase_price = %s, notes = %s, formality = %s
             WHERE item_id = %s
         """, (
             request.name, request.subcategory, request.brand, request.size,
-            request.purchase_date, request.purchase_price, request.notes,
+            request.purchase_date, request.purchase_price, request.notes, formality,
             item_id
         ))
     
@@ -524,14 +529,25 @@ async def upload_item(
         semantic_data=semantic_data
     )
     
-    # Update name if provided
-    if name:
+    # Update name and subcategory if provided
+    if name or subcategory:
         with db.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                "UPDATE closet_items SET name = %s WHERE item_id = %s",
-                (name, item_id)
-            )
+            if name and subcategory:
+                cursor.execute(
+                    "UPDATE closet_items SET name = %s, subcategory = %s WHERE item_id = %s",
+                    (name, subcategory, item_id)
+                )
+            elif name:
+                cursor.execute(
+                    "UPDATE closet_items SET name = %s WHERE item_id = %s",
+                    (name, item_id)
+                )
+            elif subcategory:
+                cursor.execute(
+                    "UPDATE closet_items SET subcategory = %s WHERE item_id = %s",
+                    (subcategory, item_id)
+                )
     
     # Get created item
     item = db.get_item(item_id)
@@ -963,9 +979,21 @@ async def analyze_image(
         )
     
     try:
-        # Use OpenAI Vision to analyze the image
+        # Use OpenAI Vision with taxonomy-constrained prompt
         llm_client = OpenAIClient()
-        result = llm_client.analyze_clothing_semantics(contents)
+        
+        # Load standardized prompt with taxonomy
+        from pathlib import Path
+        prompt_path = Path(__file__).parent.parent.parent / "services/llm/prompts/analyze_clothing_with_taxonomy.txt"
+        with open(prompt_path, 'r') as f:
+            prompt = f.read().strip()
+        
+        # Analyze with vision
+        result = llm_client.analyze_with_vision(
+            prompt=prompt,
+            image_data=contents,
+            response_format="json"
+        )
         
         if not result.get('success'):
             raise HTTPException(
@@ -974,28 +1002,33 @@ async def analyze_image(
                 headers={"X-Error-Code": "AI_SERVICE_ERROR"}
             )
         
-        semantics = result.get('semantics', {})
+        semantics = result.get('data', {})
         
-        # Map to response format
-        category_mapping = {
-            'shirt': 'Tops', 't-shirt': 'Tops', 'blouse': 'Tops', 'sweater': 'Tops',
-            'hoodie': 'Tops', 'jacket': 'Outerwear', 'coat': 'Outerwear',
-            'pants': 'Bottoms', 'jeans': 'Bottoms', 'trousers': 'Bottoms',
-            'shorts': 'Bottoms', 'skirt': 'Bottoms',
-            'dress': 'Dresses', 'gown': 'Dresses',
-            'shoes': 'Shoes', 'sneakers': 'Shoes', 'boots': 'Shoes',
-            'sandals': 'Shoes', 'heels': 'Shoes',
-            'hat': 'Accessories', 'bag': 'Accessories', 'belt': 'Accessories',
-            'watch': 'Accessories', 'jewelry': 'Accessories', 'scarf': 'Accessories'
+        # Extract item type and formality for classification
+        from services.clothing_taxonomy import validate_base_type
+        base_type = semantics.get('base_type', '')
+        formality = semantics.get('formality', 5)
+        
+        # Validate and normalize base_type
+        is_valid, normalized_type = validate_base_type(base_type)
+        if is_valid:
+            base_type = normalized_type
+        
+        # Use hierarchical classification system
+        category, subcategory = classify_clothing_item(base_type, formality)
+        
+        # Map internal category to frontend display format
+        category_display_mapping = {
+            'upper_clothes': 'Tops',
+            'pants': 'Bottoms',
+            'dresses': 'Dresses',
+            'skirts': 'Skirts',
+            'shoes': 'Shoes',
+            'accessories': 'Accessories',
+            'bags': 'Bags'
         }
         
-        item_type = semantics.get('type', '').lower()
-        suggested_category = 'Tops'  # Default
-        
-        for key, cat in category_mapping.items():
-            if key in item_type:
-                suggested_category = cat
-                break
+        suggested_category = category_display_mapping.get(category, 'Tops')
         
         # Determine occasions
         style = semantics.get('style', '').lower()
@@ -1029,7 +1062,8 @@ async def analyze_image(
             "success": True,
             "data": {
                 "suggestedCategory": suggested_category,
-                "suggestedSubcategory": semantics.get('type', ''),
+                "suggestedSubcategory": subcategory,
+                "suggestedType": item_type,  # Keep the specific type
                 "suggestedColor": semantics.get('primary_color', ''),
                 "suggestedSecondaryColor": semantics.get('secondary_color'),
                 "suggestedPattern": semantics.get('pattern', 'Solid'),
@@ -1037,6 +1071,7 @@ async def analyze_image(
                 "suggestedMaterial": semantics.get('material'),
                 "suggestedOccasions": occasions,
                 "suggestedSeasons": seasons,
+                "suggestedFormality": formality,
                 "confidence": 0.85
             }
         }
@@ -1161,4 +1196,67 @@ async def analyze_and_add_items(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Analysis failed: {str(e)}",
             headers={"X-Error-Code": "ANALYSIS_FAILED"}
+        )
+
+
+# =============================================================================
+# CLOSET GAP ANALYSIS
+# =============================================================================
+
+@router.get("/gaps", response_model=ApiResponse)
+async def get_closet_gaps(
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Analyze closet for gaps and provide shopping recommendations.
+    
+    Analyzes wardrobe across 6 dimensions:
+    - Category coverage (missing essentials)
+    - Color diversity (neutrals, palette)
+    - Occasion readiness (formality-based)
+    - Item versatility (outfit combinations)
+    - Usage patterns (high-wear items)
+    - Seasonal coverage (weather readiness)
+    
+    Returns actionable gaps with purchase recommendations.
+    """
+    try:
+        user_id = current_user["user_id"]
+        logger.info(f"[GapAnalysis] Starting for user {user_id[:8]}...")
+        
+        # Get user's style DNA for color preferences
+        from api.models import StyleDNAModel
+        style_dna_model = StyleDNAModel(db=db)
+        style_dna = style_dna_model.get_style_dna(user_id)
+        
+        # Get user preferences for lifestyle context
+        from api.models import UserModel
+        user_model = UserModel(db=db)
+        user = user_model.get_user_by_id(user_id)
+        user_preferences = user.get('preferences', {}) if user else {}
+        
+        # Run gap analysis
+        from methods.closet_analysis import ClosetGapAnalyzer
+        analyzer = ClosetGapAnalyzer()
+        gap_report = analyzer.analyze_closet_gaps(
+            user_id=user_id,
+            db=db,
+            style_dna=style_dna,
+            user_preferences=user_preferences
+        )
+        
+        logger.info(f"[GapAnalysis] Complete - Score: {gap_report['overallScore']}, {len(gap_report['gaps'])} gaps found")
+        
+        return {
+            "success": True,
+            "data": gap_report,
+            "message": f"Found {len(gap_report['gaps'])} areas for improvement"
+        }
+        
+    except Exception as e:
+        logger.error(f"[GapAnalysis] Failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e),
+            headers={"X-Error-Code": "GAP_ANALYSIS_FAILED"}
         )

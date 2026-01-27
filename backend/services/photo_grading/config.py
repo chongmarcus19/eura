@@ -6,7 +6,19 @@ class GradingConfig:
     """Centralized configuration for all grading parameters"""
     
     # Metric Weights (must sum to 1.0)
+    # PHASE 2: Content-agnostic photo grading (image quality only)
+    # Visibility, recognition, and completeness moved to segmentation pipeline
     WEIGHTS = {
+        "blur": 0.50,        # Is image sharp? (increased from 0.20)
+        "lighting": 0.30,    # Is image well-lit? (increased from 0.15)
+        "resolution": 0.20,  # Is image high-res? (increased from 0.10)
+        # Removed: visibility (now in segmentation)
+        # Removed: recognition (now in segmentation)
+        # Removed: completeness (now in segmentation)
+    }
+    
+    # Legacy weights (for backward compatibility if needed)
+    WEIGHTS_LEGACY = {
         "blur": 0.20,
         "lighting": 0.15,
         "visibility": 0.25,
@@ -42,6 +54,54 @@ class GradingConfig:
     VISIBILITY_MIN = 0.06   # 6% minimum (accommodates product photos and lifestyle shots)
     VISIBILITY_MAX = 0.60   # 60% max (allows full-body with context)
     VISIBILITY_OPTIMAL = 0.30  # 30% is ideal for full-body outfit shots
+    
+    # PHASE 1: Segmentation-Specific Threshold (lower for small items)
+    # Used during clothing extraction, separate from photo quality assessment
+    VISIBILITY_MIN_SEGMENTATION = 0.03  # 3% minimum for segmentation (allows shorts, shoes)
+    
+    # PHASE 3: Item-Type-Specific Visibility Thresholds
+    # Applied during segmentation based on hierarchical classification
+    # Format: category → subcategory → threshold (as fraction of frame)
+    VISIBILITY_THRESHOLDS = {
+        'upper_clothes': {
+            'outerwear': 0.05,   # Jackets are larger
+            'shirts': 0.04,      # Dress shirts and button-downs
+            'tees': 0.04,        # T-shirts
+            'tanks': 0.03,       # Tank tops (smaller coverage)
+            'knitwear': 0.05     # Sweaters, hoodies
+        },
+        'pants': {
+            'formal': 0.06,      # Full-length dress pants
+            'casual': 0.06,      # Jeans, chinos
+            'athletic': 0.05,    # Joggers, sweatpants
+            'shorts': 0.03       # ✅ Shorts get lower threshold (fixes green_runner.jpg)
+        },
+        'dresses': {
+            'casual': 0.05,      # Sundresses
+            'formal': 0.06,      # Evening dresses
+            'work': 0.05         # Work dresses
+        },
+        'skirts': {
+            'casual': 0.04,      # Casual skirts
+            'formal': 0.04       # Pencil skirts
+        },
+        'shoes': {
+            'athletic': 0.02,    # Sneakers (small in frame)
+            'casual': 0.02,      # Loafers, sandals
+            'formal': 0.02,      # Dress shoes
+            'boots': 0.03        # Boots (slightly larger)
+        },
+        'accessories': 0.01,     # Very small items (not subcategorized)
+        'bags': 0.03             # Handbags, backpacks (not subcategorized)
+    }
+    
+    # Minimum threshold floor (prevent false positives from noise)
+    VISIBILITY_ABSOLUTE_MIN = 0.01  # 1% minimum regardless of item type
+    
+    # PHASE 2: Confidence Weighting Factor
+    # Weighted score = raw_coverage * (detection_confidence ** CONFIDENCE_WEIGHT_POWER)
+    # Higher power = more emphasis on confidence
+    CONFIDENCE_WEIGHT_POWER = 1.0  # Linear weighting (can tune to 0.5-2.0)
     
     # Recognition Confidence Thresholds
     RECOGNITION_CONFIDENCE_MIN = 0.70  # 70% minimum confidence

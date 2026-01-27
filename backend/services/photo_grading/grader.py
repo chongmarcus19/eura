@@ -19,8 +19,8 @@ try:
         check_completeness
     )
 except ImportError:
-    from config import GradingConfig
-    from metrics import (
+    from services.photo_grading.config import GradingConfig
+    from services.photo_grading.metrics import (
         check_blur,
         check_lighting,
         check_resolution,
@@ -143,57 +143,17 @@ class PhotoGrader:
                 details=details
             )
         
-        # PHASE 2: AI-based metrics (only if basics passed)
-        # These require YOLO detection data
-        
+        # PHASE 2: Content-agnostic grading (SKIP AI-based content checks)
+        # Visibility, recognition, and completeness moved to segmentation pipeline
+        # Photo grading now only assesses image quality (blur, lighting, resolution)
+        # 
+        # These checks are now handled during clothing segmentation:
+        # - visibility: check_visibility_with_confidence_weighting()
+        # - recognition: part of segmentation confidence scoring
+        # - completeness: check_completeness() during item extraction
+        #
+        # Keeping detection_data parameter for backward compatibility
         detection_data = detection_data or {}
-        
-        # 4. Visibility check (requires YOLO mask)
-        visibility_result = check_visibility(
-            detection_data.get('mask'),
-            img.shape[:2]
-        )
-        details['visibility'] = visibility_result
-        if not visibility_result.get("skipped") and not visibility_result["pass"]:
-            elapsed = (time.time() - start_time) * 1000
-            return GradingResult(
-                pass_grade=False,
-                overall_score=visibility_result["score"],
-                feedback=visibility_result["feedback"],
-                processing_time_ms=elapsed,
-                details=details
-            )
-        
-        # 5. Recognition confidence (requires YOLO confidence)
-        recognition_result = check_recognition(
-            detection_data.get('confidence')
-        )
-        details['recognition'] = recognition_result
-        if not recognition_result.get("skipped") and not recognition_result["pass"]:
-            elapsed = (time.time() - start_time) * 1000
-            return GradingResult(
-                pass_grade=False,
-                overall_score=recognition_result["score"],
-                feedback=recognition_result["feedback"],
-                processing_time_ms=elapsed,
-                details=details
-            )
-        
-        # 6. Completeness check (requires YOLO mask)
-        completeness_result = check_completeness(
-            detection_data.get('mask'),
-            img.shape[:2]
-        )
-        details['completeness'] = completeness_result
-        if not completeness_result.get("skipped") and not completeness_result["pass"]:
-            elapsed = (time.time() - start_time) * 1000
-            return GradingResult(
-                pass_grade=False,
-                overall_score=completeness_result["score"],
-                feedback=completeness_result["feedback"],
-                processing_time_ms=elapsed,
-                details=details
-            )
         
         # PHASE 3: Calculate weighted final score
         final_score = self._calculate_final_score(details)
