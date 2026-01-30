@@ -25,6 +25,14 @@ from PIL import Image
 import cv2
 from scipy import ndimage
 
+# CLIPSeg for shoe pair refinement
+try:
+    from transformers import CLIPSegProcessor, CLIPSegForImageSegmentation
+    CLIPSEG_AVAILABLE = True
+except ImportError:
+    CLIPSEG_AVAILABLE = False
+    logger.warning("CLIPSeg not available. Install with: pip install transformers")
+
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -617,6 +625,208 @@ def assert_fashn_schema(model):
     except Exception as e:
         logger.error(f"FASHN schema verification failed: {e}")
         raise
+
+
+# ============================================================================
+# Shoe Pair Combining with CLIPSeg Refinement
+# ============================================================================
+
+class ShoePairCombiner:
+    """Combines left and right shoes into a single shoe pair using CLIPSeg refinement."""
+    
+    def __init__(self):
+        """Initialize CLIPSeg model for mask refinement."""
+        self.clipseg_model = None
+        self.clipseg_processor = None
+        
+    def _load_clipseg(self):
+        """Lazy load CLIPSeg model."""
+        if self.clipseg_model is None and CLIPSEG_AVAILABLE:
+            logger.info("Loading CLIPSeg for shoe pair refinement...")
+            try:
+                self.clipseg_processor = CLIPSegProcessor.from_pretrained("CIDAS/clipseg-rd64-refined")
+                self.clipseg_model = CLIPSegForImageSegmentation.from_pretrained("CIDAS/clipseg-rd64-refined")
+                logger.info("CLIPSeg loaded successfully")
+            except Exception as e:
+                logger.warning(f"Could not load CLIPSeg: {e}")
+                self.clipseg_model = None
+    
+    def combine_shoe_pair(
+        self, 
+        items: List[SegmentedItem], 
+        original_image: Image.Image,
+        use_clipseg: bool = True
+    ) -> Optional[SegmentedItem]:
+        """
+        Combine left and right shoes into single shoe pair.
+        
+        Process:
+        1. Find LEFT_SHOE + RIGHT_SHOE from FASHN
+        2. Create combined bounding box
+        3. Use CLIPSeg to refine mask (removes floor/legs between shoes)
+        4. Return single SegmentedItem
+        
+        Args:
+            items: List of SegmentedItem from FASHN
+            original_image: Original PIL Image
+            use_clipseg: Whether to use CLIPSeg for refinement (default: True)
+            
+        Returns:
+            SegmentedItem representing shoe pair, or None if <2 shoes found
+        """
+        # Find shoes
+        shoes = [item for item in items 
+                if item.class_id in [FASHN_LEFT_SHOE, FASHN_RIGHT_SHOE]]
+        
+        if len(shoes) < 2:
+            logger.warning(f"Need 2 shoes for pair, found {len(shoes)}")
+            return None
+        
+        # Get combined bbox
+        all_bboxes = [shoe.bbox for shoe in shoes]
+        min_x = min(bbox[0] for bbox in all_bboxes)
+        min_y = min(bbox[1] for bbox in all_bboxes)
+        max_x = max(bbox[2] for bbox in all_bboxes)
+        max_y = max(bbox[3] for bbox in all_bboxes)
+        combined_bbox = (min_x, min_y, max_x, max_y)
+        
+        # Crop to combined region
+        crop = original_image.crop(combined_bbox)
+        
+        if use_clipseg and CLIPSEG_AVAILABLE:
+            # Refine mask with CLIPSeg
+            try:
+                self._load_clipseg()
+                if self.clipseg_model is not None:
+                    refined_mask = self._refine_with_clipseg(crop)
+                    logger.info("Shoe pair mask refined with CLIPSeg")
+                else:
+                    # Fallback: merge FASHN masks
+                    refined_mask = self._merge_fashn_masks(shoes, combined_bbox)
+            except Exception as e:
+                logger.warning(f"CLIPSeg refinement failed: {e}, using merged masks")
+                refined_mask = self._merge_fashn_masks(shoes, combined_bbox)
+        else:
+            # No CLIPSeg: just merge FASHN masks
+            refined_mask = self._merge_fashn_masks(shoes, combined_bbox)
+        
+        # Create combined shoe pair item
+        shoe_pair = SegmentedItem(
+            class_id=FASHN_SHOES,
+            category="shoes",
+            mask=refined_mask,
+            bbox=combined_bbox,
+            metadata={
+                'model_used': 'fashn',
+                'is_shoe_pair': True,
+                'individual_shoes_detected': len(shoes),
+                'refined_with_clipseg': use_clipseg and CLIPSEG_AVAILABLE,
+            }
+        )
+        
+        logger.info(f"Combined {len(shoes)} shoes into pair (bbox: {combined_bbox})")
+        return shoe_pair
+    
+    def _refine_with_clipseg(self, crop: Image.Image) -> np.ndarray:
+        """
+        Refine shoe mask using CLIPSeg.
+        
+        Args:
+            crop: PIL Image of combined shoe region
+            
+        Returns:
+            Binary mask (H, W) as numpy array
+        """
+        # Prepare inputs
+        inputs = self.clipseg_processor(
+            text=["shoes", "boots", "footwear"],
+            images=[crop] * 3,
+            padding=True,
+            return_tensors="pt"
+        )
+        
+        # Run CLIPSeg
+        with torch.no_grad():
+            outputs = self.clipseg_model(**inputs)
+        
+        # Get predictions (average across prompts)
+        preds = outputs.logits
+        preds_avg = preds.mean(dim=0).unsqueeze(0)  # Average across text prompts
+        
+        # Resize to original crop size
+        preds_resized = F.interpolate(
+            preds_avg.unsqueeze(0),
+            size=crop.size[::-1],  # (height, width)
+            mode="bilinear",
+            align_corners=False
+        )[0, 0]
+        
+        # Threshold to binary mask
+        threshold = 0.5
+        mask = (preds_resized > threshold).cpu().numpy().astype(np.uint8)
+        
+        # Post-process: remove small noise
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+        
+        return mask
+    
+    def _merge_fashn_masks(self, shoes: List[SegmentedItem], combined_bbox: Tuple) -> np.ndarray:
+        """
+        Fallback: merge FASHN masks with OR operation.
+        
+        Args:
+            shoes: List of shoe SegmentedItems
+            combined_bbox: Combined bounding box (x1, y1, x2, y2)
+            
+        Returns:
+            Merged binary mask
+        """
+        x1, y1, x2, y2 = combined_bbox
+        h, w = y2 - y1, x2 - x1
+        
+        # Create empty mask
+        merged_mask = np.zeros((h, w), dtype=np.uint8)
+        
+        # OR all shoe masks together (shifted to combined bbox coordinates)
+        for shoe in shoes:
+            shoe_x1, shoe_y1, shoe_x2, shoe_y2 = shoe.bbox
+            
+            # Calculate offset within combined bbox
+            offset_x = shoe_x1 - x1
+            offset_y = shoe_y1 - y1
+            
+            # Get shoe mask region
+            shoe_h, shoe_w = shoe_y2 - shoe_y1, shoe_x2 - shoe_x1
+            
+            # Place in merged mask
+            merged_mask[offset_y:offset_y+shoe_h, offset_x:offset_x+shoe_w] = np.logical_or(
+                merged_mask[offset_y:offset_y+shoe_h, offset_x:offset_x+shoe_w],
+                shoe.mask[shoe_y1:shoe_y2, shoe_x1:shoe_x2]
+            ).astype(np.uint8)
+        
+        return merged_mask
+
+
+def combine_shoe_pair(
+    items: List[SegmentedItem], 
+    original_image: Image.Image,
+    use_clipseg: bool = True
+) -> Optional[SegmentedItem]:
+    """
+    Convenience function for combining shoe pairs.
+    
+    Args:
+        items: List of SegmentedItem from segmentation
+        original_image: Original PIL Image
+        use_clipseg: Whether to use CLIPSeg refinement
+        
+    Returns:
+        Combined shoe pair SegmentedItem or None
+    """
+    combiner = ShoePairCombiner()
+    return combiner.combine_shoe_pair(items, original_image, use_clipseg)
 
 
 # ============================================================================
