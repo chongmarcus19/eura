@@ -49,7 +49,7 @@ def item_to_response(item: Dict, base_url: str = "") -> Dict:
     semantic_data = item.get('semantic_data', {}) or {}
     
     category_mapping = {
-        'upper_clothes': 'Tops',
+        'top': 'Tops',
         'pants': 'Bottoms',
         'dress': 'Dresses',
         'outerwear': 'Outerwear',
@@ -733,7 +733,7 @@ async def generate_outfit(
         if not suggestions:
             # Simple fallback: pick random items
             import random
-            tops = [i for i in user_items if i.get('category', '').lower() in ['upper_clothes', 'top', 'shirt']]
+            tops = [i for i in user_items if i.get('category', '').lower() in ['top', 'top', 'shirt']]
             bottoms = [i for i in user_items if i.get('category', '').lower() in ['pants', 'bottoms', 'jeans', 'skirt']]
             
             if tops and bottoms:
@@ -824,7 +824,7 @@ async def randomize_outfit(
         ]
     
     # Group by category
-    tops = [i for i in filtered_items if i.get('category', '').lower() in ['upper_clothes', 'top', 'shirt']]
+    tops = [i for i in filtered_items if i.get('category', '').lower() in ['top', 'top', 'shirt']]
     bottoms = [i for i in filtered_items if i.get('category', '').lower() in ['pants', 'bottoms', 'jeans', 'skirt']]
     
     if not tops or not bottoms:
@@ -1080,7 +1080,7 @@ async def visualize_outfit_by_items(
             
             # Map category to visualization format
             category_mapping = {
-                'upper_clothes': 'top',
+                'top': 'top',
                 'pants': 'pants',
                 'dress': 'dress',
                 'outerwear': 'outerwear',

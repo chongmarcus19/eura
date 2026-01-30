@@ -331,7 +331,7 @@ class ClothingSegmentor:
         PHASE 3: Get item-type-specific visibility threshold.
         
         Args:
-            category: Top-level category (e.g., 'upper_clothes', 'pants')
+            category: Top-level category (e.g., 'top', 'pants')
             subcategory: Subcategory (e.g., 'shorts', 'tees')
             item_type: Specific type for classification (e.g., 't-shirt', 'jeans')
             formality: Formality score 1-10 (helps with edge cases)
@@ -567,18 +567,18 @@ class ClothingSegmentor:
             
             # Map SegFormer class to category for threshold lookup
             category_map = {
-                4: 'upper_clothes',  # Upper-clothes
+                4: 'top',  # Upper-clothes
                 6: 'pants',          # Pants
-                5: 'skirts',         # Skirt
-                7: 'dresses',        # Dress
+                5: 'skirt',         # Skirt
+                7: 'dress',        # Dress
                 9: 'shoes',          # Left-shoe (treat both as shoes)
                 10: 'shoes',         # Right-shoe
-                16: 'bags',          # Bag
+                16: 'bag',          # Bag
                 1: 'accessories',    # Hat
                 8: 'accessories',    # Belt
                 17: 'accessories'    # Scarf
             }
-            category = category_map.get(class_id, 'upper_clothes')
+            category = category_map.get(class_id, 'top')
             
             # PHASE 3: Get item-type-specific threshold
             # Try to use semantic data if available
@@ -592,7 +592,7 @@ class ClothingSegmentor:
                 if item_type:
                     category_classified, subcategory = classify_clothing_item(item_type, formality)
                     # Use classified category if more specific
-                    if category_classified != category and category == 'upper_clothes':
+                    if category_classified != category and category == 'top':
                         category = category_classified
             
             # Get threshold for this item type

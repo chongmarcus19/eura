@@ -349,7 +349,7 @@ def main():
     else:
         # Default test path
         backend_dir = Path(__file__).resolve().parent.parent
-        image_path = str(backend_dir / "clothing_segmentation_results" / "individual_items" / "clothing_item_04_upper_clothes.jpg")
+        image_path = str(backend_dir / "clothing_segmentation_results" / "individual_items" / "clothing_item_04_top.jpg")
     
     print("🌟 FashionCLIP Image Analysis")
     print("=" * 60)

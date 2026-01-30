@@ -388,7 +388,7 @@ class OutfitScenarioTester:
                 event="job_interview",
                 weather="indoor",
                 expected_formality="formal",
-                expected_categories=["upper_clothes", "pants"],
+                expected_categories=["top", "pants"],
                 inappropriate_items=["t-shirt", "shorts", "sweatpants", "hoodie", "athletic"],
                 temperature="mild"
             ),
@@ -397,7 +397,7 @@ class OutfitScenarioTester:
                 event="concert",
                 weather="cold",
                 expected_formality="casual",
-                expected_categories=["upper_clothes", "pants"],
+                expected_categories=["top", "pants"],
                 inappropriate_items=["suit", "tuxedo", "dress pants"],
                 temperature="cold"
             ),
@@ -406,7 +406,7 @@ class OutfitScenarioTester:
                 event="casual_outing",
                 weather="mild",
                 expected_formality="casual",
-                expected_categories=["upper_clothes", "pants"],
+                expected_categories=["top", "pants"],
                 inappropriate_items=["athletic", "gym", "sweatpants"],
                 temperature="mild"
             ),
@@ -415,7 +415,7 @@ class OutfitScenarioTester:
                 event="work_presentation",
                 weather="indoor",
                 expected_formality="business_casual",
-                expected_categories=["upper_clothes", "pants"],
+                expected_categories=["top", "pants"],
                 inappropriate_items=["t-shirt", "shorts", "hoodie", "athletic"],
                 temperature="mild"
             ),
@@ -424,7 +424,7 @@ class OutfitScenarioTester:
                 event="wedding",
                 weather="hot",
                 expected_formality="formal",
-                expected_categories=["upper_clothes", "pants"],
+                expected_categories=["top", "pants"],
                 inappropriate_items=["t-shirt", "shorts", "athletic", "casual"],
                 temperature="hot"
             ),
@@ -433,7 +433,7 @@ class OutfitScenarioTester:
                 event="work_casual",
                 weather="indoor",
                 expected_formality="business_casual",
-                expected_categories=["upper_clothes", "pants"],
+                expected_categories=["top", "pants"],
                 inappropriate_items=["athletic", "gym", "sweatpants", "tank top"],
                 temperature="mild"
             ),
@@ -442,7 +442,7 @@ class OutfitScenarioTester:
                 event="brunch",
                 weather="mild",
                 expected_formality="casual",
-                expected_categories=["upper_clothes", "pants"],
+                expected_categories=["top", "pants"],
                 inappropriate_items=["suit", "tuxedo", "athletic"],
                 temperature="mild"
             ),
@@ -451,7 +451,7 @@ class OutfitScenarioTester:
                 event="dinner_date",
                 weather="indoor",
                 expected_formality="business_casual",
-                expected_categories=["upper_clothes", "pants"],
+                expected_categories=["top", "pants"],
                 inappropriate_items=["t-shirt", "shorts", "athletic", "hoodie"],
                 temperature="mild"
             ),

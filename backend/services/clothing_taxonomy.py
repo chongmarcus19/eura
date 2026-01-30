@@ -18,7 +18,7 @@ from typing import Dict, List, Optional, Tuple
 # =============================================================================
 
 CLOTHING_TAXONOMY = {
-    'upper_clothes': {
+    'top': {
         'outerwear': [
             'blazer', 'sport_coat', 'suit_jacket',
             'jacket', 'denim_jacket', 'leather_jacket', 'bomber_jacket', 'field_jacket',
@@ -65,7 +65,7 @@ CLOTHING_TAXONOMY = {
         ]
     },
     
-    'dresses': {
+    'dress': {
         'casual': [
             'sundress', 'maxi_dress', 't_shirt_dress', 'shirt_dress',
             'wrap_dress', 'slip_dress'
@@ -80,7 +80,7 @@ CLOTHING_TAXONOMY = {
         ]
     },
     
-    'skirts': {
+    'skirt': {
         'casual': [
             'denim_skirt', 'mini_skirt', 'midi_skirt', 'maxi_skirt',
             'skater_skirt', 'wrap_skirt'
@@ -118,7 +118,7 @@ CLOTHING_TAXONOMY = {
         'other': ['sunglasses', 'jewelry', 'earrings']
     },
     
-    'bags': {
+    'bag': {
         'casual': ['backpack', 'tote_bag', 'crossbody_bag', 'messenger_bag'],
         'formal': ['handbag', 'clutch', 'satchel', 'briefcase'],
         'athletic': ['gym_bag', 'duffel_bag']
@@ -142,8 +142,8 @@ def classify_clothing_item(item_type: str, formality: int = 5) -> Tuple[str, str
         Tuple of (category, subcategory)
         
     Example:
-        classify_clothing_item("blazer", 8) → ("upper_clothes", "outerwear")
-        classify_clothing_item("t-shirt", 3) → ("upper_clothes", "tees")
+        classify_clothing_item("blazer", 8) → ("top", "outerwear")
+        classify_clothing_item("t-shirt", 3) → ("top", "tees")
     """
     item_type_lower = item_type.lower().replace(' ', '_').replace('-', '_')
     
@@ -163,15 +163,15 @@ def classify_clothing_item(item_type: str, formality: int = 5) -> Tuple[str, str
     
     # Upper body keywords
     if any(kw in item_lower for kw in ['jacket', 'blazer', 'coat']):
-        return ('upper_clothes', 'outerwear')
+        return ('top', 'outerwear')
     elif any(kw in item_lower for kw in ['shirt', 'blouse']):
-        return ('upper_clothes', 'shirts' if formality >= 5 else 'tees')
+        return ('top', 'shirts' if formality >= 5 else 'tees')
     elif any(kw in item_lower for kw in ['tee', 't-shirt', 'polo']):
-        return ('upper_clothes', 'tees')
+        return ('top', 'tees')
     elif any(kw in item_lower for kw in ['tank', 'sleeveless', 'cami']):
-        return ('upper_clothes', 'tanks')
+        return ('top', 'tanks')
     elif any(kw in item_lower for kw in ['sweater', 'hoodie', 'sweatshirt']):
-        return ('upper_clothes', 'knitwear')
+        return ('top', 'knitwear')
     
     # Lower body keywords
     elif any(kw in item_lower for kw in ['pants', 'trousers', 'slacks']):
@@ -189,16 +189,16 @@ def classify_clothing_item(item_type: str, formality: int = 5) -> Tuple[str, str
     # Dresses and skirts
     elif 'dress' in item_lower:
         if formality >= 7:
-            return ('dresses', 'formal')
+            return ('dress', 'formal')
         elif formality >= 5:
-            return ('dresses', 'work')
+            return ('dress', 'work')
         else:
-            return ('dresses', 'casual')
+            return ('dress', 'casual')
     elif 'skirt' in item_lower:
         if formality >= 6:
-            return ('skirts', 'formal')
+            return ('skirt', 'formal')
         else:
-            return ('skirts', 'casual')
+            return ('skirt', 'casual')
     
     # Shoes
     elif any(kw in item_lower for kw in ['sneaker', 'running', 'athletic shoe']):
@@ -213,16 +213,16 @@ def classify_clothing_item(item_type: str, formality: int = 5) -> Tuple[str, str
     # Accessories and bags
     elif any(kw in item_lower for kw in ['bag', 'purse', 'backpack']):
         if 'backpack' in item_lower or 'tote' in item_lower:
-            return ('bags', 'casual')
+            return ('bag', 'casual')
         elif 'gym' in item_lower or 'duffel' in item_lower:
-            return ('bags', 'athletic')
+            return ('bag', 'athletic')
         else:
-            return ('bags', 'formal')
+            return ('bag', 'formal')
     elif any(kw in item_lower for kw in ['hat', 'scarf', 'belt', 'jewelry', 'watch']):
         return ('accessories', 'other')
     
     # Default fallback
-    return ('upper_clothes', 'tees')
+    return ('top', 'tees')
 
 
 def get_subcategory_examples(category: str, subcategory: str) -> List[str]:
@@ -290,3 +290,100 @@ def validate_base_type(base_type: str) -> Tuple[bool, Optional[str]]:
                     return (True, type_variant)
     
     return (False, None)
+
+
+# =============================================================================
+# RUNTIME VALIDATION
+# =============================================================================
+
+# Canonical categories (FASHN-native singular)
+CANONICAL_CATEGORIES = frozenset(CLOTHING_TAXONOMY.keys())
+
+# Startup assertion: validate taxonomy is well-formed
+# NOTE: We use exact equality (not subset) to force conscious decisions
+# when adding categories. This prevents accidental drift (e.g., adding "tops" plural).
+#
+# TO ADD A NEW CATEGORY:
+#   1. Add to CLOTHING_TAXONOMY dict above
+#   2. Update this assertion set
+#   3. Update DB CHECK constraint in migration script
+#   4. Update CATEGORY_DISPLAY_MAPPING for UI
+#   5. Update CI DEPRECATED_TERMS if replacing an old category
+#
+assert CANONICAL_CATEGORIES == {
+    'top', 'pants', 'dress', 'skirt', 'shoes', 'bag', 'accessories'
+}, "CLOTHING_TAXONOMY keys must match canonical FASHN-native categories"
+
+
+def validate_category(category: str) -> bool:
+    """Check if category is in canonical set"""
+    return category in CANONICAL_CATEGORIES
+
+
+def normalize_category_name(category: str, strict: bool = True) -> Optional[str]:
+    """
+    Normalize category names to canonical FASHN-native singular.
+    
+    Handles legacy inputs:
+    - "upper_clothes" → "top" (SegFormer legacy)
+    - "dresses" → "dress" (plural)
+    - "skirts" → "skirt" (plural)
+    - "bags" → "bag" (plural)
+    - "tops" → "top" (common human input)
+    - "bottoms" → "pants" (common human input)
+    - "shoe" → "shoes" (singular variant)
+    
+    Args:
+        category: Category name to normalize
+        strict: Behavior on unknown categories:
+                - True (default): Raise ValueError (use for DB writes)
+                - False: Return None (use for lenient preview endpoints)
+    
+    Returns:
+        Canonical category name, or None if strict=False and unknown
+    
+    Raises:
+        ValueError: If strict=True and category is unknown
+    """
+    import logging
+    logger = logging.getLogger(__name__)
+    
+    NORMALIZATION_MAP = {
+        # Legacy SegFormer terms
+        'upper_clothes': 'top',
+        # Plural variants (internal/legacy)
+        'dresses': 'dress',
+        'skirts': 'skirt',
+        'bags': 'bag',
+        # Common human inputs / LLM outputs
+        'tops': 'top',           # Plural from user/LLM
+        'bottoms': 'pants',      # Display name → canonical
+        'shoe': 'shoes',         # Singular variant
+        # Already canonical (pass-through)
+        'top': 'top',
+        'pants': 'pants',
+        'dress': 'dress',
+        'skirt': 'skirt',
+        'shoes': 'shoes',
+        'bag': 'bag',
+        'accessories': 'accessories',
+    }
+    
+    normalized = NORMALIZATION_MAP.get(category.lower())
+    
+    if not normalized:
+        if strict:
+            # For DB writes: fail hard to prevent drift
+            raise ValueError(
+                f"Unknown category '{category}'. "
+                f"Valid categories: {CANONICAL_CATEGORIES}"
+            )
+        else:
+            # For preview endpoints: lenient (return None)
+            logger.warning(f"Unknown category '{category}', returning None")
+            return None
+    
+    if not validate_category(normalized):
+        raise ValueError(f"Normalized category '{normalized}' not in CANONICAL_CATEGORIES")
+    
+    return normalized

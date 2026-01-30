@@ -415,6 +415,28 @@ async def entrypoint(ctx: JobContext):
                                                         new_size = (max_width, int(img.height * ratio))
                                                         img = img.resize(new_size, Image.Resampling.LANCZOS)
                                                     
+                                                    # Convert RGBA to RGB for JPEG compatibility
+                                                    if img.mode in ('RGBA', 'P', 'LA'):
+                                                        # Convert to RGBA first if needed
+                                                        if img.mode != 'RGBA':
+                                                            img = img.convert('RGBA')
+                                                        
+                                                        # Extract and scale alpha channel (0-1 range to 0-255)
+                                                        import numpy as np
+                                                        arr = np.array(img)
+                                                        alpha = arr[:, :, 3]
+                                                        
+                                                        # Scale alpha if it's in 0-1 range (not 0-255)
+                                                        if alpha.max() <= 1:
+                                                            alpha = (alpha * 255).astype(np.uint8)
+                                                            arr[:, :, 3] = alpha
+                                                            img = Image.fromarray(arr, 'RGBA')
+                                                        
+                                                        # Create white background and composite
+                                                        background = Image.new('RGB', img.size, (255, 255, 255))
+                                                        background.paste(img, (0, 0), img)
+                                                        img = background
+                                                    
                                                     buffer = io.BytesIO()
                                                     # AGGRESSIVE quality for testing: 35
                                                     img.save(buffer, format='JPEG', quality=35, optimize=True)

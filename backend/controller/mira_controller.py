@@ -37,17 +37,18 @@ from methods.retrieval import get_item_by_id, get_closet_items
 # Import CV services
 from services.computer_vision import (
     CLIPSegClothingSegmentor,
-    ClothingSegmentor,
+    FashnSegmentor,
+    SegFormerB2Segmentor,
+    segment_with_fallback,
+    ExtractedItem,
     load_fashionclip_model,
     generate_image_embedding,
     generate_text_embedding
 )
-from services.photo_grading.metrics.visibility import check_visibility
-from services.photo_grading.metrics.completeness import check_completeness_v2 as check_completeness
+from utils.config import get_cv_config
 
 # Import database
 from services.storage import ClosetDatabase
-from services.clothing_taxonomy import classify_clothing_item, validate_base_type
 
 # Import LLM services
 from services.llm import OpenAIClient
@@ -88,7 +89,8 @@ class MiraController:
         
         # Initialize CV services (lazy loading for performance)
         self.clipseg = None
-        self.clothing_segmentor = None
+        self.clothing_segmentor = None  # Will be FashnSegmentor or SegFormerB2Segmentor
+        self.fallback_segmentor = None  # For validation-based fallback
         self.fashionclip_model = None
         self.fashionclip_processor = None
         
@@ -266,7 +268,7 @@ class MiraController:
             
             img = Image.fromarray(frame)
             buffer = io.BytesIO()
-            img.save(buffer, format='JPEG', quality=95)
+            img.save(buffer, format='JPEG')
             frame_bytes = buffer.getvalue()
             
             # Store in state
@@ -407,7 +409,7 @@ class MiraController:
             if not processed_items:
                 raise ValueError("Could not extract clothing item from image. Please try a clearer photo.")
             
-            # Step 3: Save ALL items (for worn items, this includes upper_clothes + pants)
+            # Step 3: Save ALL items (for worn items, this includes top + pants)
             from PIL import Image
             import io
             
@@ -423,50 +425,23 @@ class MiraController:
                 with open(item['display_path'], 'rb') as f:
                     display_image_data = f.read()
                 
-                # Extract semantic data
-                semantics = item['semantics']
-                base_type = semantics.get('base_type', 'clothing item')
-                formality = semantics.get('formality', 5)
-                base_category = semantics.get('base_category', 'unknown')
-                
-                # Validate and normalize base_type
-                is_valid, normalized_type = validate_base_type(base_type)
-                if is_valid:
-                    base_type = normalized_type
-                    logger.info(f"   ✓ Validated base_type: {base_type}")
-                else:
-                    logger.warning(f"   ⚠️  base_type '{base_type}' not in taxonomy, keeping as-is")
-                
-                # Use hierarchical classification to determine subcategory
-                category, subcategory = classify_clothing_item(base_type, formality)
-                
-                # Override category if classification returns something different
-                if category != base_category and base_category != 'unknown':
-                    # Keep the AI's base_category if it's more specific
-                    category = base_category
-                
-                logger.info(f"   Item: {base_type} (formality={formality}) → {category}/{subcategory}")
-                
-                # Save to database with ALL fields in single INSERT
+                # Save to database
                 item_id = self.db.add_item(
                     user_id=self.user_id,
-                    category=category,
-                    subcategory=subcategory,
-                    item_type=base_type,
-                    formality=formality,
-                    color=semantics.get('color', 'unknown'),
-                    style=semantics.get('style', 'casual'),
-                    season=semantics.get('season', 'all-season'),
-                    material=semantics.get('material', 'unknown'),
+                    category=item['semantics'].get('base_category', 'unknown'),
+                    color=item['semantics'].get('color', 'unknown'),
+                    style=item['semantics'].get('style', 'casual'),
+                    season=item['semantics'].get('season', 'all-season'),
+                    material=item['semantics'].get('material', 'unknown'),
                     image_data=image_data,
                     display_image_data=display_image_data,
                     image_embedding=item['image_embedding'],
                     text_embedding=item['text_embedding'],
-                    semantic_data=semantics
+                    semantic_data=item['semantics']
                 )
                 
-                display_name = semantics.get('display_name', 'item')
-                logger.info(f"   ✅ Saved {category}/{subcategory} item {item_id} to closet")
+                display_name = item['semantics'].get('display_name', 'item')
+                logger.info(f"   ✅ Saved: {display_name} ({item_id})")
                 
                 saved_items.append({
                     'item_id': item_id,
@@ -1113,7 +1088,7 @@ Respond in 2-3 sentences maximum. Be conversational, not clinical."""
         if not rejected_category:
             # Try to infer from user input
             category_keywords = {
-                'upper_clothes': ['shirt', 'top', 'jacket', 'hoodie', 'sweater', 'blouse', 'tee', 't-shirt'],
+                'top': ['shirt', 'top', 'jacket', 'hoodie', 'sweater', 'blouse', 'tee', 't-shirt'],
                 'pants': ['pants', 'jeans', 'trousers', 'shorts', 'bottoms'],
                 'shoes': ['shoes', 'sneakers', 'boots', 'footwear', 'heels', 'sandals'],
                 'dress': ['dress', 'gown'],
@@ -1537,56 +1512,31 @@ Respond in 2-3 sentences maximum. Be conversational, not clinical."""
         context: Dict
     ) -> Dict:
         """
-        Handle: "What goes well with this?" or "What pants would go with this floral top?"
+        Handle: "What goes well with this?" or "What goes well with my black pants?"
         
         Workflow (Frame-First):
         1. Check if frame exists → process frame (Scenario 1)
         2. If no frame → search closet (Scenario 2 - fallback)
         3. Call suggest_complementary_items()
         4. Format response
-        
-        NEW PARAMETERS:
-        - seed_item: Specific item description ("floral top", "black jeans")
-        - seed_category: Expected seed category (disambiguation helper)
-        - target_category: Category to recommend (pants, shoes, upper_clothes)
-        - seed_scope: "item" (single) or "outfit" (ensemble)
         """
         
         try:
             seed_item_desc = params.get('seed_item', '')
-            seed_category = params.get('seed_category')        # Expected seed type (disambiguation)
-            target_category = params.get('target_category')    # What user wants
-            seed_scope = params.get('seed_scope', 'item')      # "item" or "outfit"
             seed_color = params.get('color')
+            seed_category = params.get('category')  # Category of the seed item
             
-            # BACKWARD COMPATIBILITY: Handle legacy 'category' parameter
-            if 'category' in params and not target_category and not seed_category:
-                category = params['category']
-                
-                # Simple phrasing heuristics
-                user_lower = user_input.lower()
-                has_demonstrative = any(word in user_lower for word in ['this', 'that', 'these', 'those'])
-                has_possessive = ' my ' in user_lower or user_lower.startswith('my ')
-                
-                if self.state.current_frame and not self.state.is_frame_stale():
-                    if has_demonstrative or not has_possessive:
-                        # "What pants go with this?" → category is target
-                        target_category = category
-                    else:
-                        # "What goes with my jeans?" but frame exists → still default to target
-                        target_category = category
-                else:
-                    # No frame available
-                    if has_possessive or seed_item_desc:
-                        # "What goes with my black jeans?" → category is seed
-                        seed_category = category
-                    else:
-                        # Unclear, default to seed for closet search
-                        seed_category = category
+            # Determine target category for complementary items
+            # If seed is pants → find top, and vice versa
+            target_category = None
+            if seed_category == 'pants':
+                target_category = 'top'
+            elif seed_category == 'top':
+                target_category = 'pants'
             
             # SCENARIO 1: Frame exists - analyze what user is holding/wearing
             if self.state.current_frame and not self.state.is_frame_stale():
-                logger.info(f"Using frame for complementary search (seed_scope={seed_scope})")
+                logger.info("Using frame for complementary search (Scenario 1 - BATCHED)")
                 
                 # Step 1: BATCHED ANALYSIS - Single API call
                 batched_analysis = await self._analyze_frame_batched(self.state.current_frame)
@@ -1611,97 +1561,59 @@ Respond in 2-3 sentences maximum. Be conversational, not clinical."""
                         'data': None
                     }
                 
-                # Step 3: SEED SELECTION (deterministic, not just "first item")
-                semantic_warning = False
+                # Step 3: Filter by category if user specified one
+                if seed_category:
+                    # Normalize category names
+                    category_mapping = {
+                        'pants': 'pants',
+                        'jeans': 'pants',
+                        'trousers': 'pants',
+                        'shirt': 'top',
+                        'jacket': 'top',
+                        'coat': 'top',
+                        'top': 'top'
+                    }
+                    normalized_category = category_mapping.get(seed_category, seed_category)
+                    
+                    # Filter items
+                    filtered_items = [i for i in processed_items if i['semantics'].get('category') == normalized_category]
+                    
+                    if filtered_items:
+                        processed_items = filtered_items
+                    else:
+                        return {
+                            'response': f"I don't see a {seed_category} in the frame. Can you show it to me?",
+                            'data': None
+                        }
                 
-                if seed_scope == "outfit":
-                    # Multi-seed: use all major garments (exclude accessories AND target category)
-                    major_items = [i for i in processed_items 
-                                  if i['semantics'].get('category') in ['upper_clothes', 'pants', 'dress', 'outerwear']]
-                    
-                    # CRITICAL: Exclude target category from seed (avoid bias)
-                    # "Pants for this outfit" should seed from top/jacket, not existing pants
-                    if target_category:
-                        major_items = [i for i in major_items 
-                                      if i['semantics'].get('category') != target_category]
-                    
-                    if not major_items:
-                        # Fallback: use all processed items if filter removed everything
-                        major_items = processed_items
-                    
-                    # Compute combined embedding with normalization
-                    seed_embeddings = []
-                    for item in major_items:
-                        emb = np.array(item['image_embedding'])
-                        # L2 normalize each embedding
-                        emb = emb / (np.linalg.norm(emb) + 1e-8)
-                        seed_embeddings.append(emb)
-                    
-                    # Weighted average (equal weights for now; could use bbox_area * confidence)
-                    combined_embedding = np.mean(seed_embeddings, axis=0)
-                    # L2 normalize final vector
-                    combined_embedding = combined_embedding / (np.linalg.norm(combined_embedding) + 1e-8)
-                    
-                    seed_item = {'image_embedding': combined_embedding.tolist()}
-                    seed_type = None  # Don't pass "outfit" - use None for multi-seed
-                    logger.info(f"Using outfit seed: {len(major_items)} items combined (excluding {target_category})")
-                    
-                    # Check if any items had parsing failures
-                    if any(i['semantics'].get('_parsing_failed') for i in major_items):
-                        semantic_warning = True
-                else:
-                    # Single-seed: pick best matching item using policy
-                    seed_item = self._select_seed_item(processed_items, seed_item_desc, seed_category)
-                    seed_type = seed_item['semantics'].get('category', 'upper_clothes')
-                    
-                    # Check for parsing failures
-                    if seed_item.get('semantics', {}).get('_parsing_failed'):
-                        # Check if we have a usable embedding despite parsing failure
-                        if 'image_embedding' not in seed_item or not seed_item['image_embedding']:
-                            return {
-                                'response': "I'm having trouble analyzing the item. Try re-centering it in the frame or ensuring good lighting.",
-                                'data': None
-                            }
-                        # We have embedding - proceed but warn user
-                        logger.warning("Proceeding with recommendation despite semantic parsing failure")
-                        semantic_warning = True
-                    
-                    logger.info(f"Using frame item: {seed_type} - {seed_item['semantics'].get('display_name')}")
+                # Step 4: Use first item (or best match)
+                seed_item = processed_items[0]
+                seed_embedding = seed_item['image_embedding']
+                seed_item_category = seed_item['semantics'].get('category', 'top')
+                seed_tone = seed_item['semantics'].get('tone', 'neutral')
+                
+                logger.info(f"Using frame item: {seed_item_category} (tone: {seed_tone})")
                 
                 # Determine target category if not already set
                 if not target_category:
-                    if seed_type == 'pants':
-                        target_category = 'upper_clothes'
-                    elif seed_type == 'upper_clothes':
+                    if seed_item_category == 'pants':
+                        target_category = 'top'
+                    elif seed_item_category == 'top':
                         target_category = 'pants'
-                    elif seed_type is None:  # outfit-level
-                        target_category = None  # Find anything that matches the vibe
                 
-                # Step 4: Call complementary search with embedding
-                if seed_scope == "outfit":
-                    result = suggest_complementary_items(
-                        seed_embedding=seed_item['image_embedding'],
-                        seed_category=None,              # No single category for outfit
-                        seed_tone='neutral',
-                        user_id=self.user_id,
-                        category=target_category,
-                        top_k=3
-                    )
-                else:
-                    seed_tone = seed_item['semantics'].get('tone', 'neutral')
-                    result = suggest_complementary_items(
-                        seed_embedding=seed_item['image_embedding'],
-                        seed_category=seed_type,
-                        seed_tone=seed_tone,
-                        user_id=self.user_id,
-                        category=target_category,
-                        top_k=3
-                    )
+                # Step 5: Call complementary search with embedding
+                result = suggest_complementary_items(
+                    seed_embedding=seed_embedding,
+                    seed_category=seed_item_category,
+                    seed_tone=seed_tone,
+                    user_id=self.user_id,
+                    category=target_category,
+                    top_k=3
+                )
             
             # SCENARIO 2: No frame - fall back to database search
             else:
                 logger.info("No frame available, searching closet (Scenario 2 - fallback)")
-                semantic_warning = False
                 
                 items = get_closet_items(
                     user_id=self.user_id,
@@ -1719,18 +1631,13 @@ Respond in 2-3 sentences maximum. Be conversational, not clinical."""
                     
                     if not items:
                         return {
-                            'response': f"I don't see any {seed_item_desc or seed_category or 'items'} in your closet. Would you like to add some?",
+                            'response': f"I don't see any {seed_item_desc} in your closet. Would you like to add some?",
                             'data': None
                         }
                 
                 # Use first matching item as seed
                 seed_item_id = items[0]['item_id']
-                seed_type = items[0]['category']
-                logger.info(f"Found seed item in closet: {seed_item_id[:8]}... ({items[0].get('color')} {seed_type})")
-                
-                # Determine target category
-                if not target_category:
-                    target_category = 'upper_clothes' if seed_type == 'pants' else 'pants'
+                logger.info(f"Found seed item in closet: {seed_item_id[:8]}... ({items[0].get('color')} {items[0].get('category')})")
                 
                 # Call complementary search with item_id
                 result = suggest_complementary_items(
@@ -1763,10 +1670,6 @@ Respond in 2-3 sentences maximum. Be conversational, not clinical."""
             # Format response
             response_text = format_complementary_response(result)
             
-            # Add semantic warning prefix if needed
-            if semantic_warning and suggestions:
-                response_text = "Based on the colors and style I can see, " + response_text[0].lower() + response_text[1:]
-            
             # Store in state
             self.state.last_suggested_items = suggestions
             
@@ -1789,94 +1692,6 @@ Respond in 2-3 sentences maximum. Be conversational, not clinical."""
     # ============================================
     # COMPUTER VISION PIPELINE HELPERS
     # ============================================
-    
-    def _select_seed_item(
-        self, 
-        processed_items: List[Dict], 
-        seed_item_desc: str, 
-        seed_category: Optional[str]
-    ) -> Dict:
-        """
-        Select best seed item from frame using deterministic policy.
-        
-        Priority:
-        1. Match seed_item text description using embedding similarity (if provided)
-        2. Match seed_category (if provided as disambiguation)
-        3. Pick dominant garment using category priority
-        
-        Args:
-            processed_items: List of items extracted from frame
-            seed_item_desc: User's description like "floral top" or "these jeans"
-            seed_category: Expected category like "upper_clothes" or "pants"
-            
-        Returns:
-            Best matching item dict
-        """
-        if not processed_items:
-            raise ValueError("No items to select from")
-        
-        # Rule 1: Match seed_item text description using embeddings
-        if seed_item_desc:
-            self._ensure_cv_models_loaded()
-            
-            # Generate text embedding for user's description
-            query_embedding = generate_text_embedding(
-                seed_item_desc,
-                self.fashionclip_model,
-                self.fashionclip_processor
-            )
-            
-            # Find item with highest cosine similarity
-            best_match = None
-            best_score = -1
-            
-            for item in processed_items:
-                item_emb = np.array(item['text_embedding'])
-                query_emb = np.array(query_embedding)
-                
-                # Cosine similarity
-                similarity = np.dot(query_emb, item_emb) / (
-                    np.linalg.norm(query_emb) * np.linalg.norm(item_emb) + 1e-8
-                )
-                
-                # Optionally gate by seed_category if provided
-                if seed_category and item['semantics'].get('category') != seed_category:
-                    similarity *= 0.5  # Penalize but don't exclude
-                
-                if similarity > best_score:
-                    best_score = similarity
-                    best_match = item
-            
-            if best_match and best_score > 0.3:  # Threshold for confidence
-                logger.info(f"Selected seed by text embedding: '{seed_item_desc}' → {best_match['semantics'].get('display_name')} (score={best_score:.3f})")
-                return best_match
-        
-        # Rule 2: Filter by seed_category if provided (disambiguation)
-        candidates = processed_items
-        if seed_category:
-            category_matches = [i for i in processed_items 
-                               if i['semantics'].get('category') == seed_category]
-            if category_matches:
-                candidates = category_matches
-                logger.info(f"Filtered to {len(candidates)} items matching seed_category={seed_category}")
-        
-        # Rule 3: Pick dominant item using category priority
-        category_priority = {
-            'upper_clothes': 1,
-            'pants': 2,
-            'dress': 1,
-            'outerwear': 1,
-            'shoes': 3,
-            'accessories': 4
-        }
-        
-        candidates.sort(key=lambda x: category_priority.get(
-            x['semantics'].get('category', 'accessories'), 999
-        ))
-        
-        selected = candidates[0]
-        logger.info(f"Selected seed by priority: {selected['semantics'].get('display_name')} ({selected['semantics'].get('category')})")
-        return selected
     
     def _ensure_cv_models_loaded(self):
         """Lazy load CV models (only when needed for performance)"""
@@ -2118,10 +1933,34 @@ Examples of usable_for:
         _, buffer = cv2.imencode('.jpg', cutout_rgb)
         cutout_bytes = buffer.tobytes()
         
-        # Load standardized prompt with taxonomy constraints
-        prompt_path = Path(__file__).parent.parent / "services/llm/prompts/analyze_clothing_with_taxonomy.txt"
-        with open(prompt_path, 'r') as f:
-            prompt = f.read().strip()
+        prompt = """Analyze this clothing item and extract the following attributes:
+
+1. base_type: Specific item type (e.g., hoodie, jeans, t-shirt, dress, sneakers)
+2. base_category: Broad category (top, pants, dress, skirt, shoes, accessories)
+3. display_name: Natural name for conversation (e.g., "grey hoodie", "blue jeans", "white t-shirt")
+4. color: dominant color (e.g., black, white, blue, red, grey)
+5. style: casual, formal, sporty, streetwear, minimalist
+6. season: spring, summer, fall, winter, all-season
+7. material: cotton, denim, polyester, wool, leather (best guess)
+8. description: brief 1-sentence description
+9. formality: integer from 1-10 where 1=very casual (gym clothes, loungewear), 5=smart casual, 7=business casual, 10=formal (suit, evening wear)
+10. vibes: list of 2-3 aesthetic energy words (e.g., ["edgy", "urban"], ["preppy", "classic"], ["relaxed", "cozy"])
+11. seasonality: primary seasons this item works for (e.g., "all-season", "summer", "winter", "spring/fall")
+
+Respond in JSON format:
+{
+  "base_type": "...",
+  "base_category": "...",
+  "display_name": "...",
+  "color": "...",
+  "style": "...",
+  "season": "...",
+  "material": "...",
+  "description": "...",
+  "formality": 5,
+  "vibes": ["...", "..."],
+  "seasonality": "..."
+}"""
         
         try:
             result = self.llm_client.analyze_with_vision(
@@ -2129,49 +1968,33 @@ Examples of usable_for:
                 images=[cutout_bytes]
             )
             
-            # Validate result
-            if not result or not isinstance(result, dict):
-                raise ValueError(f"Invalid result type: {type(result)}")
-            
-            # Check for required fields (handle both 'category' and 'base_category')
-            if 'base_category' not in result and 'category' not in result:
-                # Try parsing 'response' field
-                if 'response' in result and result['response']:
-                    import json
-                    result = json.loads(result['response'])
-                else:
-                    raise ValueError("Missing category in result")
-            
-            # SCHEMA CONSISTENCY: normalize to 'category'
-            if 'base_category' in result and 'category' not in result:
-                result['category'] = result['base_category']
-            elif 'category' in result and 'base_category' not in result:
-                result['base_category'] = result['category']
-            
-            return result
-            
+            # Result should already be a dict with the JSON
+            if isinstance(result, dict) and 'base_category' in result:
+                return result
+            elif isinstance(result, dict) and 'response' in result:
+                # Try to parse response field as JSON
+                import json
+                return json.loads(result['response'])
+            else:
+                # Fallback
+                logger.warning(f"Unexpected result format: {result}")
+                raise ValueError("Unexpected result format")
+        
         except Exception as e:
             logger.error(f"Semantic extraction failed: {e}")
-            if 'result' in locals() and result:
-                logger.error(f"Raw LLM output: {result}")
-            else:
-                logger.error("No result received from LLM")
-            
-            # Return minimal fallback (don't make up confident values)
+            # Return minimal fallback
             return {
-                'base_type': 'unknown',
-                'base_category': 'unknown',
-                'category': 'unknown',  # Consistent key
+                'base_type': 'clothing item',
+                'base_category': 'top',
                 'display_name': 'clothing item',
                 'color': 'unknown',
-                'style': 'unknown',
-                'season': 'unknown',
-                'material': 'unknown',
+                'style': 'casual',
+                'season': 'all-season',
+                'material': 'cotton',
                 'description': 'Clothing item',
-                'formality': 5,  # Neutral middle value
-                'vibes': [],
-                'seasonality': 'unknown',
-                '_parsing_failed': True  # Flag for higher-level handling
+                'formality': 5,
+                'vibes': ['versatile'],
+                'seasonality': 'all-season'
             }
     
     async def _process_handheld_item(self, frame_bytes: bytes) -> List[Dict]:
@@ -2251,78 +2074,79 @@ Examples of usable_for:
         Process worn clothing items using SegFormer2 pipeline.
         
         Returns:
-            List of dicts with cutout, semantics, embeddings (upper_clothes & pants only)
+            List of dicts with cutout, semantics, embeddings (top & pants only)
         """
         try:
             # Decode frame from bytes
             frame = self._decode_frame(frame_bytes)
             
-            # 1. Initialize SegFormer2 if needed
+            # 1. Initialize segmentor if needed
             if self.clothing_segmentor is None:
-                logger.info("Loading SegFormer2 model...")
-                self.clothing_segmentor = ClothingSegmentor()
+                cv_config = get_cv_config()
+                model_name = cv_config['segmentation_model']
+                logger.info(f"Loading {model_name} segmentation model...")
+                
+                if model_name == 'fashn':
+                    self.clothing_segmentor = FashnSegmentor()
+                    self.fallback_segmentor = SegFormerB2Segmentor()  # B2 as fallback
+                else:
+                    self.clothing_segmentor = SegFormerB2Segmentor()
+                    self.fallback_segmentor = None
             
-            # 2. Save frame temporarily with correct color space
-            # Convert BGR to RGB before saving so PIL reads it correctly
-            temp_path = "/tmp/mira_temp_frame.jpg"
+            # 2. Convert frame to RGB format
             frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            Image.fromarray(frame_rgb, mode='RGB').save(temp_path, format='JPEG', quality=95)
             
-            # 3. Segment clothing
-            logger.info("Running SegFormer2 segmentation...")
-            original_image, segmentation_map, colored_seg = self.clothing_segmentor.segment_clothing(temp_path)
-            
-            # 4. Extract individual items (only upper_clothes & pants)
-            logger.info("Extracting clothing items...")
-            temp_output_dir = "/tmp/mira_segmented_items"
-            Path(temp_output_dir).mkdir(exist_ok=True)
-            
-            extraction_result = self.clothing_segmentor.extract_clothing_items(
-                original_image,
-                segmentation_map,
-                temp_output_dir
+            # 3. Segment clothing with fallback
+            logger.info("Running segmentation with validation...")
+            items, frame_metadata = segment_with_fallback(
+                frame_rgb,
+                primary_segmentor=self.clothing_segmentor,
+                fallback_segmentor=self.fallback_segmentor,
+                validation_config=None  # Use defaults
             )
             
-            # Handle new dict format (backward compatible)
-            if isinstance(extraction_result, dict):
-                item_paths = extraction_result.get('extracted_items', [])
-                rejected_items = extraction_result.get('rejected_items', [])
-                if rejected_items:
-                    logger.debug(f"Rejected {len(rejected_items)} items during extraction")
-            else:
-                # Fallback for old list format
-                item_paths = extraction_result
-            
-            if not item_paths:
+            if not items:
                 logger.warning("No clothing items extracted")
                 return []
             
-            # 5. Process each extracted item
+            logger.info(f"Segmented {len(items)} items: {[item.category for item in items]}")
+            
+            # 4. Process each extracted item
             processed_items = []
             self._ensure_cv_models_loaded()
             
-            for item_dict in item_paths:
+            for item in items:
                 try:
-                    # Get paths
-                    backend_path = item_dict['backend']
-                    display_path = item_dict['display']
+                    # Convert RGBA cutout to PIL Image
+                    cutout_pil = Image.fromarray(item.cutout_png, mode='RGBA')
                     
-                    # Load backend image (PNG with transparency) using PIL
-                    cutout_pil = Image.open(backend_path)
-                    if cutout_pil.mode == 'RGBA':
-                        bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
-                        bg.paste(cutout_pil, mask=cutout_pil.split()[3])
-                        cutout_pil = bg
-                    cutout = np.array(cutout_pil)
+                    # Convert to RGB for processing
+                    bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
+                    bg.paste(cutout_pil, mask=cutout_pil.split()[3])
+                    cutout_rgb = bg
+                    cutout = np.array(cutout_rgb)
                     
-                    # Extract semantics
+                    # Save cutouts to disk
+                    temp_output_dir = "/tmp/mira_segmented_items"
+                    Path(temp_output_dir).mkdir(exist_ok=True)
+                    
+                    item_filename = f"{item.category}_{hash(item.cutout_png.tobytes()) & 0xFFFFFFFF}"
+                    backend_path = f"{temp_output_dir}/{item_filename}_backend.png"
+                    display_path = f"{temp_output_dir}/{item_filename}_display.png"
+                    
+                    cutout_pil.save(backend_path, format='PNG')
+                    cutout_pil.save(display_path, format='PNG')
+                    
+                    # Extract semantics (LLM returns color/style/material, NOT category)
                     semantics = await self._extract_item_semantics(cutout)
+                    # Add category from segmentation
+                    semantics['base_category'] = item.category
                     
                     # Generate embeddings
                     image_embedding = generate_image_embedding(
                         self.fashionclip_model,
                         self.fashionclip_processor,
-                        cutout_pil
+                        cutout_rgb
                     )
                     
                     text_embedding = generate_text_embedding(
@@ -2337,7 +2161,8 @@ Examples of usable_for:
                         'display_path': display_path,
                         'semantics': semantics,
                         'image_embedding': image_embedding.tolist(),
-                        'text_embedding': text_embedding.tolist()
+                        'text_embedding': text_embedding.tolist(),
+                        'metadata': item.item_metadata  # Include segmentation metadata
                     })
                 
                 except Exception as e:
@@ -2390,34 +2215,6 @@ Examples of usable_for:
                 text_prompt=clipseg_prompt,
                 threshold=0.4
             )
-            
-            # Check visibility and completeness thresholds BEFORE processing further
-            visibility_result = check_visibility(mask, frame.shape[:2])
-            
-            if not visibility_result["pass"] or visibility_result.get("skipped"):
-                # If visibility check fails or was skipped (no mask), reject item
-                if not visibility_result.get("skipped"):
-                    logger.warning(f"Item rejected - visibility check failed: {visibility_result['feedback']}")
-                    logger.info(f"   Visibility ratio: {visibility_result.get('raw_value', 0):.2%}")
-                else:
-                    logger.warning("Item rejected - no mask available for visibility check")
-                return []
-            
-            logger.info(f"✅ Visibility check passed: {visibility_result.get('raw_value', 0):.2%} of frame")
-            
-            # Check if item is cut off at edges (using truncation-based scoring)
-            completeness_result = check_completeness(mask, frame.shape[:2])
-            
-            if not completeness_result["pass"]:
-                logger.warning(f"Item rejected - completeness check failed: {completeness_result['feedback']}")
-                edge_analysis = completeness_result.get('raw_value', {})
-                truncation_score = edge_analysis.get('truncation_score', 0)
-                contributing = edge_analysis.get('contributing_edges', [])
-                if contributing:
-                    logger.info(f"   Truncation score: {truncation_score:.3f}, edges: {', '.join(contributing)}")
-                return []
-            
-            logger.info(f"✅ Completeness check passed - item not cut off")
             
             # Crop clothing item
             cutout = self.clipseg.crop_clothing_item(image_array, mask)
@@ -2488,7 +2285,7 @@ Examples of usable_for:
         """
         Process worn items using PRE-COMPUTED batched analysis where possible.
         
-        For worn items, SegFormer extracts multiple items (upper_clothes, pants).
+        For worn items, FASHN extracts multiple items (top, pants).
         We use batched semantics for the FIRST item, then extract individually
         for additional items (since batched analysis may only have one item's details).
         
@@ -2502,44 +2299,36 @@ Examples of usable_for:
         try:
             frame = self._decode_frame(frame_bytes)
             
-            # Initialize SegFormer2 if needed
+            # Initialize segmentor if needed
             if self.clothing_segmentor is None:
-                logger.info("Loading SegFormer2 model...")
-                self.clothing_segmentor = ClothingSegmentor()
+                cv_config = get_cv_config()
+                model_name = cv_config['segmentation_model']
+                logger.info(f"Loading {model_name} segmentation model...")
+                
+                if model_name == 'fashn':
+                    self.clothing_segmentor = FashnSegmentor()
+                    self.fallback_segmentor = SegFormerB2Segmentor()
+                else:
+                    self.clothing_segmentor = SegFormerB2Segmentor()
+                    self.fallback_segmentor = None
             
-            # Save frame temporarily
-            temp_path = "/tmp/mira_temp_frame.jpg"
+            # Convert frame to RGB
             frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            Image.fromarray(frame_rgb, mode='RGB').save(temp_path, format='JPEG', quality=95)
             
-            # Segment clothing
-            logger.info("Running SegFormer2 segmentation...")
-            original_image, segmentation_map, colored_seg = self.clothing_segmentor.segment_clothing(temp_path)
-            
-            # Extract individual items
-            logger.info("Extracting clothing items...")
-            temp_output_dir = "/tmp/mira_segmented_items"
-            Path(temp_output_dir).mkdir(exist_ok=True)
-            
-            extraction_result = self.clothing_segmentor.extract_clothing_items(
-                original_image,
-                segmentation_map,
-                temp_output_dir
+            # Segment clothing with fallback
+            logger.info("Running segmentation with validation...")
+            items, frame_metadata = segment_with_fallback(
+                frame_rgb,
+                primary_segmentor=self.clothing_segmentor,
+                fallback_segmentor=self.fallback_segmentor,
+                validation_config=None
             )
             
-            # Handle new dict format (backward compatible)
-            if isinstance(extraction_result, dict):
-                item_paths = extraction_result.get('extracted_items', [])
-                rejected_items = extraction_result.get('rejected_items', [])
-                if rejected_items:
-                    logger.debug(f"Rejected {len(rejected_items)} items during extraction")
-            else:
-                # Fallback for old list format
-                item_paths = extraction_result
-            
-            if not item_paths:
+            if not items:
                 logger.warning("No clothing items extracted")
                 return []
+            
+            logger.info(f"Segmented {len(items)} items: {[item.category for item in items]}")
             
             # Get pre-computed semantics from batched analysis
             batched_items = batched_analysis.get('items_detected', [])
@@ -2548,18 +2337,27 @@ Examples of usable_for:
             processed_items = []
             self._ensure_cv_models_loaded()
             
-            for idx, item_dict in enumerate(item_paths):
+            temp_output_dir = "/tmp/mira_segmented_items"
+            Path(temp_output_dir).mkdir(exist_ok=True)
+            
+            for idx, item in enumerate(items):
                 try:
-                    backend_path = item_dict['backend']
-                    display_path = item_dict['display']
+                    # Convert RGBA cutout to PIL Image
+                    cutout_pil = Image.fromarray(item.cutout_png, mode='RGBA')
                     
-                    # Load image
-                    cutout_pil = Image.open(backend_path)
-                    if cutout_pil.mode == 'RGBA':
-                        bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
-                        bg.paste(cutout_pil, mask=cutout_pil.split()[3])
-                        cutout_pil = bg
-                    cutout = np.array(cutout_pil)
+                    # Convert to RGB for processing
+                    bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
+                    bg.paste(cutout_pil, mask=cutout_pil.split()[3])
+                    cutout_rgb = bg
+                    cutout = np.array(cutout_rgb)
+                    
+                    # Save cutouts
+                    item_filename = f"{item.category}_{hash(item.cutout_png.tobytes()) & 0xFFFFFFFF}"
+                    backend_path = f"{temp_output_dir}/{item_filename}_backend.png"
+                    display_path = f"{temp_output_dir}/{item_filename}_display.png"
+                    
+                    cutout_pil.save(backend_path, format='PNG')
+                    cutout_pil.save(display_path, format='PNG')
                     
                     # Use batched semantics if available for this index
                     if idx < len(batched_items):
@@ -2570,11 +2368,14 @@ Examples of usable_for:
                         logger.info(f"Extracting semantics for additional item {idx}...")
                         semantics = await self._extract_item_semantics(cutout)
                     
+                    # Add category from segmentation (overrides any LLM category)
+                    semantics['base_category'] = item.category
+                    
                     # Generate embeddings (local model - no API call)
                     image_embedding = generate_image_embedding(
                         self.fashionclip_model,
                         self.fashionclip_processor,
-                        cutout_pil
+                        cutout_rgb
                     )
                     
                     text_embedding = generate_text_embedding(
@@ -2589,7 +2390,8 @@ Examples of usable_for:
                         'display_path': display_path,
                         'semantics': semantics,
                         'image_embedding': image_embedding.tolist(),
-                        'text_embedding': text_embedding.tolist()
+                        'text_embedding': text_embedding.tolist(),
+                        'metadata': item.item_metadata
                     })
                 
                 except Exception as e:
@@ -2672,27 +2474,8 @@ Examples of usable_for:
             for i, item in enumerate(processed_items, 1):
                 try:
                     semantics = item['semantics']
-                    base_type = semantics.get('base_type', 'clothing item')
-                    formality = semantics.get('formality', 5)
-                    base_category = semantics.get('base_category', 'unknown')
-                    
-                    # Validate and normalize base_type
-                    is_valid, normalized_type = validate_base_type(base_type)
-                    if is_valid:
-                        base_type = normalized_type
-                        logger.info(f"   ✓ Validated base_type: {base_type}")
-                    else:
-                        logger.warning(f"   ⚠️  base_type '{base_type}' not in taxonomy, keeping as-is")
-                    
-                    # Use hierarchical classification to determine subcategory
-                    category, subcategory = classify_clothing_item(base_type, formality)
-                    
-                    # Override category if classification returns something different
-                    if category != base_category and base_category != 'unknown':
-                        # Keep the AI's base_category if it's more specific
-                        category = base_category
-                    
-                    logger.info(f"   Item {i}: {base_type} (formality={formality}) → {category}/{subcategory}, color={semantics.get('color')}")
+                    category = semantics.get('base_category', 'unknown')
+                    logger.info(f"   Item {i}: category={category}, color={semantics.get('color')}")
                     
                     # Read backend and display images from disk
                     with open(item['backend_path'], 'rb') as f:
@@ -2700,13 +2483,10 @@ Examples of usable_for:
                     with open(item['display_path'], 'rb') as f:
                         display_image_bytes = f.read()
                     
-                    # Add to database with ALL fields in single INSERT
+                    # Add to database
                     item_id = self.db.add_item(
                         user_id=self.user_id,
                         category=category,
-                        subcategory=subcategory,
-                        item_type=base_type,
-                        formality=formality,
                         color=semantics.get('color', 'unknown'),
                         style=semantics.get('style', 'casual'),
                         season=semantics.get('season', 'all-season'),
@@ -2721,7 +2501,8 @@ Examples of usable_for:
                     saved_items.append({
                         'item_id': item_id,
                         'category': category,
-                        'description': semantics.get('description')
+                        'description': semantics.get('description'),
+                        'semantic_data': semantics  # Include full semantics for response formatter
                     })
                     
                     logger.info(f"   ✅ Saved {category} item {item_id} to closet")

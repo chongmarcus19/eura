@@ -288,12 +288,12 @@ CRITICAL RULES:
   "occasion": "<occasion category like 'date', 'work', 'casual outing'>",
   "season": "<Spring/Summer/Fall/Winter/All seasons>",
   "weather": "<Hot/Warm/Mild/Cool/Cold>",
-  "anchor_category": "<'upper_clothes' | 'pants' | null - which category should anchor this outfit?",
+  "anchor_category": "<'top' | 'pants' | null - which category should anchor this outfit?",
   "anchor_confidence": <float 0.0-1.0 - how confident? 0.7-0.9=strong contextual clue, 0.4-0.6=weak, <0.4=no preference>,
   "anchor_reason": "<brief explanation like 'formal_occasion', 'athletic_activity'>"
 }
 
-NOTE: For anchor_category, suggest 'upper_clothes' if tops/shirts should define the look, 'pants' if bottoms should define the look, or null if no clear preference. Do NOT try to detect explicit garment mentions (e.g., 'jeans', 'sweater') - that's handled separately."""
+NOTE: For anchor_category, suggest 'top' if tops/shirts should define the look, 'pants' if bottoms should define the look, or null if no clear preference. Do NOT try to detect explicit garment mentions (e.g., 'jeans', 'sweater') - that's handled separately."""
 
     full_prompt = f"""{system_prompt}
 
@@ -398,7 +398,7 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
             
             # Auto-anchor fields (V1.5)
             anchor_category = result.get('anchor_category')
-            if anchor_category in ['upper_clothes', 'pants']:
+            if anchor_category in ['top', 'pants']:
                 targets['anchor_category'] = anchor_category
             else:
                 targets['anchor_category'] = None
@@ -865,7 +865,7 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
         
         # Normalize categories
         bottom_types = {'pants', 'shorts', 'skirt', 'trousers', 'jeans', 'bottoms'}
-        top_types = {'shirt', 't-shirt', 'tee', 'blouse', 'top', 'upper_clothes', 'sweater', 'hoodie'}
+        top_types = {'shirt', 't-shirt', 'tee', 'blouse', 'top', 'top', 'sweater', 'hoodie'}
         
         if category in bottom_types or any(bt in base_type for bt in bottom_types):
             if 'bottom' in categories_seen:
@@ -1254,7 +1254,7 @@ def suggest_complementary_items(
         seed_category: Category of seed item (required if using seed_embedding)
         seed_tone: Tone of seed item (optional, defaults to 'neutral')
         user_id: User ID (required if using seed_embedding)
-        category: Optional category filter ('upper_clothes', 'pants', etc.)
+        category: Optional category filter ('top', 'pants', etc.)
         top_k: Number of suggestions to return
         
     Returns:
@@ -1324,10 +1324,10 @@ def suggest_complementary_items(
     # If category not specified, suggest complementary category
     if not category:
         # Simple rule: if upper, suggest lower; if lower, suggest upper
-        if seed_category == 'upper_clothes':
+        if seed_category == 'top':
             category = 'pants'
         elif seed_category == 'pants':
-            category = 'upper_clothes'
+            category = 'top'
     
     # Get matching items by embedding similarity
     candidates = get_matching_items(
@@ -1415,7 +1415,7 @@ def _get_candidate_items(
         Dictionary mapping category to list of items
     """
     categories = {
-        'upper_clothes': [],
+        'top': [],
         'pants': []
     }
     
@@ -1431,7 +1431,7 @@ def _get_candidate_items(
     exclude_item_ids = set(filters.get('exclude_items', [])) if filters else set()
     exclude_colors = set(c.lower() for c in filters.get('exclude_colors', [])) if filters else set()
     
-    for category in ['upper_clothes', 'pants']:
+    for category in ['top', 'pants']:
         if category in seed_categories:
             # Use seed item for this category
             categories[category] = [seed_categories[category]]
@@ -1534,7 +1534,7 @@ def _check_explicit_keywords(prompt: str) -> Optional[Dict[str, Any]]:
         }
     elif has_upper and not has_pants:
         return {
-            "category": "upper_clothes",
+            "category": "top",
             "reason": f"keyword:{upper_matches[0].group()}",
             "confidence": 1.0,
             "source": "keyword"
@@ -1553,7 +1553,7 @@ def _check_explicit_keywords(prompt: str) -> Optional[Dict[str, Any]]:
             }
         else:
             return {
-                "category": "upper_clothes",
+                "category": "top",
                 "reason": f"keyword:{upper_matches[0].group()}_first",
                 "confidence": 1.0,
                 "source": "keyword"
@@ -1592,7 +1592,7 @@ def _fallback_policy(targets: Dict) -> Dict[str, Any]:
     
     if occasion_words & SOCIAL_UPPER_OCCASIONS:
         return {
-            "category": "upper_clothes",
+            "category": "top",
             "reason": f"social_occasion:{occasion}",
             "confidence": 0.5,
             "source": "fallback"
@@ -1601,7 +1601,7 @@ def _fallback_policy(targets: Dict) -> Dict[str, Any]:
     # Fallback to formality-based rules
     if formality >= 6:
         return {
-            "category": "upper_clothes",
+            "category": "top",
             "reason": "formal_default",
             "confidence": 0.5,
             "source": "fallback"
@@ -1615,7 +1615,7 @@ def _fallback_policy(targets: Dict) -> Dict[str, Any]:
         }
     else:
         return {
-            "category": "upper_clothes",
+            "category": "top",
             "reason": "neutral_default",
             "confidence": 0.5,
             "source": "fallback"
@@ -1642,7 +1642,7 @@ def determine_anchor(
     Returns:
         Dict with:
         {
-            "category": "upper_clothes" | "pants",
+            "category": "top" | "pants",
             "reason": str,
             "confidence": float,
             "source": "llm" | "keyword" | "fallback"
@@ -1664,7 +1664,7 @@ def determine_anchor(
     if (
         isinstance(llm_confidence, (int, float)) and 
         llm_confidence >= ANCHOR_CONFIDENCE_THRESHOLD and
-        llm_category in ["upper_clothes", "pants"]
+        llm_category in ["top", "pants"]
     ):
         result = {
             "category": llm_category,
@@ -1887,7 +1887,7 @@ def create_outfit(
     # Only fetch categories specified in targets['layers']
     all_required_categories = set()
     if targets['layers'].get('top', True):
-        all_required_categories.add('upper_clothes')
+        all_required_categories.add('top')
     if targets['layers'].get('bottom', True):
         all_required_categories.add('pants')
     # TODO: Add outer, shoes, accessories when DB supports them
@@ -1988,15 +1988,15 @@ def create_outfit(
                        f"filtered {len(candidates) - len(weather_appropriate)} weather-inappropriate)")
     
     # Ensure we have required categories
-    if 'upper_clothes' not in categories:
-        categories['upper_clothes'] = []
+    if 'top' not in categories:
+        categories['top'] = []
     if 'pants' not in categories:
         categories['pants'] = []
     
     # Step 5: Build candidate outfits with target-aware scoring
     candidate_outfits = []
     
-    for upper in categories.get('upper_clothes', []):
+    for upper in categories.get('top', []):
         for lower in categories.get('pants', []):
             # Score the outfit combination against targets (with user profile for personalization)
             outfit_score = score_outfit_against_targets([upper, lower], targets, user_profile)
@@ -2206,7 +2206,7 @@ def create_outfit_options(
     exclude_colors = set(c.lower() for c in filters.get('exclude_colors', [])) if filters else set()
     
     categories = {}
-    for category in ['upper_clothes', 'pants']:
+    for category in ['top', 'pants']:
         candidates = get_matching_items(
             user_id=user_id,
             target_embedding=reference_embedding,
@@ -2244,7 +2244,7 @@ def create_outfit_options(
     # Step 5: Build candidate outfits with target-aware scoring
     candidate_outfits = []
     
-    for upper in categories.get('upper_clothes', []):
+    for upper in categories.get('top', []):
         for lower in categories.get('pants', []):
             # Score the outfit combination
             outfit_score = score_outfit_against_targets([upper, lower], targets, user_profile)

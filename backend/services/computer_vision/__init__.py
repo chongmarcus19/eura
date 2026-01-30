@@ -3,17 +3,23 @@ Computer Vision Services for Mira
 Provides clothing segmentation, person detection, and embedding generation
 """
 
-# Clothing segmentation (SegFormer B2)
-from .clothing_segmentor import ClothingSegmentor
+# Clothing segmentation (SegFormer B2 - Legacy)
+from .clothing_segmentor import ClothingSegmentor as LegacyClothingSegmentor
+
+# New FASHN segmentation system
+from .clothing_segmentor_fashn import (
+    BaseSegmentor,
+    FashnSegmentor,
+    SegFormerB2Segmentor,
+    segment_with_fallback,
+    ExtractedItem
+)
 
 # Alternative segmentation (CLIPSeg)
 from .clipseg_segmentor import CLIPSegClothingSegmentor
 
-# Person detection (Detectron2) - Optional, requires detectron2
-try:
-    from .person_detector import PersonSegmentor
-except ImportError:
-    PersonSegmentor = None  # detectron2 not installed
+# Person detection (Detectron2)
+from .person_detector import PersonSegmentor
 
 # FashionCLIP embeddings
 from .fashion_clip import (

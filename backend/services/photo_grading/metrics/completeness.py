@@ -57,7 +57,7 @@ def check_completeness_v2(mask: Optional[np.ndarray], image_shape: tuple, catego
     5. Category-aware penalties
     
     Category Penalties:
-    - upper_clothes: top=0.4, bottom=0.4, sides=0.8
+    - top: top=0.4, bottom=0.4, sides=0.8
     - pants: top=0.6, bottom=0.5, sides=0.8
     - unknown: all edges=0.6
     
@@ -69,7 +69,7 @@ def check_completeness_v2(mask: Optional[np.ndarray], image_shape: tuple, catego
     Args:
         mask: Binary segmentation mask (item pixels > 0)
         image_shape: (height, width)
-        category: 'upper_clothes', 'pants', or None
+        category: 'top', 'pants', or None
         
     Returns:
         dict with pass, score, feedback, raw_value with truncation analysis
@@ -131,7 +131,7 @@ def check_completeness_v2(mask: Optional[np.ndarray], image_shape: tuple, catego
     side_asymmetry = abs(left_coverage - right_coverage) if (touches_left or touches_right) else 0.0
     
     # Category-aware penalty weights
-    if category == 'upper_clothes':
+    if category == 'top':
         # For tops: sides are most critical, top/bottom moderate
         # (Allow natural waist endings, but catch hip cutoffs)
         weights = {'top': 0.4, 'bottom': 0.4, 'left': 0.8, 'right': 0.8}
