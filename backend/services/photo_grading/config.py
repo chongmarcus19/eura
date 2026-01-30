@@ -63,7 +63,7 @@ class GradingConfig:
     # Applied during segmentation based on hierarchical classification
     # Format: category → subcategory → threshold (as fraction of frame)
     VISIBILITY_THRESHOLDS = {
-        'upper_clothes': {
+        'top': {
             'outerwear': 0.05,   # Jackets are larger
             'shirts': 0.04,      # Dress shirts and button-downs
             'tees': 0.04,        # T-shirts
@@ -76,12 +76,12 @@ class GradingConfig:
             'athletic': 0.05,    # Joggers, sweatpants
             'shorts': 0.03       # ✅ Shorts get lower threshold (fixes green_runner.jpg)
         },
-        'dresses': {
+        'dress': {
             'casual': 0.05,      # Sundresses
             'formal': 0.06,      # Evening dresses
             'work': 0.05         # Work dresses
         },
-        'skirts': {
+        'skirt': {
             'casual': 0.04,      # Casual skirts
             'formal': 0.04       # Pencil skirts
         },
@@ -92,7 +92,7 @@ class GradingConfig:
             'boots': 0.03        # Boots (slightly larger)
         },
         'accessories': 0.01,     # Very small items (not subcategorized)
-        'bags': 0.03             # Handbags, backpacks (not subcategorized)
+        'bag': 0.03             # Handbags, backpacks (not subcategorized)
     }
     
     # Minimum threshold floor (prevent false positives from noise)

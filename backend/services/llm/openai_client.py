@@ -216,7 +216,6 @@ class OpenAIClient:
 
 2. ITEMS_DETECTED: For EACH visible clothing item, extract:
    - base_type: Specific type (hoodie, jeans, t-shirt, dress, sneakers, etc.)
-   - base_category: One of: upper_clothes, pants, dress, skirt, shoes, accessories
    - display_name: Natural conversational name (e.g., "grey hoodie", "blue jeans")
    - color: Dominant color
    - color_secondary: Secondary color if any (or "none")
@@ -227,6 +226,8 @@ class OpenAIClient:
    - formality: Integer 1-10 (1=loungewear, 5=smart casual, 7=business casual, 10=formal)
    - vibes: List of 2-3 aesthetic words (e.g., ["edgy", "urban"], ["preppy", "classic"])
    - seasonality: "all-season", "summer", "winter", "spring/fall"
+   
+   NOTE: Do NOT determine category (top/pants/dress) - that comes from segmentation.
 
 3. CLIPSEG_PROMPT (only if image_type is "handheld" or "laid_flat"):
    - Short 5-8 word prompt describing the item for segmentation
@@ -238,7 +239,6 @@ Respond with ONLY valid JSON:
   "items_detected": [
     {
       "base_type": "...",
-      "base_category": "...",
       "display_name": "...",
       "color": "...",
       "color_secondary": "...",
@@ -283,7 +283,6 @@ Respond with ONLY valid JSON:
                 # Create minimal item from any available data
                 result['items_detected'] = [{
                     'base_type': 'clothing item',
-                    'base_category': 'upper_clothes',
                     'display_name': 'clothing item',
                     'color': 'unknown',
                     'color_secondary': 'none',
@@ -300,7 +299,6 @@ Respond with ONLY valid JSON:
             for item in result['items_detected']:
                 defaults = {
                     'base_type': 'clothing item',
-                    'base_category': 'upper_clothes',
                     'display_name': f"{item.get('color', '')} {item.get('base_type', 'item')}".strip(),
                     'color': 'unknown',
                     'color_secondary': 'none',
@@ -328,7 +326,6 @@ Respond with ONLY valid JSON:
                 'image_type': 'worn',
                 'items_detected': [{
                     'base_type': 'clothing item',
-                    'base_category': 'upper_clothes',
                     'display_name': 'clothing item',
                     'color': 'unknown',
                     'color_secondary': 'none',
@@ -345,6 +342,112 @@ Respond with ONLY valid JSON:
                 'error': str(e)
             }
     
+    def extract_semantics_safe(self, image_data: bytes) -> Dict:
+        """
+        Extract semantic properties from clothing cutout (NO category determination).
+        Category comes from segmentation, NOT from LLM.
+        
+        LLM focuses ONLY on:
+        - color: Primary color
+        - color_secondary: Secondary color (or "none")
+        - style: casual/formal/athletic/streetwear/etc
+        - base_type: Specific garment name (hoodie, jeans, t-shirt)
+        - material: cotton/denim/leather/etc
+        - formality: Integer 1-10
+        - season: spring/summer/fall/winter/all-season
+        - vibes: List of 2-3 aesthetic words
+        
+        Args:
+            image_data: Raw image bytes (cutout PNG with alpha channel)
+            
+        Returns:
+            Dict with semantic properties (or safe defaults on failure)
+        """
+        prompt = """Analyze this clothing item and extract its visual properties.
+
+Do NOT determine what category it is (top/pants/dress) - just describe how it looks.
+
+Respond with ONLY valid JSON:
+{
+  "color": "primary color",
+  "color_secondary": "secondary color or none",
+  "style": "casual | formal | athletic | streetwear | minimalist | preppy | edgy",
+  "base_type": "specific garment name (hoodie, jeans, t-shirt, blazer, etc)",
+  "material": "cotton | denim | leather | wool | polyester | silk | etc",
+  "formality": 5,
+  "season": "spring | summer | fall | winter | all-season",
+  "vibes": ["aesthetic word 1", "aesthetic word 2"]
+}"""
+        
+        try:
+            logger.info("Calling OpenAI API (semantics extraction - NO category)")
+            result = self.analyze_with_vision(
+                prompt=prompt,
+                images=[image_data],
+                max_tokens=300,
+                temperature=0.5
+            )
+            
+            # Handle wrapped response
+            if not isinstance(result, dict):
+                raise ValueError(f"Unexpected response format: {type(result)}")
+            
+            if 'response' in result and isinstance(result['response'], str):
+                try:
+                    result = json.loads(result['response'])
+                except json.JSONDecodeError as e:
+                    logger.warning(f"JSON parsing failed: {e}")
+                    return self._get_safe_semantics_defaults(parsing_failed=True, error=str(e))
+            
+            # Validate required fields
+            required_keys = ['color', 'style', 'base_type', 'material', 'formality', 'season']
+            
+            for key in required_keys:
+                if key not in result:
+                    logger.warning(f"Missing semantic key: {key}")
+                    return self._get_safe_semantics_defaults(parsing_failed=True, error=f"Missing key: {key}")
+            
+            # Fill optional fields
+            if 'color_secondary' not in result:
+                result['color_secondary'] = 'none'
+            
+            if 'vibes' not in result or not isinstance(result['vibes'], list):
+                result['vibes'] = ['versatile']
+            
+            result['_parsing_failed'] = False
+            
+            logger.info(f"✓ Semantics extracted: {result.get('base_type', 'unknown')}, {result.get('color', 'unknown')}")
+            return result
+            
+        except Exception as e:
+            logger.error(f"Semantic extraction failed: {e}")
+            return self._get_safe_semantics_defaults(parsing_failed=True, error=str(e))
+    
+    def _get_safe_semantics_defaults(self, parsing_failed: bool = True, error: str = "") -> Dict:
+        """
+        Return conservative defaults on LLM parsing failure.
+        All fields → 'unknown' (not confident guesses like 'all-season').
+        
+        Args:
+            parsing_failed: Whether parsing failed
+            error: Error message
+            
+        Returns:
+            Dict with safe defaults
+        """
+        return {
+            'color': 'unknown',
+            'color_secondary': 'none',
+            'style': 'unknown',
+            'base_type': 'unknown',
+            'material': 'unknown',
+            'formality': 5,  # Neutral middle value
+            'season': 'unknown',  # Changed from 'all-season' - don't be confident
+            'vibes': ['versatile'],  # Safe neutral vibe
+            '_parsing_failed': parsing_failed,
+            '_error': error
+        }
+    
     def analyze_clothing_semantics(self, image_path_or_data) -> Dict:
         """
         Analyze clothing item and extract 10 semantic descriptors
@@ -359,8 +462,8 @@ Respond with ONLY valid JSON:
                 - description: Natural language description for text embedding
                 - error: Error message if failed
         """
-        # Load taxonomy prompt template (standardized)
-        prompt_path = Path(__file__).parent / "prompts" / "analyze_clothing_with_taxonomy.txt"
+        # Load prompt template
+        prompt_path = Path(__file__).parent / "prompts" / "analyze_clothing_semantics.txt"
         try:
             with open(prompt_path, 'r') as f:
                 prompt = f.read().strip()

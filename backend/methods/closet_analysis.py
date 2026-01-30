@@ -33,7 +33,7 @@ class ClosetGapAnalyzer:
     
     # Male wardrobe benchmarks (simpler, fewer categories)
     SUBCATEGORY_BENCHMARKS_MALE = {
-        'upper_clothes': {
+        'top': {
             'outerwear': 2,      # Blazer/jacket for professional settings
             'shirts': 4,         # Dress shirts and casual button-downs
             'tees': 3,           # Basic t-shirts
@@ -57,7 +57,7 @@ class ClosetGapAnalyzer:
     
     # Female wardrobe benchmarks (more complex, more variety needed)
     SUBCATEGORY_BENCHMARKS_FEMALE = {
-        'upper_clothes': {
+        'top': {
             'outerwear': 3,      # More variety: blazer, casual jacket, coat
             'shirts': 5,         # Blouses and dress shirts
             'tees': 3,           # Basic t-shirts
@@ -70,12 +70,12 @@ class ClosetGapAnalyzer:
             'athletic': 2,       # Leggings/joggers
             'shorts': 2          # Various styles
         },
-        'dresses': {
+        'dress': {
             'casual': 2,         # Sundresses, casual dresses
             'formal': 2,         # Cocktail/evening dresses
             'work': 2            # Professional dresses
         },
-        'skirts': {
+        'skirt': {
             'casual': 2,         # Casual skirts
             'formal': 1          # Pencil skirts
         },
@@ -86,12 +86,12 @@ class ClosetGapAnalyzer:
             'boots': 2           # Ankle and taller boots
         },
         'accessories': 5,        # More accessories for variety (not subcategorized)
-        'bags': 3                # Handbags, casual bags, work bag (not subcategorized)
+        'bag': 3                # Handbags, casual bags, work bag (not subcategorized)
     }
     
     # Neutral/default benchmarks
     SUBCATEGORY_BENCHMARKS = {
-        'upper_clothes': {
+        'top': {
             'outerwear': 2,
             'shirts': 4,
             'tees': 3,
@@ -104,7 +104,7 @@ class ClosetGapAnalyzer:
             'athletic': 2,
             'shorts': 2
         },
-        'dresses': {
+        'dress': {
             'casual': 1,
             'formal': 1,
             'work': 1
@@ -116,13 +116,13 @@ class ClosetGapAnalyzer:
             'boots': 1
         },
         'accessories': 3,        # Not subcategorized
-        'bags': 2                # Not subcategorized
+        'bag': 2                # Not subcategorized
     }
     
     # Essential basics every closet should have
     ESSENTIAL_BASICS = {
         'tops': ['white t-shirt', 'black t-shirt', 'neutral top'],
-        'upper_clothes': ['white t-shirt', 'black top', 'button-down'],
+        'top': ['white t-shirt', 'black top', 'button-down'],
         'bottoms': ['jeans', 'black pants', 'neutral pants'],
         'pants': ['jeans', 'black pants', 'khakis'],
         'shoes': ['sneakers', 'dress shoes', 'boots']
@@ -765,7 +765,7 @@ class ClosetGapAnalyzer:
     def _get_subcategory_recommendations(self, category: str, subcategory: str, count: int) -> List[str]:
         """Get specific recommendations for a category/subcategory combination."""
         recommendations_map = {
-            'upper_clothes': {
+            'top': {
                 'outerwear': ['blazer', 'casual jacket', 'cardigan'],
                 'shirts': ['white dress shirt', 'blue button-down', 'casual shirt'],
                 'tees': ['white t-shirt', 'black t-shirt', 'gray t-shirt'],
@@ -778,12 +778,12 @@ class ClosetGapAnalyzer:
                 'athletic': ['black joggers', 'sweatpants', 'leggings'],
                 'shorts': ['chino shorts', 'athletic shorts', 'denim shorts']
             },
-            'dresses': {
+            'dress': {
                 'casual': ['sundress', 'maxi dress', 't-shirt dress'],
                 'formal': ['little black dress', 'cocktail dress', 'evening gown'],
                 'work': ['sheath dress', 'shift dress', 'wrap dress']
             },
-            'skirts': {
+            'skirt': {
                 'casual': ['denim skirt', 'midi skirt', 'maxi skirt'],
                 'formal': ['pencil skirt', 'a-line skirt', 'pleated skirt']
             },

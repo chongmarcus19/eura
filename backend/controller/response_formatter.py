@@ -61,7 +61,7 @@ def format_outfit_generation_response(outfit_result: Dict) -> str:
         Natural language response describing the outfit
         
     Example:
-        Input: {'items': [{'category': 'upper_clothes', 'semantic_data': {'semantics': {'primary_color': 'grey'}}}], 'score': 7.5}
+        Input: {'items': [{'category': 'top', 'semantic_data': {'semantics': {'primary_color': 'grey'}}}], 'score': 7.5}
         Output: "I'd suggest a grey upper clothes. I'd rate this combination a 7.5 out of 10..."
     """
     items = outfit_result.get('items', [])
@@ -204,7 +204,7 @@ def format_closet_action_response(action: str, success: bool, item_data: Optiona
         Natural language confirmation or error
         
     Example:
-        Input: ('add', True, {'category': 'upper_clothes', 'semantic_data': {'semantics': {'primary_color': 'grey'}}})
+        Input: ('add', True, {'category': 'top', 'semantic_data': {'semantics': {'primary_color': 'grey'}}})
         Output: "I've added that grey upper clothes to your closet!"
     """
     if not success:

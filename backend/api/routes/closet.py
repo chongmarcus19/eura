@@ -74,7 +74,7 @@ def item_to_response(item: Dict, base_url: str = "") -> Dict:
     
     # Map internal category to frontend category
     category_mapping = {
-        'upper_clothes': 'Tops',
+        'top': 'Tops',
         'pants': 'Bottoms',
         'dress': 'Dresses',
         'outerwear': 'Outerwear',
@@ -149,7 +149,7 @@ async def get_items(
     """
     # Map frontend category to internal category
     category_mapping = {
-        'Tops': 'upper_clothes',
+        'Tops': 'top',
         'Bottoms': 'pants',
         'Dresses': 'dress',
         'Outerwear': 'outerwear',
@@ -353,7 +353,7 @@ async def create_item(
     """
     # Map frontend category to internal category
     category_mapping = {
-        'Tops': 'upper_clothes',
+        'Tops': 'top',
         'Bottoms': 'pants',
         'Dresses': 'dress',
         'Outerwear': 'outerwear',
@@ -491,7 +491,7 @@ async def upload_item(
     
     # Map category if provided
     category_mapping = {
-        'Tops': 'upper_clothes',
+        'Tops': 'top',
         'Bottoms': 'pants',
         'Dresses': 'dress',
         'Outerwear': 'outerwear',
@@ -594,12 +594,12 @@ async def update_item(
     
     # Map frontend category to internal category (handle both lowercase and capitalized)
     category_mapping = {
-        'Tops': 'upper_clothes',
-        'tops': 'upper_clothes',
+        'Tops': 'top',
+        'tops': 'top',
         'Bottoms': 'pants',
         'bottoms': 'pants',
         'Dresses': 'dress',
-        'dresses': 'dress',
+        'dress': 'dress',
         'Outerwear': 'outerwear',
         'outerwear': 'outerwear',
         'Shoes': 'shoes',
@@ -912,7 +912,7 @@ async def get_categories(
     category_subcategories = {}
     
     category_mapping = {
-        'upper_clothes': 'Tops',
+        'top': 'Tops',
         'pants': 'Bottoms',
         'dress': 'Dresses',
         'outerwear': 'Outerwear',
@@ -1019,13 +1019,13 @@ async def analyze_image(
         
         # Map internal category to frontend display format
         category_display_mapping = {
-            'upper_clothes': 'Tops',
+            'top': 'Tops',
             'pants': 'Bottoms',
-            'dresses': 'Dresses',
-            'skirts': 'Skirts',
+            'dress': 'Dresses',
+            'skirt': 'Skirts',
             'shoes': 'Shoes',
             'accessories': 'Accessories',
-            'bags': 'Bags'
+            'bag': 'Bags'
         }
         
         suggested_category = category_display_mapping.get(category, 'Tops')

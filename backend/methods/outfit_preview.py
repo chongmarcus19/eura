@@ -58,7 +58,7 @@ def generate_outfit_preview(
                 if img.mode != 'RGBA':
                     img = img.convert('RGBA')
                     
-                if category in ['upper_clothes', 'tops', 'top']:
+                if category in ['top', 'tops', 'top']:
                     tops.append(img)
                 elif category in ['lower_clothes', 'bottoms', 'bottom', 'pants', 'skirt', 'shorts']:
                     bottoms.append(img)

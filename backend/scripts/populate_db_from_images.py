@@ -305,7 +305,7 @@ class DatabasePopulator:
             logger.error(f"   ❌ Error: {e}")
             return False
     
-    async def populate_from_images(self):
+    async def populate_from_images(self, sample_size: int = None):
         """Main function to populate database from all images"""
         logger.info("\n" + "=" * 60)
         logger.info("PROCESSING IMAGES")
@@ -318,6 +318,12 @@ class DatabasePopulator:
         
         # Get all image files
         image_files = list(self.images_dir.glob("*.jpg")) + list(self.images_dir.glob("*.png"))
+        
+        # Limit to sample size if specified
+        if sample_size:
+            image_files = image_files[:sample_size]
+            logger.info(f"🔬 SAMPLE MODE: Processing {sample_size} images (out of {len(list(self.images_dir.glob('*.jpg')) + list(self.images_dir.glob('*.png')))} total)")
+        
         self.stats['total_images'] = len(image_files)
         
         if not image_files:
@@ -360,7 +366,7 @@ class DatabasePopulator:
         logger.info("=" * 60)
 
 
-async def main(skip_pinterest: bool = False):
+async def main(skip_pinterest: bool = False, sample_size: int = None):
     """Main entry point"""
     print("\n🚀 Database Population Script")
     print("=" * 60)
@@ -368,7 +374,10 @@ async def main(skip_pinterest: bool = False):
     print("  1. Clear all existing closet items")
     if not skip_pinterest:
         print("  2. Extract style preferences from Pinterest")
-    print("  3. Process images from data/clothing_images")
+    if sample_size:
+        print(f"  3. Process {sample_size} sample images from data/clothing_images")
+    else:
+        print("  3. Process images from data/clothing_images")
     print("  4. Add detected items to the database")
     print("=" * 60)
     
@@ -394,7 +403,7 @@ async def main(skip_pinterest: bool = False):
             logger.info("\n⏭️  Skipping Pinterest style extraction (--skip-pinterest)")
         
         # 4. Populate from images
-        await populator.populate_from_images()
+        await populator.populate_from_images(sample_size=sample_size)
         
         # 5. Print summary
         populator.print_summary()
@@ -415,6 +424,12 @@ if __name__ == "__main__":
         action='store_true',
         help='Skip Pinterest style extraction'
     )
+    parser.add_argument(
+        '--sample',
+        type=int,
+        metavar='N',
+        help='Process only N sample images (e.g., --sample 5)'
+    )
     args = parser.parse_args()
     
-    asyncio.run(main(skip_pinterest=args.skip_pinterest))
+    asyncio.run(main(skip_pinterest=args.skip_pinterest, sample_size=args.sample))

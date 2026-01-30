@@ -198,7 +198,7 @@ def test_visualization():
     # Paths to test images
     mannequin_path = MANNEQUINS_DIR / "male" / "Gemini_Generated_Image_n7sygin7sygin7sy.png"
     cutouts_dir = Path(__file__).parent.parent.parent / "legacy" / "clothing_segmentation_results" / "individual_items"
-    top_path = cutouts_dir / "clothing_item_04_upper_clothes.jpg"
+    top_path = cutouts_dir / "clothing_item_04_top.jpg"
     pants_path = cutouts_dir / "clothing_item_06_pants.jpg"
     
     # Verify files exist

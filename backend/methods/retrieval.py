@@ -80,7 +80,7 @@ def get_closet_items(
         user_id: UUID of the user
         lifecycle_states: List of states to include.
                          None = ['ACTIVE', 'ARCHIVED', 'OFFBOARDING'] (excludes REMOVED)
-        category: Filter by category (e.g., 'upper_clothes', 'pants')
+        category: Filter by category (e.g., 'top', 'pants')
         color: Filter by color
         style: Filter by style (e.g., 'casual', 'formal')
         season: Filter by season
@@ -322,7 +322,7 @@ def get_outfit_with_items(
             'event': 'Business Meeting',
             'reasoning': '...',
             'items': [
-                {'item_id': '...', 'category': 'upper_clothes', ...},
+                {'item_id': '...', 'category': 'top', ...},
                 {'item_id': '...', 'category': 'pants', ...},
             ]
         }
