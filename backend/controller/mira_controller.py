@@ -1625,11 +1625,14 @@ Respond in 2-3 sentences maximum. Be conversational, not clinical."""
                 seed_tone = seed_item.get('semantics', {}).get('tone', 'neutral') if seed_scope == 'item' else 'neutral'
                 
                 # Determine target category if not already set
-                if not target_category and seed_item_category:
-                    if seed_item_category == 'pants':
-                        target_category = 'top'
-                    elif seed_item_category == 'top':
-                        target_category = 'pants'
+                if not target_category:
+                    if seed_item_category:  # Single item seed
+                        if seed_item_category == 'pants':
+                            target_category = 'top'
+                        elif seed_item_category == 'top':
+                            target_category = 'pants'
+                    # For outfit-level (seed_item_category is None), target_category stays None
+                    # This finds items that match the overall vibe
                 
                 # Step 5: Call complementary search with embedding
                 result = suggest_complementary_items(
