@@ -658,13 +658,12 @@ class ShoePairCombiner:
         use_clipseg: bool = True
     ) -> Optional[SegmentedItem]:
         """
-        Combine left and right shoes into single shoe pair.
+        Combine shoes into single shoe pair representation.
         
-        Process:
-        1. Find LEFT_SHOE + RIGHT_SHOE from FASHN
-        2. Create combined bounding box
-        3. Use CLIPSeg to refine mask (removes floor/legs between shoes)
-        4. Return single SegmentedItem
+        Strategy (priority order):
+        1. Use class 15 (SHOES) if available - already both shoes together
+        2. Combine class 13 (LEFT_SHOE) + class 14 (RIGHT_SHOE) if both present
+        3. Return None if insufficient shoes
         
         Args:
             items: List of SegmentedItem from FASHN
@@ -672,60 +671,94 @@ class ShoePairCombiner:
             use_clipseg: Whether to use CLIPSeg for refinement (default: True)
             
         Returns:
-            SegmentedItem representing shoe pair, or None if <2 shoes found
+            SegmentedItem representing shoe pair, or None if no valid pair found
         """
-        # Find shoes
-        shoes = [item for item in items 
-                if item.class_id in [FASHN_LEFT_SHOE, FASHN_RIGHT_SHOE]]
+        image_height = original_image.size[1]
         
-        if len(shoes) < 2:
-            logger.warning(f"Need 2 shoes for pair, found {len(shoes)}")
-            return None
+        # Strategy 1: Check for class 15 (SHOES - both together)
+        shoes_class_15 = [item for item in items if item.class_id == FASHN_SHOES]
         
-        # Get combined bbox
-        all_bboxes = [shoe.bbox for shoe in shoes]
-        min_x = min(bbox[0] for bbox in all_bboxes)
-        min_y = min(bbox[1] for bbox in all_bboxes)
-        max_x = max(bbox[2] for bbox in all_bboxes)
-        max_y = max(bbox[3] for bbox in all_bboxes)
-        combined_bbox = (min_x, min_y, max_x, max_y)
+        # Filter out false positives (shoes shouldn't be in top 40% of full-body image)
+        valid_shoes_15 = []
+        for shoe in shoes_class_15:
+            _, y1, _, y2 = shoe.bbox
+            shoe_center_y = (y1 + y2) / 2
+            if shoe_center_y > image_height * 0.4:  # Must be in bottom 60%
+                valid_shoes_15.append(shoe)
+            else:
+                logger.warning(f"Filtering class 15 SHOES at y={shoe_center_y:.0f} (too high, likely false positive)")
         
-        # Crop to combined region
-        crop = original_image.crop(combined_bbox)
-        
-        if use_clipseg and CLIPSEG_AVAILABLE:
-            # Refine mask with CLIPSeg
-            try:
-                self._load_clipseg()
-                if self.clipseg_model is not None:
-                    refined_mask = self._refine_with_clipseg(crop)
-                    logger.info("Shoe pair mask refined with CLIPSeg")
-                else:
-                    # Fallback: merge FASHN masks
-                    refined_mask = self._merge_fashn_masks(shoes, combined_bbox)
-            except Exception as e:
-                logger.warning(f"CLIPSeg refinement failed: {e}, using merged masks")
-                refined_mask = self._merge_fashn_masks(shoes, combined_bbox)
-        else:
-            # No CLIPSeg: just merge FASHN masks
-            refined_mask = self._merge_fashn_masks(shoes, combined_bbox)
-        
-        # Create combined shoe pair item
-        shoe_pair = SegmentedItem(
-            class_id=FASHN_SHOES,
-            category="shoes",
-            mask=refined_mask,
-            bbox=combined_bbox,
-            metadata={
-                'model_used': 'fashn',
+        if valid_shoes_15:
+            # Use the first valid class 15 detection
+            shoe_pair = valid_shoes_15[0]
+            logger.info(f"Using class 15 SHOES directly (bbox: {shoe_pair.bbox})")
+            
+            # Update metadata to indicate it's already a pair
+            # Handle both ExtractedItem (item_metadata) and SegmentedItem (metadata)
+            metadata_dict = getattr(shoe_pair, 'item_metadata', None) or getattr(shoe_pair, 'metadata', {})
+            metadata_dict.update({
                 'is_shoe_pair': True,
-                'individual_shoes_detected': len(shoes),
-                'refined_with_clipseg': use_clipseg and CLIPSEG_AVAILABLE,
-            }
-        )
+                'source': 'fashn_class_15',
+                'individual_shoes_detected': 2,  # Assumes both shoes
+            })
+            return shoe_pair
         
-        logger.info(f"Combined {len(shoes)} shoes into pair (bbox: {combined_bbox})")
-        return shoe_pair
+        # Strategy 2: Combine class 13 + 14 (LEFT_SHOE + RIGHT_SHOE)
+        left_shoes = [item for item in items if item.class_id == FASHN_LEFT_SHOE]
+        right_shoes = [item for item in items if item.class_id == FASHN_RIGHT_SHOE]
+        
+        # Filter false positives for individual shoes too
+        valid_left = [s for s in left_shoes if (s.bbox[1] + s.bbox[3]) / 2 > image_height * 0.4]
+        valid_right = [s for s in right_shoes if (s.bbox[1] + s.bbox[3]) / 2 > image_height * 0.4]
+        
+        if len(valid_left) > 0 and len(valid_right) > 0:
+            # Combine left + right
+            shoes = [valid_left[0], valid_right[0]]
+            
+            all_bboxes = [shoe.bbox for shoe in shoes]
+            min_x = min(bbox[0] for bbox in all_bboxes)
+            min_y = min(bbox[1] for bbox in all_bboxes)
+            max_x = max(bbox[2] for bbox in all_bboxes)
+            max_y = max(bbox[3] for bbox in all_bboxes)
+            combined_bbox = (min_x, min_y, max_x, max_y)
+            
+            # Crop to combined region
+            crop = original_image.crop(combined_bbox)
+            
+            if use_clipseg and CLIPSEG_AVAILABLE:
+                # Refine mask with CLIPSeg
+                try:
+                    self._load_clipseg()
+                    if self.clipseg_model is not None:
+                        refined_mask = self._refine_with_clipseg(crop)
+                        logger.info("Shoe pair mask refined with CLIPSeg")
+                    else:
+                        refined_mask = self._merge_fashn_masks(shoes, combined_bbox)
+                except Exception as e:
+                    logger.warning(f"CLIPSeg refinement failed: {e}, using merged masks")
+                    refined_mask = self._merge_fashn_masks(shoes, combined_bbox)
+            else:
+                refined_mask = self._merge_fashn_masks(shoes, combined_bbox)
+            
+            shoe_pair = SegmentedItem(
+                class_id=FASHN_SHOES,
+                category="shoes",
+                mask=refined_mask,
+                bbox=combined_bbox,
+                metadata={
+                    'model_used': 'fashn',
+                    'is_shoe_pair': True,
+                    'source': 'combined_left_right',
+                    'individual_shoes_detected': len(shoes),
+                    'refined_with_clipseg': use_clipseg and CLIPSEG_AVAILABLE,
+                }
+            )
+            
+            logger.info(f"Combined left+right shoes into pair (bbox: {combined_bbox})")
+            return shoe_pair
+        
+        logger.warning(f"No valid shoe pair found (class 15: {len(valid_shoes_15)}, left: {len(valid_left)}, right: {len(valid_right)})")
+        return None
     
     def _refine_with_clipseg(self, crop: Image.Image) -> np.ndarray:
         """
