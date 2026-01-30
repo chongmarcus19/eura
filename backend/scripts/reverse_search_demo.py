@@ -202,8 +202,17 @@ async def reverse_search_endpoint(file: UploadFile = File(...)):
             )
             shoe_pair_image = Image.fromarray(shoe_pair_rgba)
             
-            # For now, skip reverse search - just show the shoe pair
-            logger.info("Showing shoe pair (reverse search skipped for debugging)")
+            # Step 4: Reverse search
+            logger.info("Performing reverse visual search...")
+            rs = get_reverse_search()
+            
+            # Use the cropped shoe pair for reverse search
+            search_results = rs.search_from_image(shoe_pair_crop, category='shoes')
+            
+            logger.info(
+                f"Search complete. Found {len(search_results['matches'])} matches. "
+                f"Confidence: {search_results['confidence_level']}"
+            )
             
             # Prepare response
             return JSONResponse({
@@ -217,12 +226,7 @@ async def reverse_search_endpoint(file: UploadFile = File(...)):
                     'category': 'shoes',
                     'source': metadata.get('source'),
                 },
-                'shoe_pair_info': {
-                    'bbox': [int(x) for x in shoe_pair.bbox],
-                    'source': metadata.get('source'),
-                    'class_id': int(shoe_pair.class_id),
-                },
-                'debug_mode': False
+                'reverse_search_results': search_results
             })
             
         except Exception as e:
