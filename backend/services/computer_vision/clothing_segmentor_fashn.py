@@ -96,9 +96,11 @@ FASHN_TO_CATEGORY = {
 }
 
 # Classes to extract (Phase 2: Now includes shoes)
+# Note: Using class 15 (FASHN_SHOES) which already includes both shoes together
+# This eliminates the need for combining logic
 EXTRACT_FASHN_CLASSES = [
     FASHN_TOP, FASHN_DRESS, FASHN_SKIRT, FASHN_PANTS,
-    FASHN_LEFT_SHOE, FASHN_RIGHT_SHOE, FASHN_SHOES  # Added in Phase 2
+    FASHN_SHOES  # Class 15 - both shoes together
 ]
 
 # Validate mapping at import time
