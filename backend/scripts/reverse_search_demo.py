@@ -29,7 +29,7 @@ load_dotenv()
 BACKEND_DIR = Path(__file__).parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
-from fastapi import FastAPI, File, UploadFile, HTTPException
+from fastapi import FastAPI, File, UploadFile, HTTPException, Form
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -45,6 +45,7 @@ from services.computer_vision.clothing_segmentor_fashn import (
     SegFormerB2Segmentor,
     segment_with_fallback
 )
+from services.computer_vision.clipseg_segmentor import CLIPSegClothingSegmentor
 from methods.reverse_search import ReverseSearchService
 
 # Configure logging
@@ -69,6 +70,7 @@ app.add_middleware(
 # Global services (lazy loaded)
 primary_segmentor = None
 fallback_segmentor = None
+clipseg_segmentor = None
 reverse_search = None
 
 
@@ -81,6 +83,16 @@ def get_segmentors():
         fallback_segmentor = SegFormerB2Segmentor()
         logger.info("Segmentation models ready")
     return primary_segmentor, fallback_segmentor
+
+
+def get_clipseg():
+    """Lazy load CLIPSeg segmentation model."""
+    global clipseg_segmentor
+    if clipseg_segmentor is None:
+        logger.info("Loading CLIPSeg model...")
+        clipseg_segmentor = CLIPSegClothingSegmentor()
+        logger.info("CLIPSeg model ready")
+    return clipseg_segmentor
 
 
 def get_reverse_search():
@@ -113,11 +125,15 @@ async def index():
 
 
 @app.post("/search")
-async def reverse_search_endpoint(file: UploadFile = File(...)):
+async def reverse_search_endpoint(file: UploadFile = File(...), use_clipseg: str = Form("false")):
     """
     Reverse search endpoint.
     
     Accepts an image, segments shoes, and performs reverse visual search.
+    
+    Args:
+        file: Uploaded image file
+        use_clipseg: "true" to use CLIPSeg, "false" for FASHN (default)
     
     Returns:
         {
@@ -140,6 +156,9 @@ async def reverse_search_endpoint(file: UploadFile = File(...)):
     try:
         # Read uploaded image
         logger.info(f"Received upload: {file.filename}")
+        use_clipseg_mode = use_clipseg.lower() == "true"
+        logger.info(f"Segmentation mode: {'CLIPSeg' if use_clipseg_mode else 'FASHN'}")
+        
         image_bytes = await file.read()
         
         # Convert to PIL Image
@@ -147,60 +166,142 @@ async def reverse_search_endpoint(file: UploadFile = File(...)):
         logger.info(f"Image size: {original_image.size}")
         
         try:
-            # Step 1: Segment clothing with FASHN
-            logger.info("Running FASHN segmentation with fallback...")
-            primary, fallback = get_segmentors()
-            
-            segmented_items, frame_metadata = segment_with_fallback(
-                image=original_image,
-                primary_segmentor=primary,
-                fallback_segmentor=fallback
-            )
-            
-            logger.info(f"Segmented {len(segmented_items)} items: {[item.category for item in segmented_items]}")
-            
-            # Step 2: Get shoes directly from FASHN (class 15 already has both shoes)
-            shoes_detected = [item for item in segmented_items if item.category == 'shoes']
-            logger.info(f"🔍 Found {len(shoes_detected)} shoe items")
-            for idx, shoe in enumerate(shoes_detected):
-                logger.info(f"  Shoe {idx+1}: class_id={shoe.class_id}, bbox={shoe.bbox}, mask_area={shoe.mask.sum()}")
-            
-            if not shoes_detected:
-                logger.warning("No shoes found in image")
-                detected_categories = [item.category for item in segmented_items]
-                error_msg = (
-                    f'No shoes detected. Found: {", ".join(detected_categories)}. '
-                    f'Please upload an image showing shoes clearly.'
+            if use_clipseg_mode:
+                # Use CLIPSeg for single item segmentation
+                logger.info("Running CLIPSeg segmentation for shoes...")
+                clipseg = get_clipseg()
+                
+                # Save temp image for CLIPSeg (it requires file path)
+                with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as tmp:
+                    original_image.save(tmp.name)
+                    tmp_path = tmp.name
+                
+                try:
+                    # Segment with text prompt "shoes" 
+                    # Lower threshold for CLIPSeg (outputs lower confidence than FASHN)
+                    original_array, binary_mask = clipseg.segment_with_prompt(
+                        tmp_path, 
+                        "a pair of shoes",  # More specific prompt
+                        threshold=0.2  # Lower threshold - CLIPSeg needs this
+                    )
+                    
+                    # Check if we got a valid mask
+                    if binary_mask.max() == 0:
+                        return JSONResponse({
+                            'success': False,
+                            'error': 'No shoes detected with CLIPSeg. Try FASHN mode or a clearer image.',
+                            'original_image': image_to_base64(original_image)
+                        })
+                    
+                    # Get bounding box from binary mask
+                    coords = np.where(binary_mask > 0)
+                    if len(coords[0]) == 0:
+                        return JSONResponse({
+                            'success': False,
+                            'error': 'No shoes detected. Try a clearer image.',
+                            'original_image': image_to_base64(original_image)
+                        })
+                    
+                    y_min, y_max = coords[0].min(), coords[0].max()
+                    x_min, x_max = coords[1].min(), coords[1].max()
+                    
+                    # Add generous padding to bbox to capture full shoe pair + ground
+                    img_h, img_w = binary_mask.shape
+                    pad_x = int((x_max - x_min) * 0.2)  # 20% padding horizontal
+                    pad_y = int((y_max - y_min) * 0.15)  # 15% padding vertical
+                    
+                    x_min = max(0, x_min - pad_x)
+                    x_max = min(img_w, x_max + pad_x)
+                    y_min = max(0, y_min - pad_y)
+                    y_max = min(img_h, y_max + pad_y)
+                    
+                    bbox = (x_min, y_min, x_max, y_max)
+                    
+                    logger.info(f"CLIPSeg bbox (with padding): {bbox}")
+                    logger.info(f"Bbox dimensions: {x_max - x_min}x{y_max - y_min}")
+                    
+                    # Extract shoe - just use the bbox crop directly (no complex masking)
+                    shoe_crop = original_image.crop(bbox)
+                    shoe_image = shoe_crop  # Use full crop instead of masked version
+                    
+                    shoe_info = {
+                        'label': 'Shoes (CLIPSeg)',
+                        'image': image_to_base64(shoe_image),
+                        'coverage': float((binary_mask > 0).sum()) / (binary_mask.shape[0] * binary_mask.shape[1]),
+                        'weighted_score': 1.0,
+                        'category': 'shoes',
+                        'source': 'clipseg',
+                    }
+                    
+                    logger.info(f"CLIPSeg detected shoes with coverage: {shoe_info['coverage']:.2%}")
+                    
+                finally:
+                    # Clean up temp file
+                    if os.path.exists(tmp_path):
+                        os.unlink(tmp_path)
+                
+            else:
+                # Use FASHN segmentation
+                logger.info("Running FASHN segmentation with fallback...")
+                primary, fallback = get_segmentors()
+                
+                segmented_items, frame_metadata = segment_with_fallback(
+                    image=original_image,
+                    primary_segmentor=primary,
+                    fallback_segmentor=fallback
                 )
-                return JSONResponse({
-                    'success': False,
-                    'error': error_msg,
-                    'original_image': image_to_base64(original_image),
-                    'detected_items': detected_categories
-                })
+                
+                logger.info(f"Segmented {len(segmented_items)} items: {[item.category for item in segmented_items]}")
+                
+                # Get shoes from FASHN (class 15 already has both shoes)
+                shoes_detected = [item for item in segmented_items if item.category == 'shoes']
+                logger.info(f"🔍 Found {len(shoes_detected)} shoe items")
+                
+                if not shoes_detected:
+                    logger.warning("No shoes found in image")
+                    detected_categories = [item.category for item in segmented_items]
+                    error_msg = (
+                        f'No shoes detected. Found: {", ".join(detected_categories)}. '
+                        f'Please upload an image showing shoes clearly.'
+                    )
+                    return JSONResponse({
+                        'success': False,
+                        'error': error_msg,
+                        'original_image': image_to_base64(original_image),
+                        'detected_items': detected_categories
+                    })
+                
+                # Use first shoe detection
+                shoe_pair = shoes_detected[0]
+                logger.info(f"Using shoes from FASHN class 15, bbox={shoe_pair.bbox}")
+                
+                # Extract shoe pair crop
+                x1, y1, x2, y2 = shoe_pair.bbox
+                shoe_crop = original_image.crop((x1, y1, x2, y2))
+                
+                # Apply mask
+                shoe_rgba = extract_cutout_with_mask(
+                    np.array(original_image),
+                    shoe_pair.mask,
+                    shoe_pair.bbox
+                )
+                shoe_image = Image.fromarray(shoe_rgba)
+                
+                shoe_info = {
+                    'label': 'Shoe Pair (FASHN)',
+                    'image': image_to_base64(shoe_image),
+                    'coverage': 2,  # FASHN class 15 detects both shoes
+                    'weighted_score': 1.0,
+                    'category': 'shoes',
+                    'source': 'fashn_class_15',
+                }
             
-            # Use first shoe detection (FASHN class 15 already includes both shoes)
-            shoe_pair = shoes_detected[0]
-            logger.info(f"Using shoes from FASHN class 15, bbox={shoe_pair.bbox}")
-            
-            # Step 3: Extract shoe pair crop
-            x1, y1, x2, y2 = shoe_pair.bbox
-            shoe_pair_crop = original_image.crop((x1, y1, x2, y2))
-            
-            # Apply mask to create clean cutout
-            shoe_pair_rgba = extract_cutout_with_mask(
-                np.array(original_image),
-                shoe_pair.mask,
-                shoe_pair.bbox
-            )
-            shoe_pair_image = Image.fromarray(shoe_pair_rgba)
-            
-            # Step 4: Reverse search
+            # Step: Reverse search
             logger.info("Performing reverse visual search...")
             rs = get_reverse_search()
             
-            # Use the cropped shoe pair for reverse search
-            search_results = rs.search_from_image(shoe_pair_crop, category='shoes')
+            # Use the cropped shoe for reverse search
+            search_results = rs.search_from_image(shoe_crop, category='shoes')
             
             logger.info(
                 f"Search complete. Found {len(search_results['matches'])} matches. "
@@ -211,14 +312,7 @@ async def reverse_search_endpoint(file: UploadFile = File(...)):
             return JSONResponse({
                 'success': True,
                 'original_image': image_to_base64(original_image),
-                'segmented_shoe': {
-                    'label': 'Shoe Pair (FASHN)',
-                    'image': image_to_base64(shoe_pair_image),
-                    'coverage': 2,  # FASHN class 15 detects both shoes
-                    'weighted_score': 1.0,
-                    'category': 'shoes',
-                    'source': 'fashn_class_15',
-                },
+                'segmented_shoe': shoe_info,
                 'reverse_search_results': search_results
             })
             
@@ -236,7 +330,8 @@ async def health():
     """Health check endpoint."""
     return {
         'status': 'ok',
-        'segmentors_loaded': primary_segmentor is not None,
+        'fashn_loaded': primary_segmentor is not None,
+        'clipseg_loaded': clipseg_segmentor is not None,
         'reverse_search_loaded': reverse_search is not None
     }
 

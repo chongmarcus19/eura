@@ -96,12 +96,12 @@ class CLIPSegClothingSegmentor:
         
         # Apply morphological operations to clean up the mask
         # Remove small noise
-        kernel_small = np.ones((3, 3), np.uint8)
-        binary_mask = cv2.morphologyEx(binary_mask, cv2.MORPH_OPEN, kernel_small, iterations=2)
+        kernel_small = np.ones((5, 5), np.uint8)  # Increased from 3x3
+        binary_mask = cv2.morphologyEx(binary_mask, cv2.MORPH_OPEN, kernel_small, iterations=1)
         
-        # Fill holes
-        kernel_large = np.ones((5, 5), np.uint8)
-        binary_mask = cv2.morphologyEx(binary_mask, cv2.MORPH_CLOSE, kernel_large, iterations=2)
+        # Fill holes and connect nearby regions (important for shoe pairs)
+        kernel_large = np.ones((15, 15), np.uint8)  # Increased from 5x5
+        binary_mask = cv2.morphologyEx(binary_mask, cv2.MORPH_CLOSE, kernel_large, iterations=3)
         
         # Keep only the largest connected component (removes scattered noise)
         num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(binary_mask, connectivity=8)
