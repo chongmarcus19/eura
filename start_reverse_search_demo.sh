@@ -8,11 +8,11 @@ echo "🔍 Reverse Search Demo"
 echo "=================================="
 echo ""
 
-# Kill any existing process on port 8044
-echo "🔪 Checking for existing processes on port 8044..."
-if lsof -ti:8044 > /dev/null 2>&1; then
-    echo "   Found process on port 8044, killing it..."
-    kill -9 $(lsof -ti:8044) 2>/dev/null || true
+# Kill any existing process on port 8055
+echo "🔪 Checking for existing processes on port 8055..."
+if lsof -ti:8055 > /dev/null 2>&1; then
+    echo "   Found process on port 8055, killing it..."
+    kill -9 $(lsof -ti:8055) 2>/dev/null || true
     sleep 1
 fi
 
@@ -52,7 +52,7 @@ fi
 # Start the server
 echo ""
 echo "🚀 Starting demo server..."
-echo "   URL: http://localhost:8044"
+echo "   URL: http://localhost:8055"
 echo "   Press Ctrl+C to stop"
 echo ""
 

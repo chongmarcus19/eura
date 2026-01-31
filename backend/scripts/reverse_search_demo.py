@@ -43,8 +43,7 @@ import cv2
 from services.computer_vision.clothing_segmentor_fashn import (
     FashnSegmentor,
     SegFormerB2Segmentor,
-    segment_with_fallback,
-    combine_shoe_pair
+    segment_with_fallback
 )
 from methods.reverse_search import ReverseSearchService
 
@@ -213,12 +212,12 @@ async def reverse_search_endpoint(file: UploadFile = File(...)):
                 'success': True,
                 'original_image': image_to_base64(original_image),
                 'segmented_shoe': {
-                    'label': f'Shoe Pair ({metadata.get("source", "unknown")})',
-                    'image': image_to_base64(shoe_pair_crop),
-                    'coverage': metadata.get('individual_shoes_detected', 2),
+                    'label': 'Shoe Pair (FASHN)',
+                    'image': image_to_base64(shoe_pair_image),
+                    'coverage': 2,  # FASHN class 15 detects both shoes
                     'weighted_score': 1.0,
                     'category': 'shoes',
-                    'source': metadata.get('source'),
+                    'source': 'fashn_class_15',
                 },
                 'reverse_search_results': search_results
             })
@@ -298,10 +297,10 @@ if __name__ == "__main__":
     logger.info("🔍 Reverse Search Demo Server")
     logger.info("=" * 60)
     logger.info("")
-    logger.info("Starting server on http://localhost:8044")
+    logger.info("Starting server on http://localhost:8055")
     logger.info("Open your browser to upload images and test reverse search")
     logger.info("")
     logger.info("Press Ctrl+C to stop")
     logger.info("=" * 60)
     
-    uvicorn.run(app, host="0.0.0.0", port=8044, log_level="info")
+    uvicorn.run(app, host="0.0.0.0", port=8055, log_level="info")
