@@ -160,25 +160,19 @@ async def reverse_search_endpoint(file: UploadFile = File(...)):
             
             logger.info(f"Segmented {len(segmented_items)} items: {[item.category for item in segmented_items]}")
             
-            # DEBUG: Show ALL shoe detections with class_ids
+            # Step 2: Get shoes directly from FASHN (class 15 already has both shoes)
             shoes_detected = [item for item in segmented_items if item.category == 'shoes']
-            logger.info(f"🔍 SHOE ANALYSIS: Found {len(shoes_detected)} shoe items")
+            logger.info(f"🔍 Found {len(shoes_detected)} shoe items")
             for idx, shoe in enumerate(shoes_detected):
                 logger.info(f"  Shoe {idx+1}: class_id={shoe.class_id}, bbox={shoe.bbox}, mask_area={shoe.mask.sum()}")
             
-            # Step 2: Combine shoe pair
-            logger.info("Looking for shoe pair...")
-            shoe_pair = combine_shoe_pair(segmented_items, original_image, use_clipseg=True)
-            
-            if not shoe_pair:
-                logger.warning("No shoe pair found in image")
-                
+            if not shoes_detected:
+                logger.warning("No shoes found in image")
                 detected_categories = [item.category for item in segmented_items]
                 error_msg = (
-                    f'No valid shoe pair detected. Found: {", ".join(detected_categories)}. '
-                    f'Please upload an image showing both shoes clearly in the lower portion of the frame.'
+                    f'No shoes detected. Found: {", ".join(detected_categories)}. '
+                    f'Please upload an image showing shoes clearly.'
                 )
-                
                 return JSONResponse({
                     'success': False,
                     'error': error_msg,
@@ -186,9 +180,9 @@ async def reverse_search_endpoint(file: UploadFile = File(...)):
                     'detected_items': detected_categories
                 })
             
-            # Get metadata dict (works with both ExtractedItem and SegmentedItem)
-            metadata = getattr(shoe_pair, 'item_metadata', None) or getattr(shoe_pair, 'metadata', {})
-            logger.info(f"Shoe pair found: source={metadata.get('source')}, bbox={shoe_pair.bbox}")
+            # Use first shoe detection (FASHN class 15 already includes both shoes)
+            shoe_pair = shoes_detected[0]
+            logger.info(f"Using shoes from FASHN class 15, bbox={shoe_pair.bbox}")
             
             # Step 3: Extract shoe pair crop
             x1, y1, x2, y2 = shoe_pair.bbox

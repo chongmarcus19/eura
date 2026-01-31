@@ -12,9 +12,7 @@ from .clothing_segmentor_fashn import (
     FashnSegmentor,
     SegFormerB2Segmentor,
     segment_with_fallback,
-    ExtractedItem,
-    combine_shoe_pair,
-    ShoePairCombiner
+    ExtractedItem
 )
 
 # Alternative segmentation (CLIPSeg)
