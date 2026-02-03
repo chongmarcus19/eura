@@ -269,13 +269,14 @@ def postprocess_mask(mask: np.ndarray) -> Tuple[np.ndarray, Dict]:
         metrics['hole_fill_ratio'] = 0
         return (mask_filtered * 255).astype(np.uint8), metrics
     
-    # 3. Morphological close (fill holes) - kernel 5x5
-    kernel_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    mask_closed = cv2.morphologyEx(mask_filtered, cv2.MORPH_CLOSE, kernel_close)
+    # 3. Fill ALL enclosed holes using binary fill (more aggressive than morphological close)
+    # This ensures solid objects like shoes don't have transparent sections
+    from scipy.ndimage import binary_fill_holes
+    mask_filled = binary_fill_holes(mask_filtered).astype(np.uint8)
     
-    # 4. Morphological open (remove specks) - kernel 3x3
-    kernel_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-    mask_final = cv2.morphologyEx(mask_closed, cv2.MORPH_OPEN, kernel_open)
+    # 4. Apply light morphological close to smooth edges (smaller kernel to avoid over-smoothing)
+    kernel_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    mask_final = cv2.morphologyEx(mask_filled, cv2.MORPH_CLOSE, kernel_close)
     
     metrics['post_area'] = int(mask_final.sum())
     # Hole fill = area increase from closing operation (relative to filtered, not pre)
@@ -697,10 +698,32 @@ class FashnSegmentor(BaseSegmentor):
                 if mask.sum() == 0:
                     continue  # No pixels for this class
                 
-                # Post-process mask
-                mask_cleaned, postprocess_metrics = postprocess_mask(mask)
+                # Map to canonical category (need this before postprocessing)
+                category = FASHN_TO_CATEGORY.get(class_id, "unknown")
                 
-                if postprocess_metrics['post_area'] == 0:
+                # For shoes, use convex hull to fill all gaps (FASHN often misses parts of solid shoes)
+                if category == 'shoes':
+                    # Find contours
+                    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                    if contours:
+                        # Get convex hull of all contours combined
+                        all_points = np.vstack(contours)
+                        hull = cv2.convexHull(all_points)
+                        # Create mask from convex hull
+                        mask_cleaned = np.zeros_like(mask)
+                        cv2.fillConvexPoly(mask_cleaned, hull, 255)
+                        postprocess_metrics = {
+                            'pre_area': int(mask.sum()),
+                            'post_area': int(mask_cleaned.sum()),
+                            'method': 'convex_hull'
+                        }
+                    else:
+                        mask_cleaned, postprocess_metrics = postprocess_mask(mask)
+                else:
+                    # Post-process mask normally for other items
+                    mask_cleaned, postprocess_metrics = postprocess_mask(mask)
+                
+                if postprocess_metrics.get('post_area', 0) == 0:
                     continue  # Mask became empty after processing
                 
                 # Get bounding box
@@ -711,9 +734,6 @@ class FashnSegmentor(BaseSegmentor):
                 y_min, y_max = mask_coords[0].min(), mask_coords[0].max()
                 x_min, x_max = mask_coords[1].min(), mask_coords[1].max()
                 bbox = (x_min, y_min, x_max, y_max)
-                
-                # Map to canonical category
-                category = FASHN_TO_CATEGORY.get(class_id, "unknown")
                 
                 # Create item
                 item = SegmentedItem(

@@ -125,7 +125,11 @@ async def index():
 
 
 @app.post("/search")
-async def reverse_search_endpoint(file: UploadFile = File(...), use_clipseg: str = Form("false")):
+async def reverse_search_endpoint(
+    file: UploadFile = File(...), 
+    use_clipseg: str = Form("false"),
+    prompt: str = Form("a pair of shoes")
+):
     """
     Reverse search endpoint.
     
@@ -134,6 +138,7 @@ async def reverse_search_endpoint(file: UploadFile = File(...), use_clipseg: str
     Args:
         file: Uploaded image file
         use_clipseg: "true" to use CLIPSeg, "false" for FASHN (default)
+        prompt: Text description for CLIPSeg (e.g., "shoes", "shirt", "pants")
     
     Returns:
         {
@@ -177,11 +182,12 @@ async def reverse_search_endpoint(file: UploadFile = File(...), use_clipseg: str
                     tmp_path = tmp.name
                 
                 try:
-                    # Segment with text prompt "shoes" 
+                    # Segment with text prompt from user input
                     # Lower threshold for CLIPSeg (outputs lower confidence than FASHN)
+                    logger.info(f"Using CLIPSeg prompt: '{prompt}'")
                     original_array, binary_mask = clipseg.segment_with_prompt(
                         tmp_path, 
-                        "a pair of shoes",  # More specific prompt
+                        prompt,
                         threshold=0.2  # Lower threshold - CLIPSeg needs this
                     )
                     
@@ -224,12 +230,29 @@ async def reverse_search_endpoint(file: UploadFile = File(...), use_clipseg: str
                     shoe_crop = original_image.crop(bbox)
                     shoe_image = shoe_crop  # Use full crop instead of masked version
                     
+                    # Derive category from prompt (simple mapping)
+                    category_map = {
+                        'shoe': 'shoes', 'shoes': 'shoes',
+                        'pant': 'pants', 'pants': 'pants',
+                        'shirt': 'top', 'top': 'top', 'blouse': 'top',
+                        'dress': 'dress', 'skirt': 'skirt',
+                        'jacket': 'outerwear', 'coat': 'outerwear',
+                        'bag': 'accessories', 'hat': 'accessories'
+                    }
+                    # Find category from prompt (case-insensitive)
+                    detected_category = 'clothing'
+                    prompt_lower = prompt.lower()
+                    for keyword, cat in category_map.items():
+                        if keyword in prompt_lower:
+                            detected_category = cat
+                            break
+                    
                     shoe_info = {
-                        'label': 'Shoes (CLIPSeg)',
+                        'label': f'{prompt.title()} (CLIPSeg)',
                         'image': image_to_base64(shoe_image),
                         'coverage': float((binary_mask > 0).sum()) / (binary_mask.shape[0] * binary_mask.shape[1]),
                         'weighted_score': 1.0,
-                        'category': 'shoes',
+                        'category': detected_category,
                         'source': 'clipseg',
                     }
                     
@@ -297,11 +320,11 @@ async def reverse_search_endpoint(file: UploadFile = File(...), use_clipseg: str
                 }
             
             # Step: Reverse search
-            logger.info("Performing reverse visual search...")
+            logger.info(f"Performing reverse visual search for category: {shoe_info['category']}")
             rs = get_reverse_search()
             
-            # Use the cropped shoe for reverse search
-            search_results = rs.search_from_image(shoe_crop, category='shoes')
+            # Use the cropped item for reverse search with detected category
+            search_results = rs.search_from_image(shoe_crop, category=shoe_info['category'])
             
             logger.info(
                 f"Search complete. Found {len(search_results['matches'])} matches. "
@@ -342,7 +365,7 @@ def extract_cutout_with_mask(image: np.ndarray, mask: np.ndarray, bbox: Tuple[in
     
     Args:
         image: Original image (H, W, 3) RGB
-        mask: Binary mask (H_mask, W_mask) - might be smaller than full image
+        mask: Binary mask (H, W) - same size as full image
         bbox: (x1, y1, x2, y2)
         
     Returns:
@@ -350,20 +373,22 @@ def extract_cutout_with_mask(image: np.ndarray, mask: np.ndarray, bbox: Tuple[in
     """
     x1, y1, x2, y2 = bbox
     
-    # Extract region
+    # Extract region from image
     region_rgb = image[y1:y2, x1:x2]
     
-    # Resize mask if needed
-    h, w = region_rgb.shape[:2]
-    if mask.shape != (h, w):
-        mask_resized = cv2.resize(mask, (w, h), interpolation=cv2.INTER_NEAREST)
-    else:
-        mask_resized = mask
+    # Extract corresponding mask region from full-size mask
+    region_mask = mask[y1:y2, x1:x2]
     
     # Create RGBA cutout
+    h, w = region_rgb.shape[:2]
     cutout_rgba = np.zeros((h, w, 4), dtype=np.uint8)
     cutout_rgba[:, :, :3] = region_rgb
-    cutout_rgba[:, :, 3] = mask_resized * 255  # Alpha channel
+    
+    # Convert mask to 0-255 range for alpha channel
+    if region_mask.max() <= 1:
+        cutout_rgba[:, :, 3] = (region_mask * 255).astype(np.uint8)
+    else:
+        cutout_rgba[:, :, 3] = region_mask.astype(np.uint8)
     
     return cutout_rgba
 
