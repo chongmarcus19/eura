@@ -14,7 +14,7 @@ import sys
 backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
-from methods.retrieval import get_matching_items, get_item_by_id, get_closet_items
+from methods.retrieval import get_matching_items, get_item_by_id, get_closet_items, get_user_outfits
 from methods.rating import score_outfit_from_items
 from services.llm import OpenAIClient
 from services.computer_vision import tones_compatible, load_fashionclip_model, generate_text_embedding
@@ -722,6 +722,25 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
     palette_weight = 0.20
     profile_weight = 0.10
     weather_weight = 0.10
+    
+    # ANCHOR TYPE MODULATION: Adjust weights based on item's role
+    # This happens when scoring items that will pair with an anchor
+    item_anchor_type = item.get('anchor_type')  # May be set during anchor selection
+    
+    if item_anchor_type == 'statement':
+        # Statement pieces define the outfit - boost palette/vibe alignment
+        vibe_weight = 0.35
+        palette_weight = 0.25
+        formality_weight = 0.25
+        logger.debug(f"[SCORE] Item {item.get('item_id', '')[:8]} has statement anchor type - boosting vibe/palette")
+    elif item_anchor_type == 'identity':
+        # Identity pieces are personal favorites - boost profile match
+        profile_weight = 0.20
+        vibe_weight = 0.25
+        formality_weight = 0.25
+        palette_weight = 0.20
+        logger.debug(f"[SCORE] Item {item.get('item_id', '')[:8]} has identity anchor type - boosting profile match")
+    # Base items use default weights (versatility is the goal)
     
     # BOOST palette weight for explicit color requests
     # Detected by:
@@ -1505,6 +1524,188 @@ SOCIAL_UPPER_OCCASIONS = {
 # Configuration constants
 ANCHOR_CONFIDENCE_THRESHOLD = 0.6
 
+# Anchor type classification
+# Statement items: Bold, attention-grabbing pieces that define the outfit
+STATEMENT_COLORS = {'red', 'yellow', 'pink', 'purple', 'orange', 'bright', 'neon'}
+STATEMENT_PATTERNS = {'floral', 'geometric', 'animal print', 'bold stripes', 'graphic'}
+STATEMENT_VIBES = {'bold', 'dramatic', 'eye-catching', 'statement', 'unique', 'striking'}
+
+# Base items: Foundation pieces, versatile and neutral
+BASE_COLORS = {'black', 'white', 'gray', 'grey', 'navy', 'beige', 'tan', 'brown', 'cream'}
+BASE_PATTERNS = {'solid', 'plain', None}
+BASE_VIBES = {'classic', 'versatile', 'timeless', 'basic', 'essential'}
+
+
+def classify_anchor_type(
+    item: Dict,
+    user_history: Optional[List[Dict]] = None,
+    wear_frequency_threshold: float = 0.15
+) -> str:
+    """
+    Classify item's role in outfit composition.
+    
+    Types:
+    - Statement: Bold, attention-grabbing (patterned blazer, red dress, graphic tee)
+    - Base: Foundation, versatile (black pants, white tee, navy blazer)
+    - Identity: Personal signature items (worn frequently, user's favorites)
+    
+    Args:
+        item: Item dict with semantic_data
+        user_history: Optional list of past outfit dicts for frequency analysis
+        wear_frequency_threshold: Items worn more than this % are considered Identity
+        
+    Returns:
+        "statement" | "base" | "identity"
+    """
+    semantics = item.get('semantic_data', {})
+    item_id = item.get('item_id')
+    
+    # Priority 1: Identity (based on wear history)
+    if user_history and item_id:
+        wear_count = sum(1 for outfit in user_history 
+                        if item_id in outfit.get('item_ids', []))
+        total_outfits = len(user_history)
+        
+        if total_outfits > 5:  # Need meaningful sample size
+            wear_frequency = wear_count / total_outfits
+            if wear_frequency >= wear_frequency_threshold:
+                logger.debug(f"[ANCHOR TYPE] {item_id[:8]} classified as IDENTITY (worn {wear_frequency:.1%})")
+                return 'identity'
+    
+    # Priority 2: Statement detection (visual dominance)
+    color = (semantics.get('color') or '').lower()
+    pattern = (semantics.get('pattern') or '').lower()
+    vibes = set(v.lower() for v in semantics.get('vibes', []))
+    
+    is_statement = (
+        any(stmt_color in color for stmt_color in STATEMENT_COLORS) or
+        any(stmt_pattern in pattern for stmt_pattern in STATEMENT_PATTERNS) or
+        bool(vibes & STATEMENT_VIBES)
+    )
+    
+    if is_statement:
+        logger.debug(f"[ANCHOR TYPE] {item_id[:8] if item_id else 'unknown'} classified as STATEMENT")
+        return 'statement'
+    
+    # Priority 3: Base (neutrals, solids)
+    is_base = (
+        any(base_color in color for base_color in BASE_COLORS) and
+        pattern in BASE_PATTERNS
+    )
+    
+    if is_base:
+        logger.debug(f"[ANCHOR TYPE] {item_id[:8] if item_id else 'unknown'} classified as BASE")
+        return 'base'
+    
+    # Default: Base (safe assumption for unclassified items)
+    logger.debug(f"[ANCHOR TYPE] {item_id[:8] if item_id else 'unknown'} defaulting to BASE")
+    return 'base'
+
+
+def calculate_item_boldness(item: Dict) -> float:
+    """
+    Calculate boldness score for an item across dimensions.
+    
+    Boldness factors:
+    - Color saturation (red, yellow, pink vs. black, white, grey)
+    - Pattern complexity (floral, geometric vs. solid)
+    - Vibes intensity (dramatic, bold vs. classic, minimal)
+    
+    Args:
+        item: Item dict with semantic_data
+        
+    Returns:
+        Boldness score 0.0-1.0 (0 = safe/neutral, 1 = maximum boldness)
+    """
+    semantics = item.get('semantic_data', {})
+    color = (semantics.get('color') or '').lower()
+    pattern = (semantics.get('pattern') or '').lower()
+    vibes = set(v.lower() for v in semantics.get('vibes', []))
+    
+    boldness_score = 0.0
+    
+    # Color boldness (0-0.4)
+    if any(bold_color in color for bold_color in STATEMENT_COLORS):
+        boldness_score += 0.4
+    elif any(neutral in color for neutral in BASE_COLORS):
+        boldness_score += 0.0
+    else:
+        boldness_score += 0.2  # Mid-tone colors
+    
+    # Pattern boldness (0-0.3)
+    if any(bold_pattern in pattern for bold_pattern in STATEMENT_PATTERNS):
+        boldness_score += 0.3
+    elif pattern in BASE_PATTERNS:
+        boldness_score += 0.0
+    else:
+        boldness_score += 0.15  # Subtle patterns
+    
+    # Vibe boldness (0-0.3)
+    if vibes & STATEMENT_VIBES:
+        boldness_score += 0.3
+    elif vibes & BASE_VIBES:
+        boldness_score += 0.0
+    else:
+        boldness_score += 0.15  # Neutral vibes
+    
+    return min(1.0, boldness_score)
+
+
+def determine_anchor_direction(
+    targets: Dict,
+    user_profile: Optional[Dict] = None
+) -> str:
+    """
+    Determine how to build around the anchor item.
+    
+    Directions:
+    - Safe: Everything else neutral, restrained (low risk tolerance, high formality)
+    - Elevated: Allow one secondary element of interest (moderate risk, balanced outfit)
+    - Experimental: Intentional tension, multiple bold elements (high risk tolerance)
+    
+    Args:
+        targets: Outfit targets with formality, risk_tolerance
+        user_profile: Optional user profile with style preferences
+        
+    Returns:
+        "safe" | "elevated" | "experimental"
+    """
+    formality = targets.get('target_formality', 5)
+    risk_tolerance = targets.get('risk_tolerance', 0.5)
+    
+    # High formality always gets Safe treatment
+    if formality >= 8:
+        return 'safe'
+    
+    # Risk tolerance is primary driver
+    if risk_tolerance < 0.3:
+        return 'safe'
+    elif risk_tolerance > 0.7:
+        return 'experimental'
+    else:
+        return 'elevated'
+
+
+def detect_too_many_anchors(items: List[Dict], threshold: int = 2) -> Optional[str]:
+    """
+    Detect when multiple statement pieces create conflict.
+    
+    Args:
+        items: List of items being combined
+        threshold: Maximum number of statement pieces allowed
+        
+    Returns:
+        Warning message if conflict detected, None otherwise
+    """
+    statement_items = [item for item in items if item.get('anchor_type') == 'statement']
+    
+    if len(statement_items) > threshold:
+        item_names = [item.get('semantic_data', {}).get('display_name', 'item') 
+                     for item in statement_items]
+        return f"Too many statement pieces: {', '.join(item_names[:3])}. Consider choosing one hero item."
+    
+    return None
+
 
 def _check_explicit_keywords(prompt: str) -> Optional[Dict[str, Any]]:
     """
@@ -1634,10 +1835,13 @@ def determine_anchor(
     Tier 2: LLM suggestion (if confident >= 0.6) - contextual understanding
     Tier 3: Deterministic fallback - occasion + formality rules
     
+    Enhanced: Now includes guidance on preferred anchor type (statement vs base)
+    and direction (safe/elevated/experimental) for building around the anchor.
+    
     Args:
         user_prompt: User's natural language request
         targets: Target spec from infer_outfit_targets() (includes anchor fields)
-        user_profile: Optional user profile (reserved for future use)
+        user_profile: Optional user profile with style preferences
         
     Returns:
         Dict with:
@@ -1645,14 +1849,23 @@ def determine_anchor(
             "category": "top" | "pants",
             "reason": str,
             "confidence": float,
-            "source": "llm" | "keyword" | "fallback"
+            "source": "llm" | "keyword" | "fallback",
+            "preferred_type": "statement" | "base" | None,
+            "direction": "safe" | "elevated" | "experimental"  # NEW
         }
         OR None if anchoring should be skipped
     """
+    # Determine direction once (applies to all tiers)
+    direction = determine_anchor_direction(targets, user_profile)
+    
     # Tier 1: Check explicit keywords (highest priority)
     keyword_result = _check_explicit_keywords(user_prompt)
     if keyword_result:
-        logger.info(f"[ANCHOR] Tier 1 (keyword): {keyword_result['category']} - {keyword_result['reason']}")
+        # Add preferred type based on context
+        keyword_result['preferred_type'] = _infer_preferred_anchor_type(targets, user_profile)
+        keyword_result['direction'] = direction
+        logger.info(f"[ANCHOR] Tier 1 (keyword): {keyword_result['category']} - {keyword_result['reason']} "
+                   f"(prefer: {keyword_result['preferred_type']}, direction: {direction})")
         return keyword_result
     
     # Tier 2: Validate and use LLM suggestion if confident
@@ -1670,15 +1883,71 @@ def determine_anchor(
             "category": llm_category,
             "reason": f"llm:{llm_reason}",
             "confidence": llm_confidence,
-            "source": "llm"
+            "source": "llm",
+            "preferred_type": _infer_preferred_anchor_type(targets, user_profile),
+            "direction": direction
         }
-        logger.info(f"[ANCHOR] Tier 2 (LLM): {result['category']} - confidence={llm_confidence:.2f}, reason={llm_reason}")
+        logger.info(f"[ANCHOR] Tier 2 (LLM): {result['category']} - confidence={llm_confidence:.2f}, "
+                   f"reason={llm_reason} (prefer: {result['preferred_type']}, direction: {direction})")
         return result
     
     # Tier 3: Fallback to deterministic rules
     result = _fallback_policy(targets)
-    logger.info(f"[ANCHOR] Tier 3 (fallback): {result['category']} - {result['reason']}")
+    result['preferred_type'] = _infer_preferred_anchor_type(targets, user_profile)
+    result['direction'] = direction
+    logger.info(f"[ANCHOR] Tier 3 (fallback): {result['category']} - {result['reason']} "
+               f"(prefer: {result['preferred_type']}, direction: {direction})")
     return result
+
+
+def _infer_preferred_anchor_type(
+    targets: Dict,
+    user_profile: Optional[Dict] = None
+) -> Optional[str]:
+    """
+    Infer whether a statement or base anchor is more appropriate.
+    
+    Logic:
+    - High-formality occasions (8+) → prefer base (safe, refined)
+    - Low risk tolerance → prefer base (conservative)
+    - High risk tolerance + casual → prefer statement (expressive)
+    - Default: None (no preference, use best available)
+    
+    Args:
+        targets: Outfit targets with formality, risk_tolerance
+        user_profile: Optional user profile with style preferences
+        
+    Returns:
+        "statement" | "base" | None
+    """
+    formality = targets.get('target_formality', 5)
+    risk_tolerance = targets.get('risk_tolerance', 0.5)
+    
+    # Extract user style preferences if available
+    style_prefs = user_profile.get('style_preferences', {}) if user_profile else {}
+    overall_style = style_prefs.get('overall_style', '').lower()
+    
+    # High formality → base anchors (conservative)
+    if formality >= 8:
+        return 'base'
+    
+    # Low risk tolerance → base anchors
+    if risk_tolerance < 0.3:
+        return 'base'
+    
+    # High risk + casual → statement pieces
+    if risk_tolerance > 0.7 and formality <= 4:
+        return 'statement'
+    
+    # User style influences
+    if 'minimalist' in overall_style or 'classic' in overall_style:
+        return 'base'
+    
+    if 'bold' in overall_style or 'eclectic' in overall_style:
+        return 'statement'
+    
+    # Default: no strong preference
+    return None
 
 
 # =============================================================================
@@ -1838,39 +2107,61 @@ def create_outfit(
     locked_items = {}  # {category: [item_dict, ...] or item_dict}
     resolved_anchor_item_id = None
     resolved_anchor_category = None
+    anchor_type = None  # Track the type of anchor selected (statement/base/identity)
     
     if anchor:
         if anchor.get("type") == "item":
             # HARD ANCHOR: Fetch and lock specific item
             anchor_item = get_item_by_id(anchor["item_id"])
             if anchor_item:
+                # Classify the explicitly provided anchor
+                user_outfits = get_user_outfits(user_id, limit=20) if user_id else []
+                anchor_type = classify_anchor_type(anchor_item, user_outfits)
+                
                 category = anchor_item["category"]
                 locked_items[category] = anchor_item
                 resolved_anchor_item_id = anchor_item["item_id"]
                 resolved_anchor_category = category
-                logger.info(f"[ANCHOR] Locked item {anchor['item_id']} in slot {category}")
+                logger.info(f"[ANCHOR] Locked item {anchor['item_id'][:8]} in slot {category} (type: {anchor_type})")
             else:
                 logger.warning(f"[ANCHOR] Item {anchor['item_id']} not found, falling back to normal generation")
         
         elif anchor.get("type") == "category":
             # SOFT ANCHOR: Retrieve candidates, pick best against targets
             anchor_category = anchor["category"]
+            preferred_type = anchor.get("preferred_type")  # May be None, 'statement', or 'base'
+            
             candidates = get_matching_items(
                 user_id=user_id,
                 target_embedding=reference_embedding,
-                top_k=10,
+                top_k=15,  # Fetch more to allow type filtering
                 category=anchor_category
             )
             
             if candidates:
-                # Score each candidate and pick highest
+                # Get user's outfit history for identity classification
+                user_outfits = get_user_outfits(user_id, limit=20) if user_id else []
+                
+                # Classify each candidate's anchor type
                 for item in candidates:
+                    item['anchor_type'] = classify_anchor_type(item, user_outfits)
                     target_score = score_item_against_targets(item, targets, user_profile)
                     item['anchor_score'] = target_score['composite_score']
+                
+                # If we have a preferred type, prioritize it
+                if preferred_type:
+                    preferred_candidates = [c for c in candidates if c['anchor_type'] == preferred_type]
+                    
+                    if preferred_candidates:
+                        logger.info(f"[ANCHOR] Found {len(preferred_candidates)} {preferred_type} items, prioritizing")
+                        candidates = preferred_candidates + [c for c in candidates if c['anchor_type'] != preferred_type]
                 
                 # Sort by score and pick best
                 candidates.sort(key=lambda x: x.get('anchor_score', 0), reverse=True)
                 best_item = candidates[0]
+                
+                # Store the classified anchor type
+                anchor_type = best_item.get('anchor_type', 'base')
                 
                 # OPTIMIZATION: Reuse this candidate list to avoid duplicate retrieval
                 # Include best item + next best alternates for robustness
@@ -1878,10 +2169,11 @@ def create_outfit(
                 resolved_anchor_item_id = best_item["item_id"]
                 resolved_anchor_category = anchor_category
                 
-                logger.info(f"[ANCHOR] Soft anchor selected {best_item['item_id']} "
-                           f"from {anchor_category} (score: {best_item.get('anchor_score', 0):.2f})")
+                logger.info(f"[ANCHOR] Soft anchor selected {best_item['item_id'][:8]} "
+                           f"from {anchor_category} (type: {anchor_type}, score: {best_item.get('anchor_score', 0):.2f})")
             else:
                 logger.warning(f"[ANCHOR] No items found in category {anchor_category}, falling back")
+                anchor_type = None
     
     # Step 4: Get candidate items per category based on layers
     # Only fetch categories specified in targets['layers']
@@ -1963,6 +2255,50 @@ def create_outfit(
             logger.warning(f"[USER:{user_id[:8]}] No weather-appropriate {category} found, using all candidates")
             weather_appropriate = candidates
         
+        # Get user outfit history for anchor type classification
+        user_outfits = get_user_outfits(user_id, limit=20) if user_id else []
+        
+        # Classify each candidate's anchor type and calculate boldness
+        for item in weather_appropriate:
+            item['anchor_type'] = classify_anchor_type(item, user_outfits)
+            item['boldness'] = calculate_item_boldness(item)
+        
+        # DIRECTION-BASED FILTERING: Apply constraints based on anchor direction
+        anchor_direction = anchor.get('direction', 'elevated') if anchor else 'elevated'
+        
+        if anchor_type and anchor_direction:
+            if anchor_direction == 'safe':
+                # SAFE: Everything else neutral, restrained (filter out boldness)
+                max_boldness = 0.3  # Low threshold
+                safe_candidates = [i for i in weather_appropriate if i['boldness'] <= max_boldness]
+                
+                if safe_candidates:
+                    logger.info(f"[DIRECTION: SAFE] Filtered {len(weather_appropriate)} → {len(safe_candidates)} low-boldness items")
+                    weather_appropriate = safe_candidates
+                else:
+                    logger.warning(f"[DIRECTION: SAFE] No low-boldness items found, using all")
+            
+            elif anchor_direction == 'elevated':
+                # ELEVATED: Allow ONE secondary element of interest
+                # Strategy: Prioritize items with moderate boldness (0.3-0.6)
+                # But keep some base items for balance
+                base_items = [i for i in weather_appropriate if i['anchor_type'] == 'base']
+                moderate_bold = [i for i in weather_appropriate if 0.3 < i['boldness'] <= 0.6]
+                
+                # Mix: mostly base, with moderate bold items for interest
+                if moderate_bold and base_items:
+                    logger.info(f"[DIRECTION: ELEVATED] Mixing {len(base_items)} base + {len(moderate_bold)} moderate items")
+                    weather_appropriate = base_items + moderate_bold[:3]
+                elif base_items:
+                    weather_appropriate = base_items
+            
+            elif anchor_direction == 'experimental':
+                # EXPERIMENTAL: Intentional tension, allow bold elements
+                # Keep high-boldness items but ensure cross-dimensional variety
+                # (e.g., bold color + bold pattern is too much, but bold color + interesting texture works)
+                weather_appropriate = weather_appropriate  # No filtering, allow tension
+                logger.info(f"[DIRECTION: EXPERIMENTAL] Allowing all {len(weather_appropriate)} items for tension")
+        
         # Score each candidate against targets (with user profile for personalization)
         scored_candidates = []
         for item in weather_appropriate:
@@ -1998,6 +2334,12 @@ def create_outfit(
     
     for upper in categories.get('top', []):
         for lower in categories.get('pants', []):
+            # Check for too many statement pieces (conflict detection)
+            conflict_warning = detect_too_many_anchors([upper, lower], threshold=1)
+            if conflict_warning:
+                logger.debug(f"[CONFLICT] {conflict_warning} - skipping combination")
+                continue  # Skip this combination
+            
             # Score the outfit combination against targets (with user profile for personalization)
             outfit_score = score_outfit_against_targets([upper, lower], targets, user_profile)
             
@@ -2072,7 +2414,8 @@ def create_outfit(
         best_outfit['anchor_used'] = {
             "type": anchor["type"],
             "item_id": resolved_anchor_item_id,
-            "category": resolved_anchor_category
+            "category": resolved_anchor_category,
+            "anchor_type": anchor_type  # NEW: Statement/Base/Identity classification
         }
     
     # Add auto-anchor metadata (V1.5)
@@ -2081,6 +2424,8 @@ def create_outfit(
         best_outfit['anchor_reason'] = anchor_reason
         best_outfit['anchor_confidence'] = anchor_confidence
         best_outfit['anchor_source'] = anchor_source
+        best_outfit['anchor_type'] = anchor_type  # Include type in auto-anchor metadata
+        best_outfit['anchor_direction'] = anchor.get('direction') if anchor else None  # NEW: Safe/Elevated/Experimental
     
     # Add match quality indicator for UI feedback
     target_score = best_outfit['target_scores']['composite_score']

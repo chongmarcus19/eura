@@ -392,6 +392,30 @@ def get_user_preferences(user_id: str) -> Optional[Dict]:
     return user
 
 
+def get_user_outfits(user_id: str, limit: int = 20) -> List[Dict]:
+    """
+    Get user's outfit history for analysis (e.g., wear frequency for anchor classification).
+    
+    Args:
+        user_id: UUID of the user
+        limit: Maximum number of recent outfits to return
+        
+    Returns:
+        List of outfit dicts with item_ids:
+        [
+            {
+                'outfit_id': '...',
+                'user_id': '...',
+                'item_ids': ['id1', 'id2', ...],
+                'created_at': '...',
+                ...
+            }
+        ]
+    """
+    db = _get_db()
+    return db.get_user_outfits(user_id, limit=limit)
+
+
 def get_outfits_by_event(
     user_id: str,
     event: str,
