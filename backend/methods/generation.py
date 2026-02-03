@@ -1602,58 +1602,163 @@ def classify_anchor_type(
     return 'base'
 
 
-def calculate_item_boldness(item: Dict) -> float:
+def calculate_item_boldness(item: Dict) -> Dict[str, float]:
     """
-    Calculate boldness score for an item across dimensions.
+    Calculate dimension-aware boldness scores for an item.
     
-    Boldness factors:
-    - Color saturation (red, yellow, pink vs. black, white, grey)
-    - Pattern complexity (floral, geometric vs. solid)
-    - Vibes intensity (dramatic, bold vs. classic, minimal)
+    Returns boldness as a dict of dimensions rather than a scalar, enabling:
+    - Cross-dimensional reasoning (e.g., "bold color + neutral pattern")
+    - Intelligent mixing in Elevated mode ("allow secondary element in DIFFERENT dimension")
+    - Tension scoring in Experimental mode (cross-dimensional = 0.8, same = 0.2)
+    
+    Dimensions:
+    - color: Saturation/brightness (red, yellow vs. black, white, grey)
+    - pattern: Visual complexity (floral, geometric vs. solid)
+    - silhouette: Shape boldness (oversized, structured vs. relaxed, fitted)
+    - material: Texture/finish (leather, sequins, velvet vs. cotton, denim)
     
     Args:
         item: Item dict with semantic_data
         
     Returns:
-        Boldness score 0.0-1.0 (0 = safe/neutral, 1 = maximum boldness)
+        Dict with keys 'color', 'pattern', 'silhouette', 'material', each 0.0-1.0
+        (0 = safe/neutral, 1 = maximum boldness in that dimension)
     """
     semantics = item.get('semantic_data', {})
     color = (semantics.get('color') or '').lower()
     pattern = (semantics.get('pattern') or '').lower()
     vibes = set(v.lower() for v in semantics.get('vibes', []))
+    material = (semantics.get('material') or '').lower()
     
-    boldness_score = 0.0
+    boldness = {
+        'color': 0.0,
+        'pattern': 0.0,
+        'silhouette': 0.0,
+        'material': 0.0
+    }
     
-    # Color boldness (0-0.4)
+    # Color boldness (0.0-1.0)
     if any(bold_color in color for bold_color in STATEMENT_COLORS):
-        boldness_score += 0.4
+        boldness['color'] = 1.0
     elif any(neutral in color for neutral in BASE_COLORS):
-        boldness_score += 0.0
+        boldness['color'] = 0.0
+    elif any(mid in color for mid in {'blue', 'green', 'brown', 'burgundy', 'olive'}):
+        boldness['color'] = 0.4  # Mid-tone colors
     else:
-        boldness_score += 0.2  # Mid-tone colors
+        boldness['color'] = 0.5  # Unknown colors default to moderate
     
-    # Pattern boldness (0-0.3)
+    # Pattern boldness (0.0-1.0)
     if any(bold_pattern in pattern for bold_pattern in STATEMENT_PATTERNS):
-        boldness_score += 0.3
-    elif pattern in BASE_PATTERNS:
-        boldness_score += 0.0
+        boldness['pattern'] = 1.0
+    elif pattern in BASE_PATTERNS or 'solid' in pattern or 'plain' in pattern:
+        boldness['pattern'] = 0.0
+    elif any(subtle in pattern for subtle in {'pinstripe', 'micro', 'subtle', 'tonal'}):
+        boldness['pattern'] = 0.3  # Subtle patterns
     else:
-        boldness_score += 0.15  # Subtle patterns
+        boldness['pattern'] = 0.6  # Moderate patterns (stripes, dots, etc.)
     
-    # Vibe boldness (0-0.3)
-    if vibes & STATEMENT_VIBES:
-        boldness_score += 0.3
-    elif vibes & BASE_VIBES:
-        boldness_score += 0.0
+    # Silhouette boldness (0.0-1.0) - inferred from vibes and category
+    bold_silhouette_vibes = {'oversized', 'structured', 'dramatic', 'statement', 'voluminous', 'architectural'}
+    neutral_silhouette_vibes = {'relaxed', 'fitted', 'tailored', 'slim', 'classic'}
+    
+    if vibes & bold_silhouette_vibes:
+        boldness['silhouette'] = 1.0
+    elif vibes & neutral_silhouette_vibes:
+        boldness['silhouette'] = 0.3  # Fitted/tailored is slightly bold
     else:
-        boldness_score += 0.15  # Neutral vibes
+        boldness['silhouette'] = 0.5  # Default moderate
     
-    return min(1.0, boldness_score)
+    # Material boldness (0.0-1.0)
+    bold_materials = {'leather', 'sequin', 'velvet', 'silk', 'satin', 'metallic', 'patent', 'fur', 'suede'}
+    neutral_materials = {'cotton', 'denim', 'jersey', 'knit', 'linen', 'wool', 'fleece'}
+    
+    if any(bold_mat in material for bold_mat in bold_materials):
+        boldness['material'] = 1.0
+    elif any(neutral_mat in material for neutral_mat in neutral_materials):
+        boldness['material'] = 0.2  # Basic materials have slight texture
+    else:
+        boldness['material'] = 0.5  # Unknown materials default to moderate
+    
+    return boldness
+
+
+def get_overall_boldness(dimensional_boldness: Dict[str, float]) -> float:
+    """
+    Calculate scalar boldness from dimensional scores for backward compatibility.
+    
+    Uses weighted average emphasizing visual impact dimensions (color, pattern).
+    
+    Args:
+        dimensional_boldness: Dict from calculate_item_boldness()
+        
+    Returns:
+        Scalar boldness 0.0-1.0
+    """
+    weights = {
+        'color': 0.35,      # Most visually dominant
+        'pattern': 0.30,    # Second most impactful
+        'silhouette': 0.20, # Shape contributes
+        'material': 0.15    # Texture is subtle
+    }
+    
+    return sum(dimensional_boldness[dim] * weights[dim] for dim in weights)
+
+
+def calculate_tension_score(
+    anchor_boldness: Dict[str, float],
+    candidate_boldness: Dict[str, float]
+) -> float:
+    """
+    Calculate tension score between anchor and candidate items for Experimental mode.
+    
+    Tension logic (per spec):
+    - Same dimension boldness: Low tension (0.2) - predictable, less interesting
+    - Different dimension boldness: High tension (0.8) - creates "legible tension"
+    
+    Example:
+    - Red solid tee (color=1.0, pattern=0.0) + Red floral skirt (color=1.0, pattern=1.0)
+      → Same dimension (color) = 0.2 tension (too matchy)
+    - Red solid tee (color=1.0, pattern=0.0) + Black floral skirt (color=0.0, pattern=1.0)
+      → Different dimensions = 0.8 tension (interesting contrast)
+    
+    Args:
+        anchor_boldness: Dimensional boldness dict for anchor item
+        candidate_boldness: Dimensional boldness dict for candidate item
+        
+    Returns:
+        Tension score 0.0-1.0 (higher = more cross-dimensional tension)
+    """
+    # Find which dimensions are bold (threshold > 0.6)
+    BOLD_THRESHOLD = 0.6
+    
+    anchor_bold_dims = {dim for dim, score in anchor_boldness.items() if score > BOLD_THRESHOLD}
+    candidate_bold_dims = {dim for dim, score in candidate_boldness.items() if score > BOLD_THRESHOLD}
+    
+    # No bold elements = no tension calculation possible
+    if not anchor_bold_dims and not candidate_bold_dims:
+        return 0.5  # Neutral - both items are neutral
+    
+    # Count overlap in bold dimensions
+    overlap = len(anchor_bold_dims & candidate_bold_dims)
+    total_bold = len(anchor_bold_dims | candidate_bold_dims)
+    
+    if total_bold == 0:
+        return 0.5  # Edge case - shouldn't happen given above check
+    
+    # Tension score: Low overlap = high tension (cross-dimensional)
+    # High overlap = low tension (same dimension)
+    overlap_ratio = overlap / total_bold
+    
+    # Invert: 0% overlap → 0.8 tension, 100% overlap → 0.2 tension
+    tension = 0.8 - (overlap_ratio * 0.6)
+    
+    return tension
 
 
 def determine_anchor_direction(
     targets: Dict,
-    user_profile: Optional[Dict] = None
+    user_profile: Optional[Dict] = None,
+    anchor_type: Optional[str] = None
 ) -> str:
     """
     Determine how to build around the anchor item.
@@ -1663,9 +1768,15 @@ def determine_anchor_direction(
     - Elevated: Allow one secondary element of interest (moderate risk, balanced outfit)
     - Experimental: Intentional tension, multiple bold elements (high risk tolerance)
     
+    Fashion-informed defaults by anchor type (per spec):
+    - Statement anchor → Safe: Bold piece needs careful pairing
+    - Base anchor → Elevated: Neutral foundation allows experimentation
+    - Identity anchor → Safe: Respect user's established style
+    
     Args:
         targets: Outfit targets with formality, risk_tolerance
         user_profile: Optional user profile with style preferences
+        anchor_type: Optional anchor classification ("statement"|"base"|"identity")
         
     Returns:
         "safe" | "elevated" | "experimental"
@@ -1677,7 +1788,19 @@ def determine_anchor_direction(
     if formality >= 8:
         return 'safe'
     
-    # Risk tolerance is primary driver
+    # Direction defaults by anchor type (fashion logic, per spec Section 3.3)
+    if anchor_type:
+        if anchor_type == 'statement' and risk_tolerance < 0.7:
+            # Statement pieces need restraint unless user explicitly wants Experimental
+            return 'safe'
+        elif anchor_type == 'base' and 0.3 <= risk_tolerance <= 0.7:
+            # Base pieces are safe foundations - encourage elevated styling
+            return 'elevated'
+        elif anchor_type == 'identity':
+            # Identity items represent established style - default to safe
+            return 'safe'
+    
+    # Risk tolerance is primary driver for non-default cases
     if risk_tolerance < 0.3:
         return 'safe'
     elif risk_tolerance > 0.7:
@@ -2118,11 +2241,16 @@ def create_outfit(
                 user_outfits = get_user_outfits(user_id, limit=20) if user_id else []
                 anchor_type = classify_anchor_type(anchor_item, user_outfits)
                 
+                # Determine direction based on anchor type (fashion-informed default)
+                anchor_direction = determine_anchor_direction(targets, user_profile, anchor_type)
+                anchor_item['direction'] = anchor_direction
+                anchor_item['anchor_type'] = anchor_type
+                
                 category = anchor_item["category"]
                 locked_items[category] = anchor_item
                 resolved_anchor_item_id = anchor_item["item_id"]
                 resolved_anchor_category = category
-                logger.info(f"[ANCHOR] Locked item {anchor['item_id'][:8]} in slot {category} (type: {anchor_type})")
+                logger.info(f"[ANCHOR] Locked item {anchor['item_id'][:8]} in slot {category} (type: {anchor_type}, direction: {anchor_direction})")
             else:
                 logger.warning(f"[ANCHOR] Item {anchor['item_id']} not found, falling back to normal generation")
         
@@ -2163,6 +2291,10 @@ def create_outfit(
                 # Store the classified anchor type
                 anchor_type = best_item.get('anchor_type', 'base')
                 
+                # Determine direction based on anchor type (fashion-informed default)
+                anchor_direction = determine_anchor_direction(targets, user_profile, anchor_type)
+                best_item['direction'] = anchor_direction
+                
                 # OPTIMIZATION: Reuse this candidate list to avoid duplicate retrieval
                 # Include best item + next best alternates for robustness
                 locked_items[anchor_category] = candidates[:3]  # Top 3 candidates
@@ -2170,7 +2302,7 @@ def create_outfit(
                 resolved_anchor_category = anchor_category
                 
                 logger.info(f"[ANCHOR] Soft anchor selected {best_item['item_id'][:8]} "
-                           f"from {anchor_category} (type: {anchor_type}, score: {best_item.get('anchor_score', 0):.2f})")
+                           f"from {anchor_category} (type: {anchor_type}, direction: {anchor_direction}, score: {best_item.get('anchor_score', 0):.2f})")
             else:
                 logger.warning(f"[ANCHOR] No items found in category {anchor_category}, falling back")
                 anchor_type = None
@@ -2258,10 +2390,16 @@ def create_outfit(
         # Get user outfit history for anchor type classification
         user_outfits = get_user_outfits(user_id, limit=20) if user_id else []
         
-        # Classify each candidate's anchor type and calculate boldness
+        # Classify each candidate's anchor type and calculate dimensional boldness
         for item in weather_appropriate:
             item['anchor_type'] = classify_anchor_type(item, user_outfits)
-            item['boldness'] = calculate_item_boldness(item)
+            item['dimensional_boldness'] = calculate_item_boldness(item)
+            item['boldness'] = get_overall_boldness(item['dimensional_boldness'])  # Scalar for backward compat
+        
+        # Get anchor's dimensional boldness if available
+        anchor_boldness = None
+        if anchor and 'item_id' in anchor:
+            anchor_boldness = calculate_item_boldness(anchor)
         
         # DIRECTION-BASED FILTERING: Apply constraints based on anchor direction
         anchor_direction = anchor.get('direction', 'elevated') if anchor else 'elevated'
@@ -2279,25 +2417,46 @@ def create_outfit(
                     logger.warning(f"[DIRECTION: SAFE] No low-boldness items found, using all")
             
             elif anchor_direction == 'elevated':
-                # ELEVATED: Allow ONE secondary element of interest
-                # Strategy: Prioritize items with moderate boldness (0.3-0.6)
-                # But keep some base items for balance
+                # ELEVATED: Allow ONE secondary element of interest in DIFFERENT dimension
+                # Per spec: "bold in exactly one dimension (not the same as anchor)"
                 base_items = [i for i in weather_appropriate if i['anchor_type'] == 'base']
-                moderate_bold = [i for i in weather_appropriate if 0.3 < i['boldness'] <= 0.6]
                 
-                # Mix: mostly base, with moderate bold items for interest
-                if moderate_bold and base_items:
-                    logger.info(f"[DIRECTION: ELEVATED] Mixing {len(base_items)} base + {len(moderate_bold)} moderate items")
-                    weather_appropriate = base_items + moderate_bold[:3]
+                # If we have anchor boldness, find items bold in DIFFERENT dimension
+                elevated_items = []
+                if anchor_boldness:
+                    # Find anchor's bold dimension(s)
+                    anchor_bold_dims = {dim for dim, score in anchor_boldness.items() if score > 0.6}
+                    
+                    for item in weather_appropriate:
+                        item_bold_dims = {dim for dim, score in item['dimensional_boldness'].items() if score > 0.6}
+                        
+                        # Item is elevated if bold in different dimension than anchor
+                        if item_bold_dims and not (item_bold_dims & anchor_bold_dims):
+                            elevated_items.append(item)
+                else:
+                    # No anchor boldness info - use moderate boldness heuristic
+                    elevated_items = [i for i in weather_appropriate if 0.3 < i['boldness'] <= 0.6]
+                
+                # Mix: mostly base, with elevated items for interest
+                if elevated_items and base_items:
+                    logger.info(f"[DIRECTION: ELEVATED] Mixing {len(base_items)} base + {len(elevated_items)} cross-dimensional items")
+                    weather_appropriate = base_items + elevated_items[:3]
                 elif base_items:
                     weather_appropriate = base_items
             
             elif anchor_direction == 'experimental':
-                # EXPERIMENTAL: Intentional tension, allow bold elements
-                # Keep high-boldness items but ensure cross-dimensional variety
-                # (e.g., bold color + bold pattern is too much, but bold color + interesting texture works)
-                weather_appropriate = weather_appropriate  # No filtering, allow tension
-                logger.info(f"[DIRECTION: EXPERIMENTAL] Allowing all {len(weather_appropriate)} items for tension")
+                # EXPERIMENTAL: Intentional tension via cross-dimensional boldness
+                # Calculate tension score and boost items with high tension
+                if anchor_boldness:
+                    for item in weather_appropriate:
+                        tension = calculate_tension_score(anchor_boldness, item['dimensional_boldness'])
+                        item['tension_score'] = tension
+                        # Boost combined score by tension (per spec: 0.25 * tension_score)
+                        # We'll apply this later in combined score calculation
+                    
+                    logger.info(f"[DIRECTION: EXPERIMENTAL] Calculated tension for {len(weather_appropriate)} items")
+                else:
+                    logger.info(f"[DIRECTION: EXPERIMENTAL] Allowing all {len(weather_appropriate)} items (no tension scoring)")
         
         # Score each candidate against targets (with user profile for personalization)
         scored_candidates = []
@@ -2310,6 +2469,14 @@ def create_outfit(
             # they actually fit the occasion/weather/formality requirements
             sim_score = item.get('similarity', 0.5)
             combined = (0.2 * sim_score) + (0.8 * target_score['composite_score'])
+            
+            # EXPERIMENTAL MODE: Add tension bonus (per spec Section 6)
+            if anchor_direction == 'experimental' and 'tension_score' in item:
+                tension_bonus = 0.25 * item['tension_score']
+                combined += tension_bonus
+                logger.debug(f"[TENSION BOOST] {item.get('item_id', 'unknown')[:8]}: "
+                           f"+{tension_bonus:.2f} (tension={item['tension_score']:.2f})")
+            
             item['combined_score'] = combined
             
             scored_candidates.append(item)
