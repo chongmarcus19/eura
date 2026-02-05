@@ -16,6 +16,15 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash VARCHAR(255),
     avatar TEXT,
     preferences JSONB DEFAULT '{}',
+    
+    -- Styling Profile System (V1.5)
+    style_dials JSONB DEFAULT '{"structured_relaxed": 5.0, "minimal_maximal": 5.0, "quiet_loud": 5.0, "classic_experimental": 5.0, "contrast": 5.0}',
+    color_palette JSONB,                          -- From color analyzer (seasonal colors)
+    colors_i_like JSONB,                          -- User's manually selected favorite colors
+    dials_initialized_at TIMESTAMP,               -- When dials were last auto-set
+    dials_source VARCHAR(50),                     -- 'pinterest' | 'manual' | 'default'
+    outfit_feedback_count INTEGER DEFAULT 0,      -- Number of feedback events (for learning)
+    
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -135,6 +144,26 @@ CREATE TABLE IF NOT EXISTS outfit_items (
     
     CONSTRAINT fk_item FOREIGN KEY (item_id) 
         REFERENCES closet_items(item_id) 
+        ON DELETE CASCADE
+);
+
+-- ============================================
+-- OUTFIT FEEDBACK TABLE (Styling Profile Learning)
+-- ============================================
+CREATE TABLE IF NOT EXISTS outfit_feedback (
+    feedback_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL,
+    outfit_id UUID NOT NULL,
+    feedback_type VARCHAR(20) CHECK (feedback_type IN ('like', 'dislike', 'wear', 'skip')),
+    context JSONB,                                -- Event type, weather, mood, etc.
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    
+    CONSTRAINT fk_user_feedback FOREIGN KEY (user_id)
+        REFERENCES users(user_id)
+        ON DELETE CASCADE,
+        
+    CONSTRAINT fk_outfit_feedback FOREIGN KEY (outfit_id)
+        REFERENCES outfits(outfit_id)
         ON DELETE CASCADE
 );
 
@@ -261,6 +290,12 @@ CREATE INDEX IF NOT EXISTS idx_refresh_tokens_hash ON refresh_tokens(token_hash)
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_expires ON refresh_tokens(expires_at);
 CREATE INDEX IF NOT EXISTS idx_password_reset_user ON password_reset_tokens(user_id);
 CREATE INDEX IF NOT EXISTS idx_password_reset_hash ON password_reset_tokens(token_hash);
+
+-- Outfit feedback indexes (Styling Profile)
+CREATE INDEX IF NOT EXISTS idx_feedback_user ON outfit_feedback(user_id);
+CREATE INDEX IF NOT EXISTS idx_feedback_outfit ON outfit_feedback(outfit_id);
+CREATE INDEX IF NOT EXISTS idx_feedback_type ON outfit_feedback(feedback_type);
+CREATE INDEX IF NOT EXISTS idx_feedback_created ON outfit_feedback(created_at DESC);
 
 -- Conversation indexes
 CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id);

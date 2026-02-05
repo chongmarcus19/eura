@@ -265,6 +265,316 @@ class UserModel:
             user['styleDNA'] = style_dna
         
         return user
+    
+    # ============================================
+    # Styling Profile Methods (V1.5)
+    # ============================================
+    
+    def get_style_dials(self, user_id: str) -> Optional[Dict]:
+        """
+        Get user's style dials.
+        
+        Returns:
+            Dict with dial values and metadata, or None if user not found
+            {
+                "style_dials": {"structured_relaxed": 5.0, ...},
+                "dials_source": "pinterest" | "default" | "manual",
+                "dials_initialized_at": "2026-02-04T12:00:00",
+                "outfit_feedback_count": 10
+            }
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT style_dials, dials_source, dials_initialized_at, outfit_feedback_count
+                FROM users WHERE user_id = %s
+            """, (user_id,))
+            row = cursor.fetchone()
+            
+            if not row:
+                return None
+            
+            return {
+                "style_dials": row['style_dials'] or {
+                    "structured_relaxed": 5.0,
+                    "minimal_maximal": 5.0,
+                    "quiet_loud": 5.0,
+                    "classic_experimental": 5.0,
+                    "contrast": 5.0
+                },
+                "dials_source": row['dials_source'],
+                "dials_initialized_at": row['dials_initialized_at'].isoformat() if row['dials_initialized_at'] else None,
+                "outfit_feedback_count": row['outfit_feedback_count'] or 0
+            }
+    
+    def update_style_dials(
+        self,
+        user_id: str,
+        dials: Dict[str, float],
+        source: str = 'manual'
+    ) -> bool:
+        """
+        Update user's style dials.
+        
+        Args:
+            user_id: User ID
+            dials: Dict with dial values (0-10 scale)
+                   {"structured_relaxed": 7.5, "minimal_maximal": 4.0, ...}
+            source: Source of dials ('pinterest', 'manual', 'feedback', 'closet')
+        
+        Returns:
+            True if updated successfully
+        
+        Raises:
+            ValueError: If dials are invalid
+        """
+        # Validate all 5 required dials are present
+        required_dials = ['structured_relaxed', 'minimal_maximal', 'quiet_loud', 
+                         'classic_experimental', 'contrast']
+        missing_dials = [d for d in required_dials if d not in dials]
+        if missing_dials:
+            raise ValueError(f"Missing required dials: {missing_dials}")
+        
+        # Validate all values are in 0-10 range
+        invalid_values = {k: v for k, v in dials.items() if not (0 <= v <= 10)}
+        if invalid_values:
+            raise ValueError(f"Dial values must be between 0 and 10. Invalid: {invalid_values}")
+        
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            # Set dials_initialized_at only if NULL (first time), always update dials_last_updated
+            cursor.execute("""
+                UPDATE users
+                SET style_dials = %s,
+                    dials_source = %s,
+                    dials_initialized_at = COALESCE(dials_initialized_at, NOW()),
+                    dials_last_updated = NOW(),
+                    updated_at = NOW()
+                WHERE user_id = %s
+            """, (json.dumps(dials), source, user_id))
+            conn.commit()
+            return cursor.rowcount > 0
+    
+    def get_color_palette(self, user_id: str) -> Optional[Dict]:
+        """
+        Get user's color palette (from selfie analysis).
+        
+        Returns:
+            Color palette dict or None
+            {
+                "season": "Soft Autumn",
+                "best_colors": ["warm beige", "olive", "rust"],
+                "avoid_colors": ["bright white", "cool gray"],
+                "undertone": "warm",
+                "analyzed_at": "2026-02-04T12:00:00"
+            }
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT color_palette
+                FROM users WHERE user_id = %s
+            """, (user_id,))
+            row = cursor.fetchone()
+            
+            if not row or not row['color_palette']:
+                return None
+            
+            return row['color_palette']
+    
+    def update_color_palette(self, user_id: str, palette: Dict, source: str = 'manual') -> bool:
+        """
+        Update user's color palette from selfie analysis.
+        
+        Args:
+            user_id: User ID
+            palette: Color palette dict from analyzer
+            source: Source of analysis ('webcam_analysis', 'manual', 'ai_detection')
+        
+        Returns:
+            True if updated successfully
+        """
+        # Add source and timestamp to palette
+        palette_with_metadata = {
+            **palette,
+            'source': source,
+            'updated_at': palette.get('analyzed_at') or palette.get('updated_at')
+        }
+        
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE users
+                SET color_palette = %s,
+                    updated_at = NOW()
+                WHERE user_id = %s
+            """, (json.dumps(palette_with_metadata), user_id))
+            conn.commit()
+            return cursor.rowcount > 0
+    
+    def get_colors_i_like(self, user_id: str) -> Optional[List[str]]:
+        """
+        Get user's manually selected favorite colors.
+        
+        Args:
+            user_id: User ID
+        
+        Returns:
+            List of color names or None if not set
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT colors_i_like
+                FROM users WHERE user_id = %s
+            """, (user_id,))
+            row = cursor.fetchone()
+            
+            if not row or not row['colors_i_like']:
+                return None
+            
+            # Handle both array format ['color1', 'color2'] and object format {"colors": [...]}
+            colors_data = row['colors_i_like']
+            if isinstance(colors_data, list):
+                return colors_data if colors_data else None
+            elif isinstance(colors_data, dict):
+                return colors_data.get('colors', None)
+            else:
+                return None
+    
+    def update_colors_i_like(self, user_id: str, colors: List[str]) -> bool:
+        """
+        Update user's manually selected favorite colors.
+        
+        Args:
+            user_id: User ID
+            colors: List of color names ["black", "navy", "olive"]
+        
+        Returns:
+            True if updated successfully
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE users
+                SET colors_i_like = %s,
+                    updated_at = NOW()
+                WHERE user_id = %s
+            """, (json.dumps({"colors": colors}), user_id))
+            conn.commit()
+            return cursor.rowcount > 0
+    
+    def track_outfit_feedback(
+        self,
+        user_id: str,
+        outfit_id: str,
+        action: str,
+        context: Optional[str] = None
+    ) -> int:
+        """
+        Track user's feedback on an outfit (save/reject/like/dislike).
+        
+        Args:
+            user_id: User ID
+            outfit_id: Outfit ID
+            action: 'save' | 'reject' | 'like' | 'dislike'
+            context: Optional context string ('office', 'date', 'casual')
+        
+        Returns:
+            Feedback ID
+        
+        Raises:
+            ValueError: If action is not valid
+        """
+        # Validate action
+        valid_actions = ['save', 'reject', 'like', 'dislike']
+        if action not in valid_actions:
+            raise ValueError(f"Invalid action '{action}'. Must be one of: {valid_actions}")
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            
+            # Get current dials for snapshot (inline query to avoid nested connection)
+            cursor.execute("""
+                SELECT style_dials
+                FROM users
+                WHERE user_id = %s
+            """, (user_id,))
+            dial_row = cursor.fetchone()
+            current_dials = dial_row['style_dials'] if dial_row else {}
+            
+            # Insert feedback
+            cursor.execute("""
+                INSERT INTO outfit_feedback (
+                    user_id, outfit_id, action, context, user_dials_snapshot
+                )
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id
+            """, (
+                user_id, 
+                outfit_id, 
+                action, 
+                context,
+                json.dumps(current_dials)
+            ))
+            
+            feedback_id = cursor.fetchone()['id']
+            
+            # Increment feedback count
+            cursor.execute("""
+                UPDATE users
+                SET outfit_feedback_count = outfit_feedback_count + 1
+                WHERE user_id = %s
+            """, (user_id,))
+            
+            conn.commit()
+        
+        return feedback_id
+    
+    def get_outfit_feedback(
+        self,
+        user_id: str,
+        limit: int = 50,
+        action: Optional[str] = None
+    ) -> List[Dict]:
+        """
+        Get user's outfit feedback history.
+        
+        Args:
+            user_id: User ID
+            limit: Max number of feedback items to return
+            action: Filter by action ('save', 'reject', 'like', 'dislike')
+        
+        Returns:
+            List of feedback dicts
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            
+            if action:
+                cursor.execute("""
+                    SELECT id, outfit_id, action, context, user_dials_snapshot, created_at
+                    FROM outfit_feedback
+                    WHERE user_id = %s AND action = %s
+                    ORDER BY created_at DESC
+                    LIMIT %s
+                """, (user_id, action, limit))
+            else:
+                cursor.execute("""
+                    SELECT id, outfit_id, action, context, user_dials_snapshot, created_at
+                    FROM outfit_feedback
+                    WHERE user_id = %s
+                    ORDER BY created_at DESC
+                    LIMIT %s
+                """, (user_id, limit))
+            
+            return [{
+                "id": row['id'],
+                "outfit_id": str(row['outfit_id']),
+                "action": row['action'],
+                "context": row['context'],
+                "user_dials_snapshot": row['user_dials_snapshot'] or {},
+                "created_at": row['created_at'].isoformat()
+            } for row in cursor.fetchall()]
 
 
 class TokenModel:

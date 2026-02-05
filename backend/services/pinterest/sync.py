@@ -24,12 +24,13 @@ from .client import PinterestClient, PinterestAPIError
 from .board_filter import BoardFilter
 from .style_extractor import StyleProfileExtractor, StyleProfile
 
-# Import StyleDNAModel for database operations
+# Import StyleDNAModel and UserModel for database operations
 import sys
 from pathlib import Path
 backend_path = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(backend_path))
-from api.models import StyleDNAModel
+from api.models import StyleDNAModel, UserModel
+from services.styling_profile.dial_initializer import DialInitializer
 
 logger = logging.getLogger(__name__)
 
@@ -511,6 +512,24 @@ class PinterestSyncService:
                     f"Stored style DNA for user {user_id}: source=pinterest, "
                     f"pins={pin_count}, style={preferences.get('overall_style', 'N/A') if preferences else 'N/A'}"
                 )
+            
+            # Auto-initialize style dials from Pinterest data (Step 5)
+            if preferences:
+                try:
+                    logger.info(f"Auto-initializing style dials for user {user_id}")
+                    dials = DialInitializer.initialize_from_pinterest(preferences)
+                    
+                    user_model = UserModel(db=self.db)
+                    user_model.update_style_dials(
+                        user_id=user_id,
+                        dials=dials,
+                        source='pinterest'
+                    )
+                    
+                    logger.info(f"Style dials initialized: {dials}")
+                except Exception as dial_error:
+                    logger.error(f"Failed to initialize style dials: {dial_error}")
+                    # Don't fail the entire sync if dial initialization fails
                 
         except Exception as e:
             logger.error(f"Failed to store style DNA: {e}")

@@ -24,7 +24,7 @@ from api.schemas import (
     VisualizeOutfitByItemsRequest
 )
 from api.auth import get_current_user, get_current_user_optional, rate_limiter
-from api.models import ScheduledOutfitModel
+from api.models import ScheduledOutfitModel, UserModel
 from services.storage.closet_db import ClosetDatabase
 from methods.generation import create_outfit, suggest_complementary_items
 from methods.rating import score_outfit_from_items
@@ -37,6 +37,7 @@ router = APIRouter(prefix="/outfits", tags=["Outfit Management"])
 # Initialize services
 db = ClosetDatabase()
 scheduled_model = ScheduledOutfitModel()
+user_model = UserModel(db=db)
 
 # Get API base URL for generating full image URLs
 def get_base_url() -> str:
@@ -358,6 +359,19 @@ async def create_outfit_endpoint(
     # Get created outfit (items already fetched above)
     outfit = db.get_outfit(outfit_id)
     
+    # Track feedback (outfit saved)
+    try:
+        context = request.occasion or None
+        user_model.track_outfit_feedback(
+            user_id=current_user["user_id"],
+            outfit_id=outfit_id,
+            action='save',
+            context=context
+        )
+        logger.info(f"Tracked 'save' feedback for outfit {outfit_id}")
+    except Exception as e:
+        logger.error(f"Failed to track outfit feedback: {e}")
+    
     logger.info(f"Outfit created: {outfit_id} for user {current_user['email']}")
     
     return {
@@ -495,6 +509,19 @@ async def delete_outfit(
             detail="Access denied"
         )
     
+    # Track feedback before deletion
+    try:
+        context = outfit.get('event') or None
+        user_model.track_outfit_feedback(
+            user_id=current_user["user_id"],
+            outfit_id=outfit_id,
+            action='reject',
+            context=context
+        )
+        logger.info(f"Tracked 'reject' feedback for outfit {outfit_id}")
+    except Exception as e:
+        logger.error(f"Failed to track outfit feedback: {e}")
+    
     db.delete_outfit(outfit_id)
     
     logger.info(f"Outfit deleted: {outfit_id}")
@@ -538,6 +565,20 @@ async def toggle_outfit_favorite(
             "UPDATE outfits SET is_favorite = %s, updated_at = %s WHERE outfit_id = %s",
             (new_favorite, datetime.utcnow(), outfit_id)
         )
+    
+    # Track feedback if favorited (not unfavorited)
+    if new_favorite:
+        try:
+            context = outfit.get('event') or None
+            user_model.track_outfit_feedback(
+                user_id=current_user["user_id"],
+                outfit_id=outfit_id,
+                action='like',
+                context=context
+            )
+            logger.info(f"Tracked 'like' feedback for outfit {outfit_id}")
+        except Exception as e:
+            logger.error(f"Failed to track outfit feedback: {e}")
     
     # Get updated outfit
     updated_outfit = db.get_outfit(outfit_id)

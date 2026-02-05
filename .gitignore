@@ -288,3 +288,4 @@ frontend/package-lock.json
 
 # Testing outputs
 backend/methods/tests/
+.vscode/
