@@ -10,6 +10,13 @@ from typing import List, Dict, Optional
 from pathlib import Path
 import sys
 
+# Feature flag for scorecard rating integration
+# ENABLED: Testing scorecard integration with real scenarios (Feb 4, 2026)
+USE_SCORECARD_RATING = os.getenv('USE_SCORECARD_RATING', 'true').lower() == 'true'
+
+# Confidence threshold for photo extraction (per-field)
+CONFIDENCE_THRESHOLD = 0.7  # 70% per-field confidence required
+
 # Add backend to path for imports
 backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
@@ -553,6 +560,60 @@ Instead of "6-point formality spread", say something like "the t-shirt feels mor
     try:
         client = _get_openai_client()
         result = client.analyze_with_vision(prompt, images)
+        raw_score = result.get('score', 0)
+        
+        # Apply scorecard adjustments (gated by feature flag)
+        if USE_SCORECARD_RATING and targets:
+            try:
+                from methods.scorecard_gates import ScorecardGates
+                from methods.scorecard_penalties import ScorecardPenalties
+                from methods.scorecard_adapter import normalize_outfit, build_canonical_targets
+                
+                # Normalize items for scorecard
+                # Items already have semantic_data with formality/warmth - pass through
+                normalized_items = normalize_outfit([{
+                    'item_id': item.get('item_id', item.get('id', f'temp-{idx}')),
+                    'category': item.get('category'),
+                    'semantic_data': item.get('semantic_data', {})
+                } for idx, item in enumerate(items)])
+                
+                # Build targets from occasion/season/weather
+                canonical_targets = build_canonical_targets(occasion, season, weather)
+                
+                # Check gates and penalties
+                gates = ScorecardGates()
+                penalties = ScorecardPenalties()
+                
+                gate_results = gates.check_all_gates(normalized_items, canonical_targets)
+                penalty_results = penalties.check_all_penalties(normalized_items, canonical_targets)
+                
+                gate_cap = min((g.score_cap for g in gate_results), default=10.0)
+                total_penalty = sum(p.penalty_amount for p in penalty_results if p.triggered)
+                
+                # Apply formula: penalty first, then cap
+                final_score = max(0, min(gate_cap, raw_score - total_penalty))
+                
+                # Log adjustment
+                if abs(final_score - raw_score) > 0.1:
+                    triggered_gates = [g.gate_name.value for g in gate_results if g.triggered]
+                    triggered_penalties = [p.penalty_name.value for p in penalty_results if p.triggered]
+                    logger.info(
+                        f"Scorecard adjusted: {raw_score:.1f} → {final_score:.1f} "
+                        f"(cap={gate_cap:.1f}, penalty={total_penalty:.1f}, "
+                        f"gates={triggered_gates}, penalties={triggered_penalties})"
+                    )
+                
+                # Update result with scorecard metadata
+                result['score'] = final_score
+                result['raw_llm_score'] = raw_score
+                result['gate_cap'] = gate_cap
+                result['total_penalty'] = total_penalty
+                result['triggered_gates'] = [g.gate_name.value for g in gate_results if g.triggered]
+                result['triggered_penalties'] = [p.penalty_name.value for p in penalty_results if p.triggered]
+                
+            except Exception as e:
+                logger.error(f"Scorecard adjustment failed, using raw score: {e}")
+                # Fall through to use raw_score
         
         # Include structural scores in result if computed
         if structural_scores:
@@ -832,3 +893,148 @@ def score_outfit(
         )
     else:
         raise TypeError("First argument must be either bytes (image) or List[str] (item_ids)")
+
+
+async def score_outfit_with_scorecard_shadow(
+    item_ids: List[str],
+    occasion: str = "Casual",
+    season: str = "All seasons", 
+    weather: str = "Mild",
+    targets: Optional[Dict] = None,
+    user_profile: Optional[Dict] = None,
+    openai_client = None  # Reuse existing client
+) -> Dict:
+    """
+    Shadow mode: Compute BOTH old and new scores, log both, return OLD.
+    
+    This allows comparison without user impact.
+    GATED: Only runs scorecard if USE_SCORECARD_SHADOW=true.
+    
+    Args:
+        item_ids: List of item IDs
+        occasion: Event type
+        season: Season context
+        weather: Weather description
+        targets: Optional pre-built targets dict
+        user_profile: User preferences
+        openai_client: Async OpenAI client to reuse
+        
+    Returns:
+        Legacy format dict (same as score_outfit_from_items)
+    """
+    import os
+    import logging
+    from methods.retrieval import get_items_by_ids
+    from methods.outfit_scorecard import OutfitScorecard
+    from methods.scorecard_adapter import scorecard_to_legacy_response, build_canonical_targets
+    
+    logger = logging.getLogger(__name__)
+    
+    # 1. Fetch items in batch
+    items = get_items_by_ids(item_ids, include_images=True)
+    if not items:
+        return {
+            'score': 0,
+            'reasoning': "No valid items found",
+            'strengths': [],
+            'improvements': []
+        }
+    
+    # 2. Build canonical targets
+    if not targets:
+        targets = build_canonical_targets(occasion, season, weather)
+    
+    # 3. Compute OLD score (what we return) - SYNC function
+    old_result = score_outfit_from_items(
+        item_ids=item_ids,
+        occasion=occasion,
+        season=season,
+        weather=weather,
+        user_profile=user_profile
+    )
+    
+    # 4. GATED: Only compute NEW score if shadow mode enabled
+    USE_SCORECARD_SHADOW = os.getenv('USE_SCORECARD_SHADOW', 'false').lower() == 'true'
+    
+    if USE_SCORECARD_SHADOW:
+        try:
+            # Reuse existing OpenAI client (dependency injection)
+            if openai_client is None:
+                from services.llm import OpenAIClient
+                openai_client = OpenAIClient().async_client
+                
+            scorecard = OutfitScorecard(openai_client=openai_client)
+            scorecard_result = await scorecard.evaluate(items, targets, include_fix=True)
+            new_result = scorecard_to_legacy_response(scorecard_result)
+            
+            # 5. Log comparison for analysis
+            logger.info(f"[SCORECARD_SHADOW] old={old_result.get('score'):.1f} "
+                       f"new={new_result.get('score'):.1f} "
+                       f"delta={new_result.get('score') - old_result.get('score'):.1f} "
+                       f"gates={[g['name'] for g in new_result['gates'] if g['triggered']]} "
+                       f"penalties={new_result['total_penalty']:.1f}")
+        except Exception as e:
+            logger.error(f"[SCORECARD_SHADOW] Failed: {e}", exc_info=True)
+    
+    # 6. Return OLD result (no user impact, no extra cost unless gated on)
+    return old_result
+
+
+async def score_outfit_with_scorecard(
+    item_ids: List[str],
+    occasion: str = "Casual",
+    season: str = "All seasons",
+    weather: str = "Mild",
+    targets: Optional[Dict] = None,
+    user_profile: Optional[Dict] = None,
+    openai_client = None
+) -> Dict:
+    """
+    Score outfit using scorecard (non-shadow - for analyze endpoint).
+    
+    Returns scorecard-based result with full dimensional breakdown.
+    
+    Args:
+        item_ids: List of item IDs
+        occasion: Event type
+        season: Season context
+        weather: Weather description
+        targets: Optional pre-built targets dict
+        user_profile: User preferences
+        openai_client: Async OpenAI client to reuse
+        
+    Returns:
+        Scorecard response dict with dimensions, gates, penalties
+    """
+    import logging
+    from methods.retrieval import get_items_by_ids
+    from methods.outfit_scorecard import OutfitScorecard
+    from methods.scorecard_adapter import scorecard_to_legacy_response, build_canonical_targets
+    
+    logger = logging.getLogger(__name__)
+    
+    # 1. Fetch items
+    items = get_items_by_ids(item_ids, include_images=True)
+    if not items:
+        return {
+            'score': 0,
+            'reasoning': "No valid items found",
+            'strengths': [],
+            'improvements': []
+        }
+    
+    # 2. Build targets
+    if not targets:
+        targets = build_canonical_targets(occasion, season, weather)
+    
+    # 3. Run scorecard
+    if openai_client is None:
+        from services.llm import OpenAIClient
+        openai_client = OpenAIClient().async_client
+        
+    scorecard = OutfitScorecard(openai_client=openai_client)
+    scorecard_result = await scorecard.evaluate(items, targets, include_fix=True)
+    
+    # 4. Convert to legacy format
+    return scorecard_to_legacy_response(scorecard_result)
+

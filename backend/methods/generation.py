@@ -21,6 +21,11 @@ from services.computer_vision import tones_compatible, load_fashionclip_model, g
 
 logger = logging.getLogger(__name__)
 
+# Feature flags
+import os
+# ENABLED: Testing scorecard integration with real scenarios (Feb 4, 2026)
+USE_SCORECARD_GENERATION = os.getenv('USE_SCORECARD_GENERATION', 'true').lower() == 'true'
+
 
 # =============================================================================
 # CACHED SINGLETONS
@@ -44,6 +49,113 @@ def get_openai_client():
         _openai_client_cache = OpenAIClient()
     
     return _openai_client_cache
+
+
+# =============================================================================
+# SCORECARD INTEGRATION
+# =============================================================================
+
+def filter_candidates_with_scorecard(
+    candidates: List[Dict],
+    targets: Dict,
+    min_gate_cap: float = 3.0,   # Start loose, tighten based on metrics
+    max_penalty: float = 4.0     # Start loose, tighten based on metrics
+) -> List[Dict]:
+    """
+    Fast deterministic filtering using gates + penalties.
+    
+    Runs BEFORE any LLM call to reduce candidates.
+    Zero LLM cost - pure deterministic checks.
+    
+    Threshold Tuning Guide:
+    - Week 1: min_gate_cap=3.0, max_penalty=4.0 (expect ~20-30% filter rate)
+    - Week 2: min_gate_cap=3.5, max_penalty=3.5 (expect ~40-50% filter rate)
+    - Week 3+: min_gate_cap=4.0, max_penalty=3.0 (expect ~50-60% filter rate)
+    
+    ⚠️ If filter_rate > 70%, thresholds are too strict!
+    """
+    try:
+        from methods.scorecard_gates import ScorecardGates
+        from methods.scorecard_penalties import ScorecardPenalties
+        from methods.scorecard_adapter import normalize_outfit
+    except ImportError as e:
+        logger.warning(f"Scorecard modules not available: {e}. Skipping filter.")
+        return candidates
+    
+    # Ensure targets has 'formality' on 1-5 scale for scorecard gates
+    # Generation uses 'target_formality' on 1-10 scale, so convert it
+    scorecard_targets = dict(targets)  # Copy to avoid mutation
+    if 'formality' not in scorecard_targets and 'target_formality' in scorecard_targets:
+        # Convert 1-10 scale to 1-5 scale: divide by 2, round, clamp
+        target_formality_10 = scorecard_targets['target_formality']
+        scorecard_targets['formality'] = max(1, min(5, round(target_formality_10 / 2)))
+        logger.info(f"[SCORECARD] Converted target_formality {target_formality_10} -> formality {scorecard_targets['formality']}")
+    
+    gates = ScorecardGates()
+    penalties = ScorecardPenalties()
+    
+    filtered = []
+    for idx, candidate in enumerate(candidates):
+        try:
+            items = normalize_outfit(candidate['item_details'])
+        except (ValueError, KeyError) as e:
+            logger.error(f"Scorecard normalization failed for candidate {idx}: {e}")
+            logger.error(f"  Item details keys: {[list(item.keys()) for item in candidate['item_details']]}")
+            # Skip this candidate but continue with others
+            continue
+        except Exception as e:
+            # Catch Pydantic ValidationError and other exceptions - show FULL error
+            import traceback
+            logger.error(f"Scorecard normalization error for candidate {idx}:")
+            logger.error(f"  Error type: {type(e).__name__}")
+            logger.error(f"  Full message: {str(e)}")
+            # Log first item's actual values for debugging
+            if candidate.get('item_details'):
+                first_item = candidate['item_details'][0]
+                logger.error(f"  First item sample: item_id={first_item.get('item_id')}, category={first_item.get('category')}, semantic_data type={type(first_item.get('semantic_data'))}")
+            # Skip this candidate but continue with others
+            continue
+        
+        # Check gates - use scorecard_targets with converted formality
+        gate_results = gates.check_all_gates(items, scorecard_targets)
+        gate_cap = min(g.score_cap for g in gate_results)
+        
+        # Log gate details for debugging
+        triggered_gates = [g for g in gate_results if g.triggered]
+        if triggered_gates:
+            logger.info(f"[SCORECARD] Candidate {idx}: gates triggered: {[(g.gate_name.value, g.score_cap) for g in triggered_gates]}")
+        
+        # Skip if hard gate triggered with low cap
+        if gate_cap < min_gate_cap:
+            logger.debug(f"Filtered out: gate_cap={gate_cap}")
+            continue
+        
+        # Check penalties
+        penalty_results = penalties.check_all_penalties(items, scorecard_targets)
+        total_penalty = sum(p.penalty_amount for p in penalty_results if p.triggered)
+        
+        # Skip if too many penalties
+        if total_penalty > max_penalty:
+            logger.debug(f"Filtered out: penalty={total_penalty}")
+            continue
+        
+        # Store for ranking later
+        candidate['_gate_cap'] = gate_cap
+        candidate['_total_penalty'] = total_penalty
+        filtered.append(candidate)
+    
+    # Telemetry for threshold tuning - use WARNING to ensure visibility
+    filter_rate = 1 - len(filtered) / len(candidates) if candidates else 0
+    if filtered:
+        avg_gate_cap = sum(c['_gate_cap'] for c in filtered) / len(filtered)
+        logger.warning(f"[FILTER_STATS] total={len(candidates)} "
+                       f"filtered={len(candidates)-len(filtered)} "
+                       f"filter_rate={filter_rate:.1%} "
+                       f"avg_gate_cap={avg_gate_cap:.1f}")
+    else:
+        logger.warning(f"[FILTER_STATS] total={len(candidates)}, ALL FILTERED OUT!")
+    
+    return filtered
 
 
 # =============================================================================
@@ -2537,7 +2649,22 @@ def create_outfit(
     
     # Sort by composite score and take top N
     candidate_outfits.sort(key=lambda x: x['composite_score'], reverse=True)
-    top_candidates = candidate_outfits[:top_n_candidates]
+    
+    # Step 5.5: Pre-filter with scorecard (OPTIONAL - gated by feature flag)
+    if USE_SCORECARD_GENERATION:
+        logger.warning(f"[SCORECARD] Pre-filtering {len(candidate_outfits)} candidates...")
+        filtered_candidates = filter_candidates_with_scorecard(candidate_outfits, targets)
+        
+        # Fallback if filter too aggressive
+        if len(filtered_candidates) < 3:
+            logger.warning(f"[SCORECARD] Filter too aggressive ({len(filtered_candidates)} remaining), using top by embedding")
+            top_candidates = candidate_outfits[:top_n_candidates]
+        else:
+            logger.warning(f"[SCORECARD] Filtered to {len(filtered_candidates)} candidates")
+            top_candidates = filtered_candidates[:top_n_candidates]
+    else:
+        logger.warning(f"[SCORECARD] DISABLED - skipping pre-filter")
+        top_candidates = candidate_outfits[:top_n_candidates]
     
     # Step 6: Use LLM for final ranking refinement and explanations
     # Pass target context for better reasoning
@@ -2551,6 +2678,27 @@ def create_outfit(
         targets=targets,
         user_profile=user_profile
     )
+    
+    # Step 6.5: Apply scorecard adjustments to LLM scores (OPTIONAL - gated by feature flag)
+    if USE_SCORECARD_GENERATION:
+        for i, outfit in enumerate(scored_outfits):
+            raw_llm_score = outfit.get('openai_score', 5.0)
+            gate_cap = top_candidates[i].get('_gate_cap', 10.0)
+            total_penalty = top_candidates[i].get('_total_penalty', 0.0)
+            
+            # Apply scorecard: penalty first, then cap
+            final_score = max(0, min(gate_cap, raw_llm_score - total_penalty))
+            
+            outfit['raw_llm_score'] = raw_llm_score
+            outfit['openai_score'] = final_score  # Replace with adjusted score
+            outfit['scorecard_adjustment'] = {
+                'gate_cap': gate_cap,
+                'total_penalty': total_penalty,
+                'delta': final_score - raw_llm_score
+            }
+            
+            logger.info(f"[SCORECARD] Outfit {i+1}: raw={raw_llm_score:.1f} → final={final_score:.1f} "
+                       f"(cap={gate_cap:.1f}, penalty={total_penalty:.1f})")
     
     # Add metadata to each outfit
     for i, outfit in enumerate(scored_outfits):

@@ -7,19 +7,27 @@ Provides both single outfit scoring and batch evaluation.
 
 import json
 import asyncio
+import sys
+from pathlib import Path
 from typing import List, Dict, Any, Optional
 from openai import AsyncOpenAI
-from backend.models.scorecard_models import (
+
+# Add backend to path if not already there
+backend_path = Path(__file__).parent.parent
+if str(backend_path) not in sys.path:
+    sys.path.insert(0, str(backend_path))
+
+from models.scorecard_models import (
     OutfitScore,
     DimensionScore,
     DimensionName,
     BatchEvaluationResponse,
     ScorecardItemView
 )
-from backend.methods.scorecard_adapter import normalize_outfit, extract_item_ids
-from backend.methods.scorecard_gates import ScorecardGates
-from backend.methods.scorecard_penalties import ScorecardPenalties
-from backend.methods.scorecard_fixes import ScorecardFixes
+from methods.scorecard_adapter import normalize_outfit, extract_item_ids
+from methods.scorecard_gates import ScorecardGates
+from methods.scorecard_penalties import ScorecardPenalties
+from methods.scorecard_fixes import ScorecardFixes
 
 
 class OutfitScorecard:
@@ -73,7 +81,7 @@ class OutfitScorecard:
         active_gate_cap = self.gates.get_active_gate_cap(gate_results)
         
         # Step 3: Check penalties
-        penalty_results = self.penalties.check_all_penalties(normalized_items)
+        penalty_results = self.penalties.check_all_penalties(normalized_items, targets)
         total_penalty = self.penalties.get_total_penalty(penalty_results)
         
         # Step 4: Get LLM evaluation
@@ -167,7 +175,7 @@ class OutfitScorecard:
         for outfit_items in outfits:
             normalized = normalize_outfit(outfit_items)
             gates = self.gates.check_all_gates(normalized, targets)
-            penalties = self.penalties.check_all_penalties(normalized)
+            penalties = self.penalties.check_all_penalties(normalized, targets)
             
             outfit_contexts.append({
                 'items': normalized,
@@ -276,7 +284,7 @@ class OutfitScorecard:
         
         # Call LLM
         response = await self.client.chat.completions.create(
-            model="gpt-4",
+            model="gpt-4o",
             messages=[
                 {"role": "system", "content": "You are a professional fashion stylist evaluating outfit quality."},
                 {"role": "user", "content": prompt}
@@ -290,7 +298,7 @@ class OutfitScorecard:
         
         # Convert to DimensionScore objects
         dimension_scores = []
-        for dim_name in ['context_fit', 'silhouette_balance', 'cohesion', 'color_harmony']:
+        for dim_name in ['context_fit', 'silhouette_balance', 'cohesion']:
             dim_data = result.get(dim_name, {})
             dimension_scores.append(
                 DimensionScore(
@@ -329,7 +337,7 @@ class OutfitScorecard:
         
         # Call LLM
         response = await self.client.chat.completions.create(
-            model="gpt-4",
+            model="gpt-4o",
             messages=[
                 {"role": "system", "content": "You are a professional fashion stylist evaluating outfit quality."},
                 {"role": "user", "content": prompt}

@@ -7,8 +7,16 @@ Applied after gates but before LLM evaluation.
 
 from typing import List, Dict, Any
 from collections import Counter
-from backend.models.scorecard_models import PenaltyResult, PenaltyName, ScorecardItemView
-from backend.methods.scorecard_adapter import get_tone_category
+import sys
+from pathlib import Path
+
+# Add backend to path if not already there
+backend_path = Path(__file__).parent.parent
+if str(backend_path) not in sys.path:
+    sys.path.insert(0, str(backend_path))
+
+from models.scorecard_models import PenaltyResult, PenaltyName, ScorecardItemView
+from methods.scorecard_adapter import get_tone_category
 
 
 class ScorecardPenalties:
@@ -20,28 +28,40 @@ class ScorecardPenalties:
     
     def check_all_penalties(
         self,
-        items: List[ScorecardItemView]
+        items: List[ScorecardItemView],
+        targets: Dict[str, Any] | None = None
     ) -> List[PenaltyResult]:
         """
         Check all penalties for an outfit.
-        
+
         Args:
             items: Normalized outfit items
-            
+            targets: Optional target context (formality, weather, etc.)
+
         Returns:
             List of PenaltyResult objects
         """
+        targets = targets or {}
         results = []
-        
+
         # Penalty 1: Color Overload
         results.append(self.check_color_overload(items))
-        
+
         # Penalty 2: Tone Mixing
         results.append(self.check_tone_mixing(items))
-        
+
         # Penalty 3: Pattern Clash
         results.append(self.check_pattern_clash(items))
-        
+
+        # Penalty 4: Footwear Formality Mismatch (only for formal contexts)
+        results.append(self.check_footwear_formality_mismatch(
+            items,
+            target_formality=targets.get('formality')
+        ))
+
+        # Penalty 5: Low Data Quality
+        results.append(self.check_data_quality(items))
+
         return results
     
     def check_color_overload(
@@ -255,7 +275,126 @@ class ScorecardPenalties:
                 'pattern_count': pattern_count
             }
         )
-    
+
+    def check_footwear_formality_mismatch(
+        self,
+        items: List[ScorecardItemView],
+        target_formality: int | None = None
+    ) -> PenaltyResult:
+        """
+        Penalty 4: Footwear Formality Mismatch.
+
+        Penalizes casual footwear at formal occasions, regardless of tags.
+        This catches sneakers at formal events even without 'athletic' tag.
+
+        Per reviewer: Only trigger when target_formality >= 4 AND shoe formality <= 2.
+        Don't penalize for casual/creative contexts where sneakers are fine.
+
+        Penalty: -1.0 for casual shoes at formal occasion.
+
+        Args:
+            items: Outfit items
+            target_formality: Target formality level (1-5), or None if not specified
+
+        Returns:
+            PenaltyResult
+        """
+        from methods.scorecard_adapter import matches_category, get_formality_value
+
+        # Find shoes
+        shoes = [item for item in items if matches_category(item.category, 'shoes')]
+
+        if not shoes:
+            return PenaltyResult(
+                penalty_name=PenaltyName.FOOTWEAR_FORMALITY_MISMATCH,
+                triggered=False,
+                penalty_amount=0.0,
+                reason="No footwear to check"
+            )
+
+        # Get shoe formality (use lowest if multiple)
+        shoe_formalities = [get_formality_value(s) for s in shoes]
+        shoe_formality = min(shoe_formalities)
+
+        # Only check if we have a formal target context
+        # Per reviewer: casual/creative contexts allow sneakers
+        if target_formality is None or target_formality < 4:
+            return PenaltyResult(
+                penalty_name=PenaltyName.FOOTWEAR_FORMALITY_MISMATCH,
+                triggered=False,
+                penalty_amount=0.0,
+                reason=f"Casual context (target={target_formality}) - footwear check skipped",
+                metadata={'shoe_formality': shoe_formality, 'target_formality': target_formality}
+            )
+
+        # Casual shoes (formality <= 2) with formal context (>= 4)
+        if shoe_formality <= 2:
+            return PenaltyResult(
+                penalty_name=PenaltyName.FOOTWEAR_FORMALITY_MISMATCH,
+                triggered=True,
+                penalty_amount=1.0,  # Moderate penalty
+                reason=f"Casual footwear (formality={shoe_formality}) at formal occasion (target={target_formality})",
+                metadata={
+                    'shoe_formality': shoe_formality,
+                    'target_formality': target_formality,
+                    'formality_gap': target_formality - shoe_formality
+                }
+            )
+
+        return PenaltyResult(
+            penalty_name=PenaltyName.FOOTWEAR_FORMALITY_MISMATCH,
+            triggered=False,
+            penalty_amount=0.0,
+            reason="Footwear formality appropriate",
+            metadata={'shoe_formality': shoe_formality, 'target_formality': target_formality}
+        )
+
+    def check_data_quality(self, items: List[ScorecardItemView]) -> PenaltyResult:
+        """
+        Penalty 5: Low Data Quality.
+
+        Penalizes outfits where >50% of key fields are missing.
+        This signals low confidence in scoring accuracy.
+
+        Penalty: -0.5 if >50% of formality/warmth data is missing.
+
+        Args:
+            items: Outfit items
+
+        Returns:
+            PenaltyResult
+        """
+        missing_formality = sum(1 for item in items if item.formality is None)
+        missing_warmth = sum(1 for item in items if item.warmth is None)
+        total_fields = len(items) * 2  # formality + warmth per item
+        missing_count = missing_formality + missing_warmth
+        missing_ratio = missing_count / total_fields if total_fields > 0 else 0
+
+        if missing_ratio > 0.5:
+            return PenaltyResult(
+                penalty_name=PenaltyName.LOW_DATA_QUALITY,
+                triggered=True,
+                penalty_amount=0.5,  # Low penalty - just a signal
+                reason=(
+                    f"Low data confidence: {missing_formality}/{len(items)} items missing formality, "
+                    f"{missing_warmth}/{len(items)} missing warmth"
+                ),
+                metadata={
+                    'missing_formality': missing_formality,
+                    'missing_warmth': missing_warmth,
+                    'missing_ratio': round(missing_ratio, 2),
+                    'item_count': len(items)
+                }
+            )
+
+        return PenaltyResult(
+            penalty_name=PenaltyName.LOW_DATA_QUALITY,
+            triggered=False,
+            penalty_amount=0.0,
+            reason="Data quality acceptable",
+            metadata={'missing_ratio': round(missing_ratio, 2)}
+        )
+
     def get_total_penalty(self, penalty_results: List[PenaltyResult]) -> float:
         """
         Sum all triggered penalties, capped at 4.0.

@@ -23,6 +23,8 @@ class GateName(str, Enum):
     WEATHER_MISMATCH = "weather_mismatch"
     SPORTY_FORMAL = "sporty_formal"
     REQUIRED_LAYERS = "required_layers"
+    OCCASION_FORMALITY_FLOOR = "occasion_formality_floor"  # Outfit too casual for occasion
+    OCCASION_FORMALITY_CEILING = "occasion_formality_ceiling"  # Outfit too formal for occasion
 
 
 class PenaltyName(str, Enum):
@@ -30,6 +32,8 @@ class PenaltyName(str, Enum):
     COLOR_OVERLOAD = "color_overload"
     TONE_MIXING = "tone_mixing"
     PATTERN_CLASH = "pattern_clash"
+    FOOTWEAR_FORMALITY_MISMATCH = "footwear_formality_mismatch"  # Casual shoes at formal occasion
+    LOW_DATA_QUALITY = "low_data_quality"  # Missing formality/warmth data
 
 
 class GateResult(BaseModel):
@@ -291,10 +295,36 @@ class ScorecardItemView(BaseModel):
         """Create normalized view from raw database item."""
         semantic = item.get('semantic_data', {}) or {}
         
+        # Validate item_id exists (critical for scorecard)
+        item_id = item.get('item_id', item.get('id', ''))
+        if not item_id:
+            raise ValueError(
+                f"Item missing required 'item_id' or 'id' field. "
+                f"Keys present: {list(item.keys())}"
+            )
+        
+        # Clamp formality and warmth to valid range (1-5)
+        # Some legacy data may have values outside this range
+        raw_formality = semantic.get('formality')
+        formality = None
+        if raw_formality is not None:
+            try:
+                formality = max(1, min(5, int(raw_formality)))
+            except (ValueError, TypeError):
+                formality = None
+        
+        raw_warmth = semantic.get('warmth')
+        warmth = None
+        if raw_warmth is not None:
+            try:
+                warmth = max(1, min(5, int(raw_warmth)))
+            except (ValueError, TypeError):
+                warmth = None
+        
         return cls(
-            item_id=item.get('item_id', item.get('id', '')),
+            item_id=item_id,
             category=item.get('category') or semantic.get('category', 'unknown'),
-            formality=semantic.get('formality'),
+            formality=formality,
             vibe=semantic.get('vibe'),
             color=semantic.get('color') or item.get('color'),
             secondary_color=semantic.get('secondary_color'),
@@ -304,7 +334,7 @@ class ScorecardItemView(BaseModel):
             sleeve_length=semantic.get('sleeve_length'),
             neckline=semantic.get('neckline'),
             material=semantic.get('material'),
-            warmth=semantic.get('warmth'),
+            warmth=warmth,
             weather_tags=semantic.get('weather_tags', []) or [],
             style_tags=semantic.get('style_tags', []) or [],
             raw_item=item
