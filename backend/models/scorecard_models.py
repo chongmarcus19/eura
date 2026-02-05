@@ -34,6 +34,7 @@ class PenaltyName(str, Enum):
     PATTERN_CLASH = "pattern_clash"
     FOOTWEAR_FORMALITY_MISMATCH = "footwear_formality_mismatch"  # Casual shoes at formal occasion
     LOW_DATA_QUALITY = "low_data_quality"  # Missing formality/warmth data
+    RECENT_ITEM_USAGE = "recent_item_usage"  # Items used in recent outfits (encourages variety)
 
 
 class GateResult(BaseModel):

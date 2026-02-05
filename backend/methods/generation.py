@@ -23,8 +23,132 @@ logger = logging.getLogger(__name__)
 
 # Feature flags
 import os
+import random
+import math
+from datetime import datetime, timedelta
+
 # ENABLED: Testing scorecard integration with real scenarios (Feb 4, 2026)
 USE_SCORECARD_GENERATION = os.getenv('USE_SCORECARD_GENERATION', 'true').lower() == 'true'
+
+# VARIABILITY: Adds variety to outfit generation to avoid repetitive suggestions
+USE_OUTFIT_VARIABILITY = os.getenv('USE_OUTFIT_VARIABILITY', 'true').lower() == 'true'
+VARIABILITY_LOOKBACK_DAYS = int(os.getenv('VARIABILITY_LOOKBACK_DAYS', '7'))
+VARIABILITY_TEMPERATURE = float(os.getenv('VARIABILITY_TEMPERATURE', '0.5'))
+# Optional: Set seed for reproducible debugging (e.g., VARIABILITY_SEED=42)
+VARIABILITY_SEED = os.getenv('VARIABILITY_SEED')
+if VARIABILITY_SEED:
+    np.random.seed(int(VARIABILITY_SEED))
+    random.seed(int(VARIABILITY_SEED))
+    logger.info(f"[VARIABILITY] Debug seed set: {VARIABILITY_SEED}")
+
+
+# =============================================================================
+# VARIABILITY HELPERS
+# =============================================================================
+
+def weighted_sample(
+    candidates: List[Dict],
+    k: int,
+    score_key: str = 'combined_score',
+    temperature: float = None
+) -> List[Dict]:
+    """
+    Sample k items with probability proportional to softmax(scores/temperature).
+
+    Uses numpy for efficient sampling without replacement.
+
+    Sampling temperature calibration:
+    - 0.3: top item wins ~70% (conservative)
+    - 0.5: top item wins ~50% (balanced) <- default
+    - 1.0: nearly uniform (chaotic)
+
+    Args:
+        candidates: List of scored items
+        k: Number of items to sample
+        score_key: Key containing the score to use for weighting
+        temperature: Controls randomness (lower = more deterministic).
+                     If None, uses VARIABILITY_TEMPERATURE env var.
+
+    Returns:
+        List of k sampled items (may be fewer if candidates < k)
+    """
+    if len(candidates) <= k:
+        return candidates.copy() if candidates else []
+
+    if k == 0:
+        return []
+
+    temp = temperature if temperature is not None else VARIABILITY_TEMPERATURE
+
+    # Extract scores, ensure non-negative
+    scores = np.array([max(c.get(score_key, 0), 0.01) for c in candidates])
+
+    # Softmax with temperature
+    weights = np.exp((scores - scores.max()) / temp)
+    probs = weights / weights.sum()
+
+    # Sample without replacement using numpy
+    indices = np.random.choice(len(candidates), size=k, replace=False, p=probs)
+    return [candidates[i] for i in indices]
+
+
+def calculate_item_recency_penalty(
+    item_id: str,
+    recent_outfits: List[Dict],
+    half_life_days: float = 3.0,
+    max_penalty: float = 0.15
+) -> float:
+    """
+    Calculate item-level recency penalty with exponential decay.
+
+    Items worn recently get higher penalty; penalty decays over time.
+    This is applied at combined_score calculation for item-level variety.
+
+    Decay calibration:
+    - half_life_days=3: penalty halves every 3 days
+    - max_penalty=0.15: noticeable but not disqualifying
+
+    Args:
+        item_id: Item to check
+        recent_outfits: List of recent outfit dicts with 'item_ids' and 'created_at'
+        half_life_days: Days for penalty to decay by 50%
+        max_penalty: Maximum penalty amount
+
+    Returns:
+        Penalty amount (0.0 to max_penalty)
+    """
+    now = datetime.now()
+
+    for outfit in recent_outfits:
+        item_ids = outfit.get('item_ids', [])
+        if not item_ids:
+            continue
+
+        # Check if this item was in this outfit
+        if str(item_id) in [str(iid) for iid in item_ids]:
+            created_at = outfit.get('created_at')
+            if not created_at:
+                continue
+
+            # Handle both datetime and string formats
+            if isinstance(created_at, str):
+                try:
+                    created_at = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
+                except (ValueError, TypeError):
+                    continue
+
+            # Remove timezone info for comparison
+            if hasattr(created_at, 'replace'):
+                created_at = created_at.replace(tzinfo=None)
+
+            # Use fractional days for finer granularity
+            days_since = (now - created_at).total_seconds() / 86400
+
+            # True half-life decay: penalty * exp(-ln(2) * days / half_life)
+            # At half_life days, penalty is exactly 50% of max
+            return max_penalty * math.exp(-math.log(2) * days_since / half_life_days)
+
+    return 0.0
 
 
 # =============================================================================
@@ -59,19 +183,21 @@ def filter_candidates_with_scorecard(
     candidates: List[Dict],
     targets: Dict,
     min_gate_cap: float = 3.0,   # Start loose, tighten based on metrics
-    max_penalty: float = 4.0     # Start loose, tighten based on metrics
+    max_penalty: float = 4.0,    # Start loose, tighten based on metrics
+    recent_outfit_item_ids: set = None,  # For recency penalty
+    anchor_item_ids: set = None          # Exempt from recency penalty
 ) -> List[Dict]:
     """
     Fast deterministic filtering using gates + penalties.
-    
+
     Runs BEFORE any LLM call to reduce candidates.
     Zero LLM cost - pure deterministic checks.
-    
+
     Threshold Tuning Guide:
     - Week 1: min_gate_cap=3.0, max_penalty=4.0 (expect ~20-30% filter rate)
     - Week 2: min_gate_cap=3.5, max_penalty=3.5 (expect ~40-50% filter rate)
     - Week 3+: min_gate_cap=4.0, max_penalty=3.0 (expect ~50-60% filter rate)
-    
+
     ⚠️ If filter_rate > 70%, thresholds are too strict!
     """
     try:
@@ -130,8 +256,13 @@ def filter_candidates_with_scorecard(
             logger.debug(f"Filtered out: gate_cap={gate_cap}")
             continue
         
-        # Check penalties
-        penalty_results = penalties.check_all_penalties(items, scorecard_targets)
+        # Check penalties (including recency penalty for variability)
+        penalty_results = penalties.check_all_penalties(
+            items,
+            scorecard_targets,
+            recent_outfit_item_ids=recent_outfit_item_ids,
+            anchor_item_ids=anchor_item_ids
+        )
         total_penalty = sum(p.penalty_amount for p in penalty_results if p.triggered)
         
         # Skip if too many penalties
@@ -2501,7 +2632,36 @@ def create_outfit(
         
         # Get user outfit history for anchor type classification
         user_outfits = get_user_outfits(user_id, limit=20) if user_id else []
-        
+
+        # VARIABILITY: Build set of item IDs from recent outfits for recency penalty
+        recent_outfit_item_ids = set()
+        if USE_OUTFIT_VARIABILITY and user_outfits:
+            cutoff = datetime.now() - timedelta(days=VARIABILITY_LOOKBACK_DAYS)
+
+            for outfit in user_outfits:
+                created_at = outfit.get('created_at')
+                if not created_at:
+                    continue
+
+                # Handle both datetime and string formats
+                if isinstance(created_at, str):
+                    try:
+                        created_at = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
+                    except (ValueError, TypeError):
+                        continue
+
+                # Remove timezone for comparison
+                if hasattr(created_at, 'replace'):
+                    created_at = created_at.replace(tzinfo=None)
+
+                if created_at >= cutoff:
+                    for item_id in outfit.get('item_ids', []):
+                        if item_id:
+                            recent_outfit_item_ids.add(str(item_id))
+
+            if recent_outfit_item_ids:
+                logger.info(f"[VARIABILITY] Found {len(recent_outfit_item_ids)} items from outfits in last {VARIABILITY_LOOKBACK_DAYS} days")
+
         # Classify each candidate's anchor type and calculate dimensional boldness
         for item in weather_appropriate:
             item['anchor_type'] = classify_anchor_type(item, user_outfits)
@@ -2575,27 +2735,48 @@ def create_outfit(
         for item in weather_appropriate:
             target_score = score_item_against_targets(item, targets, user_profile)
             item['target_score'] = target_score
-            
+
             # Combined score: target alignment is MORE important than FashionCLIP similarity
             # Similarity helps find visually relevant items, but target scoring ensures
             # they actually fit the occasion/weather/formality requirements
             sim_score = item.get('similarity', 0.5)
             combined = (0.2 * sim_score) + (0.8 * target_score['composite_score'])
-            
+
+            # VARIABILITY: Apply item-level recency penalty (ensures variety in candidate pool)
+            # This is CRITICAL - recency must affect item selection, not just outfit scoring
+            if USE_OUTFIT_VARIABILITY and user_outfits:
+                item_recency = calculate_item_recency_penalty(
+                    item.get('item_id', ''),
+                    user_outfits,
+                    half_life_days=3.0,
+                    max_penalty=0.15
+                )
+                if item_recency > 0:
+                    combined -= item_recency
+                    item['_recency_penalty'] = item_recency
+
             # EXPERIMENTAL MODE: Add tension bonus (per spec Section 6)
             if anchor_direction == 'experimental' and 'tension_score' in item:
                 tension_bonus = 0.25 * item['tension_score']
                 combined += tension_bonus
                 logger.debug(f"[TENSION BOOST] {item.get('item_id', 'unknown')[:8]}: "
                            f"+{tension_bonus:.2f} (tension={item['tension_score']:.2f})")
-            
+
             item['combined_score'] = combined
-            
+
             scored_candidates.append(item)
-        
+
         # Sort by combined score and take top candidates
         scored_candidates.sort(key=lambda x: x['combined_score'], reverse=True)
-        categories[category] = scored_candidates[:3]
+
+        # VARIABILITY: Use weighted sampling instead of deterministic top-3
+        # This introduces variety while still favoring high-scoring items
+        if USE_OUTFIT_VARIABILITY and len(scored_candidates) > 3:
+            top_pool = scored_candidates[:7]  # Sample from top 7
+            categories[category] = weighted_sample(top_pool, k=3, score_key='combined_score')
+            logger.debug(f"[VARIABILITY] {category}: sampled 3 from top 7 candidates")
+        else:
+            categories[category] = scored_candidates[:3]
         
         if categories[category]:
             logger.info(f"[USER:{user_id[:8]}] {category}: {len(categories[category])} candidates "
@@ -2651,9 +2832,17 @@ def create_outfit(
     candidate_outfits.sort(key=lambda x: x['composite_score'], reverse=True)
     
     # Step 5.5: Pre-filter with scorecard (OPTIONAL - gated by feature flag)
+    # Build anchor_item_ids set for recency exemption
+    anchor_item_ids = {resolved_anchor_item_id} if resolved_anchor_item_id else set()
+
     if USE_SCORECARD_GENERATION:
         logger.warning(f"[SCORECARD] Pre-filtering {len(candidate_outfits)} candidates...")
-        filtered_candidates = filter_candidates_with_scorecard(candidate_outfits, targets)
+        filtered_candidates = filter_candidates_with_scorecard(
+            candidate_outfits,
+            targets,
+            recent_outfit_item_ids=recent_outfit_item_ids if USE_OUTFIT_VARIABILITY else None,
+            anchor_item_ids=anchor_item_ids if USE_OUTFIT_VARIABILITY else None
+        )
         
         # Fallback if filter too aggressive
         if len(filtered_candidates) < 3:
@@ -2720,8 +2909,15 @@ def create_outfit(
         target_composite = outfit.get('target_scores', {}).get('composite_score', 0.5)
         llm_score = outfit.get('openai_score', 5) / 10.0  # Normalize to 0-1
         outfit['final_score'] = (0.6 * target_composite) + (0.4 * llm_score)
-    
-    best_outfit = max(scored_outfits, key=lambda x: x['final_score'])
+
+    # VARIABILITY: Use weighted sampling for final selection instead of deterministic max
+    if USE_OUTFIT_VARIABILITY and len(scored_outfits) > 1:
+        sorted_outfits = sorted(scored_outfits, key=lambda x: x['final_score'], reverse=True)
+        top_outfits = sorted_outfits[:min(3, len(sorted_outfits))]
+        best_outfit = weighted_sample(top_outfits, k=1, score_key='final_score')[0]
+        logger.info(f"[VARIABILITY] Selected outfit via weighted sampling (score: {best_outfit['final_score']:.2f})")
+    else:
+        best_outfit = max(scored_outfits, key=lambda x: x['final_score'])
     
     # Add anchor metadata to response
     best_outfit['anchor_used'] = None

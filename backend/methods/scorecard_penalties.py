@@ -29,7 +29,9 @@ class ScorecardPenalties:
     def check_all_penalties(
         self,
         items: List[ScorecardItemView],
-        targets: Dict[str, Any] | None = None
+        targets: Dict[str, Any] | None = None,
+        recent_outfit_item_ids: set | None = None,
+        anchor_item_ids: set | None = None
     ) -> List[PenaltyResult]:
         """
         Check all penalties for an outfit.
@@ -37,6 +39,8 @@ class ScorecardPenalties:
         Args:
             items: Normalized outfit items
             targets: Optional target context (formality, weather, etc.)
+            recent_outfit_item_ids: Set of item IDs from recent outfits (for variety)
+            anchor_item_ids: Set of anchor item IDs to exempt from recency penalty
 
         Returns:
             List of PenaltyResult objects
@@ -61,6 +65,13 @@ class ScorecardPenalties:
 
         # Penalty 5: Low Data Quality
         results.append(self.check_data_quality(items))
+
+        # Penalty 6: Recent Item Usage (encourages variety)
+        results.append(self.check_recent_item_usage(
+            items,
+            recent_outfit_item_ids=recent_outfit_item_ids,
+            anchor_item_ids=anchor_item_ids
+        ))
 
         return results
     
@@ -393,6 +404,76 @@ class ScorecardPenalties:
             penalty_amount=0.0,
             reason="Data quality acceptable",
             metadata={'missing_ratio': round(missing_ratio, 2)}
+        )
+
+    def check_recent_item_usage(
+        self,
+        items: List[ScorecardItemView],
+        recent_outfit_item_ids: set | None = None,
+        anchor_item_ids: set | None = None
+    ) -> PenaltyResult:
+        """
+        Penalty 6: Recent Item Usage.
+
+        Penalizes outfits containing items that were used in recent outfits.
+        Encourages variety in outfit suggestions across sessions.
+
+        Anchor items (user-requested) are exempt from this penalty.
+
+        Recency penalty calibration:
+        - 0.5 per item: ~half point reduction, noticeable but not disqualifying
+        - 1.5 max: equivalent to minor gate; won't disqualify good outfits alone
+
+        Args:
+            items: Outfit items
+            recent_outfit_item_ids: Set of item IDs from recent outfits
+            anchor_item_ids: Set of anchor item IDs to exempt from penalty
+
+        Returns:
+            PenaltyResult
+        """
+        if not recent_outfit_item_ids:
+            return PenaltyResult(
+                penalty_name=PenaltyName.RECENT_ITEM_USAGE,
+                triggered=False,
+                penalty_amount=0.0,
+                reason="No recent outfit history available"
+            )
+
+        # Exempt anchor items from recency penalty (user explicitly requested them)
+        exempt_ids = anchor_item_ids or set()
+
+        # Find items that were recently used (excluding anchors)
+        recently_used = [
+            item.item_id for item in items
+            if item.item_id in recent_outfit_item_ids
+            and item.item_id not in exempt_ids
+        ]
+
+        if not recently_used:
+            return PenaltyResult(
+                penalty_name=PenaltyName.RECENT_ITEM_USAGE,
+                triggered=False,
+                penalty_amount=0.0,
+                reason="No non-anchor items from recent outfits",
+                metadata={'exempt_anchors': list(exempt_ids & recent_outfit_item_ids) if exempt_ids else []}
+            )
+
+        # Tiered penalty: 0.5 per item, capped at 1.5
+        penalty_per_item = 0.5
+        max_penalty = 1.5
+        penalty = min(len(recently_used) * penalty_per_item, max_penalty)
+
+        return PenaltyResult(
+            penalty_name=PenaltyName.RECENT_ITEM_USAGE,
+            triggered=True,
+            penalty_amount=penalty,
+            reason=f"{len(recently_used)} item(s) used in recent outfits (penalty: -{penalty:.1f})",
+            metadata={
+                'recently_used_item_ids': recently_used,
+                'recent_item_count': len(recently_used),
+                'exempt_anchor_ids': list(exempt_ids) if exempt_ids else []
+            }
         )
 
     def get_total_penalty(self, penalty_results: List[PenaltyResult]) -> float:

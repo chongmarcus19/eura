@@ -410,21 +410,38 @@ class MiraController:
                 raise ValueError("Could not extract clothing item from image. Please try a clearer photo.")
             
             # Step 3: Save ALL items (for worn items, this includes top + pants)
+            # Filter: Only allow tops, pants/bottoms, and shoes
+            ALLOWED_CATEGORIES = {'top', 'pants', 'shoes'}
+            EXCLUDED_BASE_TYPES = {'bag', 'tights', 'clothing item', 'accessory', 'hat', 'scarf', 'belt', 'jewelry'}
+
             from PIL import Image
             import io
-            
+
             saved_items = []
             logger.info(f"Saving {len(processed_items)} items to closet...")
-            
+
             for item in processed_items:
+                category = item['semantics'].get('base_category', 'unknown')
+                base_type = item['semantics'].get('base_type', 'unknown').lower()
+
+                # Skip items not in allowed categories
+                if category not in ALLOWED_CATEGORIES:
+                    logger.info(f"   ⏭️ Skipping {category} (not in allowed categories)")
+                    continue
+
+                # Skip excluded base types (bags, accessories, etc.)
+                if base_type in EXCLUDED_BASE_TYPES:
+                    logger.info(f"   ⏭️ Skipping {base_type} (excluded type)")
+                    continue
+
                 # Read backend PNG bytes
                 with open(item['backend_path'], 'rb') as f:
                     image_data = f.read()
-                
-                # Read display JPG bytes  
+
+                # Read display JPG bytes
                 with open(item['display_path'], 'rb') as f:
                     display_image_data = f.read()
-                
+
                 # Save to database
                 item_id = self.db.add_item(
                     user_id=self.user_id,
@@ -2603,13 +2620,28 @@ Respond in JSON format:
                 }
             
             # 3. Save each item to database
+            # Filter: Only allow tops, pants/bottoms, and shoes
+            ALLOWED_CATEGORIES = {'top', 'pants', 'shoes'}
+            EXCLUDED_BASE_TYPES = {'bag', 'tights', 'clothing item', 'accessory', 'hat', 'scarf', 'belt', 'jewelry'}
+
             saved_items = []
             for i, item in enumerate(processed_items, 1):
                 try:
                     semantics = item['semantics']
                     category = semantics.get('base_category', 'unknown')
+                    base_type = semantics.get('base_type', 'unknown').lower()
                     logger.info(f"   Item {i}: category={category}, color={semantics.get('color')}")
-                    
+
+                    # Skip items not in allowed categories
+                    if category not in ALLOWED_CATEGORIES:
+                        logger.info(f"   ⏭️ Skipping {category} (not in allowed categories: {ALLOWED_CATEGORIES})")
+                        continue
+
+                    # Skip excluded base types (bags, accessories, etc.)
+                    if base_type in EXCLUDED_BASE_TYPES:
+                        logger.info(f"   ⏭️ Skipping {base_type} (excluded type)")
+                        continue
+
                     # Read backend and display images from disk
                     with open(item['backend_path'], 'rb') as f:
                         image_bytes = f.read()
