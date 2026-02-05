@@ -37,7 +37,8 @@ from api.routes import (
     conversation_router,
     pinterest_router,
     livekit_router,
-    photo_grading_router
+    photo_grading_router,
+    profile_router
 )
 
 
@@ -164,6 +165,7 @@ app.include_router(conversation_router)
 app.include_router(pinterest_router)
 app.include_router(livekit_router)
 app.include_router(photo_grading_router)
+app.include_router(profile_router)
 
 
 # Health check endpoint

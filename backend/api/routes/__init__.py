@@ -10,6 +10,7 @@ from .conversation import router as conversation_router
 from .pinterest import router as pinterest_router
 from .livekit import router as livekit_router
 from .photo_grading import router as photo_grading_router
+from .profile import router as profile_router
 
 __all__ = [
     'auth_router',
@@ -19,5 +20,6 @@ __all__ = [
     'conversation_router',
     'pinterest_router',
     'livekit_router',
-    'photo_grading_router'
+    'photo_grading_router',
+    'profile_router'
 ]
