@@ -324,14 +324,31 @@ class UserModel:
         
         Returns:
             True if updated successfully
+        
+        Raises:
+            ValueError: If dials are invalid
         """
+        # Validate all 5 required dials are present
+        required_dials = ['structured_relaxed', 'minimal_maximal', 'quiet_loud', 
+                         'classic_experimental', 'contrast']
+        missing_dials = [d for d in required_dials if d not in dials]
+        if missing_dials:
+            raise ValueError(f"Missing required dials: {missing_dials}")
+        
+        # Validate all values are in 0-10 range
+        invalid_values = {k: v for k, v in dials.items() if not (0 <= v <= 10)}
+        if invalid_values:
+            raise ValueError(f"Dial values must be between 0 and 10. Invalid: {invalid_values}")
+        
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
+            # Set dials_initialized_at only if NULL (first time), always update dials_last_updated
             cursor.execute("""
                 UPDATE users
                 SET style_dials = %s,
                     dials_source = %s,
-                    dials_initialized_at = NOW(),
+                    dials_initialized_at = COALESCE(dials_initialized_at, NOW()),
+                    dials_last_updated = NOW(),
                     updated_at = NOW()
                 WHERE user_id = %s
             """, (json.dumps(dials), source, user_id))
@@ -365,17 +382,25 @@ class UserModel:
             
             return row['color_palette']
     
-    def update_color_palette(self, user_id: str, palette: Dict) -> bool:
+    def update_color_palette(self, user_id: str, palette: Dict, source: str = 'manual') -> bool:
         """
         Update user's color palette from selfie analysis.
         
         Args:
             user_id: User ID
             palette: Color palette dict from analyzer
+            source: Source of analysis ('webcam_analysis', 'manual', 'ai_detection')
         
         Returns:
             True if updated successfully
         """
+        # Add source and timestamp to palette
+        palette_with_metadata = {
+            **palette,
+            'source': source,
+            'updated_at': palette.get('analyzed_at') or palette.get('updated_at')
+        }
+        
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
@@ -383,7 +408,7 @@ class UserModel:
                 SET color_palette = %s,
                     updated_at = NOW()
                 WHERE user_id = %s
-            """, (json.dumps(palette), user_id))
+            """, (json.dumps(palette_with_metadata), user_id))
             conn.commit()
             return cursor.rowcount > 0
     
@@ -391,8 +416,11 @@ class UserModel:
         """
         Get user's manually selected favorite colors.
         
+        Args:
+            user_id: User ID
+        
         Returns:
-            List of color names or None
+            List of color names or None if not set
         """
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
@@ -405,7 +433,14 @@ class UserModel:
             if not row or not row['colors_i_like']:
                 return None
             
-            return row['colors_i_like'].get('colors', [])
+            # Handle both array format ['color1', 'color2'] and object format {"colors": [...]}
+            colors_data = row['colors_i_like']
+            if isinstance(colors_data, list):
+                return colors_data if colors_data else None
+            elif isinstance(colors_data, dict):
+                return colors_data.get('colors', None)
+            else:
+                return None
     
     def update_colors_i_like(self, user_id: str, colors: List[str]) -> bool:
         """
@@ -447,12 +482,25 @@ class UserModel:
         
         Returns:
             Feedback ID
+        
+        Raises:
+            ValueError: If action is not valid
         """
+        # Validate action
+        valid_actions = ['save', 'reject', 'like', 'dislike']
+        if action not in valid_actions:
+            raise ValueError(f"Invalid action '{action}'. Must be one of: {valid_actions}")
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
             
-            # Get current dials for snapshot
-            current_dials = self.get_style_dials(user_id)
+            # Get current dials for snapshot (inline query to avoid nested connection)
+            cursor.execute("""
+                SELECT style_dials
+                FROM users
+                WHERE user_id = %s
+            """, (user_id,))
+            dial_row = cursor.fetchone()
+            current_dials = dial_row['style_dials'] if dial_row else {}
             
             # Insert feedback
             cursor.execute("""
@@ -466,7 +514,7 @@ class UserModel:
                 outfit_id, 
                 action, 
                 context,
-                json.dumps(current_dials['style_dials'])
+                json.dumps(current_dials)
             ))
             
             feedback_id = cursor.fetchone()['id']

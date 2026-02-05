@@ -8,7 +8,7 @@ from typing import Dict, Any, List
 import logging
 
 from api.schemas import ApiResponse
-from api.auth import get_current_user
+from api.auth import get_current_user, rate_limiter
 from api.models import UserModel
 from pydantic import BaseModel, Field
 
@@ -112,6 +112,21 @@ async def update_style_dials(
     Allows users to manually adjust their style preferences.
     Source will be set to 'manual'.
     """
+    # Rate limiting: 30 requests per minute per user
+    user_id = current_user["id"]
+    is_limited, remaining, reset_time = rate_limiter.is_rate_limited(
+        f"profile_update:{user_id}", limit=30, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many profile update requests",
+            headers={
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(reset_time)
+            }
+        )
+    
     try:
         user_id = current_user["id"]
         
@@ -196,6 +211,21 @@ async def update_color_palette(
     
     Typically called after completing the color analyzer tool.
     """
+    # Rate limiting: 30 requests per minute per user
+    user_id = current_user["id"]
+    is_limited, remaining, reset_time = rate_limiter.is_rate_limited(
+        f"profile_update:{user_id}", limit=30, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many profile update requests",
+            headers={
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(reset_time)
+            }
+        )
+    
     try:
         user_id = current_user["id"]
         
@@ -207,7 +237,8 @@ async def update_color_palette(
             "analyzed_at": request.analyzed_at
         }
         
-        success = user_model.update_color_palette(user_id, palette)
+        # Use 'manual' source for API updates, 'webcam_analysis' will be set by color analyzer
+        success = user_model.update_color_palette(user_id, palette, source='manual')
         
         if not success:
             raise HTTPException(
@@ -267,6 +298,21 @@ async def update_colors_i_like(
     
     User can pick any colors they like wearing.
     """
+    # Rate limiting: 30 requests per minute per user
+    user_id = current_user["id"]
+    is_limited, remaining, reset_time = rate_limiter.is_rate_limited(
+        f"profile_update:{user_id}", limit=30, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many profile update requests",
+            headers={
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(reset_time)
+            }
+        )
+    
     try:
         user_id = current_user["id"]
         
