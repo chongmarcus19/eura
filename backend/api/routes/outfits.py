@@ -26,7 +26,8 @@ from api.schemas import (
 from api.auth import get_current_user, get_current_user_optional, rate_limiter
 from api.models import ScheduledOutfitModel, UserModel
 from services.storage.closet_db import ClosetDatabase
-from methods.generation import create_outfit, suggest_complementary_items
+from methods.generation import create_outfit, suggest_complementary_items, USE_STYLING_PROFILE
+from services.styling_profile import load_styling_profile
 from methods.rating import score_outfit_from_items
 from methods.visualization import visualize_outfit
 
@@ -711,6 +712,20 @@ async def generate_outfit(
                 
                 user_prompt = " ".join(prompt_parts) if prompt_parts else "casual outfit"
                 
+                # Build base user_profile from request preferences
+                base_profile = {
+                    "style_preferences": {"style": style} if style else {},
+                    "color_preferences": {"palette": color_prefs} if color_prefs else {}
+                }
+
+                # Phase 2: Enrich with stored styling profile
+                if USE_STYLING_PROFILE:
+                    styling_data = load_styling_profile(current_user["user_id"])
+                    if styling_data.get("has_profile"):
+                        base_profile["style_dials"] = styling_data.get("style_dials")
+                        base_profile["color_palette"] = styling_data.get("color_palette")
+                        base_profile["fit_preferences"] = styling_data.get("fit_preferences")
+                
                 # Use existing generation method (synchronous, run in thread pool)
                 import asyncio
                 loop = asyncio.get_event_loop()
@@ -721,10 +736,7 @@ async def generate_outfit(
                         user_prompt=user_prompt,
                         seed_items=include_ids or [],
                         top_n_candidates=3,
-                        user_profile={
-                            "style_preferences": {"style": style} if style else {},
-                            "color_preferences": {"palette": color_prefs} if color_prefs else {}
-                        }
+                        user_profile=base_profile
                     )
                 )
                 
