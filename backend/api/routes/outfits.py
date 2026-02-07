@@ -26,7 +26,8 @@ from api.schemas import (
 from api.auth import get_current_user, get_current_user_optional, rate_limiter
 from api.models import ScheduledOutfitModel, UserModel
 from services.storage.closet_db import ClosetDatabase
-from methods.generation import create_outfit, suggest_complementary_items
+from methods.generation import create_outfit, suggest_complementary_items, USE_STYLING_PROFILE
+from services.styling_profile import load_styling_profile
 from methods.rating import score_outfit_from_items
 from methods.visualization import visualize_outfit
 
@@ -695,6 +696,24 @@ async def generate_outfit(
             }
             season = weather_to_season.get(request.weather.lower())
         
+        # Phase 2: Load styling profile once before loop (not per-outfit)
+        # Reuse existing DB instances to avoid redundant connections
+        base_profile = {
+            "style_preferences": {"style": style} if style else {},
+            "color_preferences": {"palette": color_prefs} if color_prefs else {}
+        }
+        
+        if USE_STYLING_PROFILE:
+            styling_data = load_styling_profile(
+                current_user["user_id"],
+                db=closet_db,
+                user_model=user_model
+            )
+            if styling_data.get("has_profile"):
+                base_profile["style_dials"] = styling_data.get("style_dials")
+                base_profile["color_palette"] = styling_data.get("color_palette")
+                base_profile["fit_preferences"] = styling_data.get("fit_preferences")
+        
         # Generate multiple outfit suggestions
         for i in range(min(request.count, 5)):
             try:
@@ -721,10 +740,7 @@ async def generate_outfit(
                         user_prompt=user_prompt,
                         seed_items=include_ids or [],
                         top_n_candidates=3,
-                        user_profile={
-                            "style_preferences": {"style": style} if style else {},
-                            "color_preferences": {"palette": color_prefs} if color_prefs else {}
-                        }
+                        user_profile=base_profile
                     )
                 )
                 

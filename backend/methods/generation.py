@@ -18,6 +18,13 @@ from methods.retrieval import get_matching_items, get_item_by_id, get_closet_ite
 from methods.rating import score_outfit_from_items
 from services.llm import OpenAIClient
 from services.computer_vision import tones_compatible, load_fashionclip_model, generate_text_embedding
+from services.styling_profile.scoring import (
+    score_personal_color_palette,
+    score_fit_preference,
+    score_dial_alignment,
+    adjust_targets_with_dials,
+)
+from services.styling_profile.color_utils import colors_similar
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +47,11 @@ if VARIABILITY_SEED:
     np.random.seed(int(VARIABILITY_SEED))
     random.seed(int(VARIABILITY_SEED))
     logger.info(f"[VARIABILITY] Debug seed set: {VARIABILITY_SEED}")
+
+# STYLING PROFILE: Use style dials, color palette, and fit preferences in scoring (Phase 2)
+USE_STYLING_PROFILE = os.getenv('USE_STYLING_PROFILE', 'false').lower() == 'true'
+if USE_STYLING_PROFILE:
+    logger.info("[STYLING_PROFILE] Feature enabled: outfit generation will use style dials, color palette, and fit preferences")
 
 
 # =============================================================================
@@ -815,7 +827,7 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
             if primary_target_color:
                 if primary_target_color in item_color or item_color in primary_target_color:
                     palette_score = 1.0  # Perfect match to primary color
-                elif _colors_similar(item_color, primary_target_color):
+                elif colors_similar(item_color, primary_target_color):
                     palette_score = 0.9  # Close match to primary color
             
             # If not primary, check other colors in palette (lower score)
@@ -824,7 +836,7 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
                     if target_color in item_color or item_color in target_color:
                         palette_score = 0.6  # Match to secondary palette color
                         break
-                    if not strict_color_match and _colors_similar(item_color, target_color):
+                    if not strict_color_match and colors_similar(item_color, target_color):
                         palette_score = max(palette_score, 0.5)
         
         # Bonus for secondary color match
@@ -835,6 +847,13 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
                     break
     else:
         palette_score = 0.5  # Neutral if no target palette
+    
+    # 3.5 Personal color palette alignment (biological — from selfie analysis)
+    color_palette_score = 0.5  # Neutral default
+    if USE_STYLING_PROFILE and user_profile and user_profile.get('color_palette'):
+        color_palette_score = score_personal_color_palette(
+            semantic, user_profile['color_palette']
+        )
     
     # 4. User profile alignment (does item match user's style/color preferences?)
     profile_score = 0.5  # Neutral default
@@ -898,7 +917,7 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
         if user_colors and item_color:
             profile_checks += 1
             for user_color in user_colors:
-                if user_color in item_color or item_color in user_color or _colors_similar(item_color, user_color):
+                if user_color in item_color or item_color in user_color or colors_similar(item_color, user_color):
                     profile_bonuses += 1
                     break
         
@@ -959,12 +978,23 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
         weather_score = 0.5  # Mild weather - anything goes
     
     # Composite score (weighted average)
-    # Base weights (sum to 1.0)
-    formality_weight = 0.30
-    vibe_weight = 0.30
-    palette_weight = 0.20
-    profile_weight = 0.10
-    weather_weight = 0.10
+    # When styling profile is active with a color palette, redistribute weights
+    # to include biological color matching as a new dimension.
+    if USE_STYLING_PROFILE and user_profile and user_profile.get('color_palette'):
+        formality_weight = 0.25
+        vibe_weight = 0.25
+        palette_weight = 0.15       # Request colors (reduced from 0.20)
+        color_palette_weight = 0.15  # Biological colors (NEW)
+        profile_weight = 0.10
+        weather_weight = 0.10
+    else:
+        # Original weights (flag off or no palette data)
+        formality_weight = 0.30
+        vibe_weight = 0.30
+        palette_weight = 0.20
+        color_palette_weight = 0.0   # Not used
+        profile_weight = 0.10
+        weather_weight = 0.10
     
     # ANCHOR TYPE MODULATION: Adjust weights based on item's role
     # This happens when scoring items that will pair with an anchor
@@ -972,16 +1002,18 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
     
     if item_anchor_type == 'statement':
         # Statement pieces define the outfit - boost palette/vibe alignment
-        vibe_weight = 0.35
-        palette_weight = 0.25
-        formality_weight = 0.25
+        vibe_weight = 0.30
+        palette_weight = 0.15 if color_palette_weight > 0 else 0.25
+        formality_weight = 0.20 if color_palette_weight > 0 else 0.25
+        color_palette_weight = 0.15 if color_palette_weight > 0 else 0.0
         logger.debug(f"[SCORE] Item {item.get('item_id', '')[:8]} has statement anchor type - boosting vibe/palette")
     elif item_anchor_type == 'identity':
         # Identity pieces are personal favorites - boost profile match
-        profile_weight = 0.20
-        vibe_weight = 0.25
-        formality_weight = 0.25
-        palette_weight = 0.20
+        profile_weight = 0.25
+        vibe_weight = 0.20
+        formality_weight = 0.20
+        palette_weight = 0.15 if color_palette_weight > 0 else 0.20
+        color_palette_weight = 0.10 if color_palette_weight > 0 else 0.0
         logger.debug(f"[SCORE] Item {item.get('item_id', '')[:8]} has identity anchor type - boosting profile match")
     # Base items use default weights (versatility is the goal)
     
@@ -1001,14 +1033,28 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
     
     if explicit_color_request:
         # User explicitly asked for specific color(s) - boost palette importance
-        palette_weight = 0.40
+        palette_weight = 0.30 if color_palette_weight == 0 else 0.30
+        color_palette_weight = 0.10 if color_palette_weight > 0 else 0.0
         formality_weight = 0.20
         vibe_weight = 0.20
+    
+    # Safety check: ensure weights sum to 1.0 (within floating point tolerance)
+    # This prevents bugs from future weight reassignment changes
+    total_weight = (
+        formality_weight + vibe_weight + palette_weight + 
+        color_palette_weight + profile_weight + weather_weight
+    )
+    assert abs(total_weight - 1.0) < 0.01, (
+        f"Weights must sum to 1.0, got {total_weight:.3f}. "
+        f"formality={formality_weight}, vibe={vibe_weight}, palette={palette_weight}, "
+        f"color_palette={color_palette_weight}, profile={profile_weight}, weather={weather_weight}"
+    )
     
     base_composite = (
         formality_weight * formality_score +
         vibe_weight * vibe_score +
         palette_weight * palette_score +
+        color_palette_weight * color_palette_score +  # NEW
         profile_weight * profile_score +
         weather_weight * weather_score
     )
@@ -1027,6 +1073,38 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
         
         base_composite = base_composite * primary_color_multiplier
     
+    # STYLING PROFILE: Apply fit preference and dial alignment as multipliers
+    # NOTE: Multipliers can stack: fit (0.3-1.0) × dial (0.85-1.15)
+    # Worst case: 0.3 × 0.85 = 0.255 (catastrophically wrong item)
+    # Best case: 1.0 × 1.15 = 1.15 (perfect alignment)
+    fit_multiplier = 1.0
+    dial_multiplier = 1.0
+    personalization_applied = False
+
+    if USE_STYLING_PROFILE and user_profile:
+        # Fit preference penalty (0.3 to 1.0)
+        if user_profile.get('fit_preferences'):
+            fit_multiplier = score_fit_preference(
+                semantic,
+                item.get('category', ''),
+                user_profile['fit_preferences']
+            )
+            base_composite *= fit_multiplier
+            personalization_applied = True
+
+        # Dial alignment boost/penalty (0.85 to 1.15)
+        if user_profile.get('style_dials'):
+            dial_multiplier = score_dial_alignment(
+                semantic,
+                user_profile['style_dials']
+            )
+            base_composite *= dial_multiplier
+            personalization_applied = True
+        
+        # Color palette also counts as personalization
+        if user_profile.get('color_palette'):
+            personalization_applied = True
+    
     # CRITICAL: Apply weather as a MULTIPLIER for cold/hot weather
     # This ensures weather-inappropriate items can't score well regardless of other factors
     if target_weather in ['Cold', 'Cool', 'Hot', 'Warm']:
@@ -1038,7 +1116,7 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
     else:
         composite = base_composite
     
-    return {
+    result = {
         'formality_score': round(formality_score, 3),
         'vibe_score': round(vibe_score, 3),
         'palette_score': round(palette_score, 3),
@@ -1048,36 +1126,24 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
         'item_formality': item_formality,
         'item_vibes': list(item_vibes),
         'item_is_warm': item_is_warm,
-        'item_is_cool': item_is_cool
+        'item_is_cool': item_is_cool,
+        'base_composite': round(base_composite, 3),
+        'personalization_applied': personalization_applied
     }
 
+    # Add styling profile scores only when active and data exists
+    if USE_STYLING_PROFILE and user_profile:
+        if user_profile.get('color_palette'):
+            result['color_palette_score'] = round(color_palette_score, 3)
+        if user_profile.get('fit_preferences'):
+            result['fit_multiplier'] = round(fit_multiplier, 3)
+        if user_profile.get('style_dials'):
+            result['dial_multiplier'] = round(dial_multiplier, 3)
 
-def _colors_similar(color1: str, color2: str) -> bool:
-    """Check if two colors are similar (for fuzzy palette matching)."""
-    # Color similarity groups
-    color_groups = {
-        'neutrals': {'black', 'white', 'gray', 'grey', 'charcoal', 'cream', 'ivory', 'off-white', 'beige', 'tan'},
-        'blues': {'blue', 'navy', 'cobalt', 'royal blue', 'sky blue', 'light blue', 'dark blue', 'indigo'},
-        'greens': {'green', 'olive', 'forest', 'sage', 'mint', 'emerald', 'hunter', 'khaki'},
-        'browns': {'brown', 'tan', 'camel', 'cognac', 'chocolate', 'coffee', 'rust', 'terracotta'},
-        'reds': {'red', 'burgundy', 'maroon', 'wine', 'crimson', 'cherry', 'scarlet'},
-        'pinks': {'pink', 'blush', 'rose', 'coral', 'salmon', 'fuchsia', 'magenta'},
-        'purples': {'purple', 'violet', 'plum', 'lavender', 'lilac', 'mauve'},
-        'oranges': {'orange', 'rust', 'terracotta', 'peach', 'coral', 'tangerine'},
-        'yellows': {'yellow', 'gold', 'mustard', 'lemon', 'cream'},
-    }
-    
-    c1 = color1.lower().strip()
-    c2 = color2.lower().strip()
-    
-    if c1 == c2:
-        return True
-    
-    for group in color_groups.values():
-        if c1 in group and c2 in group:
-            return True
-    
-    return False
+    return result
+
+
+# colors_similar moved to services/styling_profile/color_utils.py to avoid circular imports
 
 
 def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_profile: Dict = None) -> Dict:
@@ -1113,6 +1179,7 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
     avg_formality = sum(s['formality_score'] for s in item_scores) / len(item_scores)
     avg_vibe = sum(s['vibe_score'] for s in item_scores) / len(item_scores)
     avg_palette = sum(s['palette_score'] for s in item_scores) / len(item_scores)
+    avg_color_palette = sum(s.get('color_palette_score', 0.5) for s in item_scores) / len(item_scores)
     avg_profile = sum(s.get('profile_score', 0.5) for s in item_scores) / len(item_scores)
     avg_weather = sum(s.get('weather_score', 0.5) for s in item_scores) / len(item_scores)
     
@@ -1172,7 +1239,7 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
     avg_item_composite = sum(s['composite_score'] for s in item_scores) / len(item_scores)
     final_composite = (0.7 * avg_item_composite) + (0.3 * coherence_score)
     
-    return {
+    result = {
         'item_scores': item_scores,
         'avg_formality_score': round(avg_formality, 3),
         'avg_vibe_score': round(avg_vibe, 3),
@@ -1181,8 +1248,15 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
         'avg_weather_score': round(avg_weather, 3),
         'coherence_score': round(coherence_score, 3),
         'composite_score': round(final_composite, 3),
-        'formality_spread': formality_spread
+        'formality_spread': formality_spread,
+        'personalization_applied': any(s.get('personalization_applied') for s in item_scores)
     }
+    
+    # Add avg_color_palette_score only when personalization is used
+    if result['personalization_applied']:
+        result['avg_color_palette_score'] = round(avg_color_palette, 3)
+    
+    return result
 
 
 # Global cache for FashionCLIP model (loaded once, reused across all calls)
@@ -2412,6 +2486,21 @@ def create_outfit(
         context=context,
         llm_client=llm_client
     )
+    
+    # Phase 2: Post-process targets using user's style dials
+    if USE_STYLING_PROFILE and user_profile and user_profile.get('style_dials'):
+        color_palette = user_profile.get('color_palette')
+        targets = adjust_targets_with_dials(
+            targets,
+            user_profile['style_dials'],
+            color_palette=color_palette
+        )
+        logger.info(
+            f"[USER:{user_id[:8]}] [STYLING_PROFILE] Dial-adjusted targets: "
+            f"formality={targets['target_formality']}, "
+            f"vibes={targets['target_vibes']}, "
+            f"palette={targets['target_palette']}"
+        )
     
     logger.info(f"[USER:{user_id[:8]}] Targets: formality={targets['target_formality']}, "
                f"vibes={targets['target_vibes']}, palette={targets['target_palette']}")
