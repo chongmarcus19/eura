@@ -5,43 +5,155 @@ Converts method output data structures into conversational text.
 
 from typing import Dict, List, Optional
 
+# Tune these thresholds without hunting through function bodies.
+RAPID_FIRE_THRESHOLD = 4  # ratings in 5 min before switching to tier 1
 
-def format_rating_response(score_result: Dict) -> str:
+
+def score_to_word(score: float) -> str:
+    """Map numeric score to a natural-language descriptor."""
+    if score >= 8.5:
+        return "a strong"
+    elif score >= 7.0:
+        return "a solid"
+    elif score >= 5.0:
+        return "an okay"
+    else:
+        return "a rough"
+
+
+def select_reasoning_tier(
+    score: float,
+    recent_rating_count: int = 0,
+    user_asked_why: bool = False,
+    session_rating_count: int = -1,
+) -> int:
     """
-    Convert outfit rating data to conversational response.
-    
+    Select response depth tier based on context.
+
+    Tier 1 (quick): score >= 8.5, or rapid-fire session with score >= 5
+    Tier 2 (standard): default for scores 5-8.5; rapid-fire with score < 5; first-rating floor
+    Tier 3 (deep teach): score < 5 (non-rapid-fire), or user asked "why"/"explain"
+
+    session_rating_count: total ratings this session (0 = first rating).
+        -1 means unknown/not provided (no first-rating floor applied).
+    """
+    if user_asked_why:
+        return 3
+    if score >= 8.5:
+        tier = 1
+    elif recent_rating_count >= RAPID_FIRE_THRESHOLD:
+        # Rapid-fire: tier 1 for decent outfits, tier 2 for bad ones
+        # (bad outfits still deserve reasons + fix even during try-on)
+        tier = 1 if score >= 5.0 else 2
+    elif score < 5.0:
+        tier = 3
+    else:
+        tier = 2
+
+    # First rating of session: floor at tier 2 so the user sees Mira can reason
+    if session_rating_count == 0:
+        tier = max(tier, 2)
+
+    return tier
+
+
+def format_rating_response(score_result: Dict, tier: int = 2, analysis_mode: bool = False) -> str:
+    """
+    Convert outfit rating data to conversational response with tier-based depth.
+
     Args:
         score_result: Output from score_outfit_from_photo() or score_outfit_from_items()
-            {
-                'score': float,
-                'reasoning': str,
-                'strengths': List[str],
-                'improvements': List[str]
-            }
-    
+        tier: Response depth (1=quick, 2=standard, 3=deep teach)
+        analysis_mode: If True, omit explicit numeric score from voice output.
+            Used when the user asked "what do you think?" rather than "rate my outfit".
+            The score is still available in the data dict for the mobile app.
+
     Returns:
         Natural language response for TTS/chat
-        
-    Example:
-        Input: {'score': 7, 'reasoning': 'Colors work well...', 'strengths': ['Good fit']}
-        Output: "I'd give this a 7 out of 10! Colors work well... Some things I like: Good fit."
     """
     score = score_result.get('score', 0)
+    verdict = score_result.get('verdict', '')
+    reasons = score_result.get('reasons', [])
+    teaching = score_result.get('teaching_moment')
+    fix = score_result.get('fix')
+
+    # Use structured format if available (skip error paths where score == 0)
+    if verdict and len(reasons) >= 2 and score > 0:
+        score_word = score_to_word(score)
+
+        if analysis_mode:
+            # Analysis mode: conversational feedback without explicit numeric score
+            if tier == 1:
+                return verdict
+
+            parts = [verdict]
+        else:
+            # Rating mode: include explicit score
+            if tier == 1:
+                return f"I'd give this {score_word} {score:.0f} out of 10. {verdict}"
+
+            parts = [f"I'd give this {score_word} {score:.0f} out of 10. {verdict}"]
+
+        negative_count = 0
+        for r in reasons[:2]:
+            detail = r.get('detail', '') if isinstance(r, dict) else ''
+            if detail:
+                direction = r.get('direction', 'positive') if isinstance(r, dict) else 'positive'
+                if direction == 'positive':
+                    parts.append(f"What's working: {detail}")
+                else:
+                    negative_count += 1
+                    if negative_count == 1:
+                        parts.append(f"One thing I'd flag: {detail}")
+                    else:
+                        parts.append(f"Also: {detail}")
+
+        if tier == 3 and teaching and isinstance(teaching, dict):
+            principle = teaching.get('principle', '')
+            if principle:
+                parts.append(f"Style tip to remember: {principle}")
+
+        if tier >= 2 and fix and isinstance(fix, dict):
+            suggestion = fix.get('suggestion', '')
+            if suggestion:
+                parts.append(f"To take this up a notch — {suggestion}")
+
+        return " ".join(parts)
+
+    # Fallback: old format (backward compat)
     reasoning = score_result.get('reasoning', '').strip()
     strengths = score_result.get('strengths', [])
-    improvements = score_result.get('improvements', [])
-    
-    # Build response
-    response = f"I'd give this outfit a {score} out of 10! "
-    
-    if reasoning:
-        response += reasoning
-    
-    # Add strengths if available (max 2)
-    if strengths:
-        response += f" Some things I really like: {', '.join(strengths[:2])}."
-    
+
+    if analysis_mode:
+        response = ""
+        if reasoning:
+            response = reasoning
+        elif strengths:
+            response = f"Some things I really like: {', '.join(strengths[:2])}."
+        else:
+            response = "That outfit looks good on you!"
+    else:
+        response = f"I'd give this outfit a {score} out of 10! "
+        if reasoning:
+            response += reasoning
+        if strengths:
+            response += f" Some things I really like: {', '.join(strengths[:2])}."
+
     return response.strip()
+
+
+def format_reasoning_for_api(score_result: Dict) -> Dict:
+    """Return structured reasoning dict for API/mobile consumption."""
+    return {
+        'score': score_result.get('score', 0),
+        'verdict': score_result.get('verdict', ''),
+        'reasons': score_result.get('reasons', []),
+        'teaching_moment': score_result.get('teaching_moment'),
+        'fix': score_result.get('fix'),
+        'reasoning': score_result.get('reasoning', ''),
+        'strengths': score_result.get('strengths', []),
+        'improvements': score_result.get('improvements', []),
+    }
 
 
 def format_outfit_generation_response(outfit_result: Dict) -> str:

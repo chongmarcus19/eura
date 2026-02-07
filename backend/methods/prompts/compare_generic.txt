@@ -1,0 +1,26 @@
+Compare the outfit in Image 1 to Image 2.
+
+CONTEXT:
+- Occasion: {occasion}
+- Season: {season}
+
+Provide styling feedback on how well they align.
+
+Return ONLY valid JSON. No markdown. No backticks.
+reasons must have EXACTLY 2 objects.
+factor must be one of: color_harmony, formality_alignment, footwear_formality, silhouette_balance, seasonal_fit, fit_proportion, pattern_balance, cohesion, occasion_match, weather_match, versatility.
+
+Respond in JSON format:
+{{
+  "score": <number 1-10>,
+  "verdict": "<1 sentence natural verdict>",
+  "reasons": [
+    {{"factor": "<allowed factor>", "direction": "<positive or negative>", "detail": "<1-2 sentences>"}},
+    {{"factor": "<allowed factor>", "direction": "<positive or negative>", "detail": "<1-2 sentences>"}}
+  ],
+  "teaching_moment": {{"principle": "<reusable fashion rule>", "category": "<color|formality|silhouette|seasonal|occasion|material|proportion>"}},
+  "fix": {{"action": "<swap|add|remove|adjust>", "target_item": "<element to change>", "suggestion": "<concrete improvement>"}},
+  "reasoning": "<comparison details>",
+  "strengths": ["<strength 1>", "<strength 2>"],
+  "improvements": ["<suggestion 1>", "<suggestion 2>"]
+}}

@@ -21,8 +21,9 @@ CONFIDENCE_THRESHOLD = 0.7  # 70% per-field confidence required
 backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
-from methods.retrieval import get_items_by_ids, get_item_by_id
+from methods.retrieval import get_items_by_ids, get_item_by_id, get_matching_items
 from services.llm import OpenAIClient
+from api.schemas import normalize_outfit_reasoning
 
 # Import structural scoring from generation module (lazy to avoid circular imports)
 _score_outfit_against_targets = None
@@ -64,6 +65,162 @@ def _get_openai_client():
     if _openai_client is None:
         _openai_client = OpenAIClient()
     return _openai_client
+
+
+def _default_structured_fields() -> Dict:
+    """Default values for structured reasoning fields when unavailable."""
+    return {
+        'verdict': '',
+        'reasons': [],
+        'teaching_moment': None,
+        'fix': None,
+    }
+
+
+def _try_extract_json(raw_text: str) -> Optional[Dict]:
+    """
+    Attempt to extract a JSON object from raw LLM text.
+
+    Handles common LLM quirks:
+    - Markdown fences (```json ... ```)
+    - Preamble text before the opening brace ("Here's my analysis: {...")
+    - Trailing text after the closing brace
+    """
+    if not raw_text or not isinstance(raw_text, str):
+        return None
+
+    text = raw_text.strip()
+
+    # Strip markdown fences
+    if text.startswith("```json"):
+        text = text[7:]
+    if text.startswith("```"):
+        text = text[3:]
+    if text.endswith("```"):
+        text = text[:-3]
+    text = text.strip()
+
+    # Try direct parse first
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+
+    # Find the first { and last } — extract the JSON object
+    first_brace = text.find('{')
+    last_brace = text.rfind('}')
+    if first_brace != -1 and last_brace > first_brace:
+        candidate = text[first_brace:last_brace + 1]
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError:
+            pass
+
+    return None
+
+
+def _normalize_and_merge(result: Dict, pipeline_score: Optional[float] = None) -> Dict:
+    """Normalize LLM output and merge structured reasoning fields into result."""
+    # If the LLM response failed JSON parsing, openai_client wraps it as
+    # {"response": "<raw text>"}.  Try to re-extract JSON from that raw text
+    # before falling through to the normalizer's hardcoded fallbacks.
+    is_fallback = False
+    if 'response' in result and isinstance(result['response'], str) and 'score' not in result:
+        raw_text = result['response']
+        logger.debug(f"LLM returned raw text (first 300 chars): {raw_text[:300]}")
+        extracted = _try_extract_json(raw_text)
+        if extracted and isinstance(extracted, dict) and 'score' in extracted:
+            logger.info("Successfully re-extracted JSON from raw LLM response")
+            # Preserve the raw text as 'response' but merge extracted fields
+            result.update(extracted)
+        else:
+            logger.warning(
+                f"Could not re-extract JSON from raw LLM response. "
+                f"First 200 chars: {raw_text[:200]!r}"
+            )
+            is_fallback = True
+
+    try:
+        normalized = normalize_outfit_reasoning(result, pipeline_score=pipeline_score)
+        # Merge structured fields back, keeping any extra fields from result
+        for key in ('verdict', 'reasons', 'teaching_moment', 'fix'):
+            result[key] = normalized[key]
+        # Ensure score is updated if normalizer changed it
+        if 'score' in normalized:
+            result['score'] = normalized['score']
+        if is_fallback:
+            logger.warning("Rating used normalizer fallback — LLM did not return parseable JSON")
+    except Exception as e:
+        logger.warning(f"Reasoning normalization failed: {e}. Adding defaults.")
+        result.update(_default_structured_fields())
+    return result
+
+
+def _find_closet_alternatives(result: Dict, items: List[Dict], item_ids: List[str]) -> Dict:
+    """
+    When fix.action is 'swap', find closet alternatives for the target item.
+
+    Matches fix.target_item against outfit items by name/category, then searches
+    the user's closet for similar items in the same category (excluding current outfit).
+    """
+    fix = result.get('fix')
+    if not fix or not isinstance(fix, dict) or fix.get('action') != 'swap':
+        return result
+
+    target_desc = (fix.get('target_item') or '').lower()
+    if not target_desc:
+        return result
+
+    # Find best-matching item in the outfit
+    target_item = None
+    for item in items:
+        name = (item.get('name') or '').lower()
+        category = (item.get('category') or '').lower()
+        if target_desc in name or target_desc in category or name in target_desc or category in target_desc:
+            target_item = item
+            break
+
+    if not target_item:
+        return result
+
+    # Need user_id and embedding for similarity search
+    user_id = target_item.get('user_id')
+    if not user_id:
+        return result
+
+    try:
+        # Fetch item with embedding
+        item_with_embedding = get_item_by_id(target_item['item_id'], include_embedding=True)
+        if not item_with_embedding:
+            return result
+
+        embedding = item_with_embedding.get('text_embedding') or item_with_embedding.get('image_embedding')
+        if not embedding:
+            return result
+
+        embedding_type = 'text' if item_with_embedding.get('text_embedding') else 'image'
+        category = target_item.get('category')
+
+        alternatives = get_matching_items(
+            user_id=user_id,
+            target_embedding=embedding,
+            embedding_type=embedding_type,
+            category=category,
+            top_k=5,
+            min_similarity=0.3,
+        )
+
+        # Exclude items already in the outfit
+        outfit_ids_set = set(item_ids)
+        alt_ids = [a['item_id'] for a in alternatives if a.get('item_id') not in outfit_ids_set]
+
+        if alt_ids:
+            fix['closet_alternatives'] = alt_ids[:3]
+            result['fix'] = fix
+    except Exception as e:
+        logger.debug(f"Could not find closet alternatives: {e}")
+
+    return result
 
 
 def _format_item_details(item: Dict, include_fit: bool = False, include_occasion: bool = False, include_semantics: bool = True) -> str:
@@ -245,15 +402,17 @@ def score_outfit_from_photo(
             'score': 0,
             'reasoning': "Invalid image data provided",
             'strengths': [],
-            'improvements': []
+            'improvements': [],
+            **_default_structured_fields(),
         }
-    
+
     if len(image_data) > 10 * 1024 * 1024:  # 10MB limit
         return {
             'score': 0,
             'reasoning': "Image too large (max 10MB)",
             'strengths': [],
-            'improvements': []
+            'improvements': [],
+            **_default_structured_fields(),
         }
     
     logger.info(f"Scoring outfit from photo ({len(image_data)} bytes, {occasion}, comparison={comparison_mode})")
@@ -267,101 +426,24 @@ def score_outfit_from_photo(
         
         logger.info(f"Comparing to reference: {ref_type} - {ref_desc}")
         
-        # Build context-aware comparison prompt
+        # Build context-aware comparison prompt from templates
         if ref_type == 'outfit':
-            prompt = f"""Compare these two outfits (Image 1 is current, Image 2 is reference).
-
-CONTEXT:
-- Occasion: {occasion}
-- Season: {season}
-- Weather: {weather}
-
-Analyze:
-1. How well does the current outfit match the reference style?
-2. Color palette comparison
-3. Formality level alignment
-4. What works well in the comparison?
-5. What could be adjusted to match better?
-
-Provide a rating (0-10) for how well the current outfit captures the reference style.
-
-Respond in JSON format:
-{{
-  "score": <number 0-10>,
-  "reasoning": "<detailed comparison>",
-  "strengths": ["<what matches well>", "<another strength>"],
-  "improvements": ["<how to match reference better>", "<another suggestion>"]
-}}
-"""
+            prompt = _load_prompt("compare_outfit").format(
+                occasion=occasion, season=season, weather=weather
+            )
         elif ref_type == 'inspiration':
-            prompt = f"""Compare the current outfit (Image 1) to the style inspiration (Image 2).
-
-CONTEXT:
-- Occasion: {occasion}
-- Season: {season}
-- Weather: {weather}
-- Inspiration: {ref_desc}
-
-Analyze:
-1. Does the outfit capture the vibe/aesthetic of the inspiration?
-2. Color palette alignment
-3. Mood and energy match
-4. Style coherence
-5. How to better embody the inspiration
-
-Provide a rating (0-10) for how well the outfit captures the inspiration.
-
-Respond in JSON format:
-{{
-  "score": <number 0-10>,
-  "reasoning": "<detailed vibe comparison>",
-  "strengths": ["<what captures the vibe>", "<another strength>"],
-  "improvements": ["<how to match inspiration better>", "<another suggestion>"]
-}}
-"""
+            prompt = _load_prompt("compare_inspiration").format(
+                occasion=occasion, season=season, weather=weather, ref_desc=ref_desc
+            )
         elif ref_type == 'location':
-            prompt = f"""Evaluate if the current outfit (Image 1) is appropriate for the destination shown (Image 2).
-
-CONTEXT:
-- Destination: {ref_desc}
-- Season: {season}
-- Weather: {weather}
-
-Analyze:
-1. Does the outfit fit the location's climate and vibe?
-2. Appropriate for local culture/style?
-3. Practical for activities at this destination?
-4. Color palette matches environment?
-5. Suggestions to better fit the destination
-
-Provide a rating (0-10) for destination appropriateness.
-
-Respond in JSON format:
-{{
-  "score": <number 0-10>,
-  "reasoning": "<detailed destination fit analysis>",
-  "strengths": ["<what works for this location>", "<another strength>"],
-  "improvements": ["<how to fit destination better>", "<another suggestion>"]
-}}
-"""
+            prompt = _load_prompt("compare_location").format(
+                ref_desc=ref_desc, season=season, weather=weather
+            )
         else:
             # Unknown type - generic comparison
-            prompt = f"""Compare the outfit in Image 1 to Image 2.
-
-CONTEXT:
-- Occasion: {occasion}
-- Season: {season}
-
-Provide styling feedback on how well they align.
-
-Respond in JSON format:
-{{
-  "score": <number 0-10>,
-  "reasoning": "<comparison details>",
-  "strengths": ["<strength 1>", "<strength 2>"],
-  "improvements": ["<suggestion 1>", "<suggestion 2>"]
-}}
-"""
+            prompt = _load_prompt("compare_generic").format(
+                occasion=occasion, season=season
+            )
         
         # Add user context if provided
         if user_context:
@@ -378,15 +460,20 @@ Respond in JSON format:
             client = _get_openai_client()
             images = [image_data, ref['data']]
             result = client.analyze_with_vision(prompt, images)
+            # Normalize structured reasoning fields for comparison result
+            result = _normalize_and_merge(result)
+            elapsed = time.time() - start_time
+            logger.info(f"✓ Comparison scored: {result.get('score', 0)}/10 in {elapsed:.2f}s")
+            return result
         except Exception as e:
             logger.error(f"Comparison failed: {e}")
             # Fall back to single image analysis
             comparison_mode = False
-    
+
     if not comparison_mode or not reference_images:
         # Standard single-image analysis
         # Load and format prompt
-        prompt_template = _load_prompt("score_outfit_from_photo")
+        prompt_template = _load_prompt("score_outfit_structured_from_photo")
         
         # Add user context if provided
         context_text = f"\nUser Context: {user_context}" if user_context else ""
@@ -406,7 +493,10 @@ Respond in JSON format:
         try:
             client = _get_openai_client()
             result = client.analyze_with_vision(prompt, [image_data])
-        
+
+            # Normalize structured reasoning fields
+            result = _normalize_and_merge(result)
+
             elapsed = time.time() - start_time
             logger.info(f"✓ Outfit from photo scored: {result.get('score', 0)}/10 in {elapsed:.2f}s")
             return result
@@ -417,7 +507,8 @@ Respond in JSON format:
                 'score': 0,
                 'reasoning': f"Error during analysis: {str(e)}",
                 'strengths': [],
-                'improvements': []
+                'improvements': [],
+                **_default_structured_fields(),
             }
 
 
@@ -470,16 +561,18 @@ def score_outfit_from_items(
             'score': 0,
             'reasoning': "No items provided",
             'strengths': [],
-            'improvements': ["Add clothing items to the outfit"]
+            'improvements': ["Add clothing items to the outfit"],
+            **_default_structured_fields(),
         }
-    
+
     if len(item_ids) > 10:
         logger.warning(f"Too many items: {len(item_ids)}")
         return {
             'score': 0,
             'reasoning': "Too many items (maximum 10 items per outfit)",
             'strengths': [],
-            'improvements': ["Reduce number of items"]
+            'improvements': ["Reduce number of items"],
+            **_default_structured_fields(),
         }
     
     logger.info(f"Scoring outfit with {len(item_ids)} items for {occasion}")
@@ -493,7 +586,8 @@ def score_outfit_from_items(
             'score': 0,
             'reasoning': "Items not found in database",
             'strengths': [],
-            'improvements': []
+            'improvements': [],
+            **_default_structured_fields(),
         }
     
     # Format item details for prompt
@@ -529,7 +623,7 @@ Instead of "6-point formality spread", say something like "the t-shirt feels mor
             logger.warning(f"Failed to compute structural scores: {e}")
     
     # Load and format prompt
-    prompt_template = _load_prompt("score_outfit_from_items")
+    prompt_template = _load_prompt("score_outfit_structured_from_items")
     prompt = prompt_template.format(
         items=items_text,
         occasion=occasion,
@@ -553,7 +647,8 @@ Instead of "6-point formality spread", say something like "the t-shirt feels mor
             'score': 0,
             'reasoning': "No images available for analysis",
             'strengths': [],
-            'improvements': []
+            'improvements': [],
+            **_default_structured_fields()
         }
     
     # Call OpenAI Vision API
@@ -618,7 +713,14 @@ Instead of "6-point formality spread", say something like "the t-shirt feels mor
         # Include structural scores in result if computed
         if structural_scores:
             result['structural_scores'] = structural_scores
-        
+
+        # Normalize structured reasoning fields (use pipeline score if scorecard adjusted it)
+        pipeline_score = result.get('score')
+        result = _normalize_and_merge(result, pipeline_score=pipeline_score)
+
+        # Find closet alternatives for swap suggestions
+        result = _find_closet_alternatives(result, items, item_ids)
+
         elapsed = time.time() - start_time
         logger.info(f"✓ Outfit scored: {result.get('score', 0)}/10 in {elapsed:.2f}s")
         return result
@@ -629,7 +731,8 @@ Instead of "6-point formality spread", say something like "the t-shirt feels mor
             'score': 0,
             'reasoning': f"Error during analysis: {str(e)}",
             'strengths': [],
-            'improvements': []
+            'improvements': [],
+            **_default_structured_fields(),
         }
 
 

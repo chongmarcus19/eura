@@ -1,0 +1,34 @@
+Compare these two outfits (Image 1 is current, Image 2 is reference).
+
+CONTEXT:
+- Occasion: {occasion}
+- Season: {season}
+- Weather: {weather}
+
+Analyze:
+1. How well does the current outfit match the reference style?
+2. Color palette comparison
+3. Formality level alignment
+4. What works well in the comparison?
+5. What could be adjusted to match better?
+
+Provide a rating (1-10) for how well the current outfit captures the reference style.
+
+Return ONLY valid JSON. No markdown. No backticks.
+reasons must have EXACTLY 2 objects.
+factor must be one of: color_harmony, formality_alignment, footwear_formality, silhouette_balance, seasonal_fit, fit_proportion, pattern_balance, cohesion, occasion_match, weather_match, versatility.
+
+Respond in JSON format:
+{{
+  "score": <number 1-10>,
+  "verdict": "<1 sentence natural verdict>",
+  "reasons": [
+    {{"factor": "<allowed factor>", "direction": "<positive or negative>", "detail": "<1-2 sentences>"}},
+    {{"factor": "<allowed factor>", "direction": "<positive or negative>", "detail": "<1-2 sentences>"}}
+  ],
+  "teaching_moment": {{"principle": "<reusable fashion rule>", "category": "<color|formality|silhouette|seasonal|occasion|material|proportion>"}},
+  "fix": {{"action": "<swap|add|remove|adjust>", "target_item": "<element to change>", "suggestion": "<concrete improvement>"}},
+  "reasoning": "<detailed comparison>",
+  "strengths": ["<what matches well>", "<another strength>"],
+  "improvements": ["<how to match reference better>", "<another suggestion>"]
+}}

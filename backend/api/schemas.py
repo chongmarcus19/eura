@@ -648,3 +648,373 @@ class VisualizeOutfitResponse(BaseModel):
     success: bool
     image: Optional[str] = Field(None, description="Base64-encoded generated image")
     error: Optional[str] = Field(None, description="Error message if failed")
+
+
+# ============================================
+# STRUCTURED REASONING SCHEMAS
+# ============================================
+
+class ReasonFactor(str, Enum):
+    """Canonical factor taxonomy for outfit reasoning — prevents LLM drift."""
+    COLOR_HARMONY = "color_harmony"
+    FORMALITY_ALIGNMENT = "formality_alignment"
+    FOOTWEAR_FORMALITY = "footwear_formality"
+    SILHOUETTE_BALANCE = "silhouette_balance"
+    SEASONAL_FIT = "seasonal_fit"
+    FIT_PROPORTION = "fit_proportion"
+    PATTERN_BALANCE = "pattern_balance"
+    COHESION = "cohesion"
+    OCCASION_MATCH = "occasion_match"
+    WEATHER_MATCH = "weather_match"
+    VERSATILITY = "versatility"
+
+
+# Map non-canonical LLM factor names to canonical enum values
+FACTOR_ALIASES: Dict[str, str] = {
+    "color": "color_harmony",
+    "colors": "color_harmony",
+    "color_palette": "color_harmony",
+    "colour_harmony": "color_harmony",
+    "formality": "formality_alignment",
+    "formality_mismatch": "formality_alignment",
+    "formality_match": "formality_alignment",
+    "shoe_formality": "footwear_formality",
+    "shoes": "footwear_formality",
+    "footwear": "footwear_formality",
+    "footwear_mismatch": "footwear_formality",
+    "silhouette": "silhouette_balance",
+    "proportions": "silhouette_balance",
+    "proportion": "fit_proportion",
+    "fit": "fit_proportion",
+    "seasonal": "seasonal_fit",
+    "season": "seasonal_fit",
+    "material_clash": "seasonal_fit",
+    "material": "seasonal_fit",
+    "pattern": "pattern_balance",
+    "pattern_clash": "pattern_balance",
+    "patterns": "pattern_balance",
+    "style_coherence": "cohesion",
+    "style": "cohesion",
+    "overall_cohesion": "cohesion",
+    "occasion": "occasion_match",
+    "occasion_fit": "occasion_match",
+    "weather": "weather_match",
+    "weather_mismatch": "weather_match",
+    "layering": "weather_match",
+    "versatile": "versatility",
+}
+
+
+class OutfitReason(BaseModel):
+    """A single reason that influenced the outfit score."""
+    factor: ReasonFactor
+    direction: str = Field(description="'positive' or 'negative'")
+    detail: str = Field(description="1-2 sentences referencing specific items or elements")
+    items_referenced: List[str] = Field(default_factory=list)
+
+    @field_validator('direction')
+    @classmethod
+    def validate_direction(cls, v: str) -> str:
+        v = v.lower().strip()
+        if v not in ('positive', 'negative'):
+            return 'positive' if v in ('good', 'pro', 'strength', 'plus') else 'negative'
+        return v
+
+
+class TeachingMoment(BaseModel):
+    """A reusable fashion principle derived from this outfit."""
+    principle: str = Field(description="Short memorable rule")
+    category: str = Field(description="color, formality, silhouette, seasonal, occasion, material, proportion")
+
+
+class ActionableFix(BaseModel):
+    """One concrete change to improve the outfit."""
+    action: str = Field(description="swap, add, remove, or adjust")
+    target_item: Optional[str] = Field(default=None, description="The item to change")
+    suggestion: str = Field(description="Natural language suggestion")
+    closet_alternatives: List[str] = Field(default_factory=list, description="Item IDs from user's closet")
+
+    @field_validator('action')
+    @classmethod
+    def validate_action(cls, v: str) -> str:
+        v = v.lower().strip()
+        if v not in ('swap', 'add', 'remove', 'adjust'):
+            return 'adjust'
+        return v
+
+
+class OutfitReasoning(BaseModel):
+    """Complete structured reasoning for an outfit score."""
+    score: float = Field(ge=1.0, le=10.0)
+    verdict: str = Field(description="1 sentence summary")
+    reasons: List[OutfitReason] = Field(min_length=2, max_length=2, description="Exactly 2 reasons")
+    teaching_moment: TeachingMoment
+    fix: ActionableFix
+
+
+def canonicalize_factor(raw_factor: str) -> str:
+    """Map a raw factor string to a canonical ReasonFactor value."""
+    cleaned = raw_factor.lower().strip().replace(" ", "_").replace("-", "_")
+    # Direct enum match
+    try:
+        ReasonFactor(cleaned)
+        return cleaned
+    except ValueError:
+        pass
+    # Alias lookup
+    if cleaned in FACTOR_ALIASES:
+        return FACTOR_ALIASES[cleaned]
+    # Fuzzy fallback: check if any enum value is a substring
+    for member in ReasonFactor:
+        if member.value in cleaned or cleaned in member.value:
+            return member.value
+    return ReasonFactor.COHESION.value
+
+
+_FACTOR_TEACHING_MAP: Dict[str, tuple] = {
+    'color_harmony': (
+        'color',
+        'Stick to 2-3 colors max — too many hues compete for attention and dilute the outfit.',
+    ),
+    'formality_alignment': (
+        'formality',
+        'Every piece has a dress level — when they clash, the outfit reads as confused rather than intentional.',
+    ),
+    'footwear_formality': (
+        'formality',
+        'Shoes anchor an outfit\'s dress level — match their formality to your most structured piece.',
+    ),
+    'silhouette_balance': (
+        'silhouette',
+        'Balance volume top and bottom — if one half is loose, keep the other fitted.',
+    ),
+    'seasonal_fit': (
+        'seasonal',
+        'Fabrics signal the season — linen in winter or wool in summer feels off before anyone checks the label.',
+    ),
+    'fit_proportion': (
+        'proportion',
+        'Fit is the foundation — even great pieces fall flat when they\'re too tight or too loose.',
+    ),
+    'pattern_balance': (
+        'color',
+        'One pattern anchors, two patterns need a shared color — three patterns is a costume.',
+    ),
+    'cohesion': (
+        'formality',
+        'A cohesive outfit tells one story — if you can\'t describe the vibe in two words, simplify.',
+    ),
+    'occasion_match': (
+        'occasion',
+        'Dress for where you\'re going, not where you\'ve been — context is the invisible accessory.',
+    ),
+    'weather_match': (
+        'seasonal',
+        'Comfort is non-negotiable — if you\'re fighting the weather, the outfit isn\'t working.',
+    ),
+    'versatility': (
+        'formality',
+        'The most useful pieces work across settings — versatility is a sign of good wardrobe building.',
+    ),
+}
+
+
+def _factor_to_teaching(factor: str) -> tuple:
+    """Return (category, principle) for a given factor, with a sensible fallback."""
+    if factor in _FACTOR_TEACHING_MAP:
+        return _FACTOR_TEACHING_MAP[factor]
+    return ('formality', 'A cohesive outfit tells one story — if you can\'t describe the vibe in two words, simplify.')
+
+
+def _reframe_improvement_as_observation(improvement: str) -> str:
+    """
+    Reframe an action-oriented improvement into an observation-oriented reason.
+
+    "Swap athletic shoes for leather sneakers" → "The athletic shoes feel out of step with the rest of the look."
+
+    This prevents the same sentence appearing as both a reason and a fix.
+    """
+    text = improvement.strip()
+    lowered = text.lower()
+
+    # If it already reads as an observation (starts with "the", "this", "those", etc.), keep it
+    observation_starters = ('the ', 'this ', 'these ', 'those ', 'there ', 'it ', 'your ')
+    if any(lowered.startswith(s) for s in observation_starters):
+        return text
+
+    # Strip leading action verbs to extract the subject
+    action_prefixes = (
+        'try ', 'swap ', 'replace ', 'add ', 'remove ', 'consider ',
+        'switch ', 'upgrade ', 'change ', 'use ', 'go for ', 'opt for ',
+        'pick ', 'choose ', 'get ', 'grab ', 'wear ',
+    )
+    subject = text
+    for prefix in action_prefixes:
+        if lowered.startswith(prefix):
+            subject = text[len(prefix):]
+            break
+
+    # If we couldn't extract a meaningful subject, wrap generically
+    if subject == text or len(subject) < 5:
+        return f"This area of the outfit could use some attention — {text.lower()}."
+
+    return f"The {subject.lstrip().lower().rstrip('.')} feels like it could work harder here."
+
+
+def normalize_outfit_reasoning(raw_dict: Dict[str, Any], pipeline_score: Optional[float] = None) -> Dict[str, Any]:
+    """
+    Normalize raw LLM output into a shape that passes OutfitReasoning validation.
+
+    Handles: missing fields, wrong reason count, non-canonical factors, missing score.
+    Returns a dict ready for OutfitReasoning.model_validate().
+    """
+    result = dict(raw_dict)
+
+    # Score: prefer explicit, then pipeline, then default
+    if 'score' not in result or result['score'] is None:
+        result['score'] = pipeline_score if pipeline_score is not None else 5.0
+    result['score'] = max(1.0, min(10.0, float(result['score'])))
+
+    # Verdict: derive from reasoning if missing
+    if not result.get('verdict'):
+        reasoning = result.get('reasoning', '')
+        if reasoning:
+            first_sentence = reasoning.split('.')[0].strip()
+            result['verdict'] = first_sentence + '.' if first_sentence else "Here's my take on this outfit."
+        else:
+            result['verdict'] = "Here's my take on this outfit."
+
+    # Reasons: normalize to exactly 2
+    reasons = result.get('reasons', [])
+    if not isinstance(reasons, list):
+        reasons = []
+
+    # Canonicalize factors and normalize directions on existing reasons
+    for r in reasons:
+        if isinstance(r, dict) and 'factor' in r:
+            r['factor'] = canonicalize_factor(r['factor'])
+        if isinstance(r, dict):
+            direction = r.get('direction', '').lower().strip() if r.get('direction') else ''
+            if direction in ('positive', 'good', 'pro', 'strength', 'plus'):
+                r['direction'] = 'positive'
+            elif direction in ('negative', 'bad', 'con', 'weakness', 'minus'):
+                r['direction'] = 'negative'
+            elif not direction:
+                r['direction'] = 'positive'
+            else:
+                # Unknown direction value — default to negative (safer: flags issues)
+                r['direction'] = 'negative'
+
+    if len(reasons) > 2:
+        # Prefer one positive + one negative
+        positives = [r for r in reasons if isinstance(r, dict) and r.get('direction') == 'positive']
+        negatives = [r for r in reasons if isinstance(r, dict) and r.get('direction') == 'negative']
+        if positives and negatives:
+            reasons = [positives[0], negatives[0]]
+        else:
+            reasons = reasons[:2]
+    elif len(reasons) == 1:
+        # Synthesize a second from strengths/improvements
+        strengths = result.get('strengths', [])
+        improvements = result.get('improvements', [])
+        existing_direction = reasons[0].get('direction', 'positive') if isinstance(reasons[0], dict) else 'positive'
+        if existing_direction == 'positive' and improvements:
+            imp_text = improvements[0] if isinstance(improvements[0], str) else str(improvements[0])
+            reasons.append({
+                'factor': canonicalize_factor('cohesion'),
+                'direction': 'negative',
+                'detail': _reframe_improvement_as_observation(imp_text),
+            })
+        elif strengths:
+            reasons.append({
+                'factor': canonicalize_factor('versatility'),
+                'direction': 'positive',
+                'detail': strengths[0] if isinstance(strengths[0], str) else str(strengths[0]),
+            })
+        else:
+            score = result.get('score', 5.0)
+            if existing_direction == 'positive' and score < 7.0:
+                reasons.append({
+                    'factor': ReasonFactor.COHESION.value,
+                    'direction': 'negative',
+                    'detail': "The overall balance between pieces could be tighter.",
+                })
+            else:
+                reasons.append({
+                    'factor': ReasonFactor.VERSATILITY.value,
+                    'direction': 'positive',
+                    'detail': 'This combination works across several settings.',
+                })
+    elif len(reasons) == 0:
+        # Build both from strengths/improvements.
+        # Use the score to decide direction when we have to invent reasons:
+        # score < 7 should include a negative reason so feedback feels honest.
+        score = result.get('score', 5.0)
+        strengths = result.get('strengths', [])
+        improvements = result.get('improvements', [])
+        if strengths:
+            reasons.append({
+                'factor': canonicalize_factor('color_harmony'),
+                'direction': 'positive',
+                'detail': strengths[0] if isinstance(strengths[0], str) else str(strengths[0]),
+            })
+        else:
+            reasons.append({
+                'factor': ReasonFactor.COLOR_HARMONY.value,
+                'direction': 'positive',
+                'detail': 'The color palette holds together.',
+            })
+        if improvements:
+            imp_text = improvements[0] if isinstance(improvements[0], str) else str(improvements[0])
+            reasons.append({
+                'factor': canonicalize_factor('cohesion'),
+                'direction': 'negative',
+                'detail': _reframe_improvement_as_observation(imp_text),
+            })
+        elif score < 7.0:
+            # No improvements provided but score is mediocre/low — be honest
+            reasons.append({
+                'factor': ReasonFactor.COHESION.value,
+                'direction': 'negative',
+                'detail': "The overall balance between pieces could be tighter.",
+            })
+        else:
+            reasons.append({
+                'factor': ReasonFactor.VERSATILITY.value,
+                'direction': 'positive',
+                'detail': 'This combination works across several settings.',
+            })
+
+    result['reasons'] = reasons
+
+    # Teaching moment: derive from negative reason if missing
+    if not result.get('teaching_moment') or not isinstance(result['teaching_moment'], dict):
+        negative = next((r for r in reasons if isinstance(r, dict) and r.get('direction') == 'negative'), None)
+        if negative:
+            factor = negative.get('factor', 'cohesion')
+            category, principle = _factor_to_teaching(factor)
+            result['teaching_moment'] = {
+                'principle': principle,
+                'category': category,
+            }
+        else:
+            result['teaching_moment'] = {
+                'principle': 'When in doubt, anchor with neutrals and add one statement piece — it keeps any outfit grounded.',
+                'category': 'color',
+            }
+
+    # Fix: derive from first improvement if missing
+    if not result.get('fix') or not isinstance(result['fix'], dict):
+        improvements = result.get('improvements', [])
+        if improvements:
+            result['fix'] = {
+                'action': 'adjust',
+                'suggestion': improvements[0] if isinstance(improvements[0], str) else str(improvements[0]),
+            }
+        else:
+            result['fix'] = {
+                'action': 'adjust',
+                'suggestion': 'Consider the overall formality balance across all pieces.',
+            }
+
+    return result

@@ -25,7 +25,8 @@ from controller.response_formatter import (
     format_complementary_response,
     format_closet_action_response,
     format_error_response,
-    format_general_chat_response
+    format_general_chat_response,
+    select_reasoning_tier,
 )
 from controller.response_combiner import combine_responses
 
@@ -534,96 +535,109 @@ class MiraController:
         context: Dict
     ) -> Dict:
         """
-        Handle: "How do I look?" / "What do you think?" - General feedback without forced numerical rating
-        
-        Workflow:
-        1. Check for camera frame
-        2. Analyze outfit conversationally using vision
-        3. Provide natural feedback (no score required)
-        4. Store analysis in state
+        Handle: "How do I look?" / "What do you think?" - Conversational feedback using
+        the structured rating pipeline but without explicit numeric score in voice.
+
+        Delegates to the same score_outfit_from_photo() pipeline as _handle_outfit_rating
+        so that analysis gets structured reasoning (reasons, teaching, fix). The voice
+        output omits the explicit "X out of 10" since the user asked conversationally.
+        The score is still available in the data dict for the mobile app.
         """
-        
+
         # Check for frame
         if not self.state.current_frame or self.state.is_frame_stale():
             return {
                 'response': format_error_response('no_frame'),
                 'data': None
             }
-        
+
         try:
             # Get context from params or state
             occasion = params.get('occasion', self.state.context.get('occasion', 'casual'))
-            
-            # NEW: Check for comparison intent
+            season = params.get('season', self.state.context.get('season', 'current'))
+            weather = params.get('weather', self.state.context.get('weather', 'mild'))
+
+            # Check for comparison intent
             comparison_keywords = ['match', 'compare', 'like this', 'similar to', 'versus', 'vs', 'fit this', 'work for', 'vibe']
             should_compare = any(kw in user_input.lower() for kw in comparison_keywords)
-            
-            # NEW: Get usable references
+
+            # Get usable references if comparison requested
             references = None
             if should_compare and self.state.has_references():
                 references = self.state.get_usable_references('outfit_comparison')
                 if not references:
                     references = self.state.get_usable_references('vibe_matching')
                 if not references:
-                    references = self.state.reference_images[:1]  # Use first reference
-                
+                    references = self.state.reference_images[:1]
+
                 if references:
                     logger.info(f"Using reference for conversational analysis")
-            
-            # Build conversational analysis prompt
-            from services.llm import OpenAIClient
-            client = OpenAIClient()
-            
-            if references:
-                # Comparison mode - include reference
-                ref = references[0]
-                ref_type = ref.get('type', 'reference')
-                ref_desc = ref.get('description', 'the reference image')
-                
-                prompt = f"""You are Mira, a friendly fashion stylist. The user is asking how their current outfit (Image 1) compares to {ref_desc} (Image 2).
 
-Context: They're dressing for {occasion}
+            # Fetch user profile for personalized rating
+            user_profile = self.db.get_user(self.user_id)
+            if user_profile:
+                style_data = self.db.get_user_style_preferences(self.user_id)
+                if style_data:
+                    user_profile['style_preferences'] = style_data.get('style_preferences', {})
+                    user_profile['color_preferences'] = style_data.get('color_preferences', {})
+                else:
+                    user_profile['style_preferences'] = {}
+                    user_profile['color_preferences'] = {}
 
-Please provide warm, conversational feedback comparing the two:
-- How well do they match in vibe/style?
-- What's working in the comparison?
-- Any friendly suggestions to match better?
+            # Use the same structured rating pipeline
+            score_result = score_outfit_from_photo(
+                image_data=self.state.current_frame,
+                occasion=occasion,
+                season=season,
+                weather=weather,
+                reference_images=references,
+                comparison_mode=should_compare,
+                user_profile=user_profile
+            )
 
-Keep it natural and conversational - you're chatting with a friend, not writing a report.
+            # Compute reasoning tier — same logic as rating, but count both intents
+            why_keywords = ['why', 'explain', 'teach', 'how come', 'tell me more']
+            user_asked_why = any(kw in user_input.lower() for kw in why_keywords)
+            from datetime import datetime as _dt
+            _now = _dt.now()
+            rating_entries = [
+                entry for entry in self.state.conversation_history
+                if any(i in entry.get('intents', []) for i in ('rate_outfit', 'analyze_outfit'))
+            ]
+            session_rating_count = len(rating_entries)
+            recent_ratings = sum(
+                1 for entry in rating_entries
+                if isinstance(entry.get('timestamp'), _dt)
+                and (_now - entry['timestamp']).total_seconds() < 300
+            )
+            tier = select_reasoning_tier(
+                score=score_result.get('score', 5),
+                recent_rating_count=recent_ratings,
+                user_asked_why=user_asked_why,
+                session_rating_count=session_rating_count,
+            )
 
-Respond in 2-3 sentences maximum."""
-                
-                images = [self.state.current_frame, ref['data']]
-                result = client.analyze_with_vision(prompt, images)
-            else:
-                # Standard analysis
-                prompt = f"""You are Mira, a friendly fashion stylist. The user is asking for your thoughts on their current outfit.
+            # Format response — analysis_mode omits explicit numeric score from voice
+            response_text = format_rating_response(score_result, tier=tier, analysis_mode=True)
 
-Context: They're dressing for {occasion}
-
-Please provide warm, conversational feedback on what they're wearing. Be genuine and helpful:
-- Comment on what catches your eye
-- Mention what's working well
-- Suggest any tweaks if needed (but keep it light and friendly)
-- Keep it natural - you're chatting, not grading
-
-Respond in 2-3 sentences maximum. Be conversational, not clinical."""
-
-                result = client.analyze_with_vision(prompt, [self.state.current_frame])
-            response_text = result.get('response', "You look great! That outfit works well for you.")
-            
             # Store in state for follow-ups
             self.state.last_rating = {
-                'response': response_text,
-                'frame_data': self.state.current_frame,
-                'type': 'analysis'
+                **score_result,
+                'frame_data': self.state.current_frame
             }
-            
+
+            # Set conversation flow to RATING
+            self.state.set_flow(ConversationFlow.RATING)
+            logger.info("Set conversation flow to RATING (via analysis)")
+
+            # Add proactive suggestion based on score
+            response_text = self._add_proactive_hint(response_text, 'rating', score_result)
+
             return {
                 'response': response_text,
-                'data': {'analysis': response_text}
+                'data': score_result
             }
-            
+
         except Exception as e:
             logger.error(f"Outfit analysis failed: {e}", exc_info=True)
             return {
@@ -700,9 +714,31 @@ Respond in 2-3 sentences maximum. Be conversational, not clinical."""
                 user_profile=user_profile  # NEW: Pass user preferences for personalized rating
             )
             
-            # Format response
-            response_text = format_rating_response(score_result)
-            
+            # Compute reasoning tier based on score, session velocity, and user intent
+            why_keywords = ['why', 'explain', 'teach', 'how come', 'tell me more']
+            user_asked_why = any(kw in user_input.lower() for kw in why_keywords)
+            from datetime import datetime as _dt
+            _now = _dt.now()
+            rating_entries = [
+                entry for entry in self.state.conversation_history
+                if any(i in entry.get('intents', []) for i in ('rate_outfit', 'analyze_outfit'))
+            ]
+            session_rating_count = len(rating_entries)
+            recent_ratings = sum(
+                1 for entry in rating_entries
+                if isinstance(entry.get('timestamp'), _dt)
+                and (_now - entry['timestamp']).total_seconds() < 300  # last 5 min
+            )
+            tier = select_reasoning_tier(
+                score=score_result.get('score', 5),
+                recent_rating_count=recent_ratings,
+                user_asked_why=user_asked_why,
+                session_rating_count=session_rating_count,
+            )
+
+            # Format response with tier-based depth
+            response_text = format_rating_response(score_result, tier=tier)
+
             # Store in state for follow-ups
             self.state.last_rating = {
                 **score_result,
@@ -1193,6 +1229,7 @@ Respond in 2-3 sentences maximum. Be conversational, not clinical."""
             hint = random.choice(hints['generation'])
         elif context_type == 'rating' and data:
             score = data.get('score', 5)
+            fix = data.get('fix')
             if score >= 7:
                 hint = random.choice(hints['rating']['high'])
             elif score >= 4:

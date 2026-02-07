@@ -2956,10 +2956,31 @@ def create_outfit(
         best_outfit['match_quality'] = 'poor'
         best_outfit['match_notes'] = ['Limited items in closet match this request']
     
+    # Enrich winner with structured reasoning (single additional call)
+    try:
+        from methods.rating import score_outfit_from_items
+        winner_item_ids = [item['item_id'] for item in best_outfit.get('items', []) if item.get('item_id')]
+        if winner_item_ids:
+            structured_result = score_outfit_from_items(
+                item_ids=winner_item_ids,
+                occasion=targets.get('occasion', 'Casual'),
+                season=targets.get('season', 'All seasons'),
+                weather=targets.get('weather', 'Mild'),
+                targets=targets,
+                user_profile=user_profile,
+            )
+            # Merge structured fields into best_outfit (don't overwrite final_score)
+            for key in ('verdict', 'reasons', 'teaching_moment', 'fix'):
+                if structured_result.get(key):
+                    best_outfit[key] = structured_result[key]
+            logger.info(f"[USER:{user_id[:8]}] Enriched winner with structured reasoning")
+    except Exception as e:
+        logger.warning(f"Failed to enrich winner with structured reasoning: {e}")
+
     elapsed = time.time() - start_time
     logger.info(f"[USER:{user_id[:8]}] ✓ Best outfit: target={best_outfit['target_scores']['composite_score']:.2f}, "
                f"llm={best_outfit['openai_score']}/10, final={best_outfit['final_score']:.2f} in {elapsed:.2f}s")
-    
+
     return best_outfit
 
 
