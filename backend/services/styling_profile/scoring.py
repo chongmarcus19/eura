@@ -8,6 +8,7 @@ Phase 2: Scoring Integration
 """
 
 from typing import Dict, Optional, List
+from .color_utils import colors_similar
 
 
 # =============================================================================
@@ -145,8 +146,6 @@ def score_personal_color_palette(
         - No item color → 0.5
         - Empty best_colors/avoid_colors → 0.5
     """
-    from .color_utils import colors_similar
-    
     # Graceful: no palette
     if not color_palette:
         return 0.5
@@ -176,7 +175,7 @@ def score_personal_color_palette(
     
     # 2. Check color family match with best_colors
     for best in best_colors:
-        if _colors_similar(item_color, best):
+        if colors_similar(item_color, best):
             return 0.85
     
     # 3. Check exact match in avoid_colors
@@ -185,7 +184,7 @@ def score_personal_color_palette(
     
     # 4. Check color family match with avoid_colors
     for avoid in avoid_colors:
-        if _colors_similar(item_color, avoid):
+        if colors_similar(item_color, avoid):
             return 0.2
     
     # 5. Check if it's a safe neutral color
@@ -397,7 +396,11 @@ def score_dial_alignment(
             elif item_is_classic:
                 adjustments.append(0.95)  # Penalty
     
-    # Average all applicable adjustments
+    # Average all applicable adjustments.
+    # Design choice: averaging prevents any single dial from dominating.
+    # Trade-off: more applicable dials dilute each other's effect.
+    # Alternative (multiplication) was considered but averaging keeps the
+    # multiplier range tighter (0.85-1.15) which is safer for scoring stability.
     if adjustments:
         return sum(adjustments) / len(adjustments)
     else:

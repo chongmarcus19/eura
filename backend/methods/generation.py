@@ -827,7 +827,7 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
             if primary_target_color:
                 if primary_target_color in item_color or item_color in primary_target_color:
                     palette_score = 1.0  # Perfect match to primary color
-                elif _colors_similar(item_color, primary_target_color):
+                elif colors_similar(item_color, primary_target_color):
                     palette_score = 0.9  # Close match to primary color
             
             # If not primary, check other colors in palette (lower score)
@@ -836,7 +836,7 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
                     if target_color in item_color or item_color in target_color:
                         palette_score = 0.6  # Match to secondary palette color
                         break
-                    if not strict_color_match and _colors_similar(item_color, target_color):
+                    if not strict_color_match and colors_similar(item_color, target_color):
                         palette_score = max(palette_score, 0.5)
         
         # Bonus for secondary color match
@@ -917,7 +917,7 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
         if user_colors and item_color:
             profile_checks += 1
             for user_color in user_colors:
-                if user_color in item_color or item_color in user_color or _colors_similar(item_color, user_color):
+                if user_color in item_color or item_color in user_color or colors_similar(item_color, user_color):
                     profile_bonuses += 1
                     break
         
