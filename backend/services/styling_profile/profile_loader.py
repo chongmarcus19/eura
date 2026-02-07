@@ -8,14 +8,18 @@ Phase 2: Scoring Integration
 """
 
 import logging
-from typing import Dict
+from typing import Dict, Optional
 from api.models import UserModel
 from services.storage.closet_db import ClosetDatabase
 
 logger = logging.getLogger(__name__)
 
 
-def load_styling_profile(user_id: str) -> Dict:
+def load_styling_profile(
+    user_id: str, 
+    db: Optional[ClosetDatabase] = None,
+    user_model: Optional[UserModel] = None
+) -> Dict:
     """
     Load complete styling profile from DB for use in outfit generation.
     Single entry point — consolidates all profile data fetching.
@@ -26,6 +30,8 @@ def load_styling_profile(user_id: str) -> Dict:
 
     Args:
         user_id: User's UUID
+        db: Optional ClosetDatabase instance (creates new if not provided)
+        user_model: Optional UserModel instance (creates new if not provided)
 
     Returns:
         {
@@ -42,8 +48,11 @@ def load_styling_profile(user_id: str) -> Dict:
         - Partial data → returns what's available, has_profile=True
     """
     try:
-        db = ClosetDatabase()
-        user_model = UserModel(db)
+        # Use provided instances if available, otherwise create new
+        if db is None:
+            db = ClosetDatabase()
+        if user_model is None:
+            user_model = UserModel(db)
 
         # Fetch dials (returns dict with 'style_dials' and 'dials_source')
         dials_data = user_model.get_style_dials(user_id)
@@ -59,8 +68,10 @@ def load_styling_profile(user_id: str) -> Dict:
             dials_source = dials_data.get('dials_source')
 
         # Fit preferences: stored in user preferences JSONB (if set during onboarding)
-        # For Phase 2, this is None (Phase 5 will add closet-inferred fit)
-        # TODO Phase 5: Add get_fit_preferences() to UserModel
+        # Phase 2: INTENTIONALLY None - scoring function exists but data pipeline not ready
+        # Phase 5: Will add get_fit_preferences() to UserModel (closet-inferred fit patterns)
+        # NOTE: score_fit_preference() in scoring.py is functional but won't execute until Phase 5
+        # This is by design - shipping scoring ahead of data collection (graceful degradation)
         fit_preferences = None
 
         # Determine if profile exists

@@ -696,6 +696,24 @@ async def generate_outfit(
             }
             season = weather_to_season.get(request.weather.lower())
         
+        # Phase 2: Load styling profile once before loop (not per-outfit)
+        # Reuse existing DB instances to avoid redundant connections
+        base_profile = {
+            "style_preferences": {"style": style} if style else {},
+            "color_preferences": {"palette": color_prefs} if color_prefs else {}
+        }
+        
+        if USE_STYLING_PROFILE:
+            styling_data = load_styling_profile(
+                current_user["user_id"],
+                db=closet_db,
+                user_model=user_model
+            )
+            if styling_data.get("has_profile"):
+                base_profile["style_dials"] = styling_data.get("style_dials")
+                base_profile["color_palette"] = styling_data.get("color_palette")
+                base_profile["fit_preferences"] = styling_data.get("fit_preferences")
+        
         # Generate multiple outfit suggestions
         for i in range(min(request.count, 5)):
             try:
@@ -711,20 +729,6 @@ async def generate_outfit(
                     prompt_parts.append(f"in {request.weather} weather")
                 
                 user_prompt = " ".join(prompt_parts) if prompt_parts else "casual outfit"
-                
-                # Build base user_profile from request preferences
-                base_profile = {
-                    "style_preferences": {"style": style} if style else {},
-                    "color_preferences": {"palette": color_prefs} if color_prefs else {}
-                }
-
-                # Phase 2: Enrich with stored styling profile
-                if USE_STYLING_PROFILE:
-                    styling_data = load_styling_profile(current_user["user_id"])
-                    if styling_data.get("has_profile"):
-                        base_profile["style_dials"] = styling_data.get("style_dials")
-                        base_profile["color_palette"] = styling_data.get("color_palette")
-                        base_profile["fit_preferences"] = styling_data.get("fit_preferences")
                 
                 # Use existing generation method (synchronous, run in thread pool)
                 import asyncio

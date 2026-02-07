@@ -12,6 +12,7 @@ from .scoring import (
     adjust_targets_with_dials,
 )
 from .profile_loader import load_styling_profile
+from .color_utils import colors_similar
 
 __all__ = [
     'DialInitializer',
@@ -20,4 +21,5 @@ __all__ = [
     'score_dial_alignment',
     'adjust_targets_with_dials',
     'load_styling_profile',
+    'colors_similar',
 ]

@@ -24,6 +24,7 @@ from services.styling_profile.scoring import (
     score_dial_alignment,
     adjust_targets_with_dials,
 )
+from services.styling_profile.color_utils import colors_similar
 
 logger = logging.getLogger(__name__)
 
@@ -1037,6 +1038,18 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
         formality_weight = 0.20
         vibe_weight = 0.20
     
+    # Safety check: ensure weights sum to 1.0 (within floating point tolerance)
+    # This prevents bugs from future weight reassignment changes
+    total_weight = (
+        formality_weight + vibe_weight + palette_weight + 
+        color_palette_weight + profile_weight + weather_weight
+    )
+    assert abs(total_weight - 1.0) < 0.01, (
+        f"Weights must sum to 1.0, got {total_weight:.3f}. "
+        f"formality={formality_weight}, vibe={vibe_weight}, palette={palette_weight}, "
+        f"color_palette={color_palette_weight}, profile={profile_weight}, weather={weather_weight}"
+    )
+    
     base_composite = (
         formality_weight * formality_score +
         vibe_weight * vibe_score +
@@ -1130,32 +1143,7 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
     return result
 
 
-def _colors_similar(color1: str, color2: str) -> bool:
-    """Check if two colors are similar (for fuzzy palette matching)."""
-    # Color similarity groups
-    color_groups = {
-        'neutrals': {'black', 'white', 'gray', 'grey', 'charcoal', 'cream', 'ivory', 'off-white', 'beige', 'tan'},
-        'blues': {'blue', 'navy', 'cobalt', 'royal blue', 'sky blue', 'light blue', 'dark blue', 'indigo'},
-        'greens': {'green', 'olive', 'forest', 'sage', 'mint', 'emerald', 'hunter', 'khaki'},
-        'browns': {'brown', 'tan', 'camel', 'cognac', 'chocolate', 'coffee', 'rust', 'terracotta'},
-        'reds': {'red', 'burgundy', 'maroon', 'wine', 'crimson', 'cherry', 'scarlet'},
-        'pinks': {'pink', 'blush', 'rose', 'coral', 'salmon', 'fuchsia', 'magenta'},
-        'purples': {'purple', 'violet', 'plum', 'lavender', 'lilac', 'mauve'},
-        'oranges': {'orange', 'rust', 'terracotta', 'peach', 'coral', 'tangerine'},
-        'yellows': {'yellow', 'gold', 'mustard', 'lemon', 'cream'},
-    }
-    
-    c1 = color1.lower().strip()
-    c2 = color2.lower().strip()
-    
-    if c1 == c2:
-        return True
-    
-    for group in color_groups.values():
-        if c1 in group and c2 in group:
-            return True
-    
-    return False
+# colors_similar moved to services/styling_profile/color_utils.py to avoid circular imports
 
 
 def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_profile: Dict = None) -> Dict:

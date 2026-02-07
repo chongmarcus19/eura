@@ -145,8 +145,7 @@ def score_personal_color_palette(
         - No item color → 0.5
         - Empty best_colors/avoid_colors → 0.5
     """
-    # Lazy import to avoid circular dependency with methods.generation
-    from methods.generation import _colors_similar
+    from .color_utils import colors_similar
     
     # Graceful: no palette
     if not color_palette:
