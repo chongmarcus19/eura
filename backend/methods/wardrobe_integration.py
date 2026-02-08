@@ -16,6 +16,13 @@ from statistics import mean
 
 logger = logging.getLogger(__name__)
 
+from utils.cache import (
+    integration_cache,
+    get_closet_version,
+    compute_item_hash,
+    build_integration_cache_key,
+)
+
 # Complementary category mappings (top ↔ bottom pairing)
 COMPLEMENTARY_CATEGORIES = {
     "top": ["pants", "skirt", "shorts", "jeans"],
@@ -53,7 +60,8 @@ class IntegrationScorer:
         user_profile: Optional[Dict] = None,
         target_outfit_count: int = 5,
         max_pairs_to_test: int = 50,
-        context: str = "shopping"  # shopping | orphan_rescue | gap_projection
+        context: str = "shopping",  # shopping | orphan_rescue | gap_projection
+        use_cache: bool = True
     ) -> Dict:
         """
         Score how well candidate item integrates with user's closet.
@@ -82,13 +90,23 @@ class IntegrationScorer:
             }
         """
         
+        # Cache lookup (skip for errors or if disabled)
+        cache_key = None
+        if use_cache:
+            item_hash = compute_item_hash(candidate_item)
+            closet_version = get_closet_version(user_id)
+            cache_key = build_integration_cache_key(user_id, item_hash, closet_version)
+            cached = integration_cache.get(cache_key)
+            if cached is not None:
+                return cached
+
         # Extract candidate properties
         candidate_category = candidate_item.get("category", "").lower()
         semantic_data = candidate_item.get("semantic_data", {})
         
         # Edge case: Dress (standalone item)
         if candidate_category == "dress":
-            return {
+            result = {
                 "integrationScore": 1.0,
                 "viableOutfitCount": 1,
                 "targetMet": True,
@@ -99,15 +117,21 @@ class IntegrationScorer:
                 "verdict": "Dresses are standalone items — no pairing analysis needed",
                 "note": "This dress can be worn on its own or with accessories/outerwear"
             }
+            if cache_key:
+                integration_cache.set(cache_key, result)
+            return result
         
         # Get complementary categories
         complementary_categories = COMPLEMENTARY_CATEGORIES.get(candidate_category, [])
         if not complementary_categories:
             logger.warning(f"No complementary categories for {candidate_category}")
-            return self._build_error_response(
+            result = self._build_error_response(
                 "unsupported_category",
                 f"Category '{candidate_category}' not supported for integration scoring"
             )
+            if cache_key:
+                integration_cache.set(cache_key, result)
+            return result
         
         # Fetch all complementary items (lightweight query)
         all_partners = []
@@ -122,7 +146,7 @@ class IntegrationScorer:
         # Edge case: No complementary items
         if not all_partners:
             complementary_str = " or ".join(complementary_categories)
-            return {
+            result = {
                 "integrationScore": 0.0,
                 "viableOutfitCount": 0,
                 "targetMet": False,
@@ -133,6 +157,9 @@ class IntegrationScorer:
                 "verdict": f"No {complementary_str} in your closet to pair with this {candidate_category}",
                 "recommendation": f"Add some {complementary_str} to unlock outfit combinations"
             }
+            if cache_key:
+                integration_cache.set(cache_key, result)
+            return result
         
         # Sort by formality proximity (cheap heuristic for better early results)
         candidate_formality = semantic_data.get("formality")
@@ -229,6 +256,8 @@ class IntegrationScorer:
             response["conflicts"] = conflicts
             response["alternatives"] = alternatives
         
+        if cache_key:
+            integration_cache.set(cache_key, response)
         return response
     
     def _build_neutral_targets(self, candidate_item: Dict) -> Dict:
@@ -683,6 +712,66 @@ class StrategicGapRecommender:
                     "base_type": "jeans"
                 }
             },
+            ("pants", "athletic"): {
+                "category": "pants",
+                "color": "black",
+                "semantic_data": {
+                    "formality": 2,
+                    "vibes": ["athletic", "comfortable", "casual"],
+                    "tone": "neutral",
+                    "pattern": "solid",
+                    "material": "polyester blend",
+                    "base_type": "joggers"
+                }
+            },
+            ("pants", "shorts"): {
+                "category": "pants",
+                "color": "khaki",
+                "semantic_data": {
+                    "formality": 3,
+                    "vibes": ["casual", "summer", "relaxed"],
+                    "tone": "warm",
+                    "pattern": "solid",
+                    "material": "cotton",
+                    "base_type": "chino shorts"
+                }
+            },
+            ("pants", "chinos"): {
+                "category": "pants",
+                "color": "khaki",
+                "semantic_data": {
+                    "formality": 5,
+                    "vibes": ["smart casual", "versatile", "clean"],
+                    "tone": "warm",
+                    "pattern": "solid",
+                    "material": "cotton",
+                    "base_type": "chinos"
+                }
+            },
+            ("pants", "cargo"): {
+                "category": "pants",
+                "color": "olive",
+                "semantic_data": {
+                    "formality": 3,
+                    "vibes": ["utility", "casual", "street"],
+                    "tone": "warm",
+                    "pattern": "solid",
+                    "material": "cotton",
+                    "base_type": "cargo pants"
+                }
+            },
+            ("pants", "wide_leg"): {
+                "category": "pants",
+                "color": "black",
+                "semantic_data": {
+                    "formality": 6,
+                    "vibes": ["polished", "modern", "flowy"],
+                    "tone": "neutral",
+                    "pattern": "solid",
+                    "material": "crepe",
+                    "base_type": "wide-leg trousers"
+                }
+            },
             
             # TOPS
             ("top", "shirts"): {
@@ -709,6 +798,256 @@ class StrategicGapRecommender:
                     "base_type": "t-shirt"
                 }
             },
+            ("top", "tanks"): {
+                "category": "top",
+                "color": "white",
+                "semantic_data": {
+                    "formality": 2,
+                    "vibes": ["casual", "athletic", "summer"],
+                    "tone": "neutral",
+                    "pattern": "solid",
+                    "material": "cotton",
+                    "base_type": "tank top"
+                }
+            },
+            ("top", "knitwear"): {
+                "category": "top",
+                "color": "gray",
+                "semantic_data": {
+                    "formality": 5,
+                    "vibes": ["cozy", "casual", "layered"],
+                    "tone": "neutral",
+                    "pattern": "solid",
+                    "material": "cotton blend",
+                    "base_type": "sweater"
+                }
+            },
+            ("top", "outerwear"): {
+                "category": "top",
+                "color": "navy",
+                "semantic_data": {
+                    "formality": 6,
+                    "vibes": ["polished", "professional", "classic"],
+                    "tone": "cool",
+                    "pattern": "solid",
+                    "material": "wool blend",
+                    "base_type": "blazer"
+                }
+            },
+            ("top", "blouse"): {
+                "category": "top",
+                "color": "ivory",
+                "semantic_data": {
+                    "formality": 6,
+                    "vibes": ["polished", "feminine", "work"],
+                    "tone": "neutral",
+                    "pattern": "solid",
+                    "material": "silk",
+                    "base_type": "blouse"
+                }
+            },
+            ("top", "hoodie"): {
+                "category": "top",
+                "color": "charcoal",
+                "semantic_data": {
+                    "formality": 2,
+                    "vibes": ["casual", "relaxed", "street"],
+                    "tone": "neutral",
+                    "pattern": "solid",
+                    "material": "fleece",
+                    "base_type": "hoodie"
+                }
+            },
             
             # Add more prototypes as needed (shoes, dresses, etc.)
+            # DRESSES
+            ("dress", "casual"): {
+                "category": "dress",
+                "color": "navy",
+                "semantic_data": {
+                    "formality": 4,
+                    "vibes": ["casual", "feminine", "comfortable"],
+                    "tone": "cool",
+                    "pattern": "solid",
+                    "material": "cotton",
+                    "base_type": "sundress"
+                }
+            },
+            ("dress", "formal"): {
+                "category": "dress",
+                "color": "black",
+                "semantic_data": {
+                    "formality": 8,
+                    "vibes": ["elegant", "sophisticated", "classic"],
+                    "tone": "neutral",
+                    "pattern": "solid",
+                    "material": "polyester",
+                    "base_type": "cocktail dress"
+                }
+            },
+            ("dress", "work"): {
+                "category": "dress",
+                "color": "charcoal",
+                "semantic_data": {
+                    "formality": 7,
+                    "vibes": ["professional", "polished", "classic"],
+                    "tone": "cool",
+                    "pattern": "solid",
+                    "material": "ponte knit",
+                    "base_type": "sheath dress"
+                }
+            },
+            ("dress", "maxi"): {
+                "category": "dress",
+                "color": "olive",
+                "semantic_data": {
+                    "formality": 5,
+                    "vibes": ["flowy", "boho", "easy"],
+                    "tone": "warm",
+                    "pattern": "solid",
+                    "material": "viscose",
+                    "base_type": "maxi dress"
+                }
+            },
+
+            # SKIRTS
+            ("skirt", "casual"): {
+                "category": "skirt",
+                "color": "denim",
+                "semantic_data": {
+                    "formality": 3,
+                    "vibes": ["casual", "relaxed", "everyday"],
+                    "tone": "cool",
+                    "pattern": "solid",
+                    "material": "denim",
+                    "base_type": "denim skirt"
+                }
+            },
+            ("skirt", "formal"): {
+                "category": "skirt",
+                "color": "black",
+                "semantic_data": {
+                    "formality": 7,
+                    "vibes": ["professional", "polished", "classic"],
+                    "tone": "neutral",
+                    "pattern": "solid",
+                    "material": "wool blend",
+                    "base_type": "pencil skirt"
+                }
+            },
+            ("skirt", "midi"): {
+                "category": "skirt",
+                "color": "taupe",
+                "semantic_data": {
+                    "formality": 5,
+                    "vibes": ["elegant", "versatile", "modern"],
+                    "tone": "warm",
+                    "pattern": "solid",
+                    "material": "satin",
+                    "base_type": "midi skirt"
+                }
+            },
+
+            # SHOES
+            ("shoes", "athletic"): {
+                "category": "shoes",
+                "color": "white",
+                "semantic_data": {
+                    "formality": 2,
+                    "vibes": ["athletic", "casual", "comfortable"],
+                    "tone": "neutral",
+                    "pattern": "solid",
+                    "material": "synthetic",
+                    "base_type": "sneakers"
+                }
+            },
+            ("shoes", "casual"): {
+                "category": "shoes",
+                "color": "brown",
+                "semantic_data": {
+                    "formality": 4,
+                    "vibes": ["casual", "versatile", "everyday"],
+                    "tone": "warm",
+                    "pattern": "solid",
+                    "material": "leather",
+                    "base_type": "loafers"
+                }
+            },
+            ("shoes", "formal"): {
+                "category": "shoes",
+                "color": "black",
+                "semantic_data": {
+                    "formality": 8,
+                    "vibes": ["professional", "polished", "formal"],
+                    "tone": "neutral",
+                    "pattern": "solid",
+                    "material": "leather",
+                    "base_type": "dress shoes"
+                }
+            },
+            ("shoes", "boots"): {
+                "category": "shoes",
+                "color": "brown",
+                "semantic_data": {
+                    "formality": 5,
+                    "vibes": ["versatile", "classic", "layered"],
+                    "tone": "warm",
+                    "pattern": "solid",
+                    "material": "leather",
+                    "base_type": "ankle boots"
+                }
+            },
+            ("shoes", "sandals"): {
+                "category": "shoes",
+                "color": "tan",
+                "semantic_data": {
+                    "formality": 3,
+                    "vibes": ["summer", "easy", "casual"],
+                    "tone": "warm",
+                    "pattern": "solid",
+                    "material": "leather",
+                    "base_type": "sandals"
+                }
+            },
+
+            # SEASONAL
+            ("top", "winter_outerwear"): {
+                "category": "top",
+                "color": "black",
+                "semantic_data": {
+                    "formality": 5,
+                    "vibes": ["warm", "layered", "winter"],
+                    "tone": "neutral",
+                    "pattern": "solid",
+                    "material": "down",
+                    "base_type": "puffer coat",
+                    "season": "winter"
+                }
+            },
+            ("top", "summer_light"): {
+                "category": "top",
+                "color": "white",
+                "semantic_data": {
+                    "formality": 3,
+                    "vibes": ["light", "summer", "casual"],
+                    "tone": "neutral",
+                    "pattern": "solid",
+                    "material": "linen",
+                    "base_type": "linen shirt",
+                    "season": "summer"
+                }
+            },
+            ("top", "rain_outerwear"): {
+                "category": "top",
+                "color": "olive",
+                "semantic_data": {
+                    "formality": 5,
+                    "vibes": ["practical", "layered", "rain"],
+                    "tone": "warm",
+                    "pattern": "solid",
+                    "material": "nylon",
+                    "base_type": "raincoat",
+                    "season": "spring"
+                }
+            },
         }

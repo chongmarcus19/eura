@@ -34,6 +34,7 @@ from services.computer_vision import (
 )
 from services.styling_profile import load_styling_profile
 from methods.generation import USE_STYLING_PROFILE
+from utils.cache import bump_closet_version
 
 logger = logging.getLogger(__name__)
 
@@ -443,6 +444,9 @@ async def create_item(
             request.purchase_date, request.purchase_price, request.notes, formality,
             item_id
         ))
+
+    # Invalidate integration cache for this user's closet
+    bump_closet_version(current_user["user_id"])
     
     # Get created item
     item = db.get_item(item_id)
@@ -728,6 +732,9 @@ async def delete_item(
         )
     
     db.delete_item(item_id)
+
+    # Invalidate integration cache for this user's closet
+    bump_closet_version(current_user["user_id"])
     
     logger.info(f"Item deleted: {item_id}")
     
@@ -776,6 +783,9 @@ async def update_item_lifecycle(
             detail=str(e),
             headers={"X-Error-Code": "INVALID_LIFECYCLE_TRANSITION"}
         )
+
+    # Invalidate integration cache for this user's closet
+    bump_closet_version(current_user["user_id"])
     
     base_url = f"{req.url.scheme}://{req.url.netloc}"
     
@@ -1290,7 +1300,7 @@ async def score_item_integration(
         )
     
     try:
-        user_id = current_user['sub']
+        user_id = current_user["user_id"]
         body = await request.json()
         req = IntegrationScoreRequest(**body)
         
@@ -1390,7 +1400,7 @@ async def detect_orphan_items(
         )
     
     try:
-        user_id = current_user['sub']
+        user_id = current_user["user_id"]
         logger.info(f"[OrphanDetection] User: {user_id}, Threshold: {threshold}, IncludeRescue: {include_rescue}")
         
         # Load styling profile for personalized rescue suggestions
@@ -1412,7 +1422,7 @@ async def detect_orphan_items(
             user_id=user_id,
             db=db,
             threshold=threshold,
-            include_rescue_outfits=include_rescue,
+            include_rescue_suggestions=include_rescue,
             user_profile=user_profile
         )
         
@@ -1452,7 +1462,7 @@ async def get_enriched_gaps(
         )
     
     try:
-        user_id = current_user['sub']
+        user_id = current_user["user_id"]
         logger.info(f"[EnrichedGaps] User: {user_id}")
         
         # First run normal gap analysis
