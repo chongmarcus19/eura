@@ -1028,7 +1028,7 @@ class HypotheticalItem(BaseModel):
     """Hypothetical clothing item for integration scoring"""
     category: str
     color: str
-    formality: Optional[str] = None
+    formality: Optional[int] = None
     vibes: Optional[List[str]] = Field(default_factory=list)
     tone: Optional[str] = None
     pattern: Optional[str] = None

@@ -1309,7 +1309,7 @@ async def score_item_integration(
         # Build candidate item
         if req.item_id:
             # Use existing item
-            item = db.get_item_by_id(req.item_id, user_id)
+            item = db.get_item(req.item_id)
             if not item:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
@@ -1324,7 +1324,7 @@ async def score_item_integration(
                 'category': hyp.category,
                 'color': hyp.color,
                 'semantic_data': {
-                    'formality': hyp.formality or 'casual',
+                    'formality': hyp.formality or 5,
                     'vibes': hyp.vibes or [],
                     'tone': hyp.tone or 'neutral',
                     'pattern': hyp.pattern or 'solid',

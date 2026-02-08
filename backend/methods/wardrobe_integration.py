@@ -224,8 +224,12 @@ class IntegrationScorer:
         target_met = viable_count >= target_outfit_count
         
         # Calculate confidence
-        closet_size = len(all_partners)
-        confidence, confidence_reason = self._calculate_confidence(closet_size, len(all_partners))
+        # Get total closet size (all active items, not just complementary)
+        try:
+            total_items = len(db.get_user_items(user_id, lifecycle_states=["ACTIVE"]))
+        except Exception:
+            total_items = len(all_partners)  # Fallback to complementary count
+        confidence, confidence_reason = self._calculate_confidence(total_items, len(all_partners))
         
         # Sort outfits by score
         viable_outfits.sort(key=lambda x: x["score"], reverse=True)
