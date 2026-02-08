@@ -1260,3 +1260,214 @@ async def get_closet_gaps(
             detail=str(e),
             headers={"X-Error-Code": "GAP_ANALYSIS_FAILED"}
         )
+
+
+# ============================================
+# WARDROBE INTEGRATION ENDPOINTS
+# ============================================
+
+@router.post("/integration-score")
+async def score_item_integration(
+    request: Request,
+    current_user: Dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Score how well an item integrates with the existing wardrobe.
+    Returns integration score, viable outfit count, and recommendations.
+    """
+    import os
+    from api.schemas import IntegrationScoreRequest, IntegrationScoreResponse
+    
+    # Check feature flag
+    use_wardrobe_integration = os.getenv('USE_WARDROBE_INTEGRATION', 'false').lower() == 'true'
+    if not use_wardrobe_integration:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Wardrobe integration feature not enabled"
+        )
+    
+    try:
+        user_id = current_user['sub']
+        body = await request.json()
+        req = IntegrationScoreRequest(**body)
+        
+        logger.info(f"[IntegrationScore] User: {user_id}, ItemID: {req.item_id}, Target: {req.target_outfit_count}")
+        
+        # Build candidate item
+        if req.item_id:
+            # Use existing item
+            item = db.get_item_by_id(req.item_id, user_id)
+            if not item:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Item {req.item_id} not found"
+                )
+            candidate_item = item
+        elif req.hypothetical_item:
+            # Build hypothetical item
+            hyp = req.hypothetical_item
+            candidate_item = {
+                'item_id': 'HYPOTHETICAL',
+                'category': hyp.category,
+                'color': hyp.color,
+                'semantic_data': {
+                    'formality': hyp.formality or 'casual',
+                    'vibes': hyp.vibes or [],
+                    'tone': hyp.tone or 'neutral',
+                    'pattern': hyp.pattern or 'solid',
+                    'material': hyp.material or 'cotton',
+                    'base_type': hyp.base_type or hyp.category.lower()
+                }
+            }
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Must provide either itemId or hypotheticalItem"
+            )
+        
+        # Run integration scoring
+        from methods.wardrobe_integration import IntegrationScorer
+        scorer = IntegrationScorer()
+        result = scorer.score_item_integration(
+            user_id=user_id,
+            candidate_item=candidate_item,
+            db=db,
+            target_outfit_count=req.target_outfit_count
+        )
+        
+        logger.info(f"[IntegrationScore] Complete - Score: {result['integrationScore']:.2f}, Outfits: {result['viableOutfitCount']}")
+        
+        return {
+            "success": True,
+            "data": result,
+            "message": f"Integration score: {result['integrationScore']:.2f}"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[IntegrationScore] Failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e),
+            headers={"X-Error-Code": "INTEGRATION_SCORE_FAILED"}
+        )
+
+
+@router.get("/orphans")
+async def detect_orphan_items(
+    include_rescue: bool = Query(True, alias="includeRescue"),
+    threshold: int = Query(2, ge=0, le=10),
+    current_user: Dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Detect orphan items (low outfit count) and suggest rescue outfits.
+    """
+    import os
+    
+    # Check feature flag
+    use_wardrobe_integration = os.getenv('USE_WARDROBE_INTEGRATION', 'false').lower() == 'true'
+    if not use_wardrobe_integration:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Wardrobe integration feature not enabled"
+        )
+    
+    try:
+        user_id = current_user['sub']
+        logger.info(f"[OrphanDetection] User: {user_id}, Threshold: {threshold}, IncludeRescue: {include_rescue}")
+        
+        # Run orphan detection
+        from methods.wardrobe_integration import OrphanDetector
+        detector = OrphanDetector()
+        result = detector.detect_orphans(
+            user_id=user_id,
+            db=db,
+            threshold=threshold,
+            include_rescue_outfits=include_rescue
+        )
+        
+        logger.info(f"[OrphanDetection] Complete - {result['orphanCount']} orphans ({result['orphanPercentage']:.1f}%)")
+        
+        return {
+            "success": True,
+            "data": result,
+            "message": f"Found {result['orphanCount']} orphan items"
+        }
+        
+    except Exception as e:
+        logger.error(f"[OrphanDetection] Failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e),
+            headers={"X-Error-Code": "ORPHAN_DETECTION_FAILED"}
+        )
+
+
+@router.get("/gaps/enriched")
+async def get_enriched_gaps(
+    current_user: Dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get closet gaps enriched with outfit unlock projections.
+    Shows how many new outfits each gap item could unlock.
+    """
+    import os
+    
+    # Check feature flag
+    use_wardrobe_integration = os.getenv('USE_WARDROBE_INTEGRATION', 'false').lower() == 'true'
+    if not use_wardrobe_integration:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Wardrobe integration feature not enabled"
+        )
+    
+    try:
+        user_id = current_user['sub']
+        logger.info(f"[EnrichedGaps] User: {user_id}")
+        
+        # First run normal gap analysis
+        from methods.style_dna import StyleDNAModel
+        from api.models import UserModel
+        from methods.closet_analysis import ClosetGapAnalyzer
+        
+        style_dna_model = StyleDNAModel(db=db)
+        style_dna = style_dna_model.get_style_dna(user_id)
+        
+        user_model = UserModel(db=db)
+        user = user_model.get_user_by_id(user_id)
+        user_preferences = user.get('preferences', {}) if user else {}
+        
+        analyzer = ClosetGapAnalyzer()
+        gap_report = analyzer.analyze_closet_gaps(
+            user_id=user_id,
+            db=db,
+            style_dna=style_dna,
+            user_preferences=user_preferences
+        )
+        
+        # Enrich with outfit projections
+        from methods.wardrobe_integration import StrategicGapRecommender
+        recommender = StrategicGapRecommender()
+        enriched_report = recommender.enrich_gaps_with_outfit_projections(
+            user_id=user_id,
+            gap_report=gap_report,
+            db=db
+        )
+        
+        logger.info(f"[EnrichedGaps] Complete - {len(enriched_report['gaps'])} gaps with projections")
+        
+        return {
+            "success": True,
+            "data": enriched_report,
+            "message": f"Analyzed {len(enriched_report['gaps'])} strategic gaps"
+        }
+        
+    except Exception as e:
+        logger.error(f"[EnrichedGaps] Failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e),
+            headers={"X-Error-Code": "ENRICHED_GAPS_FAILED"}
+        )
+
