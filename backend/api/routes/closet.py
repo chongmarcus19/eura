@@ -24,6 +24,7 @@ from api.schemas import (
     LifecycleState, UpdateLifecycleStateRequest
 )
 from api.auth import get_current_user
+from api.models import UserModel
 from services.storage.closet_db import ClosetDatabase
 from services.llm import OpenAIClient
 from services.clothing_taxonomy import classify_clothing_item
@@ -31,6 +32,8 @@ from services.computer_vision import (
     generate_image_embedding,
     generate_text_embedding
 )
+from services.styling_profile import load_styling_profile
+from methods.generation import USE_STYLING_PROFILE
 
 logger = logging.getLogger(__name__)
 
@@ -1325,13 +1328,26 @@ async def score_item_integration(
                 detail="Must provide either itemId or hypotheticalItem"
             )
         
-        # Run integration scoring
+        # Load styling profile for personalized scoring
+        user_profile = None
+        if USE_STYLING_PROFILE:
+            user_model = UserModel(db=db)
+            styling_data = load_styling_profile(user_id, db=db, user_model=user_model)
+            if styling_data.get("has_profile"):
+                user_profile = {
+                    "style_dials": styling_data.get("style_dials"),
+                    "color_palette": styling_data.get("color_palette"),
+                    "fit_preferences": styling_data.get("fit_preferences")
+                }
+        
+        # Run integration scoring (FIX: correct parameter order)
         from methods.wardrobe_integration import IntegrationScorer
         scorer = IntegrationScorer()
         result = scorer.score_item_integration(
-            user_id=user_id,
             candidate_item=candidate_item,
+            user_id=user_id,
             db=db,
+            user_profile=user_profile,
             target_outfit_count=req.target_outfit_count
         )
         
@@ -1377,6 +1393,18 @@ async def detect_orphan_items(
         user_id = current_user['sub']
         logger.info(f"[OrphanDetection] User: {user_id}, Threshold: {threshold}, IncludeRescue: {include_rescue}")
         
+        # Load styling profile for personalized rescue suggestions
+        user_profile = None
+        if USE_STYLING_PROFILE:
+            user_model = UserModel(db=db)
+            styling_data = load_styling_profile(user_id, db=db, user_model=user_model)
+            if styling_data.get("has_profile"):
+                user_profile = {
+                    "style_dials": styling_data.get("style_dials"),
+                    "color_palette": styling_data.get("color_palette"),
+                    "fit_preferences": styling_data.get("fit_preferences")
+                }
+        
         # Run orphan detection
         from methods.wardrobe_integration import OrphanDetector
         detector = OrphanDetector()
@@ -1384,7 +1412,8 @@ async def detect_orphan_items(
             user_id=user_id,
             db=db,
             threshold=threshold,
-            include_rescue_outfits=include_rescue
+            include_rescue_outfits=include_rescue,
+            user_profile=user_profile
         )
         
         logger.info(f"[OrphanDetection] Complete - {result['orphanCount']} orphans ({result['orphanPercentage']:.1f}%)")
@@ -1428,7 +1457,6 @@ async def get_enriched_gaps(
         
         # First run normal gap analysis
         from methods.style_dna import StyleDNAModel
-        from api.models import UserModel
         from methods.closet_analysis import ClosetGapAnalyzer
         
         style_dna_model = StyleDNAModel(db=db)
@@ -1446,13 +1474,25 @@ async def get_enriched_gaps(
             user_preferences=user_preferences
         )
         
+        # Load styling profile for personalized gap enrichment
+        user_profile = None
+        if USE_STYLING_PROFILE:
+            styling_data = load_styling_profile(user_id, db=db, user_model=user_model)
+            if styling_data.get("has_profile"):
+                user_profile = {
+                    "style_dials": styling_data.get("style_dials"),
+                    "color_palette": styling_data.get("color_palette"),
+                    "fit_preferences": styling_data.get("fit_preferences")
+                }
+        
         # Enrich with outfit projections
         from methods.wardrobe_integration import StrategicGapRecommender
         recommender = StrategicGapRecommender()
         enriched_report = recommender.enrich_gaps_with_outfit_projections(
-            user_id=user_id,
             gap_report=gap_report,
-            db=db
+            user_id=user_id,
+            db=db,
+            user_profile=user_profile
         )
         
         logger.info(f"[EnrichedGaps] Complete - {len(enriched_report['gaps'])} gaps with projections")
