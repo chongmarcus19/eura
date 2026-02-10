@@ -1288,16 +1288,7 @@ async def score_item_integration(
     Score how well an item integrates with the existing wardrobe.
     Returns integration score, viable outfit count, and recommendations.
     """
-    import os
     from api.schemas import IntegrationScoreRequest, IntegrationScoreResponse
-    
-    # Check feature flag
-    use_wardrobe_integration = os.getenv('USE_WARDROBE_INTEGRATION', 'false').lower() == 'true'
-    if not use_wardrobe_integration:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Wardrobe integration feature not enabled"
-        )
     
     try:
         user_id = current_user["user_id"]
@@ -1409,16 +1400,6 @@ async def detect_orphan_items(
     """
     Detect orphan items (low outfit count) and suggest rescue outfits.
     """
-    import os
-    
-    # Check feature flag
-    use_wardrobe_integration = os.getenv('USE_WARDROBE_INTEGRATION', 'false').lower() == 'true'
-    if not use_wardrobe_integration:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Wardrobe integration feature not enabled"
-        )
-    
     try:
         user_id = current_user["user_id"]
         logger.info(f"[OrphanDetection] User: {user_id}, Threshold: {threshold}, IncludeRescue: {include_rescue}")
@@ -1489,16 +1470,6 @@ async def get_enriched_gaps(
     Get closet gaps enriched with outfit unlock projections.
     Shows how many new outfits each gap item could unlock.
     """
-    import os
-    
-    # Check feature flag
-    use_wardrobe_integration = os.getenv('USE_WARDROBE_INTEGRATION', 'false').lower() == 'true'
-    if not use_wardrobe_integration:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Wardrobe integration feature not enabled"
-        )
-    
     try:
         user_id = current_user["user_id"]
         logger.info(f"[EnrichedGaps] User: {user_id}")
