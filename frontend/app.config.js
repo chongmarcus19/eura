@@ -27,9 +27,15 @@ export default {
         NSSpeechRecognitionUsageDescription: "Mira uses speech recognition to understand your styling requests and questions.",
         ITSAppUsesNonExemptEncryption: false,
         NSAppTransportSecurity: {
-          // Allow HTTP connections for both local development and EC2
           NSAllowsLocalNetworking: true,
-          NSAllowsArbitraryLoads: true
+          NSAllowsArbitraryLoads: true,
+          NSExceptionDomains: {
+            "203.0.113.10": {
+              NSExceptionAllowsInsecureHTTPLoads: true,
+              NSIncludesSubdomains: true,
+              NSTemporaryExceptionAllowsInsecureHTTPLoads: true,
+            },
+          },
         },
         CFBundleURLTypes: [
           {
