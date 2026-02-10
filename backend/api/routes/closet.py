@@ -24,6 +24,7 @@ from api.schemas import (
     LifecycleState, UpdateLifecycleStateRequest
 )
 from api.auth import get_current_user
+from api.models import UserModel
 from services.storage.closet_db import ClosetDatabase
 from services.llm import OpenAIClient
 from services.clothing_taxonomy import classify_clothing_item
@@ -31,6 +32,9 @@ from services.computer_vision import (
     generate_image_embedding,
     generate_text_embedding
 )
+from services.styling_profile import load_styling_profile
+from methods.generation import USE_STYLING_PROFILE
+from utils.cache import bump_closet_version
 
 logger = logging.getLogger(__name__)
 
@@ -440,6 +444,9 @@ async def create_item(
             request.purchase_date, request.purchase_price, request.notes, formality,
             item_id
         ))
+
+    # Invalidate integration cache for this user's closet
+    bump_closet_version(current_user["user_id"])
     
     # Get created item
     item = db.get_item(item_id)
@@ -725,6 +732,9 @@ async def delete_item(
         )
     
     db.delete_item(item_id)
+
+    # Invalidate integration cache for this user's closet
+    bump_closet_version(current_user["user_id"])
     
     logger.info(f"Item deleted: {item_id}")
     
@@ -773,6 +783,9 @@ async def update_item_lifecycle(
             detail=str(e),
             headers={"X-Error-Code": "INVALID_LIFECYCLE_TRANSITION"}
         )
+
+    # Invalidate integration cache for this user's closet
+    bump_closet_version(current_user["user_id"])
     
     base_url = f"{req.url.scheme}://{req.url.netloc}"
     
@@ -1260,3 +1273,280 @@ async def get_closet_gaps(
             detail=str(e),
             headers={"X-Error-Code": "GAP_ANALYSIS_FAILED"}
         )
+
+
+# ============================================
+# WARDROBE INTEGRATION ENDPOINTS
+# ============================================
+
+@router.post("/integration-score")
+async def score_item_integration(
+    request: Request,
+    current_user: Dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Score how well an item integrates with the existing wardrobe.
+    Returns integration score, viable outfit count, and recommendations.
+    """
+    from api.schemas import IntegrationScoreRequest, IntegrationScoreResponse
+    
+    try:
+        user_id = current_user["user_id"]
+        body = await request.json()
+        req = IntegrationScoreRequest(**body)
+        
+        logger.info(f"[IntegrationScore] User: {user_id}, ItemID: {req.item_id}, Target: {req.target_outfit_count}")
+        
+        # Build candidate item
+        if req.item_id:
+            # Use existing item
+            item = db.get_item(req.item_id)
+            if not item:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Item {req.item_id} not found"
+                )
+            candidate_item = item
+        elif req.hypothetical_item:
+            # Build hypothetical item
+            hyp = req.hypothetical_item
+            candidate_item = {
+                'item_id': 'HYPOTHETICAL',
+                'category': hyp.category,
+                'color': hyp.color,
+                'semantic_data': {
+                    'formality': hyp.formality or 5,
+                    'vibes': hyp.vibes or [],
+                    'tone': hyp.tone or 'neutral',
+                    'pattern': hyp.pattern or 'solid',
+                    'material': hyp.material or 'cotton',
+                    'base_type': hyp.base_type or hyp.category.lower()
+                }
+            }
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Must provide either itemId or hypotheticalItem"
+            )
+        
+        # Load styling profile for personalized scoring
+        user_profile = None
+        if USE_STYLING_PROFILE:
+            user_model = UserModel(db=db)
+            styling_data = load_styling_profile(user_id, db=db, user_model=user_model)
+            if styling_data.get("has_profile"):
+                user_profile = {
+                    "style_dials": styling_data.get("style_dials"),
+                    "color_palette": styling_data.get("color_palette"),
+                    "fit_preferences": styling_data.get("fit_preferences")
+                }
+        
+        # Run integration scoring (FIX: correct parameter order)
+        from methods.wardrobe_integration import IntegrationScorer
+        import time
+        
+        scorer = IntegrationScorer()
+        start_time = time.perf_counter()
+        
+        result = scorer.score_item_integration(
+            candidate_item=candidate_item,
+            user_id=user_id,
+            db=db,
+            user_profile=user_profile,
+            target_outfit_count=req.target_outfit_count
+        )
+        
+        elapsed_ms = (time.perf_counter() - start_time) * 1000
+        
+        # Monitoring: Log metrics
+        logger.info(
+            f"[IntegrationScore] Complete - "
+            f"Score: {result['integrationScore']:.2f}, "
+            f"Outfits: {result['viableOutfitCount']}, "
+            f"Target Met: {result['targetMet']}, "
+            f"Confidence: {result.get('confidence', 'N/A')}, "
+            f"Latency: {elapsed_ms:.1f}ms"
+        )
+        
+        # Monitoring: Track score distribution
+        score = result['integrationScore']
+        score_bucket = f"{int(score * 10) / 10:.1f}-{min(1.0, int(score * 10) / 10 + 0.1):.1f}"
+        logger.info(f"[Metrics] integration_score_distribution score_range={score_bucket}")
+        logger.info(f"[Metrics] integration_latency_ms value={elapsed_ms:.1f}")
+        
+        return {
+            "success": True,
+            "data": result,
+            "message": f"Integration score: {result['integrationScore']:.2f}"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[IntegrationScore] Failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e),
+            headers={"X-Error-Code": "INTEGRATION_SCORE_FAILED"}
+        )
+
+
+@router.get("/orphans")
+async def detect_orphan_items(
+    include_rescue: bool = Query(True, alias="includeRescue"),
+    threshold: int = Query(2, ge=0, le=10),
+    current_user: Dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Detect orphan items (low outfit count) and suggest rescue outfits.
+    """
+    try:
+        user_id = current_user["user_id"]
+        logger.info(f"[OrphanDetection] User: {user_id}, Threshold: {threshold}, IncludeRescue: {include_rescue}")
+        
+        # Load styling profile for personalized rescue suggestions
+        user_profile = None
+        if USE_STYLING_PROFILE:
+            user_model = UserModel(db=db)
+            styling_data = load_styling_profile(user_id, db=db, user_model=user_model)
+            if styling_data.get("has_profile"):
+                user_profile = {
+                    "style_dials": styling_data.get("style_dials"),
+                    "color_palette": styling_data.get("color_palette"),
+                    "fit_preferences": styling_data.get("fit_preferences")
+                }
+        
+        # Run orphan detection
+        from methods.wardrobe_integration import OrphanDetector
+        import time
+        
+        detector = OrphanDetector()
+        start_time = time.perf_counter()
+        
+        result = detector.detect_orphans(
+            user_id=user_id,
+            db=db,
+            threshold=threshold,
+            include_rescue_suggestions=include_rescue,
+            user_profile=user_profile
+        )
+        
+        elapsed_ms = (time.perf_counter() - start_time) * 1000
+        
+        # Monitoring: Log metrics
+        logger.info(
+            f"[OrphanDetection] Complete - "
+            f"Orphans: {result['orphanCount']}/{result['totalItems']} ({result['orphanPercentage']:.1f}%), "
+            f"Health: {result.get('healthVerdict', 'N/A')}, "
+            f"Latency: {elapsed_ms:.1f}ms"
+        )
+        
+        # Monitoring: Track orphan distribution
+        orphan_pct = result['orphanPercentage']
+        orphan_bucket = "high" if orphan_pct >= 25 else "medium" if orphan_pct >= 10 else "low"
+        logger.info(f"[Metrics] orphan_percentage_distribution bucket={orphan_bucket} value={orphan_pct:.1f}")
+        logger.info(f"[Metrics] orphan_detection_latency_ms value={elapsed_ms:.1f}")
+        
+        return {
+            "success": True,
+            "data": result,
+            "message": f"Found {result['orphanCount']} orphan items"
+        }
+        
+    except Exception as e:
+        logger.error(f"[OrphanDetection] Failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e),
+            headers={"X-Error-Code": "ORPHAN_DETECTION_FAILED"}
+        )
+
+
+@router.get("/gaps/enriched")
+async def get_enriched_gaps(
+    current_user: Dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get closet gaps enriched with outfit unlock projections.
+    Shows how many new outfits each gap item could unlock.
+    """
+    try:
+        user_id = current_user["user_id"]
+        logger.info(f"[EnrichedGaps] User: {user_id}")
+        
+        # First run normal gap analysis
+        from methods.style_dna import StyleDNAModel
+        from methods.closet_analysis import ClosetGapAnalyzer
+        
+        style_dna_model = StyleDNAModel(db=db)
+        style_dna = style_dna_model.get_style_dna(user_id)
+        
+        user_model = UserModel(db=db)
+        user = user_model.get_user_by_id(user_id)
+        user_preferences = user.get('preferences', {}) if user else {}
+        
+        analyzer = ClosetGapAnalyzer()
+        gap_report = analyzer.analyze_closet_gaps(
+            user_id=user_id,
+            db=db,
+            style_dna=style_dna,
+            user_preferences=user_preferences
+        )
+        
+        # Load styling profile for personalized gap enrichment
+        user_profile = None
+        if USE_STYLING_PROFILE:
+            styling_data = load_styling_profile(user_id, db=db, user_model=user_model)
+            if styling_data.get("has_profile"):
+                user_profile = {
+                    "style_dials": styling_data.get("style_dials"),
+                    "color_palette": styling_data.get("color_palette"),
+                    "fit_preferences": styling_data.get("fit_preferences")
+                }
+        
+        # Enrich with outfit projections
+        from methods.wardrobe_integration import StrategicGapRecommender
+        import time
+        
+        recommender = StrategicGapRecommender()
+        start_time = time.perf_counter()
+        
+        enriched_report = recommender.enrich_gaps_with_outfit_projections(
+            gap_report=gap_report,
+            user_id=user_id,
+            db=db,
+            user_profile=user_profile
+        )
+        
+        elapsed_ms = (time.perf_counter() - start_time) * 1000
+        
+        # Monitoring: Log metrics
+        total_gaps = len(enriched_report['gaps'])
+        enriched_gaps = sum(1 for g in enriched_report['gaps'] if g.get('outfitUnlockCount', 0) > 0)
+        avg_unlock = sum(g.get('outfitUnlockCount', 0) for g in enriched_report['gaps']) / max(total_gaps, 1)
+        
+        logger.info(
+            f"[EnrichedGaps] Complete - "
+            f"Total Gaps: {total_gaps}, "
+            f"Enriched: {enriched_gaps}, "
+            f"Avg Unlock: {avg_unlock:.1f} outfits, "
+            f"Latency: {elapsed_ms:.1f}ms"
+        )
+        
+        logger.info(f"[Metrics] gap_enrichment_latency_ms value={elapsed_ms:.1f}")
+        logger.info(f"[Metrics] gap_avg_outfit_unlock value={avg_unlock:.1f}")
+        
+        return {
+            "success": True,
+            "data": enriched_report,
+            "message": f"Analyzed {len(enriched_report['gaps'])} strategic gaps"
+        }
+        
+    except Exception as e:
+        logger.error(f"[EnrichedGaps] Failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e),
+            headers={"X-Error-Code": "ENRICHED_GAPS_FAILED"}
+        )
+

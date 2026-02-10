@@ -659,3 +659,77 @@ class ClosetDatabase:
                 UPDATE outfits SET preview_image = %s WHERE outfit_id = %s
             """, (preview_image, outfit_id))
             return cursor.rowcount > 0
+    
+    # ==================== WARDROBE INTEGRATION ====================
+    
+    def get_items_by_category(
+        self,
+        user_id: str,
+        category: str,
+        lifecycle_states: List[str] = None
+    ) -> List[Dict]:
+        """
+        Lightweight query for category filtering (wardrobe integration).
+        Excludes image_data and embeddings for performance.
+        
+        Args:
+            user_id: User's UUID
+            category: Category to filter (e.g., "pants", "top")
+            lifecycle_states: List of states to include (default: ["ACTIVE"])
+        
+        Returns:
+            List of item dicts without images/embeddings
+        """
+        if lifecycle_states is None:
+            lifecycle_states = ["ACTIVE"]
+        
+        query = """
+            SELECT item_id, category, color, style, semantic_data, subcategory,
+                   name, formality, item_type, created_at
+            FROM closet_items
+            WHERE user_id = %s AND category = %s
+        """
+        params = [user_id, category]
+        
+        # Add lifecycle filter
+        if lifecycle_states:
+            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            query += f" AND lifecycle_state IN ({placeholders})"
+            params.extend(lifecycle_states)
+        
+        query += " ORDER BY created_at DESC"
+        
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            return [dict(row) for row in cursor.fetchall()]
+    
+    def get_item_outfit_counts(self, user_id: str) -> List[Dict]:
+        """
+        Get outfit appearance count for all user items.
+        Single SQL query with LEFT JOIN to include items with 0 appearances.
+        
+        Args:
+            user_id: User's UUID
+        
+        Returns:
+            List of items with outfit_count field:
+            [{"item_id": "...", "category": "...", "outfit_count": 3}, ...]
+        """
+        query = """
+            SELECT ci.item_id, ci.category, ci.color, ci.semantic_data, ci.name,
+                   ci.subcategory, ci.formality, ci.item_type,
+                   COUNT(oi.outfit_id) as outfit_count
+            FROM closet_items ci
+            LEFT JOIN outfit_items oi ON ci.item_id = oi.item_id
+            LEFT JOIN outfits o ON (oi.outfit_id = o.outfit_id AND o.user_id = %s)
+            WHERE ci.user_id = %s AND ci.lifecycle_state = 'ACTIVE'
+            GROUP BY ci.item_id, ci.category, ci.color, ci.semantic_data, 
+                     ci.name, ci.subcategory, ci.formality, ci.item_type
+            ORDER BY outfit_count ASC, ci.created_at DESC
+        """
+        
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, (user_id, user_id))
+            return [dict(row) for row in cursor.fetchall()]

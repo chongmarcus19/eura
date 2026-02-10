@@ -1018,3 +1018,128 @@ def normalize_outfit_reasoning(raw_dict: Dict[str, Any], pipeline_score: Optiona
             }
 
     return result
+
+
+# ============================================
+# WARDROBE INTEGRATION SCHEMAS
+# ============================================
+
+class HypotheticalItem(BaseModel):
+    """Hypothetical clothing item for integration scoring"""
+    category: str
+    color: str
+    formality: Optional[int] = None
+    vibes: Optional[List[str]] = Field(default_factory=list)
+    tone: Optional[str] = None
+    pattern: Optional[str] = None
+    material: Optional[str] = None
+    base_type: Optional[str] = Field(None, alias="baseType")
+    
+    class Config:
+        populate_by_name = True
+
+
+class IntegrationScoreRequest(BaseModel):
+    """Request for item integration scoring"""
+    item_id: Optional[str] = Field(None, alias="itemId")
+    hypothetical_item: Optional[HypotheticalItem] = Field(None, alias="hypotheticalItem")
+    target_outfit_count: int = Field(5, alias="targetOutfitCount")
+    
+    class Config:
+        populate_by_name = True
+
+
+class ConflictAnalysis(BaseModel):
+    """Conflict analysis for low-scoring items"""
+    type: str  # "tone_mismatch", "formality_gap", "color_isolation"
+    severity: str  # "high", "medium", "low"
+    description: str
+    alternatives: List[str] = Field(default_factory=list)
+    
+    class Config:
+        populate_by_name = True
+
+
+class PreviewOutfit(BaseModel):
+    """Preview outfit with item IDs"""
+    items: List[str]
+    composite_score: float = Field(alias="compositeScore")
+    coherence_score: float = Field(alias="coherenceScore")
+    
+    class Config:
+        populate_by_name = True
+
+
+class IntegrationScoreResponse(BaseModel):
+    """Response for item integration scoring"""
+    integration_score: float = Field(alias="integrationScore")
+    viable_outfit_count: int = Field(alias="viableOutfitCount")
+    target_outfit_count: int = Field(alias="targetOutfitCount")
+    confidence: str  # "low", "medium", "high"
+    verdict: str  # "strong_integration", "moderate_integration", "weak_integration", "orphan_risk"
+    conflicts: List[ConflictAnalysis] = Field(default_factory=list)
+    preview_outfits: List[PreviewOutfit] = Field(default_factory=list, alias="previewOutfits")
+    error: Optional[str] = None
+    
+    class Config:
+        populate_by_name = True
+
+
+class OrphanItem(BaseModel):
+    """Orphan item with rescue suggestions"""
+    item_id: str = Field(alias="itemId")
+    outfit_count: int = Field(alias="outfitCount")
+    rescue_outfits: List[PreviewOutfit] = Field(default_factory=list, alias="rescueOutfits")
+    integration_score: float = Field(alias="integrationScore")
+    
+    class Config:
+        populate_by_name = True
+
+
+class OrphanDetectionResponse(BaseModel):
+    """Response for orphan detection"""
+    orphan_count: int = Field(alias="orphanCount")
+    total_items: int = Field(alias="totalItems")
+    orphan_percentage: float = Field(alias="orphanPercentage")
+    health_verdict: str = Field(alias="healthVerdict")  # "healthy", "attention_needed", "critical"
+    orphans: List[OrphanItem] = Field(default_factory=list)
+    confidence: str  # "low", "medium", "high"
+    
+    class Config:
+        populate_by_name = True
+
+
+class GapOutfitProjection(BaseModel):
+    """Outfit unlock projection for gap enrichment"""
+    prototype_id: str = Field(alias="prototypeId")
+    prototype_description: str = Field(alias="prototypeDescription")
+    outfit_unlock_count: int = Field(alias="outfitUnlockCount")
+    preview_outfits: List[PreviewOutfit] = Field(default_factory=list, alias="previewOutfits")
+    
+    class Config:
+        populate_by_name = True
+
+
+class EnrichedGap(BaseModel):
+    """Enriched gap with outfit projections"""
+    category: str
+    subcategory: Optional[str] = None
+    formality: Optional[str] = None
+    color: Optional[str] = None
+    priority: str  # "high", "medium", "low"
+    reason: str
+    projections: List[GapOutfitProjection] = Field(default_factory=list)
+    max_outfit_unlock: int = Field(alias="maxOutfitUnlock")
+    
+    class Config:
+        populate_by_name = True
+
+
+class EnrichedGapResponse(BaseModel):
+    """Response for enriched gap analysis"""
+    gaps: List[EnrichedGap] = Field(default_factory=list)
+    total_gaps: int = Field(alias="totalGaps")
+    confidence: str  # "low", "medium", "high"
+    
+    class Config:
+        populate_by_name = True
