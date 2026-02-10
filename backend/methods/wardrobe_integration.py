@@ -26,11 +26,12 @@ from utils.cache import (
 # Complementary category mappings (top ↔ bottom pairing)
 COMPLEMENTARY_CATEGORIES = {
     "top": ["pants", "skirt", "shorts", "jeans"],
-    "pants": ["top"],
-    "skirt": ["top"],
-    "shorts": ["top"],
-    "jeans": ["top"],
-    "dress": [],  # Standalone items
+    "pants": ["top", "shoes"],
+    "skirt": ["top", "shoes"],
+    "shorts": ["top", "shoes"],
+    "jeans": ["top", "shoes"],
+    "dress": ["shoes"],
+    "shoes": ["pants", "skirt", "shorts", "jeans", "dress"],
 }
 
 
