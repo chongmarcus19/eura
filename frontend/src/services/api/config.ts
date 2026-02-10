@@ -13,21 +13,11 @@ const getApiBaseUrl = (): string => {
     return envUrl;
   }
 
-  // Development defaults
-  if (__DEV__) {
-    if (Platform.OS === 'android') {
-      // Android emulator uses 10.0.2.2 to connect to host machine's localhost
-      return 'http://10.0.2.2:8000';
-    }
-    // iOS Simulator can use localhost directly
-    return 'http://localhost:8000';
-  }
-
-  // Production/fallback URL - Set EXPO_PUBLIC_API_URL environment variable to override
-  // Defaults to EC2 instance for team development
-  const fallbackUrl = 'http://203.0.113.10:8000';
-  console.warn('[API] Using fallback URL (set EXPO_PUBLIC_API_URL to override):', fallbackUrl);
-  return fallbackUrl;
+  // Default to EC2 instance for all environments
+  // When running iOS Simulator locally, we connect to the remote backend
+  const defaultUrl = 'http://203.0.113.10:8000';
+  console.log('[API] Using default API URL:', defaultUrl);
+  return defaultUrl;
 };
 
 // Backend API base URL
