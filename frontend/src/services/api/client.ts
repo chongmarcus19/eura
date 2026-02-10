@@ -4,8 +4,15 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import axios from 'axios';
 import { API_BASE_URL, API_TIMEOUT, DEFAULT_HEADERS, STORAGE_KEYS } from './config';
-import { ApiResponse } from './types';
+
+// Create axios instance
+const axiosClient = axios.create({
+  baseURL: API_BASE_URL,
+  timeout: API_TIMEOUT,
+  headers: DEFAULT_HEADERS,
+});
 
 // Token storage for current session
 let accessToken: string | null = null;
@@ -109,51 +116,49 @@ async function request<T>(
   } = {}
 ): Promise<T> {
   const { body, params, headers = {}, requireAuth = true } = options;
-  
-  const url = `${API_BASE_URL}${endpoint}${params ? buildQueryString(params) : ''}`;
-  
+
+  const url = `${endpoint}${params ? buildQueryString(params) : ''}`;
+
   const requestHeaders: Record<string, string> = {
-    ...DEFAULT_HEADERS,
     ...headers,
   };
-  
+
   // Add authorization header if required and token exists
   if (requireAuth && accessToken) {
     requestHeaders['Authorization'] = `Bearer ${accessToken}`;
   }
-  
-  try {
-    console.log(`[API] ${method} ${url}`);
-    console.log(`[API] Headers:`, JSON.stringify(requestHeaders));
-    console.log(`[API] Body:`, body ? JSON.stringify(body) : 'none');
 
-    const response = await fetch(url, {
+  try {
+    console.log(`[API] ${method} ${API_BASE_URL}${url}`);
+
+    const response = await axiosClient.request({
       method,
+      url,
+      data: body,
       headers: requestHeaders,
-      body: body ? JSON.stringify(body) : undefined,
     });
-    
-    // Response received
-    
-    // Parse response
-    let data: any;
-    const contentType = response.headers.get('content-type');
-    if (contentType && contentType.includes('application/json')) {
-      data = await response.json();
-    } else {
-      data = await response.text();
+
+    const data = response.data;
+
+    // Return the data directly (backend wraps in success/data structure)
+    if (data && typeof data === 'object' && 'data' in data) {
+      return data.data as T;
     }
-    
-    // Handle errors
-    if (!response.ok) {
-      const errorMessage = data?.error || data?.message || `HTTP ${response.status}`;
+    return data as T;
+
+  } catch (error: any) {
+    console.error(`[API] Request error:`, error?.message);
+
+    // Handle axios error responses (4xx, 5xx)
+    if (error.response) {
+      const data = error.response.data;
+      const errorMessage = data?.error || data?.message || `HTTP ${error.response.status}`;
       const errorCode = data?.code;
-      
+
       // Handle 401 Unauthorized - token might be expired
-      if (response.status === 401 && requireAuth) {
+      if (error.response.status === 401 && requireAuth) {
         console.log('[API] 401 Unauthorized, attempting token refresh...');
-        
-        // Try to refresh token
+
         try {
           const refreshTokenValue = await AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
           if (!refreshTokenValue) {
@@ -161,82 +166,50 @@ async function request<T>(
             await clearTokens();
             throw new ApiError('Authentication required', 401, 'AUTH_REQUIRED');
           }
-          
-          const refreshResponse = await fetch(`${API_BASE_URL}/auth/refresh`, {
-            method: 'POST',
-            headers: DEFAULT_HEADERS,
-            body: JSON.stringify({ refreshToken: refreshTokenValue }),
+
+          const refreshResponse = await axiosClient.post('/auth/refresh', {
+            refreshToken: refreshTokenValue,
           });
-          
-          if (refreshResponse.ok) {
-            const refreshData = await refreshResponse.json();
-            const tokens = refreshData.data || refreshData;
-            
-            if (!tokens.accessToken || !tokens.refreshToken) {
-              console.error('[API] Invalid refresh response:', refreshData);
-              await clearTokens();
-              throw new ApiError('Token refresh failed', 401, 'AUTH_REFRESH_FAILED');
-            }
-            
-            await setTokens(tokens.accessToken, tokens.refreshToken);
-            console.log('[API] Token refreshed successfully, retrying request...');
-            
-            // Retry the original request with new token
-            requestHeaders['Authorization'] = `Bearer ${tokens.accessToken}`;
-            const retryResponse = await fetch(url, {
-              method,
-              headers: requestHeaders,
-              body: body ? JSON.stringify(body) : undefined,
-            });
-            
-            if (retryResponse.ok) {
-              const contentType = retryResponse.headers.get('content-type');
-              let retryData: any;
-              if (contentType && contentType.includes('application/json')) {
-                retryData = await retryResponse.json();
-              } else {
-                retryData = await retryResponse.text();
-              }
-              
-              if (retryData && typeof retryData === 'object' && 'data' in retryData) {
-                return retryData.data as T;
-              }
-              return retryData as T;
-            } else {
-              // Retry also failed
-              const retryError = await retryResponse.text();
-              console.error('[API] Retry request failed:', retryError);
-            }
-          } else {
-            const refreshError = await refreshResponse.text();
-            console.error('[API] Token refresh request failed:', refreshError);
+
+          const tokens = refreshResponse.data?.data || refreshResponse.data;
+
+          if (!tokens.accessToken || !tokens.refreshToken) {
+            console.error('[API] Invalid refresh response:', refreshResponse.data);
             await clearTokens();
+            throw new ApiError('Token refresh failed', 401, 'AUTH_REFRESH_FAILED');
           }
+
+          await setTokens(tokens.accessToken, tokens.refreshToken);
+          console.log('[API] Token refreshed successfully, retrying request...');
+
+          // Retry the original request with new token
+          const retryResponse = await axiosClient.request({
+            method,
+            url,
+            data: body,
+            headers: { ...requestHeaders, 'Authorization': `Bearer ${tokens.accessToken}` },
+          });
+
+          const retryData = retryResponse.data;
+          if (retryData && typeof retryData === 'object' && 'data' in retryData) {
+            return retryData.data as T;
+          }
+          return retryData as T;
         } catch (refreshError) {
           console.error('[API] Token refresh exception:', refreshError);
           await clearTokens();
           throw new ApiError('Session expired. Please log in again.', 401, 'AUTH_SESSION_EXPIRED');
         }
       }
-      
-      throw new ApiError(errorMessage, response.status, errorCode, data?.details);
-    }
-    
-    // Return the data directly (backend wraps in success/data structure)
-    if (data && typeof data === 'object' && 'data' in data) {
-      return data.data as T;
-    }
-    return data as T;
-    
-  } catch (error: any) {
-    console.error(`[API] Fetch error:`, error);
-    console.error(`[API] Error name: ${error.name}, message: ${error.message}`);
 
+      throw new ApiError(errorMessage, error.response.status, errorCode, data?.details);
+    }
+
+    // Network error (no response received)
     if (error instanceof ApiError) {
       throw error;
     }
 
-    // Network error
     throw new ApiError(
       error.message || 'Network request failed',
       0,
@@ -251,16 +224,16 @@ async function request<T>(
 export const http = {
   get: <T>(endpoint: string, params?: Record<string, any>, requireAuth = true) =>
     request<T>('GET', endpoint, { params, requireAuth }),
-    
+
   post: <T>(endpoint: string, body?: any, requireAuth = true) =>
     request<T>('POST', endpoint, { body, requireAuth }),
-    
+
   put: <T>(endpoint: string, body?: any, requireAuth = true) =>
     request<T>('PUT', endpoint, { body, requireAuth }),
-    
+
   patch: <T>(endpoint: string, body?: any, requireAuth = true) =>
     request<T>('PATCH', endpoint, { body, requireAuth }),
-    
+
   delete: <T>(endpoint: string, requireAuth = true) =>
     request<T>('DELETE', endpoint, { requireAuth }),
 };
