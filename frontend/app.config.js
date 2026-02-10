@@ -67,7 +67,6 @@ export default {
     },
     plugins: [
       "@livekit/react-native-expo-plugin",
-      "@config-plugins/react-native-webrtc",
       "expo-camera",
       "expo-av",
       [
