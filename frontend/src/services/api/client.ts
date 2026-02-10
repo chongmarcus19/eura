@@ -122,20 +122,18 @@ async function request<T>(
     requestHeaders['Authorization'] = `Bearer ${accessToken}`;
   }
   
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), API_TIMEOUT);
-  
   try {
     console.log(`[API] ${method} ${url}`);
-    
+    console.log(`[API] Headers:`, JSON.stringify(requestHeaders));
+    console.log(`[API] Body:`, body ? JSON.stringify(body) : 'none');
+
     const response = await fetch(url, {
       method,
       headers: requestHeaders,
       body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
     });
     
-    clearTimeout(timeoutId);
+    // Response received
     
     // Parse response
     let data: any;
@@ -231,16 +229,13 @@ async function request<T>(
     return data as T;
     
   } catch (error: any) {
-    clearTimeout(timeoutId);
-    
-    if (error.name === 'AbortError') {
-      throw new ApiError('Request timed out', 408, 'TIMEOUT');
-    }
-    
+    console.error(`[API] Fetch error:`, error);
+    console.error(`[API] Error name: ${error.name}, message: ${error.message}`);
+
     if (error instanceof ApiError) {
       throw error;
     }
-    
+
     // Network error
     throw new ApiError(
       error.message || 'Network request failed',
