@@ -1352,7 +1352,11 @@ async def score_item_integration(
         
         # Run integration scoring (FIX: correct parameter order)
         from methods.wardrobe_integration import IntegrationScorer
+        import time
+        
         scorer = IntegrationScorer()
+        start_time = time.perf_counter()
+        
         result = scorer.score_item_integration(
             candidate_item=candidate_item,
             user_id=user_id,
@@ -1361,7 +1365,23 @@ async def score_item_integration(
             target_outfit_count=req.target_outfit_count
         )
         
-        logger.info(f"[IntegrationScore] Complete - Score: {result['integrationScore']:.2f}, Outfits: {result['viableOutfitCount']}")
+        elapsed_ms = (time.perf_counter() - start_time) * 1000
+        
+        # Monitoring: Log metrics
+        logger.info(
+            f"[IntegrationScore] Complete - "
+            f"Score: {result['integrationScore']:.2f}, "
+            f"Outfits: {result['viableOutfitCount']}, "
+            f"Target Met: {result['targetMet']}, "
+            f"Confidence: {result.get('confidence', 'N/A')}, "
+            f"Latency: {elapsed_ms:.1f}ms"
+        )
+        
+        # Monitoring: Track score distribution
+        score = result['integrationScore']
+        score_bucket = f"{int(score * 10) / 10:.1f}-{min(1.0, int(score * 10) / 10 + 0.1):.1f}"
+        logger.info(f"[Metrics] integration_score_distribution score_range={score_bucket}")
+        logger.info(f"[Metrics] integration_latency_ms value={elapsed_ms:.1f}")
         
         return {
             "success": True,
@@ -1417,7 +1437,11 @@ async def detect_orphan_items(
         
         # Run orphan detection
         from methods.wardrobe_integration import OrphanDetector
+        import time
+        
         detector = OrphanDetector()
+        start_time = time.perf_counter()
+        
         result = detector.detect_orphans(
             user_id=user_id,
             db=db,
@@ -1426,7 +1450,21 @@ async def detect_orphan_items(
             user_profile=user_profile
         )
         
-        logger.info(f"[OrphanDetection] Complete - {result['orphanCount']} orphans ({result['orphanPercentage']:.1f}%)")
+        elapsed_ms = (time.perf_counter() - start_time) * 1000
+        
+        # Monitoring: Log metrics
+        logger.info(
+            f"[OrphanDetection] Complete - "
+            f"Orphans: {result['orphanCount']}/{result['totalItems']} ({result['orphanPercentage']:.1f}%), "
+            f"Health: {result.get('healthVerdict', 'N/A')}, "
+            f"Latency: {elapsed_ms:.1f}ms"
+        )
+        
+        # Monitoring: Track orphan distribution
+        orphan_pct = result['orphanPercentage']
+        orphan_bucket = "high" if orphan_pct >= 25 else "medium" if orphan_pct >= 10 else "low"
+        logger.info(f"[Metrics] orphan_percentage_distribution bucket={orphan_bucket} value={orphan_pct:.1f}")
+        logger.info(f"[Metrics] orphan_detection_latency_ms value={elapsed_ms:.1f}")
         
         return {
             "success": True,
@@ -1497,7 +1535,11 @@ async def get_enriched_gaps(
         
         # Enrich with outfit projections
         from methods.wardrobe_integration import StrategicGapRecommender
+        import time
+        
         recommender = StrategicGapRecommender()
+        start_time = time.perf_counter()
+        
         enriched_report = recommender.enrich_gaps_with_outfit_projections(
             gap_report=gap_report,
             user_id=user_id,
@@ -1505,7 +1547,23 @@ async def get_enriched_gaps(
             user_profile=user_profile
         )
         
-        logger.info(f"[EnrichedGaps] Complete - {len(enriched_report['gaps'])} gaps with projections")
+        elapsed_ms = (time.perf_counter() - start_time) * 1000
+        
+        # Monitoring: Log metrics
+        total_gaps = len(enriched_report['gaps'])
+        enriched_gaps = sum(1 for g in enriched_report['gaps'] if g.get('outfitUnlockCount', 0) > 0)
+        avg_unlock = sum(g.get('outfitUnlockCount', 0) for g in enriched_report['gaps']) / max(total_gaps, 1)
+        
+        logger.info(
+            f"[EnrichedGaps] Complete - "
+            f"Total Gaps: {total_gaps}, "
+            f"Enriched: {enriched_gaps}, "
+            f"Avg Unlock: {avg_unlock:.1f} outfits, "
+            f"Latency: {elapsed_ms:.1f}ms"
+        )
+        
+        logger.info(f"[Metrics] gap_enrichment_latency_ms value={elapsed_ms:.1f}")
+        logger.info(f"[Metrics] gap_avg_outfit_unlock value={avg_unlock:.1f}")
         
         return {
             "success": True,

@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import threading
 import time
 from collections import OrderedDict
 from typing import Any, Dict, Optional
+
+logger = logging.getLogger(__name__)
 
 
 class LRUCacheTTL:
@@ -19,18 +22,27 @@ class LRUCacheTTL:
         self.ttl_seconds = ttl_seconds
         self._lock = threading.Lock()
         self._store: OrderedDict[str, tuple[float, Any]] = OrderedDict()
+        # Monitoring: Track cache stats
+        self._hits = 0
+        self._misses = 0
 
     def get(self, key: str) -> Optional[Any]:
         now = time.time()
         with self._lock:
             if key not in self._store:
+                self._misses += 1
+                self._log_cache_stats()
                 return None
             expires_at, value = self._store.get(key, (0, None))
             if expires_at < now:
                 self._store.pop(key, None)
+                self._misses += 1
+                self._log_cache_stats()
                 return None
             # LRU update
             self._store.move_to_end(key)
+            self._hits += 1
+            self._log_cache_stats()
             return value
 
     def set(self, key: str, value: Any) -> None:
@@ -41,6 +53,13 @@ class LRUCacheTTL:
             # Evict LRU
             while len(self._store) > self.max_items:
                 self._store.popitem(last=False)
+    
+    def _log_cache_stats(self) -> None:
+        """Log cache hit rate every 100 accesses."""
+        total = self._hits + self._misses
+        if total > 0 and total % 100 == 0:
+            hit_rate = (self._hits / total) * 100
+            logger.info(f"[Metrics] cache_hit_rate value={hit_rate:.1f}% hits={self._hits} misses={self._misses}")
 
     def delete_prefix(self, prefix: str) -> int:
         removed = 0
