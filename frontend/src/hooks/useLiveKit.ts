@@ -4,7 +4,7 @@
  */
 
 import { useState, useCallback, useEffect } from 'react';
-import { registerGlobals } from '@livekit/react-native';
+import { registerGlobals, AudioSession } from '@livekit/react-native';
 import { Room, RoomEvent, Track, ConnectionState, VideoPresets } from 'livekit-client';
 import type { RemoteParticipant, LocalParticipant, RemoteTrackPublication, Participant } from 'livekit-client';
 import { getLiveKitToken } from '../services/livekit';
@@ -85,6 +85,7 @@ export function useLiveKit(): UseLiveKitReturn {
       if (room) {
         room.disconnect();
       }
+      AudioSession.stopAudioSession();
     };
   }, [room]);
 
@@ -92,6 +93,17 @@ export function useLiveKit(): UseLiveKitReturn {
     try {
       setConnectionStatus('connecting');
       setError(null);
+
+      // Configure and start iOS audio session (required for remote audio playback)
+      await AudioSession.configureAudio({
+        android: {
+          preferredOutputList: ['speaker'],
+        },
+        ios: {
+          defaultOutput: 'speaker',
+        },
+      });
+      await AudioSession.startAudioSession();
 
       // Get token from backend
       const { token, url } = await getLiveKitToken();
@@ -249,6 +261,7 @@ export function useLiveKit(): UseLiveKitReturn {
       await room.disconnect();
       setRoom(null);
     }
+    await AudioSession.stopAudioSession();
     setConnectionStatus('disconnected');
     setAgentState('idle');
     setAgentTranscript('');

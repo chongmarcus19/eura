@@ -25,6 +25,7 @@ export default {
         NSCameraUsageDescription: "Mira needs access to your camera to help you visualize and analyze your outfits.",
         NSMicrophoneUsageDescription: "Mira uses your microphone for voice commands and 'Hey Mira' wake word detection.",
         NSSpeechRecognitionUsageDescription: "Mira uses speech recognition to understand your styling requests and questions.",
+        UIBackgroundModes: ['audio'],
         ITSAppUsesNonExemptEncryption: false,
         NSAppTransportSecurity: {
           NSAllowsLocalNetworking: true,
@@ -65,6 +66,8 @@ export default {
       favicon: "./assets/favicon.png"
     },
     plugins: [
+      "@livekit/react-native-expo-plugin",
+      "@config-plugins/react-native-webrtc",
       "expo-camera",
       "expo-av",
       [
