@@ -1195,6 +1195,7 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
         # Normalize categories
         bottom_types = {'pants', 'shorts', 'skirt', 'trousers', 'jeans', 'bottoms'}
         top_types = {'shirt', 't-shirt', 'tee', 'blouse', 'top', 'top', 'sweater', 'hoodie'}
+        shoe_types = {'shoes', 'sneakers', 'boots', 'heels', 'sandals', 'loafers'}
         
         if category in bottom_types or any(bt in base_type for bt in bottom_types):
             if 'bottom' in categories_seen:
@@ -1206,6 +1207,11 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
                 # Multiple tops might be OK (layering) but penalize slightly
                 coherence_score -= 0.1
             categories_seen.append('top')
+        elif category in shoe_types or 'shoes' in base_type:
+            if 'shoes' in categories_seen:
+                logger.warning("Category collision: multiple shoes in outfit")
+                coherence_score -= 0.5  # Heavy penalty for two shoes
+            categories_seen.append('shoes')
     
     # Check formality spread (items should have similar formality)
     formalities = [s['item_formality'] for s in item_scores]
@@ -2646,7 +2652,8 @@ def create_outfit(
         all_required_categories.add('top')
     if targets['layers'].get('bottom', True):
         all_required_categories.add('pants')
-    # TODO: Add outer, shoes, accessories when DB supports them
+    if targets['layers'].get('shoes', True):
+        all_required_categories.add('shoes')
     
     # Determine which categories still need items (exclude locked ones)
     categories_to_fetch = list(all_required_categories - set(locked_items.keys()))
@@ -2662,9 +2669,15 @@ def create_outfit(
         display_name = (semantic.get('display_name') or item.get('name') or base_type or '').lower()
         
         # Items to exclude in cold weather
-        cold_exclusions = {'shorts', 't-shirt', 'tee', 'tank top', 'tank', 'sleeveless', 'sandals', 'flip flops', 'short sleeve'}
+        cold_exclusions = {
+            'shorts', 't-shirt', 'tee', 'tank top', 'tank', 'sleeveless',
+            'sandals', 'flip flops', 'slides', 'open toe', 'short sleeve'
+        }
         # Items to exclude in hot weather  
-        hot_exclusions = {'coat', 'parka', 'heavy jacket', 'wool', 'fleece', 'puffer', 'down jacket'}
+        hot_exclusions = {
+            'coat', 'parka', 'heavy jacket', 'wool', 'fleece', 'puffer',
+            'down jacket', 'heavy boot', 'hiking boot', 'rain boot'
+        }
         
         # Check base_type FIRST (most reliable), then display_name
         check_text = f"{base_type} {display_name}"
@@ -2919,6 +2932,28 @@ def create_outfit(
     
     # Sort by composite score and take top N
     candidate_outfits.sort(key=lambda x: x['composite_score'], reverse=True)
+
+    # Phase 2: Match best shoe to each top-K outfit
+    shoe_candidates = categories.get('shoes', [])
+    if shoe_candidates:
+        for outfit in candidate_outfits[:top_n_candidates * 3]:
+            best_shoe = None
+            best_shoe_score = -1
+            for shoe in shoe_candidates:
+                trial_items = outfit['item_details'] + [shoe]
+                trial_score = score_outfit_against_targets(trial_items, targets, user_profile)
+                if trial_score['composite_score'] > best_shoe_score:
+                    best_shoe = shoe
+                    best_shoe_score = trial_score['composite_score']
+            if best_shoe:
+                outfit['items'].append(best_shoe['item_id'])
+                outfit['item_details'].append(best_shoe)
+                outfit['target_scores'] = score_outfit_against_targets(
+                    outfit['item_details'], targets, user_profile
+                )
+                outfit['composite_score'] = outfit['target_scores']['composite_score']
+        # Re-sort after shoe addition
+        candidate_outfits.sort(key=lambda x: x['composite_score'], reverse=True)
     
     # Step 5.5: Pre-filter with scorecard (OPTIONAL - gated by feature flag)
     # Build anchor_item_ids set for recency exemption
