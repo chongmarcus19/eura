@@ -14,6 +14,11 @@ import './ItemCard.css';
 
 const ItemCard = ({ item, onLike, onExpand }) => {
   const [isLiked, setIsLiked] = useState(false);
+  const integrationScore = item.integration_score;
+  const hasScore = integrationScore !== null && integrationScore !== undefined;
+  const isGoodFit = hasScore && integrationScore >= 0.7;
+  const isDecentFit = hasScore && integrationScore >= 0.5;
+  const outfitUnlockCount = item.outfit_unlock_count || 0;
   
   const handleLike = (e) => {
     e.stopPropagation();
@@ -63,6 +68,25 @@ const ItemCard = ({ item, onLike, onExpand }) => {
           <span className="gap-icon">🎯</span>
           <span className="gap-text">{item.gap_title}</span>
         </div>
+
+        {/* Integration score badge (gap mode only) */}
+        {item.mode === 'gap' && hasScore && (
+          <div className="integration-badge">
+            {isGoodFit && (
+              <span className="badge badge-success">✓ Great Fit</span>
+            )}
+            {!isGoodFit && isDecentFit && (
+              <span className="badge badge-warning">Good Match</span>
+            )}
+          </div>
+        )}
+
+        {/* Outfit unlock count */}
+        {outfitUnlockCount > 0 && (
+          <div className="outfit-unlock">
+            <span className="badge badge-info">Unlocks {outfitUnlockCount} outfits</span>
+          </div>
+        )}
         
         {/* Actions */}
         <div className="item-actions">

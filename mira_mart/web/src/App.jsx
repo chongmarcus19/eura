@@ -25,9 +25,20 @@ function App() {
   });
   const [selectedItem, setSelectedItem] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [mode, setMode] = useState('gap');
+  const [closetSize, setClosetSize] = useState(0);
+  const [gapCount, setGapCount] = useState(0);
+  const [overallScore, setOverallScore] = useState(0);
   
   // Load feed data
   useEffect(() => {
+    // Extract token from URL or localStorage
+    const urlParams = new URLSearchParams(window.location.search);
+    const token = urlParams.get('token') || localStorage.getItem('mira_token');
+    if (token) {
+      ApiService.setAuthToken(token);
+      localStorage.setItem('mira_token', token);
+    }
     loadFeed();
   }, [filters]);
   
@@ -35,11 +46,16 @@ function App() {
     setLoading(true);
     try {
       const response = await ApiService.getFeed(filters);
-      if (response.success) {
-        setItems(response.items);
+      if (response.success && response.data) {
+        setItems(response.data.items || []);
+        setMode(response.data.mode || 'gap');
+        setClosetSize(response.data.closet_size || 0);
+        setGapCount(response.data.gap_count || 0);
+        setOverallScore(response.data.overall_score || 0);
+        // Keep old filter structure for now
         setAvailableFilters({
-          gaps: response.filters.available_gaps,
-          brands: response.filters.available_brands
+          gaps: [],
+          brands: []
         });
       }
     } catch (error) {
@@ -73,8 +89,15 @@ function App() {
       {/* Header */}
       <header className="app-header">
         <div className="header-content">
-          <h1 className="logo">Mira Mart</h1>
-          <p className="tagline">Discover items that complete your wardrobe</p>
+          <h1 className="logo">
+            {mode === 'starter' ? 'Build Your Foundation' : 'Strengthen Your Wardrobe'}
+          </h1>
+          <p className="tagline">
+            {mode === 'starter' 
+              ? 'Add more items to your closet to unlock personalized recommendations'
+              : `${gapCount} gaps found • Score: ${overallScore}/100`
+            }
+          </p>
         </div>
       </header>
       

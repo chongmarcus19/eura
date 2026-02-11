@@ -1,15 +1,14 @@
-"""
-Mira Mart - Mock Closet Data
-
-Realistic closet items matching the Mira closet_items schema.
-Used for compatibility matching in V1.
-"""
-
-from typing import List, Dict, Any
-import uuid
+"""DEPRECATED: Mock closet replaced by real Mira backend closet."""
 
 
-# Mock closet items following the actual Mira schema
+def get_user_closet(user_id: str = "mock-user-001"):
+    raise NotImplementedError("Use MiraClient.get_closet_items() instead")
+
+
+def get_closet_item(item_id: str):
+    raise NotImplementedError("Use MiraClient.get_closet_items() instead")
+
+
 MOCK_CLOSET_ITEMS = [
     {
         "item_id": str(uuid.uuid4()),
