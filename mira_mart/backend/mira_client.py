@@ -7,7 +7,7 @@ import requests
 
 logger = logging.getLogger(__name__)
 
-MIRA_BACKEND_URL = os.getenv("MIRA_BACKEND_URL", "https://api.mirafashion.com")
+MIRA_BACKEND_URL = os.getenv("MIRA_BACKEND_URL", "http://localhost:8000")
 TIMEOUT = 10
 
 
