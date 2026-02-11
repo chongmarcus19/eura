@@ -1,11 +1,12 @@
-"""
-Mira Mart - Gap Definitions (V1)
+"""DEPRECATED: Gaps now come from main Mira backend via mira_client.py"""
 
-Hardcoded outfit gaps for discovery.
-Each gap defines what's missing from a typical wardrobe.
-"""
 
-from typing import List, Dict, Any
+def get_all_gaps():
+    raise NotImplementedError("Use MiraClient.get_gaps() instead")
+
+
+def get_gap_by_id(gap_id):
+    raise NotImplementedError("Use MiraClient.get_enriched_gaps() instead")
 
 
 class GapDefinition:

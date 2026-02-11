@@ -1,223 +1,189 @@
-"""
-Mira Mart - Feed API Extension
+"""Feed API — two-mode feed (starter / gap)."""
 
-Provides item-first feed endpoints with filtering capabilities.
-"""
+import logging
+from typing import Dict, List, Any
 
 from flask import jsonify, request
-import logging
-from typing import List, Dict, Any
 
-from gaps import WARDROBE_GAPS, get_gap_by_id
-from mock_closet import get_user_closet
-from search_service import SearchService
-from compatibility import get_compatible_closet_items
+try:
+    from .gap_mapper import map_gap_to_query, gap_to_hypothetical, get_starter_essentials
+    from .mira_client import MiraClient
+    from .search_service import SearchService
+except ImportError:
+    from gap_mapper import map_gap_to_query, gap_to_hypothetical, get_starter_essentials
+    from mira_client import MiraClient
+    from search_service import SearchService
 
 logger = logging.getLogger(__name__)
+search = SearchService()
+
+MODE_THRESHOLD = 20
 
 
-def get_all_items_for_feed(max_items_per_gap: int = 15) -> List[Dict[str, Any]]:
-    """
-    Fetch all items across all gaps for the feed.
-    
-    Args:
-        max_items_per_gap: Maximum items to fetch per gap (default: 15 for testing)
-    
-    Returns:
-        List of enriched item dictionaries
-    """
-    search_service = SearchService()
-    all_items = []
-    closet_items = get_user_closet()
-    
-    for gap in WARDROBE_GAPS:
-        # Search for products
-        products = search_service.search_products(
-            query=gap.get_search_query(),
-            brands=gap.brands,
-            max_results=max_items_per_gap
+def get_auth_token() -> str | None:
+    auth = request.headers.get("Authorization", "")
+    if auth.startswith("Bearer "):
+        return auth[7:]
+    return None
+
+
+def determine_mode(client: MiraClient) -> tuple:
+    count = client.get_closet_count()
+    mode = "gap" if count >= MODE_THRESHOLD else "starter"
+    return mode, count
+
+
+def build_starter_feed(client: MiraClient, max_per_essential: int = 3) -> Dict[str, Any]:
+    gap_report = client.get_gaps()
+    next_purchases = gap_report.get("nextPurchases", [])
+    gender = gap_report.get("stats", {}).get("gender", "male")
+
+    essentials = get_starter_essentials(next_purchases, gender=gender)
+    items: List[Dict[str, Any]] = []
+
+    for essential in essentials:
+        products = search.search_products(
+            query=essential["query"],
+            max_results=max_per_essential
         )
-        
-        # Enrich each product with gap and compatibility data
         for product in products:
-            # Add gap metadata
-            product['gap_id'] = gap.gap_id
-            product['gap_title'] = gap.title
-            product['category'] = gap.category
-            product['color'] = gap.color
-            
-            # Find compatible closet items
-            compatible = get_compatible_closet_items(
-                product=product,
-                closet_items=closet_items,
-                max_items=5
-            )
-            
-            # Add compatibility data
-            product['closet_matches'] = [
-                {
-                    'id': item['item_id'],
-                    'description': item['description'],
-                    'brand': item['brand'],
-                    'image_url': item['image_url'],
-                    'compatibility_score': item['compatibility_score'],
-                    'match_reason': item['match_reason']
-                }
-                for item in compatible
-            ]
-            
-            # Add tags based on category and style
-            tags = []
-            if gap.category:
-                tags.append(gap.category)
-            if gap.color:
-                tags.append(gap.color)
-            
-            # Add style tags based on brand
-            if product.get('brand') in ['Nike', 'Adidas', 'Champion']:
-                tags.append('casual')
-                tags.append('athletic')
-            elif product.get('brand') in ['Calvin Klein', "Macy's"]:
-                tags.append('formal')
-                tags.append('professional')
+            product["gap_id"] = essential["label"].lower().replace(" ", "-")
+            product["gap_title"] = essential["label"]
+            product["mode"] = "starter"
+            product["integration_score"] = None
+            product["outfit_unlock_count"] = None
+            product["best_pairings"] = []
+        items.extend(products)
+
+    return {
+        "mode": "starter",
+        "item_count": len(items),
+        "closet_size": gap_report.get("stats", {}).get("totalItems", 0),
+        "items": items,
+        "message": "Build your foundation — these essentials go with everything"
+    }
+
+
+def build_gap_feed(client: MiraClient, max_per_gap: int = 3, score_top_n: int = 2) -> Dict[str, Any]:
+    enriched = client.get_enriched_gaps()
+    gaps = enriched.get("gaps", [])
+    stats = enriched.get("stats", {})
+    items: List[Dict[str, Any]] = []
+
+    for gap in gaps[:8]:
+        query = map_gap_to_query(gap)
+        products = search.search_products(query=query, max_results=max_per_gap)
+
+        hypothetical = gap_to_hypothetical(gap)
+
+        for i, product in enumerate(products):
+            product["gap_id"] = gap.get("type", "unknown")
+            product["gap_title"] = gap.get("description", "")[:60]
+            product["gap_severity"] = gap.get("severity", "medium")
+            product["outfit_unlock_count"] = gap.get("outfitUnlockCount", 0)
+            product["mode"] = "gap"
+
+            if i < score_top_n:
+                try:
+                    score_result = client.score_integration(hypothetical)
+                    product["integration_score"] = score_result.get("integrationScore")
+                    product["viable_outfits"] = score_result.get("viableOutfitCount")
+                    product["verdict"] = score_result.get("verdict")
+                    product["best_pairings"] = score_result.get("previewOutfits", [])[:3]
+                except Exception as e:
+                    logger.warning(f"Integration scoring failed for gap {gap.get('type')}: {e}")
+                    product["integration_score"] = None
+                    product["best_pairings"] = []
             else:
-                tags.append('casual')
+                product["integration_score"] = None
+                product["best_pairings"] = []
+
+        items.extend(products)
             
-            product['tags'] = tags
-            product['is_unique'] = False  # Can be enhanced with analysis later
-            
-            all_items.append(product)
-    
-    return all_items
+    return {
+        "mode": "gap",
+        "item_count": len(items),
+        "closet_size": stats.get("totalItems", 0),
+        "gap_count": len(gaps),
+        "overall_score": enriched.get("overallScore", 0),
+        "items": items,
+        "message": f"Found {len(gaps)} gaps to strengthen your wardrobe"
+    }
 
 
-def filter_items(
-    items: List[Dict[str, Any]],
-    gap_ids: List[str] = None,
-    brands: List[str] = None,
-    unique_only: bool = False
-) -> List[Dict[str, Any]]:
-    """
-    Filter items based on criteria.
-    
-    Args:
-        items: List of items to filter
-        gap_ids: Filter by gap IDs
-        brands: Filter by brands
-        unique_only: Show only unique/statement pieces
-    
-    Returns:
-        Filtered list of items
-    """
-    filtered = items
-    
-    # Filter by gap
-    if gap_ids:
-        filtered = [item for item in filtered if item.get('gap_id') in gap_ids]
-    
-    # Filter by brand
-    if brands:
-        filtered = [item for item in filtered if item.get('brand') in brands]
-    
-    # Filter by unique
-    if unique_only:
-        filtered = [item for item in filtered if item.get('is_unique')]
-    
-    return filtered
+def get_item_detail(client: MiraClient, product: dict, gap: dict) -> Dict[str, Any]:
+    hypothetical = gap_to_hypothetical(gap)
+    try:
+        score_result = client.score_integration(hypothetical)
+        product["integration_score"] = score_result.get("integrationScore")
+        product["viable_outfits"] = score_result.get("viableOutfitCount")
+        product["verdict"] = score_result.get("verdict")
+        product["best_pairings"] = score_result.get("previewOutfits", [])
+        product["confidence"] = score_result.get("confidence", "medium")
+    except Exception as e:
+        logger.warning(f"Detail scoring failed: {e}")
+    return product
 
 
 def register_feed_routes(app):
-    """Register feed-related routes with Flask app"""
-    
+    """Register feed-related routes with Flask app."""
+
     @app.route('/api/feed', methods=['GET'])
     def api_get_feed():
-        """
-        Get all items for the feed with optional filters.
-        
-        Query params:
-            gaps: Comma-separated gap IDs
-            brands: Comma-separated brand names
-            unique: 'true' to show only unique items
-            max_per_gap: Maximum items per gap (default: 15)
-        
-        Returns:
-            JSON with items array and metadata
-        """
         try:
-            # Parse query parameters
-            gap_filter = request.args.get('gaps')
-            gap_ids = gap_filter.split(',') if gap_filter else None
-            
-            brand_filter = request.args.get('brands')
-            brands = brand_filter.split(',') if brand_filter else None
-            
-            unique_only = request.args.get('unique', '').lower() == 'true'
-            max_per_gap = int(request.args.get('max_per_gap', 15))
-            
-            # Get all items
-            items = get_all_items_for_feed(max_items_per_gap=max_per_gap)
-            
-            # Apply filters
-            filtered_items = filter_items(
-                items=items,
-                gap_ids=gap_ids,
-                brands=brands,
-                unique_only=unique_only
-            )
-            
-            # Get unique values for filter options
-            all_gaps = list(set(item['gap_id'] for item in items))
-            all_brands = list(set(item['brand'] for item in items))
-            
-            return jsonify({
-                "success": True,
-                "items": filtered_items,
-                "count": len(filtered_items),
-                "total_items": len(items),
-                "filters": {
-                    "available_gaps": all_gaps,
-                    "available_brands": sorted(all_brands),
-                    "applied_gaps": gap_ids or [],
-                    "applied_brands": brands or [],
-                    "unique_only": unique_only
-                }
-            })
+            token = get_auth_token()
+            if not token:
+                return jsonify({"error": "Authentication required"}), 401
+
+            client = MiraClient(token)
+            max_per_gap = request.args.get('max_per_gap', 3, type=int)
+            mode, _ = determine_mode(client)
+
+            if mode == "starter":
+                result = build_starter_feed(client, max_per_essential=max_per_gap)
+            else:
+                result = build_gap_feed(client, max_per_gap=max_per_gap)
+
+            return jsonify({"success": True, "data": result})
         except Exception as e:
             logger.error(f"Error getting feed: {e}")
-            return jsonify({
-                "success": False,
-                "error": str(e)
-            }), 500
+            return jsonify({"success": False, "error": str(e)}), 500
     
     @app.route('/api/feed/item/<product_id>', methods=['GET'])
     def api_get_feed_item(product_id):
-        """
-        Get details for a specific item in the feed.
-        
-        Args:
-            product_id: Product identifier
-        
-        Returns:
-            JSON with item details
-        """
         try:
-            # Get all items and find the matching one
-            items = get_all_items_for_feed()
-            item = next((i for i in items if i.get('product_id') == product_id), None)
-            
-            if not item:
-                return jsonify({
-                    "success": False,
-                    "error": "Item not found"
-                }), 404
-            
-            return jsonify({
-                "success": True,
-                "item": item
-            })
+            token = get_auth_token()
+            if not token:
+                return jsonify({"error": "Authentication required"}), 401
+
+            client = MiraClient(token)
+            mode, _ = determine_mode(client)
+
+            if mode == "starter":
+                feed = build_starter_feed(client)
+                items = feed.get("items", [])
+                item = next((i for i in items if i.get("product_id") == product_id), None)
+                if not item:
+                    return jsonify({"success": False, "error": "Item not found"}), 404
+                return jsonify({"success": True, "data": item})
+
+            enriched = client.get_enriched_gaps()
+            gaps = enriched.get("gaps", [])
+
+            for gap in gaps[:8]:
+                query = map_gap_to_query(gap)
+                products = search.search_products(query=query, max_results=5)
+                item = next((i for i in products if i.get("product_id") == product_id), None)
+                if item:
+                    item["gap_id"] = gap.get("type", "unknown")
+                    item["gap_title"] = gap.get("description", "")[:60]
+                    item["gap_severity"] = gap.get("severity", "medium")
+                    item["outfit_unlock_count"] = gap.get("outfitUnlockCount", 0)
+                    item["mode"] = "gap"
+                    item = get_item_detail(client, item, gap)
+                    return jsonify({"success": True, "data": item})
+
+            return jsonify({"success": False, "error": "Item not found"}), 404
         except Exception as e:
             logger.error(f"Error getting item {product_id}: {e}")
-            return jsonify({
-                "success": False,
-                "error": str(e)
-            }), 500
+            return jsonify({"success": False, "error": str(e)}), 500

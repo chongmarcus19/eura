@@ -1,17 +1,10 @@
-"""
-Mira Mart - Compatibility Matching Engine
-
-Simple category + color matching rules for V1.
-Determines which closet items work well with gap products.
-"""
-
-from typing import List, Dict, Any
-import logging
-
-logger = logging.getLogger(__name__)
+"""DEPRECATED: Use main backend integration scoring via MiraClient."""
 
 
-# Color compatibility rules (simplified for V1)
+def get_compatible_closet_items(product, closet_items, max_items: int = 5):
+    raise NotImplementedError("Use MiraClient.score_integration() instead")
+
+
 COLOR_COMPATIBILITY = {
     "white": ["black", "blue", "navy", "gray", "brown", "beige", "red", "green"],
     "black": ["white", "gray", "blue", "red", "beige", "brown"],
