@@ -105,6 +105,7 @@ export function ClosetScreen() {
     try {
       const response = await closetService.getItems({
         category: activeTab !== 'all' ? activeTab : undefined,
+        limit: 100,
       });
       setItems(response.items);
     } catch (err: any) {
