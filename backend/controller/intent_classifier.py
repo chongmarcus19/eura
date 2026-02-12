@@ -166,6 +166,13 @@ IMPORTANT (general):
 - If user asks "how do I look", "what do you think", "does this work" -> analyze_outfit (general feedback)
 - If user says "rate my outfit", "give me a score", "rate this" -> rate_outfit (explicit numerical rating)
 - If user shares emotions/personal things -> small_talk (e.g., "I'm nervous", "had a rough day")
+- IMPLICIT OUTFIT REQUESTS: If user mentions a specific context/occasion/activity AND a style/formality preference, treat as generate_outfit even without explicit "create outfit" or "what should I wear" language:
+  * "Just hanging out with friends this weekend, nothing fancy" → generate_outfit (occasion=casual, context=weekend hangout)
+  * "Going to the beach tomorrow" → generate_outfit (occasion=beach)
+  * "Meeting my parents for dinner, something nice" → generate_outfit (occasion=dinner, style=nice)
+  * "Heading to the gym after work" → generate_outfit (occasion=gym)
+  * "Got a date on Friday" → generate_outfit (occasion=date)
+  The key signal is: user describes WHERE they're going or WHAT they're doing. That implies they want outfit help.
 - If user asks fashion knowledge questions -> fashion_question (e.g., "what matches navy?", "how to wear blazers?")
 - "change the top", "switch the pants", "different shoes", "can you change the X" -> reject_item (user wants to REPLACE an item in the suggestion)
 - "something different", "try again", "another one", "more casual" -> refine_outfit (user wants a NEW outfit)

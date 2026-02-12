@@ -78,12 +78,11 @@ class ScorecardGates:
         items: List[ScorecardItemView]
     ) -> GateResult:
         """
-        Gate 1: Formality Spread > 3 levels.
-        
-        Triggers if outfit has items spanning more than 3 formality levels.
-        Note: Formality is constrained to 1-5 scale in our model,
-        so max possible spread is 4. Threshold of >3 means spread of 4 triggers.
-        
+        Gate 1: Formality Spread > 6 levels.
+
+        Triggers if outfit has items spanning more than 6 formality levels.
+        Formality uses 1-10 scale. Max possible spread is 9.
+
         Caps score at 3.0 (severe mismatch).
         
         Args:
@@ -106,7 +105,7 @@ class ScorecardGates:
         max_form = max(formalities)
         spread = max_form - min_form
         
-        triggered = spread > 3
+        triggered = spread > 6
         
         return GateResult(
             gate_name=GateName.FORMALITY_SPREAD,
@@ -256,8 +255,8 @@ class ScorecardGates:
             if is_sporty_category(item.category) or has_sporty_tags(item):
                 sporty_items.append(item.category)
             
-            # Check if formal
-            if formality >= 4:
+            # Check if formal (7+ on 1-10 scale)
+            if formality >= 7:
                 formal_items.append(f"{item.category} (formality={formality})")
         
         triggered = bool(sporty_items and formal_items)
@@ -284,24 +283,24 @@ class ScorecardGates:
     ) -> GateResult:
         """
         Gate 4: Occasion Formality Floor.
-        
+
         Triggers if outfit's average formality is significantly below what the occasion requires.
         This catches cases like wearing gym clothes to a formal event.
-        
-        Rules:
-        - If target formality is 5 (very formal) and outfit avg ≤ 2: cap at 2.0 (critical mismatch)
-        - If target formality is 4-5 and outfit avg ≤ 2: cap at 3.0 (severe underdressed)
-        - If absolute diff ≥ 2: cap at 5.0 (moderate underdressed)
-        
+
+        Rules (1-10 scale):
+        - If target formality >= 9 and outfit avg <= 4: cap at 2.0 (critical mismatch)
+        - If target formality >= 7 and outfit avg <= 4.5: cap at 3.0 (severe underdressed)
+        - If absolute diff >= 3.0: cap at 5.0 (moderate underdressed)
+
         Args:
             items: Outfit items
-            target_formality: Target formality level (1-5)
-            
+            target_formality: Target formality level (1-10)
+
         Returns:
             GateResult
         """
         formalities = [get_formality_value(item) for item in items]
-        
+
         if not formalities:
             return GateResult(
                 gate_name=GateName.OCCASION_FORMALITY_FLOOR,
@@ -309,12 +308,12 @@ class ScorecardGates:
                 score_cap=10.0,
                 reason="No items with formality data"
             )
-        
+
         avg_formality = sum(formalities) / len(formalities)
         formality_diff = target_formality - avg_formality
-        
-        # Critical: Very formal occasion (5) with athletic/casual wear (≤2)
-        if target_formality >= 5 and avg_formality <= 2:
+
+        # Critical: Very formal occasion (9-10) with athletic/casual wear (<=4)
+        if target_formality >= 9 and avg_formality <= 4:
             return GateResult(
                 gate_name=GateName.OCCASION_FORMALITY_FLOOR,
                 triggered=True,
@@ -330,10 +329,9 @@ class ScorecardGates:
                     'formalities': formalities
                 }
             )
-        
-        # Severe: Formal occasion (4-5) with casual wear (≤2.5)
-        # This catches t-shirts (formality 2) even when paired with slightly nicer pants
-        if target_formality >= 4 and avg_formality <= 2.5:
+
+        # Severe: Formal occasion (7+) with casual wear (<=4.5)
+        if target_formality >= 7 and avg_formality <= 4.5:
             return GateResult(
                 gate_name=GateName.OCCASION_FORMALITY_FLOOR,
                 triggered=True,
@@ -349,9 +347,9 @@ class ScorecardGates:
                     'formalities': formalities
                 }
             )
-        
-        # Moderate: Significant gap (≥1.5 levels) - tightened from 2
-        if formality_diff >= 1.5:
+
+        # Moderate: Significant gap (>=3.0 levels on 1-10 scale)
+        if formality_diff >= 3.0:
             return GateResult(
                 gate_name=GateName.OCCASION_FORMALITY_FLOOR,
                 triggered=True,
@@ -392,19 +390,19 @@ class ScorecardGates:
 
         Triggers if outfit is significantly OVERDRESSED for the occasion.
 
-        Hybrid approach per reviewers:
-        1. max-based: If target <= 2 AND max_formality >= 5 (tux-level item), definitely overdressed
-        2. avg-based: If avg_formality - target >= 2 AND min > target, uniform overdressing
+        Hybrid approach per reviewers (1-10 scale):
+        1. max-based: If target <= 4 AND max_formality >= 9 (tux-level item), definitely overdressed
+        2. avg-based: If avg_formality - target >= 3 AND min > target, uniform overdressing
         3. min-check: Only trigger avg-based if min_formality > target (intentional contrast OK)
 
         Example scenarios:
-        - Tuxedo at dive bar (target=2, max=5): TRIGGERS (max check)
-        - Blazer + jeans at brunch (target=2, min=2, avg=3): PASSES (intentional contrast)
-        - Full suit at casual coffee (target=2, min=4, avg=4): TRIGGERS (uniform overdressing)
+        - Tuxedo at dive bar (target=4, max=10): TRIGGERS (max check)
+        - Blazer + jeans at brunch (target=4, min=4, avg=6): PASSES (intentional contrast)
+        - Full suit at casual coffee (target=4, min=8, avg=8): TRIGGERS (uniform overdressing)
 
         Args:
             items: Outfit items
-            target_formality: Target formality level (1-5)
+            target_formality: Target formality level (1-10)
 
         Returns:
             GateResult
@@ -425,12 +423,12 @@ class ScorecardGates:
         overdressed_diff = avg_formality - target_formality
 
         # Check 1: Tux-level item on casual occasion
-        # target <= 2 (casual) AND any item at formality 5 (black-tie level)
-        if target_formality <= 2 and max_formality >= 5:
+        # target <= 4 (casual) AND any item at formality 9+ (black-tie level)
+        if target_formality <= 4 and max_formality >= 9:
             return GateResult(
                 gate_name=GateName.OCCASION_FORMALITY_CEILING,
                 triggered=True,
-                score_cap=3.0,  # Severe - tuxedo at dive bar is a 3 at best
+                score_cap=3.0,
                 reason=(
                     f"Severely overdressed: formal item (formality={max_formality}) "
                     f"at very casual occasion (target={target_formality})"
@@ -446,8 +444,8 @@ class ScorecardGates:
 
         # Check 2: Uniform overdressing (all items above target)
         # Only trigger if min_formality > target (no intentional contrast)
-        # AND avg significantly above target
-        if overdressed_diff >= 2 and min_formality > target_formality:
+        # AND avg significantly above target (3+ levels on 1-10 scale)
+        if overdressed_diff >= 3 and min_formality > target_formality:
             return GateResult(
                 gate_name=GateName.OCCASION_FORMALITY_CEILING,
                 triggered=True,

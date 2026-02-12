@@ -28,6 +28,16 @@ is_running() {
     pgrep -f "$1" > /dev/null
 }
 
+# Function to clear Python bytecode cache (ensures fresh code on restart)
+clear_python_cache() {
+    echo -e "${YELLOW}🧹 Clearing Python bytecode cache...${NC}"
+    find "$BACKEND_DIR" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null
+    find "$BACKEND_DIR" -type f -name "*.pyc" -delete 2>/dev/null
+    find "$LIVEKIT_DIR" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null
+    find "$LIVEKIT_DIR" -type f -name "*.pyc" -delete 2>/dev/null
+    echo -e "${GREEN}✅ Python cache cleared${NC}"
+}
+
 # Function to start backend server
 start_backend() {
     if is_running "uvicorn.*main:app"; then
@@ -66,11 +76,21 @@ start_agent() {
     fi
 }
 
-# Function to stop services
+# Function to stop services (waits for process to actually die)
 stop_backend() {
     if is_running "uvicorn.*main:app"; then
         echo -e "${YELLOW}🛑 Stopping backend server...${NC}"
         pkill -f "uvicorn.*main:app"
+        # Wait up to 5 seconds for process to die
+        for i in {1..10}; do
+            if ! is_running "uvicorn.*main:app"; then break; fi
+            sleep 0.5
+        done
+        # Force kill if still alive
+        if is_running "uvicorn.*main:app"; then
+            pkill -9 -f "uvicorn.*main:app"
+            sleep 1
+        fi
         echo -e "${GREEN}✅ Backend server stopped${NC}"
     else
         echo -e "${YELLOW}⚠️  Backend server not running${NC}"
@@ -81,6 +101,16 @@ stop_agent() {
     if is_running "python3.*agent.py"; then
         echo -e "${YELLOW}🛑 Stopping LiveKit agent...${NC}"
         pkill -f "python3.*agent.py"
+        # Wait up to 5 seconds for process to die
+        for i in {1..10}; do
+            if ! is_running "python3.*agent.py"; then break; fi
+            sleep 0.5
+        done
+        # Force kill if still alive
+        if is_running "python3.*agent.py"; then
+            pkill -9 -f "python3.*agent.py"
+            sleep 1
+        fi
         echo -e "${GREEN}✅ LiveKit agent stopped${NC}"
     else
         echo -e "${YELLOW}⚠️  LiveKit agent not running${NC}"
@@ -159,9 +189,9 @@ show_menu() {
     echo "  7) Start services + Build iOS app"
     echo "  8) Start services + Build iOS dev app"
     echo "  9) Show backend logs"
-    echo "  8) Show agent logs"
-    echo "  9) Start backend only"
-    echo " 10) Start agent only"
+    echo " 10) Show agent logs"
+    echo " 11) Start backend only"
+    echo " 12) Start agent only"
     echo "  0) Exit"
     echo ""
 }
@@ -186,7 +216,7 @@ if [ $# -eq 0 ]; then
             3)
                 stop_backend
                 stop_agent
-                sleep 1
+                clear_python_cache
                 start_backend
                 start_agent
                 check_status
@@ -222,11 +252,11 @@ if [ $# -eq 0 ]; then
             10)
                 show_logs agent
                 ;;
-            9)
+            11)
                 start_backend
                 check_status
                 ;;
-            10)
+            12)
                 start_agent
                 check_status
                 ;;
@@ -254,7 +284,7 @@ else
         restart)
             stop_backend
             stop_agent
-            sleep 1
+            clear_python_cache
             start_backend
             start_agent
             check_status

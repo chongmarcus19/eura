@@ -14,7 +14,7 @@ import sys
 backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
-from methods.retrieval import get_matching_items, get_item_by_id, get_closet_items, get_user_outfits
+from methods.retrieval import get_matching_items, get_semantic_candidates, get_item_by_id, get_closet_items, get_user_outfits
 from methods.rating import score_outfit_from_items
 from services.llm import OpenAIClient
 from services.computer_vision import tones_compatible, load_fashionclip_model, generate_text_embedding
@@ -52,6 +52,65 @@ if VARIABILITY_SEED:
 USE_STYLING_PROFILE = os.getenv('USE_STYLING_PROFILE', 'false').lower() == 'true'
 if USE_STYLING_PROFILE:
     logger.info("[STYLING_PROFILE] Feature enabled: outfit generation will use style dials, color palette, and fit preferences")
+
+
+# =============================================================================
+# OCCASION-AWARE SCORING WEIGHTS
+# =============================================================================
+# Each profile redistributes weights to prioritize what matters for that occasion type.
+# All profiles MUST sum to 1.0 — enforced at startup.
+OCCASION_WEIGHT_PROFILES = {
+    "athletic": {"formality": 0.20, "vibe": 0.40, "palette": 0.10, "weather": 0.15, "profile": 0.15},
+    "formal":   {"formality": 0.40, "vibe": 0.20, "palette": 0.15, "weather": 0.10, "profile": 0.15},
+    "date":     {"formality": 0.30, "vibe": 0.30, "palette": 0.15, "weather": 0.10, "profile": 0.15},
+    "outdoor":  {"formality": 0.15, "vibe": 0.30, "palette": 0.15, "weather": 0.25, "profile": 0.15},
+    "default":  {"formality": 0.30, "vibe": 0.30, "palette": 0.20, "weather": 0.10, "profile": 0.10},
+}
+
+# Occasion keyword → profile mapping
+OCCASION_TO_PROFILE = {
+    "gym": "athletic", "workout": "athletic", "exercise": "athletic", "run": "athletic",
+    "yoga": "athletic", "training": "athletic", "sport": "athletic",
+    "formal": "formal", "wedding": "formal", "gala": "formal", "interview": "formal",
+    "business": "formal", "meeting": "formal", "presentation": "formal",
+    "date": "date", "dinner": "date", "evening": "date", "cocktail": "date",
+    "hike": "outdoor", "hiking": "outdoor", "camping": "outdoor", "outdoor": "outdoor",
+    "beach": "outdoor", "picnic": "outdoor",
+}
+
+# Startup validation
+for _profile_name, _weights in OCCASION_WEIGHT_PROFILES.items():
+    _total = sum(_weights.values())
+    assert abs(_total - 1.0) < 1e-6, f"Weight profile '{_profile_name}' sums to {_total}, must be 1.0"
+
+
+def get_occasion_weight_profile(occasion: str) -> Dict[str, float]:
+    """Resolve occasion string to a weight profile. Returns default if no match."""
+    occasion_lower = occasion.lower()
+    for keyword, profile_name in OCCASION_TO_PROFILE.items():
+        if keyword in occasion_lower:
+            logger.debug(f"[WEIGHTS] Occasion '{occasion}' matched keyword '{keyword}' -> profile '{profile_name}'")
+            return OCCASION_WEIGHT_PROFILES[profile_name].copy()
+    logger.debug(f"[WEIGHTS] Occasion '{occasion}' no keyword match -> default profile")
+    return OCCASION_WEIGHT_PROFILES["default"].copy()
+
+
+# Occasion → preferred clothing styles for semantic pool injection
+OCCASION_STYLES = {
+    "athletic": ["sporty", "athletic", "activewear"],
+    "formal":   ["formal", "professional", "classic", "elegant"],
+    "date":     ["smart_casual", "elegant", "polished", "classic"],
+    "outdoor":  ["sporty", "casual", "outdoor", "rugged"],
+    "default":  ["casual", "smart_casual"],
+}
+
+def _get_preferred_styles_for_occasion(occasion: str) -> List[str]:
+    """Map occasion to preferred clothing styles for semantic filtering."""
+    occasion_lower = occasion.lower()
+    for keyword, profile_name in OCCASION_TO_PROFILE.items():
+        if keyword in occasion_lower:
+            return OCCASION_STYLES.get(profile_name, OCCASION_STYLES["default"])
+    return OCCASION_STYLES["default"]
 
 
 # =============================================================================
@@ -220,14 +279,10 @@ def filter_candidates_with_scorecard(
         logger.warning(f"Scorecard modules not available: {e}. Skipping filter.")
         return candidates
     
-    # Ensure targets has 'formality' on 1-5 scale for scorecard gates
-    # Generation uses 'target_formality' on 1-10 scale, so convert it
+    # Ensure targets has 'formality' on 1-10 scale for scorecard gates
     scorecard_targets = dict(targets)  # Copy to avoid mutation
     if 'formality' not in scorecard_targets and 'target_formality' in scorecard_targets:
-        # Convert 1-10 scale to 1-5 scale: divide by 2, round, clamp
-        target_formality_10 = scorecard_targets['target_formality']
-        scorecard_targets['formality'] = max(1, min(5, round(target_formality_10 / 2)))
-        logger.info(f"[SCORECARD] Converted target_formality {target_formality_10} -> formality {scorecard_targets['formality']}")
+        scorecard_targets['formality'] = scorecard_targets['target_formality']  # Already 1-10
     
     gates = ScorecardGates()
     penalties = ScorecardPenalties()
@@ -545,7 +600,8 @@ CRITICAL RULES:
   "weather": "<Hot/Warm/Mild/Cool/Cold>",
   "anchor_category": "<'top' | 'pants' | null - which category should anchor this outfit?",
   "anchor_confidence": <float 0.0-1.0 - how confident? 0.7-0.9=strong contextual clue, 0.4-0.6=weak, <0.4=no preference>,
-  "anchor_reason": "<brief explanation like 'formal_occasion', 'athletic_activity'>"
+  "anchor_reason": "<brief explanation like 'formal_occasion', 'athletic_activity'>",
+  "explicit_color_requested": <bool - true ONLY if the user explicitly mentioned a specific color in their request, e.g. "red outfit", "something in blue", "all black". False if colors are just inferred from occasion/style.>
 }
 
 NOTE: For anchor_category, suggest 'top' if tops/shirts should define the look, 'pants' if bottoms should define the look, or null if no clear preference. Do NOT try to detect explicit garment mentions (e.g., 'jeans', 'sweater') - that's handled separately."""
@@ -665,7 +721,10 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
                 targets['anchor_confidence'] = 0.0
             
             targets['anchor_reason'] = result.get('anchor_reason', '')
-            
+
+            # Explicit color request detection (from LLM, not palette heuristic)
+            targets['explicit_color_requested'] = bool(result.get('explicit_color_requested', False))
+
             logger.info(f"Inferred targets: formality={targets['target_formality']}, "
                        f"vibes={targets['target_vibes']}, risk={targets['risk_tolerance']}, "
                        f"weather={targets['weather']}, outer={targets['layers'].get('outer')}, "
@@ -715,9 +774,31 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
     
     target_formality = targets.get('target_formality', 5)
     formality_diff = abs(item_formality - target_formality)
-    # Score: 1.0 if exact match, 0.0 if 10 points away
-    formality_score = max(0.0, 1.0 - (formality_diff / 5.0))
-    
+
+    # For athletic occasions, use a tighter formality tolerance.
+    # diff=2 (hoodie vs tank top) should create meaningful score separation,
+    # not the 0.4 gap from the default scale which CLIP similarity easily overcomes.
+    # Tighter scale: diff=1→0.67, diff=2→0.33, diff=3→0.0
+    # Default scale: diff=1→0.80, diff=2→0.60, diff=3→0.40
+    occasion = targets.get('occasion', '').lower()
+    is_athletic = any(kw in occasion for kw in
+                      ['gym', 'workout', 'athletic', 'exercise', 'sport', 'training', 'yoga', 'run'])
+    formality_scale = 3.0 if is_athletic else 5.0
+    formality_score = max(0.0, 1.0 - (formality_diff / formality_scale))
+
+    # For shoes in elevated occasions (date, formal), sharpen formality discrimination.
+    # Sneakers (score=0.4) → 0.25, loafers (score=1.0) → 1.0: widens the gap so
+    # profile preference for casual footwear can't overcome formality deficit.
+    item_cat = item.get('category', '').lower()
+    if item_cat == 'shoes':
+        occasion_profile = None
+        for kw, pn in OCCASION_TO_PROFILE.items():
+            if kw in occasion:
+                occasion_profile = pn
+                break
+        if occasion_profile in ('formal', 'date'):
+            formality_score = formality_score ** 1.5
+
     # 2. Vibe alignment (how many target vibes does item match?)
     # Use explicit vibes from semantic_data if available, otherwise fall back to inference
     if 'vibes' in semantic and isinstance(semantic['vibes'], list):
@@ -978,23 +1059,26 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
         weather_score = 0.5  # Mild weather - anything goes
     
     # Composite score (weighted average)
-    # When styling profile is active with a color palette, redistribute weights
-    # to include biological color matching as a new dimension.
+    # Start with occasion-aware base weights
+    occasion = targets.get('occasion', '')
+    base_weights = get_occasion_weight_profile(occasion)
+    formality_weight = base_weights['formality']
+    vibe_weight = base_weights['vibe']
+    palette_weight = base_weights['palette']
+    weather_weight = base_weights['weather']
+    profile_weight = base_weights['profile']
+    color_palette_weight = 0.0  # Only enabled with styling profile
+
+    # Styling profile redistribution (overrides base if active)
     if USE_STYLING_PROFILE and user_profile and user_profile.get('color_palette'):
-        formality_weight = 0.25
-        vibe_weight = 0.25
-        palette_weight = 0.15       # Request colors (reduced from 0.20)
-        color_palette_weight = 0.15  # Biological colors (NEW)
-        profile_weight = 0.10
-        weather_weight = 0.10
-    else:
-        # Original weights (flag off or no palette data)
-        formality_weight = 0.30
-        vibe_weight = 0.30
-        palette_weight = 0.20
-        color_palette_weight = 0.0   # Not used
-        profile_weight = 0.10
-        weather_weight = 0.10
+        # Reduce each weight proportionally to make room for color_palette
+        color_palette_weight = 0.15
+        reduction = color_palette_weight / 5  # Spread reduction evenly
+        formality_weight -= reduction
+        vibe_weight -= reduction
+        palette_weight -= reduction
+        weather_weight -= reduction
+        profile_weight -= reduction
     
     # ANCHOR TYPE MODULATION: Adjust weights based on item's role
     # This happens when scoring items that will pair with an anchor
@@ -1018,37 +1102,41 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
     # Base items use default weights (versatility is the goal)
     
     # BOOST palette weight for explicit color requests
-    # Detected by:
-    # 1. Small palette (1-2 colors) = very explicit color request
-    # 2. First color is non-neutral (not black/white/grey) = user asked for specific color
+    # Detection is done by the LLM in infer_outfit_targets (not palette heuristics)
     neutral_colors = {'black', 'white', 'grey', 'gray', 'cream', 'beige', 'tan', 'navy'}
     primary_color = target_palette[0].lower() if target_palette else ''
-    
-    explicit_color_request = False
-    if len(target_palette) <= 2 and target_palette:
-        explicit_color_request = True
-    elif primary_color and primary_color not in neutral_colors:
-        # User asked for a specific non-neutral color like "red outfit"
-        explicit_color_request = True
-    
+    explicit_color_request = targets.get('explicit_color_requested', False)
+
     if explicit_color_request:
         # User explicitly asked for specific color(s) - boost palette importance
-        palette_weight = 0.30 if color_palette_weight == 0 else 0.30
-        color_palette_weight = 0.10 if color_palette_weight > 0 else 0.0
+        palette_weight = 0.30
         formality_weight = 0.20
         vibe_weight = 0.20
+        weather_weight = 0.10
+        if color_palette_weight > 0:
+            color_palette_weight = 0.10
+            profile_weight = 0.10
+        else:
+            color_palette_weight = 0.0
+            profile_weight = 0.20
     
-    # Safety check: ensure weights sum to 1.0 (within floating point tolerance)
-    # This prevents bugs from future weight reassignment changes
+    # Normalize weights to sum to 1.0 (prevents crashes from weight redistribution bugs)
     total_weight = (
-        formality_weight + vibe_weight + palette_weight + 
+        formality_weight + vibe_weight + palette_weight +
         color_palette_weight + profile_weight + weather_weight
     )
-    assert abs(total_weight - 1.0) < 0.01, (
-        f"Weights must sum to 1.0, got {total_weight:.3f}. "
-        f"formality={formality_weight}, vibe={vibe_weight}, palette={palette_weight}, "
-        f"color_palette={color_palette_weight}, profile={profile_weight}, weather={weather_weight}"
-    )
+    if total_weight > 0 and abs(total_weight - 1.0) > 1e-6:
+        logger.warning(
+            f"[SCORE] Weights summed to {total_weight:.3f}, normalizing. "
+            f"formality={formality_weight}, vibe={vibe_weight}, palette={palette_weight}, "
+            f"color_palette={color_palette_weight}, profile={profile_weight}, weather={weather_weight}"
+        )
+        formality_weight /= total_weight
+        vibe_weight /= total_weight
+        palette_weight /= total_weight
+        color_palette_weight /= total_weight
+        profile_weight /= total_weight
+        weather_weight /= total_weight
     
     base_composite = (
         formality_weight * formality_score +
@@ -2603,7 +2691,45 @@ def create_outfit(
                 top_k=15,  # Fetch more to allow type filtering
                 category=anchor_category
             )
-            
+
+            # Inject semantic candidates into anchor pool so anchor selection
+            # sees semantically appropriate items (e.g., tank tops for gym),
+            # not just visually similar ones from CLIP.
+            anchor_target_vibes = targets.get('target_vibes', [])
+            anchor_occasion = targets.get('occasion', '')
+            anchor_target_formality = targets.get('target_formality', 5)
+            anchor_preferred_styles = _get_preferred_styles_for_occasion(anchor_occasion)
+
+            anchor_semantic = get_semantic_candidates(
+                user_id=user_id,
+                category=anchor_category,
+                styles=anchor_preferred_styles,
+                vibes=anchor_target_vibes,
+                formality_min=max(1, anchor_target_formality - 2),
+                formality_max=min(10, anchor_target_formality + 2),
+                limit=20
+            )
+
+            # Merge: CLIP candidates keep their similarity, semantic-only get median
+            clip_sims = sorted([c.get('similarity', 0) for c in candidates])
+            anchor_median_sim = clip_sims[len(clip_sims) // 2] if clip_sims else 0.5
+            seen_ids = {str(c.get('item_id', '')) for c in candidates}
+            for item in candidates:
+                item['_retrieval_source'] = 'clip'
+            semantic_new = 0
+            for item in anchor_semantic:
+                if str(item.get('item_id', '')) not in seen_ids:
+                    item['similarity'] = anchor_median_sim
+                    item['_retrieval_source'] = 'semantic'
+                    candidates.append(item)
+                    seen_ids.add(str(item.get('item_id', '')))
+                    semantic_new += 1
+
+            logger.info(
+                f"[ANCHOR-RETRIEVAL] {anchor_category}: {len(candidates) - semantic_new} clip + "
+                f"{len(anchor_semantic)} semantic ({semantic_new} new) -> {len(candidates)} merged"
+            )
+
             if candidates:
                 # Get user's outfit history for identity classification
                 user_outfits = get_user_outfits(user_id, limit=20) if user_id else []
@@ -2710,13 +2836,59 @@ def create_outfit(
         # Fetch more candidates to filter by target alignment
         # Fetch extra when exclusions exist to compensate for filtered items
         fetch_count = 10 + len(excluded_item_ids) if excluded_item_ids else 10
-        candidates = get_matching_items(
+
+        # 1. CLIP embedding retrieval (existing)
+        clip_candidates = get_matching_items(
             user_id=user_id,
             target_embedding=reference_embedding,
             top_k=fetch_count,
             category=category
         )
-        
+        for item in clip_candidates:
+            item['_retrieval_source'] = 'clip'
+
+        # 2. Semantic pool injection — guarantee semantically appropriate items
+        #    are in the candidate pool even if FashionCLIP doesn't rank them highly
+        target_vibes = targets.get('target_vibes', [])
+        occasion_str = targets.get('occasion', '')
+        target_formality = targets.get('target_formality', 5)
+        preferred_styles = _get_preferred_styles_for_occasion(occasion_str)
+
+        semantic_candidates = get_semantic_candidates(
+            user_id=user_id,
+            category=category,
+            styles=preferred_styles,
+            vibes=target_vibes,
+            formality_min=max(1, target_formality - 2),
+            formality_max=min(10, target_formality + 2),
+            limit=20
+        )
+        for item in semantic_candidates:
+            item['_retrieval_source'] = 'semantic'
+
+        # 3. Union and dedup (CLIP candidates take priority for similarity score)
+        # Use median CLIP similarity for semantic-only items — makes them competitive
+        # without advantaging/disadvantaging them on the similarity axis.
+        clip_sims = sorted([item.get('similarity', 0) for item in clip_candidates])
+        median_sim = clip_sims[len(clip_sims) // 2] if clip_sims else 0.5
+
+        seen_ids = {str(item.get('item_id', '')) for item in clip_candidates}
+        candidates = list(clip_candidates)
+        semantic_new = 0
+        for item in semantic_candidates:
+            item_id_str = str(item.get('item_id', ''))
+            if item_id_str not in seen_ids:
+                item['similarity'] = median_sim
+                candidates.append(item)
+                seen_ids.add(item_id_str)
+                semantic_new += 1
+
+        logger.info(
+            f"[RETRIEVAL] {category}: {len(clip_candidates)} clip + "
+            f"{len(semantic_candidates)} semantic ({semantic_new} new) "
+            f"-> {len(candidates)} merged (median_sim={median_sim:.3f})"
+        )
+
         # Filter out excluded items (for refinement - "show me something different")
         if excluded_item_ids:
             original_count = len(candidates)

@@ -271,7 +271,7 @@ class ScorecardItemView(BaseModel):
     category: str = Field(description="Item category (normalized)")
     
     # Semantic descriptors (from semantic_data JSONB)
-    formality: Optional[int] = Field(None, ge=1, le=5)
+    formality: Optional[int] = Field(None, ge=1, le=10)
     vibe: Optional[str] = None
     color: Optional[str] = None
     secondary_color: Optional[str] = None
@@ -281,7 +281,7 @@ class ScorecardItemView(BaseModel):
     sleeve_length: Optional[str] = None
     neckline: Optional[str] = None
     material: Optional[str] = None
-    warmth: Optional[int] = Field(None, ge=1, le=5)
+    warmth: Optional[int] = Field(None, ge=1, le=10)
     weather_tags: List[str] = Field(default_factory=list)
     style_tags: List[str] = Field(default_factory=list)
     
@@ -304,21 +304,20 @@ class ScorecardItemView(BaseModel):
                 f"Keys present: {list(item.keys())}"
             )
         
-        # Clamp formality and warmth to valid range (1-5)
-        # Some legacy data may have values outside this range
+        # Clamp formality and warmth to valid range (1-10)
         raw_formality = semantic.get('formality')
         formality = None
         if raw_formality is not None:
             try:
-                formality = max(1, min(5, int(raw_formality)))
+                formality = max(1, min(10, int(raw_formality)))
             except (ValueError, TypeError):
                 formality = None
-        
+
         raw_warmth = semantic.get('warmth')
         warmth = None
         if raw_warmth is not None:
             try:
-                warmth = max(1, min(5, int(raw_warmth)))
+                warmth = max(1, min(10, int(raw_warmth)))
             except (ValueError, TypeError):
                 warmth = None
         

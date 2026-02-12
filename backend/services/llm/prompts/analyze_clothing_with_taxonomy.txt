@@ -8,7 +8,13 @@ Analyze this clothing item and extract the following attributes:
 6. **color_secondary**: Secondary color if present (or null)
 7. **pattern**: Pattern type (solid, striped, plaid, floral, graphic, etc.)
 8. **material**: Primary material (cotton, denim, wool, leather, synthetic, etc.)
-9. **formality**: Formality score 1-10 (1=gym wear, 5=casual, 10=formal/business)
+9. **formality**: Formality score 1-10. Scale anchors:
+   - 1-2: Gym wear, athletic tanks, running shorts, sports bras
+   - 3-4: T-shirts, hoodies, sweatpants, casual sneakers, flip-flops
+   - 5: Smart casual midpoint — clean jeans, polo shirts, casual boots
+   - 6-7: Button-downs, chinos, blazers, loafers, nice dresses
+   - 8-9: Suits, formal dresses, dress shoes, ties
+   - 10: Black-tie, tuxedos, evening gowns
 10. **occasion**: Appropriate occasions as comma-separated list (casual, work, athletic, formal, party, etc.)
 11. **season**: Suitable seasons as comma-separated list (spring, summer, fall, winter, all-season)
 12. **fit**: Fit type (slim, regular, loose, oversized, athletic)

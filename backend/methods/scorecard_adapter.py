@@ -140,16 +140,16 @@ def matches_category(item_category: str, target_category: str) -> bool:
     return False
 
 
-def get_formality_value(item: ScorecardItemView, default: int = 3) -> int:
+def get_formality_value(item: ScorecardItemView, default: int = 5) -> int:
     """
     Get formality value with fallback to default.
 
     Args:
         item: Normalized item
-        default: Default formality if not set (3 = neutral)
+        default: Default formality if not set (5 = neutral on 1-10 scale)
 
     Returns:
-        Formality value (1-5)
+        Formality value (1-10)
     """
     if item.formality is not None:
         return item.formality
@@ -157,16 +157,16 @@ def get_formality_value(item: ScorecardItemView, default: int = 3) -> int:
     return default
 
 
-def get_warmth_value(item: ScorecardItemView, default: int = 3) -> int:
+def get_warmth_value(item: ScorecardItemView, default: int = 5) -> int:
     """
     Get warmth value with fallback to default.
 
     Args:
         item: Normalized item
-        default: Default warmth if not set (3 = moderate)
+        default: Default warmth if not set (5 = moderate on 1-10 scale)
 
     Returns:
-        Warmth value (1-5)
+        Warmth value (1-10)
     """
     if item.warmth is not None:
         return item.warmth
@@ -277,62 +277,62 @@ def infer_formality_from_occasion(occasion: str) -> int:
         occasion: Event type (e.g., "Casual", "Business", "Formal Event")
 
     Returns:
-        Formality level (1-5)
+        Formality level (1-10 scale)
     """
     occasion_lower = occasion.lower().strip()
 
-    # Scored rules: (keywords_to_match, formality, specificity_score)
+    # Scored rules: (keywords_to_match, formality_1_10, specificity_score)
     # Higher specificity wins when multiple rules match
+    # Scale: 2=gym, 4=casual, 6=date/dinner, 8=business, 10=black-tie
     rules = [
         # High specificity (multi-keyword) - score 10
-        (['gym', 'workout'], 1, 10),
-        (['black', 'tie'], 5, 10),
-        (['dive', 'bar'], 2, 10),
-        (['job', 'interview'], 4, 10),
-        (['black', 'tie', 'funeral'], 5, 10),  # Rare but specific
-        (['state', 'funeral'], 5, 10),
-        (['garden', 'wedding'], 4, 10),        # Less formal than indoor
-        (['beach', 'wedding'], 3, 10),         # Even less formal
-        (['work', 'from', 'home'], 2, 10),     # Video calls - not 1
-        (['country', 'club'], 4, 10),
-        (['keynote', 'speaker'], 4, 10),       # Conference escalation
-        (['conference', 'gala'], 5, 10),
-        (['business', 'meeting'], 4, 8),
-        (['fine', 'dining'], 5, 8),
-        (['nice', 'dinner'], 4, 8),
-        (['fancy', 'dinner'], 4, 8),
-        (['date', 'night'], 3, 8),
-        (['bar', 'crawl'], 2, 8),
+        (['gym', 'workout'], 2, 10),
+        (['black', 'tie'], 10, 10),
+        (['dive', 'bar'], 4, 10),
+        (['job', 'interview'], 8, 10),
+        (['black', 'tie', 'funeral'], 10, 10),
+        (['state', 'funeral'], 10, 10),
+        (['garden', 'wedding'], 8, 10),
+        (['beach', 'wedding'], 6, 10),
+        (['work', 'from', 'home'], 4, 10),
+        (['country', 'club'], 8, 10),
+        (['keynote', 'speaker'], 8, 10),
+        (['conference', 'gala'], 10, 10),
+        (['business', 'meeting'], 8, 8),
+        (['fine', 'dining'], 10, 8),
+        (['nice', 'dinner'], 8, 8),
+        (['fancy', 'dinner'], 8, 8),
+        (['date', 'night'], 6, 8),
+        (['bar', 'crawl'], 4, 8),
         # Medium specificity (unambiguous single keywords) - score 5
-        (['workout'], 1, 5),
-        (['gym'], 1, 5),
-        (['athletic'], 1, 5),
-        (['exercise'], 1, 5),
-        (['formal'], 5, 5),
-        (['gala'], 5, 5),
-        (['wedding'], 5, 5),
-        (['cocktail'], 5, 5),
-        (['brunch'], 2, 5),
-        (['casual'], 2, 5),
-        (['pub'], 2, 5),
-        (['hangout'], 2, 5),
-        (['fancy'], 4, 5),
-        (['upscale'], 4, 5),
-        (['elegant'], 4, 5),
-        (['funeral'], 4, 5),                   # 4 by default, not 5
-        (['memorial'], 4, 5),
-        (['wfh'], 2, 5),                       # Video calls
-        (['remote'], 2, 5),                    # Remote work day
+        (['workout'], 2, 5),
+        (['gym'], 2, 5),
+        (['athletic'], 2, 5),
+        (['exercise'], 2, 5),
+        (['formal'], 10, 5),
+        (['gala'], 10, 5),
+        (['wedding'], 10, 5),
+        (['cocktail'], 10, 5),
+        (['brunch'], 4, 5),
+        (['casual'], 4, 5),
+        (['pub'], 4, 5),
+        (['hangout'], 4, 5),
+        (['fancy'], 8, 5),
+        (['upscale'], 8, 5),
+        (['elegant'], 8, 5),
+        (['funeral'], 8, 5),
+        (['memorial'], 8, 5),
+        (['wfh'], 4, 5),
+        (['remote'], 4, 5),
         # Low specificity (context-dependent) - score 3
-        # NOTE: 'work' removed per reviewer - too ambiguous
-        (['interview'], 4, 3),
-        (['presentation'], 4, 3),
-        (['meeting'], 4, 3),  # Could be casual or formal, but default formal
-        (['dinner'], 3, 3),
-        (['restaurant'], 3, 3),
-        (['bar'], 2, 3),
-        (['weekend'], 2, 3),
-        (['coffee'], 2, 3),
+        (['interview'], 8, 3),
+        (['presentation'], 8, 3),
+        (['meeting'], 8, 3),
+        (['dinner'], 6, 3),
+        (['restaurant'], 6, 3),
+        (['bar'], 4, 3),
+        (['weekend'], 4, 3),
+        (['coffee'], 4, 3),
     ]
 
     best_match = None
@@ -352,9 +352,9 @@ def infer_formality_from_occasion(occasion: str) -> int:
             f"(specificity={best_specificity})"
         )
     else:
-        logger.debug(f"Formality inference: '{occasion}' no match, defaulting to 3")
+        logger.debug(f"Formality inference: '{occasion}' no match, defaulting to 5")
 
-    return best_match if best_match is not None else 3  # Default: business casual
+    return best_match if best_match is not None else 5  # Default: smart casual midpoint
 
 
 def build_canonical_targets(
@@ -401,7 +401,7 @@ def build_canonical_targets(
         'season': season,
         'weather': weather_lower,  # Simple string for gates
         'weather_struct': weather_struct,  # Structured dict for LLM
-        'formality': formality,  # 1-5 scale
+        'formality': formality,  # 1-10 scale
         'target_vibes': [],
         'target_palette': []
     }

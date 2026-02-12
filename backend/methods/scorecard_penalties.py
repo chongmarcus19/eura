@@ -298,14 +298,14 @@ class ScorecardPenalties:
         Penalizes casual footwear at formal occasions, regardless of tags.
         This catches sneakers at formal events even without 'athletic' tag.
 
-        Per reviewer: Only trigger when target_formality >= 4 AND shoe formality <= 2.
+        Per reviewer: Only trigger when target_formality >= 7 AND shoe formality <= 4.
         Don't penalize for casual/creative contexts where sneakers are fine.
 
         Penalty: -1.0 for casual shoes at formal occasion.
 
         Args:
             items: Outfit items
-            target_formality: Target formality level (1-5), or None if not specified
+            target_formality: Target formality level (1-10), or None if not specified
 
         Returns:
             PenaltyResult
@@ -327,9 +327,9 @@ class ScorecardPenalties:
         shoe_formalities = [get_formality_value(s) for s in shoes]
         shoe_formality = min(shoe_formalities)
 
-        # Only check if we have a formal target context
+        # Only check if we have a formal target context (7+ on 1-10 scale)
         # Per reviewer: casual/creative contexts allow sneakers
-        if target_formality is None or target_formality < 4:
+        if target_formality is None or target_formality < 7:
             return PenaltyResult(
                 penalty_name=PenaltyName.FOOTWEAR_FORMALITY_MISMATCH,
                 triggered=False,
@@ -338,8 +338,8 @@ class ScorecardPenalties:
                 metadata={'shoe_formality': shoe_formality, 'target_formality': target_formality}
             )
 
-        # Casual shoes (formality <= 2) with formal context (>= 4)
-        if shoe_formality <= 2:
+        # Casual shoes (formality <= 4) with formal context (>= 7)
+        if shoe_formality <= 4:
             return PenaltyResult(
                 penalty_name=PenaltyName.FOOTWEAR_FORMALITY_MISMATCH,
                 triggered=True,

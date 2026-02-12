@@ -142,8 +142,8 @@ async def entrypoint(ctx: JobContext):
     except Exception as e:
         logger.warning(f"⚠️ STT warmup failed (will work on first real request): {e}")
     
-    # Create audio source for TTS output (must match OpenAI TTS: 48kHz mono)
-    audio_source = rtc.AudioSource(48000, 1)  # 48kHz mono
+    # Create audio source for TTS output (must match OpenAI TTS: 24kHz mono)
+    audio_source = rtc.AudioSource(24000, 1)  # 24kHz mono
     audio_track = rtc.LocalAudioTrack.create_audio_track("mira-voice", audio_source)
     await ctx.room.local_participant.publish_track(audio_track)
     logger.info("🔊 Audio track published")

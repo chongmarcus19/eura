@@ -180,6 +180,33 @@ def get_matching_items(
     return filtered_results
 
 
+# ==================== SEMANTIC RETRIEVAL ====================
+
+def get_semantic_candidates(
+    user_id: str,
+    category: str = None,
+    styles: list = None,
+    vibes: list = None,
+    formality_min: int = None,
+    formality_max: int = None,
+    limit: int = 20
+) -> List[Dict]:
+    """
+    Find items matching semantic criteria (style, vibes, formality range).
+    Complements get_matching_items() which uses pure embedding similarity.
+    """
+    db = _get_db()
+    return db.search_items_semantic(
+        user_id=user_id,
+        category=category,
+        styles=styles,
+        vibes=vibes,
+        formality_min=formality_min,
+        formality_max=formality_max,
+        limit=limit
+    )
+
+
 # ==================== DUPLICATE DETECTION ====================
 
 # Default threshold for duplicate detection

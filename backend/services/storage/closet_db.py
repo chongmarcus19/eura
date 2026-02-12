@@ -381,8 +381,76 @@ class ClosetDatabase:
             cursor.execute(query, params)
             return [dict(row) for row in cursor.fetchall()]
     
+    # ==================== SEMANTIC SEARCH ====================
+
+    def search_items_semantic(
+        self, user_id: str, category: str = None,
+        styles: list = None, vibes: list = None,
+        formality_min: int = None, formality_max: int = None,
+        lifecycle_states: list = None, limit: int = 20
+    ) -> List[Dict]:
+        """
+        Find items matching semantic criteria from semantic_data JSONB.
+        Uses OR-based soft matching: items matching ANY criterion are returned.
+        """
+        if lifecycle_states is None:
+            lifecycle_states = ['ACTIVE']
+
+        query = """
+            SELECT item_id, category, color, style, semantic_data
+            FROM closet_items
+            WHERE user_id = %s
+        """
+        params = [user_id]
+
+        # Lifecycle filter
+        if lifecycle_states:
+            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            query += f" AND lifecycle_state IN ({placeholders})"
+            params.extend(lifecycle_states)
+
+        # Category filter (hard — always applied when provided)
+        if category:
+            query += " AND category = %s"
+            params.append(category)
+
+        # Build OR-based soft filters on semantic_data
+        soft_conditions = []
+
+        if styles:
+            style_placeholders = ','.join(['%s'] * len(styles))
+            soft_conditions.append(f"LOWER(semantic_data->>'style') IN ({style_placeholders})")
+            params.extend([s.lower() for s in styles])
+
+        if vibes:
+            for vibe in vibes:
+                soft_conditions.append(
+                    "EXISTS (SELECT 1 FROM jsonb_array_elements_text("
+                    "COALESCE(semantic_data->'vibes', '[]'::jsonb)) v "
+                    "WHERE LOWER(v) = %s)"
+                )
+                params.append(vibe.lower())
+
+        if formality_min is not None and formality_max is not None:
+            soft_conditions.append(
+                "COALESCE((semantic_data->>'formality')::int, 5) BETWEEN %s AND %s"
+            )
+            params.extend([formality_min, formality_max])
+
+        # Apply soft filters with OR (match ANY criterion)
+        if soft_conditions:
+            query += " AND (" + " OR ".join(soft_conditions) + ")"
+
+        query += " LIMIT %s"
+        params.append(limit)
+
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            return [dict(row) for row in cursor.fetchall()]
+
     # ==================== LIFECYCLE STATE MANAGEMENT ====================
-    
+
     def update_lifecycle_state(self, item_id: str, new_state: str) -> Dict:
         """
         Update item lifecycle state with transition validation.

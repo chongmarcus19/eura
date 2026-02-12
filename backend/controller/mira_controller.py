@@ -4,6 +4,13 @@ Handles user interactions, intent classification, workflow execution, and respon
 """
 
 import logging
+import os as _diag_os
+
+# === DIAGNOSTIC: Remove after confirming correct code loads ===
+_diag_logger = logging.getLogger("controller.mira_controller")
+_diag_logger.warning(f"[DIAG] mira_controller loaded from: {_diag_os.path.abspath(__file__)}")
+# === END DIAGNOSTIC ===
+
 import asyncio
 from typing import Dict, List, Optional, Tuple
 from pathlib import Path
@@ -1457,7 +1464,9 @@ class MiraController:
         self.state.clarification_context = {}
         
         # Enhance the original request with clarified info
-        enhanced_request = f"{original_request} for {existing_params.get('occasion', 'casual')}"
+        # Include both the parsed label (structured hint) and user's raw words (full context)
+        occasion_label = existing_params.get('occasion', 'casual')
+        enhanced_request = f"{original_request}. Occasion: {occasion_label}. The user specified: \"{user_input}\""
         
         # Now generate with the complete info (recursive call without clarification)
         return await self._handle_outfit_generation(
@@ -1469,26 +1478,27 @@ class MiraController:
     def _parse_occasion_response(self, response: str) -> str:
         """Parse user's occasion response into a standard category."""
         response_lower = response.lower()
-        
+        logger.warning(f"[DIAG] _parse_occasion_response called with: '{response}' (v2-hike-fix)")
+
         # Check for formal occasions FIRST (interview, wedding have priority)
         formal_keywords = ['interview', 'wedding', 'gala', 'ceremony', 'formal', 'fancy', 'elegant', 'special event', 'funeral', 'black tie']
         if any(kw in response_lower for kw in formal_keywords):
             return 'formal'
-        
+
         occasion_map = {
             'work': ['work', 'office', 'meeting', 'professional', 'business'],
             'date': ['date', 'romantic', 'dinner', 'impress', 'special someone', 'partner'],
-            'casual': ['casual', 'chill', 'relaxed', 'hangout', 'nothing special', 'regular', 
+            'casual': ['casual', 'chill', 'relaxed', 'hangout', 'nothing special', 'regular',
                       'everyday', 'normal', 'mall', 'shopping', 'errands'],
             'gym': ['gym', 'workout', 'exercise', 'sports', 'running', 'active', 'fitness'],
             'party': ['party', 'club', 'going out', 'night out', 'drinks', 'bar', 'celebration'],
-            'outdoor': ['outdoor', 'hiking', 'walk', 'park', 'outside', 'nature', 'picnic', 'beach']
+            'outdoor': ['outdoor', 'hike', 'hiking', 'walk', 'park', 'outside', 'nature', 'picnic', 'beach']
         }
-        
+
         for occasion, keywords in occasion_map.items():
             if any(kw in response_lower for kw in keywords):
                 return occasion
-        
+
         # Default to casual if unclear
         return 'casual'
     
