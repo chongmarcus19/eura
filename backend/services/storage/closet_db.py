@@ -252,8 +252,8 @@ class ClosetDatabase:
     
     def update_item(self, item_id: str, **kwargs) -> bool:
         """Update item attributes"""
-        allowed_fields = ['category', 'color', 'style', 'season', 'material', 
-                         'image_data', 'image_embedding', 'text_embedding', 'semantic_data']
+        allowed_fields = ['category', 'color', 'style', 'season', 'material',
+                         'image_data', 'display_image_data', 'image_embedding', 'text_embedding', 'semantic_data']
         
         updates = []
         params = []

@@ -2422,34 +2422,37 @@ Respond in JSON format:
             # Generate embeddings (still needed - local model)
             self._ensure_cv_models_loaded()
             logger.info("Generating FashionCLIP embeddings...")
-            
-            cutout_pil = Image.fromarray(cutout)
+
+            # cutout is now RGBA numpy from CLIPSeg - convert to RGB PIL for embeddings
+            cutout_pil = Image.fromarray(cutout, mode='RGBA')
+            cutout_rgb = cutout_pil.convert('RGB')
             image_embedding = generate_image_embedding(
                 self.fashionclip_model,
                 self.fashionclip_processor,
-                cutout_pil
+                cutout_rgb
             )
-            
+
             text_embedding = generate_text_embedding(
                 semantics.get('description', 'clothing item'),
                 self.fashionclip_model,
                 self.fashionclip_processor
             )
-            
+
             # Save cutout images (backend PNG + display JPG)
             from utils.image_utils import create_display_image
             output_dir = Path("/tmp/mira_segmented_items")
             output_dir.mkdir(exist_ok=True)
-            
-            # Backend: PNG with transparency
+
+            # Backend: RGBA PNG with transparency
             backend_path = output_dir / f"handheld_item_backend.png"
-            cutout_rgba = cv2.cvtColor(cutout, cv2.COLOR_BGR2BGRA)
-            cv2.imwrite(str(backend_path), cutout_rgba)
-            
-            # Display: JPG with bokeh blur
+            cutout_pil.save(str(backend_path), format='PNG')
+
+            # Display: Normalized JPEG on dark background
             display_path = output_dir / f"handheld_item_display.jpg"
-            display_img = create_display_image(cutout)
-            cv2.imwrite(str(display_path), display_img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+            category = semantics.get('base_category', None)
+            display_bytes = create_display_image(cutout_pil, category=category)
+            with open(str(display_path), 'wb') as f:
+                f.write(display_bytes)
             
             return [{
                 'backend_path': str(backend_path),
@@ -2539,12 +2542,18 @@ Respond in JSON format:
                     cutout = np.array(cutout_rgb)
                     
                     # Save cutouts
+                    from utils.image_utils import create_display_image
                     item_filename = f"{item.category}_{hash(item.cutout_png.tobytes()) & 0xFFFFFFFF}"
                     backend_path = f"{temp_output_dir}/{item_filename}_backend.png"
-                    display_path = f"{temp_output_dir}/{item_filename}_display.png"
-                    
+                    display_path = f"{temp_output_dir}/{item_filename}_display.jpg"
+
+                    # Backend: RGBA PNG with transparency (source of truth)
                     cutout_pil.save(backend_path, format='PNG')
-                    cutout_pil.save(display_path, format='PNG')
+
+                    # Display: Normalized JPEG on dark background
+                    display_bytes = create_display_image(cutout_pil, category=item.category)
+                    with open(display_path, 'wb') as f:
+                        f.write(display_bytes)
                     
                     # Use batched semantics if available for this index
                     if idx < len(batched_items):
@@ -2555,8 +2564,18 @@ Respond in JSON format:
                         logger.info(f"Extracting semantics for additional item {idx}...")
                         semantics = await self._extract_item_semantics(cutout)
                     
-                    # Add category from segmentation (overrides any LLM category)
-                    semantics['base_category'] = item.category
+                    # Log disagreement between segmentation and OpenAI category
+                    seg_category = item.category
+                    openai_category = semantics.get('base_category', 'unknown')
+                    if seg_category != openai_category:
+                        logger.warning(
+                            f"Category disagreement for item {idx}: "
+                            f"segmentation={seg_category}, openai={openai_category}. "
+                            f"Using OpenAI's category."
+                        )
+                    # OpenAI owns category; segmentation owns the mask/crop
+                    if not semantics.get('base_category'):
+                        semantics['base_category'] = seg_category
                     
                     # Generate embeddings (local model - no API call)
                     image_embedding = generate_image_embedding(

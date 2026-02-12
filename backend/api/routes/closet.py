@@ -105,7 +105,7 @@ def item_to_response(item: Dict, base_url: str = "") -> Dict:
         "material": item.get('material') or semantic_data.get('material'),
         "occasions": semantic_data.get('occasions', []) if isinstance(semantic_data.get('occasions'), list) else [semantic_data.get('occasion', '')] if semantic_data.get('occasion') else [],
         "seasons": [item.get('season')] if item.get('season') else semantic_data.get('seasons', []),
-        "imageUrl": f"{base_url}/closet/items/{item['item_id']}/image",
+        "imageUrl": f"{base_url}/closet/items/{item['item_id']}/image?v={int(item['updated_at'].timestamp()) if item.get('updated_at') else 0}",
         "thumbnailUrl": f"{base_url}/closet/items/{item['item_id']}/thumbnail",
         "purchaseDate": str(item['purchase_date']) if item.get('purchase_date') else None,
         "purchasePrice": float(item['purchase_price']) if item.get('purchase_price') else None,
@@ -412,6 +412,10 @@ async def create_item(
     # Determine season
     season = request.seasons[0] if request.seasons else None
     
+    # Generate display thumbnail from raw photo
+    from utils.image_utils import create_display_image_from_photo
+    display_image_data = create_display_image_from_photo(image_data) if image_data else None
+
     # Add to database
     item_id = db.add_item(
         user_id=current_user["user_id"],
@@ -421,7 +425,7 @@ async def create_item(
         season=season,
         material=request.material,
         image_data=image_data,
-        display_image_data=image_data,
+        display_image_data=display_image_data,
         image_embedding=image_embedding,
         text_embedding=text_embedding,
         semantic_data=semantic_data
@@ -525,13 +529,17 @@ async def upload_item(
         "type": subcategory
     }
     
+    # Generate display thumbnail from raw photo
+    from utils.image_utils import create_display_image_from_photo
+    display_image_data = create_display_image_from_photo(contents) if contents else None
+
     # Add to database
     item_id = db.add_item(
         user_id=current_user["user_id"],
         category=internal_category,
         color=color,
         image_data=contents,
-        display_image_data=contents,
+        display_image_data=display_image_data,
         image_embedding=image_embedding,
         semantic_data=semantic_data
     )

@@ -155,16 +155,13 @@ class CLIPSegClothingSegmentor:
         x_min = max(0, x_min - padding)
         x_max = min(w, x_max + padding)
         
-        # Create masked image (set background to white)
-        masked_image = image_array.copy()
-        background = np.zeros_like(image_array) + 255  # White background
-        
-        # Apply mask (3-channel for RGB)
-        mask_3channel = np.stack([mask] * 3, axis=-1) / 255.0
-        masked_image = (masked_image * mask_3channel + background * (1 - mask_3channel)).astype(np.uint8)
-        
-        # Crop to bounding box
-        cropped = masked_image[y_min:y_max, x_min:x_max]
+        # Create RGBA cutout with alpha from mask (consistent with FASHN pipeline)
+        cropped_rgb = image_array[y_min:y_max, x_min:x_max]
+        cropped_mask = mask[y_min:y_max, x_min:x_max]
+        cutout_rgba = np.zeros((*cropped_rgb.shape[:2], 4), dtype=np.uint8)
+        cutout_rgba[:, :, :3] = cropped_rgb
+        cutout_rgba[:, :, 3] = ((cropped_mask > 0).astype(np.uint8) * 255)
+        cropped = cutout_rgba
         
         logger.info(f"✂️  Cropped clothing item: {cropped.shape[1]}x{cropped.shape[0]} pixels")
         
