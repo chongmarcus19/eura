@@ -24,7 +24,7 @@ const getApiBaseUrl = (): string => {
 export const API_BASE_URL = getApiBaseUrl();
 
 // API request timeout in milliseconds
-export const API_TIMEOUT = 30000;
+export const API_TIMEOUT = 60000;
 
 // Default headers for API requests
 export const DEFAULT_HEADERS = {

@@ -11,6 +11,7 @@ export type MainTabParamList = {
   Live: undefined;
   Closet: undefined;
   OutfitLab: undefined;
+  Mart: undefined;
   Profile: undefined;
 };
 

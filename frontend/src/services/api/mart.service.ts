@@ -1,0 +1,79 @@
+/**
+ * Mart Service
+ * Handles all Mira Mart shopping feed operations
+ */
+
+import { http } from './client';
+import {
+  MartProduct,
+  MartFeedResponse,
+} from './mart.types';
+
+/**
+ * Get the product feed (auto-detects starter vs gap mode)
+ */
+export async function getFeed(maxPerGap?: number, page?: number): Promise<MartFeedResponse> {
+  const params: Record<string, any> = {};
+  if (maxPerGap) params.max_per_gap = maxPerGap;
+  if (page) params.page = page;
+  return http.get<MartFeedResponse>('/mart/feed', params);
+}
+
+/**
+ * Get full integration scoring for a feed item.
+ * Passes gap info so the backend can score without re-searching SerpAPI.
+ */
+export async function getItemDetail(
+  productId: string,
+  gapType?: string,
+  gapCategory?: string,
+): Promise<Partial<MartProduct>> {
+  const params: Record<string, any> = {};
+  if (gapType) params.gap_type = gapType;
+  if (gapCategory) params.gap_category = gapCategory;
+  // http client already unwraps { success, data } → returns data
+  return http.get<Partial<MartProduct>>(`/mart/feed/item/${productId}`, params);
+}
+
+/**
+ * Add a product to bookmarks
+ */
+export async function addBookmark(product: MartProduct): Promise<void> {
+  await http.post('/mart/bookmarks', {
+    product_id: product.product_id,
+    product_data: product,
+  });
+}
+
+/**
+ * Remove a product from bookmarks
+ */
+export async function removeBookmark(productId: string): Promise<void> {
+  await http.delete(`/mart/bookmarks/${productId}`);
+}
+
+/**
+ * Get bookmarked product IDs (lightweight, for UI state)
+ */
+export async function getBookmarkIds(): Promise<string[]> {
+  return http.get<string[]>('/mart/bookmarks/ids');
+}
+
+/**
+ * Get full bookmarked products (for Saved view)
+ */
+export async function getBookmarks(): Promise<MartProduct[]> {
+  const res = await http.get<{ bookmarks: MartProduct[]; count: number }>('/mart/bookmarks');
+  return res.bookmarks;
+}
+
+export const martService = {
+  getFeed,
+  getItemDetail,
+  addBookmark,
+  removeBookmark,
+  getBookmarkIds,
+  getBookmarks,
+};
+
+export default martService;

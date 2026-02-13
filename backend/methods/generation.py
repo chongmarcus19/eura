@@ -1096,8 +1096,9 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
         profile_weight = 0.25
         vibe_weight = 0.20
         formality_weight = 0.20
-        palette_weight = 0.15 if color_palette_weight > 0 else 0.20
+        palette_weight = 0.15 if color_palette_weight > 0 else 0.25
         color_palette_weight = 0.10 if color_palette_weight > 0 else 0.0
+        weather_weight = 0.10
         logger.debug(f"[SCORE] Item {item.get('item_id', '')[:8]} has identity anchor type - boosting profile match")
     # Base items use default weights (versatility is the goal)
     

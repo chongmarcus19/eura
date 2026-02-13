@@ -129,7 +129,7 @@ async function request<T>(
   }
 
   try {
-    console.log(`[API] ${method} ${API_BASE_URL}${url}`);
+    console.log(`[API] ${method} ${API_BASE_URL}${endpoint}`);
 
     const response = await axiosClient.request({
       method,

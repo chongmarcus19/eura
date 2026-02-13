@@ -772,6 +772,97 @@ class ClosetDatabase:
             cursor.execute(query, params)
             return [dict(row) for row in cursor.fetchall()]
     
+    # ==================== MART BOOKMARKS ====================
+
+    BOOKMARK_LIMIT = 200
+
+    def add_mart_bookmark(self, user_id: str, product_id: str, product_data: dict) -> bool:
+        """Save a product to user's bookmarks. Returns False if at limit."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT COUNT(*) as cnt FROM mart_bookmarks WHERE user_id = %s",
+                (user_id,)
+            )
+            if cursor.fetchone()["cnt"] >= self.BOOKMARK_LIMIT:
+                return False
+            cursor.execute("""
+                INSERT INTO mart_bookmarks (user_id, product_id, product_data)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (user_id, product_id) DO NOTHING
+            """, (user_id, product_id, Json(product_data)))
+            return True
+
+    def remove_mart_bookmark(self, user_id: str, product_id: str) -> bool:
+        """Remove a bookmark. Returns True if it existed."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM mart_bookmarks WHERE user_id = %s AND product_id = %s",
+                (user_id, product_id)
+            )
+            return cursor.rowcount > 0
+
+    def get_mart_bookmarks(self, user_id: str) -> List[Dict]:
+        """Get user's bookmarked products, newest first."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT product_id, product_data, created_at
+                FROM mart_bookmarks
+                WHERE user_id = %s
+                ORDER BY created_at DESC
+            """, (user_id,))
+            return [dict(row) for row in cursor.fetchall()]
+
+    def get_mart_bookmark_ids(self, user_id: str) -> List[str]:
+        """Get just the product IDs that are bookmarked (for quick lookup)."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT product_id FROM mart_bookmarks WHERE user_id = %s",
+                (user_id,)
+            )
+            return [row["product_id"] for row in cursor.fetchall()]
+
+    # ==================== MART ANALYTICS ====================
+
+    def insert_mart_events(self, user_id: str, events: list) -> int:
+        """
+        Batch-insert mart analytics events.
+
+        Args:
+            user_id: UUID of the user (from auth, trusted)
+            events: List of dicts with event_type, product_id, gap_id, metadata, timestamp
+
+        Returns:
+            Number of rows inserted.
+        """
+        if not events:
+            return 0
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            values = []
+            params = []
+            for e in events:
+                values.append("(%s, %s, %s, %s, %s, COALESCE(%s::timestamptz, NOW()))")
+                params.extend([
+                    user_id,
+                    e["event_type"],
+                    e["product_id"],
+                    e.get("gap_id"),
+                    Json(e.get("metadata", {})),
+                    e.get("timestamp"),
+                ])
+            query = (
+                "INSERT INTO mart_events (user_id, event_type, product_id, gap_id, metadata, created_at) "
+                "VALUES " + ", ".join(values)
+            )
+            cursor.execute(query, params)
+            return cursor.rowcount
+
+    # ==================== WARDROBE INTEGRATION ====================
+
     def get_item_outfit_counts(self, user_id: str) -> List[Dict]:
         """
         Get outfit appearance count for all user items.

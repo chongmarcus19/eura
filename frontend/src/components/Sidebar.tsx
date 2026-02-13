@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, Modal, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Camera, Grid, Sparkles, User, X } from 'lucide-react-native';
+import { Camera, Grid, ShoppingBag, Sparkles, User, X } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInLeft, SlideOutLeft, withSpring, withTiming } from 'react-native-reanimated';
 import { useSidebar } from '../navigation/RootNavigator';
 import { MiraOrb } from './MiraOrb';
@@ -19,7 +19,7 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
     {
       id: 'Live',
       label: 'Mira Live',
-      description: 'Real-time styling',
+      description: 'Real-time AI styling advice',
       icon: Camera,
     },
     {
@@ -33,6 +33,12 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
       label: 'Outfit Lab',
       description: 'Create or generate outfits',
       icon: Sparkles,
+    },
+    {
+      id: 'Mart',
+      label: 'Mira Mart',
+      description: 'Shop to fill wardrobe gaps',
+      icon: ShoppingBag,
     },
     {
       id: 'Profile',
@@ -91,6 +97,7 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
                   <TouchableOpacity
                     key={item.id}
                     onPress={() => handleNavigation(item.id)}
+                    style={{ minHeight: 80 }}
                     className={`p-5 rounded-2xl ${
                       isActive
                         ? 'bg-[#A2A7F2]/20 border-2 border-[#A2A7F2]'

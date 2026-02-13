@@ -5,7 +5,7 @@ import { useNavigation } from '@react-navigation/native';
 import { View, Text, ActivityIndicator } from 'react-native';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
-import { Sparkles, Grid, Calendar, User } from 'lucide-react-native';
+import { Sparkles, Grid, Calendar, ShoppingBag, User } from 'lucide-react-native';
 import type { MainTabParamList, RootStackParamList } from '../types/navigation';
 import { useTheme } from '../theme/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -16,6 +16,7 @@ import {
   LiveScreen,
   ClosetScreen,
   OutfitLabScreen,
+  MartScreen,
   ProfileScreen,
   OnboardingScreen,
 } from '../screens';
@@ -178,6 +179,21 @@ function MainNavigator() {
           {() => (
             <TabsWrapper>
               <OutfitLabScreen />
+            </TabsWrapper>
+          )}
+        </Tab.Screen>
+        <Tab.Screen
+          name="Mart"
+          options={{
+            title: 'Mira Mart',
+            tabBarIcon: ({ color, size }) => (
+              <ShoppingBag color={color} size={size} />
+            ),
+          }}
+        >
+          {() => (
+            <TabsWrapper>
+              <MartScreen />
             </TabsWrapper>
           )}
         </Tab.Screen>

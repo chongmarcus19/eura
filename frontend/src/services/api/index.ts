@@ -17,6 +17,11 @@ export { authService, default as auth } from './auth.service';
 export { closetService, default as closet } from './closet.service';
 export { outfitService, default as outfit } from './outfit.service';
 export * as pinterestService from './pinterest.service';
+export { martService, default as mart } from './mart.service';
+export { martAnalyticsService } from './mart-analytics.service';
+
+// Mart Types
+export * from './mart.types';
 
 // Convenience object for all services
 export const api = {
@@ -24,6 +29,7 @@ export const api = {
   closet: require('./closet.service').closetService,
   outfit: require('./outfit.service').outfitService,
   pinterest: require('./pinterest.service'),
+  mart: require('./mart.service').martService,
 };
 
 export default api;

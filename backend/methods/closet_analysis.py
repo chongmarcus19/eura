@@ -453,11 +453,10 @@ class ClosetGapAnalyzer:
                 logger.info("[Versatility] Insufficient outfit data for analysis")
                 return gaps
             
-            # Count appearances per item
+            # Count appearances per item (use item_ids already returned by get_user_outfits)
             item_appearances = Counter()
             for outfit in outfits:
-                outfit_items = db.get_outfit_items(outfit['outfit_id'])
-                for item_id in outfit_items:
+                for item_id in (outfit.get('item_ids') or []):
                     item_appearances[str(item_id)] += 1
             
             # Calculate versatility by category
@@ -613,23 +612,27 @@ class ClosetGapAnalyzer:
     def _calculate_overall_score(self, items: List[Dict], gaps: List[Dict]) -> int:
         """Calculate 0-100 score of closet completeness."""
         base_score = 100
-        
-        # Deduct points for each gap
-        for gap in gaps:
+
+        # Deduct points for each gap with diminishing impact
+        total_deduction = 0
+        severity_costs = {'high': 8, 'medium': 5, 'low': 2}
+        for i, gap in enumerate(gaps):
             severity = gap.get('severity', 'low')
-            if severity == 'high':
-                base_score -= 12
-            elif severity == 'medium':
-                base_score -= 7
-            else:  # low
-                base_score -= 3
-        
-        # Bonus for having many items
-        if len(items) >= 30:
-            base_score += 5
-        elif len(items) >= 50:
+            cost = severity_costs.get(severity, 2)
+            # Each subsequent gap of same severity costs slightly less
+            cost = max(1, cost - (i // 4))
+            total_deduction += cost
+
+        # Cap total deductions at 70 — a real closet should never score 0
+        total_deduction = min(total_deduction, 70)
+        base_score -= total_deduction
+
+        # Bonus for having many items (check larger thresholds first)
+        if len(items) >= 50:
             base_score += 10
-        
+        elif len(items) >= 30:
+            base_score += 5
+
         return max(0, min(100, base_score))
     
     def _generate_summary(self, gaps: List[Dict], overall_score: int) -> str:

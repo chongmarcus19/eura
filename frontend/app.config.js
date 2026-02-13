@@ -69,6 +69,7 @@ export default {
       "@livekit/react-native-expo-plugin",
       "expo-camera",
       "expo-av",
+      "expo-web-browser",
       [
         "expo-build-properties",
         {

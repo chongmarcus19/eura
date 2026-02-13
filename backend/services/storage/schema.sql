@@ -356,6 +356,49 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- ============================================
+-- MART BOOKMARKS TABLE
+-- ============================================
+CREATE TABLE IF NOT EXISTS mart_bookmarks (
+    user_id UUID NOT NULL,
+    product_id TEXT NOT NULL,
+    product_data JSONB NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (user_id, product_id),
+
+    CONSTRAINT fk_user_bookmark FOREIGN KEY (user_id)
+        REFERENCES users(user_id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_mart_bookmarks_user_date
+    ON mart_bookmarks(user_id, created_at DESC);
+
+-- ============================================
+-- MART ANALYTICS EVENTS TABLE
+-- ============================================
+CREATE TABLE IF NOT EXISTS mart_events (
+    event_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL,
+    event_type VARCHAR(50) NOT NULL,
+    product_id TEXT NOT NULL,
+    gap_id TEXT,
+    metadata JSONB DEFAULT '{}',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_user_mart_event FOREIGN KEY (user_id)
+        REFERENCES users(user_id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_mart_events_user_type
+    ON mart_events(user_id, event_type);
+CREATE INDEX IF NOT EXISTS idx_mart_events_product
+    ON mart_events(product_id);
+CREATE INDEX IF NOT EXISTS idx_mart_events_created
+    ON mart_events(created_at DESC);
+
+-- ============================================
 -- VECTOR SIMILARITY SEARCH INDEXES
 -- ============================================
 -- These use inner product for normalized FashionCLIP embeddings
