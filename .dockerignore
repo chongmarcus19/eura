@@ -1,0 +1,59 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+ENV/
+taste_profile/venv/
+mira_mart/backend/venv/
+
+# Node modules
+node_modules/
+frontend/node_modules/
+ios/node_modules/
+
+# Testing & Build
+.pytest_cache/
+.coverage
+htmlcov/
+*.log
+.tox/
+build/
+dist/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Data & DB
+*.db
+*.sqlite
+*.sqlite3
+data/
+
+# Images & Media
+testing_images/
+*.png
+*.jpg
+*.jpeg
+*.gif
+
+# Docs
+docs/
+*.md
+!README.md
+
+# Config
+.env.local
+.env.*.local
