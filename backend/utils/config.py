@@ -13,19 +13,33 @@ load_dotenv(env_path)
 # =============================================================================
 # Database Configuration
 # =============================================================================
-DATABASE_CONFIG = {
-    'host': os.getenv('DB_HOST', 'localhost'),
-    'port': os.getenv('DB_PORT', '5432'),
-    'database': os.getenv('DB_NAME', 'mira_db'),
-    'user': os.getenv('DB_USER', 'postgres'),
-    'password': os.getenv('DB_PASSWORD', '')
-}
+# Support Railway's DATABASE_URL or individual DB_ vars (local dev)
+_database_url = os.getenv('DATABASE_URL', '')
 
-# Connection string for SQLAlchemy (if needed later)
-DATABASE_URL = (
-    f"postgresql://{DATABASE_CONFIG['user']}:{DATABASE_CONFIG['password']}"
-    f"@{DATABASE_CONFIG['host']}:{DATABASE_CONFIG['port']}/{DATABASE_CONFIG['database']}"
-)
+if _database_url:
+    # Parse DATABASE_URL (postgresql://user:password@host:port/database)
+    from urllib.parse import urlparse
+    _parsed = urlparse(_database_url)
+    DATABASE_CONFIG = {
+        'host': _parsed.hostname or 'localhost',
+        'port': str(_parsed.port or 5432),
+        'database': (_parsed.path or '/railway').lstrip('/'),
+        'user': _parsed.username or 'postgres',
+        'password': _parsed.password or ''
+    }
+    DATABASE_URL = _database_url
+else:
+    DATABASE_CONFIG = {
+        'host': os.getenv('DB_HOST', 'localhost'),
+        'port': os.getenv('DB_PORT', '5432'),
+        'database': os.getenv('DB_NAME', 'mira_db'),
+        'user': os.getenv('DB_USER', 'postgres'),
+        'password': os.getenv('DB_PASSWORD', '')
+    }
+    DATABASE_URL = (
+        f"postgresql://{DATABASE_CONFIG['user']}:{DATABASE_CONFIG['password']}"
+        f"@{DATABASE_CONFIG['host']}:{DATABASE_CONFIG['port']}/{DATABASE_CONFIG['database']}"
+    )
 
 # =============================================================================
 # Pinterest OAuth Configuration
