@@ -13,8 +13,8 @@ mira_mart/backend/venv/
 
 # Node modules
 node_modules/
-frontend/node_modules/
-ios/node_modules/
+frontend/
+ios/
 
 # Testing & Build
 .pytest_cache/
@@ -28,6 +28,7 @@ dist/
 # IDEs
 .vscode/
 .idea/
+.claude/
 *.swp
 *.swo
 *~
@@ -40,7 +41,7 @@ Thumbs.db
 *.db
 *.sqlite
 *.sqlite3
-data/
+backend/data/
 
 # Images & Media
 testing_images/
@@ -49,11 +50,31 @@ testing_images/
 *.jpeg
 *.gif
 
-# Docs
+# Docs & Markdown
 docs/
 *.md
-!README.md
 
 # Config
 .env.local
 .env.*.local
+.env
+
+# Git
+.git/
+.github/
+.gitignore
+
+# Other directories not needed for backend
+color_pallette/
+livekit/
+livekit_html/
+mira_mart/
+taste_profile/
+package.json
+package-lock.json
+test_vton.py
+backend_api.py
+build_and_run.sh
+reverse_search_demo.html
+start_reverse_search_demo.sh
+populate_db_test_v2.log
