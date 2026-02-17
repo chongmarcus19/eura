@@ -22,8 +22,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy the backend code
 COPY . .
-RUN chmod +x entrypoint.sh
-
 # Railway sets PORT dynamically
 EXPOSE 8000
-ENTRYPOINT ["./entrypoint.sh"]
+CMD ["python", "-c", "import os; os.execlp('uvicorn', 'uvicorn', 'api.main:app', '--host', '0.0.0.0', '--port', os.environ.get('PORT', '8000'))"]
