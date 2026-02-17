@@ -22,7 +22,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy the backend code
 COPY . .
+RUN chmod +x entrypoint.sh
 
-# Railway/Render sets PORT dynamically
+# Railway sets PORT dynamically
 EXPOSE 8000
-CMD ["sh", "-c", "uvicorn api.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+ENTRYPOINT ["./entrypoint.sh"]
