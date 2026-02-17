@@ -18,8 +18,11 @@ from .clothing_segmentor_fashn import (
 # Alternative segmentation (CLIPSeg)
 from .clipseg_segmentor import CLIPSegClothingSegmentor
 
-# Person detection (Detectron2)
-from .person_detector import PersonSegmentor
+# Person detection (Detectron2) - optional, requires special installation
+try:
+    from .person_detector import PersonSegmentor
+except ImportError:
+    PersonSegmentor = None
 
 # FashionCLIP embeddings
 from .fashion_clip import (
