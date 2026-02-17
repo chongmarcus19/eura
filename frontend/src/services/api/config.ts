@@ -13,9 +13,8 @@ const getApiBaseUrl = (): string => {
     return envUrl;
   }
 
-  // Default to EC2 instance for all environments
-  // When running iOS Simulator locally, we connect to the remote backend
-  const defaultUrl = 'http://203.0.113.10:8000';
+  // Default to Railway production backend
+  const defaultUrl = 'https://api.eura.style';
   console.log('[API] Using default API URL:', defaultUrl);
   return defaultUrl;
 };
