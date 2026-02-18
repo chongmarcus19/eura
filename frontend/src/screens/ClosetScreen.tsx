@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, Pressable, TextInput, ActivityIndicator, RefreshControl, Image, Alert, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRoute, useFocusEffect } from '@react-navigation/native';
 import { Menu, Filter, Heart, Plus, ChevronDown, X, Camera, AlertCircle, ImageIcon } from 'lucide-react-native';
 import Animated, { FadeIn, FadeInDown, FadeOutUp } from 'react-native-reanimated';
 import * as ImagePicker from 'expo-image-picker';
@@ -15,6 +16,8 @@ import { getAccessToken } from '../services/api';
 export function ClosetScreen() {
   const { setSidebarVisible, setActiveScreen } = useSidebar();
   const { colors, colorScheme } = useTheme();
+  const route = useRoute();
+  const routeParams = route.params as { sortBy?: string } | undefined;
   const [activeTab, setActiveTab] = useState('all');
   const [sortBy, setSortBy] = useState('recent');
   const [showFilterDialog, setShowFilterDialog] = useState(false);
@@ -117,10 +120,20 @@ export function ClosetScreen() {
     }
   }, [activeTab]);
 
+  // Apply sort from navigation params (e.g., "View" from add mode pill)
   useEffect(() => {
-    setActiveScreen('Closet');
-    fetchItems();
-  }, []);
+    if (routeParams?.sortBy) {
+      setSortBy(routeParams.sortBy);
+    }
+  }, [routeParams?.sortBy]);
+
+  // Refetch every time the Closet tab gains focus (handles nav from add mode pill, etc.)
+  useFocusEffect(
+    useCallback(() => {
+      setActiveScreen('Closet');
+      fetchItems();
+    }, [fetchItems])
+  );
 
   // Refetch when tab changes
   useEffect(() => {
@@ -138,6 +151,7 @@ export function ClosetScreen() {
 
   const sortOptions = [
     { value: 'recent', label: 'Recently Worn' },
+    { value: 'newest', label: 'Newest Added' },
     { value: 'recommended', label: 'Recommended' },
     { value: 'seasonal', label: 'Seasonal' },
     { value: 'color', label: 'By Color' },
@@ -176,6 +190,11 @@ export function ClosetScreen() {
       case 'recent':
         filtered = filtered.sort((a, b) => 
           new Date(b.lastWornDate || 0).getTime() - new Date(a.lastWornDate || 0).getTime()
+        );
+        break;
+      case 'newest':
+        filtered = filtered.sort((a, b) =>
+          new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
         );
         break;
       case 'color':

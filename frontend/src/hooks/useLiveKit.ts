@@ -245,16 +245,16 @@ export function useLiveKit(): UseLiveKitReturn {
       await newRoom.connect(url, token);
       setRoom(newRoom);
 
-      // Enable camera and microphone
-      await newRoom.localParticipant.setCameraEnabled(true);
-      await newRoom.localParticipant.setMicrophoneEnabled(true);
+      // Enable camera and microphone based on pre-set state
+      await newRoom.localParticipant.setCameraEnabled(isVideoEnabled);
+      await newRoom.localParticipant.setMicrophoneEnabled(isAudioEnabled);
 
     } catch (err: any) {
       console.error('Error connecting to LiveKit:', err);
       setError(err.message || 'Failed to connect to Mira');
       setConnectionStatus('error');
     }
-  }, []);
+  }, [isVideoEnabled, isAudioEnabled]);
 
   const disconnect = useCallback(async () => {
     if (room) {
@@ -273,6 +273,9 @@ export function useLiveKit(): UseLiveKitReturn {
       const newEnabled = !isVideoEnabled;
       await room.localParticipant.setCameraEnabled(newEnabled);
       setIsVideoEnabled(newEnabled);
+    } else {
+      // Pre-set state before connecting
+      setIsVideoEnabled(prev => !prev);
     }
   }, [room, isVideoEnabled]);
 
@@ -281,6 +284,9 @@ export function useLiveKit(): UseLiveKitReturn {
       const newEnabled = !isAudioEnabled;
       await room.localParticipant.setMicrophoneEnabled(newEnabled);
       setIsAudioEnabled(newEnabled);
+    } else {
+      // Pre-set state before connecting
+      setIsAudioEnabled(prev => !prev);
     }
   }, [room, isAudioEnabled]);
 

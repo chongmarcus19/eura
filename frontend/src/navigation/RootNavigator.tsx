@@ -30,7 +30,7 @@ interface SidebarContextType {
   setSidebarVisible: (visible: boolean) => void;
   activeScreen: string;
   setActiveScreen: (screen: string) => void;
-  navigation: any;
+  navigation: { navigate: (screen: string, params?: any) => void };
 }
 
 const SidebarContext = createContext<SidebarContextType>({
@@ -38,7 +38,7 @@ const SidebarContext = createContext<SidebarContextType>({
   setSidebarVisible: () => {},
   activeScreen: 'Live',
   setActiveScreen: () => {},
-  navigation: null,
+  navigation: { navigate: () => {} },
 });
 
 export const useSidebar = () => useContext(SidebarContext);
@@ -66,11 +66,11 @@ function MainNavigator() {
   const [activeScreen, setActiveScreen] = useState('Live');
   const [navigationRef, setNavigationRef] = useState<any>(null);
 
-  const handleNavigate = (view: string) => {
-    console.log('Navigating to:', view);
+  const handleNavigate = (view: string, params?: any) => {
+    console.log('Navigating to:', view, params);
     setActiveScreen(view);
     if (navigationRef) {
-      navigationRef.navigate(view);
+      navigationRef.navigate(view, params);
     }
   };
 

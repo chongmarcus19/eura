@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Image, Alert } from 'react-native';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Image, Alert, Animated as RNAnimated } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Camera, CameraView } from 'expo-camera';
 import { Track } from 'livekit-client';
-import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera } from 'lucide-react-native';
+import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, Plus } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS } from 'react-native-reanimated';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import { MiraOrb } from '../components/MiraOrb';
@@ -15,6 +15,9 @@ import { useLiveKit, ConnectionStatus, AgentState } from '../hooks/useLiveKit';
 import { VideoView } from '@livekit/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { outfitService } from '../services/api/outfit.service';
+import { useAddMode } from '../hooks/useAddMode';
+import { PhotoFilmstrip } from '../components/PhotoFilmstrip';
+import { AddModePill } from '../components/AddModePill';
 
 interface Message {
   role: 'user' | 'mira';
@@ -31,7 +34,14 @@ export function LiveScreen() {
   const [isVisualizingOutfit, setIsVisualizingOutfit] = useState(false);
   const [isSavingOutfit, setIsSavingOutfit] = useState(false);
   const [visualizedImage, setVisualizedImage] = useState<string | null>(null);
-  
+
+  // Add Mode
+  const addMode = useAddMode();
+  const cameraRef = useRef<CameraView>(null);
+  const flashOpacity = useRef(new RNAnimated.Value(0)).current;
+  const isCapturingRef = useRef(false);
+  const [cameraFacing, setCameraFacing] = useState<'front' | 'back'>('front');
+
   // Feature flag: disable VideoView if it causes issues
   const USE_LIVEKIT_VIDEO = true; // Set to false to disable VideoView completely
 
@@ -194,6 +204,64 @@ export function LiveScreen() {
     }
   };
 
+  // Handle instant capture with flash effect (FaceTime-style)
+  const handleCapture = useCallback(async () => {
+    if (!addMode.canCapture || !cameraRef.current || isCapturingRef.current) return;
+    isCapturingRef.current = true;
+    let needsResume = false;
+
+    try {
+      // Flash in (covers everything before any camera swap)
+      await new Promise<void>((resolve) => {
+        RNAnimated.timing(flashOpacity, {
+          toValue: 0.8,
+          duration: 75,
+          useNativeDriver: true,
+        }).start(() => resolve());
+      });
+
+      // If connected to LiveKit, pause video to release camera for CameraView
+      if (connectionStatus === 'connected' && room?.localParticipant) {
+        await room.localParticipant.setCameraEnabled(false);
+        needsResume = true;
+        // Wait for CameraView to acquire the camera hardware
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+
+      // Capture photo from CameraView
+      const result = await cameraRef.current!.takePictureAsync({ quality: 0.85 });
+
+      // Resume LiveKit video track
+      if (needsResume && room?.localParticipant) {
+        await room.localParticipant.setCameraEnabled(true);
+      }
+
+      if (result) {
+        addMode.addPhoto(result.uri);
+      }
+    } catch (err) {
+      console.error('Capture failed:', err);
+      // Resume LiveKit only if we paused it
+      if (needsResume && room?.localParticipant) {
+        room.localParticipant.setCameraEnabled(true).catch(() => {});
+      }
+    } finally {
+      // Flash out, then unlock capture
+      RNAnimated.timing(flashOpacity, {
+        toValue: 0,
+        duration: 200,
+        useNativeDriver: true,
+      }).start(() => {
+        isCapturingRef.current = false;
+      });
+    }
+  }, [addMode.canCapture, connectionStatus, room, flashOpacity]);
+
+  // Handle committing photos for background processing
+  const handleCommitPhotos = useCallback(() => {
+    addMode.commitPhotos();
+  }, [addMode.commitPhotos]);
+
   // Get local video track for preview
   const localVideoTrack = localParticipant?.getTrackPublications()
     .find((pub) => pub.track?.kind === 'video')?.track;
@@ -224,14 +292,14 @@ export function LiveScreen() {
     })
     .onEnd(() => {
       console.log('[DoubleTap] Gesture detected!');
-      if (connectionStatus === 'connected' && isVideoEnabled) {
-        console.log('[DoubleTap] Calling flipCamera...');
-        runOnJS(flipCamera)();
-      } else {
-        console.log('[DoubleTap] Cannot flip: not connected or video disabled', {
-          connectionStatus,
-          isVideoEnabled
-        });
+      if (!(currentOutfit && currentOutfit.length > 0)) {
+        if (connectionStatus === 'connected' && isVideoEnabled) {
+          console.log('[DoubleTap] Calling flipCamera (LiveKit)...');
+          runOnJS(flipCamera)();
+        } else if (connectionStatus !== 'connected') {
+          console.log('[DoubleTap] Calling setCameraFacing (CameraView)...');
+          runOnJS(setCameraFacing)((prev: 'front' | 'back') => prev === 'front' ? 'back' : 'front');
+        }
       }
     })
     .onFinalize(() => {
@@ -280,72 +348,61 @@ export function LiveScreen() {
   return (
     <View style={{ flex: 1 }}>
       <View className="flex-1 bg-[#1C1C20]">
-        {/* Camera Background - LiveKit video track or fallback */}
+        {/* Camera Background - LiveKit video track, CameraView (add mode), or fallback */}
         {/* Wrap video area with double-tap gesture */}
         <GestureDetector gesture={doubleTap}>
-          <View 
-            key={`video-${isVideoEnabled}`}
-            style={{ 
-              position: 'absolute', 
-              top: 0, 
-              left: 0, 
-              right: 0, 
-              height: currentOutfit && currentOutfit.length > 0 
-                ? (visualizedImage ? '25%' : '50%') 
+          <View
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              height: currentOutfit && currentOutfit.length > 0
+                ? (visualizedImage ? '25%' : '50%')
                 : '100%',
             }}
           >
-            {connectionStatus === 'connected' && isVideoEnabled ? (
-              (() => {
-                try {
-                  // Try LiveKit VideoView if enabled, track is available and no previous error
-                  if (USE_LIVEKIT_VIDEO && !videoError && localVideoTrack && localVideoTrack.kind === 'video') {
-                    return (
-                      <VideoView
-                        style={{ flex: 1 }}
-                        videoTrack={localVideoTrack as any}
-                        mirror={true}
-                      />
-                    );
-                  } else {
-                    // Fallback to CameraView
-                    console.log('Using CameraView fallback:', { 
-                      useVideoFlag: USE_LIVEKIT_VIDEO,
-                      videoError, 
-                      hasTrack: !!localVideoTrack,
-                      trackKind: localVideoTrack?.kind 
-                    });
-                    return (
-                      <CameraView
-                        style={StyleSheet.absoluteFill}
-                        facing="front"
-                      />
-                    );
-                  }
-                } catch (error: any) {
-                  console.error('Video rendering error:', error);
-                  setVideoError(error?.message || 'Video render failed');
+            {/* Base layer: CameraView always mounted with ref for instant capture */}
+            <CameraView
+              ref={cameraRef}
+              style={StyleSheet.absoluteFill}
+              facing={cameraFacing}
+            />
+            {/* VideoView overlay when connected to LiveKit */}
+            {connectionStatus === 'connected' && isVideoEnabled && (() => {
+              try {
+                if (USE_LIVEKIT_VIDEO && !videoError && localVideoTrack && localVideoTrack.kind === 'video') {
                   return (
-                    <CameraView
-                      style={StyleSheet.absoluteFill}
-                      facing="front"
+                    <VideoView
+                      style={{ ...StyleSheet.absoluteFillObject }}
+                      videoTrack={localVideoTrack as any}
+                      mirror={true}
                     />
                   );
                 }
-              })()
-            ) : (
-              <LinearGradient
-                colors={['#1C1C20', '#0D0D0F', '#1C1C20']}
-                style={StyleSheet.absoluteFill}
-              />
-            )}
+                return null;
+              } catch (error: any) {
+                console.error('Video rendering error:', error);
+                setVideoError(error?.message || 'Video render failed');
+                return null;
+              }
+            })()}
+            {/* Capture flash overlay */}
+            <RNAnimated.View
+              style={{
+                ...StyleSheet.absoluteFillObject,
+                backgroundColor: '#FFFFFF',
+                opacity: flashOpacity,
+              }}
+              pointerEvents="none"
+            />
           </View>
         </GestureDetector>
 
       <SafeAreaView className="flex-1" pointerEvents="box-none">
         {/* Menu Button */}
         <View style={{ position: 'absolute', top: 60, left: 16, zIndex: 9999 }} pointerEvents="box-none">
-          <TouchableOpacity 
+          <TouchableOpacity
             style={{
               width: 48,
               height: 48,
@@ -362,6 +419,34 @@ export function LiveScreen() {
             <Menu color="#F7F6F3" size={24} />
           </TouchableOpacity>
         </View>
+
+        {/* Add Item Button - top right, hidden during background processing or at max photos */}
+        {addMode.canCapture && (
+          <View style={{ position: 'absolute', top: 60, right: 16, zIndex: 9999 }} pointerEvents="box-none">
+            <TouchableOpacity
+              onPress={handleCapture}
+              style={{
+                width: 48,
+                height: 48,
+                borderRadius: 24,
+                backgroundColor: 'rgba(13, 13, 15, 0.4)',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Plus color="#F7F6F3" size={24} />
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Add Mode Pill - background processing indicator */}
+        {addMode.backgroundProcessing.isActive && (
+          <AddModePill
+            processing={addMode.backgroundProcessing}
+            onViewPress={() => sidebarContext.navigation.navigate('Closet', { sortBy: 'newest' })}
+            onDismiss={addMode.dismissPill}
+          />
+        )}
 
         {/* Greeting Overlay */}
         {showGreeting && (
@@ -516,12 +601,8 @@ export function LiveScreen() {
             />
           </View>
 
-          {/* Media Controls - show when connected */}
-          {connectionStatus === 'connected' && (
-            <Animated.View 
-              entering={FadeIn}
-              className="flex-row justify-center gap-4 mt-6"
-            >
+          {/* Media Controls - always visible */}
+          <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 16, marginTop: 24 }}>
               <TouchableOpacity
                 onPress={toggleAudio}
                 style={{
@@ -557,41 +638,51 @@ export function LiveScreen() {
                   <VideoOff color="#EF4444" size={24} />
                 )}
               </TouchableOpacity>
-            </Animated.View>
-          )}
+          </View>
         </View>
 
-        {/* Flip Camera Button - Bottom Right (iPhone style) */}
-        {connectionStatus === 'connected' && isVideoEnabled && (
-          <Animated.View
-            entering={FadeIn}
+        {/* Photo Filmstrip - shows captured thumbnails */}
+        {addMode.photos.length > 0 && (
+          <PhotoFilmstrip
+            photos={addMode.photos}
+            onRemovePhoto={addMode.removePhoto}
+            onCommit={handleCommitPhotos}
+            onClear={addMode.clearPhotos}
+          />
+        )}
+
+        {/* Flip Camera Button - Bottom Right (iPhone style), always visible */}
+        <View
+          style={{
+            position: 'absolute',
+            bottom: 32,
+            right: 24,
+            zIndex: 55,
+          }}
+        >
+          <TouchableOpacity
+            onPress={() => {
+              console.log('Flip button pressed');
+              if (connectionStatus === 'connected') {
+                flipCamera();
+              } else {
+                setCameraFacing(prev => prev === 'front' ? 'back' : 'front');
+              }
+            }}
             style={{
-              position: 'absolute',
-              bottom: 32,
-              right: 24,
-              zIndex: 20,
+              width: 48,
+              height: 48,
+              borderRadius: 24,
+              backgroundColor: 'rgba(13, 13, 15, 0.6)',
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderWidth: 1,
+              borderColor: 'rgba(230, 229, 225, 0.1)',
             }}
           >
-            <TouchableOpacity
-              onPress={() => {
-                console.log('Flip button pressed');
-                flipCamera();
-              }}
-              style={{
-                width: 48,
-                height: 48,
-                borderRadius: 24,
-                backgroundColor: 'rgba(13, 13, 15, 0.6)',
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderWidth: 1,
-                borderColor: 'rgba(230, 229, 225, 0.1)',
-              }}
-            >
-              <SwitchCamera color="#F7F6F3" size={24} />
-            </TouchableOpacity>
-          </Animated.View>
-        )}
+            <SwitchCamera color="#F7F6F3" size={24} />
+          </TouchableOpacity>
+        </View>
 
         {/* Outfit Preview Section */}
         {currentOutfit && currentOutfit.length > 0 && (

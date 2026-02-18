@@ -9,7 +9,7 @@ export type RootStackParamList = {
 
 export type MainTabParamList = {
   Live: undefined;
-  Closet: undefined;
+  Closet: { sortBy?: string } | undefined;
   OutfitLab: undefined;
   Mart: undefined;
   Profile: undefined;

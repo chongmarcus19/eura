@@ -19,6 +19,7 @@ export { outfitService, default as outfit } from './outfit.service';
 export * as pinterestService from './pinterest.service';
 export { martService, default as mart } from './mart.service';
 export { martAnalyticsService } from './mart-analytics.service';
+export { photoGradingService } from './photoGrading.service';
 
 // Mart Types
 export * from './mart.types';

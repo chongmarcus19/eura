@@ -264,7 +264,7 @@ async def grade_photo(request: GradePhotoRequest):
             "visibility_min": config.VISIBILITY_MIN,
             "visibility_max": config.VISIBILITY_MAX,
             "recognition_confidence_min": config.RECOGNITION_CONFIDENCE_MIN,
-            "completeness_edge_buffer": config.COMPLETENESS_EDGE_THRESHOLD,
+            "completeness_edge_buffer": config.COMPLETENESS_EDGE_THRESHOLD_PERCENT,
             "weights": config.WEIGHTS
         }
         
