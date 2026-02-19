@@ -41,6 +41,7 @@ from controller.response_combiner import combine_responses
 from methods.rating import score_outfit_from_photo, score_outfit_from_items
 from methods.generation import create_outfit, suggest_complementary_items
 from methods.retrieval import get_item_by_id, get_closet_items
+from services.clothing_taxonomy import derive_layer_position, classify_clothing_item
 
 # Import CV services
 from services.computer_vision import (
@@ -451,9 +452,12 @@ class MiraController:
                     display_image_data = f.read()
 
                 # Save to database
+                _cat = item['semantics'].get('base_category', 'unknown')
+                _sub = item['semantics'].get('base_type', 'unknown')
+                _, _taxo_sub = classify_clothing_item(_sub)
                 item_id = self.db.add_item(
                     user_id=self.user_id,
-                    category=item['semantics'].get('base_category', 'unknown'),
+                    category=_cat,
                     color=item['semantics'].get('color', 'unknown'),
                     style=item['semantics'].get('style', 'casual'),
                     season=item['semantics'].get('season', 'all-season'),
@@ -462,7 +466,8 @@ class MiraController:
                     display_image_data=display_image_data,
                     image_embedding=item['image_embedding'],
                     text_embedding=item['text_embedding'],
-                    semantic_data=item['semantics']
+                    semantic_data=item['semantics'],
+                    layer_position=derive_layer_position(_cat, _taxo_sub)
                 )
                 
                 display_name = item['semantics'].get('display_name', 'item')
@@ -2792,6 +2797,7 @@ Respond in JSON format:
                         display_image_bytes = f.read()
                     
                     # Add to database
+                    _, _taxo_sub = classify_clothing_item(semantics.get('base_type', 'unknown'))
                     item_id = self.db.add_item(
                         user_id=self.user_id,
                         category=category,
@@ -2803,7 +2809,8 @@ Respond in JSON format:
                         display_image_data=display_image_bytes,
                         image_embedding=item['image_embedding'],
                         text_embedding=item['text_embedding'],
-                        semantic_data=semantics
+                        semantic_data=semantics,
+                        layer_position=derive_layer_position(category, _taxo_sub)
                     )
                     
                     saved_items.append({

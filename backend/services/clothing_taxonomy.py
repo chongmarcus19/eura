@@ -36,7 +36,13 @@ CLOTHING_TAXONOMY = {
         ],
         'tanks': [
             'tank_top', 'sleeveless_top', 'athletic_tank', 'camisole', 'halter_top',
-            'jersey'  # Generic fallback for jerseys (basketball, football, sports)
+            'jersey',    # Generic fallback for jerseys (basketball, football, sports)
+            'bodysuit',  # Base layer for women
+        ],
+        'underlayers': [
+            # Hidden base layers worn underneath other tops
+            'undershirt', 'thermal_top', 'base_layer_top',
+            'compression_shirt', 'long_sleeve_undershirt',
         ],
         'knitwear': [
             'sweater', 'pullover', 'knit_sweater', 'cashmere_sweater',
@@ -56,7 +62,8 @@ CLOTHING_TAXONOMY = {
         ],
         'athletic': [
             'joggers', 'sweatpants', 'track_pants', 'athletic_pants',
-            'leggings', 'yoga_pants', 'running_tights'
+            'leggings', 'yoga_pants', 'running_tights',
+            'tights', 'stockings',  # Bottom underlayers (worn under skirts/dresses)
         ],
         'shorts': [
             'shorts', 'denim_shorts', 'chino_shorts', 'cargo_shorts',
@@ -77,7 +84,11 @@ CLOTHING_TAXONOMY = {
         'work': [
             'shift_dress', 'sheath_dress', 'a-line_dress',
             'midi_dress', 'pencil_dress'
-        ]
+        ],
+        'full': [
+            # Full-body garments that replace base + bottom
+            'jumpsuit', 'romper', 'overalls', 'catsuit',
+        ],
     },
     
     'skirt': {
@@ -164,11 +175,13 @@ def classify_clothing_item(item_type: str, formality: int = 5) -> Tuple[str, str
     # Upper body keywords
     if any(kw in item_lower for kw in ['jacket', 'blazer', 'coat']):
         return ('top', 'outerwear')
+    elif any(kw in item_lower for kw in ['thermal', 'undershirt', 'base_layer', 'base layer']):
+        return ('top', 'underlayers')
     elif any(kw in item_lower for kw in ['shirt', 'blouse']):
         return ('top', 'shirts' if formality >= 5 else 'tees')
     elif any(kw in item_lower for kw in ['tee', 't-shirt', 'polo']):
         return ('top', 'tees')
-    elif any(kw in item_lower for kw in ['tank', 'sleeveless', 'cami']):
+    elif any(kw in item_lower for kw in ['tank', 'sleeveless', 'cami', 'bodysuit']):
         return ('top', 'tanks')
     elif any(kw in item_lower for kw in ['sweater', 'hoodie', 'sweatshirt']):
         return ('top', 'knitwear')
@@ -182,6 +195,8 @@ def classify_clothing_item(item_type: str, formality: int = 5) -> Tuple[str, str
     elif any(kw in item_lower for kw in ['jeans', 'denim', 'chinos']):
         return ('pants', 'casual')
     elif any(kw in item_lower for kw in ['joggers', 'sweatpants', 'leggings']):
+        return ('pants', 'athletic')
+    elif any(kw in item_lower for kw in ['tights', 'stockings']):
         return ('pants', 'athletic')
     elif 'shorts' in item_lower:
         return ('pants', 'shorts')
@@ -290,6 +305,234 @@ def validate_base_type(base_type: str) -> Tuple[bool, Optional[str]]:
                     return (True, type_variant)
     
     return (False, None)
+
+
+# =============================================================================
+# LAYER SYSTEM
+# =============================================================================
+# Maps (category, subcategory) → default layer_position.
+# layer_position is stored on closet_items at ingestion time.
+# layer_role is stored on outfit_items and records the actual role in a specific outfit.
+#
+# Layer positions from innermost to outermost:
+#   under   — undershirts, thermals, tanks, camisoles, tights (worn under other layers)
+#   base    — primary visible top: tees, shirts, polos, blouses, flannels
+#   mid     — layered over base: sweaters, hoodies, cardigans
+#   outer   — outermost: blazers, jackets, coats
+#   bottom  — pants, jeans, skirts, shorts
+#   full    — dresses, jumpsuits (replaces base + bottom)
+#   feet    — all shoes
+#   accent  — accessories, bags
+# =============================================================================
+
+LAYER_MAP: Dict[Tuple[str, str], str] = {
+    # Tops — under (hidden base layers, worn beneath other tops)
+    ('top', 'underlayers'): 'under',   # undershirts, thermals, base layer tops
+    ('top', 'tanks'):       'under',   # tanks, camisoles, bodysuits
+
+    # Tops — base (primary visible top, standalone or layered under mid/outer)
+    ('top', 'tees'):        'base',    # t-shirts, polos, henleys
+    ('top', 'shirts'):      'base',    # dress shirts, blouses, flannels, button-downs
+
+    # Tops — mid (over base, under outer)
+    ('top', 'knitwear'):    'mid',     # sweaters, hoodies, cardigans
+
+    # Tops — outer (always outermost upper body layer)
+    ('top', 'outerwear'):   'outer',   # blazers, jackets, coats, parkas, vests
+
+    # Bottoms
+    ('pants', 'formal'):    'bottom',
+    ('pants', 'casual'):    'bottom',
+    ('pants', 'athletic'):  'bottom',  # includes tights/stockings (bottom_under when worn with dress)
+    ('pants', 'shorts'):    'bottom',
+    ('skirt', 'casual'):    'bottom',
+    ('skirt', 'formal'):    'bottom',
+
+    # Full body (replaces under + base + bottom)
+    ('dress', 'casual'):    'full',
+    ('dress', 'formal'):    'full',
+    ('dress', 'work'):      'full',
+    ('dress', 'full'):      'full',    # jumpsuits, rompers, overalls
+
+    # Feet
+    ('shoes', 'athletic'):  'feet',
+    ('shoes', 'casual'):    'feet',
+    ('shoes', 'boots'):     'feet',
+    ('shoes', 'formal'):    'feet',
+
+    # Accents
+    ('accessories', 'head'):   'accent',
+    ('accessories', 'neck'):   'accent',
+    ('accessories', 'hands'):  'accent',
+    ('accessories', 'waist'):  'accent',
+    ('accessories', 'other'):  'accent',
+    ('bag', 'casual'):         'accent',
+    ('bag', 'formal'):         'accent',
+    ('bag', 'athletic'):       'accent',
+}
+
+# Fallback when (category, subcategory) not in LAYER_MAP
+CATEGORY_LAYER_DEFAULTS: Dict[str, str] = {
+    'top':         'base',
+    'pants':       'bottom',
+    'shorts':      'bottom',
+    'skirt':       'bottom',
+    'dress':       'full',
+    'shoes':       'feet',
+    'bag':         'accent',
+    'accessories': 'accent',
+    # When frontend sends 'outerwear' as the top-level category
+    'outerwear':   'outer',
+}
+
+
+def derive_layer_position(category: str, subcategory: str = None) -> str:
+    """
+    Derive the default layer_position for a closet item from its (category, subcategory).
+
+    Called at item ingestion time. The result is stored as closet_items.layer_position.
+    No user input needed — fully deterministic from taxonomy.
+
+    Args:
+        category:    Canonical category (e.g., 'top', 'pants', 'dress', 'outerwear')
+        subcategory: Subcategory bucket (e.g., 'outerwear', 'knitwear', 'tees') OR
+                     a raw item type (e.g., 'hoodie', 'blazer') — will be classified.
+
+    Returns:
+        layer_position string (one of the 8 valid positions)
+
+    Example:
+        derive_layer_position('top', 'outerwear')  → 'outer'
+        derive_layer_position('top', 'knitwear')   → 'mid'
+        derive_layer_position('dress', 'casual')   → 'full'
+        derive_layer_position('pants', None)       → 'bottom'
+        derive_layer_position('top', 'hoodie')     → 'mid'  (via classify fallback)
+    """
+    if subcategory:
+        # 1. Direct LAYER_MAP lookup (subcategory is already a taxonomy bucket)
+        result = LAYER_MAP.get((category, subcategory))
+        if result:
+            return result
+        # 2. subcategory is a raw item type (e.g. 'hoodie', 'blazer') — classify it
+        try:
+            _cat, _taxo_sub = classify_clothing_item(subcategory)
+            result = LAYER_MAP.get((_cat, _taxo_sub))
+            if result:
+                return result
+        except Exception:
+            pass
+    return CATEGORY_LAYER_DEFAULTS.get(category, 'base')
+
+
+# =============================================================================
+# FLEX RULES
+# Items whose layer_role in a specific outfit may differ from their layer_position.
+# Flex is only triggered when:
+#   A) A required slot has no native candidates (gap flex)
+#   B) Weather demands a specific layer stack that shifts item roles
+#
+# Format: default_position → [(flex_to, allowed_item_types_set, penalty_float)]
+#   penalty is subtracted from the item's composite_score when flexed.
+#   Native items always win ties (nativeness is tiebreaker at equal penalty).
+# =============================================================================
+
+FLEX_RULES: Dict[str, List] = {
+    'under': [
+        # Tanks as standalone base in hot weather — no penalty, this is natural
+        ('base', {'tank_top', 'camisole', 'sleeveless_top', 'athletic_tank', 'bodysuit'}, 0.0),
+    ],
+    'base': [
+        # Shirt worn under a sweater — small penalty, very common
+        ('under', {'dress_shirt', 'button_down', 'oxford_shirt', 'turtleneck',
+                   'henley', 'long_sleeve_tee', 'crewneck'}, 0.05),
+        # Open flannel/casual shirt worn over a tee — moderate penalty
+        ('mid', {'flannel_shirt', 'casual_shirt', 'chambray_shirt', 'linen_shirt'}, 0.10),
+    ],
+    'mid': [
+        # Cardigan as outermost layer in mild/spring weather — small penalty, very natural
+        ('outer', {'cardigan', 'vest', 'waistcoat', 'zip_hoodie'}, 0.05),
+        # NOTE: sweaters and hoodies CANNOT flex to outer (see NO_FLEX)
+    ],
+    'outer': [
+        # Vest worn under a heavier coat — moderate penalty, specific use case
+        ('mid', {'vest', 'waistcoat'}, 0.10),
+        # NOTE: jackets and coats CANNOT flex to mid (see NO_FLEX)
+    ],
+}
+
+# Items locked to their default layer_position — cannot flex regardless of context.
+# Prevents nonsensical combinations (puffer jacket as mid-layer, blazer under a sweater).
+NO_FLEX: frozenset = frozenset({
+    # Sweaters/hoodies cannot be outerwear on their own
+    'sweater', 'pullover', 'knit_sweater', 'cashmere_sweater',
+    'hoodie', 'sweatshirt',
+    # Heavy outerwear cannot be mid-layer
+    'puffer_jacket', 'parka', 'overcoat', 'trench_coat',
+    'leather_jacket', 'bomber_jacket', 'field_jacket',
+    # Structured outer pieces don't go under other things
+    'blazer', 'sport_coat', 'suit_jacket',
+})
+
+
+# =============================================================================
+# WEATHER → LAYER RULES
+# Determines which layer slots are required, suggested, optional, or excluded
+# based on weather. This replaces the LLM-driven `layers` object.
+#
+# Keys per weather condition:
+#   required  — must be filled; outfit cannot exist without these slots
+#   suggested — strongly preferred; emit gap signal if missing
+#   optional  — include if it IMPROVES the outfit score
+#   pick_one  — use exactly ONE of these slots (not both)
+#   excluded  — never include in this weather
+# =============================================================================
+
+WEATHER_LAYER_RULES: Dict[str, Dict] = {
+    'Hot': {
+        'required':  ['bottom', 'feet'],
+        'pick_one':  ['under', 'base'],    # tank OR tee, not both — nobody layers in summer
+        'suggested': [],
+        'optional':  [],
+        'excluded':  ['mid', 'outer'],     # no sweaters or jackets
+    },
+    'Warm': {
+        'required':  ['base', 'bottom', 'feet'],
+        'pick_one':  [],
+        'suggested': [],
+        'optional':  ['mid'],              # light cardigan maybe
+        'excluded':  ['outer'],            # no heavy jackets
+    },
+    'Mild': {
+        'required':  ['base', 'bottom', 'feet'],
+        'pick_one':  [],
+        'suggested': [],
+        'optional':  ['under', 'mid', 'outer'],  # any combo works
+        'excluded':  [],
+    },
+    'Cool': {
+        'required':  ['base', 'bottom', 'feet'],
+        'pick_one':  [],
+        'suggested': ['outer'],            # strongly recommend an outer layer
+        'optional':  ['under', 'mid'],
+        'excluded':  [],
+    },
+    'Cold': {
+        'required':  ['base', 'outer', 'bottom', 'feet'],
+        'pick_one':  [],
+        'suggested': ['mid', 'accent'],    # sweater under coat, scarf/gloves
+        'optional':  ['under'],            # thermal underneath
+        'excluded':  [],
+    },
+}
+
+# Layer order for visualization (innermost → outermost)
+# Used to sort garment images before sending to Gemini
+LAYER_DISPLAY_ORDER: List[str] = [
+    'under', 'base', 'mid', 'outer',    # upper body, innermost first
+    'bottom', 'bottom_under', 'full',   # lower body
+    'feet',                             # shoes
+    'accent',                           # accessories last
+]
 
 
 # =============================================================================
