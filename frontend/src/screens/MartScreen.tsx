@@ -81,7 +81,7 @@ function getDetailText(item: MartProduct): string {
 }
 
 export function MartScreen() {
-  const { setSidebarVisible, setActiveScreen } = useSidebar();
+  const { setSidebarVisible, setActiveScreen, martGap, setMartGap } = useSidebar();
   const { colors } = useTheme();
 
   // Feed state
@@ -523,6 +523,22 @@ export function MartScreen() {
             </TouchableOpacity>
           </View>
         </View>
+
+        {/* Gap context banner — shown when navigating from OutfitLab gap hint */}
+        {martGap && (
+          <View
+            style={{ backgroundColor: colors.secondary, borderColor: colors.border, borderWidth: 1, marginHorizontal: 16, marginTop: 8 }}
+            className="flex-row items-center justify-between p-3 rounded-xl"
+          >
+            <View className="flex-1 mr-2">
+              <Text style={{ color: colors.foreground }} className="text-sm font-medium">💡 Looking for: {martGap.label}</Text>
+              <Text style={{ color: colors.mutedForeground }} className="text-xs mt-0.5">Try: {martGap.examples}</Text>
+            </View>
+            <TouchableOpacity onPress={() => setMartGap(null)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <X size={16} color={colors.mutedForeground} />
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Loading State */}
         {(isLoading || (showSaved && isSavedLoading)) && (

@@ -33,6 +33,8 @@ interface SidebarContextType {
   activeScreen: string;
   setActiveScreen: (screen: string) => void;
   navigation: { navigate: (screen: string, params?: any) => void };
+  martGap: { label: string; examples: string } | null;
+  setMartGap: (gap: { label: string; examples: string } | null) => void;
 }
 
 const SidebarContext = createContext<SidebarContextType>({
@@ -41,6 +43,8 @@ const SidebarContext = createContext<SidebarContextType>({
   activeScreen: 'Live',
   setActiveScreen: () => {},
   navigation: { navigate: () => {} },
+  martGap: null,
+  setMartGap: () => {},
 });
 
 export const useSidebar = () => useContext(SidebarContext);
@@ -67,6 +71,7 @@ function MainNavigator() {
   const [sidebarVisible, setSidebarVisible] = useState(false);
   const [activeScreen, setActiveScreen] = useState('Live');
   const [navigationRef, setNavigationRef] = useState<any>(null);
+  const [martGap, setMartGap] = useState<{ label: string; examples: string } | null>(null);
 
   const handleNavigate = (view: string, params?: any) => {
     console.log('Navigating to:', view, params);
@@ -129,7 +134,7 @@ function MainNavigator() {
   return (
     <InternalContext.Provider value={{ navigationRef, setNavigationRef }}>
       <SidebarContext.Provider
-        value={{ sidebarVisible, setSidebarVisible, activeScreen, setActiveScreen, navigation: { navigate: handleNavigate } }}
+        value={{ sidebarVisible, setSidebarVisible, activeScreen, setActiveScreen, navigation: { navigate: handleNavigate }, martGap, setMartGap }}
       >
         <GestureDetector gesture={edgeSwipe}>
         <View style={{ flex: 1 }}>

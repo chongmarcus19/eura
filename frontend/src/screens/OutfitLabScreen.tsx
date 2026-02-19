@@ -49,26 +49,26 @@ function getLayerLabel(item: OutfitBuildItem): string {
 
 /**
  * Derive simple gap hints from the current outfit's layer positions.
- * Returns up to 2 human-readable hint strings for missing essential slots.
+ * Returns up to 2 structured hint objects for missing essential slots.
  */
-function deriveGapHints(items: OutfitBuildItem[]): string[] {
+function deriveGapHints(items: OutfitBuildItem[]): { message: string; label: string; examples: string }[] {
   if (items.length === 0) return [];
   const layers = new Set(items.map(i => i.layerPosition).filter(Boolean));
-  const hints: string[] = [];
+  const hints: { message: string; label: string; examples: string }[] = [];
   if (!layers.has('bottom') && !layers.has('full')) {
-    hints.push('Missing bottoms — add pants, a skirt, or shorts.');
+    hints.push({ label: 'Bottoms', examples: 'pants, skirt, shorts', message: 'Missing bottoms — add pants, a skirt, or shorts.' });
   }
   if (!layers.has('feet')) {
-    hints.push('No shoes yet — don\'t forget footwear!');
+    hints.push({ label: 'Shoes', examples: 'sneakers, boots, loafers', message: "No shoes yet — don't forget footwear!" });
   }
   if (items.length >= 2 && !layers.has('outer') && !layers.has('mid') && !layers.has('full')) {
-    hints.push('Try adding a mid or outer layer to complete the look.');
+    hints.push({ label: 'Mid / Outer Layer', examples: 'sweater, cardigan, jacket, coat', message: 'Try adding a mid or outer layer to complete the look.' });
   }
   return hints.slice(0, 2);
 }
 
 export function OutfitLabScreen() {
-  const { setSidebarVisible, setActiveScreen } = useSidebar();
+  const { setSidebarVisible, setActiveScreen, setMartGap, navigation } = useSidebar();
   const { colors } = useTheme();
   const [activeTab, setActiveTab] = useState('build');
   const [isBuilding, setIsBuilding] = useState(false);
@@ -652,14 +652,18 @@ export function OutfitLabScreen() {
                         </View>
                       )}
                       {currentOutfit.length > 0 && deriveGapHints(currentOutfit).map((hint, idx) => (
-                        <View
+                        <TouchableOpacity
                           key={idx}
+                          onPress={() => { setMartGap({ label: hint.label, examples: hint.examples }); navigation.navigate('Mart'); }}
                           style={{ backgroundColor: colors.secondary, borderColor: colors.border, borderWidth: 1 }}
                           className="flex-row items-start gap-2 p-3 rounded-xl mt-2"
                         >
                           <Text style={{ color: colors.primary }} className="text-sm">💡</Text>
-                          <Text style={{ color: colors.mutedForeground }} className="text-sm flex-1">{hint}</Text>
-                        </View>
+                          <View className="flex-1">
+                            <Text style={{ color: colors.mutedForeground }} className="text-sm">{hint.message}</Text>
+                            <Text style={{ color: colors.primary }} className="text-xs mt-0.5">Browse in Mart →</Text>
+                          </View>
+                        </TouchableOpacity>
                       ))}
                       {currentOutfit.length > 0 && (
                         <View className="gap-2 mt-4">
