@@ -525,13 +525,20 @@ WEATHER_LAYER_RULES: Dict[str, Dict] = {
     },
 }
 
-# Layer order for visualization (innermost → outermost)
-# Used to sort garment images before sending to Gemini
-LAYER_DISPLAY_ORDER: List[str] = [
+# Layer order for saving/rendering full outfits (innermost → outermost)
+# Includes bottom_under which is an outfit_items role (not a closet_items position)
+OUTFIT_LAYER_DISPLAY_ORDER: List[str] = [
     'under', 'base', 'mid', 'outer',    # upper body, innermost first
     'bottom', 'bottom_under', 'full',   # lower body
     'feet',                             # shoes
     'accent',                           # accessories last
+]
+
+# Layer order for item-level sorting (only valid layer_position values, no roles)
+LAYER_DISPLAY_ORDER: List[str] = [
+    'under', 'base', 'mid', 'outer',
+    'bottom', 'full',
+    'feet', 'accent',
 ]
 
 
