@@ -396,16 +396,29 @@ async def entrypoint(ctx: JobContext):
                                             
                                             # Send images one at a time with compression and delays
                                             for idx, item in enumerate(outfit_items):
-                                                if 'image_base64' not in item:
-                                                    continue
-                                                    
                                                 try:
                                                     # Compress image
                                                     import io
                                                     from PIL import Image
                                                     import base64
-                                                    
-                                                    img_data = base64.b64decode(item['image_base64'])
+
+                                                    # Try inline base64 first; fall back to DB fetch
+                                                    if 'image_base64' in item and item['image_base64']:
+                                                        img_data = base64.b64decode(item['image_base64'])
+                                                    else:
+                                                        item_id = item.get('item_id') or item.get('id')
+                                                        if not item_id:
+                                                            logger.warning(f"   ⚠️ Item {idx+1} has no item_id, skipping")
+                                                            continue
+                                                        db_img = mira_controller.db.get_item_image(item_id)
+                                                        if not db_img:
+                                                            logger.warning(f"   ⚠️ No image in DB for item {str(item_id)[:8]}, skipping")
+                                                            continue
+                                                        img_data = db_img
+                                                        logger.info(f"   📥 Fetched image from DB for item {str(item_id)[:8]} ({len(img_data)/1024:.1f} KB)")
+
+                                                    if not img_data:
+                                                        continue
                                                     img = Image.open(io.BytesIO(img_data))
                                                     
                                                     # AGGRESSIVE resize for testing: 150px width
@@ -453,15 +466,15 @@ async def entrypoint(ctx: JobContext):
                                                         'image': compressed_b64
                                                     }
                                                     
-                                                    # Send with unreliable mode and timeout
+                                                    # Send with reliable mode and longer timeout
                                                     try:
                                                         await asyncio.wait_for(
                                                             ctx.room.local_participant.publish_data(
                                                                 json.dumps(image_msg).encode('utf-8'),
-                                                                reliable=False,
+                                                                reliable=True,
                                                                 topic="outfit_notification"
                                                             ),
-                                                            timeout=0.5  # Fast timeout
+                                                            timeout=5.0
                                                         )
                                                         logger.info(f"   ✓ Sent image {idx+1}/{len(outfit_items)}")
                                                     except Exception as send_err:
