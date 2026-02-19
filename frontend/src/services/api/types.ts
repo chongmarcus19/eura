@@ -91,6 +91,28 @@ export interface AuthResponse {
 }
 
 // ============================================
+// Layer Types
+// ============================================
+
+export type LayerPosition = 'under' | 'base' | 'mid' | 'outer' | 'bottom' | 'full' | 'feet' | 'accent';
+export type LayerRole = LayerPosition | 'bottom_under';
+
+export const LAYER_POSITION_LABELS: Record<LayerPosition, string> = {
+  under: 'Underlayer',
+  base: 'Base Layer',
+  mid: 'Mid Layer',
+  outer: 'Outer Layer',
+  bottom: 'Bottom',
+  full: 'Full Body',
+  feet: 'Footwear',
+  accent: 'Accessory',
+};
+
+export const LAYER_DISPLAY_ORDER: LayerPosition[] = [
+  'under', 'base', 'mid', 'outer', 'bottom', 'full', 'feet', 'accent',
+];
+
+// ============================================
 // Clothing Item Types
 // ============================================
 
@@ -117,6 +139,8 @@ export interface ClothingItem {
   lastWornDate?: string;
   isFavorite: boolean;
   tags: string[];
+  layerPosition?: LayerPosition;
+  layerRole?: LayerRole;
   createdAt: string;
   updatedAt: string;
 }
