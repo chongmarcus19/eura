@@ -85,6 +85,7 @@ def item_to_response(item: Dict, base_url: str = "") -> Dict:
         "lastWornDate": str(item['last_worn_date']) if item.get('last_worn_date') else None,
         "isFavorite": item.get('is_favorite', False) or False,
         "tags": semantic_data.get('tags', []) or [],
+        "layerPosition": item.get('layer_position'),
         "createdAt": item['created_at'].isoformat() if item.get('created_at') else datetime.utcnow().isoformat(),
         "updatedAt": item['updated_at'].isoformat() if item.get('updated_at') else datetime.utcnow().isoformat()
     }
@@ -771,10 +772,15 @@ async def generate_outfit(
                     item_ids = [str(item.get('item_id')) for item in outfit_items]
                     
                     # Get full item details from database
+                    # Merge layer_roles back so layer_position is always present
+                    _layer_roles = result.get('layer_roles', {})
                     items = []
                     for item_id in item_ids:
                         item = db.get_item(item_id)
                         if item:
+                            if not item.get('layer_position') and item_id in _layer_roles:
+                                item = dict(item)
+                                item['layer_position'] = _layer_roles[item_id]
                             items.append(item)
                     
                     if items:
