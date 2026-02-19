@@ -175,7 +175,7 @@ def calculate_item_recency_penalty(
     Calculate item-level recency penalty with exponential decay.
 
     Items worn recently get higher penalty; penalty decays over time.
-    This is applied at combined_score calculation for item-level variety.
+    This is applied at composite_score calculation for item-level variety.
 
     Decay calibration:
     - half_life_days=3: penalty halves every 3 days
