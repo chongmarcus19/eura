@@ -35,6 +35,9 @@ uvicorn[standard]>=0.24.0
 pydantic>=2.5.0
 email-validator>=2.1.0
 
+# Background Task Scheduling
+APScheduler>=3.10.0
+
 # Authentication
 python-jose[cryptography]>=3.3.0
 passlib[bcrypt]>=1.7.4

@@ -12,7 +12,7 @@ import { http } from './client';
 export type MartEventType =
   | 'impression'
   | 'card_click'
-  | 'modal_close'
+  | 'modal_open'
   | 'like'
   | 'unlike'
   | 'buy_click';
@@ -21,8 +21,8 @@ interface MartAnalyticsEvent {
   event_type: MartEventType;
   product_id: string;
   gap_id?: string;
+  session_id?: string;
   metadata?: Record<string, any>;
-  timestamp: string;
 }
 
 // ---- Configuration ----
@@ -35,6 +35,11 @@ const MAX_BUFFER_SIZE = 20;
 let buffer: MartAnalyticsEvent[] = [];
 let flushTimer: ReturnType<typeof setInterval> | null = null;
 let appStateSubscription: ReturnType<typeof AppState.addEventListener> | null = null;
+let currentSessionId: string | null = null;
+
+function generateSessionId(): string {
+  return `mart_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
 
 // ---- Internal ----
 
@@ -42,7 +47,7 @@ async function flush(): Promise<void> {
   if (buffer.length === 0) return;
   const batch = buffer.splice(0);
   try {
-    await http.post('/mart/events', { events: batch });
+    await http.post('/tracking/mart/events/batch', { events: batch });
   } catch {
     // Fire-and-forget: events are lost if the request fails.
   }
@@ -62,6 +67,7 @@ function onAppStateChange(state: AppStateStatus): void {
  */
 export function startAnalytics(): void {
   if (flushTimer) return;
+  currentSessionId = generateSessionId();
   flushTimer = setInterval(flush, FLUSH_INTERVAL_MS);
   appStateSubscription = AppState.addEventListener('change', onAppStateChange);
 }
@@ -78,6 +84,7 @@ export function stopAnalytics(): void {
   appStateSubscription?.remove();
   appStateSubscription = null;
   flush();
+  currentSessionId = null;
 }
 
 /**
@@ -93,8 +100,8 @@ export function trackEvent(
     event_type: eventType,
     product_id: productId,
     gap_id: gapId,
+    session_id: currentSessionId ?? undefined,
     metadata,
-    timestamp: new Date().toISOString(),
   });
   if (buffer.length >= MAX_BUFFER_SIZE) {
     flush();

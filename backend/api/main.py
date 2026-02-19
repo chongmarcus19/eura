@@ -39,7 +39,8 @@ from api.routes import (
     livekit_router,
     photo_grading_router,
     profile_router,
-    mart_router
+    mart_router,
+    tracking_router
 )
 
 
@@ -57,16 +58,71 @@ async def lifespan(app: FastAPI):
         from services.storage.closet_db import ClosetDatabase
         db = ClosetDatabase()
         
-        # Run migration script
-        migration_path = Path(__file__).parent.parent / 'services' / 'storage' / 'migrations' / '002_api_extensions.sql'
-        if migration_path.exists():
+        # Run migration scripts from migrations directory
+        migrations_dir = Path(__file__).parent.parent / 'migrations'
+        if migrations_dir.exists():
+            # List of migrations to run in order
+            migration_files = [
+                '001_add_style_profile.sql',
+                '002_add_ai_quality_tracking.sql'
+            ]
+            
             with db.get_connection() as conn:
                 cursor = conn.cursor()
-                with open(migration_path, 'r') as f:
-                    cursor.execute(f.read())
-                logger.info("Database migrations applied successfully")
+                
+                # Create migrations tracking table if it doesn't exist
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS schema_migrations (
+                        id SERIAL PRIMARY KEY,
+                        migration_name VARCHAR(255) UNIQUE NOT NULL,
+                        applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                
+                for migration_file in migration_files:
+                    # Check if migration has already been applied
+                    cursor.execute(
+                        "SELECT 1 FROM schema_migrations WHERE migration_name = %s",
+                        (migration_file,)
+                    )
+                    if cursor.fetchone():
+                        logger.info(f"Migration {migration_file} already applied, skipping")
+                        continue
+                    
+                    # Run the migration
+                    migration_path = migrations_dir / migration_file
+                    if migration_path.exists():
+                        logger.info(f"Running migration: {migration_file}")
+                        with open(migration_path, 'r') as f:
+                            cursor.execute(f.read())
+                        
+                        # Record that migration was applied
+                        cursor.execute(
+                            "INSERT INTO schema_migrations (migration_name) VALUES (%s)",
+                            (migration_file,)
+                        )
+                        logger.info(f"Migration {migration_file} applied successfully")
+                
+                conn.commit()
+                logger.info("All database migrations applied successfully")
     except Exception as e:
         logger.warning(f"Could not run migrations: {e}")
+    
+    # Start Style DNA auto-snapshot scheduler
+    try:
+        from services.style_dna_scheduler import start_scheduler
+        scheduler = start_scheduler(db, check_interval_hours=12)
+        logger.info("Style DNA auto-snapshot scheduler started (checks every 12h)")
+    except Exception as e:
+        logger.warning(f"Could not start Style DNA scheduler: {e}")
+    
+    # Start data retention scheduler
+    try:
+        from services.data_retention_scheduler import start_retention_scheduler
+        retention_scheduler = start_retention_scheduler(db, run_at_hour=3)
+        logger.info("Data retention scheduler started (runs daily at 3 AM)")
+    except Exception as e:
+        logger.warning(f"Could not start data retention scheduler: {e}")
     
     logger.info("Mira Backend API started successfully")
     
@@ -74,6 +130,22 @@ async def lifespan(app: FastAPI):
     
     # Shutdown
     logger.info("Shutting down Mira Backend API...")
+    
+    # Stop Style DNA scheduler
+    try:
+        from services.style_dna_scheduler import stop_scheduler
+        stop_scheduler()
+        logger.info("Style DNA scheduler stopped")
+    except Exception as e:
+        logger.warning(f"Could not stop Style DNA scheduler: {e}")
+    
+    # Stop data retention scheduler
+    try:
+        from services.data_retention_scheduler import stop_retention_scheduler
+        stop_retention_scheduler()
+        logger.info("Data retention scheduler stopped")
+    except Exception as e:
+        logger.warning(f"Could not stop data retention scheduler: {e}")
 
 
 # Create FastAPI application
@@ -168,6 +240,7 @@ app.include_router(livekit_router)
 app.include_router(photo_grading_router)
 app.include_router(profile_router)
 app.include_router(mart_router)
+app.include_router(tracking_router)
 
 
 # Health check endpoint
