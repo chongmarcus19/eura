@@ -380,9 +380,10 @@ CREATE INDEX IF NOT EXISTS idx_mart_bookmarks_user_date
 CREATE TABLE IF NOT EXISTS mart_events (
     event_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id UUID NOT NULL,
-    event_type VARCHAR(50) NOT NULL,
+    event_type VARCHAR(50) NOT NULL CHECK (event_type IN ('impression', 'card_click', 'modal_open', 'like', 'unlike', 'buy_click')),
     product_id TEXT NOT NULL,
     gap_id TEXT,
+    session_id VARCHAR(255),                      -- Track user session for funnel analysis
     metadata JSONB DEFAULT '{}',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
 
@@ -397,6 +398,104 @@ CREATE INDEX IF NOT EXISTS idx_mart_events_product
     ON mart_events(product_id);
 CREATE INDEX IF NOT EXISTS idx_mart_events_created
     ON mart_events(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mart_events_session 
+    ON mart_events(session_id) WHERE session_id IS NOT NULL;
+
+-- ============================================
+-- OUTFIT GENERATION TRACKING TABLE
+-- AI Quality Improvement: Tracks every outfit generated and user responses
+-- ============================================
+CREATE TABLE IF NOT EXISTS outfit_generations (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL,
+    outfit_items JSONB NOT NULL,                 -- Array of closet_item_ids
+    generation_context JSONB DEFAULT '{}',       -- {occasion, weather, anchor_item, etc}
+    outfit_metadata JSONB DEFAULT '{}',          -- {formality, color_harmony_score, etc}
+    shown_at TIMESTAMP DEFAULT NOW(),
+    user_action VARCHAR(50) CHECK (user_action IS NULL OR user_action IN ('saved', 'dismissed', 'ignored', 'worn')),
+    action_at TIMESTAMP,                         -- When user took action
+    saved_outfit_id UUID,                        -- Links to saved outfit if applicable
+
+    CONSTRAINT fk_user_outfit_gen FOREIGN KEY (user_id)
+        REFERENCES users(user_id)
+        ON DELETE CASCADE,
+    CONSTRAINT fk_saved_outfit FOREIGN KEY (saved_outfit_id)
+        REFERENCES outfits(outfit_id)
+        ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_outfit_gen_user_time 
+    ON outfit_generations(user_id, shown_at DESC);
+CREATE INDEX IF NOT EXISTS idx_outfit_gen_action 
+    ON outfit_generations(user_action) WHERE user_action IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_outfit_gen_saved 
+    ON outfit_generations(saved_outfit_id) WHERE saved_outfit_id IS NOT NULL;
+
+-- ============================================
+-- STYLE DNA SNAPSHOTS (Taste Evolution Tracking)
+-- ============================================
+CREATE TABLE IF NOT EXISTS style_dna_snapshots (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL,
+    
+    -- Snapshot data
+    style_dials JSONB NOT NULL,                  -- Current dial positions
+    color_palette JSONB,                         -- Current color preferences
+    colors_i_like JSONB,                         -- User's favorite colors at this time
+    
+    -- Context
+    trigger_event VARCHAR(100) CHECK (trigger_event IN ('weekly', 'closet_change', 'manual', 'onboarding')),
+    items_count INTEGER,                         -- Number of items in closet
+    outfits_created INTEGER,                     -- Total outfits created
+    
+    -- Metadata
+    snapshot_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    notes TEXT,                                  -- Optional context notes
+    
+    CONSTRAINT fk_style_dna_user FOREIGN KEY (user_id)
+        REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_style_dna_user_time 
+    ON style_dna_snapshots(user_id, snapshot_at DESC);
+CREATE INDEX IF NOT EXISTS idx_style_dna_trigger 
+    ON style_dna_snapshots(trigger_event);
+
+-- ============================================
+-- GAP RESOLUTION EVENTS (ROI Tracking)
+-- ============================================
+CREATE TABLE IF NOT EXISTS gap_resolution_events (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL,
+    
+    -- Gap reference
+    gap_id UUID,                                 -- ID from closet_gaps if exists
+    gap_category VARCHAR(100),                   -- What type of gap was identified
+    gap_context JSONB,                           -- Details about the gap
+    
+    -- Resolution
+    product_id VARCHAR(255),                     -- Product that filled the gap
+    resolution_type VARCHAR(50) CHECK (resolution_type IN ('mart_purchase', 'manual_add', 'gift')),
+    mart_event_id UUID,                          -- Links to mart_events if from Mart
+    
+    -- Timing
+    gap_identified_at TIMESTAMP WITH TIME ZONE,  -- When gap was detected
+    resolved_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    days_to_resolve INTEGER,                     -- Time from gap to resolution
+    
+    -- Metadata
+    metadata JSONB DEFAULT '{}',
+    
+    CONSTRAINT fk_gap_resolution_user FOREIGN KEY (user_id)
+        REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_gap_resolution_user 
+    ON gap_resolution_events(user_id, resolved_at DESC);
+CREATE INDEX IF NOT EXISTS idx_gap_resolution_type 
+    ON gap_resolution_events(resolution_type);
+CREATE INDEX IF NOT EXISTS idx_gap_resolution_category 
+    ON gap_resolution_events(gap_category);
 
 -- ============================================
 -- VECTOR SIMILARITY SEARCH INDEXES
