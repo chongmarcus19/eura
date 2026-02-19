@@ -122,7 +122,7 @@ def _get_preferred_styles_for_occasion(occasion: str) -> List[str]:
 def weighted_sample(
     candidates: List[Dict],
     k: int,
-    score_key: str = 'combined_score',
+    score_key: str = 'composite_score',
     temperature: float = None
 ) -> List[Dict]:
     """
@@ -2691,12 +2691,14 @@ def resolve_anchor_with_layers(
         return [s for s in slot_list if s != anchor_layer]
 
     updated_rules = {
-        'required':  _remove(rules.get('required', [])),
+        # Keep anchor slot IN required — it has exactly one candidate (the anchor)
+        # so cross_product_required will pin it without combinatorial explosion.
+        # Only remove anchor from suggested/optional/pick_one (no competing pool).
+        'required':  rules.get('required', [])[:],
         'suggested': _remove(rules.get('suggested', [])),
         'optional':  _remove(rules.get('optional', [])),
         'pick_one':  _remove(rules.get('pick_one', [])),
         'excluded':  rules.get('excluded', []),
-        # Keep anchor slot in required so cross_product_required includes it
         '_anchor_slot': anchor_layer,
     }
 
@@ -3249,9 +3251,22 @@ def create_outfit(
                 layer_candidates[_lk_slot].append(_lk_item)
             _locked_layer_slots.add(_lk_slot)
 
-    # If we have an anchor item, lock it using resolve_anchor_with_layers
-    if anchor and 'item_id' in anchor:
-        layer_candidates, _rules = resolve_anchor_with_layers(anchor, layer_candidates, _rules)
+    # If we have an anchor item, lock it using resolve_anchor_with_layers.
+    # Use the resolved item dict (from locked_items), NOT the raw anchor spec dict.
+    _resolved_anchor_item = None
+    if anchor and 'item_id' in anchor and resolved_anchor_item_id:
+        # Find the full item dict that was placed into locked_items earlier
+        for _cat, _locked in locked_items.items():
+            _locked_list = _locked if isinstance(_locked, list) else [_locked]
+            for _lk in _locked_list:
+                if str(_lk.get('item_id')) == str(resolved_anchor_item_id):
+                    _resolved_anchor_item = _lk
+                    break
+            if _resolved_anchor_item:
+                break
+
+    if _resolved_anchor_item:
+        layer_candidates, _rules = resolve_anchor_with_layers(_resolved_anchor_item, layer_candidates, _rules)
         # Update slot lists to reflect anchor removal
         _required_slots  = list(_rules.get('required', []))
         _suggested_slots = list(_rules.get('suggested', []))
@@ -3262,8 +3277,9 @@ def create_outfit(
     # Fetch candidates for each active slot we don't already have locked
     _slots_to_fetch = _all_active_slots - _locked_layer_slots
 
-    anchor_direction = anchor.get('direction', 'elevated') if anchor else 'elevated'
-    anchor_boldness  = calculate_item_boldness(anchor) if anchor and 'item_id' in anchor else None
+    _anchor_for_scoring = _resolved_anchor_item or anchor
+    anchor_direction = _anchor_for_scoring.get('direction', 'elevated') if anchor else 'elevated'
+    anchor_boldness  = calculate_item_boldness(_anchor_for_scoring) if _resolved_anchor_item else None
 
     for _slot in sorted(_slots_to_fetch):  # sorted for deterministic ordering
         pool = get_candidates_for_layer(

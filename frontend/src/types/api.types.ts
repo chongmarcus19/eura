@@ -232,6 +232,10 @@ export interface ClothingItem {
   seasons: Season[];
   tags: string[];
   
+  // Layer system
+  /** Default layer position stored at ingestion (under/base/mid/outer/bottom/full/feet/accent) */
+  layerPosition?: LayerPosition;
+  
   // User interaction
   isFavorite: boolean;
   wearCount: number;
@@ -256,6 +260,46 @@ export type ClothingCategory =
   | 'jewelry';
 
 export type Season = 'Spring' | 'Summer' | 'Fall' | 'Winter';
+
+/**
+ * Layer position — where an item sits in a layered outfit (inner → outer).
+ * Mirrors backend clothing_taxonomy LAYER_MAP values.
+ */
+export type LayerPosition =
+  | 'under'    // intimates, thermals, undershirts (closest to skin)
+  | 'base'     // tees, shirts, tanks worn as primary visible top
+  | 'mid'      // sweaters, hoodies, cardigans worn over base
+  | 'outer'    // jackets, coats, blazers worn as outermost top
+  | 'bottom'   // pants, jeans, skirts, shorts
+  | 'full'     // dresses, jumpsuits, rompers (replace base + bottom)
+  | 'feet'     // shoes and boots
+  | 'accent';  // accessories, jewellery, bags
+
+/**
+ * Layer role — the role an item played in a specific saved outfit.
+ * Same as LayerPosition but includes 'bottom_under' for leggings worn under skirts etc.
+ */
+export type LayerRole = LayerPosition | 'bottom_under';
+
+/** Human-readable label for a layer position (for UI display) */
+export const LAYER_POSITION_LABELS: Record<LayerPosition, string> = {
+  under:  'Underlayer',
+  base:   'Base',
+  mid:    'Mid Layer',
+  outer:  'Outer Layer',
+  bottom: 'Bottom',
+  full:   'Full Body',
+  feet:   'Footwear',
+  accent: 'Accessory',
+};
+
+/** Visual order for stacking garment images (innermost first) */
+export const LAYER_DISPLAY_ORDER: LayerPosition[] = [
+  'under', 'base', 'mid', 'outer',
+  'bottom', 'full',
+  'feet',
+  'accent',
+];
 
 /**
  * AI-generated clothing attributes from image analysis
@@ -403,6 +447,8 @@ export interface OutfitItem {
   clothingItem: ClothingItem;
   position?: number; // Order in the outfit
   notes?: string;
+  /** The role this item played in the outfit (which layer slot it filled) */
+  layerRole?: LayerRole;
 }
 
 /**
