@@ -373,12 +373,21 @@ async def entrypoint(ctx: JobContext):
                                             if not ctx.room.local_participant:
                                                 logger.warning("⚠️ No local participant - skipping")
                                                 continue
-                                            
+
+                                            # Log layer structure for diagnostics
+                                            layer_summary = [{"category": it.get('category'), "layer_position": it.get('layer_position') or it.get('layerPosition'), "layer_role": it.get('layer_role') or it.get('layerRole')} for it in outfit_items]
+                                            logger.info(f"🗂️ Outfit layer structure: {layer_summary}")
+                                            gaps = outfit_data.get('gapsDetected', []) or outfit_data.get('gaps_detected', []) if isinstance(outfit_data, dict) else []
+                                            if gaps:
+                                                logger.info(f"⚠️ Gap signals: {gaps}")
+
                                             # Send header notification first
                                             notification = {
                                                 'type': 'outfit_ready',
                                                 'item_count': len(outfit_items),
-                                                'score': outfit_data.get('score', 0) if isinstance(outfit_data, dict) else 0
+                                                'score': outfit_data.get('score', 0) if isinstance(outfit_data, dict) else 0,
+                                                'layer_roles': outfit_data.get('layerRoles', {}) if isinstance(outfit_data, dict) else {},
+                                                'gaps_detected': gaps
                                             }
                                             
                                             try:
@@ -460,11 +469,14 @@ async def entrypoint(ctx: JobContext):
                                                         'type': 'outfit_image',
                                                         'index': idx,
                                                         'total': len(outfit_items),
-                                                        'item_id': item.get('item_id'),
+                                                        'item_id': item.get('item_id') or item.get('id'),
                                                         'category': item.get('category', 'unknown'),
-                                                        'display_name': semantic.get('display_name', ''),
+                                                        'display_name': semantic.get('display_name', '') or item.get('name', ''),
+                                                        'layer_position': item.get('layer_position') or item.get('layerPosition'),
+                                                        'layer_role': item.get('layer_role') or item.get('layerRole'),
                                                         'image': compressed_b64
                                                     }
+                                                    logger.info(f"   📤 Item {idx+1}: {image_msg['category']} | layer={image_msg['layer_position']} | role={image_msg['layer_role']}")
                                                     
                                                     # Send with reliable mode and longer timeout
                                                     try:
