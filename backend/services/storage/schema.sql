@@ -78,6 +78,13 @@ CREATE TABLE IF NOT EXISTS closet_items (
     last_worn_date DATE,
     is_favorite BOOLEAN DEFAULT FALSE,
     
+    -- Layer system
+    layer_position VARCHAR(20)
+        CHECK (layer_position IN (
+            'under', 'base', 'mid', 'outer',
+            'bottom', 'full', 'feet', 'accent'
+        )),
+
     -- Notes
     notes TEXT,
     
@@ -140,6 +147,11 @@ CREATE TABLE IF NOT EXISTS outfit_items (
     outfit_id UUID NOT NULL,
     item_id UUID NOT NULL,
     position INTEGER NOT NULL,
+    layer_role VARCHAR(20)
+        CHECK (layer_role IN (
+            'under', 'base', 'mid', 'outer',
+            'bottom', 'bottom_under', 'full', 'feet', 'accent'
+        )),
     
     PRIMARY KEY (outfit_id, item_id),
     
@@ -273,6 +285,7 @@ CREATE INDEX IF NOT EXISTS idx_closet_item_type ON closet_items(item_type);
 CREATE INDEX IF NOT EXISTS idx_closet_color ON closet_items(color);
 CREATE INDEX IF NOT EXISTS idx_closet_style ON closet_items(style);
 CREATE INDEX IF NOT EXISTS idx_closet_favorite ON closet_items(is_favorite);
+CREATE INDEX IF NOT EXISTS idx_closet_items_layer ON closet_items(user_id, layer_position);
 
 -- Outfit indexes
 CREATE INDEX IF NOT EXISTS idx_outfit_user_id ON outfits(user_id);
