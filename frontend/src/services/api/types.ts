@@ -326,3 +326,83 @@ export interface Conversation {
     timestamp: string;
   };
 }
+
+// ============================================
+// Onboarding Types
+// ============================================
+
+export interface OnboardingStepStatus {
+  completed: boolean;
+  completed_at: string | null;
+}
+
+export interface OnboardingStatus {
+  onboarding_completed: boolean;
+  onboarding_completed_at: string | null;
+  steps: {
+    color_palette: OnboardingStepStatus;
+    pinterest: OnboardingStepStatus;
+    fit_preference: { completed: boolean };
+  };
+}
+
+export interface ColorPaletteAnalysis {
+  season: string;
+  undertone: string;
+  depth: string;
+  chroma: string;
+  best_colors: string[];
+  avoid_colors: string[];
+  confidence: number;
+  quality_note: string;
+  reasoning: string;
+  analyzed_at: string;
+}
+
+/** Rejection info returned on RED tier. */
+export interface ColorAnalysisRejection {
+  title: string;
+  message: string;
+  action: string;
+}
+
+/**
+ * Full tiered response from POST /color-analysis/analyze.
+ * RED tier: status="rejected", only confidence + rejection populated.
+ * YELLOW/GREEN tier: status="success", full analysis fields populated.
+ */
+export interface ColorAnalysisResponse {
+  status: 'success' | 'rejected';
+  tier: 'red' | 'yellow' | 'green';
+  confidence: number;
+  // RED tier
+  rejection?: ColorAnalysisRejection;
+  // YELLOW/GREEN tier
+  season?: string;
+  undertone?: string;
+  depth?: string;
+  chroma?: string;
+  best_colors?: string[];
+  avoid_colors?: string[];
+  reasoning?: string;
+  quality_note?: string;
+  warnings?: string[];
+  show_dual_palette?: boolean;
+  alternative_season?: string | null;
+  alternative_best_colors?: string[];
+  analyzed_at?: string;
+  retake_nudge?: string;
+}
+
+/** Pre-capture guidance tip. */
+export interface CaptureGuidanceTip {
+  icon: string;
+  text: string;
+  detail: string;
+}
+
+/** Response from GET /color-analysis/capture-guidance. */
+export interface CaptureGuidance {
+  title: string;
+  tips: CaptureGuidanceTip[];
+}

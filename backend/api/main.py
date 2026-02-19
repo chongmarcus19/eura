@@ -40,7 +40,9 @@ from api.routes import (
     photo_grading_router,
     profile_router,
     mart_router,
-    tracking_router
+    color_analysis_router,
+    style_signals_router,
+    tracking_router,
 )
 
 
@@ -240,6 +242,8 @@ app.include_router(livekit_router)
 app.include_router(photo_grading_router)
 app.include_router(profile_router)
 app.include_router(mart_router)
+app.include_router(color_analysis_router)
+app.include_router(style_signals_router)
 app.include_router(tracking_router)
 
 

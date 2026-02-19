@@ -23,13 +23,20 @@ from psycopg2.extras import Json
 from .client import PinterestClient, PinterestAPIError
 from .board_filter import BoardFilter
 from .style_extractor import StyleProfileExtractor, StyleProfile
+from .signal_extractor import (
+    extract_signal_attributes,
+    compress_thumbnail,
+    download_image,
+    download_images_parallel,
+)
+from .profile_computer import compute_taste_profile
 
 # Import StyleDNAModel and UserModel for database operations
 import sys
 from pathlib import Path
 backend_path = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(backend_path))
-from api.models import StyleDNAModel, UserModel
+from api.models import StyleDNAModel, UserModel, PinterestConnectionModel, PinterestBoardScanModel, StyleSignalModel, SIGNAL_CAP_PER_USER
 from services.styling_profile.dial_initializer import DialInitializer
 
 logger = logging.getLogger(__name__)
@@ -39,6 +46,13 @@ MAX_PINS_PER_BOARD = 50  # Limit pins per board
 MAX_BOARDS = 10  # Maximum boards to process
 MAX_TOTAL_PINS = 100  # Total pins to process for style extraction
 DEFAULT_CLUSTERS = 6  # Number of style clusters for Option B
+
+# Onboarding scan configuration
+ONBOARD_MAX_PINS_PER_BOARD = 50
+ONBOARD_MAX_BOARDS = 5
+ONBOARD_MAX_TOTAL_PINS = 200
+ONBOARD_DOWNLOAD_CONCURRENCY = 10
+ONBOARD_DOWNLOAD_TIMEOUT = 5.0  # seconds per image
 
 
 class PinterestSyncError(Exception):
@@ -738,15 +752,629 @@ class PinterestSyncService:
         return []
     
     async def update_board_selection(
-        self, 
-        user_id: str, 
+        self,
+        user_id: str,
         board_ids: List[str]
     ) -> bool:
         """
         Update board selection (not implemented - auto-selecting fashion boards).
-        
+
         Returns True to indicate success, but doesn't store anything.
         """
         # Not storing board selections anymore - auto-select during sync
         logger.info(f"Board selection update requested for user {user_id} (auto-select enabled)")
         return True
+
+
+# =============================================================================
+# Onboarding Scan — Milestone 1 background task
+# =============================================================================
+
+async def onboarding_scan_background(
+    user_id: str,
+    access_token: str,
+    board_ids: List[str],
+    db=None,
+):
+    """
+    Background task for Pinterest onboarding (called via FastAPI BackgroundTasks).
+
+    Pipeline:
+    1. Set onboarding_status = 'scanning'
+    2. For each selected board: fetch pins (up to 50/board, 200 total)
+    3. Record board scans in pinterest_board_scans
+    4. Download all pin images in parallel (Semaphore-bounded)
+    5. FashionCLIP pre-filter: skip non-fashion pins
+    6. For each fashion pin (up to 50-signal cap):
+       - GPT-4V extraction via signal_extractor
+       - Thumbnail compression
+       - Store as style_signal
+    7. Compute taste profile
+    8. Set onboarding_status = 'complete'
+    On any fatal error: set onboarding_status = 'failed'
+
+    Args:
+        user_id: Mira user UUID
+        access_token: Pinterest OAuth access token
+        board_ids: Board IDs the user selected for scanning
+        db: Optional ClosetDatabase instance
+    """
+    from services.storage.closet_db import ClosetDatabase
+
+    if db is None:
+        db = ClosetDatabase()
+
+    conn_model = PinterestConnectionModel(db)
+    board_scan_model = PinterestBoardScanModel(db)
+    signal_model = StyleSignalModel(db)
+
+    # Lazy-load OpenAI client (synchronous wrapper used via asyncio.to_thread)
+    openai_client = None
+    try:
+        from services.llm import OpenAIClient
+        openai_client = OpenAIClient()
+    except Exception as e:
+        logger.error(f"[ONBOARD] Could not create OpenAI client: {e}")
+
+    # Lazy-load FashionCLIP for pre-filtering (optional — skip if unavailable)
+    fashionclip = None
+    try:
+        from services.pinterest.style_extractor import StyleProfileExtractor
+        # StyleProfileExtractor needs a fashionclip instance; we only need
+        # the _is_fashion_content helper. We'll try to get the model if
+        # it's already loaded, but won't block onboarding if it isn't.
+        from services.fashionclip.async_fashionclip import AsyncFashionCLIP
+        fashionclip = AsyncFashionCLIP()
+        await fashionclip.load_model()
+    except Exception:
+        logger.info("[ONBOARD] FashionCLIP unavailable — skipping pre-filter")
+        fashionclip = None
+
+    try:
+        # ── 1. Mark scanning ─────────────────────────────────────
+        conn_model.update_onboarding_status(user_id, 'scanning')
+        logger.info(f"[ONBOARD] Starting scan for user {user_id[:8]}, boards={board_ids}")
+
+        pinterest = PinterestClient(access_token)
+        total_pins_collected = 0
+        all_pin_data: List[Dict[str, Any]] = []  # [{pin_id, image_url, board_id, board_name}, ...]
+
+        # ── 2–3. Fetch pins per board ────────────────────────────
+        for board_id in board_ids[:ONBOARD_MAX_BOARDS]:
+            try:
+                pins = await pinterest.get_board_pins_list(
+                    board_id, limit=ONBOARD_MAX_PINS_PER_BOARD
+                )
+            except PinterestAPIError as e:
+                logger.warning(f"[ONBOARD] Failed to fetch pins for board {board_id}: {e}")
+                board_scan_model.create_scan(
+                    user_id=user_id,
+                    board_id=board_id,
+                    pins_scanned=0,
+                    pins_failed=0,
+                )
+                continue
+
+            board_name = None  # Will be overwritten if we get metadata
+            pin_entries = []
+            for pin in pins:
+                if total_pins_collected >= ONBOARD_MAX_TOTAL_PINS:
+                    break
+                image_url = PinterestClient.extract_image_url(pin, size="1200x")
+                if not image_url:
+                    continue
+                meta = PinterestClient.extract_pin_metadata(pin)
+                if board_name is None:
+                    board_name = meta.get('board_id', board_id)  # fallback
+                pin_entries.append({
+                    "pin_id": pin.get("id"),
+                    "image_url": image_url,
+                    "board_id": board_id,
+                    "board_name": board_name,
+                })
+                total_pins_collected += 1
+
+            all_pin_data.extend(pin_entries)
+
+            # Record board scan (pins_scanned filled later after extraction)
+            board_scan_model.create_scan(
+                user_id=user_id,
+                board_id=board_id,
+                board_name=board_name,
+                pins_scanned=len(pin_entries),
+                pins_failed=0,
+            )
+
+            if total_pins_collected >= ONBOARD_MAX_TOTAL_PINS:
+                break
+
+        logger.info(f"[ONBOARD] Collected {len(all_pin_data)} pin URLs from {len(board_ids)} boards")
+
+        if not all_pin_data:
+            conn_model.update_onboarding_status(user_id, 'complete', pins_scanned_count=0)
+            logger.info(f"[ONBOARD] No pins found — marking complete with 0 signals")
+            return
+
+        # ── 4. Download images in parallel ───────────────────────
+        urls = [p["image_url"] for p in all_pin_data]
+        download_results = await download_images_parallel(
+            urls,
+            concurrency=ONBOARD_DOWNLOAD_CONCURRENCY,
+            timeout=ONBOARD_DOWNLOAD_TIMEOUT,
+        )
+
+        # Pair downloads with pin metadata
+        downloaded_pins: List[Tuple[Dict, bytes]] = []
+        download_failures = 0
+        for pin_info, (_, image_bytes) in zip(all_pin_data, download_results):
+            if image_bytes is not None:
+                downloaded_pins.append((pin_info, image_bytes))
+            else:
+                download_failures += 1
+
+        logger.info(
+            f"[ONBOARD] Downloaded {len(downloaded_pins)} images "
+            f"({download_failures} failed)"
+        )
+
+        # ── 5. FashionCLIP pre-filter ────────────────────────────
+        fashion_pins: List[Tuple[Dict, bytes]] = []
+        if fashionclip:
+            for pin_info, image_bytes in downloaded_pins:
+                try:
+                    embedding = await fashionclip.get_image_embedding(image_bytes)
+                    if embedding is not None:
+                        is_fashion = await _check_fashion(fashionclip, embedding)
+                        if is_fashion:
+                            fashion_pins.append((pin_info, image_bytes))
+                        else:
+                            logger.debug(f"[ONBOARD] Filtered non-fashion pin {pin_info['pin_id']}")
+                    else:
+                        # Can't embed → include it (err on the side of inclusion)
+                        fashion_pins.append((pin_info, image_bytes))
+                except Exception:
+                    fashion_pins.append((pin_info, image_bytes))
+            logger.info(
+                f"[ONBOARD] FashionCLIP filter: {len(fashion_pins)}/{len(downloaded_pins)} passed"
+            )
+        else:
+            fashion_pins = downloaded_pins
+
+        # ── 6. GPT-4V extraction + thumbnail + store ─────────────
+        signals_created = 0
+        extraction_failures = 0
+
+        for pin_info, image_bytes in fashion_pins:
+            # Stop at signal cap
+            current_count = signal_model.count_signals_for_user(user_id)
+            if current_count >= SIGNAL_CAP_PER_USER:
+                logger.info(f"[ONBOARD] Hit {SIGNAL_CAP_PER_USER}-signal cap, stopping extraction")
+                break
+
+            try:
+                # Extract attributes via GPT-4V
+                attributes = await extract_signal_attributes(image_bytes, openai_client)
+                if attributes is None:
+                    extraction_failures += 1
+                    continue
+
+                # Store source image URL for Mira board seeding (avoids N+1 get_pin calls)
+                if pin_info.get('image_url'):
+                    attributes['source_image_url'] = pin_info['image_url']
+
+                # Compress thumbnail
+                try:
+                    thumb = compress_thumbnail(image_bytes)
+                except Exception:
+                    thumb = None
+
+                # Store signal
+                result = signal_model.create_signal(
+                    user_id=user_id,
+                    source='pinterest',
+                    attributes=attributes,
+                    thumbnail=thumb,
+                    pin_id=pin_info.get('pin_id'),
+                )
+                if result:
+                    signals_created += 1
+
+                # Update progress periodically
+                if signals_created % 5 == 0:
+                    conn_model.update_onboarding_status(
+                        user_id, 'scanning',
+                        pins_scanned_count=signals_created,
+                    )
+
+            except Exception as e:
+                logger.warning(f"[ONBOARD] Extraction error for pin {pin_info.get('pin_id')}: {e}")
+                extraction_failures += 1
+
+        logger.info(
+            f"[ONBOARD] Extraction done: {signals_created} signals created, "
+            f"{extraction_failures} failures"
+        )
+
+        # ── 7. Compute taste profile (stored in memory, fetched on demand) ──
+        try:
+            profile = compute_taste_profile(user_id, db)
+            logger.info(f"[ONBOARD] Taste profile computed: {profile.get('stats', {})}")
+        except Exception as e:
+            logger.warning(f"[ONBOARD] Profile computation failed (non-fatal): {e}")
+
+        # ── 7b. Create secret Mira Style board and seed top signals (non-fatal) ──
+        try:
+            await _create_and_seed_mira_board(user_id, access_token, db)
+        except Exception as e:
+            logger.warning(f"[ONBOARD] Mira board creation failed (non-fatal): {e}")
+
+        # ── 8. Mark complete ─────────────────────────────────────
+        conn_model.update_onboarding_status(
+            user_id, 'complete',
+            pins_scanned_count=signals_created,
+        )
+        logger.info(f"[ONBOARD] Completed for user {user_id[:8]}: {signals_created} signals")
+
+    except Exception as e:
+        logger.error(f"[ONBOARD] Fatal error for user {user_id[:8]}: {e}")
+        import traceback
+        traceback.print_exc()
+        try:
+            conn_model.update_onboarding_status(user_id, 'failed')
+        except Exception:
+            pass
+
+
+async def _check_fashion(fashionclip, embedding) -> bool:
+    """Check if an embedding represents fashion content using FashionCLIP text similarity."""
+    fashion_queries = ["clothing outfit", "fashion clothes", "dress shirt pants shoes"]
+    threshold = 0.12
+
+    try:
+        max_sim = 0.0
+        for query in fashion_queries:
+            sim = await fashionclip.text_image_similarity(query, embedding)
+            max_sim = max(max_sim, sim)
+        return max_sim >= threshold
+    except Exception:
+        return True  # Include on error
+
+
+# =============================================================================
+# Mira Style Board — creation + seeding (Milestone 2)
+# =============================================================================
+
+MIRA_BOARD_NAME = "Mira Style"
+MIRA_BOARD_SEED_COUNT = 12  # Top N signals to pin
+
+
+async def _create_and_seed_mira_board(
+    user_id: str,
+    access_token: str,
+    db=None,
+) -> Optional[str]:
+    """
+    Create a secret Mira Style board and seed it with top signals.
+
+    1. Create secret board via Pinterest API
+    2. Store mira_board_id in pinterest_connections
+    3. Get user's Pinterest signals, take top 12 with source_image_url
+    4. For each: create_pin using stored source_image_url
+       - On stale URL failure: fetch fresh URL via get_pin(), retry once
+
+    Returns the board_id or None on failure.
+    Non-fatal — onboarding succeeds even if board creation fails.
+    """
+    from services.storage.closet_db import ClosetDatabase
+
+    if db is None:
+        db = ClosetDatabase()
+
+    conn_model = PinterestConnectionModel(db)
+    signal_model = StyleSignalModel(db)
+
+    # Check if board already exists
+    connection = conn_model.get_connection(user_id)
+    if connection and connection.get('mira_board_id'):
+        logger.info(f"[MIRA_BOARD] Board already exists for user {user_id[:8]}")
+        return connection['mira_board_id']
+
+    client = PinterestClient(access_token)
+
+    # 1. Create secret board
+    try:
+        board = await client.create_board(
+            name=MIRA_BOARD_NAME,
+            description="Your curated style references, powered by Mira.",
+            privacy="SECRET",
+        )
+        board_id = board.get("id")
+        if not board_id:
+            logger.error("[MIRA_BOARD] create_board returned no ID")
+            return None
+    except PinterestAPIError as e:
+        logger.error(f"[MIRA_BOARD] Failed to create board: {e}")
+        return None
+
+    # 2. Store board ID
+    conn_model.update_mira_board(user_id, board_id)
+    logger.info(f"[MIRA_BOARD] Created board {board_id} for user {user_id[:8]}")
+
+    # 3. Get signals with source_image_url, take top N
+    signals = signal_model.get_signals_by_source(user_id, 'pinterest')
+    seedable = [
+        s for s in signals
+        if s.get('attributes', {}).get('source_image_url')
+    ][:MIRA_BOARD_SEED_COUNT]
+
+    if not seedable:
+        logger.info("[MIRA_BOARD] No signals with source_image_url to seed")
+        return board_id
+
+    # 4. Create pins
+    pins_created = 0
+    for signal in seedable:
+        attrs = signal.get('attributes', {})
+        image_url = attrs.get('source_image_url', '')
+        title = (attrs.get('aesthetic_notes', '') or '')[:100]
+
+        try:
+            await client.create_pin(
+                board_id=board_id,
+                title=title,
+                image_url=image_url,
+            )
+            pins_created += 1
+        except PinterestAPIError:
+            # Stale URL fallback: fetch fresh URL via get_pin()
+            pin_id = signal.get('pin_id')
+            if pin_id:
+                try:
+                    pin_data = await client.get_pin(pin_id)
+                    fresh_url = PinterestClient.extract_image_url(pin_data)
+                    if fresh_url:
+                        await client.create_pin(
+                            board_id=board_id,
+                            title=title,
+                            image_url=fresh_url,
+                        )
+                        pins_created += 1
+                except Exception as retry_err:
+                    logger.debug(f"[MIRA_BOARD] Retry also failed for pin {pin_id}: {retry_err}")
+        except Exception as e:
+            logger.debug(f"[MIRA_BOARD] Pin creation failed: {e}")
+
+    logger.info(f"[MIRA_BOARD] Seeded {pins_created}/{len(seedable)} pins for user {user_id[:8]}")
+    return board_id
+
+
+# =============================================================================
+# Manual Sync — diff-based (Milestone 2)
+# =============================================================================
+
+async def manual_sync_background(
+    user_id: str,
+    access_token: str,
+    db=None,
+):
+    """
+    Background task for manual "Sync Now" — diffs Mira board pins against stored signals.
+
+    Pipeline:
+    1. Set status = 'scanning', clear last_sync_error
+    2. Get mira_board_id (create if missing)
+    3. Fetch all pin IDs from Mira board
+    4. Fetch all stored signal pin_ids (source='pinterest')
+    5. Diff: new pins (board - stored), removed pins (stored - board)
+    6. For new pins: download, FashionCLIP filter, GPT-4V extract, store signal
+    7. For removed pins: delete corresponding style_signals
+    8. Recompute taste profile
+    9. Set status = 'complete'
+    On error: set status = 'failed' with failure_reason
+    """
+    from services.storage.closet_db import ClosetDatabase
+
+    if db is None:
+        db = ClosetDatabase()
+
+    conn_model = PinterestConnectionModel(db)
+    signal_model = StyleSignalModel(db)
+
+    # Lazy-load OpenAI client
+    openai_client = None
+    try:
+        from services.llm import OpenAIClient
+        openai_client = OpenAIClient()
+    except Exception as e:
+        logger.error(f"[SYNC] Could not create OpenAI client: {e}")
+
+    # Lazy-load FashionCLIP
+    fashionclip = None
+    try:
+        from services.fashionclip.async_fashionclip import AsyncFashionCLIP
+        fashionclip = AsyncFashionCLIP()
+        await fashionclip.load_model()
+    except Exception:
+        logger.info("[SYNC] FashionCLIP unavailable — skipping pre-filter")
+
+    try:
+        # ── 1. Mark scanning ─────────────────────────────────────
+        conn_model.update_onboarding_status(user_id, 'scanning')
+        logger.info(f"[SYNC] Starting manual sync for user {user_id[:8]}")
+
+        client = PinterestClient(access_token)
+
+        # ── 2. Get or create Mira board ──────────────────────────
+        connection = conn_model.get_connection(user_id)
+        mira_board_id = connection.get('mira_board_id') if connection else None
+
+        if not mira_board_id:
+            logger.info("[SYNC] No Mira board found, creating one...")
+            mira_board_id = await _create_and_seed_mira_board(user_id, access_token, db)
+            if not mira_board_id:
+                conn_model.update_onboarding_status(
+                    user_id, 'failed', failure_reason='api_error'
+                )
+                return
+
+        # ── 3. Fetch board pins ──────────────────────────────────
+        try:
+            board_pins = await client.get_board_pins_list(mira_board_id)
+        except PinterestAPIError as e:
+            if e.status_code == 404:
+                # Board was deleted on Pinterest — clear and re-create
+                logger.warning("[SYNC] Mira board deleted on Pinterest, re-creating...")
+                conn_model.update_mira_board(user_id, None)
+                mira_board_id = await _create_and_seed_mira_board(user_id, access_token, db)
+                conn_model.update_onboarding_status(user_id, 'complete')
+                return
+            elif e.status_code == 403:
+                conn_model.update_onboarding_status(
+                    user_id, 'failed', failure_reason='insufficient_scopes'
+                )
+                return
+            else:
+                raise
+
+        board_pin_ids = {pin.get('id') for pin in board_pins if pin.get('id')}
+        # Build lookup: pin_id → pin data (for downloading new pins)
+        board_pin_map = {pin.get('id'): pin for pin in board_pins if pin.get('id')}
+
+        # ── 4. Fetch stored signal pin_ids ───────────────────────
+        stored_signals = signal_model.get_signals_by_source(user_id, 'pinterest')
+        stored_pin_ids = {s['pin_id'] for s in stored_signals if s.get('pin_id')}
+
+        # ── 5. Diff ──────────────────────────────────────────────
+        new_pin_ids = board_pin_ids - stored_pin_ids
+        removed_pin_ids = stored_pin_ids - board_pin_ids
+
+        logger.info(
+            f"[SYNC] Diff: {len(new_pin_ids)} new, {len(removed_pin_ids)} removed, "
+            f"{len(board_pin_ids & stored_pin_ids)} unchanged"
+        )
+
+        # ── 6. Process new pins ──────────────────────────────────
+        signals_created = 0
+        if new_pin_ids:
+            # Collect pin info for new pins
+            new_pin_data = []
+            for pin_id in new_pin_ids:
+                pin = board_pin_map.get(pin_id)
+                if not pin:
+                    continue
+                image_url = PinterestClient.extract_image_url(pin, size="1200x")
+                if image_url:
+                    new_pin_data.append({
+                        "pin_id": pin_id,
+                        "image_url": image_url,
+                    })
+
+            # Download images
+            if new_pin_data:
+                urls = [p["image_url"] for p in new_pin_data]
+                download_results = await download_images_parallel(
+                    urls,
+                    concurrency=ONBOARD_DOWNLOAD_CONCURRENCY,
+                    timeout=ONBOARD_DOWNLOAD_TIMEOUT,
+                )
+
+                downloaded = []
+                for pin_info, (_, image_bytes) in zip(new_pin_data, download_results):
+                    if image_bytes is not None:
+                        downloaded.append((pin_info, image_bytes))
+
+                # FashionCLIP pre-filter
+                fashion_pins = []
+                if fashionclip:
+                    for pin_info, image_bytes in downloaded:
+                        try:
+                            embedding = await fashionclip.get_image_embedding(image_bytes)
+                            if embedding is not None:
+                                is_fashion = await _check_fashion(fashionclip, embedding)
+                                if is_fashion:
+                                    fashion_pins.append((pin_info, image_bytes))
+                            else:
+                                fashion_pins.append((pin_info, image_bytes))
+                        except Exception:
+                            fashion_pins.append((pin_info, image_bytes))
+                else:
+                    fashion_pins = downloaded
+
+                # GPT-4V extract + store
+                for pin_info, image_bytes in fashion_pins:
+                    current_count = signal_model.count_signals_for_user(user_id)
+                    if current_count >= SIGNAL_CAP_PER_USER:
+                        logger.info(f"[SYNC] Hit {SIGNAL_CAP_PER_USER}-signal cap")
+                        break
+
+                    try:
+                        attributes = await extract_signal_attributes(image_bytes, openai_client)
+                        if attributes is None:
+                            continue
+
+                        if pin_info.get('image_url'):
+                            attributes['source_image_url'] = pin_info['image_url']
+
+                        try:
+                            thumb = compress_thumbnail(image_bytes)
+                        except Exception:
+                            thumb = None
+
+                        result = signal_model.create_signal(
+                            user_id=user_id,
+                            source='pinterest',
+                            attributes=attributes,
+                            thumbnail=thumb,
+                            pin_id=pin_info.get('pin_id'),
+                        )
+                        if result:
+                            signals_created += 1
+                    except Exception as e:
+                        logger.warning(f"[SYNC] Extraction error for pin {pin_info.get('pin_id')}: {e}")
+
+        # ── 7. Delete removed signals ────────────────────────────
+        signals_deleted = 0
+        if removed_pin_ids:
+            # Find signal_ids for removed pin_ids
+            stored_by_pin = {s['pin_id']: s for s in stored_signals if s.get('pin_id')}
+            for pin_id in removed_pin_ids:
+                signal = stored_by_pin.get(pin_id)
+                if signal:
+                    if signal_model.delete_signal(user_id, signal['signal_id']):
+                        signals_deleted += 1
+
+        logger.info(f"[SYNC] Created {signals_created} new, deleted {signals_deleted} removed")
+
+        # ── 8. Recompute taste profile ───────────────────────────
+        try:
+            profile = compute_taste_profile(user_id, db)
+            logger.info(f"[SYNC] Taste profile recomputed: {profile.get('stats', {})}")
+        except Exception as e:
+            logger.warning(f"[SYNC] Profile computation failed (non-fatal): {e}")
+
+        # ── 9. Mark complete ─────────────────────────────────────
+        total_signals = signal_model.count_signals_for_user(user_id)
+        conn_model.update_onboarding_status(
+            user_id, 'complete',
+            pins_scanned_count=total_signals,
+        )
+        logger.info(f"[SYNC] Completed for user {user_id[:8]}: +{signals_created}/-{signals_deleted}")
+
+    except PinterestAPIError as e:
+        logger.error(f"[SYNC] Pinterest API error for user {user_id[:8]}: {e}")
+        failure_reason = 'api_error'
+        if e.status_code == 403:
+            failure_reason = 'insufficient_scopes'
+        try:
+            conn_model.update_onboarding_status(user_id, 'failed', failure_reason=failure_reason)
+        except Exception:
+            pass
+
+    except Exception as e:
+        logger.error(f"[SYNC] Fatal error for user {user_id[:8]}: {e}")
+        import traceback
+        traceback.print_exc()
+        try:
+            conn_model.update_onboarding_status(user_id, 'failed', failure_reason='api_error')
+        except Exception:
+            pass

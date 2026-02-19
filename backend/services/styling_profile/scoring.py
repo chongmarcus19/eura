@@ -5,6 +5,7 @@ Pure functions for scoring outfit items against user's styling profile.
 All functions are stateless and have no side effects (no DB, no LLM calls).
 
 Phase 2: Scoring Integration
+Phase 2.5: Taste Profile Integration (Pinterest onboarding signals)
 """
 
 from typing import Dict, Optional, List
@@ -539,5 +540,180 @@ def adjust_targets_with_dials(
                 target_vibes.append('fashion-forward')
         
         targets['target_vibes'] = target_vibes
-    
+
     return targets
+
+
+# =============================================================================
+# TASTE PROFILE SCORING (Phase 2.5 — Pinterest onboarding signals)
+# =============================================================================
+
+def score_taste_alignment(
+    item_semantic_data: Dict,
+    taste_profile: Dict
+) -> float:
+    """
+    Multiplier 0.85-1.15: how well an item aligns with the user's taste profile
+    from Pinterest onboarding and uploaded reference images.
+
+    This is a SEPARATE signal from color_palette (biological flattery from selfie)
+    and style_dials (abstract numeric preferences). Taste profile captures:
+      - colors the user is DRAWN TO (aspirational, not biological)
+      - vibes the user gravitates toward in reference images
+      - formality range the user's references cluster around
+
+    Input shape (from compute_taste_profile):
+        taste_profile = {
+            "colors":    [{"name": "navy", "count": 5}, ...],  # top 8 by frequency
+            "vibes":     [{"name": "classic", "percentage": 40}, ...],  # top 5
+            "formality": {"min": 4, "max": 8, "avg": 6.2},
+        }
+
+    Scoring logic:
+        1. COLOR MATCH (0-3 checks):
+           - Item primary color in top taste colors → boost
+           - Item color family match with top taste colors → smaller boost
+           - Item color in bottom taste colors or absent → no penalty (neutral)
+
+        2. VIBE MATCH (0-2 checks):
+           - Item vibes overlap with top taste vibes → boost proportional to overlap
+           - No overlap → slight penalty if taste vibes are specific
+
+        3. FORMALITY FIT:
+           - Item formality inside taste formality range → boost
+           - Item formality outside range → penalty proportional to distance
+
+    Final: average of applicable adjustments (same pattern as score_dial_alignment).
+    Returns 1.0 when no taste data or no item data (graceful degradation).
+
+    Args:
+        item_semantic_data: Item's semantic_data dict
+        taste_profile: Output of compute_taste_profile()
+
+    Returns:
+        float 0.85-1.15 multiplier
+    """
+    if not taste_profile:
+        return 1.0
+
+    taste_colors = taste_profile.get('colors', [])
+    taste_vibes = taste_profile.get('vibes', [])
+    taste_formality = taste_profile.get('formality', {})
+
+    # Nothing to score against
+    if not taste_colors and not taste_vibes and not taste_formality:
+        return 1.0
+
+    adjustments = []
+
+    # ── 1. COLOR MATCH ──────────────────────────────────────────────────────
+    item_color = item_semantic_data.get('color', '').lower().strip()
+    if item_color and taste_colors:
+        # Extract taste color names, ranked by frequency
+        taste_color_names = [c['name'].lower().strip() for c in taste_colors if c.get('name')]
+
+        # Top 3 = strong preference, rest = mild preference
+        top_taste_colors = taste_color_names[:3]
+        other_taste_colors = taste_color_names[3:]
+
+        matched = False
+
+        # Exact match with top colors → strong boost
+        if item_color in top_taste_colors:
+            adjustments.append(1.12)
+            matched = True
+
+        # Color family match with top colors → moderate boost
+        if not matched:
+            for tc in top_taste_colors:
+                if colors_similar(item_color, tc):
+                    adjustments.append(1.08)
+                    matched = True
+                    break
+
+        # Exact or family match with other taste colors → mild boost
+        if not matched:
+            for tc in other_taste_colors:
+                if item_color == tc or colors_similar(item_color, tc):
+                    adjustments.append(1.04)
+                    matched = True
+                    break
+
+        # No match at all — neutral (don't penalize items just because
+        # the user didn't pin that color; they might still own/like it)
+        if not matched:
+            adjustments.append(1.0)
+
+    # ── 2. VIBE MATCH ───────────────────────────────────────────────────────
+    item_vibes_list = item_semantic_data.get('vibes', [])
+    item_vibes = set(v.lower().strip() for v in item_vibes_list)
+
+    if item_vibes and taste_vibes:
+        taste_vibe_names = set(v['name'].lower().strip() for v in taste_vibes if v.get('name'))
+
+        # Also check expanded vibe synonyms for fuzzy matching
+        vibe_synonyms = {
+            'classic': {'classic', 'timeless', 'traditional', 'elegant'},
+            'casual': {'casual', 'relaxed', 'everyday', 'laid-back'},
+            'polished': {'polished', 'sophisticated', 'refined', 'put-together'},
+            'edgy': {'edgy', 'bold', 'streetwear', 'urban'},
+            'minimalist': {'minimalist', 'minimal', 'clean', 'simple'},
+            'bohemian': {'bohemian', 'boho', 'artsy', 'eclectic'},
+            'sporty': {'sporty', 'athletic', 'activewear'},
+            'cozy': {'cozy', 'comfortable', 'warm', 'soft'},
+            'romantic': {'romantic', 'feminine', 'soft', 'delicate'},
+        }
+
+        # Expand taste vibes with synonyms
+        expanded_taste_vibes = set(taste_vibe_names)
+        for tv in taste_vibe_names:
+            if tv in vibe_synonyms:
+                expanded_taste_vibes.update(vibe_synonyms[tv])
+
+        # Expand item vibes with synonyms
+        expanded_item_vibes = set(item_vibes)
+        for iv in item_vibes:
+            if iv in vibe_synonyms:
+                expanded_item_vibes.update(vibe_synonyms[iv])
+
+        overlap = expanded_item_vibes & expanded_taste_vibes
+        overlap_ratio = len(overlap) / max(1, len(taste_vibe_names))
+
+        if overlap_ratio >= 0.5:
+            adjustments.append(1.10)   # Strong vibe alignment
+        elif overlap_ratio > 0:
+            adjustments.append(1.05)   # Partial vibe alignment
+        else:
+            # No overlap — mild penalty only if taste vibes are specific (3+)
+            if len(taste_vibe_names) >= 3:
+                adjustments.append(0.95)
+            else:
+                adjustments.append(1.0)
+
+    # ── 3. FORMALITY FIT ────────────────────────────────────────────────────
+    item_formality = item_semantic_data.get('formality')
+    if item_formality is not None and taste_formality:
+        try:
+            item_f = int(item_formality)
+            f_min = int(taste_formality.get('min', 1))
+            f_max = int(taste_formality.get('max', 10))
+
+            if f_min <= item_f <= f_max:
+                # Inside the user's comfort zone → boost
+                adjustments.append(1.08)
+            else:
+                # Outside — penalty proportional to distance, clamped
+                distance = min(abs(item_f - f_min), abs(item_f - f_max))
+                # distance 1 → 0.96, distance 2 → 0.92, distance 3+ → 0.88
+                penalty = max(0.88, 1.0 - distance * 0.04)
+                adjustments.append(penalty)
+        except (ValueError, TypeError):
+            pass  # Bad data — skip this check
+
+    # ── COMBINE ─────────────────────────────────────────────────────────────
+    if adjustments:
+        raw = sum(adjustments) / len(adjustments)
+        # Clamp to 0.85-1.15 range (same as dial_alignment)
+        return max(0.85, min(1.15, raw))
+    else:
+        return 1.0

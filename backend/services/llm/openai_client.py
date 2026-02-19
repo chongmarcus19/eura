@@ -59,7 +59,8 @@ class OpenAIClient:
         prompt: str,
         images: List[bytes],
         max_tokens: int = 1000,
-        temperature: float = 0.7
+        temperature: float = 0.7,
+        response_format: Optional[Dict] = None
     ) -> Dict:
         """
         Call OpenAI Vision API with images and prompt
@@ -97,16 +98,26 @@ class OpenAIClient:
         
         try:
             logger.info(f"Calling OpenAI API with {len(images)} images")
-            response = self.client.chat.completions.create(
+            api_kwargs = dict(
                 model=self.model,
                 messages=messages,
                 max_tokens=max_tokens,
                 temperature=temperature
             )
+            if response_format:
+                api_kwargs["response_format"] = response_format
+            response = self.client.chat.completions.create(**api_kwargs)
             
             # Extract response
+            finish_reason = response.choices[0].finish_reason
+            if finish_reason == "length":
+                logger.warning("OpenAI response truncated (hit max_tokens limit)")
             content = response.choices[0].message.content
-            
+
+            if content is None:
+                logger.warning("OpenAI returned None content (possibly truncated or refused)")
+                return {"response": ""}
+
             # Try to parse as JSON (handle markdown code blocks)
             try:
                 # Remove markdown code blocks if present

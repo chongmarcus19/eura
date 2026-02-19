@@ -152,7 +152,7 @@ async function request<T>(
     // Handle axios error responses (4xx, 5xx)
     if (error.response) {
       const data = error.response.data;
-      const errorMessage = data?.error || data?.message || `HTTP ${error.response.status}`;
+      const errorMessage = data?.detail || data?.error || data?.message || `HTTP ${error.response.status}`;
       const errorCode = data?.code;
 
       // Handle 401 Unauthorized - token might be expired
@@ -227,6 +227,14 @@ export const http = {
 
   post: <T>(endpoint: string, body?: any, requireAuth = true) =>
     request<T>('POST', endpoint, { body, requireAuth }),
+
+  /** POST with multipart/form-data (for file uploads). */
+  postForm: <T>(endpoint: string, formData: FormData, requireAuth = true) =>
+    request<T>('POST', endpoint, {
+      body: formData,
+      headers: { 'Content-Type': 'multipart/form-data' },
+      requireAuth,
+    }),
 
   put: <T>(endpoint: string, body?: any, requireAuth = true) =>
     request<T>('PUT', endpoint, { body, requireAuth }),

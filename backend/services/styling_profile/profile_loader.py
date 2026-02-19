@@ -2,9 +2,11 @@
 Styling Profile Loader
 
 Single entry point for loading complete styling profile from database.
-Used by outfit generation to fetch user's style dials, color palette, and fit preferences.
+Used by outfit generation to fetch user's style dials, color palette, fit preferences,
+and taste profile (Pinterest onboarding signals).
 
 Phase 2: Scoring Integration
+Phase 2.5: Taste Profile Integration
 """
 
 import logging
@@ -74,8 +76,20 @@ def load_styling_profile(
         # This is by design - shipping scoring ahead of data collection (graceful degradation)
         fit_preferences = None
 
+        # Phase 2.5: Taste profile from Pinterest onboarding / reference uploads
+        # Returns: {colors: [...], vibes: [...], formality: {min, max, avg}, ...}
+        taste_profile = None
+        try:
+            from services.pinterest.profile_computer import compute_taste_profile
+            taste_data = compute_taste_profile(user_id, db)
+            # Only use if there's actual data (signals or closet items)
+            if taste_data.get('colors') or taste_data.get('vibes'):
+                taste_profile = taste_data
+        except Exception as e:
+            logger.debug(f"[STYLING_PROFILE] Taste profile not available for {user_id[:8]}: {e}")
+
         # Determine if profile exists
-        has_profile = bool(style_dials or palette_data or fit_preferences)
+        has_profile = bool(style_dials or palette_data or fit_preferences or taste_profile)
 
         if has_profile:
             logger.info(
@@ -83,6 +97,7 @@ def load_styling_profile(
                 f"dials={'yes' if style_dials else 'no'}, "
                 f"palette={'yes' if palette_data else 'no'}, "
                 f"fit={'yes' if fit_preferences else 'no'}, "
+                f"taste={'yes' if taste_profile else 'no'}, "
                 f"source={dials_source}"
             )
 
@@ -90,6 +105,7 @@ def load_styling_profile(
             "style_dials": style_dials,
             "color_palette": palette_data,
             "fit_preferences": fit_preferences,
+            "taste_profile": taste_profile,
             "dials_source": dials_source,
             "has_profile": has_profile,
         }
@@ -101,5 +117,6 @@ def load_styling_profile(
             "style_dials": None,
             "color_palette": None,
             "fit_preferences": None,
+            "taste_profile": None,
             "dials_source": None,
         }

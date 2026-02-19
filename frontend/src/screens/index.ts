@@ -4,3 +4,4 @@ export { OutfitLabScreen } from './OutfitLabScreen';
 export { MartScreen } from './MartScreen';
 export { ProfileScreen } from './ProfileScreen';
 export { OnboardingScreen } from './OnboardingScreen';
+export { TasteProfileScreen } from './TasteProfileScreen';

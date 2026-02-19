@@ -793,6 +793,8 @@ class MiraController:
         
         try:
             # Check if this is a response to a pending clarification
+            if self.state.pending_clarification == 'fit_preference':
+                return await self._handle_fit_preference_response(user_input)
             if self.state.pending_clarification:
                 return await self._handle_clarification_response(user_input, params)
             
@@ -841,7 +843,31 @@ class MiraController:
                     user_profile['style_preferences'] = {}
                     user_profile['color_preferences'] = {}
                 logger.info(f"Loaded user profile with style prefs: {user_profile.get('style_preferences', {})}")
-            
+
+            # Check if user has set a fit preference yet (deferred onboarding)
+            fit_preference = user_profile.get('style_preferences', {}).get('fit_preference') if user_profile else None
+            if fit_preference is None:
+                # Save pending generation context in session state
+                self.state.pending_clarification = 'fit_preference'
+                self.state.original_request = prompt
+                self.state.clarification_context = {
+                    'type': 'fit_preference_prompt',
+                    'generation_params': params,
+                }
+
+                return {
+                    'response': "Before I put this together \u2014 how do you like your clothes to fit?",
+                    'data': {
+                        'type': 'fit_preference_prompt',
+                        'options': [
+                            {'value': 'fitted', 'label': 'Fitted', 'description': 'Close to the body, defining your shape'},
+                            {'value': 'relaxed', 'label': 'Relaxed', 'description': 'Comfortable and easy, some room to breathe'},
+                            {'value': 'oversized', 'label': 'Oversized', 'description': 'Loose and flowy, extra room everywhere'},
+                            {'value': 'varies', 'label': 'Depends', 'description': 'It depends on the piece'}
+                        ]
+                    }
+                }
+
             # Call generation method (YOUR code)
             outfit_result = create_outfit(
                 user_id=self.user_id,
@@ -1470,11 +1496,62 @@ class MiraController:
         
         # Now generate with the complete info (recursive call without clarification)
         return await self._handle_outfit_generation(
-            existing_params, 
-            enhanced_request, 
+            existing_params,
+            enhanced_request,
             context={}
         )
-    
+
+    async def _handle_fit_preference_response(self, user_input: str) -> Dict:
+        """
+        Handle user's fit preference selection, then resume pending outfit generation.
+
+        Called when pending_clarification == 'fit_preference'. Saves the preference
+        to the DB, clears pending state, and re-fires the original generation request.
+        Works for both chat (tapped card value) and voice (spoken answer).
+        """
+        # Parse fit preference from user input
+        input_lower = user_input.lower().strip()
+        fit_map = {
+            'fitted': 'fitted',
+            'relaxed': 'relaxed',
+            'oversized': 'oversized',
+            'depends': 'varies',
+            'varies': 'varies',
+            'it depends': 'varies',
+            'close': 'fitted',
+            'tight': 'fitted',
+            'loose': 'oversized',
+            'comfortable': 'relaxed',
+            'baggy': 'oversized',
+        }
+        fit_value = 'varies'  # default
+        for keyword, value in fit_map.items():
+            if keyword in input_lower:
+                fit_value = value
+                break
+
+        logger.info(f"Fit preference selected: {fit_value} (from: '{user_input}')")
+
+        # Save fit preference to user's style preferences
+        self.db.update_style_preferences(self.user_id, {'fit_preference': fit_value})
+
+        # Pull pending generation context from session state
+        original_request = self.state.original_request
+        pending_context = self.state.clarification_context or {}
+        generation_params = pending_context.get('generation_params', {})
+
+        # Clear pending state
+        self.state.pending_clarification = None
+        self.state.original_request = None
+        self.state.clarification_context = {}
+
+        # Re-fire generation with the original prompt
+        return await self._handle_outfit_generation(
+            generation_params,
+            original_request or "Make me an outfit",
+            context={}
+        )
+
     def _parse_occasion_response(self, response: str) -> str:
         """Parse user's occasion response into a standard category."""
         response_lower = response.lower()

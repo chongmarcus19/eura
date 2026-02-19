@@ -8,6 +8,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { authService } from '../services/api/auth.service';
 import { User, LoginRequest, RegisterRequest, StyleProfile } from '../services/api/types';
 
+// DEBUG: Set to true to always show onboarding on app launch (for testing)
+export const DEBUG_ALWAYS_SHOW_ONBOARDING = true;
+
 interface AuthContextType {
   user: User | null;
   isLoading: boolean;
@@ -47,10 +50,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (mounted) {
           setUser(currentUser);
         }
-        // Load onboarding status
-        const onboardingStatus = await AsyncStorage.getItem('hasCompletedOnboarding');
-        if (mounted && onboardingStatus) {
-          setHasCompletedOnboardingState(JSON.parse(onboardingStatus));
+
+        // Check server-side onboarding status if authenticated
+        if (currentUser) {
+          if (DEBUG_ALWAYS_SHOW_ONBOARDING) {
+            // Debug mode: always show onboarding
+            setHasCompletedOnboardingState(false);
+            await AsyncStorage.setItem('hasCompletedOnboarding', 'false');
+          } else {
+            try {
+              const { onboardingService } = await import('../services/api/onboarding.service');
+              const serverStatus = await onboardingService.getOnboardingStatus();
+              if (mounted) {
+                setHasCompletedOnboardingState(serverStatus.onboarding_completed);
+                await AsyncStorage.setItem(
+                  'hasCompletedOnboarding',
+                  JSON.stringify(serverStatus.onboarding_completed)
+                );
+              }
+            } catch {
+              // Fall back to local storage if server check fails
+              const onboardingStatus = await AsyncStorage.getItem('hasCompletedOnboarding');
+              if (mounted && onboardingStatus) {
+                setHasCompletedOnboardingState(JSON.parse(onboardingStatus));
+              }
+            }
+          }
+        } else {
+          // Not authenticated — load from local storage
+          const onboardingStatus = await AsyncStorage.getItem('hasCompletedOnboarding');
+          if (mounted && onboardingStatus) {
+            setHasCompletedOnboardingState(JSON.parse(onboardingStatus));
+          }
         }
       } catch (err) {
         console.error('Auth initialization error:', err);

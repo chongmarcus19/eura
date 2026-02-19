@@ -292,6 +292,71 @@ def _generate_summary(
     return "Start building your style profile by connecting Pinterest, adding items to your closet, or saving outfits!"
 
 
+@router.get("/onboarding-status", response_model=ApiResponse)
+async def get_onboarding_status(current_user: dict = Depends(get_current_user)) -> Dict[str, Any]:
+    """
+    Get per-step onboarding completion status.
+
+    Returns individual step completion + overall boolean.
+    Used by the frontend to determine if the user should see the onboarding flow
+    or be directed to the main app.
+    """
+    try:
+        user_id = current_user["user_id"]
+        onboarding_status = user_model.get_onboarding_status(user_id)
+
+        return {
+            "success": True,
+            "data": onboarding_status,
+            "message": "Onboarding status retrieved successfully"
+        }
+
+    except Exception as e:
+        logger.error(f"Error getting onboarding status: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve onboarding status"
+        )
+
+
+@router.put("/onboarding-status", response_model=ApiResponse)
+async def complete_onboarding(current_user: dict = Depends(get_current_user)) -> Dict[str, Any]:
+    """
+    Mark onboarding as complete. Idempotent.
+
+    Called when the user finishes or skips through the onboarding flow.
+    Sets onboarding_completed_at = NOW() if not already set.
+    """
+    try:
+        user_id = current_user["user_id"]
+        success = user_model.complete_onboarding(user_id)
+
+        if not success:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found",
+                headers={"X-Error-Code": "USER_NOT_FOUND"}
+            )
+
+        # Return updated status
+        updated_status = user_model.get_onboarding_status(user_id)
+
+        return {
+            "success": True,
+            "data": updated_status,
+            "message": "Onboarding marked as complete"
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error completing onboarding: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to complete onboarding"
+        )
+
+
 @router.delete("/account", response_model=ApiResponse)
 async def delete_account(current_user: dict = Depends(get_current_user)) -> Dict[str, Any]:
     """

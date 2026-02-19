@@ -12,6 +12,8 @@ from .livekit import router as livekit_router
 from .photo_grading import router as photo_grading_router
 from .profile import router as profile_router
 from .mart import router as mart_router
+from .color_analysis import router as color_analysis_router
+from .style_signals import router as style_signals_router
 from .tracking import router as tracking_router
 
 __all__ = [
@@ -25,5 +27,7 @@ __all__ = [
     'photo_grading_router',
     'profile_router',
     'mart_router',
-    'tracking_router'
+    'color_analysis_router',
+    'style_signals_router',
+    'tracking_router',
 ]

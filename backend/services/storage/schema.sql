@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS users (
 
 -- Note: style_preferences and color_preferences moved to user_style_dna table
 
+-- Onboarding tracking columns (added for v1.5 onboarding flow)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_completed_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS color_palette_completed_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS pinterest_connected_at TIMESTAMPTZ;
+
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 
 -- ============================================

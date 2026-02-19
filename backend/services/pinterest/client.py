@@ -431,14 +431,82 @@ class PinterestClient:
             logger.warning(f"Failed to extract image URL from pin: {e}")
             return None
     
+    # ==================== WRITE OPERATIONS (Milestone 2) ====================
+
+    async def create_board(
+        self,
+        name: str,
+        description: str = "",
+        privacy: str = "SECRET",
+    ) -> Dict[str, Any]:
+        """
+        Create a new Pinterest board.
+
+        Args:
+            name: Board name
+            description: Board description
+            privacy: PUBLIC, PROTECTED, or SECRET
+
+        Returns:
+            Created board dict with id, name, privacy, etc.
+        """
+        response = await self._request("POST", "/boards", data={
+            "name": name,
+            "description": description,
+            "privacy": privacy,
+        })
+        logger.info(f"Created Pinterest board: {name} (privacy={privacy}, id={response.get('id')})")
+        return response
+
+    async def create_pin(
+        self,
+        board_id: str,
+        title: str = "",
+        description: str = "",
+        image_url: str = "",
+        link: str = "",
+    ) -> Dict[str, Any]:
+        """
+        Create a pin on a board using an image URL.
+
+        Pinterest API v5 has no native re-pin endpoint; this creates a new pin
+        with the same image URL via media_source.
+
+        Args:
+            board_id: Target board ID
+            title: Pin title
+            description: Pin description
+            image_url: Source image URL
+            link: Optional link URL
+
+        Returns:
+            Created pin dict with id, etc.
+        """
+        data: Dict[str, Any] = {
+            "board_id": board_id,
+            "title": title,
+            "description": description,
+            "media_source": {
+                "source_type": "image_url",
+                "url": image_url,
+            },
+        }
+        if link:
+            data["link"] = link
+        response = await self._request("POST", "/pins", data=data)
+        logger.info(f"Created pin on board {board_id}: id={response.get('id')}")
+        return response
+
+    # ==================== HELPER METHODS ====================
+
     @staticmethod
     def extract_pin_metadata(pin: Dict[str, Any]) -> Dict[str, Any]:
         """
         Extract relevant metadata from pin for style analysis.
-        
+
         Args:
             pin: Pin dict from API
-            
+
         Returns:
             Dict with title, description, link, created_at, dominant_color
         """

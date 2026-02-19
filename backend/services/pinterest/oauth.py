@@ -29,9 +29,11 @@ PINTEREST_TOKEN_URL = "https://api.pinterest.com/v5/oauth/token"
 
 # Required scopes for Mira
 # - boards:read: List user's boards
+# - boards:write: Create Mira Style board (Milestone 2)
 # - pins:read: Read pins from boards
+# - pins:write: Seed pins to Mira Style board (Milestone 2)
 # - user_accounts:read: Get user profile info
-DEFAULT_SCOPES = ["boards:read", "pins:read", "user_accounts:read"]
+DEFAULT_SCOPES = ["boards:read", "boards:write", "pins:read", "pins:write", "user_accounts:read"]
 
 
 class PinterestOAuthError(Exception):

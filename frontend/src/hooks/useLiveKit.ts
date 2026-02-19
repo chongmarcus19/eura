@@ -24,6 +24,16 @@ export interface OutfitItem {
   image: string; // base64 jpeg
 }
 
+export interface FitPreferenceOption {
+  value: string;
+  label: string;
+  description: string;
+}
+
+export interface FitPreferencePrompt {
+  options: FitPreferenceOption[];
+}
+
 interface UseLiveKitReturn {
   // Connection state
   connectionStatus: ConnectionStatus;
@@ -56,6 +66,10 @@ interface UseLiveKitReturn {
   // Outfit preview
   currentOutfit: OutfitItem[] | null;
   dismissOutfit: () => void;
+
+  // Fit preference prompt
+  fitPreferencePrompt: FitPreferencePrompt | null;
+  dismissFitPreference: () => void;
 }
 
 export function useLiveKit(): UseLiveKitReturn {
@@ -78,6 +92,9 @@ export function useLiveKit(): UseLiveKitReturn {
   const [currentOutfit, setCurrentOutfit] = useState<OutfitItem[] | null>(null);
   const [outfitBuffer, setOutfitBuffer] = useState<OutfitItem[]>([]);
   const [expectedItemCount, setExpectedItemCount] = useState(0);
+
+  // Fit preference prompt state
+  const [fitPreferencePrompt, setFitPreferencePrompt] = useState<FitPreferencePrompt | null>(null);
 
   // Clean up on unmount
   useEffect(() => {
@@ -203,6 +220,9 @@ export function useLiveKit(): UseLiveKitReturn {
             setExpectedItemCount(data.total_items);
             setOutfitBuffer([]);
             setCurrentOutfit(null); // Clear previous outfit
+          } else if (data.type === 'fit_preference_prompt') {
+            // Deferred fit preference collection — show tappable cards
+            setFitPreferencePrompt({ options: data.options || [] });
           } else if (data.type === 'outfit_item') {
             // Add item to buffer
             const item: OutfitItem = {
@@ -360,6 +380,10 @@ export function useLiveKit(): UseLiveKitReturn {
     setExpectedItemCount(0);
   }, []);
 
+  const dismissFitPreference = useCallback(() => {
+    setFitPreferencePrompt(null);
+  }, []);
+
   return {
     connectionStatus,
     error,
@@ -379,5 +403,7 @@ export function useLiveKit(): UseLiveKitReturn {
     audioLevel,
     currentOutfit,
     dismissOutfit,
+    fitPreferencePrompt,
+    dismissFitPreference,
   };
 }

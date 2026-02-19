@@ -1,29 +1,212 @@
 /**
- * Pinterest Integration Service
- * 
- * Handles Pinterest OAuth flow and style DNA sync WITHOUT token storage.
- * Tokens are used once during OAuth callback and discarded.
+ * Pinterest Integration Service — Milestone 1
+ *
+ * Handles Pinterest OAuth flow with persistent token storage:
+ * - Connect (OAuth initiation)
+ * - Board listing (with fashion confidence)
+ * - Onboarding scan (async, 202)
+ * - Status polling
+ * - Taste profile fetching (source-agnostic /style/profile)
+ * - Disconnect
  */
 
 import { http } from './client';
 import { Linking } from 'react-native';
 
-/**
- * Pinterest sync status response
- */
-export interface PinterestSyncStatus {
+// =============================================================================
+// Types
+// =============================================================================
+
+/** Onboarding status (GET /pinterest/status) */
+export interface PinterestStatus {
   has_pinterest_data: boolean;
-  source: string | null;
+  onboarding_status: 'pending' | 'scanning' | 'complete' | 'failed' | null;
+  onboarding_completed: boolean;
+  pins_scanned_count: number;
+  mira_board_id: string | null;
   last_synced_at: string | null;
-  item_count: number;
-  confidence: number;
-  style_dna_ready: boolean;
-  is_syncing: boolean;  // True if background sync is in progress
+  failure_reason: 'insufficient_scopes' | 'board_deleted' | 'api_error' | null;
+}
+
+/** Board from GET /pinterest/boards */
+export interface Board {
+  id: string;
+  name: string;
+  pin_count: number;
+  is_fashion: boolean;
+  fashion_confidence: number;
+  cover_image_url?: string | null;
+}
+
+/** Taste profile from GET /style/profile */
+export interface TasteProfile {
+  summary: string;
+  colors: { name: string; count: number }[];
+  vibes: { name: string; percentage: number }[];
+  formality: { min: number; max: number; avg: number };
+  stats: { closet_items: number; signal_count: number };
+}
+
+/** Style signal from GET /style/signals */
+export interface StyleSignal {
+  signal_id: string;
+  source: string;
+  pin_id?: string | null;
+  attributes: Record<string, any>;
+  thumbnail?: string; // base64 data URI
+  created_at: string;
+}
+
+/** Connect response */
+export interface PinterestConnectResponse {
+  auth_url: string;
+  state: string;
+}
+
+// =============================================================================
+// Pinterest OAuth & Onboarding
+// =============================================================================
+
+/**
+ * Get onboarding status (for polling).
+ */
+export async function getPinterestStatus(): Promise<PinterestStatus> {
+  console.log('[Pinterest] Fetching status...');
+  const response = await http.get<PinterestStatus>('/pinterest/status');
+  console.log('[Pinterest] Status:', response);
+  return response;
 }
 
 /**
- * Style DNA response (from /pinterest/style-dna endpoint)
+ * Initiate Pinterest OAuth — returns auth URL.
  */
+export async function connectPinterest(): Promise<PinterestConnectResponse> {
+  console.log('[Pinterest] Initiating OAuth...');
+  const response = await http.post<PinterestConnectResponse>('/pinterest/connect');
+  console.log('[Pinterest] Auth URL received');
+  return response;
+}
+
+/**
+ * Open Pinterest auth URL in browser and wait for deep link callback.
+ */
+export async function startPinterestAuth(): Promise<void> {
+  const { auth_url } = await connectPinterest();
+  const canOpen = await Linking.canOpenURL(auth_url);
+  if (!canOpen) {
+    throw new Error('Cannot open Pinterest authorization URL');
+  }
+  await Linking.openURL(auth_url);
+}
+
+/**
+ * Fetch boards with fashion confidence scores.
+ * Requires a stored Pinterest connection (call after OAuth callback).
+ */
+export async function getBoards(): Promise<Board[]> {
+  console.log('[Pinterest] Fetching boards...');
+  const response = await http.get<{ boards: Board[] }>('/pinterest/boards');
+  console.log('[Pinterest] Received', response.boards.length, 'boards');
+  return response.boards;
+}
+
+/**
+ * Start async onboarding scan (returns 202 immediately).
+ * Frontend should poll getPinterestStatus() for completion.
+ */
+export async function startOnboarding(boardIds: string[]): Promise<void> {
+  console.log('[Pinterest] Starting onboarding with', boardIds.length, 'boards');
+  await http.post('/pinterest/onboard', { board_ids: boardIds });
+  console.log('[Pinterest] Onboarding scan queued');
+}
+
+/**
+ * Disconnect Pinterest — removes connection, board scans, pinterest signals.
+ * Preserves upload signals.
+ */
+export async function disconnectPinterest(): Promise<{ success: boolean; message: string }> {
+  console.log('[Pinterest] Disconnecting...');
+  const response = await http.delete<{ success: boolean; message: string }>('/pinterest/disconnect');
+  console.log('[Pinterest] Disconnect:', response.message);
+  return response;
+}
+
+// =============================================================================
+// Manual Sync (Milestone 2)
+// =============================================================================
+
+/**
+ * Trigger manual sync of the Mira Style board (returns 202).
+ * Frontend should poll getPinterestStatus() for completion.
+ */
+export async function triggerSync(): Promise<void> {
+  console.log('[Pinterest] Triggering manual sync...');
+  await http.post('/pinterest/sync');
+  console.log('[Pinterest] Sync queued');
+}
+
+// =============================================================================
+// Taste Profile (source-agnostic)
+// =============================================================================
+
+/**
+ * Get the canonical taste profile (from ALL signals + closet).
+ */
+export async function getTasteProfile(): Promise<TasteProfile> {
+  console.log('[Pinterest] Fetching taste profile...');
+  const response = await http.get<{ success: boolean; data: TasteProfile }>('/style/profile');
+  console.log('[Pinterest] Profile received');
+  return response.data;
+}
+
+// =============================================================================
+// Style Signals
+// =============================================================================
+
+/**
+ * Get all style signals for the user.
+ */
+export async function getStyleSignals(): Promise<{ signals: StyleSignal[]; count: number; cap: number }> {
+  return await http.get('/style/signals');
+}
+
+/**
+ * Delete a specific style signal.
+ */
+export async function deleteStyleSignal(signalId: string): Promise<void> {
+  await http.delete(`/style/signals/${signalId}`);
+}
+
+// =============================================================================
+// Deep Link Handler
+// =============================================================================
+
+/**
+ * Handle Pinterest deep link callback.
+ * Called when the app receives mira://pinterest-success or mira://pinterest-error.
+ */
+export function handlePinterestCallback(url: string): {
+  success: boolean;
+  message: string;
+} {
+  if (url.includes('pinterest-success')) {
+    return { success: true, message: 'Pinterest connected successfully!' };
+  } else if (url.includes('pinterest-error')) {
+    const errorMatch = url.match(/error=([^&]+)/);
+    const error = errorMatch ? decodeURIComponent(errorMatch[1]) : 'Unknown error';
+    return { success: false, message: `Pinterest connection failed: ${error}` };
+  }
+  return { success: false, message: 'Invalid callback URL' };
+}
+
+// =============================================================================
+// Legacy (kept for backward compatibility)
+// =============================================================================
+
+/** @deprecated Use startPinterestAuth() instead */
+export const startPinterestSync = startPinterestAuth;
+
+/** Legacy style DNA (from /pinterest/style-dna) */
 export interface StyleDNA {
   userId: string;
   hasEmbedding: boolean;
@@ -38,132 +221,7 @@ export interface StyleDNA {
   updatedAt: string | null;
 }
 
-/**
- * Pinterest connect response
- */
-export interface PinterestConnectResponse {
-  auth_url: string;
-  state: string;
-}
-
-/**
- * Get Pinterest sync status from style DNA
- */
-export async function getPinterestStatus(): Promise<PinterestSyncStatus> {
-  console.log('[Pinterest] Fetching status...');
-  const response = await http.get<PinterestSyncStatus>('/pinterest/status');
-  console.log('[Pinterest] Status received:', response);
-  return response;
-}
-
-/**
- * Initiate Pinterest OAuth flow (no token storage)
- * 
- * Opens Pinterest authorization URL in browser.
- * After user authorizes, Pinterest redirects to callback which:
- * 1. Exchanges code for token (one-time)
- * 2. Syncs pins immediately
- * 3. Discards token
- * 4. Redirects back to app via deep link
- * 
- * @returns Authorization URL and state token
- */
-export async function connectPinterest(): Promise<PinterestConnectResponse> {
-  console.log('[Pinterest] Initiating OAuth flow...');
-  const response = await http.post<PinterestConnectResponse>('/pinterest/connect');
-  console.log('[Pinterest] Auth URL received:', response.auth_url);
-  return response;
-}
-
-/**
- * Open Pinterest authorization URL in browser
- * 
- * @param authUrl - Pinterest OAuth URL from backend
- */
-async function openPinterestAuth(authUrl: string): Promise<void> {
-  console.log('[Pinterest] Opening auth URL:', authUrl);
-  const canOpen = await Linking.canOpenURL(authUrl);
-  if (canOpen) {
-    console.log('[Pinterest] Opening browser...');
-    await Linking.openURL(authUrl);
-  } else {
-    console.error('[Pinterest] Cannot open URL:', authUrl);
-    throw new Error('Cannot open Pinterest authorization URL');
-  }
-}
-
-/**
- * Complete Pinterest connection flow
- * 
- * Call this from connectPinterest() to handle the full flow:
- * 1. Get auth URL
- * 2. Open in browser
- * 3. User authorizes on Pinterest
- * 4. Backend handles callback and syncs pins
- * 5. App receives deep link redirect
- */
-export async function startPinterestSync(): Promise<void> {
-  console.log('[Pinterest] Starting sync flow...');
-  try {
-    const { auth_url } = await connectPinterest();
-    await openPinterestAuth(auth_url);
-    console.log('[Pinterest] Auth flow initiated successfully');
-  } catch (error) {
-    console.error('[Pinterest] Error in startPinterestSync:', error);
-    throw error;
-  }
-}
-
-/**
- * Get user's style DNA (includes Pinterest data if synced)
- */
+/** @deprecated Use getTasteProfile() instead */
 export async function getStyleDNA(): Promise<StyleDNA> {
   return await http.get<StyleDNA>('/pinterest/style-dna');
-}
-
-/**
- * Remove Pinterest data from style DNA
- * 
- * If source is 'pinterest', deletes the style DNA.
- * If source is 'merged', resets to defaults (loses closet data too).
- */
-export async function disconnectPinterest(): Promise<{ success: boolean; message: string }> {
-  console.log('[Pinterest] Disconnecting...');
-  const response = await http.delete<{ success: boolean; message: string }>('/pinterest/disconnect');
-  console.log('[Pinterest] Disconnect response:', response);
-  return response;
-}
-
-/**
- * Handle Pinterest OAuth callback redirect
- * 
- * Call this when the app receives a deep link from Pinterest callback.
- * The backend handles the sync automatically, so this just confirms completion.
- * 
- * @param url - Deep link URL (e.g., mira://pinterest-success or mira://pinterest-error)
- * @returns Success status and message
- */
-export function handlePinterestCallback(url: string): {
-  success: boolean;
-  message: string;
-} {
-  if (url.includes('pinterest-success')) {
-    return {
-      success: true,
-      message: 'Pinterest sync completed successfully!',
-    };
-  } else if (url.includes('pinterest-error')) {
-    // Extract error message from URL if available
-    const errorMatch = url.match(/error=([^&]+)/);
-    const error = errorMatch ? decodeURIComponent(errorMatch[1]) : 'Unknown error';
-    return {
-      success: false,
-      message: `Pinterest sync failed: ${error}`,
-    };
-  }
-  
-  return {
-    success: false,
-    message: 'Invalid callback URL',
-  };
 }

@@ -43,7 +43,7 @@ user_model = UserModel(db=db)
 # Get API base URL for generating full image URLs
 def get_base_url() -> str:
     """Get the public API base URL for generating full image URLs."""
-    return os.getenv('PUBLIC_API_URL', 'http://203.0.113.10:8000')
+    return os.getenv('PUBLIC_API_URL', 'https://api.eura.style')
 
 
 def item_to_response(item: Dict, base_url: str = "") -> Dict:
@@ -713,6 +713,7 @@ async def generate_outfit(
                 base_profile["style_dials"] = styling_data.get("style_dials")
                 base_profile["color_palette"] = styling_data.get("color_palette")
                 base_profile["fit_preferences"] = styling_data.get("fit_preferences")
+                base_profile["taste_profile"] = styling_data.get("taste_profile")
         
         # Generate multiple outfit suggestions
         for i in range(min(request.count, 5)):

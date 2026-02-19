@@ -123,6 +123,24 @@ class ClosetDatabase:
             cursor.execute(query, params)
             return cursor.rowcount > 0
     
+    def update_style_preferences(self, user_id: str, updates: dict) -> bool:
+        """Partially update user's style_preferences JSONB in user_style_dna.
+
+        Merges `updates` into existing style_preferences without overwriting
+        other keys. Creates the row if it doesn't exist.
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO user_style_dna (user_id, style_preferences, source)
+                VALUES (%s, %s, 'manual')
+                ON CONFLICT (user_id)
+                DO UPDATE SET
+                    style_preferences = user_style_dna.style_preferences || %s,
+                    updated_at = CURRENT_TIMESTAMP
+            """, (user_id, Json(updates), Json(updates)))
+            return cursor.rowcount > 0
+
     def delete_user(self, user_id: str) -> bool:
         """Delete user (cascades to items and outfits)"""
         with self.get_connection() as conn:

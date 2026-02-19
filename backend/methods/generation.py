@@ -22,6 +22,7 @@ from services.styling_profile.scoring import (
     score_personal_color_palette,
     score_fit_preference,
     score_dial_alignment,
+    score_taste_alignment,
     adjust_targets_with_dials,
 )
 from services.styling_profile.color_utils import colors_similar
@@ -1162,12 +1163,13 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
         
         base_composite = base_composite * primary_color_multiplier
     
-    # STYLING PROFILE: Apply fit preference and dial alignment as multipliers
-    # NOTE: Multipliers can stack: fit (0.3-1.0) × dial (0.85-1.15)
-    # Worst case: 0.3 × 0.85 = 0.255 (catastrophically wrong item)
-    # Best case: 1.0 × 1.15 = 1.15 (perfect alignment)
+    # STYLING PROFILE: Apply fit preference, dial alignment, and taste alignment as multipliers
+    # NOTE: Multipliers can stack: fit (0.3-1.0) × dial (0.85-1.15) × taste (0.85-1.15)
+    # Worst case: 0.3 × 0.85 × 0.85 = 0.217 (catastrophically wrong item)
+    # Best case: 1.0 × 1.15 × 1.15 = 1.322 (perfect alignment)
     fit_multiplier = 1.0
     dial_multiplier = 1.0
+    taste_multiplier = 1.0
     personalization_applied = False
 
     if USE_STYLING_PROFILE and user_profile:
@@ -1189,7 +1191,18 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
             )
             base_composite *= dial_multiplier
             personalization_applied = True
-        
+
+        # Taste profile alignment boost/penalty (0.85 to 1.15)
+        # Separate from dials — this scores against Pinterest/upload-derived
+        # aspirational preferences (colors, vibes, formality range)
+        if user_profile.get('taste_profile'):
+            taste_multiplier = score_taste_alignment(
+                semantic,
+                user_profile['taste_profile']
+            )
+            base_composite *= taste_multiplier
+            personalization_applied = True
+
         # Color palette also counts as personalization
         if user_profile.get('color_palette'):
             personalization_applied = True
@@ -1204,7 +1217,10 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
         composite = base_composite * weather_multiplier
     else:
         composite = base_composite
-    
+
+    # Clamp to [0.0, 1.0] — multiplier stacking can theoretically exceed 1.0
+    composite = max(0.0, min(1.0, composite))
+
     result = {
         'formality_score': round(formality_score, 3),
         'vibe_score': round(vibe_score, 3),
@@ -1228,6 +1244,8 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
             result['fit_multiplier'] = round(fit_multiplier, 3)
         if user_profile.get('style_dials'):
             result['dial_multiplier'] = round(dial_multiplier, 3)
+        if user_profile.get('taste_profile'):
+            result['taste_multiplier'] = round(taste_multiplier, 3)
 
     return result
 

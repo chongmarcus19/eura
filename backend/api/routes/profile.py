@@ -56,6 +56,11 @@ class UpdateColorPaletteRequest(BaseModel):
     analyzed_at: str | None = None
 
 
+class AnalyzeColorPaletteRequest(BaseModel):
+    """Request schema for selfie-based color palette analysis"""
+    image: str = Field(..., description="Base64-encoded JPEG or PNG selfie image")
+
+
 class ColorsILikeResponse(BaseModel):
     """Response schema for favorite colors"""
     colors: List[str] = []
@@ -76,7 +81,7 @@ async def get_style_dials(current_user: Dict = Depends(get_current_user)) -> Dic
     Returns the 5 style dials with their current values, source, and metadata.
     """
     try:
-        user_id = current_user["id"]
+        user_id = current_user["user_id"]
         dials_data = user_model.get_style_dials(user_id)
         
         if not dials_data:
@@ -113,7 +118,7 @@ async def update_style_dials(
     Source will be set to 'manual'.
     """
     # Rate limiting: 30 requests per minute per user
-    user_id = current_user["id"]
+    user_id = current_user["user_id"]
     is_limited, remaining, reset_time = rate_limiter.is_rate_limited(
         f"profile_update:{user_id}", limit=30, window_seconds=60
     )
@@ -128,7 +133,7 @@ async def update_style_dials(
         )
     
     try:
-        user_id = current_user["id"]
+        user_id = current_user["user_id"]
         
         dials = {
             "structured_relaxed": request.structured_relaxed,
@@ -177,7 +182,7 @@ async def get_color_palette(current_user: Dict = Depends(get_current_user)) -> D
     Returns their personal color season, best colors, and colors to avoid.
     """
     try:
-        user_id = current_user["id"]
+        user_id = current_user["user_id"]
         palette = user_model.get_color_palette(user_id)
         
         if not palette:
@@ -212,7 +217,7 @@ async def update_color_palette(
     Typically called after completing the color analyzer tool.
     """
     # Rate limiting: 30 requests per minute per user
-    user_id = current_user["id"]
+    user_id = current_user["user_id"]
     is_limited, remaining, reset_time = rate_limiter.is_rate_limited(
         f"profile_update:{user_id}", limit=30, window_seconds=60
     )
@@ -227,7 +232,7 @@ async def update_color_palette(
         )
     
     try:
-        user_id = current_user["id"]
+        user_id = current_user["user_id"]
         
         palette = {
             "season": request.season,
@@ -239,13 +244,16 @@ async def update_color_palette(
         
         # Use 'manual' source for API updates, 'webcam_analysis' will be set by color analyzer
         success = user_model.update_color_palette(user_id, palette, source='manual')
-        
+
         if not success:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="User not found"
             )
-        
+
+        # Also mark onboarding step as completed (manual selection counts)
+        user_model.set_color_palette_completed(user_id)
+
         return {
             "success": True,
             "data": palette,
@@ -262,6 +270,98 @@ async def update_color_palette(
         )
 
 
+@router.post("/color-palette/analyze", response_model=ApiResponse)
+async def analyze_color_palette_endpoint(
+    request: AnalyzeColorPaletteRequest,
+    current_user: Dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Analyze a selfie to determine the user's seasonal color palette.
+
+    Uses GPT-4o Vision with structured output. Auto-saves the result
+    to the user's color_palette field and marks the step as completed.
+    """
+    import base64
+    from datetime import datetime, timezone
+
+    # Rate limiting: 10 requests per minute (heavier endpoint)
+    user_id = current_user["user_id"]
+    is_limited, remaining, reset_time = rate_limiter.is_rate_limited(
+        f"color_analyze:{user_id}", limit=10, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many analysis requests. Please wait before trying again.",
+            headers={
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(reset_time)
+            }
+        )
+
+    try:
+        # Decode base64 image
+        try:
+            image_bytes = base64.b64decode(request.image)
+        except Exception:
+            raise ValueError("Invalid base64 image data")
+
+        # Reject oversized images (20MB raw before preprocessing)
+        if len(image_bytes) > 20 * 1024 * 1024:
+            raise ValueError("Image too large. Please use an image under 20MB.")
+
+        # Run analysis (includes preprocessing + GPT-4o Vision)
+        from services.computer_vision.color_palette_analyzer import analyze_color_palette
+        result = analyze_color_palette(image_bytes)
+
+        # Auto-save to user's color palette
+        analyzed_at = datetime.now(timezone.utc).isoformat()
+        palette_data = {
+            "season": result["season"],
+            "best_colors": result["best_colors"],
+            "avoid_colors": result["avoid_colors"],
+            "undertone": result["undertone"],
+            "depth": result["depth"],
+            "chroma": result["chroma"],
+            "analyzed_at": analyzed_at
+        }
+        user_model.update_color_palette(user_id, palette_data, source='ai_vision')
+
+        # Mark onboarding step as completed
+        user_model.set_color_palette_completed(user_id)
+
+        # Include full analysis in response (with reasoning for UI)
+        result["analyzed_at"] = analyzed_at
+
+        logger.info(f"Color palette analyzed for user {user_id}: {result['season']}")
+
+        return {
+            "success": True,
+            "data": result,
+            "message": "Color palette analyzed successfully"
+        }
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
+        )
+    except RuntimeError as e:
+        # GPT-4o failed after retries
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e)
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error analyzing color palette: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to analyze color palette"
+        )
+
+
 @router.get("/colors-i-like", response_model=ApiResponse)
 async def get_colors_i_like(current_user: Dict = Depends(get_current_user)) -> Dict[str, Any]:
     """
@@ -271,7 +371,7 @@ async def get_colors_i_like(current_user: Dict = Depends(get_current_user)) -> D
     these are colors they personally like.
     """
     try:
-        user_id = current_user["id"]
+        user_id = current_user["user_id"]
         colors = user_model.get_colors_i_like(user_id)
         
         return {
@@ -299,7 +399,7 @@ async def update_colors_i_like(
     User can pick any colors they like wearing.
     """
     # Rate limiting: 30 requests per minute per user
-    user_id = current_user["id"]
+    user_id = current_user["user_id"]
     is_limited, remaining, reset_time = rate_limiter.is_rate_limited(
         f"profile_update:{user_id}", limit=30, window_seconds=60
     )
@@ -314,7 +414,7 @@ async def update_colors_i_like(
         )
     
     try:
-        user_id = current_user["id"]
+        user_id = current_user["user_id"]
         
         success = user_model.update_colors_i_like(user_id, request.colors)
         
@@ -351,7 +451,7 @@ async def get_complete_profile(current_user: Dict = Depends(get_current_user)) -
     - Favorite colors
     """
     try:
-        user_id = current_user["id"]
+        user_id = current_user["user_id"]
         
         dials_data = user_model.get_style_dials(user_id)
         color_palette = user_model.get_color_palette(user_id)

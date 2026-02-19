@@ -19,6 +19,7 @@ import {
   MartScreen,
   ProfileScreen,
   OnboardingScreen,
+  TasteProfileScreen,
 } from '../screens';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
@@ -250,6 +251,7 @@ export function RootNavigator() {
     >
       <Stack.Screen name="Onboarding" component={OnboardingScreen} />
       <Stack.Screen name="Main" component={MainNavigator} />
+      <Stack.Screen name="TasteProfile" component={TasteProfileScreen} />
       <Stack.Group screenOptions={{ presentation: 'modal' }}>
         <Stack.Screen name="AddItemDialog" component={PlaceholderScreen} />
         <Stack.Screen name="FilterDialog" component={PlaceholderScreen} />

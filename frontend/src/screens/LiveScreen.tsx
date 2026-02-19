@@ -65,6 +65,8 @@ export function LiveScreen() {
     audioLevel,
     currentOutfit,
     dismissOutfit,
+    fitPreferencePrompt,
+    dismissFitPreference,
   } = useLiveKit();
 
   // Map agent state to orb state
@@ -878,6 +880,68 @@ export function LiveScreen() {
             </ScrollView>
             </Animated.View>
           </GestureDetector>
+        )}
+
+        {/* Fit Preference Prompt Cards */}
+        {fitPreferencePrompt && fitPreferencePrompt.options.length > 0 && (
+          <Animated.View
+            entering={SlideInDown.duration(400)}
+            exiting={SlideOutDown.duration(300)}
+            style={{
+              position: 'absolute',
+              bottom: 0,
+              left: 0,
+              right: 0,
+              backgroundColor: colors.card,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              paddingTop: 20,
+              paddingBottom: 40,
+              paddingHorizontal: 20,
+              zIndex: 30,
+              shadowColor: '#000',
+              shadowOffset: { width: 0, height: -4 },
+              shadowOpacity: 0.3,
+              shadowRadius: 12,
+              elevation: 10,
+            }}
+          >
+            <Text
+              style={{
+                color: colors.foreground,
+                fontSize: 18,
+                fontWeight: '600',
+                marginBottom: 16,
+              }}
+            >
+              How do you like your clothes to fit?
+            </Text>
+            <View style={{ gap: 10 }}>
+              {fitPreferencePrompt.options.map((option) => (
+                <TouchableOpacity
+                  key={option.value}
+                  onPress={() => {
+                    // Send the selection as a spoken response (the controller handles it)
+                    // The user can also just say it verbally
+                    dismissFitPreference();
+                  }}
+                  style={{
+                    backgroundColor: colors.secondary,
+                    paddingVertical: 14,
+                    paddingHorizontal: 16,
+                    borderRadius: 12,
+                  }}
+                >
+                  <Text style={{ color: colors.foreground, fontWeight: '600', fontSize: 15 }}>
+                    {option.label}
+                  </Text>
+                  <Text style={{ color: colors.mutedForeground, fontSize: 13, marginTop: 2 }}>
+                    {option.description}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </Animated.View>
         )}
       </SafeAreaView>
     </View>

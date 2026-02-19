@@ -1,19 +1,23 @@
 """
-Pinterest Integration API Routes.
+Pinterest Integration API Routes — Milestone 1.
 
-Handles Pinterest OAuth flow and sync operations WITHOUT token storage:
+Handles Pinterest OAuth flow with persistent token storage:
 - Connect Pinterest account (OAuth initiation)
-- OAuth callback (one-time token exchange)
-- Trigger sync (analyzes pins and updates style DNA)
-- Get sync status (shows last sync info from style DNA)
-- Get style DNA (shows current style profile)
-- Disconnect (clears Pinterest-sourced style DNA)
+- OAuth callback (token exchange + storage, NO background scan)
+- List boards with fashion confidence (for user selection)
+- Start onboarding scan (async, returns 202)
+- Get onboarding status (for polling)
+- Disconnect (clears connection + pinterest signals)
+
+Key change from pre-Milestone 1:
+    OLD: callback → discard token → immediate background sync
+    NEW: callback → store token → redirect. Scan starts later via POST /onboard
 """
 
 from fastapi import APIRouter, HTTPException, status, Depends, Query, Request, BackgroundTasks
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from typing import Dict, Any, List, Optional
-from datetime import datetime
+from datetime import datetime, timedelta
 from pydantic import BaseModel
 import logging
 import os
@@ -21,48 +25,16 @@ import secrets
 import base64
 
 from api.auth import get_current_user
-from api.models import StyleDNAModel
-from services.pinterest import PinterestOAuth, PinterestClient, PinterestSyncService, BoardFilter
+from api.models import (
+    StyleDNAModel,
+    PinterestConnectionModel,
+    PinterestBoardScanModel,
+    StyleSignalModel,
+)
+from services.pinterest import PinterestOAuth, PinterestClient, BoardFilter
 from services.pinterest.oauth import PinterestOAuthError
 from services.pinterest.client import PinterestAPIError
-from services.computer_vision.fashion_clip_async import get_async_fashionclip, AsyncFashionCLIP
-
-# Module-level sync service (will be initialized with db on startup)
-_sync_service: PinterestSyncService = None
-_fashionclip: AsyncFashionCLIP = None
-_openai_client = None
-
-async def get_sync_service() -> PinterestSyncService:
-    """Get or create sync service instance with FashionCLIP and OpenAI"""
-    global _sync_service, _fashionclip, _openai_client
-    if _sync_service is None:
-        # Initialize FashionCLIP for embeddings
-        _fashionclip = await get_async_fashionclip()
-        
-        # Initialize OpenAI client for GPT-4V semantic analysis (Option B)
-        openai_key = os.getenv("OPENAI_API_KEY")
-        if openai_key:
-            try:
-                from openai import AsyncOpenAI
-                _openai_client = AsyncOpenAI(api_key=openai_key)
-                logger.info("OpenAI client initialized for GPT-4V semantic analysis")
-            except ImportError:
-                logger.warning("openai package not installed - semantic analysis disabled")
-                _openai_client = None
-        else:
-            logger.warning("OPENAI_API_KEY not set - semantic analysis disabled")
-            _openai_client = None
-        
-        # Initialize database connection
-        from services.storage.closet_db import ClosetDatabase
-        db = ClosetDatabase()
-        
-        _sync_service = PinterestSyncService(
-            db=db, 
-            fashionclip=_fashionclip,
-            openai_client=_openai_client
-        )
-    return _sync_service
+from services.pinterest.sync import onboarding_scan_background, manual_sync_background
 from utils.config import PINTEREST_CONFIG, is_pinterest_configured
 
 logger = logging.getLogger(__name__)
@@ -75,44 +47,30 @@ router = APIRouter(prefix="/pinterest", tags=["Pinterest Integration"])
 # =============================================================================
 
 class ConnectResponse(BaseModel):
-    """Response for Pinterest connect initiation"""
     auth_url: str
     state: str
 
 
-class BoardSelectionRequest(BaseModel):
-    """Request to update board selection"""
+class OnboardRequest(BaseModel):
     board_ids: List[str]
 
 
 class BoardInfo(BaseModel):
-    """Board information"""
     id: str
     name: str
     pin_count: int
     is_fashion: bool
     fashion_confidence: float
-    is_selected: bool
 
 
-class SyncStatusResponse(BaseModel):
-    """Pinterest sync status (derived from style DNA)"""
+class OnboardingStatusResponse(BaseModel):
     has_pinterest_data: bool
-    source: Optional[str] = None
+    onboarding_status: Optional[str] = None      # pending | scanning | complete | failed
+    onboarding_completed: bool = False
+    pins_scanned_count: int = 0
+    mira_board_id: Optional[str] = None
     last_synced_at: Optional[str] = None
-    item_count: int = 0
-    confidence: float = 0.0
-    style_dna_ready: bool = False
-    is_syncing: bool = False  # True if background sync is in progress
-
-
-class SyncResultResponse(BaseModel):
-    """Result of a sync operation"""
-    success: bool
-    boards_processed: int
-    pins_processed: int
-    style_dna_updated: bool
-    errors: List[str] = []
+    failure_reason: Optional[str] = None          # insufficient_scopes | board_deleted | api_error
 
 
 # =============================================================================
@@ -120,293 +78,509 @@ class SyncResultResponse(BaseModel):
 # =============================================================================
 
 def require_pinterest_configured():
-    """Dependency to check Pinterest is configured"""
     if not is_pinterest_configured():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Pinterest integration is not configured. Please set PINTEREST_APP_ID, PINTEREST_APP_SECRET, and PINTEREST_REDIRECT_URI."
+            detail="Pinterest integration is not configured. Set PINTEREST_APP_ID, PINTEREST_APP_SECRET, and PINTEREST_REDIRECT_URI.",
         )
 
 
 def get_pinterest_oauth() -> PinterestOAuth:
-    """Get Pinterest OAuth handler"""
     return PinterestOAuth(
         client_id=PINTEREST_CONFIG['app_id'],
         client_secret=PINTEREST_CONFIG['app_secret'],
-        redirect_uri=PINTEREST_CONFIG['redirect_uri']
+        redirect_uri=PINTEREST_CONFIG['redirect_uri'],
     )
+
+
+async def _get_valid_access_token(user_id: str) -> str:
+    """
+    Get a valid Pinterest access token for the user.
+    Refreshes the token if it has expired.
+
+    Raises HTTPException if no connection or refresh fails.
+    """
+    from services.storage.closet_db import ClosetDatabase
+    db = ClosetDatabase()
+    conn_model = PinterestConnectionModel(db)
+    connection = conn_model.get_connection(user_id)
+
+    if not connection:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No Pinterest connection found. Please connect Pinterest first.",
+        )
+
+    access_token = connection['access_token']
+    expires_at = connection.get('token_expires_at')
+
+    # Check if token is expired (or will expire in the next 5 minutes)
+    if expires_at:
+        try:
+            exp = datetime.fromisoformat(expires_at) if isinstance(expires_at, str) else expires_at
+            if exp < datetime.utcnow() + timedelta(minutes=5):
+                logger.info(f"[Pinterest] Token expired for user {user_id[:8]}, refreshing...")
+                refresh_token = connection.get('refresh_token')
+                if not refresh_token:
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Pinterest token expired and no refresh token available. Please reconnect.",
+                    )
+                oauth = get_pinterest_oauth()
+                new_tokens = await oauth.refresh_access_token(refresh_token)
+
+                conn_model.update_token(
+                    user_id=user_id,
+                    access_token=new_tokens['access_token'],
+                    refresh_token=new_tokens.get('refresh_token'),
+                    token_expires_at=new_tokens.get('expires_at'),
+                )
+                access_token = new_tokens['access_token']
+                logger.info(f"[Pinterest] Token refreshed for user {user_id[:8]}")
+        except PinterestOAuthError as e:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Failed to refresh Pinterest token: {e.message}. Please reconnect.",
+            )
+
+    return access_token
 
 
 # =============================================================================
 # Routes
 # =============================================================================
 
-@router.get("/status", response_model=SyncStatusResponse)
+@router.get("/status", response_model=OnboardingStatusResponse)
 async def get_pinterest_status(
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
-    Get Pinterest sync status from style DNA.
-    
-    Returns info about Pinterest-sourced style data (no token storage).
+    Get Pinterest onboarding status.
+
+    Frontend polls this endpoint after POST /onboard to track scan progress.
+    Also called on app mount to detect if onboarding completed while app was closed.
     """
     user_id = current_user["user_id"]
-    logger.info(f"[Pinterest Status] Fetching for user: {user_id}")
-    style_dna_model = StyleDNAModel()
-    
-    style_dna = style_dna_model.get_style_dna(user_id)
-    logger.info(f"[Pinterest Status] Style DNA found: {bool(style_dna)}")
-    
-    # Check if user has Pinterest data
-    has_pinterest = False
-    is_syncing = False
-    item_count = 0
-    
-    if style_dna:
-        source = style_dna.get("source", "")
-        has_pinterest = source in ["pinterest", "merged"]
-        item_count = style_dna.get("itemCount", 0)
-        
-        # If Pinterest source but no items yet, sync is in progress
-        # (After first OAuth, source is set but items processed in background)
-        is_syncing = (source == "pinterest" and item_count == 0)
-    
+
+    from services.storage.closet_db import ClosetDatabase
+    db = ClosetDatabase()
+    conn_model = PinterestConnectionModel(db)
+    connection = conn_model.get_connection(user_id)
+
+    if not connection:
+        return {
+            "has_pinterest_data": False,
+            "onboarding_status": None,
+            "onboarding_completed": False,
+            "pins_scanned_count": 0,
+            "mira_board_id": None,
+            "last_synced_at": None,
+            "failure_reason": None,
+        }
+
     return {
-        "has_pinterest_data": has_pinterest,
-        "source": style_dna.get("source") if style_dna else None,
-        "last_synced_at": style_dna.get("lastSyncedAt") if style_dna else None,
-        "item_count": item_count,
-        "confidence": style_dna.get("confidence", 0.0) if style_dna else 0.0,
-        "style_dna_ready": has_pinterest and item_count > 0,
-        "is_syncing": is_syncing
+        "has_pinterest_data": True,
+        "onboarding_status": connection.get("onboarding_status", "pending"),
+        "onboarding_completed": connection.get("onboarding_completed", False),
+        "pins_scanned_count": connection.get("pins_scanned_count", 0),
+        "mira_board_id": connection.get("mira_board_id"),
+        "last_synced_at": connection.get("last_synced_at"),
+        "failure_reason": connection.get("last_sync_error"),
     }
 
 
 @router.post("/connect", response_model=ConnectResponse)
 async def connect_pinterest(
     current_user: dict = Depends(get_current_user),
-    _: None = Depends(require_pinterest_configured)
+    _: None = Depends(require_pinterest_configured),
 ) -> Dict[str, Any]:
     """
-    Initiate Pinterest OAuth flow (no token storage).
-    
-    Returns an authorization URL that the frontend should open.
-    After authorization, Pinterest redirects to callback which triggers sync.
-    Tokens are used once for sync then discarded.
+    Initiate Pinterest OAuth flow.
+
+    Returns an authorization URL that the frontend should open in a browser.
+    After authorization, Pinterest redirects to /callback which stores the token.
     """
     try:
         user_id = current_user["user_id"]
         logger.info(f"[Pinterest Connect] Starting OAuth for user: {user_id}")
-        
+
         oauth = get_pinterest_oauth()
-        
+
         # Encode user_id in state for callback identification
-        # Format: base64(user_id):random_token
         user_id_encoded = base64.urlsafe_b64encode(user_id.encode()).decode()
         state_with_user = f"{user_id_encoded}:{secrets.token_urlsafe(24)}"
-        
+
         auth_url, state = oauth.get_authorization_url(state=state_with_user)
-        
+
         logger.info(f"[Pinterest Connect] Auth URL generated for user {user_id}")
-        
-        return {
-            "auth_url": auth_url,
-            "state": state
-        }
-        
+        return {"auth_url": auth_url, "state": state}
+
     except PinterestOAuthError as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to generate authorization URL: {e.message}"
+            detail=f"Failed to generate authorization URL: {e.message}",
         )
-
-
-async def _run_pinterest_sync_background(user_id: str, access_token: str):
-    """Run Pinterest sync in the background"""
-    try:
-        logger.info(f"[Background Sync] Starting sync for user {user_id}")
-        sync_service = await get_sync_service()
-        
-        result = await sync_service.sync_user_pinterest(
-            user_id=user_id,
-            access_token=access_token,
-            selected_board_ids=None,
-            force_resync=False
-        )
-        
-        pins_count = result.get('pins_downloaded', 0)
-        boards_count = result.get('boards_processed', 0)
-        logger.info(f"[Background Sync] Completed for user {user_id}: {pins_count} pins from {boards_count} boards")
-        
-    except Exception as e:
-        logger.error(f"[Background Sync] Failed for user {user_id}: {e}")
-        import traceback
-        traceback.print_exc()
 
 
 @router.get("/callback", response_class=HTMLResponse)
 async def pinterest_callback(
-    background_tasks: BackgroundTasks,
     request: Request,
     code: str = Query(..., description="Authorization code from Pinterest"),
     state: str = Query(..., description="State token with user_id"),
-    error: Optional[str] = Query(None, description="Error from Pinterest"),
-    error_description: Optional[str] = Query(None, description="Error description")
-) -> Dict[str, Any]:
+    error: Optional[str] = Query(None),
+    error_description: Optional[str] = Query(None),
+):
     """
-    Pinterest OAuth callback handler with BACKGROUND SYNC (NO TOKEN STORAGE).
-    
+    Pinterest OAuth callback — exchanges code for tokens and STORES them.
+
     This endpoint:
-    1. Exchanges code for access token (one-time use)
-    2. Starts sync in BACKGROUND (non-blocking)
-    3. IMMEDIATELY redirects to app (< 1 second)
-    4. Sync completes ~30 seconds later
-    5. Frontend polls /status to detect completion
-    
-    In production, this returns a redirect to the app with deep link.
+    1. Exchanges code for access + refresh tokens
+    2. Stores tokens in pinterest_connections table
+    3. Redirects to app via deep link (does NOT start background scan)
+    4. Scan is triggered later by POST /pinterest/onboard after user picks boards
     """
-    logger.info(f"[Pinterest Callback] Received callback - code: {code[:20]}..., state: {state}")
-    
-    # Check for errors from Pinterest
+    logger.info(f"[Pinterest Callback] Received — code: {code[:20]}..., state: {state}")
+
     if error:
-        logger.error(f"[Pinterest Callback] Pinterest OAuth error: {error} - {error_description}")
-        # TODO: Redirect to app with error
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Pinterest authorization failed: {error_description or error}"
-        )
-    
+        logger.error(f"[Pinterest Callback] OAuth error: {error} — {error_description}")
+        return _callback_error_html(f"Pinterest authorization failed: {error_description or error}")
+
     try:
-        # Extract user_id from state FIRST (before OAuth validation)
-        # Format: base64(user_id):random_token
+        # Extract user_id from state
         try:
             user_id_encoded = state.split(':')[0]
             user_id = base64.urlsafe_b64decode(user_id_encoded).decode()
             logger.info(f"[Pinterest Callback] Decoded user_id: {user_id}")
         except Exception as e:
-            logger.error(f"[Pinterest Callback] Failed to decode user_id from state: {e}")
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid state token - user ID not found"
-            )
-        
-        logger.info("[Pinterest Callback] Exchanging code for tokens...")
+            logger.error(f"[Pinterest Callback] Failed to decode user_id: {e}")
+            return _callback_error_html("Invalid state token — user ID not found")
+
+        # Exchange code for tokens
         oauth = get_pinterest_oauth()
-        
-        # Manually add state to pending states to bypass validation
-        # This is safe because we're validating the user_id format above
-        from datetime import datetime, timedelta
+        # Add state to pending states to bypass strict validation
         oauth._pending_states[state] = datetime.utcnow() + timedelta(minutes=10)
-        
-        # Exchange code for tokens (one-time use)
         tokens = await oauth.exchange_code(code, state)
         logger.info("[Pinterest Callback] Tokens received successfully")
-        
-        # Create initial Pinterest record to indicate sync is starting
-        from services.storage.closet_db import ClosetDatabase
-        from api.models import StyleDNAModel
-        
-        db = ClosetDatabase()
-        style_dna_model = StyleDNAModel(db=db)
-        
-        # Create placeholder record (item_count=0 means syncing)
-        style_dna_model.update_style_dna(
-            user_id=user_id,
-            embedding=[0.0] * 512,  # Temporary placeholder
-            style_preferences={},
-            color_preferences={},
-            source='pinterest',
-            item_count=0,  # 0 = syncing in progress
-            confidence=0.0
-        )
-        logger.info(f"[Pinterest Callback] Created sync placeholder for user {user_id}")
-        
-        # Get access token and start background sync
+
         access_token = tokens["access_token"]
-        
-        # Add sync to background tasks (non-blocking)
-        background_tasks.add_task(_run_pinterest_sync_background, user_id, access_token)
-        logger.info(f"[Pinterest Callback] Background sync queued for user {user_id}")
-        
-        # Tokens are discarded after sync (no storage)
-        
-        # Advanced HTML with multiple auto-open techniques (bypasses browser confirmation)
-        from fastapi.responses import HTMLResponse
-        deep_link = f"mira://pinterest-success"
-        logger.info(f"[Pinterest Callback] Auto-opening app: {deep_link}")
-        
-        html_content = f"""
+        refresh_token = tokens.get("refresh_token")
+        expires_at = tokens.get("expires_at")
+
+        # Optionally fetch Pinterest user info
+        pinterest_user_id = None
+        pinterest_username = None
+        try:
+            client = PinterestClient(access_token)
+            user_info = await client.get_user_account()
+            pinterest_user_id = user_info.get("id") or user_info.get("username")
+            pinterest_username = user_info.get("username")
+        except Exception as e:
+            logger.warning(f"[Pinterest Callback] Could not fetch user info: {e}")
+
+        # Store connection (upsert)
+        from services.storage.closet_db import ClosetDatabase
+        db = ClosetDatabase()
+        conn_model = PinterestConnectionModel(db)
+        conn_model.upsert_connection(
+            user_id=user_id,
+            access_token=access_token,
+            refresh_token=refresh_token,
+            token_expires_at=expires_at,
+            pinterest_user_id=pinterest_user_id,
+            pinterest_username=pinterest_username,
+        )
+        logger.info(f"[Pinterest Callback] Connection stored for user {user_id}")
+
+        # Redirect to app — scan has NOT started yet
+        return _callback_success_html()
+
+    except PinterestOAuthError as e:
+        logger.error(f"[Pinterest Callback] OAuth exchange failed: {e.message}")
+        return _callback_error_html(f"OAuth failed: {e.message}")
+    except Exception as e:
+        logger.exception("[Pinterest Callback] Unexpected error")
+        return _callback_error_html(str(e))
+
+
+@router.get("/boards")
+async def get_boards(
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(require_pinterest_configured),
+) -> Dict[str, Any]:
+    """
+    Get user's Pinterest boards with fashion confidence scores.
+
+    Requires a stored Pinterest connection with a valid token.
+    Returns boards sorted by fashion_confidence descending.
+    Boards with confidence > 0.5 are recommended for selection.
+    """
+    user_id = current_user["user_id"]
+    access_token = await _get_valid_access_token(user_id)
+
+    try:
+        client = PinterestClient(access_token)
+        raw_boards = await client.get_boards()
+
+        # Run through board filter for fashion scoring
+        board_filter = BoardFilter()
+        scored = board_filter.filter_fashion_boards(raw_boards, min_confidence=0.0)
+
+        boards = []
+        for board in scored:
+            boards.append({
+                "id": board.get("id"),
+                "name": board.get("name", "Untitled"),
+                "pin_count": board.get("pin_count", 0),
+                "is_fashion": board.get("is_fashion", False),
+                "fashion_confidence": round(board.get("fashion_confidence", 0.0), 2),
+                "cover_image_url": board.get("media", {}).get("image_cover_url"),
+            })
+
+        # Sort by fashion confidence, highest first
+        boards.sort(key=lambda b: b["fashion_confidence"], reverse=True)
+
+        logger.info(f"[Pinterest Boards] Returned {len(boards)} boards for user {user_id[:8]}")
+        return {"boards": boards}
+
+    except PinterestAPIError as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Pinterest API error: {e}",
+        )
+
+
+@router.post("/onboard", status_code=status.HTTP_202_ACCEPTED)
+async def start_onboarding(
+    body: OnboardRequest,
+    background_tasks: BackgroundTasks,
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(require_pinterest_configured),
+) -> Dict[str, Any]:
+    """
+    Start asynchronous Pinterest onboarding scan.
+
+    Accepts selected board_ids (max 5). Returns 202 immediately.
+    The scan runs as a BackgroundTask — frontend polls GET /status.
+
+    Pipeline (runs in background):
+    1. Fetch pins from selected boards (up to 200 total)
+    2. Download images in parallel
+    3. FashionCLIP pre-filter (skip non-fashion pins)
+    4. GPT-4V extraction per fashion pin → style_signals
+    5. Compute taste profile
+    6. Set onboarding_status = 'complete'
+    """
+    user_id = current_user["user_id"]
+    board_ids = body.board_ids[:5]  # Cap at 5 boards
+
+    if not board_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one board_id is required.",
+        )
+
+    access_token = await _get_valid_access_token(user_id)
+
+    # Queue the background scan
+    background_tasks.add_task(
+        onboarding_scan_background,
+        user_id=user_id,
+        access_token=access_token,
+        board_ids=board_ids,
+    )
+    logger.info(
+        f"[Pinterest Onboard] Queued scan for user {user_id[:8]}, "
+        f"boards={board_ids}"
+    )
+
+    return {"message": "Onboarding scan started", "boards": len(board_ids)}
+
+
+@router.post("/sync", status_code=status.HTTP_202_ACCEPTED)
+async def trigger_sync(
+    background_tasks: BackgroundTasks,
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(require_pinterest_configured),
+) -> Dict[str, Any]:
+    """
+    Trigger manual sync of the Mira Style board.
+
+    Diffs the Mira board's current pins against stored signals:
+    - New pins on board → download, extract, store as signals
+    - Removed pins → delete corresponding signals
+    - Recomputes taste profile
+
+    Returns 202 immediately. Frontend polls GET /status for progress.
+    Returns 409 if a sync is already in progress.
+    """
+    user_id = current_user["user_id"]
+
+    from services.storage.closet_db import ClosetDatabase
+    db = ClosetDatabase()
+    conn_model = PinterestConnectionModel(db)
+    connection = conn_model.get_connection(user_id)
+
+    if not connection:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No Pinterest connection found. Please connect Pinterest first.",
+        )
+
+    if not connection.get("onboarding_completed"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Complete onboarding before syncing.",
+        )
+
+    if connection.get("onboarding_status") == "scanning":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A sync is already in progress.",
+        )
+
+    access_token = await _get_valid_access_token(user_id)
+
+    background_tasks.add_task(
+        manual_sync_background,
+        user_id=user_id,
+        access_token=access_token,
+    )
+    logger.info(f"[Pinterest Sync] Queued manual sync for user {user_id[:8]}")
+
+    return {"message": "Sync started"}
+
+
+@router.delete("/disconnect")
+async def disconnect_pinterest(
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """
+    Disconnect Pinterest and clean up associated data.
+
+    Deletes:
+    - pinterest_connections row (tokens)
+    - pinterest_board_scans for this user
+    - style_signals with source='pinterest'
+
+    Preserves:
+    - style_signals with source='upload'
+    - closet data
+    - style DNA (existing scoring pipeline data)
+    """
+    user_id = current_user["user_id"]
+
+    from services.storage.closet_db import ClosetDatabase
+    db = ClosetDatabase()
+
+    conn_model = PinterestConnectionModel(db)
+    board_scan_model = PinterestBoardScanModel(db)
+    signal_model = StyleSignalModel(db)
+
+    connection = conn_model.get_connection(user_id)
+    if not connection:
+        return {"success": True, "message": "No Pinterest connection to remove"}
+
+    # Delete in order: signals → board scans → connection
+    signals_deleted = signal_model.delete_signals_by_source(user_id, 'pinterest')
+    scans_deleted = board_scan_model.delete_scans_for_user(user_id)
+    conn_model.delete_connection(user_id)
+
+    logger.info(
+        f"[Pinterest Disconnect] user={user_id[:8]}: "
+        f"connection deleted, {scans_deleted} board scans, {signals_deleted} signals removed"
+    )
+
+    return {
+        "success": True,
+        "message": "Pinterest disconnected",
+        "signals_deleted": signals_deleted,
+        "scans_deleted": scans_deleted,
+    }
+
+
+# =============================================================================
+# Legacy / compatibility endpoints
+# =============================================================================
+
+@router.get("/style-dna")
+async def get_style_dna(
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """
+    Get user's current style DNA (legacy endpoint, kept for compatibility).
+    """
+    user_id = current_user["user_id"]
+    style_dna_model = StyleDNAModel()
+    style_dna = style_dna_model.get_style_dna(user_id)
+
+    if not style_dna:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Style DNA not found.",
+        )
+
+    return {
+        "userId": style_dna["userId"],
+        "hasEmbedding": style_dna.get("embedding") is not None,
+        "stylePreferences": style_dna["stylePreferences"],
+        "colorPreferences": style_dna["colorPreferences"],
+        "source": style_dna["source"],
+        "itemCount": style_dna["itemCount"],
+        "clusterCount": style_dna["clusterCount"],
+        "confidence": style_dna["confidence"],
+        "lastSyncedAt": style_dna["lastSyncedAt"],
+        "createdAt": style_dna["createdAt"],
+        "updatedAt": style_dna["updatedAt"],
+    }
+
+
+# =============================================================================
+# Callback HTML Templates
+# =============================================================================
+
+def _callback_success_html() -> HTMLResponse:
+    """HTML page shown after successful OAuth — redirects to app via deep link."""
+    deep_link = "mira://pinterest-success"
+    html = f"""
 <!DOCTYPE html>
 <html>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Opening Mira...</title>
-    <!-- Multiple auto-redirect methods -->
     <meta http-equiv="refresh" content="0;url={deep_link}">
     <style>
         body {{
-            margin: 0;
-            padding: 0;
+            margin: 0; padding: 0;
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            display: flex;
-            align-items: center;
-            justify-content: center;
+            display: flex; align-items: center; justify-content: center;
             min-height: 100vh;
             background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
             color: white;
         }}
-        .container {{
-            text-align: center;
-            padding: 2rem;
-        }}
-        .icon {{
-            font-size: 4rem;
-            margin-bottom: 1rem;
-            animation: pulse 1.5s ease-in-out infinite;
-        }}
-        @keyframes pulse {{
-            0%, 100% {{ transform: scale(1); opacity: 1; }}
-            50% {{ transform: scale(1.1); opacity: 0.8; }}
-        }}
-        h1 {{
-            margin: 0 0 0.5rem 0;
-            font-size: 1.5rem;
-        }}
+        .container {{ text-align: center; padding: 2rem; }}
+        .icon {{ font-size: 4rem; margin-bottom: 1rem; animation: pulse 1.5s ease-in-out infinite; }}
+        @keyframes pulse {{ 0%, 100% {{ transform: scale(1); opacity: 1; }} 50% {{ transform: scale(1.1); opacity: 0.8; }} }}
+        h1 {{ margin: 0 0 0.5rem 0; font-size: 1.5rem; }}
         .spinner {{
-            margin: 1.5rem auto;
-            width: 40px;
-            height: 40px;
-            border: 4px solid rgba(255,255,255,0.3);
-            border-top-color: white;
-            border-radius: 50%;
-            animation: spin 1s linear infinite;
+            margin: 1.5rem auto; width: 40px; height: 40px;
+            border: 4px solid rgba(255,255,255,0.3); border-top-color: white;
+            border-radius: 50%; animation: spin 1s linear infinite;
         }}
-        @keyframes spin {{
-            to {{ transform: rotate(360deg); }}
-        }}
-        .fallback {{
-            margin-top: 2rem;
-            display: none;
-        }}
+        @keyframes spin {{ to {{ transform: rotate(360deg); }} }}
+        .fallback {{ margin-top: 2rem; display: none; }}
         .btn {{
-            display: inline-block;
-            padding: 12px 24px;
-            background: white;
-            color: #667eea;
-            text-decoration: none;
-            border-radius: 8px;
-            font-weight: 600;
+            display: inline-block; padding: 12px 24px;
+            background: white; color: #667eea;
+            text-decoration: none; border-radius: 8px; font-weight: 600;
             transition: transform 0.2s;
         }}
-        .btn:active {{
-            transform: scale(0.95);
-        }}
+        .btn:active {{ transform: scale(0.95); }}
     </style>
 </head>
 <body>
     <div class="container">
-        <div class="icon">✓</div>
+        <div class="icon">&#10003;</div>
         <h1>Pinterest Connected!</h1>
         <p>Opening Mira...</p>
         <div class="spinner"></div>
@@ -415,59 +589,33 @@ async def pinterest_callback(
             <a href="{deep_link}" class="btn">Open Mira</a>
         </div>
     </div>
-    
-    <!-- Hidden iframe method (works on some browsers) -->
     <iframe style="display:none" src="{deep_link}"></iframe>
-    
     <script>
-        // Method 1: Immediate window.location (most aggressive)
-        (function() {{
-            window.location.href = '{deep_link}';
-        }})();
-        
-        // Method 2: Try to open in new context
-        setTimeout(function() {{
-            window.location.replace('{deep_link}');
-        }}, 100);
-        
-        // Method 3: Create and click a link
+        (function() {{ window.location.href = '{deep_link}'; }})();
+        setTimeout(function() {{ window.location.replace('{deep_link}'); }}, 100);
         setTimeout(function() {{
             var a = document.createElement('a');
-            a.href = '{deep_link}';
-            a.style.display = 'none';
-            document.body.appendChild(a);
-            a.click();
+            a.href = '{deep_link}'; a.style.display = 'none';
+            document.body.appendChild(a); a.click();
         }}, 200);
-        
-        // Show fallback button after 3 seconds if still here
+        setTimeout(function() {{ document.getElementById('fallback').style.display = 'block'; }}, 3000);
         setTimeout(function() {{
-            document.getElementById('fallback').style.display = 'block';
-        }}, 3000);
-        
-        // Detect if we're still visible (app didn't open)
-        setTimeout(function() {{
-            // If page is still visible, try one more time
-            if (document.visibilityState === 'visible') {{
-                window.location.href = '{deep_link}';
-            }}
+            if (document.visibilityState === 'visible') window.location.href = '{deep_link}';
         }}, 1500);
     </script>
 </body>
-</html>
-        """
-        response = HTMLResponse(content=html_content)
-        response.headers["ngrok-skip-browser-warning"] = "true"
-        return response
-        
-    except PinterestOAuthError as e:
-        logger.error(f"Pinterest OAuth exchange failed: {e.message}")
-        # Advanced HTML with multiple auto-open techniques
-        from fastapi.responses import HTMLResponse
-        from urllib.parse import quote
-        error_message = quote(f"OAuth failed: {e.message}")
-        deep_link = f"mira://pinterest-error?error={error_message}"
-        
-        html_content = f"""
+</html>"""
+    response = HTMLResponse(content=html)
+    response.headers["ngrok-skip-browser-warning"] = "true"
+    return response
+
+
+def _callback_error_html(message: str) -> HTMLResponse:
+    """HTML page shown after failed OAuth — redirects to app with error."""
+    from urllib.parse import quote
+    error_encoded = quote(message)
+    deep_link = f"mira://pinterest-error?error={error_encoded}"
+    html = f"""
 <!DOCTYPE html>
 <html>
 <head>
@@ -479,9 +627,7 @@ async def pinterest_callback(
         body {{
             margin: 0;
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            display: flex;
-            align-items: center;
-            justify-content: center;
+            display: flex; align-items: center; justify-content: center;
             min-height: 100vh;
             background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
             color: white;
@@ -491,22 +637,17 @@ async def pinterest_callback(
         h1 {{ margin: 0 0 0.5rem 0; font-size: 1.5rem; }}
         p {{ margin: 0.5rem 0; opacity: 0.9; }}
         .btn {{
-            display: inline-block;
-            margin-top: 1rem;
-            padding: 12px 24px;
-            background: white;
-            color: #f5576c;
-            text-decoration: none;
-            border-radius: 8px;
-            font-weight: 600;
+            display: inline-block; margin-top: 1rem; padding: 12px 24px;
+            background: white; color: #f5576c;
+            text-decoration: none; border-radius: 8px; font-weight: 600;
         }}
     </style>
 </head>
 <body>
     <div class="container">
-        <div class="icon">✗</div>
+        <div class="icon">&#10007;</div>
         <h1>Connection Failed</h1>
-        <p>{e.message}</p>
+        <p>{message}</p>
         <p><small>Opening Mira...</small></p>
         <a href="{deep_link}" class="btn" style="display:none" id="fallback">Open Mira</a>
     </div>
@@ -517,149 +658,7 @@ async def pinterest_callback(
         setTimeout(function() {{ document.getElementById('fallback').style.display = 'inline-block'; }}, 2000);
     </script>
 </body>
-</html>
-        """
-        response = HTMLResponse(content=html_content)
-        response.headers["ngrok-skip-browser-warning"] = "true"
-        return response
-    except Exception as e:
-        logger.exception(f"Pinterest callback failed")
-        # Advanced HTML with multiple auto-open techniques
-        from fastapi.responses import HTMLResponse
-        from urllib.parse import quote
-        error_message = quote(str(e))
-        deep_link = f"mira://pinterest-error?error={error_message}"
-        
-        html_content = f"""
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <meta http-equiv="refresh" content="0;url={deep_link}">
-    <title>Error</title>
-    <style>
-        body {{ margin: 0; font-family: sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; background: #f5576c; color: white; }}
-        .container {{ text-align: center; padding: 2rem; }}
-    </style>
-</head>
-<body>
-    <div class="container">
-        <h1>Error Occurred</h1>
-        <p>Opening Mira...</p>
-    </div>
-    <iframe style="display:none" src="{deep_link}"></iframe>
-    <script>
-        window.location.href = '{deep_link}';
-        setTimeout(function() {{ window.location.replace('{deep_link}'); }}, 100);
-    </script>
-</body>
-</html>
-        """
-        response = HTMLResponse(content=html_content)
-        response.headers["ngrok-skip-browser-warning"] = "true"
-        return response
-
-
-# Note: No complete-connection endpoint needed - callback handles everything
-
-
-@router.delete("/disconnect")
-async def disconnect_pinterest(
-    current_user: dict = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Remove Pinterest data from style DNA.
-    
-    If source is 'pinterest', resets to defaults.
-    If source is 'merged', you may want to keep closet data.
-    """
-    user_id = current_user["user_id"]
-    style_dna_model = StyleDNAModel()
-    
-    style_dna = style_dna_model.get_style_dna(user_id)
-    
-    if not style_dna:
-        return {
-            "success": True,
-            "message": "No Pinterest data to remove"
-        }
-    
-    source = style_dna.get("source", "")
-    
-    if source == "pinterest":
-        # Pure Pinterest data - delete it
-        success = style_dna_model.delete_style_dna(user_id)
-        if success:
-            logger.info(f"Pinterest data removed for user {user_id}")
-            return {
-                "success": True,
-                "message": "Pinterest data removed successfully"
-            }
-    elif source == "merged":
-        # TODO: Implement logic to un-merge Pinterest data
-        # For now, just reset to defaults
-        success = style_dna_model.delete_style_dna(user_id)
-        if success:
-            logger.info(f"Merged data reset for user {user_id}")
-            return {
-                "success": True,
-                "message": "Style DNA reset (includes Pinterest and closet data)"
-            }
-    else:
-        # No Pinterest data
-        return {
-            "success": True,
-            "message": "No Pinterest data to remove"
-        }
-    
-    raise HTTPException(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        detail="Failed to remove Pinterest data"
-    )
-
-
-# Note: Board selection removed - auto-selecting fashion boards during sync
-# Can be added back later if manual board selection is desired
-
-
-# Note: Manual sync endpoint removed - sync happens automatically in OAuth callback
-# User re-authorizes to re-sync (no stored tokens)
-
-
-@router.get("/style-dna")
-async def get_style_dna(
-    current_user: dict = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get user's current style DNA (includes Pinterest data if synced).
-    
-    Returns the full style DNA profile with embeddings, preferences,
-    and metadata about the source (manual/pinterest/closet/merged).
-    """
-    user_id = current_user["user_id"]
-    style_dna_model = StyleDNAModel()
-    
-    style_dna = style_dna_model.get_style_dna(user_id)
-    
-    if not style_dna:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Style DNA not found. Try connecting Pinterest or adding closet items."
-        )
-    
-    # Don't expose raw embedding to frontend
-    has_embedding = style_dna.get("embedding") is not None
-    
-    return {
-        "userId": style_dna["userId"],
-        "hasEmbedding": has_embedding,
-        "stylePreferences": style_dna["stylePreferences"],
-        "colorPreferences": style_dna["colorPreferences"],
-        "source": style_dna["source"],
-        "itemCount": style_dna["itemCount"],
-        "clusterCount": style_dna["clusterCount"],
-        "confidence": style_dna["confidence"],
-        "lastSyncedAt": style_dna["lastSyncedAt"],
-        "createdAt": style_dna["createdAt"],
-        "updatedAt": style_dna["updatedAt"]
-    }
+</html>"""
+    response = HTMLResponse(content=html)
+    response.headers["ngrok-skip-browser-warning"] = "true"
+    return response

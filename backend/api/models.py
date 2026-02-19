@@ -464,6 +464,101 @@ class UserModel:
             conn.commit()
             return cursor.rowcount > 0
     
+    # ============================================
+    # Onboarding Methods
+    # ============================================
+
+    def get_onboarding_status(self, user_id: str) -> Dict:
+        """
+        Get per-step onboarding completion status.
+
+        Returns:
+            Dict with overall status and per-step completion
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT onboarding_completed_at, color_palette_completed_at, pinterest_connected_at
+                FROM users WHERE user_id = %s
+            """, (user_id,))
+            row = cursor.fetchone()
+
+            if not row:
+                return {
+                    "onboarding_completed": False,
+                    "onboarding_completed_at": None,
+                    "steps": {
+                        "color_palette": {"completed": False, "completed_at": None},
+                        "pinterest": {"completed": False, "completed_at": None},
+                        "fit_preference": {"completed": False}
+                    }
+                }
+
+            # Check fit_preference from style_preferences in user_style_dna
+            fit_completed = False
+            try:
+                from api.models import StyleDNAModel
+                style_dna_model = StyleDNAModel(db=self.db)
+                style_dna = style_dna_model.get_style_dna(user_id)
+                if style_dna and style_dna.get('stylePreferences', {}).get('fit_preference'):
+                    fit_completed = True
+            except Exception:
+                pass
+
+            return {
+                "onboarding_completed": row['onboarding_completed_at'] is not None,
+                "onboarding_completed_at": row['onboarding_completed_at'].isoformat() if row['onboarding_completed_at'] else None,
+                "steps": {
+                    "color_palette": {
+                        "completed": row['color_palette_completed_at'] is not None,
+                        "completed_at": row['color_palette_completed_at'].isoformat() if row['color_palette_completed_at'] else None
+                    },
+                    "pinterest": {
+                        "completed": row['pinterest_connected_at'] is not None,
+                        "completed_at": row['pinterest_connected_at'].isoformat() if row['pinterest_connected_at'] else None
+                    },
+                    "fit_preference": {
+                        "completed": fit_completed
+                    }
+                }
+            }
+
+    def complete_onboarding(self, user_id: str) -> bool:
+        """Mark onboarding as complete. Idempotent — only sets if not already set."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE users
+                SET onboarding_completed_at = COALESCE(onboarding_completed_at, NOW()),
+                    updated_at = NOW()
+                WHERE user_id = %s
+            """, (user_id,))
+            return cursor.rowcount > 0
+
+    def set_color_palette_completed(self, user_id: str) -> bool:
+        """Mark color palette step as completed. Idempotent."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE users
+                SET color_palette_completed_at = COALESCE(color_palette_completed_at, NOW()),
+                    updated_at = NOW()
+                WHERE user_id = %s
+            """, (user_id,))
+            return cursor.rowcount > 0
+
+    def set_pinterest_connected(self, user_id: str) -> bool:
+        """Mark Pinterest connection step as completed. Idempotent."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE users
+                SET pinterest_connected_at = COALESCE(pinterest_connected_at, NOW()),
+                    updated_at = NOW()
+                WHERE user_id = %s
+            """, (user_id,))
+            return cursor.rowcount > 0
+
     def track_outfit_feedback(
         self,
         user_id: str,
@@ -1281,3 +1376,374 @@ class StyleDNAModel:
                 "confidence": row['confidence'],
                 "similarity": float(row['similarity'])
             } for row in cursor.fetchall()]
+
+
+# =============================================================================
+# Pinterest Connection Model
+# =============================================================================
+
+class PinterestConnectionModel:
+    """
+    Manages persistent Pinterest OAuth connections.
+    Stores tokens for future sync (replaces one-time-use token discard pattern).
+    """
+
+    def __init__(self, db: Optional[ClosetDatabase] = None):
+        self.db = db or ClosetDatabase()
+
+    def upsert_connection(
+        self,
+        user_id: str,
+        access_token: str,
+        refresh_token: Optional[str] = None,
+        token_expires_at: Optional[datetime] = None,
+        pinterest_user_id: Optional[str] = None,
+        pinterest_username: Optional[str] = None,
+    ) -> Optional[Dict]:
+        """Create or update a Pinterest connection for a user."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO pinterest_connections
+                    (user_id, access_token, refresh_token, token_expires_at,
+                     pinterest_user_id, pinterest_username, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                ON CONFLICT (user_id) DO UPDATE SET
+                    access_token = EXCLUDED.access_token,
+                    refresh_token = COALESCE(EXCLUDED.refresh_token, pinterest_connections.refresh_token),
+                    token_expires_at = EXCLUDED.token_expires_at,
+                    pinterest_user_id = COALESCE(EXCLUDED.pinterest_user_id, pinterest_connections.pinterest_user_id),
+                    pinterest_username = COALESCE(EXCLUDED.pinterest_username, pinterest_connections.pinterest_username),
+                    updated_at = NOW()
+                RETURNING connection_id, user_id, onboarding_status, onboarding_completed
+            """, (user_id, access_token, refresh_token, token_expires_at,
+                  pinterest_user_id, pinterest_username))
+            row = cursor.fetchone()
+            conn.commit()
+            if row:
+                return {
+                    "connection_id": str(row['connection_id']),
+                    "user_id": str(row['user_id']),
+                    "onboarding_status": row['onboarding_status'],
+                    "onboarding_completed": row['onboarding_completed'],
+                }
+            return None
+
+    def get_connection(self, user_id: str) -> Optional[Dict]:
+        """Get the Pinterest connection for a user."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT * FROM pinterest_connections WHERE user_id = %s
+            """, (user_id,))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            return {
+                "connection_id": str(row['connection_id']),
+                "user_id": str(row['user_id']),
+                "pinterest_user_id": row['pinterest_user_id'],
+                "pinterest_username": row['pinterest_username'],
+                "access_token": row['access_token'],
+                "refresh_token": row['refresh_token'],
+                "token_expires_at": row['token_expires_at'].isoformat() if row['token_expires_at'] else None,
+                "onboarding_completed": row['onboarding_completed'],
+                "onboarding_status": row['onboarding_status'],
+                "pins_scanned_count": row['pins_scanned_count'],
+                "last_synced_at": row['last_synced_at'].isoformat() if row['last_synced_at'] else None,
+                "sync_enabled": row['sync_enabled'],
+                "mira_board_id": row.get('mira_board_id'),
+                "last_sync_error": row.get('last_sync_error'),
+            }
+
+    def update_onboarding_status(
+        self,
+        user_id: str,
+        status: str,
+        pins_scanned_count: Optional[int] = None,
+        failure_reason: Optional[str] = None,
+    ) -> bool:
+        """Update onboarding status ('pending', 'scanning', 'complete', 'failed').
+
+        Args:
+            failure_reason: On failure, stores the reason in last_sync_error.
+                            On scanning/complete, clears last_sync_error.
+                            Values: 'insufficient_scopes' | 'board_deleted' | 'api_error' | None
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            updates = ["onboarding_status = %s", "updated_at = NOW()"]
+            params: list = [status]
+
+            if status == 'complete':
+                updates.append("onboarding_completed = TRUE")
+                updates.append("last_synced_at = NOW()")
+                updates.append("last_sync_error = NULL")
+
+            if status == 'scanning':
+                updates.append("last_sync_error = NULL")
+
+            if status == 'failed' and failure_reason:
+                updates.append("last_sync_error = %s")
+                params.append(failure_reason)
+
+            if pins_scanned_count is not None:
+                updates.append("pins_scanned_count = %s")
+                params.append(pins_scanned_count)
+
+            params.append(user_id)
+            cursor.execute(
+                f"UPDATE pinterest_connections SET {', '.join(updates)} WHERE user_id = %s",
+                params,
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def update_mira_board(self, user_id: str, mira_board_id: Optional[str]) -> bool:
+        """Store (or clear) the Mira Style board ID."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE pinterest_connections
+                SET mira_board_id = %s, updated_at = NOW()
+                WHERE user_id = %s
+            """, (mira_board_id, user_id))
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def update_token(
+        self,
+        user_id: str,
+        access_token: str,
+        refresh_token: Optional[str] = None,
+        token_expires_at: Optional[datetime] = None,
+    ) -> bool:
+        """Update stored OAuth tokens after a refresh."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE pinterest_connections
+                SET access_token = %s,
+                    refresh_token = COALESCE(%s, refresh_token),
+                    token_expires_at = %s,
+                    updated_at = NOW()
+                WHERE user_id = %s
+            """, (access_token, refresh_token, token_expires_at, user_id))
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def delete_connection(self, user_id: str) -> bool:
+        """Delete a Pinterest connection (on disconnect)."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM pinterest_connections WHERE user_id = %s",
+                (user_id,),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+
+# =============================================================================
+# Pinterest Board Scan Model
+# =============================================================================
+
+class PinterestBoardScanModel:
+    """Tracks per-board scan records during Pinterest onboarding."""
+
+    def __init__(self, db: Optional[ClosetDatabase] = None):
+        self.db = db or ClosetDatabase()
+
+    def create_scan(
+        self,
+        user_id: str,
+        board_id: str,
+        board_name: Optional[str] = None,
+        fashion_confidence: Optional[float] = None,
+        pins_scanned: int = 0,
+        pins_failed: int = 0,
+    ) -> Optional[str]:
+        """Record a board scan. Returns scan_id."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO pinterest_board_scans
+                    (user_id, board_id, board_name, fashion_confidence, pins_scanned, pins_failed)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING scan_id
+            """, (user_id, board_id, board_name, fashion_confidence, pins_scanned, pins_failed))
+            row = cursor.fetchone()
+            conn.commit()
+            return str(row['scan_id']) if row else None
+
+    def get_scans_for_user(self, user_id: str) -> List[Dict]:
+        """Get all board scans for a user."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT * FROM pinterest_board_scans
+                WHERE user_id = %s ORDER BY scanned_at DESC
+            """, (user_id,))
+            return [{
+                "scan_id": str(row['scan_id']),
+                "board_id": row['board_id'],
+                "board_name": row['board_name'],
+                "fashion_confidence": row['fashion_confidence'],
+                "pins_scanned": row['pins_scanned'],
+                "pins_failed": row['pins_failed'],
+                "scanned_at": row['scanned_at'].isoformat() if row['scanned_at'] else None,
+            } for row in cursor.fetchall()]
+
+    def delete_scans_for_user(self, user_id: str) -> int:
+        """Delete all board scans for a user (on disconnect). Returns rows deleted."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM pinterest_board_scans WHERE user_id = %s",
+                (user_id,),
+            )
+            conn.commit()
+            return cursor.rowcount
+
+
+# =============================================================================
+# Style Signal Model
+# =============================================================================
+
+SIGNAL_CAP_PER_USER = 50
+
+class StyleSignalModel:
+    """
+    Manages individual style signals (reference pins / uploaded images).
+    Each signal stores GPT-4V-extracted attributes and a compressed thumbnail.
+    Capped at 50 signals per user across all sources.
+    """
+
+    def __init__(self, db: Optional[ClosetDatabase] = None):
+        self.db = db or ClosetDatabase()
+
+    def create_signal(
+        self,
+        user_id: str,
+        source: str,
+        attributes: Dict,
+        thumbnail: Optional[bytes] = None,
+        pin_id: Optional[str] = None,
+    ) -> Optional[Dict]:
+        """
+        Create a style signal. Returns None if the user is at the 50-signal cap.
+        Source must be 'pinterest' or 'upload'.
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+
+            # Check cap
+            cursor.execute(
+                "SELECT COUNT(*) FROM style_signals WHERE user_id = %s",
+                (user_id,),
+            )
+            count = cursor.fetchone()['count']
+            if count >= SIGNAL_CAP_PER_USER:
+                return None  # Cap reached
+
+            # Dedup: skip if this pin_id already exists for this user
+            if pin_id:
+                cursor.execute(
+                    "SELECT signal_id FROM style_signals WHERE user_id = %s AND pin_id = %s",
+                    (user_id, pin_id),
+                )
+                if cursor.fetchone():
+                    return None  # Already exists
+
+            cursor.execute("""
+                INSERT INTO style_signals (user_id, source, pin_id, attributes, thumbnail)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING signal_id, created_at
+            """, (user_id, source, pin_id, json.dumps(attributes), thumbnail))
+            row = cursor.fetchone()
+            conn.commit()
+            if row:
+                return {
+                    "signal_id": str(row['signal_id']),
+                    "source": source,
+                    "pin_id": pin_id,
+                    "attributes": attributes,
+                    "created_at": row['created_at'].isoformat(),
+                }
+            return None
+
+    def get_signals_for_user(self, user_id: str, include_thumbnail: bool = True) -> List[Dict]:
+        """Get all signals for a user, ordered newest first."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cols = "signal_id, user_id, source, pin_id, attributes, created_at"
+            if include_thumbnail:
+                cols += ", thumbnail"
+            cursor.execute(
+                f"SELECT {cols} FROM style_signals WHERE user_id = %s ORDER BY created_at DESC",
+                (user_id,),
+            )
+            results = []
+            for row in cursor.fetchall():
+                signal = {
+                    "signal_id": str(row['signal_id']),
+                    "source": row['source'],
+                    "pin_id": row['pin_id'],
+                    "attributes": row['attributes'] if isinstance(row['attributes'], dict) else json.loads(row['attributes']),
+                    "created_at": row['created_at'].isoformat(),
+                }
+                if include_thumbnail and row.get('thumbnail'):
+                    import base64
+                    signal["thumbnail"] = f"data:image/jpeg;base64,{base64.b64encode(row['thumbnail']).decode()}"
+                results.append(signal)
+            return results
+
+    def count_signals_for_user(self, user_id: str) -> int:
+        """Count total signals for a user."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT COUNT(*) FROM style_signals WHERE user_id = %s",
+                (user_id,),
+            )
+            return cursor.fetchone()['count']
+
+    def get_signals_by_source(self, user_id: str, source: str) -> List[Dict]:
+        """Get signals filtered by source ('pinterest_onboard' or 'upload')."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT signal_id, source, pin_id, attributes, created_at
+                FROM style_signals
+                WHERE user_id = %s AND source = %s
+                ORDER BY created_at DESC
+            """, (user_id, source))
+            return [{
+                "signal_id": str(row['signal_id']),
+                "source": row['source'],
+                "pin_id": row['pin_id'],
+                "attributes": row['attributes'] if isinstance(row['attributes'], dict) else json.loads(row['attributes']),
+                "created_at": row['created_at'].isoformat(),
+            } for row in cursor.fetchall()]
+
+    def delete_signal(self, user_id: str, signal_id: str) -> bool:
+        """Delete a specific signal. Returns True if deleted."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM style_signals WHERE signal_id = %s AND user_id = %s",
+                (signal_id, user_id),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def delete_signals_by_source(self, user_id: str, source: str) -> int:
+        """Delete all signals for a user with a given source. Returns count deleted."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM style_signals WHERE user_id = %s AND source = %s",
+                (user_id, source),
+            )
+            conn.commit()
+            return cursor.rowcount

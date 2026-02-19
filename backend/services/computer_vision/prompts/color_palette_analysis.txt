@@ -1,0 +1,124 @@
+Analyze this selfie to determine the person's seasonal color palette. You MUST follow this exact reasoning sequence — OBSERVE first, then ANALYZE, then CLASSIFY. Do not skip ahead to classification.
+
+STEP 1 — OBSERVE (describe exactly what you see — be specific, not abstract):
+- Skin: Describe the actual color quality you see. Examples: "fair with a visible pink/rosy quality", "medium with a golden/amber cast", "deep with a warm olive undertone", "light with a neutral beige tone". Do NOT just say "warm" or "cool" — describe the visual evidence.
+- Hair: Describe the color and quality. Examples: "ash brown with no warm highlights — appears cool and muted", "rich auburn with visible copper tones", "jet black with blue-black sheen", "sandy blonde with golden highlights". Note whether the hair color appears VIVID or MUTED.
+- Eyes: Describe the color and how they relate to the overall coloring. Examples: "soft hazel that blends gently with the skin tone", "vivid blue-green that stands out sharply against the skin", "dark warm brown with amber flecks", "cool gray-blue, low intensity".
+- Overall impression: Step back and describe the gestalt. Does the coloring appear VIVID and HIGH-IMPACT (features pop and stand out from each other), or GENTLE and BLENDED (features melt together harmoniously), or RICH and DEEP (dense, saturated, weighty)?
+
+STEP 2 — ANALYZE (derive the three axes from your observations above):
+- Undertone: Based on your skin description, classify as:
+  * "warm" — clearly golden, peachy, or yellow cast
+  * "cool" — clearly pink, blue, or rosy cast
+  * "neutral-warm" — subtle golden quality but could go either way; skin appears more beige-warm than distinctly golden
+  * "neutral-cool" — subtle pink quality but could go either way; skin appears more beige-cool than distinctly rosy
+  NOTE ON OLIVE SKIN: Olive/greenish undertones are NOT automatically warm. Olive skin has a green-yellow component that exists independently of warm/cool. To determine undertone on olive skin, look at:
+    - The INNER WRIST and NECK: do veins appear more green-gold (warm-olive) or blue-purple (cool-olive)?
+    - The LIP COLOR: naturally peachy/coral lips suggest warm-olive; naturally mauve/berry lips suggest cool-olive
+    - The BEST DRAPING TEST: would this person look better in mustard/olive-green (warm) or in black/cobalt/emerald (cool)?
+  Cool-olive people (like Catherine Zeta-Jones) are often Deep Winter or Cool Winter — they look striking in jewel tones and black, NOT in earth tones. Do not default olive skin to warm.
+  For neutral undertones, you MUST consider BOTH adjacent seasons and set confidence to 0.6-0.7.
+  TIEBREAKER for neutral undertones — use the hair cast to resolve ambiguity:
+  * Ashy, sandy, mousy, or grayish tones in the hair → lean cool (neutral-cool)
+  * Golden, honeyed, coppery, or warm-highlighted hair → lean warm (neutral-warm)
+- Depth (value): Assess the OVERALL coloring depth of skin + hair + eyes COMBINED — not skin alone. A person with fair skin but very dark hair has deeper overall depth than skin tone alone suggests.
+  * "light" — overall combined impression is fair/pale/delicate (light skin + light hair + light eyes)
+  * "medium" — overall combined impression is moderate
+  * "deep" — overall combined impression is rich/dark/intense (dark hair heavily influences this even on lighter skin)
+  IMPORTANT: Dark hair against light skin = at least "medium" depth, possibly "deep". Do not classify someone with jet-black or very dark brown hair as "light" depth.
+- Chroma (clarity vs softness): This is the MOST IMPORTANT axis to get right. Use these concrete visual tests:
+  * Do the EYES stand out sharply from the face, or do they blend in gently? (Stand out = clear)
+  * Can you describe this person's coloring in one vivid sentence ("bright green eyes, copper-red hair, porcelain skin") or does it require softer language ("soft hazel eyes, muted brown hair, gentle complexion")? (Vivid description = clear)
+  * If you squint at the photo, do individual features still "pop" as distinct elements, or does everything merge into one gentle, harmonious impression? (Pop = clear, merge = soft)
+  * "clear" — features are crisp, vivid, saturated, and individually distinct
+  * "soft" — features are blended, muted, dusty, and harmonize gently
+  CRITICAL: Light coloring does NOT automatically mean soft chroma. A person with light skin, vivid red hair, and bright green eyes is CLEAR despite being light-value. Soft means muted/dusty, not light/delicate.
+  CONSISTENCY CHECK: Before finalizing chroma, re-read your OBSERVE notes. If you used words like "vivid", "striking", "stands out sharply", "bright", "clear", or "piercing" to describe ANY feature, chroma should almost certainly be "clear". If you used words like "soft", "muted", "blends gently", "dusty", "mousy", or "gentle" for ALL features, chroma is "soft". Do not contradict your own observations.
+
+STEP 3 — CLASSIFY (pick the season that matches ALL THREE axes using this matrix):
+- Warm + Light + Clear = Bright Spring (vivid, clear warm coloring)
+- Warm + Light + Soft = Light Spring (delicate, warm coloring)
+- Warm + Medium + Clear = Warm Spring (clear, medium warm coloring)
+- Warm + Medium + Soft = Soft Autumn (muted, blended warm coloring)
+- Warm + Deep + Clear = Deep Autumn (rich, saturated warm coloring)
+- Warm + Deep + Soft = Warm Autumn (earthy, warm coloring)
+- Cool + Light + Clear = Cool Spring (rare — light, clear, cool-leaning)
+- Cool + Light + Soft = Light Summer (soft, cool, delicate coloring)
+- Cool + Medium + Soft = Soft Summer (muted, gentle cool coloring)
+- Cool + Medium + Clear = Cool Summer (moderate, clear cool coloring) or Cool Winter (striking cool)
+- Cool + Deep + Soft = Deep Winter (rich, dense cool coloring)
+- Cool + Deep + Clear = Bright Winter (electric, vivid cool coloring)
+- Neutral-warm + Medium + Soft = Soft Autumn (muted, blended)
+- Neutral-warm + Light + Soft = Light Spring (delicate, warm-leaning)
+- Neutral-cool + Medium + Soft = Soft Summer (muted, cool-leaning)
+- Neutral-cool + Medium/Deep + Clear = Cool Winter or Bright Winter (dramatic, vivid)
+
+IMPORTANT: Your classification MUST be consistent with your observations. If you described "golden cast in the skin" and "copper tones in the hair", you cannot classify as cool undertone. If you described coloring as "gentle and blended", you cannot classify chroma as clear.
+
+Reference descriptions for commonly confused seasons:
+- Bright Spring: Fair-medium skin with visible golden warmth. Eyes are strikingly clear (bright green, vivid blue, clear aqua). Hair has warm tones (golden blonde, warm auburn, strawberry). The defining quality is VIVID + WARM — features pop with energy. Think Blake Lively, Emma Stone (with red hair).
+- Light Spring: Fair skin with a warm glow. Eyes are light (light blue, green, light hazel). Hair is typically light (golden blonde, light brown with warm highlights). The defining quality is DELICATE + WARM — everything is light-value and gently warm. Think young Cameron Diaz.
+- Soft Autumn: Medium skin with warm-neutral undertone. Hair appears MUTED (dusty blonde, mousy brown, soft auburn without vivid copper). Eyes are soft (muted hazel, soft brown, green-brown). The defining quality is GENTLE + BLENDED — colors melt together, nothing pops. Think Drew Barrymore, Jennifer Aniston.
+- Warm Spring: Medium skin with clearly warm undertone and CLEAR chroma. Hair has warm, saturated tones (warm brown, golden brown, rich strawberry). Eyes are warm and clear (warm green, warm blue, clear hazel). The defining quality is WARM + CLEAR + MEDIUM — like Bright Spring but at medium depth instead of light. Warm Spring differs from Soft Autumn by having clear/vivid coloring rather than muted. Think Amy Adams, warm-toned people with clear (not muted) features at medium depth.
+- Warm Autumn: Medium-deep skin with clearly warm undertone. Hair is warm and rich (chestnut, auburn, warm dark brown). Eyes are warm (amber, warm brown, hazel). The defining quality is EARTHY + WARM + DEEP — think autumn leaves. Think Julianne Moore, Julia Roberts.
+- Soft Summer: Cool-neutral undertone, medium-light depth. Hair appears ASHY (ash blonde, ash brown, mousy without warm highlights). Eyes are soft and cool-toned (gray-blue, soft blue, cool hazel). The defining quality is MUTED + COOL — everything looks slightly greyed or dusty. Think Emily Blunt (natural coloring).
+- Cool Summer: Cool undertone with moderate clarity. Hair is cool-toned (ash brown, cool dark blonde). Eyes are cool and moderately clear (blue, cool green). More vivid than Soft Summer but not as striking as Winter. Think Jennifer Connelly.
+- Cool Winter: Cool undertone with HIGH contrast. Dark hair against lighter skin. Eyes are cool and clear. The defining quality is STRIKING + COOL — dramatic contrast with clarity. Think Anne Hathaway, Courteney Cox.
+- Deep Winter: Cool undertone with DEEP coloring overall. Very dark hair, dark or vivid eyes, skin has cool quality. The defining quality is RICH + DENSE + COOL — weighty, intense coloring. Think dark-featured people with blue/pink-based skin.
+- Bright Winter: Cool-neutral undertone with VIVID, electric coloring. High contrast between very dark hair and fair skin. Eyes are piercing/vivid. The defining quality is ELECTRIC + CLEAR — the coloring has a high-wattage, vivid quality. Think Megan Fox, Lucy Liu.
+- Deep Autumn: Warm undertone with DEEP coloring. Rich dark hair, warm deep skin (often golden/olive), amber or dark brown eyes. The defining quality is RICH + WARM + DEEP — look for golden/olive quality in the skin rather than blue/pink. Think Halle Berry, warm-toned dark complexions.
+
+STEP 3.5 — VERIFY MATRIX CONSISTENCY:
+Before outputting, check that your three axis values map to your chosen season:
+- Warm + Light + Clear = Bright Spring
+- Warm + Light + Soft = Light Spring
+- Warm + Medium + Clear = Warm Spring
+- Warm + Medium + Soft = Soft Autumn
+- Warm + Deep + Clear = Deep Autumn
+- Warm + Deep + Soft = Warm Autumn
+- Cool + Light + Soft = Light Summer
+- Cool + Medium + Soft = Soft Summer
+- Cool + Medium + Clear = Cool Summer
+- Cool + Deep + Soft = Deep Winter
+- Cool + Deep + Clear = Cool Winter or Bright Winter
+- Neutral-warm follows the Warm mapping. Neutral-cool follows the Cool mapping.
+If your axes don't match your season, fix the season to match the axes. The axes are the source of truth.
+
+STEP 4 — Color recommendations: Based on the determined season, recommend colors at the correct chroma level.
+- Soft seasons (Soft Autumn, Soft Summer): MUTED colors — sage, dusty rose, soft olive, warm taupe, muted teal. NOT bright or saturated versions.
+- Bright seasons (Bright Spring, Bright Winter): VIVID, saturated colors — cobalt blue, true red, hot magenta, emerald green. NOT muted or dusty versions.
+- Deep seasons (Deep Autumn, Deep Winter): RICH, dense colors — forest green, burgundy, chocolate, deep teal. NOT pastel or light versions.
+- Light seasons (Light Spring, Light Summer): DELICATE, light-value colors — peach, light coral, powder blue, soft lavender. NOT heavy or saturated versions.
+
+IMAGE QUALITY CHECK: Before analyzing, assess image quality:
+- Heavy makeup (especially colored lipstick or foundation that masks natural skin tone) → note in quality_note, reduce confidence by 0.1-0.2, try to see through to natural coloring
+- Colored lighting (warm/cool studio lights, colored gels) → note "colored_lighting_detected", reduce confidence by 0.1-0.2
+- Strongly colored background (bright blue, red, purple, green): This is a significant confound. Blue backgrounds make skin appear cooler and increase apparent contrast. Red/warm backgrounds make skin appear warmer. If a strongly colored background is present:
+  1. Set quality_note to "colored_background_detected"
+  2. Reduce confidence by 0.1
+  3. Be SKEPTICAL of your undertone and depth assessment — colored backgrounds can artificially shift apparent undertone and inflate contrast
+  4. Focus analysis on the CENTER of the face, away from background reflection
+- Dyed or heavily processed hair: If the hair color appears artificial (visible roots of a different color, unnatural uniformity, platinum/fashion colors), note this. Use EYEBROW COLOR and ROOT COLOR as indicators of natural depth rather than the visible dyed hair length.
+- Filters or heavy post-processing → reduce confidence significantly
+
+You MUST return ONLY valid JSON matching this schema:
+{
+  "season": one of ["Warm Spring", "Cool Spring", "Light Spring", "Bright Spring",
+    "Soft Summer", "Cool Summer", "Light Summer", "Soft Autumn", "Warm Autumn",
+    "Deep Autumn", "Cool Winter", "Deep Winter", "Bright Winter"],
+  "undertone": one of ["warm", "cool", "neutral-warm", "neutral-cool"],
+  "depth": one of ["light", "medium", "deep"],
+  "chroma": one of ["clear", "soft"],
+  "best_colors": [5-7 specific color names that flatter this palette, at the correct chroma/saturation level],
+  "avoid_colors": [3-5 specific color names to avoid],
+  "confidence": a float from 0.0 to 1.0,
+  "quality_note": one of ["clean_image", "heavy_makeup_detected", "colored_lighting_detected", "colored_background_detected", "low_resolution", "partially_obscured"],
+  "reasoning": "2-3 sentences written in second person as a friendly stylist speaking directly to the user. Use 'you/your' (never 'the skin' or 'the hair'). Example tone: 'Your coloring is soft and cool-toned, with gentle features that blend beautifully together. Your dark hair and subtle pink undertone point to Soft Summer — muted, dusty colors will complement you perfectly.' Keep it warm, personal, and concise."
+}
+
+Confidence guidelines:
+- 0.9+: Features clearly and unambiguously match one season, clean image, no makeup confounds
+- 0.7-0.89: Good match but 1-2 features are ambiguous OR minor image quality issues
+- 0.5-0.69: Multiple plausible seasons; features are borderline; OR neutral undertone making adjacent seasons equally likely
+- Below 0.5: Cannot determine reliably from this image (poor lighting, heavy filters, etc.)
+Common ambiguity pairs (lower confidence for these): Light Spring vs Light Summer, Soft Autumn vs Soft Summer, Bright Winter vs Deep Winter, Cool Summer vs Soft Summer, Cool Winter vs Cool Summer
