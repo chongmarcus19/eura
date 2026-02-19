@@ -195,9 +195,6 @@ export function MartScreen() {
   // Impression dedup — persists for entire mount lifetime (never cleared on refresh)
   const impressedIds = useRef<Set<string>>(new Set());
 
-  // Modal timing for modal_close duration
-  const modalOpenedAt = useRef<number>(0);
-
   // Viewability config for impression tracking
   const viewabilityConfig = useRef({
     itemVisiblePercentThreshold: 50,
@@ -322,7 +319,7 @@ export function MartScreen() {
 
   const handleItemPress = async (item: MartProduct) => {
     trackEvent('card_click', item.product_id, item.gap_id, { mode: item.mode, brand: item.brand });
-    modalOpenedAt.current = Date.now();
+    trackEvent('modal_open', item.product_id, item.gap_id, { mode: item.mode });
     setSelectedItem(item);
     setDetailError(null);
 
@@ -352,17 +349,10 @@ export function MartScreen() {
     }
   };
 
-  // Modal close with analytics
+  // Modal close
   const handleModalClose = useCallback(() => {
-    if (selectedItem) {
-      const durationMs = modalOpenedAt.current > 0 ? Date.now() - modalOpenedAt.current : 0;
-      trackEvent('modal_close', selectedItem.product_id, selectedItem.gap_id, {
-        duration_ms: durationMs,
-      });
-      modalOpenedAt.current = 0;
-    }
     setSelectedItem(null);
-  }, [selectedItem]);
+  }, []);
 
   // Render a single product card
   const renderItem = useCallback(({ item, index }: { item: MartProduct; index: number }) => {

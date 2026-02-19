@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, Pressable, TextInput, Alert, ActivityIndicator, RefreshControl, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Menu, Shuffle, Scan, Sparkles, Save, Share, X, Calendar, Plus, AlertCircle, ImageIcon, Trash2 } from 'lucide-react-native';
@@ -11,6 +11,7 @@ import { closetService } from '../services/api/closet.service';
 import { outfitService, deleteOutfit } from '../services/api/outfit.service';
 import { ClothingItem, Outfit, CreateOutfitRequest } from '../services/api/types';
 import { getAccessToken } from '../services/api';
+import { trackOutfitSaved } from '../services/api/tracking.service';
 
 // Legacy interface for current outfit building
 interface OutfitBuildItem {
@@ -46,6 +47,9 @@ export function OutfitLabScreen() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Track how the current outfit was generated for analytics
+  const generationTriggerRef = useRef<'random' | 'manual' | 'ai'>('manual');
 
   // Fetch data from API
   const fetchData = useCallback(async (showRefresh = false) => {
@@ -91,6 +95,7 @@ export function OutfitLabScreen() {
       name: item.name,
       category: item.category,
     }));
+    generationTriggerRef.current = 'random';
     setCurrentOutfit(randomOutfit);
     setIsBuilding(true);
   };
@@ -174,6 +179,7 @@ export function OutfitLabScreen() {
   };
 
   const handleBuildOutfit = () => {
+    generationTriggerRef.current = 'manual';
     setIsBuilding(true);
     setCurrentOutfit([]);
   };
@@ -227,7 +233,14 @@ export function OutfitLabScreen() {
         season: '',
         tags: [],
       });
-      
+
+      // Fire-and-forget: log generation + saved action for ML training data
+      trackOutfitSaved(
+        currentOutfit.map(item => item.id),
+        newOutfit.id,
+        generationTriggerRef.current,
+      );
+
       setSavedOutfits(prev => [...prev, newOutfit]);
       setShowSaveDialog(false);
       setOutfitName('');
