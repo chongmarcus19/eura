@@ -330,6 +330,25 @@ async def create_outfit_endpoint(
     except Exception as e:
         logger.error(f"Failed to generate preview image: {e}")
     
+    # Derive layer_roles from each item's stored layer_position
+    # (item_id → layer_position; fall back to category-based mapping)
+    from services.clothing_taxonomy import derive_layer_position
+    _cat_to_slot = {
+        'outerwear': 'outer', 'top': 'base', 'pants': 'bottom',
+        'skirt': 'bottom', 'shorts': 'bottom', 'dress': 'full',
+        'shoes': 'feet', 'accessories': 'accent', 'bag': 'accent',
+    }
+    layer_roles = {
+        str(item['item_id']): (
+            item.get('layer_position')
+            or derive_layer_position(
+                item.get('category', 'top'),
+                (item.get('semantic_data') or {}).get('type') or item.get('subcategory') or ''
+            )
+        )
+        for item in items
+    }
+    
     # Create outfit with preview
     outfit_id = db.create_outfit(
         user_id=current_user["user_id"],
@@ -341,7 +360,8 @@ async def create_outfit_endpoint(
             "notes": request.notes,
             "tags": request.tags
         },
-        preview_image=preview_image
+        preview_image=preview_image,
+        layer_roles=layer_roles,
     )
     
     # Update additional fields
