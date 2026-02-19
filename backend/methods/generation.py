@@ -3416,11 +3416,22 @@ def create_outfit(
         current_layer_roles = dict(core.get('layer_roles', {}))
         current_score = core['composite_score']
 
+        # Track which layer_positions are already occupied (to block flex duplicates)
+        _occupied_positions: set = {
+            item.get('layer_position') for item in current_items
+            if item.get('layer_position')
+        }
+
         for _slot in _attach_slots:
             slot_pool = layer_candidates.get(_slot, [])
             best_addon: Optional[Dict] = None
             best_addon_score: float = current_score
             for _addon in slot_pool:
+                # Skip if this item's actual layer_position is already in the outfit
+                # (can happen when flex recovery returns items from an adjacent slot)
+                _addon_pos = _addon.get('layer_position') or _addon.get('_flex_from')
+                if _addon_pos and _addon_pos in _occupied_positions:
+                    continue
                 trial = current_items + [_addon]
                 trial_score = score_outfit_against_targets(trial, targets, user_profile)
                 if trial_score['composite_score'] > best_addon_score:
@@ -3430,6 +3441,9 @@ def create_outfit(
                 current_items.append(best_addon)
                 current_layer_roles[best_addon['item_id']] = _slot
                 current_score = best_addon_score
+                _addon_pos = best_addon.get('layer_position') or best_addon.get('_flex_from')
+                if _addon_pos:
+                    _occupied_positions.add(_addon_pos)
 
         # Final outfit: re-score complete set
         final_score = score_outfit_against_targets(current_items, targets, user_profile)
@@ -3874,14 +3888,20 @@ def create_outfit_options(
         _curr_items = list(_core['item_details'])
         _curr_roles = dict(_core.get('layer_roles', {}))
         _curr_score = _core['composite_score']
+        _occ_pos: set = {i.get('layer_position') for i in _curr_items if i.get('layer_position')}
         for _add_slot in _attach_opt:
             for _addon in layer_candidates_opt.get(_add_slot, []):
+                _addon_pos = _addon.get('layer_position') or _addon.get('_flex_from')
+                if _addon_pos and _addon_pos in _occ_pos:
+                    continue
                 _trial = _curr_items + [_addon]
                 _ts = score_outfit_against_targets(_trial, targets, user_profile)
                 if _ts['composite_score'] > _curr_score:
                     _curr_items.append(_addon)
                     _curr_roles[_addon['item_id']] = _add_slot
                     _curr_score = _ts['composite_score']
+                    if _addon_pos:
+                        _occ_pos.add(_addon_pos)
                     break  # one best addon per slot
 
         _final_score = score_outfit_against_targets(_curr_items, targets, user_profile)
