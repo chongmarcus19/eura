@@ -799,7 +799,12 @@ async def generate_outfit(
                             "matchScore": result.get('score', 0.8) * 100,
                             "reasoning": result.get('reasoning', 'AI-generated outfit based on your preferences'),
                             "styleNotes": ', '.join(result.get('strengths', [])) if result.get('strengths') else f'Great choice for {request.occasion}!',
-                            "alternatives": {}
+                            "alternatives": {},
+                            "gapsDetected": result.get('gaps_detected', []),
+                            "gapMessage": (
+                                result['gaps_detected'][0]['message']
+                                if result.get('gaps_detected') else None
+                            ),
                         }
                         suggestions.append(suggestion)
                         

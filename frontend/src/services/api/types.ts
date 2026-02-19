@@ -275,6 +275,15 @@ export interface GenerateOutfitRequest {
   count?: number;
 }
 
+export interface GapSignal {
+  slot: string;
+  label: string;
+  examples: string;
+  mart_query: string;
+  weather: string;
+  message: string;
+}
+
 export interface OutfitSuggestion {
   outfit: Outfit & {
     reasoning: string;
@@ -284,6 +293,8 @@ export interface OutfitSuggestion {
   alternatives: {
     [slotType: string]: ClothingItem[];
   };
+  gapsDetected?: GapSignal[];
+  gapMessage?: string | null;
 }
 
 export interface GenerateOutfitResponse {

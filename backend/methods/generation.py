@@ -2842,6 +2842,51 @@ def get_flex_candidates(
     return flex_candidates
 
 
+# Slot → (human label, example items, suggested Mart search query)
+_GAP_SLOT_META: Dict[str, Tuple[str, str, str]] = {
+    'under':  ('Base Layer',       'undershirt, thermal, tank top',          'thermal undershirt long sleeve base layer'),
+    'base':   ('Top',              't-shirt, shirt, blouse, henley',          't-shirt shirt casual top'),
+    'mid':    ('Mid Layer',        'sweater, hoodie, cardigan',               'sweater cardigan hoodie'),
+    'outer':  ('Outer Layer',      'jacket, coat, blazer',                    'jacket coat outer layer'),
+    'bottom': ('Bottoms',          'pants, jeans, skirt, shorts',             'pants jeans casual bottoms'),
+    'full':   ('Dress / Jumpsuit', 'dress or jumpsuit',                       'casual dress jumpsuit'),
+    'feet':   ('Shoes',            'sneakers, boots, loafers',                'shoes sneakers casual footwear'),
+    'accent': ('Accessory',        'bag, scarf, hat, belt',                   'accessories bag scarf'),
+}
+
+
+def build_gaps_detected(gap_slots: List[str], weather: str) -> List[Dict]:
+    """
+    Convert raw gap slot names into structured gap signals suitable for the API
+    response and frontend display.
+
+    Each entry includes:
+    - slot:         layer_position key
+    - label:        human-readable name ("Outer Layer")
+    - examples:     comma-separated item examples
+    - mart_query:   suggested Mart search string
+    - weather:      weather tier that triggered this gap
+    - message:      one-sentence display string for the frontend
+    """
+    result = []
+    for slot in gap_slots:
+        label, examples, mart_query = _GAP_SLOT_META.get(
+            slot, (slot.title(), '', slot)
+        )
+        result.append({
+            'slot':       slot,
+            'label':      label,
+            'examples':   examples,
+            'mart_query': mart_query,
+            'weather':    weather,
+            'message':    (
+                f"A {label.lower()} would complete this outfit for "
+                f"{weather} weather. Try: {examples}."
+            ),
+        })
+    return result
+
+
 # =============================================================================
 # OUTFIT GENERATION
 # =============================================================================
@@ -3306,6 +3351,23 @@ def create_outfit(
             f"Consider adding {', '.join(_gap_slots)} items to your closet."
         )
 
+    # Full-body probe: dresses/jumpsuits run as a parallel composition track.
+    # 'full' is not part of WEATHER_LAYER_RULES (it replaces base+bottom), so
+    # we fetch it here as a side-channel before the separates composition.
+    if 'full' not in _locked_layer_slots and 'full' not in layer_candidates:
+        _full_pool = get_candidates_for_layer(
+            user_id=user_id,
+            layer_position='full',
+            targets=targets,
+            reference_embedding=reference_embedding,
+            top_k=5,
+            excluded_item_ids=excluded_item_ids,
+            user_profile=user_profile,
+        )
+        if _full_pool:
+            layer_candidates['full'] = _full_pool[:3]
+            logger.info(f"[LAYER:full] {len(layer_candidates['full'])} dress/jumpsuit candidates")
+
     # Step 5: 2-Phase layer-aware composition
     # -----------------------------------------------------------------------
     # Phase 1: cross-product of required slots  → scored outfit cores, keep top 10
@@ -3383,6 +3445,76 @@ def create_outfit(
             ),
             '_gap_slots': _gap_slots,
         })
+
+    # --- Full-body (dress/jumpsuit) composition track ---
+    # Builds outfits independently of the separates track and merges into
+    # candidate_outfits so they compete on the same composite_score axis.
+    if layer_candidates.get('full'):
+        # Tights probe: only for Cool/Cold weather
+        _tights_pool: List[Dict] = []
+        if _weather in ('Cool', 'Cold') and layer_candidates.get('bottom'):
+            _tights_pool = [
+                i for i in layer_candidates['bottom']
+                if (i.get('semantic_data') or {}).get('base_type', '')
+                in ('tights', 'stockings', 'leggings')
+            ]
+
+        for _dress in layer_candidates['full']:
+            _dress_items: List[Dict] = [_dress]
+            _dress_roles: Dict[str, str] = {_dress['item_id']: 'full'}
+
+            # outer: optional layer on top of the dress
+            if layer_candidates.get('outer'):
+                _best_outer = max(
+                    layer_candidates['outer'], key=lambda x: x.get('composite_score', 0)
+                )
+                _dress_items.append(_best_outer)
+                _dress_roles[_best_outer['item_id']] = 'outer'
+
+            # bottom_under: tights/leggings in cool/cold weather
+            if _tights_pool:
+                _dress_items.append(_tights_pool[0])
+                _dress_roles[_tights_pool[0]['item_id']] = 'bottom_under'
+
+            # feet: required
+            if layer_candidates.get('feet'):
+                _best_feet = max(
+                    layer_candidates['feet'], key=lambda x: x.get('composite_score', 0)
+                )
+                _dress_items.append(_best_feet)
+                _dress_roles[_best_feet['item_id']] = 'feet'
+
+            # accent: add only if it improves the score
+            if layer_candidates.get('accent'):
+                _best_accent = max(
+                    layer_candidates['accent'], key=lambda x: x.get('composite_score', 0)
+                )
+                _score_with = score_outfit_against_targets(
+                    _dress_items + [_best_accent], targets, user_profile
+                )
+                _score_without = score_outfit_against_targets(_dress_items, targets, user_profile)
+                if _score_with['composite_score'] > _score_without['composite_score']:
+                    _dress_items.append(_best_accent)
+                    _dress_roles[_best_accent['item_id']] = 'accent'
+
+            _dress_final = score_outfit_against_targets(_dress_items, targets, user_profile)
+            candidate_outfits.append({
+                'items':           [i['item_id'] for i in _dress_items],
+                'item_details':    _dress_items,
+                'layer_roles':     _dress_roles,
+                'target_scores':   _dress_final,
+                'composite_score': _dress_final['composite_score'],
+                'tones': '+'.join(
+                    (i.get('semantic_data') or {}).get('tone', 'neutral')
+                    for i in _dress_items
+                ),
+                '_gap_slots':      _gap_slots,
+                '_outfit_track':   'full',
+            })
+        logger.info(
+            f"[LAYER:full] Added {len(layer_candidates['full'])} dress outfit(s) "
+            f"to candidate pool"
+        )
 
     logger.info(
         f"[USER:{user_id[:8]}] {len(candidate_outfits)} layered outfit candidates "
@@ -3554,6 +3686,16 @@ def create_outfit(
     logger.info(f"[USER:{user_id[:8]}] ✓ Best outfit: target={best_outfit['target_scores']['composite_score']:.2f}, "
                f"llm={best_outfit['openai_score']}/10, final={best_outfit['final_score']:.2f} in {elapsed:.2f}s")
 
+    # Attach structured gap signals so the API layer can surface them to the frontend
+    _raw_gap_slots = best_outfit.get('_gap_slots', [])
+    if _raw_gap_slots:
+        best_outfit['gaps_detected'] = build_gaps_detected(
+            gap_slots=_raw_gap_slots,
+            weather=targets.get('weather', 'Mild'),
+        )
+    else:
+        best_outfit['gaps_detected'] = []
+
     return best_outfit
 
 
@@ -3693,6 +3835,28 @@ def create_outfit_options(
             if _opt_winner not in _opt_required:
                 _opt_required.append(_opt_winner)
 
+    # Full-body probe (options path)
+    if 'full' not in layer_candidates_opt:
+        _full_pool_opt = get_candidates_for_layer(
+            user_id=user_id,
+            layer_position='full',
+            targets=targets,
+            reference_embedding=reference_embedding,
+            top_k=5,
+            excluded_item_ids=list(exclude_item_ids),
+            user_profile=user_profile,
+        )
+        if _full_pool_opt:
+            layer_candidates_opt['full'] = _full_pool_opt[:3]
+            logger.info(f"[LAYER:full] {len(layer_candidates_opt['full'])} dress/jumpsuit candidates (options path)")
+
+    # Emit gap signals for required slots with no candidates
+    _opt_gap_slots = [s for s in _opt_required if not layer_candidates_opt.get(s)]
+    if _opt_gap_slots:
+        logger.warning(
+            f"[GAP_SIGNAL] Options path — required slots with no candidates: {_opt_gap_slots}"
+        )
+
     # Step 5: 2-phase layer-aware composition
     outfit_cores_opt = cross_product_required(
         required_slots=_opt_required,
@@ -3733,6 +3897,53 @@ def create_outfit_options(
                 (i.get('semantic_data') or {}).get('tone', 'neutral') for i in _curr_items
             ),
         })
+
+    # --- Full-body (dress/jumpsuit) composition track (options path) ---
+    if layer_candidates_opt.get('full'):
+        _tights_pool_opt: List[Dict] = []
+        if _opt_weather in ('Cool', 'Cold') and layer_candidates_opt.get('bottom'):
+            _tights_pool_opt = [
+                i for i in layer_candidates_opt['bottom']
+                if (i.get('semantic_data') or {}).get('base_type', '')
+                in ('tights', 'stockings', 'leggings')
+            ]
+
+        for _dress_opt in layer_candidates_opt['full']:
+            _do_items: List[Dict] = [_dress_opt]
+            _do_roles: Dict[str, str] = {_dress_opt['item_id']: 'full'}
+
+            if layer_candidates_opt.get('outer'):
+                _do_outer = max(
+                    layer_candidates_opt['outer'], key=lambda x: x.get('composite_score', 0)
+                )
+                _do_items.append(_do_outer)
+                _do_roles[_do_outer['item_id']] = 'outer'
+
+            if _tights_pool_opt:
+                _do_items.append(_tights_pool_opt[0])
+                _do_roles[_tights_pool_opt[0]['item_id']] = 'bottom_under'
+
+            if layer_candidates_opt.get('feet'):
+                _do_feet = max(
+                    layer_candidates_opt['feet'], key=lambda x: x.get('composite_score', 0)
+                )
+                _do_items.append(_do_feet)
+                _do_roles[_do_feet['item_id']] = 'feet'
+
+            _do_final = score_outfit_against_targets(_do_items, targets, user_profile)
+            if _do_final['coherence_score'] < 0.5:
+                continue
+            candidate_outfits.append({
+                'items':           [i['item_id'] for i in _do_items],
+                'item_details':    _do_items,
+                'layer_roles':     _do_roles,
+                'target_scores':   _do_final,
+                'composite_score': _do_final['composite_score'],
+                'tones': '+'.join(
+                    (i.get('semantic_data') or {}).get('tone', 'neutral') for i in _do_items
+                ),
+                '_outfit_track': 'full',
+            })
 
     logger.info(
         f"[USER:{user_id[:8]}] {len(candidate_outfits)} layered outfit options "
@@ -3788,7 +3999,15 @@ def create_outfit_options(
     # Step 9: Sort by final score and return top num_options
     scored_outfits.sort(key=lambda x: x.get('final_score', 0), reverse=True)
     final_options = scored_outfits[:num_options]
-    
+
+    # Attach gap signals to each option
+    _opt_gaps = build_gaps_detected(
+        gap_slots=_opt_gap_slots,
+        weather=_opt_weather,
+    ) if _opt_gap_slots else []
+    for _opt in final_options:
+        _opt['gaps_detected'] = _opt_gaps
+
     elapsed = time.time() - start_time
     logger.info(f"[USER:{user_id[:8]}] ✓ Returning {len(final_options)} outfit options in {elapsed:.2f}s")
     for i, opt in enumerate(final_options, 1):
