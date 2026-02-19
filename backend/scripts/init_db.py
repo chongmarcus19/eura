@@ -134,18 +134,6 @@ def main():
             print("\n⚠️  Initialization completed with warnings")
             return 1
 
-        # Step 4: Backfill layer_position for any existing items that lack it
-        # (relevant when seeding a DB with imported data)
-        print("\n🏷️  Step 4: Backfilling layer_position...")
-        try:
-            from scripts.backfill_layer_positions import backfill
-            backfill()
-        except ImportError:
-            # Running as __main__ rather than as a module — adjust path
-            sys.path.insert(0, str(Path(__file__).parent))
-            from backfill_layer_positions import backfill
-            backfill()
-
         print("\n" + "=" * 50)
         print("🎉 Database initialization complete!")
         print("=" * 50)
