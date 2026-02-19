@@ -766,8 +766,9 @@ async def generate_outfit(
                 )
                 
                 if result and not result.get('error') and result.get('items'):
-                    # result['items'] is a list of item_id strings; item_details has full dicts
-                    item_ids = [str(iid) for iid in result['items']]
+                    # result['items'] is a list of full item dicts (see generation.py Step 6.5)
+                    outfit_items = result['items']
+                    item_ids = [str(item.get('item_id')) for item in outfit_items]
                     
                     # Get full item details from database
                     items = []
