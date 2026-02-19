@@ -3664,7 +3664,7 @@ def create_outfit(
     # Enrich winner with structured reasoning (single additional call)
     try:
         from methods.rating import score_outfit_from_items
-        winner_item_ids = [item['item_id'] for item in best_outfit.get('items', []) if item.get('item_id')]
+        winner_item_ids = [str(iid) for iid in best_outfit.get('items', [])]
         if winner_item_ids:
             structured_result = score_outfit_from_items(
                 item_ids=winner_item_ids,
