@@ -128,7 +128,7 @@ if lsof -ti:$TOKEN_SERVER_PORT > /dev/null 2>&1; then
 fi
 
 # Kill ALL agent.py processes system-wide (prevents other Mira agents from competing for sessions)
-ALL_AGENT_PIDS=$(pgrep -f "agent.py" 2>/dev/null | grep -v "^$$")
+ALL_AGENT_PIDS=$(pgrep -f "agent.py" 2>/dev/null | grep -v "^$$" || true)
 if [ ! -z "$ALL_AGENT_PIDS" ]; then
     for apid in $ALL_AGENT_PIDS; do
         agent_cwd=$(readlink /proc/$apid/cwd 2>/dev/null || echo "unknown")
@@ -137,6 +137,23 @@ if [ ! -z "$ALL_AGENT_PIDS" ]; then
     echo "$ALL_AGENT_PIDS" | xargs -r kill -9 2>/dev/null || true
 else
     echo -e "${GREEN}  No existing agent.py processes found${NC}"
+fi
+
+# Kill orphaned LiveKit worker processes (spawn_main) from any livekit/ directory
+# These survive parent agent.py kills and keep answering LiveKit jobs with old code
+ROGUE_WORKERS=$(ps aux | grep "spawn_main" | grep -v grep | awk '{print $2}' | while read wpid; do
+    wcwd=$(readlink /proc/$wpid/cwd 2>/dev/null || echo "")
+    # Kill any worker NOT from our livekit_html directory
+    if [ -n "$wcwd" ] && echo "$wcwd" | grep -q "livekit" && ! echo "$wcwd" | grep -q "livekit_html"; then
+        echo "$wpid"
+    fi
+done || true)
+if [ ! -z "$ROGUE_WORKERS" ]; then
+    echo -e "${YELLOW}  Killing orphaned livekit/ workers: $ROGUE_WORKERS${NC}"
+    echo "$ROGUE_WORKERS" | xargs -r kill -9 2>/dev/null || true
+    sleep 0.5
+else
+    echo -e "${GREEN}  No orphaned livekit/ workers found${NC}"
 fi
 
 # Kill backend processes running from THIS project's backend directory
