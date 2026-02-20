@@ -262,7 +262,11 @@ if [ "$AGENT_COUNT" -gt 1 ]; then
     
     # Re-check in this directory only
     AGENT_PIDS_IN_DIR=$(lsof +D "$SCRIPT_DIR" 2>/dev/null | grep "python.*agent.py" | awk '{print $2}' | sort -u)
-    AGENT_COUNT=$(echo "$AGENT_PIDS_IN_DIR" | grep -c . 2>/dev/null || echo 0)
+    if [ -n "$AGENT_PIDS_IN_DIR" ]; then
+        AGENT_COUNT=$(echo "$AGENT_PIDS_IN_DIR" | wc -l | tr -d ' ')
+    else
+        AGENT_COUNT=0
+    fi
     if [ "$AGENT_COUNT" -ne 1 ]; then
         echo -e "${RED}Still have $AGENT_COUNT agents in this directory! Manual cleanup required.${NC}"
         cleanup
