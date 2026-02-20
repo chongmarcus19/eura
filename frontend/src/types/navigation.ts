@@ -4,6 +4,7 @@ export type RootStackParamList = {
   Main: NavigatorScreenParams<MainTabParamList>;
   Onboarding: undefined;
   TasteProfile: undefined;
+  ColorPalette: undefined;
   AddItemDialog: undefined;
   FilterDialog: undefined;
 };

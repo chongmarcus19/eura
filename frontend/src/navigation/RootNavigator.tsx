@@ -20,6 +20,7 @@ import {
   ProfileScreen,
   OnboardingScreen,
   TasteProfileScreen,
+  ColorPaletteScreen,
 } from '../screens';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
@@ -252,6 +253,7 @@ export function RootNavigator() {
       <Stack.Screen name="Onboarding" component={OnboardingScreen} />
       <Stack.Screen name="Main" component={MainNavigator} />
       <Stack.Screen name="TasteProfile" component={TasteProfileScreen} />
+      <Stack.Screen name="ColorPalette" component={ColorPaletteScreen} />
       <Stack.Group screenOptions={{ presentation: 'modal' }}>
         <Stack.Screen name="AddItemDialog" component={PlaceholderScreen} />
         <Stack.Screen name="FilterDialog" component={PlaceholderScreen} />

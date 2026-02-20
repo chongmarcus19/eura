@@ -145,6 +145,17 @@ export async function triggerSync(): Promise<void> {
   console.log('[Pinterest] Sync queued');
 }
 
+/**
+ * Create the Mira Style board on Pinterest if it doesn't exist.
+ * Returns immediately — board creation happens in background.
+ */
+export async function createMiraBoard(): Promise<{ message: string; mira_board_id?: string }> {
+  console.log('[Pinterest] Creating Mira board...');
+  const response = await http.post<{ message: string; mira_board_id?: string }>('/pinterest/create-board');
+  console.log('[Pinterest] Board creation:', response.message);
+  return response;
+}
+
 // =============================================================================
 // Taste Profile (source-agnostic)
 // =============================================================================

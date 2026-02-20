@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
-import { ArrowLeft, RefreshCw, Unplug, Trash2 } from 'lucide-react-native';
+import { ArrowLeft, RefreshCw, Unplug, Info } from 'lucide-react-native';
 import { useTheme } from '../theme/ThemeContext';
 import * as pinterestService from '../services/api/pinterest.service';
 import type {
@@ -33,8 +33,10 @@ export function TasteProfileScreen() {
   const [signalsLoading, setSignalsLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [creatingBoard, setCreatingBoard] = useState(false);
 
   const pollRef = useRef<NodeJS.Timeout | null>(null);
+  const boardCreationAttempted = useRef(false);
 
   // ── Data fetching ─────────────────────────────────────────────────
 
@@ -82,6 +84,21 @@ export function TasteProfileScreen() {
     return () => stopPolling();
   }, []);
 
+  // Auto-create Mira board if connected but no board exists
+  useEffect(() => {
+    if (
+      pinterestStatus &&
+      pinterestStatus.has_pinterest_data &&
+      pinterestStatus.onboarding_completed &&
+      !pinterestStatus.mira_board_id &&
+      !boardCreationAttempted.current &&
+      !creatingBoard
+    ) {
+      boardCreationAttempted.current = true;
+      handleCreateBoard();
+    }
+  }, [pinterestStatus]);
+
   // ── Polling ───────────────────────────────────────────────────────
 
   const startPolling = () => {
@@ -114,6 +131,25 @@ export function TasteProfileScreen() {
   };
 
   // ── Actions ───────────────────────────────────────────────────────
+
+  const handleCreateBoard = async () => {
+    try {
+      setCreatingBoard(true);
+      await pinterestService.createMiraBoard();
+      // Poll for board creation completion
+      let attempts = 0;
+      const checkBoard = setInterval(async () => {
+        attempts++;
+        const status = await fetchStatus();
+        if (status?.mira_board_id || attempts > 20) {
+          clearInterval(checkBoard);
+          setCreatingBoard(false);
+        }
+      }, 3000);
+    } catch {
+      setCreatingBoard(false);
+    }
+  };
 
   const handleSyncNow = async () => {
     try {
@@ -195,6 +231,7 @@ export function TasteProfileScreen() {
   const failureReason = pinterestStatus?.failure_reason;
   const lastSynced = pinterestStatus?.last_synced_at;
   const isConnected = pinterestStatus?.has_pinterest_data ?? false;
+  const hasMiraBoard = !!pinterestStatus?.mira_board_id;
 
   // ── Render ────────────────────────────────────────────────────────
 
@@ -437,6 +474,63 @@ export function TasteProfileScreen() {
                 </Text>
               )}
             </View>
+
+            {/* ── Mira Style Board Info ────────────────────────────── */}
+            {isConnected && (
+              <View
+                style={{
+                  backgroundColor: `${colors.primary}08`,
+                  borderWidth: 1,
+                  borderColor: `${colors.primary}20`,
+                }}
+                className="rounded-2xl p-4 mb-4"
+              >
+                <View className="flex-row items-center mb-2">
+                  <Info size={16} color={colors.primary} style={{ marginRight: 8 }} />
+                  <Text style={{ color: colors.foreground }} className="font-semibold text-sm">
+                    Mira Style Board
+                  </Text>
+                </View>
+
+                {creatingBoard ? (
+                  <View className="flex-row items-center">
+                    <ActivityIndicator
+                      size="small"
+                      color={colors.primary}
+                      style={{ marginRight: 8 }}
+                    />
+                    <Text style={{ color: colors.mutedForeground }} className="text-xs">
+                      Creating your secret Mira Style board on Pinterest...
+                    </Text>
+                  </View>
+                ) : hasMiraBoard ? (
+                  <Text style={{ color: colors.mutedForeground }} className="text-xs leading-4">
+                    Mira created a secret "Mira Style" board on your Pinterest with your top style
+                    references. Add or remove pins from that board, then tap Sync Now to update
+                    your taste profile.
+                  </Text>
+                ) : (
+                  <View>
+                    <Text style={{ color: colors.mutedForeground }} className="text-xs leading-4 mb-2">
+                      Mira will create a secret "Mira Style" board on your Pinterest seeded with your
+                      top references. You can then add or remove pins to refine your style.
+                    </Text>
+                    <TouchableOpacity
+                      onPress={handleCreateBoard}
+                      style={{ backgroundColor: colors.primary }}
+                      className="rounded-lg py-2 items-center"
+                    >
+                      <Text
+                        style={{ color: colors.primaryForeground }}
+                        className="font-medium text-xs"
+                      >
+                        Create Mira Style Board
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            )}
 
             {/* ── Pinterest Status & Actions ──────────────────────── */}
             <View

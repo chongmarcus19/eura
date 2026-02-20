@@ -68,11 +68,12 @@ export function ProfileScreen() {
     }
   }, [pinterestStatus?.onboarding_status]);
 
-  // Refresh status when screen comes into focus (e.g., returning from OAuth)
+  // Refresh status when screen comes into focus (e.g., returning from OAuth or ColorPalette)
   useFocusEffect(
     React.useCallback(() => {
-      console.log('[ProfileScreen] Screen focused, refreshing Pinterest status');
+      console.log('[ProfileScreen] Screen focused, refreshing status');
       fetchPinterestStatus();
+      fetchOnboardingStatus();
     }, [])
   );
 
@@ -394,6 +395,7 @@ export function ProfileScreen() {
                 <View className="gap-2">
                   {!onboardingStatus?.steps.color_palette.completed && (
                     <TouchableOpacity
+                      onPress={() => navigation.navigate('ColorPalette')}
                       style={{
                         backgroundColor: `${colors.primary}15`,
                         borderWidth: 1,

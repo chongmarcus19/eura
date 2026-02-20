@@ -399,6 +399,49 @@ async def start_onboarding(
     return {"message": "Onboarding scan started", "boards": len(board_ids)}
 
 
+@router.post("/create-board", status_code=status.HTTP_202_ACCEPTED)
+async def create_mira_board(
+    background_tasks: BackgroundTasks,
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(require_pinterest_configured),
+) -> Dict[str, Any]:
+    """
+    Create the Mira Style board if it doesn't exist.
+
+    Called by frontend when user views TasteProfile and no board exists.
+    Runs in background — frontend polls GET /status for mira_board_id.
+    """
+    user_id = current_user["user_id"]
+
+    from services.storage.closet_db import ClosetDatabase
+    db = ClosetDatabase()
+    conn_model = PinterestConnectionModel(db)
+    connection = conn_model.get_connection(user_id)
+
+    if not connection:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No Pinterest connection found.",
+        )
+
+    if connection.get("mira_board_id"):
+        return {"message": "Board already exists", "mira_board_id": connection["mira_board_id"]}
+
+    access_token = await _get_valid_access_token(user_id)
+
+    from services.pinterest.sync import _create_and_seed_mira_board
+
+    background_tasks.add_task(
+        _create_and_seed_mira_board,
+        user_id=user_id,
+        access_token=access_token,
+        db=db,
+    )
+    logger.info(f"[Pinterest] Queued Mira board creation for user {user_id[:8]}")
+
+    return {"message": "Board creation started"}
+
+
 @router.post("/sync", status_code=status.HTTP_202_ACCEPTED)
 async def trigger_sync(
     background_tasks: BackgroundTasks,
