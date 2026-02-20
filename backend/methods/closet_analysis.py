@@ -650,7 +650,8 @@ class ClosetGapAnalyzer:
         gaps = []
 
         layer_counts = Counter(
-            item.get('layer_position', 'base') for item in items
+            item.get('layer_position') for item in items
+            if item.get('layer_position')
         )
 
         for layer, min_count in self.LAYER_BENCHMARKS.items():

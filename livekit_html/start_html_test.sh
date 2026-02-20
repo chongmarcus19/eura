@@ -234,7 +234,11 @@ fi
 
 # Critical: Verify ONLY ONE agent is running from THIS directory (catches duplicate processes)
 AGENT_PIDS_IN_DIR=$(lsof +D "$SCRIPT_DIR" 2>/dev/null | grep "python.*agent.py" | awk '{print $2}' | sort -u)
-AGENT_COUNT=$(echo "$AGENT_PIDS_IN_DIR" | grep -c . 2>/dev/null || echo 0)
+if [ -n "$AGENT_PIDS_IN_DIR" ]; then
+    AGENT_COUNT=$(echo "$AGENT_PIDS_IN_DIR" | wc -l | tr -d ' ')
+else
+    AGENT_COUNT=0
+fi
 
 if [ "$AGENT_COUNT" -gt 1 ]; then
     echo ""
