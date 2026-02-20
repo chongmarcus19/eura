@@ -492,7 +492,7 @@ export function MartScreen() {
             >
               <Menu color={colors.foreground} size={24} />
             </TouchableOpacity>
-            <Text style={{ color: colors.foreground }} className="text-xl font-semibold">Mira Mart</Text>
+            <Text style={{ color: colors.foreground }} className="text-xl font-semibold">Eura Mart</Text>
             <TouchableOpacity
               onPress={() => setShowFilterDialog(true)}
               className="w-10 h-10 items-center justify-center rounded-full"

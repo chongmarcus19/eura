@@ -216,7 +216,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
             Jumpstart your style profile
           </Text>
           <Text className="text-base text-[#1C1C20]/70 mb-8">
-            Connect Pinterest so Mira can learn your style from your pins and boards.
+            Connect Pinterest so Eura can learn your style from your pins and boards.
           </Text>
 
           <Animated.View entering={FadeInDown.delay(200).duration(400)}>
@@ -270,7 +270,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
             Pick your style boards
           </Text>
           <Text className="text-base text-[#1C1C20]/70 mb-6">
-            Mira highlighted boards that look fashion-related. Select up to {MAX_BOARDS}.
+            Eura highlighted boards that look fashion-related. Select up to {MAX_BOARDS}.
           </Text>
 
           {loadingBoards ? (
@@ -375,7 +375,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
             Analyzing your pins...
           </Text>
           <Text className="text-base text-[#1C1C20]/70 mt-2 text-center">
-            Mira is learning your style from your Pinterest boards
+            Eura is learning your style from your Pinterest boards
           </Text>
           {pinsScanned > 0 && (
             <Text className="text-sm text-[#A2A7F2] mt-3">
@@ -396,7 +396,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
           </View>
 
           <Text className="text-2xl font-semibold text-[#0D0D0F] mb-2">
-            Here's what Mira sees
+            Here's what Eura sees
           </Text>
 
           {pinsScanned > 0 && (

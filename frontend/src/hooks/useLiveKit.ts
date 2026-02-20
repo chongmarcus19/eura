@@ -271,7 +271,7 @@ export function useLiveKit(): UseLiveKitReturn {
 
     } catch (err: any) {
       console.error('Error connecting to LiveKit:', err);
-      setError(err.message || 'Failed to connect to Mira');
+      setError(err.message || 'Failed to connect to Eura');
       setConnectionStatus('error');
     }
   }, [isVideoEnabled, isAudioEnabled]);

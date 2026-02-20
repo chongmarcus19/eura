@@ -70,7 +70,7 @@ export function Onboarding({ onComplete }: OnboardingProps) {
             >
               <MiraOrb size="lg" state="idle" />
             </motion.div>
-            <h1 className="mb-3 text-[#0D0D0F]">Welcome to Mira</h1>
+            <h1 className="mb-3 text-[#0D0D0F]">Welcome to Eura</h1>
             <p className="text-[#1C1C20] mb-2">Your AI fashion stylist</p>
             <p className="text-[#1C1C20]/70 max-w-sm">
               Let's get to know you so I can help you look and feel amazing every day.
@@ -390,7 +390,7 @@ export function Onboarding({ onComplete }: OnboardingProps) {
             </motion.div>
             <h2 className="mb-3 text-[#0D0D0F]">Almost there!</h2>
             <p className="text-[#1C1C20]/70 mb-8 max-w-sm">
-              To provide personalized styling, Mira needs access to your camera and microphone.
+              To provide personalized styling, Eura needs access to your camera and microphone.
             </p>
             <div className="space-y-3 w-full max-w-sm">
               <div className="p-5 rounded-2xl bg-[#A2A7F2]/10 border border-[#A2A7F2]/30 text-left">
@@ -410,7 +410,7 @@ export function Onboarding({ onComplete }: OnboardingProps) {
                   <div>
                     <div className="text-[#0D0D0F] mb-1">Microphone</div>
                     <div className="text-[#1C1C20]/70">
-                      Talk to Mira hands-free
+                      Talk to Eura hands-free
                     </div>
                   </div>
                 </div>

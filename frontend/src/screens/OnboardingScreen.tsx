@@ -172,7 +172,7 @@ export function OnboardingScreen() {
               <ChevronLeft size={24} color="#0D0D0F" />
             </TouchableOpacity>
             <Text className="text-3xl font-semibold text-[#0D0D0F] mb-2">Create account</Text>
-            <Text className="text-base text-[#1C1C20]/70 mb-8">Join Mira to get started</Text>
+            <Text className="text-base text-[#1C1C20]/70 mb-8">Join Eura to get started</Text>
 
             <View className="gap-4">
               <View>
@@ -239,7 +239,7 @@ export function OnboardingScreen() {
               <MiraOrb size="lg" state="idle" />
             </Animated.View>
             <Text className="text-4xl font-semibold text-center text-[#0D0D0F] mb-3">
-              Welcome to Mira
+              Welcome to Eura
             </Text>
             <Text className="text-lg text-center text-[#1C1C20] mb-2">
               Your AI fashion stylist

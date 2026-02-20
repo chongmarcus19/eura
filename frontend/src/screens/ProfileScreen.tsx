@@ -477,7 +477,7 @@ export function ProfileScreen() {
                       <Mic size={20} color={colors.primary} />
                       <View className="flex-1">
                         <Text style={{ color: colors.foreground }} className="font-medium">Voice Activation</Text>
-                        <Text style={{ color: colors.mutedForeground }} className="text-sm">Say "Hey Mira" to activate</Text>
+                        <Text style={{ color: colors.mutedForeground }} className="text-sm">Say "Hey Eura" to activate</Text>
                       </View>
                     </View>
                     <Switch value={voiceActivation} onValueChange={setVoiceActivation} />
@@ -543,7 +543,7 @@ export function ProfileScreen() {
                         Connect Pinterest
                       </Text>
                       <Text style={{ color: colors.mutedForeground }} className="text-sm">
-                        Sync your pins to enhance Mira's understanding of your style
+                        Sync your pins to enhance Eura's understanding of your style
                       </Text>
                     </View>
                   </View>

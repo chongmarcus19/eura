@@ -414,7 +414,7 @@ export function AddItemDialog({ open, onOpenChange, onItemAdded }: AddItemDialog
                     <span className="text-sm font-medium text-[#A2A7F2]">AI Suggestions Applied</span>
                   </div>
                   <p className="text-sm text-muted-foreground">
-                    Mira detected this as a {aiSuggestions.color?.toLowerCase()} {aiSuggestions.category}. 
+                    Eura detected this as a {aiSuggestions.color?.toLowerCase()} {aiSuggestions.category}. 
                     Feel free to adjust if needed.
                   </p>
                 </div>

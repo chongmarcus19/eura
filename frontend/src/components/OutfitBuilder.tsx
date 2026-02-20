@@ -139,7 +139,7 @@ export function OutfitBuilder({ open, onOpenChange, mode, selectedDate }: Outfit
               </Button>
               <p className="text-gray-500 mt-3">
                 {mode === "ai" 
-                  ? "Let Mira create the perfect outfit for you"
+                  ? "Let Eura create the perfect outfit for you"
                   : "Get a random outfit combination"}
               </p>
             </div>

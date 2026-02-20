@@ -99,9 +99,9 @@ export function OutfitLab({ onMenuClick }: OutfitLabProps) {
                 <Button 
                   variant="ghost" 
                   className="text-[#A2A7F2] hover:text-[#8A90E5]"
-                  onClick={() => toast.info("Ask Mira for outfit suggestions!")}
+                  onClick={() => toast.info("Ask Eura for outfit suggestions!")}
                 >
-                  Ask Mira
+                  Ask Eura
                 </Button>
               </div>
 

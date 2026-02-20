@@ -186,7 +186,7 @@ export function OutfitLabScreen() {
 
   const handleAskMira = () => {
     Alert.alert(
-      'Ask Mira',
+      'Ask Eura',
       'What would you like help with?\n\n• Suggest an outfit\n• Match colors\n• Style advice\n• Occasion-based recommendations',
       [
         { text: 'Suggest Outfit', onPress: handleRandomOutfit },
@@ -507,7 +507,7 @@ export function OutfitLabScreen() {
                     <View className="flex-row items-center justify-between">
                       <Text style={{ color: colors.foreground }} className="text-lg font-semibold">Your Outfit</Text>
                       <TouchableOpacity onPress={handleAskMira}>
-                        <Text style={{ color: colors.primary }} className="font-medium">Ask Mira</Text>
+                        <Text style={{ color: colors.primary }} className="font-medium">Ask Eura</Text>
                       </TouchableOpacity>
                     </View>
 

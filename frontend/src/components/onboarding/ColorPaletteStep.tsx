@@ -230,7 +230,7 @@ export function ColorPaletteStep({ onComplete, onManualSelect }: ColorPaletteSte
           Let's find your colors
         </Text>
         <Text className="text-base text-[#1C1C20]/70 mb-6">
-          Take a selfie and Mira will determine which colors look best on you based on your skin tone, hair, and eyes.
+          Take a selfie and Eura will determine which colors look best on you based on your skin tone, hair, and eyes.
         </Text>
 
         {/* Capture guidance tips */}

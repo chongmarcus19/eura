@@ -27,7 +27,7 @@ export function MiraLive({ onMenuClick, voiceActivationEnabled, showGreeting, on
   const handleVoiceActivated = () => {
     if (!isMuted) {
       handleAskMira();
-      toast.success("Mira is listening...", { duration: 2000 });
+      toast.success("Eura is listening...", { duration: 2000 });
     }
   };
 
@@ -230,7 +230,7 @@ export function MiraLive({ onMenuClick, voiceActivationEnabled, showGreeting, on
                 ease: "easeInOut",
               }}
             />
-            <span className="text-sm">Listening for "Hey Mira"</span>
+            <span className="text-sm">Listening for "Hey Eura"</span>
           </div>
         </motion.div>
       )}
@@ -260,7 +260,7 @@ export function MiraLive({ onMenuClick, voiceActivationEnabled, showGreeting, on
               </button>
               
               <div className="text-center">
-                <h2 className="text-[#0D0D0F] mb-3">Hi, I'm Mira</h2>
+                <h2 className="text-[#0D0D0F] mb-3">Hi, I'm Eura</h2>
                 <p className="text-[#1C1C20] mb-8">
                   Your AI fashion stylist, ready to help you look amazing every day
                 </p>
@@ -269,7 +269,7 @@ export function MiraLive({ onMenuClick, voiceActivationEnabled, showGreeting, on
                   <div className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-[#A2A7F2]/10 border border-[#A2A7F2]/30">
                     <Mic className="h-4 w-4 text-[#A2A7F2]" />
                     <p className="text-[#0D0D0F]">
-                      {voiceActivationEnabled ? 'Say \"Hey Mira\" to start' : 'Tap the orb to start'}
+                      {voiceActivationEnabled ? 'Say \"Hey Eura\" to start' : 'Tap the orb to start'}
                     </p>
                   </div>
                   
@@ -353,7 +353,7 @@ export function MiraLive({ onMenuClick, voiceActivationEnabled, showGreeting, on
             transition={{ delay: 0.5 }}
           >
             {voiceActivationEnabled && !isMuted
-              ? 'Tap the orb or say \"Hey Mira\" to start a conversation'
+              ? 'Tap the orb or say \"Hey Eura\" to start a conversation'
               : 'Tap the orb to get styling advice'}
           </motion.p>
         )}

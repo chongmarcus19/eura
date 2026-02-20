@@ -187,7 +187,7 @@ function MainNavigator() {
         <Tab.Screen
           name="Mart"
           options={{
-            title: 'Mira Mart',
+            title: 'Eura Mart',
             tabBarIcon: ({ color, size }) => (
               <ShoppingBag color={color} size={size} />
             ),

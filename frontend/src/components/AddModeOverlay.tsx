@@ -65,7 +65,7 @@ export function AddModeOverlay({
       {/* Hint */}
       <View style={styles.hintContainer}>
         <Text style={styles.hintText}>
-          Mira currently adds tops, pants, and shoes. More categories coming soon.
+          Eura currently adds tops, pants, and shoes. More categories coming soon.
         </Text>
       </View>
 

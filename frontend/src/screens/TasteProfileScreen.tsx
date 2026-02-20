@@ -488,7 +488,7 @@ export function TasteProfileScreen() {
                 <View className="flex-row items-center mb-2">
                   <Info size={16} color={colors.primary} style={{ marginRight: 8 }} />
                   <Text style={{ color: colors.foreground }} className="font-semibold text-sm">
-                    Mira Style Board
+                    Eura Style Board
                   </Text>
                 </View>
 
@@ -500,19 +500,19 @@ export function TasteProfileScreen() {
                       style={{ marginRight: 8 }}
                     />
                     <Text style={{ color: colors.mutedForeground }} className="text-xs">
-                      Creating your secret Mira Style board on Pinterest...
+                      Creating your secret Eura Style board on Pinterest...
                     </Text>
                   </View>
                 ) : hasMiraBoard ? (
                   <Text style={{ color: colors.mutedForeground }} className="text-xs leading-4">
-                    Mira created a secret "Mira Style" board on your Pinterest with your top style
+                    Eura created a secret "Eura Style" board on your Pinterest with your top style
                     references. Add or remove pins from that board, then tap Sync Now to update
                     your taste profile.
                   </Text>
                 ) : (
                   <View>
                     <Text style={{ color: colors.mutedForeground }} className="text-xs leading-4 mb-2">
-                      Mira will create a secret "Mira Style" board on your Pinterest seeded with your
+                      Eura will create a secret "Eura Style" board on your Pinterest seeded with your
                       top references. You can then add or remove pins to refine your style.
                     </Text>
                     <TouchableOpacity
@@ -524,7 +524,7 @@ export function TasteProfileScreen() {
                         style={{ color: colors.primaryForeground }}
                         className="font-medium text-xs"
                       >
-                        Create Mira Style Board
+                        Create Eura Style Board
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -604,7 +604,7 @@ export function TasteProfileScreen() {
                   ) : (
                     <Text style={{ color: colors.destructive }} className="text-sm">
                       {failureReason === 'board_deleted'
-                        ? 'Mira Style board was deleted on Pinterest. Tap Sync to re-create it.'
+                        ? 'Eura Style board was deleted on Pinterest. Tap Sync to re-create it.'
                         : 'Sync encountered an error. Please try again.'}
                     </Text>
                   )}

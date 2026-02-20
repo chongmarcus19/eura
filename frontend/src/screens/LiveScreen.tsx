@@ -187,7 +187,7 @@ export function LiveScreen() {
     try {
       const itemIds = currentOutfit.map(item => item.item_id);
       await outfitService.createOutfit({
-        name: `Mira's ${currentOutfit[0]?.display_name || 'Outfit'}`,
+        name: `Eura's ${currentOutfit[0]?.display_name || 'Outfit'}`,
         itemIds: itemIds,
       });
       
@@ -333,7 +333,7 @@ export function LiveScreen() {
   if (hasPermission === false) {
     return (
       <View className="flex-1 bg-[#1C1C20] items-center justify-center px-6">
-        <Text className="text-[#E6E5E1] text-center mb-4">Camera access is required for Mira to see your outfits</Text>
+        <Text className="text-[#E6E5E1] text-center mb-4">Camera access is required for Eura to see your outfits</Text>
         <TouchableOpacity
           onPress={async () => {
             const { status } = await Camera.requestCameraPermissionsAsync();
@@ -466,7 +466,7 @@ export function LiveScreen() {
               className="bg-[#F7F6F3] rounded-3xl p-10 shadow-2xl border border-[#E6E5E1] mx-6"
             >
               <Text className="text-2xl font-semibold text-[#0D0D0F] mb-3 text-center">
-                Hi, I'm Mira
+                Hi, I'm Eura
               </Text>
               <Text className="text-[#1C1C20] mb-8 text-center">
                 Your AI fashion stylist, ready to help you look amazing every day
@@ -573,14 +573,14 @@ export function LiveScreen() {
           {connectionStatus === 'connecting' && (
             <View className="items-center mb-4">
               <ActivityIndicator color="#A2A7F2" />
-              <Text className="text-[#E6E5E1]/70 mt-2">Connecting to Mira...</Text>
+              <Text className="text-[#E6E5E1]/70 mt-2">Connecting to Eura...</Text>
             </View>
           )}
 
           {/* Help Text */}
           {connectionStatus === 'disconnected' && !showGreeting && (
             <Text className="text-center text-[#E6E5E1]/70 mb-8 px-6">
-              Tap the orb to connect with Mira
+              Tap the orb to connect with Eura
             </Text>
           )}
 

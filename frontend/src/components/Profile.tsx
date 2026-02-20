@@ -16,7 +16,7 @@ export function Profile({ onMenuClick, voiceActivationEnabled, onVoiceActivation
   const handleVoiceToggle = (enabled: boolean) => {
     onVoiceActivationToggle(enabled);
     if (enabled) {
-      toast.success('Voice activation enabled. Say "Hey Mira" to activate!');
+      toast.success('Voice activation enabled. Say "Hey Eura" to activate!');
     } else {
       toast.info("Voice activation disabled");
     }
@@ -61,7 +61,7 @@ export function Profile({ onMenuClick, voiceActivationEnabled, onVoiceActivation
       </div>
 
       <div className="mt-16 px-6">
-        <h2 className="text-center text-foreground mb-1">Mira User</h2>
+        <h2 className="text-center text-foreground mb-1">Eura User</h2>
         <p className="text-center text-muted-foreground mb-6">Fashion Enthusiast</p>
 
         {/* Stats */}
@@ -86,7 +86,7 @@ export function Profile({ onMenuClick, voiceActivationEnabled, onVoiceActivation
         <div className="mb-8 p-5 rounded-2xl bg-[#A2A7F2]/10 border border-[#A2A7F2]/30">
           <h3 className="text-foreground mb-2">Style Summary</h3>
           <p className="text-muted-foreground">
-            Mira's learning your vibe — You love minimalist and classic styles with a preference for neutral colors and clean lines.
+            Eura's learning your vibe — You love minimalist and classic styles with a preference for neutral colors and clean lines.
           </p>
         </div>
 
@@ -119,7 +119,7 @@ export function Profile({ onMenuClick, voiceActivationEnabled, onVoiceActivation
                   <Mic className="h-5 w-5 text-[#A2A7F2]" />
                   <div>
                     <div className="text-foreground">Voice Activation</div>
-                    <div className="text-muted-foreground">Say "Hey Mira" to activate</div>
+                    <div className="text-muted-foreground">Say "Hey Eura" to activate</div>
                   </div>
                 </div>
                 <Switch 

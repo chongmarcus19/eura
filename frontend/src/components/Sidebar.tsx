@@ -18,7 +18,7 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
   const menuItems = [
     {
       id: 'Live',
-      label: 'Mira Live',
+      label: 'Eura Live',
       description: 'Real-time AI styling advice',
       icon: Camera,
     },
@@ -36,7 +36,7 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
     },
     {
       id: 'Mart',
-      label: 'Mira Mart',
+      label: 'Eura Mart',
       description: 'Shop to fill wardrobe gaps',
       icon: ShoppingBag,
     },
@@ -79,7 +79,7 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
                   <View style={{ transform: [{ scale: 0.6 }] }}>
                     <MiraOrb size="sm" state="idle" />
                   </View>
-                  <Text className="text-2xl font-semibold text-[#0D0D0F]">Mira</Text>
+                  <Text className="text-2xl font-semibold text-[#0D0D0F]">Eura</Text>
                 </View>
                 <TouchableOpacity onPress={onClose} className="p-2">
                   <X size={24} color="#0D0D0F" />
