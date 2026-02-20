@@ -154,9 +154,10 @@ export async function triggerSync(): Promise<void> {
  */
 export async function getTasteProfile(): Promise<TasteProfile> {
   console.log('[Pinterest] Fetching taste profile...');
-  const response = await http.get<{ success: boolean; data: TasteProfile }>('/style/profile');
+  // http.get auto-unwraps {success, data} → returns the TasteProfile directly
+  const profile = await http.get<TasteProfile>('/style/profile');
   console.log('[Pinterest] Profile received');
-  return response.data;
+  return profile;
 }
 
 // =============================================================================
