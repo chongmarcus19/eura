@@ -786,11 +786,22 @@ class ClosetDatabase:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                SELECT item_id FROM outfit_items 
-                WHERE outfit_id = %s 
+                SELECT item_id, layer_role FROM outfit_items
+                WHERE outfit_id = %s
                 ORDER BY position
             """, (outfit_id,))
             return [row['item_id'] for row in cursor.fetchall()]
+
+    def get_outfit_items_with_roles(self, outfit_id: str) -> List[Dict]:
+        """Get outfit items with their layer roles (ordered by position)"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT item_id, layer_role, position FROM outfit_items
+                WHERE outfit_id = %s
+                ORDER BY position
+            """, (outfit_id,))
+            return [dict(row) for row in cursor.fetchall()]
     
     def get_outfit_with_items(self, outfit_id: str) -> Optional[Dict]:
         """Get outfit with full item details"""
@@ -806,7 +817,9 @@ class ClosetDatabase:
                             'color', ci.color,
                             'style', ci.style,
                             'image_path', ci.image_path,
-                            'embedding_path', ci.embedding_path
+                            'embedding_path', ci.embedding_path,
+                            'layer_role', oi.layer_role,
+                            'layer_position', ci.layer_position
                         ) ORDER BY oi.position
                     ) as items
                 FROM outfits o
@@ -823,9 +836,11 @@ class ClosetDatabase:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                SELECT 
+                SELECT
                     o.*,
-                    ARRAY_AGG(oi.item_id ORDER BY oi.position) as item_ids
+                    ARRAY_AGG(oi.item_id ORDER BY oi.position) as item_ids,
+                    json_object_agg(oi.item_id::text, oi.layer_role)
+                        FILTER (WHERE oi.layer_role IS NOT NULL) as layer_roles
                 FROM outfits o
                 LEFT JOIN outfit_items oi ON o.outfit_id = oi.outfit_id
                 WHERE o.user_id = %s

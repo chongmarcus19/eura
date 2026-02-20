@@ -173,7 +173,7 @@ def classify_clothing_item(item_type: str, formality: int = 5) -> Tuple[str, str
     item_lower = item_type.lower()
     
     # Upper body keywords
-    if any(kw in item_lower for kw in ['jacket', 'blazer', 'coat']):
+    if any(kw in item_lower for kw in ['jacket', 'blazer', 'coat', 'outerwear', 'parka']):
         return ('top', 'outerwear')
     elif any(kw in item_lower for kw in ['thermal', 'undershirt', 'base_layer', 'base layer']):
         return ('top', 'underlayers')
@@ -413,14 +413,19 @@ def derive_layer_position(category: str, subcategory: str = None) -> str:
         result = LAYER_MAP.get((category, subcategory))
         if result:
             return result
-        # 2. subcategory is a raw item type (e.g. 'hoodie', 'blazer') — classify it
-        try:
-            _cat, _taxo_sub = classify_clothing_item(subcategory)
-            result = LAYER_MAP.get((_cat, _taxo_sub))
-            if result:
-                return result
-        except Exception:
-            pass
+        # 2. subcategory is a raw item type (e.g. 'hoodie', 'blazer') — classify it.
+        #    Only attempt this for canonical taxonomy categories (top, pants, dress, …).
+        #    Non-canonical categories like 'outerwear' would produce misleading
+        #    classify results (e.g. 'outerwear' → ('top','tees') → 'base'),
+        #    so we skip straight to CATEGORY_LAYER_DEFAULTS for those.
+        if category in CLOTHING_TAXONOMY:
+            try:
+                _cat, _taxo_sub = classify_clothing_item(subcategory)
+                result = LAYER_MAP.get((_cat, _taxo_sub))
+                if result:
+                    return result
+            except Exception:
+                pass
     return CATEGORY_LAYER_DEFAULTS.get(category, 'base')
 
 
@@ -438,8 +443,9 @@ def derive_layer_position(category: str, subcategory: str = None) -> str:
 
 FLEX_RULES: Dict[str, List] = {
     'under': [
-        # Tanks as standalone base in hot weather — no penalty, this is natural
-        ('base', {'tank_top', 'camisole', 'sleeveless_top', 'athletic_tank', 'bodysuit'}, 0.0),
+        # Tanks/jerseys as standalone base in hot weather — no penalty, this is natural
+        ('base', {'tank_top', 'camisole', 'sleeveless_top', 'athletic_tank', 'bodysuit',
+                  'jersey', 'halter_top'}, 0.0),
     ],
     'base': [
         # Shirt worn under a sweater — small penalty, very common

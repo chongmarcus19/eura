@@ -428,8 +428,9 @@ async def update_outfit_endpoint(
             detail="Access denied"
         )
     
-    # If updating items, verify ownership
+    # If updating items, verify ownership and collect items for layer derivation
     if request.item_ids:
+        items_for_update = []
         for item_id in request.item_ids:
             item = db.get_item(item_id)
             if not item:
@@ -442,15 +443,30 @@ async def update_outfit_endpoint(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Access denied to one or more items"
                 )
-        
-        # Update outfit items (delete existing, add new)
+            items_for_update.append(item)
+
+        # Derive layer_roles from each item's stored layer_position
+        from services.clothing_taxonomy import derive_layer_position
+        layer_roles = {
+            str(item['item_id']): (
+                item.get('layer_position')
+                or derive_layer_position(
+                    item.get('category', 'top'),
+                    (item.get('semantic_data') or {}).get('type') or item.get('subcategory') or ''
+                )
+            )
+            for item in items_for_update
+        }
+
+        # Update outfit items (delete existing, add new with layer_roles)
         with db.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("DELETE FROM outfit_items WHERE outfit_id = %s", (outfit_id,))
             for position, item_id in enumerate(request.item_ids, start=1):
+                role = layer_roles.get(str(item_id))
                 cursor.execute(
-                    "INSERT INTO outfit_items (outfit_id, item_id, position) VALUES (%s, %s, %s)",
-                    (outfit_id, item_id, position)
+                    "INSERT INTO outfit_items (outfit_id, item_id, position, layer_role) VALUES (%s, %s, %s, %s)",
+                    (outfit_id, item_id, position, role)
                 )
     
     # Update outfit fields

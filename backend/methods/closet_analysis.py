@@ -25,6 +25,7 @@ class ClosetGapAnalyzer:
     4. Versatility - Items with low outfit combination potential
     5. Usage Patterns - High-wear items needing backup
     6. Seasonal Coverage - Weather/season gaps
+    7. Layer Coverage - Missing layering positions for outfit composition
     """
     
     # =============================================================================
@@ -224,7 +225,11 @@ class ClosetGapAnalyzer:
         # 6. Seasonal Coverage
         seasonal_gaps = self._analyze_seasonal_coverage(items)
         gaps.extend(seasonal_gaps)
-        
+
+        # 7. Layer Coverage
+        layer_gaps = self._analyze_layer_coverage(items)
+        gaps.extend(layer_gaps)
+
         # Sort by priority score
         gaps = sorted(gaps, key=lambda g: g.get('priorityScore', 0), reverse=True)
         
@@ -565,8 +570,8 @@ class ClosetGapAnalyzer:
         # Extract seasons from items
         item_seasons = []
         for item in items:
-            season = item.get('season', '').lower()
-            semantic_seasonality = item.get('semantic_data', {}).get('seasonality', '').lower()
+            season = (item.get('season') or '').lower()
+            semantic_seasonality = ((item.get('semantic_data') or {}).get('seasonality') or '').lower()
             
             # Use semantic_data.seasonality as primary source
             if semantic_seasonality and semantic_seasonality != 'unknown':
@@ -608,7 +613,84 @@ class ClosetGapAnalyzer:
                 })
         
         return gaps
-    
+
+    # Minimum items per layer position for a functional wardrobe
+    LAYER_BENCHMARKS = {
+        'base':   3,   # t-shirts, shirts — most-used layer
+        'bottom': 3,   # pants, jeans, shorts
+        'feet':   2,   # sneakers, dress shoes
+        'outer':  1,   # jacket or coat — needed for cool/cold weather
+        'mid':    1,   # sweater, hoodie, cardigan — needed for cool/cold
+    }
+
+    LAYER_RECOMMENDATIONS = {
+        'under':  ['thermal top', 'undershirt', 'base layer tank'],
+        'base':   ['white t-shirt', 'button-down shirt', 'polo shirt'],
+        'mid':    ['crewneck sweater', 'hoodie', 'cardigan'],
+        'outer':  ['casual jacket', 'blazer', 'lightweight coat'],
+        'bottom': ['dark jeans', 'khaki chinos', 'casual pants'],
+        'feet':   ['white sneakers', 'dress shoes', 'casual boots'],
+        'accent': ['scarf', 'belt', 'watch'],
+        'full':   ['casual dress', 'jumpsuit'],
+    }
+
+    LAYER_LABELS = {
+        'under': 'under-layer (thermals, tanks)',
+        'base': 'base-layer (tees, shirts)',
+        'mid': 'mid-layer (sweaters, hoodies)',
+        'outer': 'outer-layer (jackets, coats)',
+        'bottom': 'bottom (pants, jeans)',
+        'feet': 'footwear',
+        'accent': 'accessories',
+        'full': 'full-body (dresses)',
+    }
+
+    def _analyze_layer_coverage(self, items: List[Dict]) -> List[Dict]:
+        """Check if user has adequate items for each layering position."""
+        gaps = []
+
+        layer_counts = Counter(
+            item.get('layer_position', 'base') for item in items
+        )
+
+        for layer, min_count in self.LAYER_BENCHMARKS.items():
+            current = layer_counts.get(layer, 0)
+            if current >= min_count:
+                continue
+
+            deficit = min_count - current
+            label = self.LAYER_LABELS.get(layer, layer)
+
+            # outer/mid with 0 items = high severity (blocks cool/cold outfits)
+            if layer in ('outer', 'mid') and current == 0:
+                severity = 'high'
+                priority = 65
+                impact = f"Cannot build layered outfits for cool or cold weather"
+            elif current == 0:
+                severity = 'medium'
+                priority = 55
+                impact = f"Missing {label} items limits outfit options"
+            else:
+                severity = 'low'
+                priority = 40
+                impact = f"Limited {label} variety"
+
+            recs = self.LAYER_RECOMMENDATIONS.get(layer, [f'{layer} item'])
+
+            gaps.append({
+                "type": "layer",
+                "category": layer,
+                "severity": severity,
+                "description": f"{'No' if current == 0 else f'Only {current}'} {label} items — need {deficit} more",
+                "recommendations": recs[:deficit],
+                "impact": impact,
+                "priorityScore": priority,
+                "currentCount": current,
+                "targetCount": min_count,
+            })
+
+        return gaps
+
     def _calculate_overall_score(self, items: List[Dict], gaps: List[Dict]) -> int:
         """Calculate 0-100 score of closet completeness."""
         base_score = 100
@@ -682,7 +764,14 @@ class ClosetGapAnalyzer:
         unique_colors = len(set(colors))
         if unique_colors >= 6:
             strengths.append(f"Good color diversity ({unique_colors} colors)")
-        
+
+        # Check layer position diversity
+        layer_positions = set(
+            item.get('layer_position') for item in items if item.get('layer_position')
+        )
+        if len(layer_positions) >= 4:
+            strengths.append(f"Good layering variety ({len(layer_positions)} layer positions)")
+
         return strengths[:3]  # Top 3 strengths
     
     def _generate_purchase_recommendations(self, top_gaps: List[Dict]) -> List[str]:
@@ -700,6 +789,8 @@ class ClosetGapAnalyzer:
                         context = f" ({gap['category'].replace('_', ' ')} occasions)"
                     elif gap['type'] == 'versatility':
                         context = " (increases outfit variety)"
+                    elif gap['type'] == 'layer':
+                        context = f" (fills {gap['category']} layer gap)"
                     elif gap['type'] == 'category':
                         context = f" (essential {gap['category']})"
                     
@@ -732,9 +823,15 @@ class ClosetGapAnalyzer:
             if any(min_form <= f < max_form for f in formality_levels):
                 occasions_covered.append(occasion)
         
+        # Layer position breakdown
+        layer_counts = Counter(
+            item.get('layer_position', 'unknown') for item in items
+        )
+
         return {
             "totalItems": len(items),
             "categoryBreakdown": dict(category_counts.most_common()),
+            "layerBreakdown": dict(layer_counts.most_common()),
             "colorBreakdown": dict(color_counts.most_common(10)),
             "formalityRange": formality_range,
             "occasionsCovered": occasions_covered,

@@ -43,6 +43,10 @@ USE_SCORECARD_GENERATION = os.getenv('USE_SCORECARD_GENERATION', 'true').lower()
 USE_OUTFIT_VARIABILITY = os.getenv('USE_OUTFIT_VARIABILITY', 'true').lower() == 'true'
 VARIABILITY_LOOKBACK_DAYS = int(os.getenv('VARIABILITY_LOOKBACK_DAYS', '7'))
 VARIABILITY_TEMPERATURE = float(os.getenv('VARIABILITY_TEMPERATURE', '0.5'))
+
+# Phase 2 attach: minimum composite_score improvement required to add a suggested/optional item.
+# Prevents marginal items from being attached when they barely help.
+PHASE2_ATTACH_MIN_DELTA = float(os.getenv('PHASE2_ATTACH_MIN_DELTA', '0.03'))
 # Optional: Set seed for reproducible debugging (e.g., VARIABILITY_SEED=42)
 VARIABILITY_SEED = os.getenv('VARIABILITY_SEED')
 if VARIABILITY_SEED:
@@ -473,7 +477,7 @@ def infer_vibes_from_semantics(semantic_data: Dict) -> List[str]:
         vibes.add(style)
     
     # Add material-based vibes
-    material = semantic_data.get('material', '').lower()
+    material = (semantic_data.get('material') or '').lower()
     if material in ['leather', 'denim']:
         vibes.add('edgy')
     elif material in ['silk', 'satin', 'velvet']:
@@ -1337,16 +1341,44 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
         if not tones_compatible(tones[0], tones[1] if len(tones) > 1 else tones[0]):
             coherence_score -= 0.2
     
-    # Check pattern compatibility (max 1 patterned item)
+    # Check pattern compatibility (max 1 patterned item).
+    # Pattern field is often empty — infer from description when missing.
+    _pat_keywords = {
+        'graphic', 'print', 'logo', 'striped', 'stripe', 'plaid', 'check',
+        'floral', 'flower', 'multicolor', 'multi-color', 'colorblock',
+        'animal', 'leopard', 'camo', 'geometric', 'abstract',
+    }
     patterns = []
     for item in outfit_items:
-        pattern = item.get('semantic_data', {}).get('pattern', 'plain')
-        if pattern.lower() not in ['plain', 'solid', 'none', 'unknown']:
+        sd = item.get('semantic_data', {})
+        pattern = (sd.get('pattern') or '').lower()
+        if not pattern or pattern in ('none', 'unknown'):
+            desc = (sd.get('description') or sd.get('display_name') or '').lower()
+            if any(kw in desc for kw in _pat_keywords):
+                pattern = 'inferred_pattern'
+        if pattern not in ('', 'plain', 'solid', 'none', 'unknown'):
             patterns.append(pattern)
     
     if len(patterns) > 1:
-        coherence_score -= 0.2  # Penalty for multiple patterns
-    
+        coherence_score -= 0.5  # Strong penalty for multiple patterns
+
+    # Boldness clash: penalize when 2+ items compete for visual attention.
+    # Uses dimensional boldness pre-computed during candidate annotation,
+    # with lazy fallback for items scored outside that path.
+    bold_color_count = 0
+    bold_pattern_count = 0
+    for item in outfit_items:
+        dim_bold = item.get('dimensional_boldness') or calculate_item_boldness(item)
+        if dim_bold.get('color', 0) >= 0.6:
+            bold_color_count += 1
+        if dim_bold.get('pattern', 0) >= 0.6:
+            bold_pattern_count += 1
+
+    if bold_color_count >= 2:
+        coherence_score -= 0.3  # Two+ bold colors fighting for attention
+    if bold_pattern_count >= 2:
+        coherence_score -= 0.3  # Two+ bold patterns fighting for attention
+
     coherence_score = max(0.0, coherence_score)
     
     # Final composite (item scores + coherence)
@@ -2056,7 +2088,8 @@ def calculate_item_boldness(item: Dict) -> Dict[str, float]:
         (0 = safe/neutral, 1 = maximum boldness in that dimension)
     """
     semantics = item.get('semantic_data', {})
-    color = (semantics.get('color') or '').lower()
+    color = (semantics.get('color') or item.get('color') or
+             semantics.get('primary_color') or '').lower()
     pattern = (semantics.get('pattern') or '').lower()
     vibes = set(v.lower() for v in semantics.get('vibes', []))
     material = (semantics.get('material') or '').lower()
@@ -2079,10 +2112,27 @@ def calculate_item_boldness(item: Dict) -> Dict[str, float]:
         boldness['color'] = 0.5  # Unknown colors default to moderate
     
     # Pattern boldness (0.0-1.0)
+    # When pattern field is empty, try to infer from description text.
+    if not pattern:
+        desc = (semantics.get('description') or semantics.get('display_name') or '').lower()
+        _pattern_kw = {
+            'graphic': 'graphic', 'print': 'graphic', 'logo': 'graphic',
+            'striped': 'stripes', 'stripe': 'stripes',
+            'plaid': 'plaid', 'check': 'plaid', 'tartan': 'plaid',
+            'floral': 'floral', 'flower': 'floral',
+            'multicolor': 'multicolor', 'multi-color': 'multicolor', 'colorblock': 'multicolor',
+            'animal': 'animal print', 'leopard': 'animal print', 'camo': 'geometric',
+            'geometric': 'geometric', 'abstract': 'geometric',
+        }
+        for kw, pat in _pattern_kw.items():
+            if kw in desc:
+                pattern = pat
+                break
+
     if any(bold_pattern in pattern for bold_pattern in STATEMENT_PATTERNS):
         boldness['pattern'] = 1.0
-    elif pattern in BASE_PATTERNS or 'solid' in pattern or 'plain' in pattern:
-        boldness['pattern'] = 0.0
+    elif not pattern or pattern in BASE_PATTERNS or 'solid' in pattern or 'plain' in pattern:
+        boldness['pattern'] = 0.0  # Unknown defaults to solid/safe
     elif any(subtle in pattern for subtle in {'pinstripe', 'micro', 'subtle', 'tonal'}):
         boldness['pattern'] = 0.3  # Subtle patterns
     else:
@@ -2882,8 +2932,8 @@ def build_gaps_detected(gap_slots: List[str], weather: str) -> List[Dict]:
             'mart_query': mart_query,
             'weather':    weather,
             'message':    (
-                f"A {label.lower()} would complete this outfit for "
-                f"{weather} weather. Try: {examples}."
+                f"{'An' if label[0:1].lower() in 'aeiou' else 'A'} {label.lower()} "
+                f"would complete this outfit for {weather} weather. Try: {examples}."
             ),
         })
     return result
@@ -3441,7 +3491,7 @@ def create_outfit(
         for _slot in _attach_slots:
             slot_pool = layer_candidates.get(_slot, [])
             best_addon: Optional[Dict] = None
-            best_addon_score: float = current_score
+            best_addon_score: float = current_score + PHASE2_ATTACH_MIN_DELTA
             for _addon in slot_pool:
                 # Skip if this item's actual layer_position is already in the outfit
                 # (can happen when flex recovery returns items from an adjacent slot)
