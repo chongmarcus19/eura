@@ -118,6 +118,9 @@ async def _get_valid_access_token(user_id: str) -> str:
     if expires_at:
         try:
             exp = datetime.fromisoformat(expires_at) if isinstance(expires_at, str) else expires_at
+            # Strip timezone info for comparison with utcnow() (naive)
+            if exp.tzinfo is not None:
+                exp = exp.replace(tzinfo=None)
             if exp < datetime.utcnow() + timedelta(minutes=5):
                 logger.info(f"[Pinterest] Token expired for user {user_id[:8]}, refreshing...")
                 refresh_token = connection.get('refresh_token')
