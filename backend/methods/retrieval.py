@@ -207,6 +207,91 @@ def get_semantic_candidates(
     )
 
 
+# ==================== LAYER-AWARE RETRIEVAL ====================
+# Mirrors get_matching_items / get_semantic_candidates but filters on
+# layer_position instead of category. Used by the layering generation system.
+
+def get_matching_items_by_layer(
+    user_id: str,
+    layer_position: str,
+    target_embedding: List[float] = None,
+    embedding_type: str = "image",
+    top_k: int = 10,
+    min_similarity: float = 0.3,
+) -> List[Dict]:
+    """
+    Find items with similar embeddings filtered by layer_position.
+
+    Mirrors get_matching_items() but queries WHERE layer_position = X
+    instead of WHERE category = X. When no target_embedding is provided,
+    returns all active items at that layer position (for fallback/flex).
+
+    Args:
+        user_id: UUID of the user
+        layer_position: One of 'under','base','mid','outer','bottom','full','feet','accent'
+        target_embedding: Optional 512-dim FashionCLIP embedding for similarity ranking
+        embedding_type: 'image' or 'text' (default 'image')
+        top_k: Max results
+        min_similarity: Minimum similarity threshold (applied only when embedding provided)
+
+    Returns:
+        List of items with 'similarity' score, sorted descending
+    """
+    db = _get_db()
+
+    if target_embedding is None:
+        # No embedding — return all items at this layer position
+        return db.search_items_semantic_by_layer(
+            user_id=user_id,
+            layer_position=layer_position,
+            limit=top_k,
+        )
+
+    if embedding_type == "image":
+        results = db.search_similar_items_by_layer(
+            user_id=user_id,
+            query_embedding=target_embedding,
+            layer_position=layer_position,
+            limit=top_k,
+        )
+    elif embedding_type == "text":
+        results = db.search_similar_items_text_by_layer(
+            user_id=user_id,
+            query_embedding=target_embedding,
+            layer_position=layer_position,
+            limit=top_k,
+        )
+    else:
+        raise ValueError(f"Invalid embedding_type: {embedding_type}")
+
+    return [r for r in results if r.get('similarity', 0) >= min_similarity]
+
+
+def get_semantic_candidates_by_layer(
+    user_id: str,
+    layer_position: str,
+    styles: list = None,
+    vibes: list = None,
+    formality_min: int = None,
+    formality_max: int = None,
+    limit: int = 20,
+) -> List[Dict]:
+    """
+    Find items matching semantic criteria filtered by layer_position.
+    Mirrors get_semantic_candidates() but queries by layer_position.
+    """
+    db = _get_db()
+    return db.search_items_semantic_by_layer(
+        user_id=user_id,
+        layer_position=layer_position,
+        styles=styles,
+        vibes=vibes,
+        formality_min=formality_min,
+        formality_max=formality_max,
+        limit=limit,
+    )
+
+
 # ==================== DUPLICATE DETECTION ====================
 
 # Default threshold for duplicate detection

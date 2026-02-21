@@ -67,10 +67,6 @@ cleanup() {
     pkill -9 -f "agent.py.*dev" 2>/dev/null || true
     pkill -9 -f "python.*agent.py" 2>/dev/null || true
     
-    # Kill anything on our ports
-    fuser -k $BACKEND_PORT/tcp 2>/dev/null || true
-    fuser -k $TOKEN_SERVER_PORT/tcp 2>/dev/null || true
-    
     sleep 1
     echo -e "${GREEN}All services stopped${NC}"
     exit 0
@@ -131,11 +127,33 @@ if lsof -ti:$TOKEN_SERVER_PORT > /dev/null 2>&1; then
     kill -9 $TOKEN_PIDS 2>/dev/null || true
 fi
 
-# Kill agent.py processes running from THIS directory only
-AGENT_PIDS=$(lsof +D "$SCRIPT_DIR" 2>/dev/null | grep "python.*agent.py" | awk '{print $2}' | sort -u)
-if [ ! -z "$AGENT_PIDS" ]; then
-    echo -e "${YELLOW}  Killing agents from this directory (PIDs: $AGENT_PIDS)${NC}"
-    echo "$AGENT_PIDS" | xargs -r kill -9 2>/dev/null || true
+# Kill ALL agent.py processes system-wide (prevents other Mira agents from competing for sessions)
+ALL_AGENT_PIDS=$(pgrep -f "agent.py" 2>/dev/null | grep -v "^$$" || true)
+if [ ! -z "$ALL_AGENT_PIDS" ]; then
+    for apid in $ALL_AGENT_PIDS; do
+        agent_cwd=$(readlink /proc/$apid/cwd 2>/dev/null || echo "unknown")
+        echo -e "${YELLOW}  Killing agent.py (PID: $apid, dir: $agent_cwd)${NC}"
+    done
+    echo "$ALL_AGENT_PIDS" | xargs -r kill -9 2>/dev/null || true
+else
+    echo -e "${GREEN}  No existing agent.py processes found${NC}"
+fi
+
+# Kill orphaned LiveKit worker processes (spawn_main) from any livekit/ directory
+# These survive parent agent.py kills and keep answering LiveKit jobs with old code
+ROGUE_WORKERS=$(ps aux | grep "spawn_main" | grep -v grep | awk '{print $2}' | while read wpid; do
+    wcwd=$(readlink /proc/$wpid/cwd 2>/dev/null || echo "")
+    # Kill any worker NOT from our livekit_html directory
+    if [ -n "$wcwd" ] && echo "$wcwd" | grep -q "livekit" && ! echo "$wcwd" | grep -q "livekit_html"; then
+        echo "$wpid"
+    fi
+done || true)
+if [ ! -z "$ROGUE_WORKERS" ]; then
+    echo -e "${YELLOW}  Killing orphaned livekit/ workers: $ROGUE_WORKERS${NC}"
+    echo "$ROGUE_WORKERS" | xargs -r kill -9 2>/dev/null || true
+    sleep 0.5
+else
+    echo -e "${GREEN}  No orphaned livekit/ workers found${NC}"
 fi
 
 # Kill backend processes running from THIS project's backend directory
@@ -216,7 +234,11 @@ fi
 
 # Critical: Verify ONLY ONE agent is running from THIS directory (catches duplicate processes)
 AGENT_PIDS_IN_DIR=$(lsof +D "$SCRIPT_DIR" 2>/dev/null | grep "python.*agent.py" | awk '{print $2}' | sort -u)
-AGENT_COUNT=$(echo "$AGENT_PIDS_IN_DIR" | grep -c . 2>/dev/null || echo 0)
+if [ -n "$AGENT_PIDS_IN_DIR" ]; then
+    AGENT_COUNT=$(echo "$AGENT_PIDS_IN_DIR" | wc -l | tr -d ' ')
+else
+    AGENT_COUNT=0
+fi
 
 if [ "$AGENT_COUNT" -gt 1 ]; then
     echo ""
@@ -240,7 +262,11 @@ if [ "$AGENT_COUNT" -gt 1 ]; then
     
     # Re-check in this directory only
     AGENT_PIDS_IN_DIR=$(lsof +D "$SCRIPT_DIR" 2>/dev/null | grep "python.*agent.py" | awk '{print $2}' | sort -u)
-    AGENT_COUNT=$(echo "$AGENT_PIDS_IN_DIR" | grep -c . 2>/dev/null || echo 0)
+    if [ -n "$AGENT_PIDS_IN_DIR" ]; then
+        AGENT_COUNT=$(echo "$AGENT_PIDS_IN_DIR" | wc -l | tr -d ' ')
+    else
+        AGENT_COUNT=0
+    fi
     if [ "$AGENT_COUNT" -ne 1 ]; then
         echo -e "${RED}Still have $AGENT_COUNT agents in this directory! Manual cleanup required.${NC}"
         cleanup

@@ -27,7 +27,7 @@ from api.auth import get_current_user
 from api.models import UserModel
 from services.storage.closet_db import ClosetDatabase
 from services.llm import OpenAIClient
-from services.clothing_taxonomy import classify_clothing_item
+from services.clothing_taxonomy import classify_clothing_item, derive_layer_position
 from services.computer_vision import (
     generate_image_embedding,
     generate_text_embedding
@@ -417,6 +417,9 @@ async def create_item(
     from utils.image_utils import create_display_image_from_photo
     display_image_data = create_display_image_from_photo(image_data) if image_data else None
 
+    # Derive layer position from category + subcategory
+    layer_position = derive_layer_position(internal_category, request.subcategory or "")
+
     # Add to database
     item_id = db.add_item(
         user_id=current_user["user_id"],
@@ -429,7 +432,8 @@ async def create_item(
         display_image_data=display_image_data,
         image_embedding=image_embedding,
         text_embedding=text_embedding,
-        semantic_data=semantic_data
+        semantic_data=semantic_data,
+        layer_position=layer_position
     )
     
     # Update additional fields including formality
@@ -535,6 +539,9 @@ async def upload_item(
     from utils.image_utils import create_display_image_from_photo
     display_image_data = create_display_image_from_photo(contents) if contents else None
 
+    # Derive layer position from category + subcategory
+    layer_position = derive_layer_position(internal_category, subcategory or "")
+
     # Add to database
     item_id = db.add_item(
         user_id=current_user["user_id"],
@@ -543,7 +550,8 @@ async def upload_item(
         image_data=contents,
         display_image_data=display_image_data,
         image_embedding=image_embedding,
-        semantic_data=semantic_data
+        semantic_data=semantic_data,
+        layer_position=layer_position
     )
     
     # Update name and subcategory if provided

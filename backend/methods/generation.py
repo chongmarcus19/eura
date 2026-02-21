@@ -6,7 +6,8 @@ Provides outfit creation and complementary item suggestions.
 import json
 import logging
 import numpy as np
-from typing import List, Dict, Optional, Any
+from typing import List, Dict, Optional, Any, Tuple
+import itertools
 from pathlib import Path
 import sys
 
@@ -42,6 +43,10 @@ USE_SCORECARD_GENERATION = os.getenv('USE_SCORECARD_GENERATION', 'true').lower()
 USE_OUTFIT_VARIABILITY = os.getenv('USE_OUTFIT_VARIABILITY', 'true').lower() == 'true'
 VARIABILITY_LOOKBACK_DAYS = int(os.getenv('VARIABILITY_LOOKBACK_DAYS', '7'))
 VARIABILITY_TEMPERATURE = float(os.getenv('VARIABILITY_TEMPERATURE', '0.5'))
+
+# Phase 2 attach: minimum composite_score improvement required to add a suggested/optional item.
+# Prevents marginal items from being attached when they barely help.
+PHASE2_ATTACH_MIN_DELTA = float(os.getenv('PHASE2_ATTACH_MIN_DELTA', '0.03'))
 # Optional: Set seed for reproducible debugging (e.g., VARIABILITY_SEED=42)
 VARIABILITY_SEED = os.getenv('VARIABILITY_SEED')
 if VARIABILITY_SEED:
@@ -121,7 +126,7 @@ def _get_preferred_styles_for_occasion(occasion: str) -> List[str]:
 def weighted_sample(
     candidates: List[Dict],
     k: int,
-    score_key: str = 'combined_score',
+    score_key: str = 'composite_score',
     temperature: float = None
 ) -> List[Dict]:
     """
@@ -174,7 +179,7 @@ def calculate_item_recency_penalty(
     Calculate item-level recency penalty with exponential decay.
 
     Items worn recently get higher penalty; penalty decays over time.
-    This is applied at combined_score calculation for item-level variety.
+    This is applied at composite_score calculation for item-level variety.
 
     Decay calibration:
     - half_life_days=3: penalty halves every 3 days
@@ -472,7 +477,7 @@ def infer_vibes_from_semantics(semantic_data: Dict) -> List[str]:
         vibes.add(style)
     
     # Add material-based vibes
-    material = semantic_data.get('material', '').lower()
+    material = (semantic_data.get('material') or '').lower()
     if material in ['leather', 'denim']:
         vibes.add('edgy')
     elif material in ['silk', 'satin', 'velvet']:
@@ -549,10 +554,10 @@ CRITICAL RULES:
    - "red outfit" → target_palette: ["red", "burgundy", "black"]
    - "colorful/bright" → target_palette: ["blue", "yellow", "green", "orange"]
 
-2. WEATHER/TEMPERATURE REQUESTS → Set weather AND layers.outer appropriately
-   - "warm outfit" / "cozy outfit" / "cold weather" → weather: "Cold", layers.outer: true
-   - "cool/breezy outfit" → weather: "Cool", layers.outer: true  
-   - "summer outfit" / "light outfit" → weather: "Hot", layers.outer: false
+2. WEATHER/TEMPERATURE REQUESTS → Set weather appropriately
+   - "warm outfit" / "cozy outfit" / "cold weather" → weather: "Cold"
+   - "cool/breezy outfit" → weather: "Cool"
+   - "summer outfit" / "light outfit" → weather: "Hot"
    
 3. OCCASION/FORMALITY → Set target_formality correctly
    - "gym/workout/athletic" → 1-2, vibes: ["sporty", "athletic", "functional"]
@@ -588,13 +593,6 @@ CRITICAL RULES:
   "target_formality": <int 1-10, where 1=very casual/loungewear, 5=smart casual, 10=black tie>,
   "target_vibes": [<list of 2-4 aesthetic descriptors like "minimal", "streetwear", "preppy", "edgy", "romantic", "classic">],
   "target_palette": [<list of 2-4 colors that would work well, e.g., "black", "navy", "cream", "olive">],
-  "layers": {
-    "top": <bool - need a top/shirt?>,
-    "bottom": <bool - need pants/skirt?>,
-    "outer": <bool - need jacket/coat/layer?>,
-    "shoes": <bool - include footwear suggestion?>,
-    "accessories": <bool - include accessories?>
-  },
   "risk_tolerance": <float 0.0-1.0, where 0=very safe/classic, 1=experimental/bold>,
   "occasion": "<occasion category like 'date', 'work', 'casual outing'>",
   "season": "<Spring/Summer/Fall/Winter/All seasons>",
@@ -615,11 +613,14 @@ USER REQUEST AND CONTEXT:
 Respond with ONLY valid JSON matching this exact schema (no additional text):
 {response_schema}"""
 
-    # Default fallback values
+    # Default fallback values (Mild weather rules as baseline)
+    from services.clothing_taxonomy import WEATHER_LAYER_RULES as _WLR
+    _mild_rules = _WLR['Mild']
     defaults = {
         "target_formality": 5,
         "target_vibes": ["versatile", "put-together"],
         "target_palette": ["navy", "white", "gray"],
+        "weather_layer_rules": _mild_rules,
         "layers": {
             "top": True,
             "bottom": True,
@@ -683,19 +684,6 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
             else:
                 targets['target_palette'] = defaults['target_palette']
             
-            # layers: dict of bools
-            layers = result.get('layers')
-            if isinstance(layers, dict):
-                targets['layers'] = {
-                    'top': bool(layers.get('top', True)),
-                    'bottom': bool(layers.get('bottom', True)),
-                    'outer': bool(layers.get('outer', False)),
-                    'shoes': bool(layers.get('shoes', True)),
-                    'accessories': bool(layers.get('accessories', False))
-                }
-            else:
-                targets['layers'] = defaults['layers']
-            
             # risk_tolerance: float 0-1
             risk = result.get('risk_tolerance')
             if isinstance(risk, (int, float)) and 0 <= risk <= 1:
@@ -707,6 +695,22 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
             targets['occasion'] = result.get('occasion', defaults['occasion'])
             targets['season'] = result.get('season', defaults['season'])
             targets['weather'] = result.get('weather', defaults['weather'])
+            
+            # Derive layer slots from weather via WEATHER_LAYER_RULES (replaces LLM-controlled layers)
+            # The old flat `layers` dict is kept for backward compat with Step 4 (to be removed Day 4)
+            from services.clothing_taxonomy import WEATHER_LAYER_RULES
+            _weather = targets['weather']
+            _rules = WEATHER_LAYER_RULES.get(_weather, WEATHER_LAYER_RULES['Mild'])
+            _all_active = set(_rules.get('required', [])) | set(_rules.get('suggested', [])) | set(_rules.get('pick_one', []))
+            targets['weather_layer_rules'] = _rules  # new: full rules dict for Day 4 Step 4 rewrite
+            targets['layers'] = {
+                # Map layer slots back to old bool flags for backward compat
+                'top':         any(s in _all_active for s in ('base', 'mid', 'under', 'outer')),
+                'bottom':      'bottom' in _all_active,
+                'outer':       'outer' in _all_active,
+                'shoes':       'feet' in _rules.get('required', []),
+                'accessories': 'accent' in _all_active,
+            }
             
             # Auto-anchor fields (V1.5)
             anchor_category = result.get('anchor_category')
@@ -729,6 +733,7 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
             logger.info(f"Inferred targets: formality={targets['target_formality']}, "
                        f"vibes={targets['target_vibes']}, risk={targets['risk_tolerance']}, "
                        f"weather={targets['weather']}, outer={targets['layers'].get('outer')}, "
+                       f"slots_required={targets['weather_layer_rules'].get('required')}, "
                        f"anchor={targets.get('anchor_category')}:{targets.get('anchor_confidence', 0):.2f}")
             
             return targets
@@ -1336,16 +1341,44 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
         if not tones_compatible(tones[0], tones[1] if len(tones) > 1 else tones[0]):
             coherence_score -= 0.2
     
-    # Check pattern compatibility (max 1 patterned item)
+    # Check pattern compatibility (max 1 patterned item).
+    # Pattern field is often empty — infer from description when missing.
+    _pat_keywords = {
+        'graphic', 'print', 'logo', 'striped', 'stripe', 'plaid', 'check',
+        'floral', 'flower', 'multicolor', 'multi-color', 'colorblock',
+        'animal', 'leopard', 'camo', 'geometric', 'abstract',
+    }
     patterns = []
     for item in outfit_items:
-        pattern = item.get('semantic_data', {}).get('pattern', 'plain')
-        if pattern.lower() not in ['plain', 'solid', 'none', 'unknown']:
+        sd = item.get('semantic_data', {})
+        pattern = (sd.get('pattern') or '').lower()
+        if not pattern or pattern in ('none', 'unknown'):
+            desc = (sd.get('description') or sd.get('display_name') or '').lower()
+            if any(kw in desc for kw in _pat_keywords):
+                pattern = 'inferred_pattern'
+        if pattern not in ('', 'plain', 'solid', 'none', 'unknown'):
             patterns.append(pattern)
     
     if len(patterns) > 1:
-        coherence_score -= 0.2  # Penalty for multiple patterns
-    
+        coherence_score -= 0.5  # Strong penalty for multiple patterns
+
+    # Boldness clash: penalize when 2+ items compete for visual attention.
+    # Uses dimensional boldness pre-computed during candidate annotation,
+    # with lazy fallback for items scored outside that path.
+    bold_color_count = 0
+    bold_pattern_count = 0
+    for item in outfit_items:
+        dim_bold = item.get('dimensional_boldness') or calculate_item_boldness(item)
+        if dim_bold.get('color', 0) >= 0.6:
+            bold_color_count += 1
+        if dim_bold.get('pattern', 0) >= 0.6:
+            bold_pattern_count += 1
+
+    if bold_color_count >= 2:
+        coherence_score -= 0.3  # Two+ bold colors fighting for attention
+    if bold_pattern_count >= 2:
+        coherence_score -= 0.3  # Two+ bold patterns fighting for attention
+
     coherence_score = max(0.0, coherence_score)
     
     # Final composite (item scores + coherence)
@@ -2055,7 +2088,8 @@ def calculate_item_boldness(item: Dict) -> Dict[str, float]:
         (0 = safe/neutral, 1 = maximum boldness in that dimension)
     """
     semantics = item.get('semantic_data', {})
-    color = (semantics.get('color') or '').lower()
+    color = (semantics.get('color') or item.get('color') or
+             semantics.get('primary_color') or '').lower()
     pattern = (semantics.get('pattern') or '').lower()
     vibes = set(v.lower() for v in semantics.get('vibes', []))
     material = (semantics.get('material') or '').lower()
@@ -2078,10 +2112,27 @@ def calculate_item_boldness(item: Dict) -> Dict[str, float]:
         boldness['color'] = 0.5  # Unknown colors default to moderate
     
     # Pattern boldness (0.0-1.0)
+    # When pattern field is empty, try to infer from description text.
+    if not pattern:
+        desc = (semantics.get('description') or semantics.get('display_name') or '').lower()
+        _pattern_kw = {
+            'graphic': 'graphic', 'print': 'graphic', 'logo': 'graphic',
+            'striped': 'stripes', 'stripe': 'stripes',
+            'plaid': 'plaid', 'check': 'plaid', 'tartan': 'plaid',
+            'floral': 'floral', 'flower': 'floral',
+            'multicolor': 'multicolor', 'multi-color': 'multicolor', 'colorblock': 'multicolor',
+            'animal': 'animal print', 'leopard': 'animal print', 'camo': 'geometric',
+            'geometric': 'geometric', 'abstract': 'geometric',
+        }
+        for kw, pat in _pattern_kw.items():
+            if kw in desc:
+                pattern = pat
+                break
+
     if any(bold_pattern in pattern for bold_pattern in STATEMENT_PATTERNS):
         boldness['pattern'] = 1.0
-    elif pattern in BASE_PATTERNS or 'solid' in pattern or 'plain' in pattern:
-        boldness['pattern'] = 0.0
+    elif not pattern or pattern in BASE_PATTERNS or 'solid' in pattern or 'plain' in pattern:
+        boldness['pattern'] = 0.0  # Unknown defaults to solid/safe
     elif any(subtle in pattern for subtle in {'pinstripe', 'micro', 'subtle', 'tonal'}):
         boldness['pattern'] = 0.3  # Subtle patterns
     else:
@@ -2504,6 +2555,391 @@ def _infer_preferred_anchor_type(
 
 
 # =============================================================================
+# LAYER SYSTEM HELPERS (Day 3)
+# Functions for slot-based outfit composition using WEATHER_LAYER_RULES
+# =============================================================================
+
+def merge_and_score_candidates(
+    clip_candidates: List[Dict],
+    semantic_candidates: List[Dict],
+    targets: Dict,
+    excluded_ids: Optional[List[str]] = None,
+    user_profile: Optional[Dict] = None,
+) -> List[Dict]:
+    """
+    Union and dedup CLIP + semantic candidates, then score each against targets.
+
+    CLIP candidates take priority; semantic-only items receive median CLIP similarity
+    so they compete fairly on target alignment without a similarity advantage.
+
+    Returns list sorted by composite_score descending.
+    """
+    excluded = set(str(i) for i in (excluded_ids or []))
+
+    clip_sims = sorted([item.get('similarity', 0.0) for item in clip_candidates])
+    median_sim = clip_sims[len(clip_sims) // 2] if clip_sims else 0.5
+
+    seen_ids: set = {str(item.get('item_id', '')) for item in clip_candidates}
+    candidates = list(clip_candidates)
+    for item in semantic_candidates:
+        iid = str(item.get('item_id', ''))
+        if iid not in seen_ids:
+            item['similarity'] = median_sim
+            candidates.append(item)
+            seen_ids.add(iid)
+
+    if excluded:
+        candidates = [c for c in candidates if str(c.get('item_id', '')) not in excluded]
+
+    up = user_profile or {}
+    for item in candidates:
+        ts = score_item_against_targets(item, targets, up)
+        item['target_score'] = ts
+        sim = item.get('similarity', 0.5)
+        item['composite_score'] = round((0.2 * sim) + (0.8 * ts['composite_score']), 4)
+
+    candidates.sort(key=lambda x: x.get('composite_score', 0.0), reverse=True)
+    return candidates
+
+
+def get_candidates_for_layer(
+    user_id: str,
+    layer_position: str,
+    targets: Dict,
+    reference_embedding: Optional[List] = None,
+    top_k: int = 10,
+    excluded_item_ids: Optional[List[str]] = None,
+    item_types: Optional[List[str]] = None,
+    user_profile: Optional[Dict] = None,
+) -> List[Dict]:
+    """
+    Retrieve and score candidate items for a specific layer slot.
+
+    Combines CLIP embedding retrieval with semantic soft-filter, deduplicates,
+    scores against targets, and returns the merged pool sorted by composite_score.
+
+    Args:
+        user_id:            User to retrieve items for.
+        layer_position:     One of the 8 canonical positions (under/base/mid/...).
+        targets:            Outfit targets dict from infer_outfit_targets().
+        reference_embedding: Optional CLIP embedding to guide similarity retrieval.
+        top_k:              Max items to fetch via CLIP.
+        excluded_item_ids:  Items already in the outfit that should not be repeated.
+        item_types:         Optional subcategory filter (future use).
+        user_profile:       User styling profile for scoring personalisation.
+
+    Returns:
+        List[Dict] of candidate items sorted by composite_score descending.
+    """
+    from methods.retrieval import get_matching_items_by_layer, get_semantic_candidates_by_layer
+
+    target_formality = targets.get('target_formality', 5)
+    target_vibes = targets.get('target_vibes', [])
+    occasion_str = targets.get('occasion', '')
+    preferred_styles = _get_preferred_styles_for_occasion(occasion_str)
+
+    # 1. CLIP embedding retrieval (visual similarity by layer slot)
+    clip_candidates: List[Dict] = []
+    if reference_embedding is not None:
+        clip_candidates = get_matching_items_by_layer(
+            user_id=user_id,
+            layer_position=layer_position,
+            target_embedding=reference_embedding,
+            embedding_type='image',
+            top_k=top_k + len(excluded_item_ids or []),
+        )
+        for item in clip_candidates:
+            item['_retrieval_source'] = 'clip'
+
+    # 2. Semantic soft-filter retrieval (formality + vibes by layer slot)
+    semantic_candidates = get_semantic_candidates_by_layer(
+        user_id=user_id,
+        layer_position=layer_position,
+        styles=preferred_styles,
+        vibes=target_vibes,
+        formality_min=max(1, target_formality - 2),
+        formality_max=min(10, target_formality + 2),
+        limit=20,
+    )
+    for item in semantic_candidates:
+        item['_retrieval_source'] = 'semantic'
+
+    logger.debug(
+        f"[LAYER:{layer_position}] {len(clip_candidates)} clip + "
+        f"{len(semantic_candidates)} semantic candidates"
+    )
+
+    return merge_and_score_candidates(
+        clip_candidates, semantic_candidates, targets,
+        excluded_ids=excluded_item_ids,
+        user_profile=user_profile,
+    )
+
+
+def resolve_pick_one(
+    pick_one_slots: List[str],
+    layer_candidates: Dict[str, List[Dict]],
+    targets: Dict,
+) -> Optional[str]:
+    """
+    From a mutually-exclusive slot group, return the one whose top candidate
+    has the highest composite_score.
+
+    Used for Hot weather's [under, base] pick_one: if the user has a tank top
+    scoring 0.82 and a tee scoring 0.71, the tank slot wins and the tee pool
+    is dropped from the composition.
+
+    Args:
+        pick_one_slots:   List of slot names that are mutually exclusive.
+        layer_candidates: Per-slot candidate lists (from get_candidates_for_layer).
+        targets:          Outfit targets (not used directly but passed for context).
+
+    Returns:
+        Winning slot name, or None if no slot has any candidates.
+    """
+    best_slot: Optional[str] = None
+    best_score: float = -1.0
+    for slot in pick_one_slots:
+        pool = layer_candidates.get(slot, [])
+        if pool:
+            top_score = pool[0].get('composite_score', 0.0)
+            if top_score > best_score:
+                best_score = top_score
+                best_slot = slot
+    if best_slot:
+        logger.debug(f"[PICK_ONE] winner={best_slot!r} (score={best_score:.3f}) "
+                     f"from {pick_one_slots}")
+    return best_slot
+
+
+def resolve_anchor_with_layers(
+    anchor_item: Dict,
+    layer_candidates: Dict[str, List[Dict]],
+    rules: Dict,
+) -> Tuple[Dict[str, List[Dict]], Dict]:
+    """
+    Lock an anchor item into its layer slot so Phase 1 cross-product treats it
+    as the fixed choice for that position.
+
+    Returns:
+        updated_candidates: layer_candidates with anchor's slot replaced by [anchor_item].
+        updated_rules:      rules with anchor's slot removed from required/suggested/optional
+                            (it's already resolved — no need to cross-product it).
+    """
+    anchor_layer = anchor_item.get('layer_position', 'base')
+
+    # Ensure composite_score exists on anchor for consistent downstream scoring
+    if 'composite_score' not in anchor_item:
+        anchor_item['composite_score'] = anchor_item.get('anchor_score', 0.5)
+
+    updated_candidates = dict(layer_candidates)
+    updated_candidates[anchor_layer] = [anchor_item]
+
+    # Remove anchor's slot from rule lists so cross_product_required doesn't
+    # fetch a competing pool for it
+    def _remove(slot_list: List[str]) -> List[str]:
+        return [s for s in slot_list if s != anchor_layer]
+
+    updated_rules = {
+        # Keep anchor slot IN required — it has exactly one candidate (the anchor)
+        # so cross_product_required will pin it without combinatorial explosion.
+        # Only remove anchor from suggested/optional/pick_one (no competing pool).
+        'required':  rules.get('required', [])[:],
+        'suggested': _remove(rules.get('suggested', [])),
+        'optional':  _remove(rules.get('optional', [])),
+        'pick_one':  _remove(rules.get('pick_one', [])),
+        'excluded':  rules.get('excluded', []),
+        '_anchor_slot': anchor_layer,
+    }
+
+    logger.debug(
+        f"[ANCHOR→LAYERS] locked {anchor_item.get('item_id', 'unknown')[:8]} "
+        f"into slot={anchor_layer!r}, updated required={updated_rules['required']}"
+    )
+    return updated_candidates, updated_rules
+
+
+def cross_product_required(
+    required_slots: List[str],
+    layer_candidates: Dict[str, List[Dict]],
+    targets: Dict,
+    user_profile: Optional[Dict] = None,
+    max_per_slot: int = 3,
+) -> List[Dict]:
+    """
+    Phase 1 composition: enumerate all combinations across required layer slots,
+    score each combo, return sorted list of outfit cores.
+
+    With max_per_slot=3 and 3 required slots (base × bottom × feet) this is
+    at most 3³ = 27 score calls — well within O(n³) budget.
+
+    Args:
+        required_slots:   Layer positions that MUST be filled (e.g. ['base','bottom','feet']).
+        layer_candidates: Dict mapping slot → scored candidate list.
+        targets:          Outfit targets for scoring.
+        user_profile:     User profile for personalised scoring.
+        max_per_slot:     Max candidates to cross-product per slot (default 3).
+
+    Returns:
+        List of outfit-core dicts sorted by composite_score descending.
+        Each dict: {items, item_details, layer_roles, composite_score, target_scores}
+    """
+    up = user_profile or {}
+
+    # Gather top N per slot; skip slots with zero candidates (graceful degradation)
+    slot_pools: Dict[str, List[Dict]] = {}
+    filled_slots: List[str] = []
+    for slot in required_slots:
+        pool = layer_candidates.get(slot, [])[:max_per_slot]
+        if pool:
+            slot_pools[slot] = pool
+            filled_slots.append(slot)
+        else:
+            logger.warning(f"[CROSS_PRODUCT] required slot '{slot}' has no candidates — gap signal emitted")
+
+    if not filled_slots:
+        return []
+
+    outfit_cores: List[Dict] = []
+    for combo in itertools.product(*[slot_pools[s] for s in filled_slots]):
+        items = list(combo)
+        outfit_score = score_outfit_against_targets(items, targets, up)
+        outfit_cores.append({
+            'items':         [i['item_id'] for i in items],
+            'item_details':  items,
+            'layer_roles':   {i['item_id']: i.get('layer_position', filled_slots[idx])
+                              for idx, i in enumerate(items)},
+            'composite_score': outfit_score['composite_score'],
+            'target_scores':   outfit_score,
+            '_filled_slots':   filled_slots,
+            '_missing_slots':  [s for s in required_slots if s not in slot_pools],
+        })
+
+    outfit_cores.sort(key=lambda x: x['composite_score'], reverse=True)
+    logger.debug(
+        f"[CROSS_PRODUCT] {len(outfit_cores)} cores from "
+        f"{[len(slot_pools[s]) for s in filled_slots]} pools × slots {filled_slots}"
+    )
+    return outfit_cores
+
+
+def get_flex_candidates(
+    user_id: str,
+    target_slot: str,
+    targets: Dict,
+    reference_embedding: Optional[List] = None,
+    user_profile: Optional[Dict] = None,
+) -> List[Dict]:
+    """
+    Find items from adjacent layer positions that can flex into target_slot.
+
+    Applied when a required slot has no candidates (gap recovery). Uses FLEX_RULES
+    to identify which item types can substitute, then fetches them from their actual
+    layer_position and applies the flex penalty to composite_score.
+
+    Example: if 'mid' slot is empty and FLEX_RULES says 'base' items can flex into 'mid'
+    with a 0.10 penalty, this returns base-layer items with score -= 0.10.
+
+    Args:
+        user_id:            User to search.
+        target_slot:        The layer slot that needs filling (e.g. 'mid').
+        targets:            Outfit targets for scoring.
+        reference_embedding: Optional CLIP embedding for similarity search.
+        user_profile:       User profile for personalised scoring.
+
+    Returns:
+        List[Dict] of flex candidates with composite_score adjusted for penalty.
+    """
+    from services.clothing_taxonomy import FLEX_RULES, NO_FLEX
+
+    # Identify source slots that have items which can flex into target_slot
+    # FLEX_RULES: {item_type: [(target_position, penalty), ...]}
+    # We need the reverse: given target_slot, which (source_slot, penalty) pairs exist?
+    # Use a heuristic: the nearby slots per taxonomy order
+    LAYER_ORDER = ['under', 'base', 'mid', 'outer']
+    idx = LAYER_ORDER.index(target_slot) if target_slot in LAYER_ORDER else -1
+
+    flex_sources: List[Tuple[str, float]] = []
+    if idx > 0:
+        flex_sources.append((LAYER_ORDER[idx - 1], 0.10))   # layer below can stretch up
+    if idx >= 0 and idx < len(LAYER_ORDER) - 1:
+        flex_sources.append((LAYER_ORDER[idx + 1], 0.10))   # layer above can stretch down
+
+    flex_candidates: List[Dict] = []
+    for source_slot, penalty in flex_sources:
+        pool = get_candidates_for_layer(
+            user_id=user_id,
+            layer_position=source_slot,
+            targets=targets,
+            reference_embedding=reference_embedding,
+            top_k=5,
+            user_profile=user_profile,
+        )
+        for item in pool:
+            # Skip NO_FLEX item types
+            item_type = (item.get('semantic_data') or {}).get('base_type', '')
+            if item_type in NO_FLEX:
+                continue
+            item = dict(item)  # copy to avoid mutating pool
+            item['composite_score'] = round(item.get('composite_score', 0.5) - penalty, 4)
+            item['_flex_from'] = source_slot
+            item['_flex_penalty'] = penalty
+            flex_candidates.append(item)
+
+    flex_candidates.sort(key=lambda x: x.get('composite_score', 0.0), reverse=True)
+    logger.debug(
+        f"[FLEX] {len(flex_candidates)} flex candidates for slot '{target_slot}' "
+        f"from sources {[s for s, _ in flex_sources]}"
+    )
+    return flex_candidates
+
+
+# Slot → (human label, example items, suggested Mart search query)
+_GAP_SLOT_META: Dict[str, Tuple[str, str, str]] = {
+    'under':  ('Base Layer',       'undershirt, thermal, tank top',          'thermal undershirt long sleeve base layer'),
+    'base':   ('Top',              't-shirt, shirt, blouse, henley',          't-shirt shirt casual top'),
+    'mid':    ('Mid Layer',        'sweater, hoodie, cardigan',               'sweater cardigan hoodie'),
+    'outer':  ('Outer Layer',      'jacket, coat, blazer',                    'jacket coat outer layer'),
+    'bottom': ('Bottoms',          'pants, jeans, skirt, shorts',             'pants jeans casual bottoms'),
+    'full':   ('Dress / Jumpsuit', 'dress or jumpsuit',                       'casual dress jumpsuit'),
+    'feet':   ('Shoes',            'sneakers, boots, loafers',                'shoes sneakers casual footwear'),
+    'accent': ('Accessory',        'bag, scarf, hat, belt',                   'accessories bag scarf'),
+}
+
+
+def build_gaps_detected(gap_slots: List[str], weather: str) -> List[Dict]:
+    """
+    Convert raw gap slot names into structured gap signals suitable for the API
+    response and frontend display.
+
+    Each entry includes:
+    - slot:         layer_position key
+    - label:        human-readable name ("Outer Layer")
+    - examples:     comma-separated item examples
+    - mart_query:   suggested Mart search string
+    - weather:      weather tier that triggered this gap
+    - message:      one-sentence display string for the frontend
+    """
+    result = []
+    for slot in gap_slots:
+        label, examples, mart_query = _GAP_SLOT_META.get(
+            slot, (slot.title(), '', slot)
+        )
+        result.append({
+            'slot':       slot,
+            'label':      label,
+            'examples':   examples,
+            'mart_query': mart_query,
+            'weather':    weather,
+            'message':    (
+                f"{'An' if label[0:1].lower() in 'aeiou' else 'A'} {label.lower()} "
+                f"would complete this outfit for {weather} weather. Try: {examples}."
+            ),
+        })
+    return result
+
+
+# =============================================================================
 # OUTFIT GENERATION
 # =============================================================================
 
@@ -2790,362 +3226,405 @@ def create_outfit(
                 logger.warning(f"[ANCHOR] No items found in category {anchor_category}, falling back")
                 anchor_type = None
     
-    # Step 4: Get candidate items per category based on layers
-    # Only fetch categories specified in targets['layers']
-    all_required_categories = set()
-    if targets['layers'].get('top', True):
-        all_required_categories.add('top')
-    if targets['layers'].get('bottom', True):
-        all_required_categories.add('pants')
-    if targets['layers'].get('shoes', True):
-        all_required_categories.add('shoes')
-    
-    # Determine which categories still need items (exclude locked ones)
-    categories_to_fetch = list(all_required_categories - set(locked_items.keys()))
-    
-    # Weather-based item filtering (hard constraints)
-    target_weather = targets.get('weather', 'Mild')
-    
-    def is_weather_appropriate(item: Dict, weather: str) -> bool:
-        """Filter out items that are completely inappropriate for the weather."""
-        semantic = item.get('semantic_data', {})
-        base_type = semantic.get('base_type', '').lower()
-        # Fallback chain: display_name -> name (from item) -> base_type
-        display_name = (semantic.get('display_name') or item.get('name') or base_type or '').lower()
-        
-        # Items to exclude in cold weather
-        cold_exclusions = {
-            'shorts', 't-shirt', 'tee', 'tank top', 'tank', 'sleeveless',
-            'sandals', 'flip flops', 'slides', 'open toe', 'short sleeve'
-        }
-        # Items to exclude in hot weather  
-        hot_exclusions = {
-            'coat', 'parka', 'heavy jacket', 'wool', 'fleece', 'puffer',
-            'down jacket', 'heavy boot', 'hiking boot', 'rain boot'
-        }
-        
-        # Check base_type FIRST (most reliable), then display_name
-        check_text = f"{base_type} {display_name}"
-        
-        if weather in ['Cold', 'Cool']:
-            # Exclude shorts, t-shirts, tanks, etc.
-            for excl in cold_exclusions:
-                if excl in check_text:
-                    logger.info(f"Weather filter: excluding '{base_type}' for cold weather (matched: {excl})")
-                    return False
-        elif weather in ['Hot', 'Warm']:
-            # Exclude heavy coats, wool, etc.
-            for excl in hot_exclusions:
-                if excl in check_text:
-                    logger.info(f"Weather filter: excluding '{base_type}' for hot weather (matched: {excl})")
-                    return False
-        return True
-    
-    categories = {}
-    
-    # Add locked items from anchor (already scored and ready)
-    for category, items_or_item in locked_items.items():
-        if isinstance(items_or_item, list):
-            categories[category] = items_or_item
-        else:
-            categories[category] = [items_or_item]
-    
-    # Fetch remaining categories
-    for category in categories_to_fetch:
-        # Fetch more candidates to filter by target alignment
-        # Fetch extra when exclusions exist to compensate for filtered items
-        fetch_count = 10 + len(excluded_item_ids) if excluded_item_ids else 10
+    # Step 4: Get candidate items per LAYER SLOT based on WEATHER_LAYER_RULES
+    # -----------------------------------------------------------------------
+    # Instead of fetching flat category buckets (top/pants/shoes), we now fetch
+    # per-slot from the layer_position index so every retrieval call is
+    # semantically meaningful: "find me a BASE layer", "find me an OUTER layer" etc.
+    #
+    # Slot → category mapping (for backward compat later when building outfits)
+    # under/base/mid/outer → top  | bottom → pants | feet → shoes | accent → accessories
 
-        # 1. CLIP embedding retrieval (existing)
-        clip_candidates = get_matching_items(
-            user_id=user_id,
-            target_embedding=reference_embedding,
-            top_k=fetch_count,
-            category=category
-        )
-        for item in clip_candidates:
-            item['_retrieval_source'] = 'clip'
+    from services.clothing_taxonomy import WEATHER_LAYER_RULES as _WLR_STEP4
 
-        # 2. Semantic pool injection — guarantee semantically appropriate items
-        #    are in the candidate pool even if FashionCLIP doesn't rank them highly
-        target_vibes = targets.get('target_vibes', [])
-        occasion_str = targets.get('occasion', '')
-        target_formality = targets.get('target_formality', 5)
-        preferred_styles = _get_preferred_styles_for_occasion(occasion_str)
+    _weather = targets.get('weather', 'Mild')
+    _rules = targets.get('weather_layer_rules', _WLR_STEP4.get(_weather, _WLR_STEP4['Mild']))
 
-        semantic_candidates = get_semantic_candidates(
-            user_id=user_id,
-            category=category,
-            styles=preferred_styles,
-            vibes=target_vibes,
-            formality_min=max(1, target_formality - 2),
-            formality_max=min(10, target_formality + 2),
-            limit=20
-        )
-        for item in semantic_candidates:
-            item['_retrieval_source'] = 'semantic'
+    _required_slots  = list(_rules.get('required', []))
+    _suggested_slots = list(_rules.get('suggested', []))
+    _optional_slots  = list(_rules.get('optional', []))
+    _pick_one_slots  = list(_rules.get('pick_one', []))
+    _excluded_slots  = set(_rules.get('excluded', []))
 
-        # 3. Union and dedup (CLIP candidates take priority for similarity score)
-        # Use median CLIP similarity for semantic-only items — makes them competitive
-        # without advantaging/disadvantaging them on the similarity axis.
-        clip_sims = sorted([item.get('similarity', 0) for item in clip_candidates])
-        median_sim = clip_sims[len(clip_sims) // 2] if clip_sims else 0.5
+    # Collect user outfit history ONCE (needed for variability + anchor-type scoring)
+    user_outfits = get_user_outfits(user_id, limit=20) if user_id else []
 
-        seen_ids = {str(item.get('item_id', '')) for item in clip_candidates}
-        candidates = list(clip_candidates)
-        semantic_new = 0
-        for item in semantic_candidates:
-            item_id_str = str(item.get('item_id', ''))
-            if item_id_str not in seen_ids:
-                item['similarity'] = median_sim
-                candidates.append(item)
-                seen_ids.add(item_id_str)
-                semantic_new += 1
-
-        logger.info(
-            f"[RETRIEVAL] {category}: {len(clip_candidates)} clip + "
-            f"{len(semantic_candidates)} semantic ({semantic_new} new) "
-            f"-> {len(candidates)} merged (median_sim={median_sim:.3f})"
-        )
-
-        # Filter out excluded items (for refinement - "show me something different")
-        if excluded_item_ids:
-            original_count = len(candidates)
-            candidates = [item for item in candidates if item.get('item_id') not in excluded_item_ids]
-            if original_count > len(candidates):
-                logger.info(f"[USER:{user_id[:8]}] Excluded {original_count - len(candidates)} items from {category} for refinement")
-        
-        # FIRST: Hard filter by weather appropriateness
-        weather_appropriate = [item for item in candidates if is_weather_appropriate(item, target_weather)]
-        
-        if not weather_appropriate and candidates:
-            # Fallback: if no weather-appropriate items, log warning and use all
-            logger.warning(f"[USER:{user_id[:8]}] No weather-appropriate {category} found, using all candidates")
-            weather_appropriate = candidates
-        
-        # Get user outfit history for anchor type classification
-        user_outfits = get_user_outfits(user_id, limit=20) if user_id else []
-
-        # VARIABILITY: Build set of item IDs from recent outfits for recency penalty
-        recent_outfit_item_ids = set()
-        if USE_OUTFIT_VARIABILITY and user_outfits:
-            cutoff = datetime.now() - timedelta(days=VARIABILITY_LOOKBACK_DAYS)
-
-            for outfit in user_outfits:
-                created_at = outfit.get('created_at')
-                if not created_at:
+    # VARIABILITY: Build set of item IDs from recent outfits for recency penalty
+    recent_outfit_item_ids: set = set()
+    if USE_OUTFIT_VARIABILITY and user_outfits:
+        cutoff = datetime.now() - timedelta(days=VARIABILITY_LOOKBACK_DAYS)
+        for _outfit in user_outfits:
+            _created_at = _outfit.get('created_at')
+            if not _created_at:
+                continue
+            if isinstance(_created_at, str):
+                try:
+                    _created_at = datetime.fromisoformat(_created_at.replace('Z', '+00:00'))
+                except (ValueError, TypeError):
                     continue
+            if hasattr(_created_at, 'replace'):
+                _created_at = _created_at.replace(tzinfo=None)
+            if _created_at >= cutoff:
+                for _item_id in _outfit.get('item_ids', []):
+                    if _item_id:
+                        recent_outfit_item_ids.add(str(_item_id))
+        if recent_outfit_item_ids:
+            logger.info(
+                f"[VARIABILITY] Found {len(recent_outfit_item_ids)} items "
+                f"from outfits in last {VARIABILITY_LOOKBACK_DAYS} days"
+            )
 
-                # Handle both datetime and string formats
-                if isinstance(created_at, str):
-                    try:
-                        created_at = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
-                    except (ValueError, TypeError):
-                        continue
+    # All slots we need to fill (required + suggested + optional + pick_one, minus excluded)
+    _all_active_slots = (
+        set(_required_slots) | set(_suggested_slots) |
+        set(_optional_slots) | set(_pick_one_slots)
+    ) - _excluded_slots
 
-                # Remove timezone for comparison
-                if hasattr(created_at, 'replace'):
-                    created_at = created_at.replace(tzinfo=None)
+    # Start with locked items from anchor pre-resolved above
+    # Keys in locked_items are CATEGORIES ('top', 'pants', 'shoes'), not layer slots.
+    # Convert them so resolve_anchor_with_layers can match by layer_position.
+    layer_candidates: Dict[str, List[Dict]] = {}
 
-                if created_at >= cutoff:
-                    for item_id in outfit.get('item_ids', []):
-                        if item_id:
-                            recent_outfit_item_ids.add(str(item_id))
+    # For each locked (anchor) item, grab its actual layer_position from the item dict
+    _locked_layer_slots: set = set()
+    for _cat, _locked in locked_items.items():
+        _locked_list = _locked if isinstance(_locked, list) else [_locked]
+        for _lk_item in _locked_list:
+            _lk_slot = _lk_item.get('layer_position') or (
+                'outer' if _cat == 'outerwear' else
+                'bottom' if _cat in ('pants', 'skirt', 'shorts') else
+                'feet'   if _cat == 'shoes' else
+                'base'
+            )
+            layer_candidates.setdefault(_lk_slot, [])
+            if _lk_item not in layer_candidates[_lk_slot]:
+                layer_candidates[_lk_slot].append(_lk_item)
+            _locked_layer_slots.add(_lk_slot)
 
-            if recent_outfit_item_ids:
-                logger.info(f"[VARIABILITY] Found {len(recent_outfit_item_ids)} items from outfits in last {VARIABILITY_LOOKBACK_DAYS} days")
+    # If we have an anchor item, lock it using resolve_anchor_with_layers.
+    # Use the resolved item dict (from locked_items), NOT the raw anchor spec dict.
+    _resolved_anchor_item = None
+    if anchor and 'item_id' in anchor and resolved_anchor_item_id:
+        # Find the full item dict that was placed into locked_items earlier
+        for _cat, _locked in locked_items.items():
+            _locked_list = _locked if isinstance(_locked, list) else [_locked]
+            for _lk in _locked_list:
+                if str(_lk.get('item_id')) == str(resolved_anchor_item_id):
+                    _resolved_anchor_item = _lk
+                    break
+            if _resolved_anchor_item:
+                break
 
-        # Classify each candidate's anchor type and calculate dimensional boldness
-        for item in weather_appropriate:
-            item['anchor_type'] = classify_anchor_type(item, user_outfits)
-            item['dimensional_boldness'] = calculate_item_boldness(item)
-            item['boldness'] = get_overall_boldness(item['dimensional_boldness'])  # Scalar for backward compat
-        
-        # Get anchor's dimensional boldness if available
-        anchor_boldness = None
-        if anchor and 'item_id' in anchor:
-            anchor_boldness = calculate_item_boldness(anchor)
-        
-        # DIRECTION-BASED FILTERING: Apply constraints based on anchor direction
-        anchor_direction = anchor.get('direction', 'elevated') if anchor else 'elevated'
-        
-        if anchor_type and anchor_direction:
-            if anchor_direction == 'safe':
-                # SAFE: Everything else neutral, restrained (filter out boldness)
-                max_boldness = 0.3  # Low threshold
-                safe_candidates = [i for i in weather_appropriate if i['boldness'] <= max_boldness]
-                
-                if safe_candidates:
-                    logger.info(f"[DIRECTION: SAFE] Filtered {len(weather_appropriate)} → {len(safe_candidates)} low-boldness items")
-                    weather_appropriate = safe_candidates
-                else:
-                    logger.warning(f"[DIRECTION: SAFE] No low-boldness items found, using all")
-            
-            elif anchor_direction == 'elevated':
-                # ELEVATED: Allow ONE secondary element of interest in DIFFERENT dimension
-                # Per spec: "bold in exactly one dimension (not the same as anchor)"
-                base_items = [i for i in weather_appropriate if i['anchor_type'] == 'base']
-                
-                # If we have anchor boldness, find items bold in DIFFERENT dimension
-                elevated_items = []
-                if anchor_boldness:
-                    # Find anchor's bold dimension(s)
-                    anchor_bold_dims = {dim for dim, score in anchor_boldness.items() if score > 0.6}
-                    
-                    for item in weather_appropriate:
-                        item_bold_dims = {dim for dim, score in item['dimensional_boldness'].items() if score > 0.6}
-                        
-                        # Item is elevated if bold in different dimension than anchor
-                        if item_bold_dims and not (item_bold_dims & anchor_bold_dims):
-                            elevated_items.append(item)
-                else:
-                    # No anchor boldness info - use moderate boldness heuristic
-                    elevated_items = [i for i in weather_appropriate if 0.3 < i['boldness'] <= 0.6]
-                
-                # Mix: mostly base, with elevated items for interest
-                if elevated_items and base_items:
-                    logger.info(f"[DIRECTION: ELEVATED] Mixing {len(base_items)} base + {len(elevated_items)} cross-dimensional items")
-                    weather_appropriate = base_items + elevated_items[:3]
-                elif base_items:
-                    weather_appropriate = base_items
-            
-            elif anchor_direction == 'experimental':
-                # EXPERIMENTAL: Intentional tension via cross-dimensional boldness
-                # Calculate tension score and boost items with high tension
-                if anchor_boldness:
-                    for item in weather_appropriate:
-                        tension = calculate_tension_score(anchor_boldness, item['dimensional_boldness'])
-                        item['tension_score'] = tension
-                        # Boost combined score by tension (per spec: 0.25 * tension_score)
-                        # We'll apply this later in combined score calculation
-                    
-                    logger.info(f"[DIRECTION: EXPERIMENTAL] Calculated tension for {len(weather_appropriate)} items")
-                else:
-                    logger.info(f"[DIRECTION: EXPERIMENTAL] Allowing all {len(weather_appropriate)} items (no tension scoring)")
-        
-        # Score each candidate against targets (with user profile for personalization)
-        scored_candidates = []
-        for item in weather_appropriate:
-            target_score = score_item_against_targets(item, targets, user_profile)
-            item['target_score'] = target_score
+    if _resolved_anchor_item:
+        layer_candidates, _rules = resolve_anchor_with_layers(_resolved_anchor_item, layer_candidates, _rules)
+        # Update slot lists to reflect anchor removal
+        _required_slots  = list(_rules.get('required', []))
+        _suggested_slots = list(_rules.get('suggested', []))
+        _optional_slots  = list(_rules.get('optional', []))
+        _pick_one_slots  = list(_rules.get('pick_one', []))
+        _locked_layer_slots.add(_rules.get('_anchor_slot', 'base'))
 
-            # Combined score: target alignment is MORE important than FashionCLIP similarity
-            # Similarity helps find visually relevant items, but target scoring ensures
-            # they actually fit the occasion/weather/formality requirements
-            sim_score = item.get('similarity', 0.5)
-            combined = (0.2 * sim_score) + (0.8 * target_score['composite_score'])
+    # Fetch candidates for each active slot we don't already have locked
+    _slots_to_fetch = _all_active_slots - _locked_layer_slots
 
-            # VARIABILITY: Apply item-level recency penalty (ensures variety in candidate pool)
-            # This is CRITICAL - recency must affect item selection, not just outfit scoring
-            if USE_OUTFIT_VARIABILITY and user_outfits:
-                item_recency = calculate_item_recency_penalty(
-                    item.get('item_id', ''),
+    _anchor_for_scoring = _resolved_anchor_item or anchor
+    anchor_direction = _anchor_for_scoring.get('direction', 'elevated') if anchor else 'elevated'
+    anchor_boldness  = calculate_item_boldness(_anchor_for_scoring) if _resolved_anchor_item else None
+
+    for _slot in sorted(_slots_to_fetch):  # sorted for deterministic ordering
+        pool = get_candidates_for_layer(
+            user_id=user_id,
+            layer_position=_slot,
+            targets=targets,
+            reference_embedding=reference_embedding,
+            top_k=10 + len(excluded_item_ids or []),
+            excluded_item_ids=excluded_item_ids,
+            user_profile=user_profile,
+        )
+
+        # Annotate with anchor-type / boldness for direction-based filtering
+        for _item in pool:
+            _item['anchor_type'] = classify_anchor_type(_item, user_outfits)
+            _item['dimensional_boldness'] = calculate_item_boldness(_item)
+            _item['boldness'] = get_overall_boldness(_item['dimensional_boldness'])
+
+        # Direction-based filtering (reuse existing anchor direction logic)
+        if anchor_type and anchor_direction == 'safe':
+            pool = [i for i in pool if i['boldness'] <= 0.3] or pool
+        elif anchor_type and anchor_direction == 'elevated' and anchor_boldness:
+            anchor_bold_dims = {d for d, s in anchor_boldness.items() if s > 0.6}
+            base_pool = [i for i in pool if i['anchor_type'] == 'base']
+            elev_pool  = [i for i in pool
+                          if {d for d, s in i['dimensional_boldness'].items() if s > 0.6}
+                          and not ({d for d, s in i['dimensional_boldness'].items() if s > 0.6} & anchor_bold_dims)]
+            pool = (base_pool + elev_pool[:3]) if (base_pool and elev_pool) else (base_pool or pool)
+        elif anchor_type and anchor_direction == 'experimental' and anchor_boldness:
+            for _item in pool:
+                _item['tension_score'] = calculate_tension_score(anchor_boldness, _item['dimensional_boldness'])
+                _item['composite_score'] = round(_item.get('composite_score', 0.5) + 0.25 * _item['tension_score'], 4)
+            pool.sort(key=lambda x: x.get('composite_score', 0.0), reverse=True)
+
+        # Variability: apply recency penalty to composite_score
+        if USE_OUTFIT_VARIABILITY and recent_outfit_item_ids:
+            for _item in pool:
+                _penalty = calculate_item_recency_penalty(
+                    _item.get('item_id', ''),
                     user_outfits,
                     half_life_days=3.0,
-                    max_penalty=0.15
+                    max_penalty=0.15,
                 )
-                if item_recency > 0:
-                    combined -= item_recency
-                    item['_recency_penalty'] = item_recency
+                if _penalty > 0:
+                    _item['composite_score'] = round(_item.get('composite_score', 0.5) - _penalty, 4)
+                    _item['_recency_penalty'] = _penalty
+            pool.sort(key=lambda x: x.get('composite_score', 0.0), reverse=True)
 
-            # EXPERIMENTAL MODE: Add tension bonus (per spec Section 6)
-            if anchor_direction == 'experimental' and 'tension_score' in item:
-                tension_bonus = 0.25 * item['tension_score']
-                combined += tension_bonus
-                logger.debug(f"[TENSION BOOST] {item.get('item_id', 'unknown')[:8]}: "
-                           f"+{tension_bonus:.2f} (tension={item['tension_score']:.2f})")
+        # Gap recovery: if pool empty, try flex candidates from adjacent slots
+        if not pool:
+            logger.warning(f"[GAP] No candidates for slot '{_slot}' — trying flex recovery")
+            pool = get_flex_candidates(user_id, _slot, targets, reference_embedding, user_profile)
+            if not pool:
+                logger.warning(f"[GAP] Slot '{_slot}' unresolvable — outfit may be missing this layer")
 
-            item['combined_score'] = combined
-
-            scored_candidates.append(item)
-
-        # Sort by combined score and take top candidates
-        scored_candidates.sort(key=lambda x: x['combined_score'], reverse=True)
-
-        # VARIABILITY: Use weighted sampling instead of deterministic top-3
-        # This introduces variety while still favoring high-scoring items
-        if USE_OUTFIT_VARIABILITY and len(scored_candidates) > 3:
-            top_pool = scored_candidates[:7]  # Sample from top 7
-            categories[category] = weighted_sample(top_pool, k=3, score_key='combined_score')
-            logger.debug(f"[VARIABILITY] {category}: sampled 3 from top 7 candidates")
+        # Variability sampling: top-7 weighted sample → keep 3
+        if USE_OUTFIT_VARIABILITY and len(pool) > 3:
+            layer_candidates[_slot] = weighted_sample(pool[:7], k=3, score_key='composite_score')
         else:
-            categories[category] = scored_candidates[:3]
-        
-        if categories[category]:
-            logger.info(f"[USER:{user_id[:8]}] {category}: {len(categories[category])} candidates "
-                       f"(top score: {categories[category][0]['combined_score']:.2f}, "
-                       f"filtered {len(candidates) - len(weather_appropriate)} weather-inappropriate)")
-    
-    # Ensure we have required categories
-    if 'top' not in categories:
-        categories['top'] = []
-    if 'pants' not in categories:
-        categories['pants'] = []
-    
-    # Step 5: Build candidate outfits with target-aware scoring
-    candidate_outfits = []
-    
-    for upper in categories.get('top', []):
-        for lower in categories.get('pants', []):
-            # Check for too many statement pieces (conflict detection)
-            conflict_warning = detect_too_many_anchors([upper, lower], threshold=1)
-            if conflict_warning:
-                logger.debug(f"[CONFLICT] {conflict_warning} - skipping combination")
-                continue  # Skip this combination
-            
-            # Score the outfit combination against targets (with user profile for personalization)
-            outfit_score = score_outfit_against_targets([upper, lower], targets, user_profile)
-            
-            # Skip if coherence is too low
-            if outfit_score['coherence_score'] < 0.5:
-                continue
-            
-            # Get tones for display
-            upper_tone = upper.get('semantic_data', {}).get('tone', 'neutral')
-            lower_tone = lower.get('semantic_data', {}).get('tone', 'neutral')
-            
+            layer_candidates[_slot] = pool[:3]
+
+        if layer_candidates.get(_slot):
+            logger.info(
+                f"[LAYER:{_slot}] {len(layer_candidates[_slot])} candidates "
+                f"(top score: {layer_candidates[_slot][0].get('composite_score', 0):.3f})"
+            )
+
+    # Handle pick_one slots — select the single best slot, discard others
+    if _pick_one_slots:
+        _winner = resolve_pick_one(_pick_one_slots, layer_candidates, targets)
+        if _winner:
+            for _losers in _pick_one_slots:
+                if _losers != _winner:
+                    layer_candidates.pop(_losers, None)
+            # Move winner into required so cross_product includes it
+            if _winner not in _required_slots:
+                _required_slots.append(_winner)
+        else:
+            # No winner — promote first pick_one slot so it gap-signals
+            _fallback = _pick_one_slots[0]
+            if _fallback not in _required_slots:
+                _required_slots.append(_fallback)
+            logger.warning(
+                f"[PICK_ONE] No winner from {_pick_one_slots} — "
+                f"promoted '{_fallback}' to required for gap signalling"
+            )
+        logger.info(f"[PICK_ONE] winner={_winner!r} from {_pick_one_slots}")
+
+    # Emit gap signals for required slots that have no candidates
+    _gap_slots = [s for s in _required_slots if not layer_candidates.get(s)]
+    if _gap_slots:
+        logger.warning(
+            f"[GAP_SIGNAL] Required layer slots with no candidates: {_gap_slots}. "
+            f"Consider adding {', '.join(_gap_slots)} items to your closet."
+        )
+
+    # Full-body probe: dresses/jumpsuits run as a parallel composition track.
+    # 'full' is not part of WEATHER_LAYER_RULES (it replaces base+bottom), so
+    # we fetch it here as a side-channel before the separates composition.
+    if 'full' not in _locked_layer_slots and 'full' not in layer_candidates:
+        _full_pool = get_candidates_for_layer(
+            user_id=user_id,
+            layer_position='full',
+            targets=targets,
+            reference_embedding=reference_embedding,
+            top_k=5,
+            excluded_item_ids=excluded_item_ids,
+            user_profile=user_profile,
+        )
+        if _full_pool:
+            layer_candidates['full'] = _full_pool[:3]
+            logger.info(f"[LAYER:full] {len(layer_candidates['full'])} dress/jumpsuit candidates")
+
+    # Step 5: 2-Phase layer-aware composition
+    # -----------------------------------------------------------------------
+    # Phase 1: cross-product of required slots  → scored outfit cores, keep top 10
+    # Phase 2: greedy attach suggested/optional  → final scored outfits
+
+    # Determine what's "required" to combine (includes feet/shoes as required)
+    _all_required_for_cross = _required_slots[:]  # already excludes anchor slot (updated earlier)
+
+    # Cross product required slots → outfit cores
+    outfit_cores = cross_product_required(
+        required_slots=_all_required_for_cross,
+        layer_candidates=layer_candidates,
+        targets=targets,
+        user_profile=user_profile,
+        max_per_slot=3,
+    )
+
+    # Fallback: if no cores (all required slots empty / user closet very sparse)
+    # build a degenerate core from whatever slots we have
+    if not outfit_cores and layer_candidates:
+        _any_slot = next(iter(layer_candidates))
+        _pool = layer_candidates[_any_slot]
+        if _pool:
+            outfit_cores = [{
+                'items':         [_pool[0]['item_id']],
+                'item_details':  [_pool[0]],
+                'layer_roles':   {_pool[0]['item_id']: _any_slot},
+                'composite_score': _pool[0].get('composite_score', 0.5),
+                'target_scores':  {},
+                '_filled_slots':  [_any_slot],
+                '_missing_slots': [s for s in _all_required_for_cross if s != _any_slot],
+            }]
+
+    # Keep top 10 cores for Phase 2
+    top_cores = outfit_cores[:10]
+
+    # Phase 2: greedy attach suggested + optional slots to each core
+    _attach_slots = [s for s in (_suggested_slots + _optional_slots)
+                     if s not in _locked_layer_slots
+                     and layer_candidates.get(s)
+                     and s not in _all_required_for_cross]
+
+    candidate_outfits: List[Dict] = []
+    for core in top_cores:
+        current_items = list(core['item_details'])
+        current_layer_roles = dict(core.get('layer_roles', {}))
+        current_score = core['composite_score']
+
+        # Track which layer_positions are already occupied (to block flex duplicates)
+        _occupied_positions: set = {
+            item.get('layer_position') for item in current_items
+            if item.get('layer_position')
+        }
+
+        for _slot in _attach_slots:
+            slot_pool = layer_candidates.get(_slot, [])
+            best_addon: Optional[Dict] = None
+            best_addon_score: float = current_score + PHASE2_ATTACH_MIN_DELTA
+            for _addon in slot_pool:
+                # Skip if this item's actual layer_position is already in the outfit
+                # (can happen when flex recovery returns items from an adjacent slot)
+                _addon_pos = _addon.get('layer_position') or _addon.get('_flex_from')
+                if _addon_pos and _addon_pos in _occupied_positions:
+                    continue
+                trial = current_items + [_addon]
+                trial_score = score_outfit_against_targets(trial, targets, user_profile)
+                if trial_score['composite_score'] > best_addon_score:
+                    best_addon = _addon
+                    best_addon_score = trial_score['composite_score']
+            if best_addon:
+                current_items.append(best_addon)
+                current_layer_roles[best_addon['item_id']] = _slot
+                current_score = best_addon_score
+                _addon_pos = best_addon.get('layer_position') or best_addon.get('_flex_from')
+                if _addon_pos:
+                    _occupied_positions.add(_addon_pos)
+
+        # Final outfit: re-score complete set
+        final_score = score_outfit_against_targets(current_items, targets, user_profile)
+        candidate_outfits.append({
+            'items':         [i['item_id'] for i in current_items],
+            'item_details':  current_items,
+            'layer_roles':   current_layer_roles,
+            'target_scores': final_score,
+            'composite_score': final_score['composite_score'],
+            'tones': '+'.join(
+                (i.get('semantic_data') or {}).get('tone', 'neutral')
+                for i in current_items
+            ),
+            '_gap_slots': _gap_slots,
+        })
+
+    # --- Full-body (dress/jumpsuit) composition track ---
+    # Builds outfits independently of the separates track and merges into
+    # candidate_outfits so they compete on the same composite_score axis.
+    if layer_candidates.get('full'):
+        # Tights probe: only for Cool/Cold weather
+        _tights_pool: List[Dict] = []
+        if _weather in ('Cool', 'Cold') and layer_candidates.get('bottom'):
+            _tights_pool = [
+                i for i in layer_candidates['bottom']
+                if (i.get('semantic_data') or {}).get('base_type', '')
+                in ('tights', 'stockings', 'leggings')
+            ]
+
+        for _dress in layer_candidates['full']:
+            _dress_items: List[Dict] = [_dress]
+            _dress_roles: Dict[str, str] = {_dress['item_id']: 'full'}
+
+            # outer: optional layer on top of the dress
+            if layer_candidates.get('outer'):
+                _best_outer = max(
+                    layer_candidates['outer'], key=lambda x: x.get('composite_score', 0)
+                )
+                _dress_items.append(_best_outer)
+                _dress_roles[_best_outer['item_id']] = 'outer'
+
+            # bottom_under: tights/leggings in cool/cold weather
+            if _tights_pool:
+                _dress_items.append(_tights_pool[0])
+                _dress_roles[_tights_pool[0]['item_id']] = 'bottom_under'
+
+            # feet: required
+            if layer_candidates.get('feet'):
+                _best_feet = max(
+                    layer_candidates['feet'], key=lambda x: x.get('composite_score', 0)
+                )
+                _dress_items.append(_best_feet)
+                _dress_roles[_best_feet['item_id']] = 'feet'
+
+            # accent: add only if it improves the score
+            if layer_candidates.get('accent'):
+                _best_accent = max(
+                    layer_candidates['accent'], key=lambda x: x.get('composite_score', 0)
+                )
+                _score_with = score_outfit_against_targets(
+                    _dress_items + [_best_accent], targets, user_profile
+                )
+                _score_without = score_outfit_against_targets(_dress_items, targets, user_profile)
+                if _score_with['composite_score'] > _score_without['composite_score']:
+                    _dress_items.append(_best_accent)
+                    _dress_roles[_best_accent['item_id']] = 'accent'
+
+            _dress_final = score_outfit_against_targets(_dress_items, targets, user_profile)
             candidate_outfits.append({
-                'items': [upper['item_id'], lower['item_id']],
-                'item_details': [upper, lower],
-                'target_scores': outfit_score,
-                'composite_score': outfit_score['composite_score'],
-                'tones': f"{upper_tone}+{lower_tone}"
+                'items':           [i['item_id'] for i in _dress_items],
+                'item_details':    _dress_items,
+                'layer_roles':     _dress_roles,
+                'target_scores':   _dress_final,
+                'composite_score': _dress_final['composite_score'],
+                'tones': '+'.join(
+                    (i.get('semantic_data') or {}).get('tone', 'neutral')
+                    for i in _dress_items
+                ),
+                '_gap_slots':      _gap_slots,
+                '_outfit_track':   'full',
             })
-    
-    logger.info(f"[USER:{user_id[:8]}] Generated {len(candidate_outfits)} candidates after target filtering")
-    
+        logger.info(
+            f"[LAYER:full] Added {len(layer_candidates['full'])} dress outfit(s) "
+            f"to candidate pool"
+        )
+
+    logger.info(
+        f"[USER:{user_id[:8]}] {len(candidate_outfits)} layered outfit candidates "
+        f"(weather={_weather}, required={_required_slots}, suggested={_suggested_slots}, "
+        f"gaps={_gap_slots})"
+    )
+
     if not candidate_outfits:
         logger.warning("No compatible outfit combinations found")
         return {
             'error': 'No compatible outfit combinations found',
-            'targets': targets
+            'targets': targets,
+            'gap_slots': _gap_slots,
         }
-    
+
     # Sort by composite score and take top N
     candidate_outfits.sort(key=lambda x: x['composite_score'], reverse=True)
 
-    # Phase 2: Match best shoe to each top-K outfit
-    shoe_candidates = categories.get('shoes', [])
-    if shoe_candidates:
-        for outfit in candidate_outfits[:top_n_candidates * 3]:
-            best_shoe = None
-            best_shoe_score = -1
-            for shoe in shoe_candidates:
-                trial_items = outfit['item_details'] + [shoe]
-                trial_score = score_outfit_against_targets(trial_items, targets, user_profile)
-                if trial_score['composite_score'] > best_shoe_score:
-                    best_shoe = shoe
-                    best_shoe_score = trial_score['composite_score']
-            if best_shoe:
-                outfit['items'].append(best_shoe['item_id'])
-                outfit['item_details'].append(best_shoe)
-                outfit['target_scores'] = score_outfit_against_targets(
-                    outfit['item_details'], targets, user_profile
-                )
-                outfit['composite_score'] = outfit['target_scores']['composite_score']
-        # Re-sort after shoe addition
-        candidate_outfits.sort(key=lambda x: x['composite_score'], reverse=True)
-    
+    # Phase 2 shoe add-on (backward-compat with scorecard path below)
+    # feet slot already handled in layer candidates above — no additional shoe loop needed
+
     # Step 5.5: Pre-filter with scorecard (OPTIONAL - gated by feature flag)
     # Build anchor_item_ids set for recency exemption
     anchor_item_ids = {resolved_anchor_item_id} if resolved_anchor_item_id else set()
@@ -3296,6 +3775,16 @@ def create_outfit(
     logger.info(f"[USER:{user_id[:8]}] ✓ Best outfit: target={best_outfit['target_scores']['composite_score']:.2f}, "
                f"llm={best_outfit['openai_score']}/10, final={best_outfit['final_score']:.2f} in {elapsed:.2f}s")
 
+    # Attach structured gap signals so the API layer can surface them to the frontend
+    _raw_gap_slots = best_outfit.get('_gap_slots', [])
+    if _raw_gap_slots:
+        best_outfit['gaps_detected'] = build_gaps_detected(
+            gap_slots=_raw_gap_slots,
+            weather=targets.get('weather', 'Mild'),
+        )
+    else:
+        best_outfit['gaps_detected'] = []
+
     return best_outfit
 
 
@@ -3390,74 +3879,176 @@ def create_outfit_options(
         if hasattr(reference_embedding, 'tolist'):
             reference_embedding = reference_embedding.tolist()
     
-    # Step 4: Get candidate items per category with filters
+    # Step 4: Get candidate items per layer slot (layer-aware generation)
+    from services.clothing_taxonomy import WEATHER_LAYER_RULES as _WLR_OPT
+    _opt_weather = targets.get('weather', 'Mild')
+    _opt_rules = targets.get('weather_layer_rules', _WLR_OPT.get(_opt_weather, _WLR_OPT['Mild']))
+    _opt_required = list(_opt_rules.get('required', ['base', 'bottom', 'feet']))
+    _opt_suggested = list(_opt_rules.get('suggested', []))
+    _opt_optional  = list(_opt_rules.get('optional', []))
+    _opt_pick_one  = list(_opt_rules.get('pick_one', []))
+    _opt_excluded  = set(_opt_rules.get('excluded', []))
+    _opt_all_slots = (
+        set(_opt_required) | set(_opt_suggested) | set(_opt_optional) | set(_opt_pick_one)
+    ) - _opt_excluded
+
     items_per_category = max(6, num_options + 3)
-    
-    # Extract filters
     exclude_item_ids = set(filters.get('exclude_items', [])) if filters else set()
-    exclude_colors = set(c.lower() for c in filters.get('exclude_colors', [])) if filters else set()
-    
-    categories = {}
-    for category in ['top', 'pants']:
-        candidates = get_matching_items(
+    exclude_colors   = set(c.lower() for c in filters.get('exclude_colors', [])) if filters else set()
+
+    layer_candidates_opt: Dict[str, List[Dict]] = {}
+    for _slot in sorted(_opt_all_slots):
+        pool = get_candidates_for_layer(
             user_id=user_id,
-            target_embedding=reference_embedding,
+            layer_position=_slot,
+            targets=targets,
+            reference_embedding=reference_embedding,
             top_k=items_per_category * 2,
-            category=category
+            excluded_item_ids=list(exclude_item_ids),
+            user_profile=user_profile,
         )
-        
-        # Apply filters and score against targets
-        scored_candidates = []
-        for item in candidates:
-            # Apply exclusion filters
-            if item['item_id'] in exclude_item_ids:
-                continue
-            item_color = item.get('color', '').lower()
-            if item_color in exclude_colors:
-                continue
-            
-            # Score against targets
-            target_score = score_item_against_targets(item, targets, user_profile)
-            item['target_score'] = target_score
-            
-            # Combined score
-            sim_score = item.get('similarity', 0.5)
-            combined = (0.4 * sim_score) + (0.6 * target_score['composite_score'])
-            item['combined_score'] = combined
-            
-            scored_candidates.append(item)
-            
-            if len(scored_candidates) >= items_per_category:
-                break
-        
-        scored_candidates.sort(key=lambda x: x['combined_score'], reverse=True)
-        categories[category] = scored_candidates[:items_per_category]
-    
-    # Step 5: Build candidate outfits with target-aware scoring
+        # Apply colour exclusion filter
+        if exclude_colors:
+            pool = [i for i in pool
+                    if i.get('color', '').lower() not in exclude_colors]
+        pool.sort(key=lambda x: x.get('composite_score', 0.0), reverse=True)
+        layer_candidates_opt[_slot] = pool[:items_per_category]
+
+    # Handle pick_one slots
+    if _opt_pick_one:
+        _opt_winner = resolve_pick_one(_opt_pick_one, layer_candidates_opt, targets)
+        if _opt_winner:
+            for _sl in _opt_pick_one:
+                if _sl != _opt_winner:
+                    layer_candidates_opt.pop(_sl, None)
+            if _opt_winner not in _opt_required:
+                _opt_required.append(_opt_winner)
+        else:
+            _opt_fallback = _opt_pick_one[0]
+            if _opt_fallback not in _opt_required:
+                _opt_required.append(_opt_fallback)
+
+    # Full-body probe (options path)
+    if 'full' not in layer_candidates_opt:
+        _full_pool_opt = get_candidates_for_layer(
+            user_id=user_id,
+            layer_position='full',
+            targets=targets,
+            reference_embedding=reference_embedding,
+            top_k=5,
+            excluded_item_ids=list(exclude_item_ids),
+            user_profile=user_profile,
+        )
+        if _full_pool_opt:
+            layer_candidates_opt['full'] = _full_pool_opt[:3]
+            logger.info(f"[LAYER:full] {len(layer_candidates_opt['full'])} dress/jumpsuit candidates (options path)")
+
+    # Emit gap signals for required slots with no candidates
+    _opt_gap_slots = [s for s in _opt_required if not layer_candidates_opt.get(s)]
+    if _opt_gap_slots:
+        logger.warning(
+            f"[GAP_SIGNAL] Options path — required slots with no candidates: {_opt_gap_slots}"
+        )
+
+    # Step 5: 2-phase layer-aware composition
+    outfit_cores_opt = cross_product_required(
+        required_slots=_opt_required,
+        layer_candidates=layer_candidates_opt,
+        targets=targets,
+        user_profile=user_profile,
+        max_per_slot=min(3, items_per_category),
+    )
+
+    _attach_opt = [s for s in (_opt_suggested + _opt_optional)
+                   if layer_candidates_opt.get(s) and s not in _opt_required]
+
     candidate_outfits = []
-    
-    for upper in categories.get('top', []):
-        for lower in categories.get('pants', []):
-            # Score the outfit combination
-            outfit_score = score_outfit_against_targets([upper, lower], targets, user_profile)
-            
-            # Skip if coherence is too low
-            if outfit_score['coherence_score'] < 0.5:
+    for _core in outfit_cores_opt[:max(num_options * 3, 12)]:
+        _curr_items = list(_core['item_details'])
+        _curr_roles = dict(_core.get('layer_roles', {}))
+        _curr_score = _core['composite_score']
+        _occ_pos: set = {i.get('layer_position') for i in _curr_items if i.get('layer_position')}
+        for _add_slot in _attach_opt:
+            for _addon in layer_candidates_opt.get(_add_slot, []):
+                _addon_pos = _addon.get('layer_position') or _addon.get('_flex_from')
+                if _addon_pos and _addon_pos in _occ_pos:
+                    continue
+                _trial = _curr_items + [_addon]
+                _ts = score_outfit_against_targets(_trial, targets, user_profile)
+                if _ts['composite_score'] > _curr_score:
+                    _curr_items.append(_addon)
+                    _curr_roles[_addon['item_id']] = _add_slot
+                    _curr_score = _ts['composite_score']
+                    if _addon_pos:
+                        _occ_pos.add(_addon_pos)
+                    break  # one best addon per slot
+
+        _final_score = score_outfit_against_targets(_curr_items, targets, user_profile)
+        if _final_score['coherence_score'] < 0.5:
+            continue
+        candidate_outfits.append({
+            'items':         [i['item_id'] for i in _curr_items],
+            'item_details':  _curr_items,
+            'layer_roles':   _curr_roles,
+            'target_scores': _final_score,
+            'composite_score': _final_score['composite_score'],
+            'tones': '+'.join(
+                (i.get('semantic_data') or {}).get('tone', 'neutral') for i in _curr_items
+            ),
+        })
+
+    # --- Full-body (dress/jumpsuit) composition track (options path) ---
+    if layer_candidates_opt.get('full'):
+        _tights_pool_opt: List[Dict] = []
+        if _opt_weather in ('Cool', 'Cold') and layer_candidates_opt.get('bottom'):
+            _tights_pool_opt = [
+                i for i in layer_candidates_opt['bottom']
+                if (i.get('semantic_data') or {}).get('base_type', '')
+                in ('tights', 'stockings', 'leggings')
+            ]
+
+        for _dress_opt in layer_candidates_opt['full']:
+            _do_items: List[Dict] = [_dress_opt]
+            _do_roles: Dict[str, str] = {_dress_opt['item_id']: 'full'}
+
+            if layer_candidates_opt.get('outer'):
+                _do_outer = max(
+                    layer_candidates_opt['outer'], key=lambda x: x.get('composite_score', 0)
+                )
+                _do_items.append(_do_outer)
+                _do_roles[_do_outer['item_id']] = 'outer'
+
+            if _tights_pool_opt:
+                _do_items.append(_tights_pool_opt[0])
+                _do_roles[_tights_pool_opt[0]['item_id']] = 'bottom_under'
+
+            if layer_candidates_opt.get('feet'):
+                _do_feet = max(
+                    layer_candidates_opt['feet'], key=lambda x: x.get('composite_score', 0)
+                )
+                _do_items.append(_do_feet)
+                _do_roles[_do_feet['item_id']] = 'feet'
+
+            _do_final = score_outfit_against_targets(_do_items, targets, user_profile)
+            if _do_final['coherence_score'] < 0.5:
                 continue
-            
-            upper_tone = upper.get('semantic_data', {}).get('tone', 'neutral')
-            lower_tone = lower.get('semantic_data', {}).get('tone', 'neutral')
-            
             candidate_outfits.append({
-                'items': [upper['item_id'], lower['item_id']],
-                'item_details': [upper, lower],
-                'target_scores': outfit_score,
-                'composite_score': outfit_score['composite_score'],
-                'tones': f"{upper_tone}+{lower_tone}"
+                'items':           [i['item_id'] for i in _do_items],
+                'item_details':    _do_items,
+                'layer_roles':     _do_roles,
+                'target_scores':   _do_final,
+                'composite_score': _do_final['composite_score'],
+                'tones': '+'.join(
+                    (i.get('semantic_data') or {}).get('tone', 'neutral') for i in _do_items
+                ),
+                '_outfit_track': 'full',
             })
-    
-    logger.info(f"[USER:{user_id[:8]}] Generated {len(candidate_outfits)} candidates after target filtering")
-    
+
+    logger.info(
+        f"[USER:{user_id[:8]}] {len(candidate_outfits)} layered outfit options "
+        f"(weather={_opt_weather}, required={_opt_required})"
+    )
+
     if not candidate_outfits:
         logger.warning("No compatible outfit combinations found")
         return [{
@@ -3507,7 +4098,15 @@ def create_outfit_options(
     # Step 9: Sort by final score and return top num_options
     scored_outfits.sort(key=lambda x: x.get('final_score', 0), reverse=True)
     final_options = scored_outfits[:num_options]
-    
+
+    # Attach gap signals to each option
+    _opt_gaps = build_gaps_detected(
+        gap_slots=_opt_gap_slots,
+        weather=_opt_weather,
+    ) if _opt_gap_slots else []
+    for _opt in final_options:
+        _opt['gaps_detected'] = _opt_gaps
+
     elapsed = time.time() - start_time
     logger.info(f"[USER:{user_id[:8]}] ✓ Returning {len(final_options)} outfit options in {elapsed:.2f}s")
     for i, opt in enumerate(final_options, 1):

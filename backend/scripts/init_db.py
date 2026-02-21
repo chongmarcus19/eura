@@ -130,14 +130,14 @@ def main():
         
         # Step 3: Verify
         print("\n🔍 Step 3: Verifying tables...")
-        if verify_tables():
-            print("\n" + "=" * 50)
-            print("🎉 Database initialization complete!")
-            print("=" * 50)
-            return 0
-        else:
+        if not verify_tables():
             print("\n⚠️  Initialization completed with warnings")
             return 1
+
+        print("\n" + "=" * 50)
+        print("🎉 Database initialization complete!")
+        print("=" * 50)
+        return 0
     
     except Exception as e:
         print(f"\n❌ Initialization failed: {e}")

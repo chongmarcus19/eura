@@ -157,7 +157,8 @@ class ClosetDatabase:
                  image_embedding: list = None, text_embedding: list = None,
                  semantic_data: dict = None, compress: bool = False,
                  compression_quality: int = 85,
-                 subcategory: str = None, formality: int = None, item_type: str = None) -> str:
+                 subcategory: str = None, formality: int = None,
+                 item_type: str = None, layer_position: str = None) -> str:
         """
         Add clothing item to user's closet with image and embeddings.
         
@@ -198,12 +199,12 @@ class ClosetDatabase:
                 INSERT INTO closet_items 
                 (user_id, category, color, style, season, material, 
                  image_data, display_image_data, image_embedding, text_embedding, semantic_data,
-                 subcategory, formality, item_type)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                 subcategory, formality, item_type, layer_position)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING item_id
             """, (user_id, category, color, style, season, material,
                   image_data, display_image_data, img_emb, txt_emb, Json(semantic_data or {}),
-                  subcategory, formality, item_type))
+                  subcategory, formality, item_type, layer_position))
             return str(cursor.fetchone()['item_id'])
     
     def get_item(self, item_id: str) -> Optional[Dict]:
@@ -271,7 +272,8 @@ class ClosetDatabase:
     def update_item(self, item_id: str, **kwargs) -> bool:
         """Update item attributes"""
         allowed_fields = ['category', 'color', 'style', 'season', 'material',
-                         'image_data', 'display_image_data', 'image_embedding', 'text_embedding', 'semantic_data']
+                         'image_data', 'display_image_data', 'image_embedding', 'text_embedding',
+                         'semantic_data', 'layer_position']
         
         updates = []
         params = []
@@ -467,6 +469,142 @@ class ClosetDatabase:
             cursor.execute(query, params)
             return [dict(row) for row in cursor.fetchall()]
 
+    # ==================== LAYER-AWARE SEARCH ====================
+
+    def search_similar_items_by_layer(
+        self, user_id: str, query_embedding: list,
+        layer_position: str,
+        lifecycle_states: List[str] = None,
+        limit: int = 10
+    ) -> List[Dict]:
+        """
+        Find items similar to query embedding filtered by layer_position instead of category.
+        Same CLIP inner-product similarity as search_similar_items — only the filter column differs.
+        """
+        if lifecycle_states is None:
+            lifecycle_states = ['ACTIVE']
+
+        query = """
+            SELECT item_id, category, subcategory, item_type, layer_position,
+                   color, style, semantic_data,
+                   1 - (image_embedding <#> %s::vector) as similarity
+            FROM closet_items
+            WHERE user_id = %s
+              AND image_embedding IS NOT NULL
+              AND layer_position = %s
+        """
+        params = [query_embedding, user_id, layer_position]
+
+        if lifecycle_states:
+            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            query += f" AND lifecycle_state IN ({placeholders})"
+            params.extend(lifecycle_states)
+
+        query += " ORDER BY image_embedding <#> %s::vector LIMIT %s"
+        params.extend([query_embedding, limit])
+
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            return [dict(row) for row in cursor.fetchall()]
+
+    def search_similar_items_text_by_layer(
+        self, user_id: str, query_embedding: list,
+        layer_position: str,
+        lifecycle_states: List[str] = None,
+        limit: int = 10
+    ) -> List[Dict]:
+        """
+        Find items similar to a text embedding filtered by layer_position.
+        Mirrors search_similar_items_text() — queries text_embedding, not image_embedding.
+        """
+        if lifecycle_states is None:
+            lifecycle_states = ['ACTIVE']
+
+        query = """
+            SELECT item_id, category, subcategory, item_type, layer_position,
+                   color, style, semantic_data,
+                   1 - (text_embedding <#> %s::vector) as similarity
+            FROM closet_items
+            WHERE user_id = %s
+              AND text_embedding IS NOT NULL
+              AND layer_position = %s
+        """
+        params = [query_embedding, user_id, layer_position]
+
+        if lifecycle_states:
+            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            query += f" AND lifecycle_state IN ({placeholders})"
+            params.extend(lifecycle_states)
+
+        query += " ORDER BY text_embedding <#> %s::vector LIMIT %s"
+        params.extend([query_embedding, limit])
+
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            return [dict(row) for row in cursor.fetchall()]
+
+    def search_items_semantic_by_layer(
+        self, user_id: str, layer_position: str,
+        styles: list = None, vibes: list = None,
+        formality_min: int = None, formality_max: int = None,
+        lifecycle_states: list = None, limit: int = 20
+    ) -> List[Dict]:
+        """
+        Find items matching semantic criteria filtered by layer_position instead of category.
+        Same soft OR-matching as search_items_semantic — only the filter column differs.
+        """
+        if lifecycle_states is None:
+            lifecycle_states = ['ACTIVE']
+
+        query = """
+            SELECT item_id, category, subcategory, item_type, layer_position,
+                   color, style, semantic_data
+            FROM closet_items
+            WHERE user_id = %s
+              AND layer_position = %s
+        """
+        params = [user_id, layer_position]
+
+        if lifecycle_states:
+            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            query += f" AND lifecycle_state IN ({placeholders})"
+            params.extend(lifecycle_states)
+
+        soft_conditions = []
+
+        if styles:
+            style_placeholders = ','.join(['%s'] * len(styles))
+            soft_conditions.append(f"LOWER(semantic_data->>'style') IN ({style_placeholders})")
+            params.extend([s.lower() for s in styles])
+
+        if vibes:
+            for vibe in vibes:
+                soft_conditions.append(
+                    "EXISTS (SELECT 1 FROM jsonb_array_elements_text("
+                    "COALESCE(semantic_data->'vibes', '[]'::jsonb)) v "
+                    "WHERE LOWER(v) = %s)"
+                )
+                params.append(vibe.lower())
+
+        if formality_min is not None and formality_max is not None:
+            soft_conditions.append(
+                "COALESCE((semantic_data->>'formality')::int, 5) BETWEEN %s AND %s"
+            )
+            params.extend([formality_min, formality_max])
+
+        if soft_conditions:
+            query += " AND (" + " OR ".join(soft_conditions) + ")"
+
+        query += " LIMIT %s"
+        params.append(limit)
+
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            return [dict(row) for row in cursor.fetchall()]
+
     # ==================== LIFECYCLE STATE MANAGEMENT ====================
 
     def update_lifecycle_state(self, item_id: str, new_state: str) -> Dict:
@@ -605,8 +743,15 @@ class ClosetDatabase:
     def create_outfit(self, user_id: str, item_ids: List[str],
                      score: float = None, event: str = None,
                      reasoning: str = None, context: dict = None,
-                     preview_image: bytes = None) -> str:
-        """Create outfit with associated items and optional preview image"""
+                     preview_image: bytes = None,
+                     layer_roles: dict = None) -> str:
+        """Create outfit with associated items and optional preview image.
+
+        Args:
+            layer_roles: Optional dict mapping item_id -> layer_role string.
+                         e.g. {'abc-123': 'base', 'def-456': 'outer', 'ghi-789': 'bottom'}
+                         If provided, stores layer_role in outfit_items junction table.
+        """
         with self.get_connection() as conn:
             cursor = conn.cursor()
             
@@ -620,10 +765,11 @@ class ClosetDatabase:
             
             # Insert outfit items (junction table)
             for position, item_id in enumerate(item_ids, start=1):
+                role = (layer_roles or {}).get(str(item_id))
                 cursor.execute("""
-                    INSERT INTO outfit_items (outfit_id, item_id, position)
-                    VALUES (%s, %s, %s)
-                """, (outfit_id, item_id, position))
+                    INSERT INTO outfit_items (outfit_id, item_id, position, layer_role)
+                    VALUES (%s, %s, %s, %s)
+                """, (outfit_id, item_id, position, role))
             
             return outfit_id
     
@@ -640,11 +786,22 @@ class ClosetDatabase:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                SELECT item_id FROM outfit_items 
-                WHERE outfit_id = %s 
+                SELECT item_id, layer_role FROM outfit_items
+                WHERE outfit_id = %s
                 ORDER BY position
             """, (outfit_id,))
             return [row['item_id'] for row in cursor.fetchall()]
+
+    def get_outfit_items_with_roles(self, outfit_id: str) -> List[Dict]:
+        """Get outfit items with their layer roles (ordered by position)"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT item_id, layer_role, position FROM outfit_items
+                WHERE outfit_id = %s
+                ORDER BY position
+            """, (outfit_id,))
+            return [dict(row) for row in cursor.fetchall()]
     
     def get_outfit_with_items(self, outfit_id: str) -> Optional[Dict]:
         """Get outfit with full item details"""
@@ -660,7 +817,9 @@ class ClosetDatabase:
                             'color', ci.color,
                             'style', ci.style,
                             'image_path', ci.image_path,
-                            'embedding_path', ci.embedding_path
+                            'embedding_path', ci.embedding_path,
+                            'layer_role', oi.layer_role,
+                            'layer_position', ci.layer_position
                         ) ORDER BY oi.position
                     ) as items
                 FROM outfits o
@@ -677,9 +836,11 @@ class ClosetDatabase:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                SELECT 
+                SELECT
                     o.*,
-                    ARRAY_AGG(oi.item_id ORDER BY oi.position) as item_ids
+                    ARRAY_AGG(oi.item_id ORDER BY oi.position) as item_ids,
+                    json_object_agg(oi.item_id::text, oi.layer_role)
+                        FILTER (WHERE oi.layer_role IS NOT NULL) as layer_roles
                 FROM outfits o
                 LEFT JOIN outfit_items oi ON o.outfit_id = oi.outfit_id
                 WHERE o.user_id = %s

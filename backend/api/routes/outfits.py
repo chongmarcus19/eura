@@ -85,6 +85,7 @@ def item_to_response(item: Dict, base_url: str = "") -> Dict:
         "lastWornDate": str(item['last_worn_date']) if item.get('last_worn_date') else None,
         "isFavorite": item.get('is_favorite', False) or False,
         "tags": semantic_data.get('tags', []) or [],
+        "layerPosition": item.get('layer_position'),
         "createdAt": item['created_at'].isoformat() if item.get('created_at') else datetime.utcnow().isoformat(),
         "updatedAt": item['updated_at'].isoformat() if item.get('updated_at') else datetime.utcnow().isoformat()
     }
@@ -330,6 +331,25 @@ async def create_outfit_endpoint(
     except Exception as e:
         logger.error(f"Failed to generate preview image: {e}")
     
+    # Derive layer_roles from each item's stored layer_position
+    # (item_id → layer_position; fall back to category-based mapping)
+    from services.clothing_taxonomy import derive_layer_position
+    _cat_to_slot = {
+        'outerwear': 'outer', 'top': 'base', 'pants': 'bottom',
+        'skirt': 'bottom', 'shorts': 'bottom', 'dress': 'full',
+        'shoes': 'feet', 'accessories': 'accent', 'bag': 'accent',
+    }
+    layer_roles = {
+        str(item['item_id']): (
+            item.get('layer_position')
+            or derive_layer_position(
+                item.get('category', 'top'),
+                (item.get('semantic_data') or {}).get('type') or item.get('subcategory') or ''
+            )
+        )
+        for item in items
+    }
+    
     # Create outfit with preview
     outfit_id = db.create_outfit(
         user_id=current_user["user_id"],
@@ -341,7 +361,8 @@ async def create_outfit_endpoint(
             "notes": request.notes,
             "tags": request.tags
         },
-        preview_image=preview_image
+        preview_image=preview_image,
+        layer_roles=layer_roles,
     )
     
     # Update additional fields
@@ -407,8 +428,9 @@ async def update_outfit_endpoint(
             detail="Access denied"
         )
     
-    # If updating items, verify ownership
+    # If updating items, verify ownership and collect items for layer derivation
     if request.item_ids:
+        items_for_update = []
         for item_id in request.item_ids:
             item = db.get_item(item_id)
             if not item:
@@ -421,15 +443,30 @@ async def update_outfit_endpoint(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Access denied to one or more items"
                 )
-        
-        # Update outfit items (delete existing, add new)
+            items_for_update.append(item)
+
+        # Derive layer_roles from each item's stored layer_position
+        from services.clothing_taxonomy import derive_layer_position
+        layer_roles = {
+            str(item['item_id']): (
+                item.get('layer_position')
+                or derive_layer_position(
+                    item.get('category', 'top'),
+                    (item.get('semantic_data') or {}).get('type') or item.get('subcategory') or ''
+                )
+            )
+            for item in items_for_update
+        }
+
+        # Update outfit items (delete existing, add new with layer_roles)
         with db.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("DELETE FROM outfit_items WHERE outfit_id = %s", (outfit_id,))
             for position, item_id in enumerate(request.item_ids, start=1):
+                role = layer_roles.get(str(item_id))
                 cursor.execute(
-                    "INSERT INTO outfit_items (outfit_id, item_id, position) VALUES (%s, %s, %s)",
-                    (outfit_id, item_id, position)
+                    "INSERT INTO outfit_items (outfit_id, item_id, position, layer_role) VALUES (%s, %s, %s, %s)",
+                    (outfit_id, item_id, position, role)
                 )
     
     # Update outfit fields
@@ -746,15 +783,20 @@ async def generate_outfit(
                 )
                 
                 if result and not result.get('error') and result.get('items'):
-                    # result['items'] is a list of item dicts with item_id
+                    # result['items'] is a list of full item dicts (see generation.py Step 6.5)
                     outfit_items = result['items']
                     item_ids = [str(item.get('item_id')) for item in outfit_items]
                     
                     # Get full item details from database
+                    # Merge layer_roles back so layer_position is always present
+                    _layer_roles = result.get('layer_roles', {})
                     items = []
                     for item_id in item_ids:
                         item = db.get_item(item_id)
                         if item:
+                            if not item.get('layer_position') and item_id in _layer_roles:
+                                item = dict(item)
+                                item['layer_position'] = _layer_roles[item_id]
                             items.append(item)
                     
                     if items:
@@ -779,7 +821,12 @@ async def generate_outfit(
                             "matchScore": result.get('score', 0.8) * 100,
                             "reasoning": result.get('reasoning', 'AI-generated outfit based on your preferences'),
                             "styleNotes": ', '.join(result.get('strengths', [])) if result.get('strengths') else f'Great choice for {request.occasion}!',
-                            "alternatives": {}
+                            "alternatives": {},
+                            "gapsDetected": result.get('gaps_detected', []),
+                            "gapMessage": (
+                                result['gaps_detected'][0]['message']
+                                if result.get('gaps_detected') else None
+                            ),
                         }
                         suggestions.append(suggestion)
                         

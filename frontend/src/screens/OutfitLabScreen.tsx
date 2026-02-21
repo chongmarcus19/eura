@@ -9,7 +9,7 @@ import { useSidebar } from '../navigation/RootNavigator';
 import { useTheme } from '../theme/ThemeContext';
 import { closetService } from '../services/api/closet.service';
 import { outfitService, deleteOutfit } from '../services/api/outfit.service';
-import { ClothingItem, Outfit, CreateOutfitRequest } from '../services/api/types';
+import { ClothingItem, Outfit, CreateOutfitRequest, LayerPosition, LAYER_DISPLAY_ORDER, LAYER_POSITION_LABELS } from '../services/api/types';
 import { getAccessToken } from '../services/api';
 import { trackOutfitSaved } from '../services/api/tracking.service';
 
@@ -18,10 +18,57 @@ interface OutfitBuildItem {
   id: string;
   name: string;
   category: string;
+  /** Layer position derived from backend (under/base/mid/outer/bottom/full/feet/accent) */
+  layerPosition?: LayerPosition;
+}
+
+/**
+ * Sort outfit items in layer-display order (innermost → outermost) so the
+ * list always reads as a visual stack rather than insertion order.
+ */
+function sortByLayerOrder(items: OutfitBuildItem[]): OutfitBuildItem[] {
+  return [...items].sort((a, b) => {
+    const ai = LAYER_DISPLAY_ORDER.indexOf(a.layerPosition as LayerPosition);
+    const bi = LAYER_DISPLAY_ORDER.indexOf(b.layerPosition as LayerPosition);
+    const aOrder = ai === -1 ? LAYER_DISPLAY_ORDER.length : ai;
+    const bOrder = bi === -1 ? LAYER_DISPLAY_ORDER.length : bi;
+    return aOrder - bOrder;
+  });
+}
+
+/**
+ * Return user-friendly layer label for an item.
+ * Falls back to category string if layer_position not set.
+ */
+function getLayerLabel(item: OutfitBuildItem): string {
+  if (item.layerPosition && LAYER_POSITION_LABELS[item.layerPosition]) {
+    return LAYER_POSITION_LABELS[item.layerPosition];
+  }
+  return item.category;
+}
+
+/**
+ * Derive simple gap hints from the current outfit's layer positions.
+ * Returns up to 2 structured hint objects for missing essential slots.
+ */
+function deriveGapHints(items: OutfitBuildItem[]): { message: string; label: string; examples: string }[] {
+  if (items.length === 0) return [];
+  const layers = new Set(items.map(i => i.layerPosition).filter(Boolean));
+  const hints: { message: string; label: string; examples: string }[] = [];
+  if (!layers.has('bottom') && !layers.has('full')) {
+    hints.push({ label: 'Bottoms', examples: 'pants, skirt, shorts', message: 'Missing bottoms — add pants, a skirt, or shorts.' });
+  }
+  if (!layers.has('feet')) {
+    hints.push({ label: 'Shoes', examples: 'sneakers, boots, loafers', message: "No shoes yet — don't forget footwear!" });
+  }
+  if (items.length >= 2 && !layers.has('outer') && !layers.has('mid') && !layers.has('full')) {
+    hints.push({ label: 'Mid / Outer Layer', examples: 'sweater, cardigan, jacket, coat', message: 'Try adding a mid or outer layer to complete the look.' });
+  }
+  return hints.slice(0, 2);
 }
 
 export function OutfitLabScreen() {
-  const { setSidebarVisible, setActiveScreen } = useSidebar();
+  const { setSidebarVisible, setActiveScreen, setMartGap, navigation } = useSidebar();
   const { colors } = useTheme();
   const [activeTab, setActiveTab] = useState('build');
   const [isBuilding, setIsBuilding] = useState(false);
@@ -94,6 +141,7 @@ export function OutfitLabScreen() {
       id: item.id,
       name: item.name,
       category: item.category,
+      layerPosition: (item as any).layerPosition as LayerPosition | undefined,
     }));
     generationTriggerRef.current = 'random';
     setCurrentOutfit(randomOutfit);
@@ -202,6 +250,7 @@ export function OutfitLabScreen() {
         id: item.id,
         name: item.name,
         category: item.category,
+        layerPosition: (item as any).layerPosition as LayerPosition | undefined,
       }]);
     }
   };
@@ -585,13 +634,16 @@ export function OutfitLabScreen() {
                         </Text>
                       ) : (
                         <View className="gap-2">
-                          {currentOutfit.map((item) => (
+                          {sortByLayerOrder(currentOutfit).map((item) => (
                             <View
                               key={item.id}
                               style={{ backgroundColor: colors.secondary }}
                               className="flex-row items-center justify-between p-3 rounded-xl"
                             >
-                              <Text style={{ color: colors.foreground }} className="font-medium">{item.name}</Text>
+                              <View>
+                                <Text style={{ color: colors.foreground }} className="font-medium">{item.name}</Text>
+                                <Text style={{ color: colors.mutedForeground }} className="text-xs mt-0.5">{getLayerLabel(item)}</Text>
+                              </View>
                               <TouchableOpacity onPress={() => removeItemFromOutfit(item.id)}>
                                 <X size={20} color={colors.foreground} />
                               </TouchableOpacity>
@@ -599,6 +651,20 @@ export function OutfitLabScreen() {
                           ))}
                         </View>
                       )}
+                      {currentOutfit.length > 0 && deriveGapHints(currentOutfit).map((hint, idx) => (
+                        <TouchableOpacity
+                          key={idx}
+                          onPress={() => { setMartGap({ label: hint.label, examples: hint.examples }); navigation.navigate('Mart'); }}
+                          style={{ backgroundColor: colors.secondary, borderColor: colors.border, borderWidth: 1 }}
+                          className="flex-row items-start gap-2 p-3 rounded-xl mt-2"
+                        >
+                          <Text style={{ color: colors.primary }} className="text-sm">💡</Text>
+                          <View className="flex-1">
+                            <Text style={{ color: colors.mutedForeground }} className="text-sm">{hint.message}</Text>
+                            <Text style={{ color: colors.primary }} className="text-xs mt-0.5">Browse in Mart →</Text>
+                          </View>
+                        </TouchableOpacity>
+                      ))}
                       {currentOutfit.length > 0 && (
                         <View className="gap-2 mt-4">
                           <View className="flex-row gap-2">
