@@ -3407,6 +3407,15 @@ def create_outfit(
             # Move winner into required so cross_product includes it
             if _winner not in _required_slots:
                 _required_slots.append(_winner)
+        else:
+            # No winner — promote first pick_one slot so it gap-signals
+            _fallback = _pick_one_slots[0]
+            if _fallback not in _required_slots:
+                _required_slots.append(_fallback)
+            logger.warning(
+                f"[PICK_ONE] No winner from {_pick_one_slots} — "
+                f"promoted '{_fallback}' to required for gap signalling"
+            )
         logger.info(f"[PICK_ONE] winner={_winner!r} from {_pick_one_slots}")
 
     # Emit gap signals for required slots that have no candidates
@@ -3914,6 +3923,10 @@ def create_outfit_options(
                     layer_candidates_opt.pop(_sl, None)
             if _opt_winner not in _opt_required:
                 _opt_required.append(_opt_winner)
+        else:
+            _opt_fallback = _opt_pick_one[0]
+            if _opt_fallback not in _opt_required:
+                _opt_required.append(_opt_fallback)
 
     # Full-body probe (options path)
     if 'full' not in layer_candidates_opt:
