@@ -431,7 +431,15 @@ async def create_outfit_endpoint(
         logger.info(f"Tracked 'save' feedback for outfit {outfit_id}")
     except Exception as e:
         logger.error(f"Failed to track outfit feedback: {e}")
-    
+
+    # Update compatibility co-occurrence for all item pairs in this outfit
+    try:
+        from services.compatibility import update_co_occurrence
+        edges_updated = update_co_occurrence(outfit_id, action='save', db=db)
+        logger.info(f"Updated {edges_updated} compatibility edges for outfit {outfit_id[:8]}")
+    except Exception as e:
+        logger.warning(f"Co-occurrence update failed (non-blocking): {e}")
+
     logger.info(f"Outfit created: {outfit_id} for user {current_user['email']}")
     
     return {
@@ -597,7 +605,15 @@ async def delete_outfit(
         logger.info(f"Tracked 'reject' feedback for outfit {outfit_id}")
     except Exception as e:
         logger.error(f"Failed to track outfit feedback: {e}")
-    
+
+    # Update compatibility co-occurrence before deletion (cascade will remove edges)
+    try:
+        from services.compatibility import update_co_occurrence
+        edges_updated = update_co_occurrence(outfit_id, action='reject', db=db)
+        logger.info(f"Updated {edges_updated} compatibility edges for outfit {outfit_id[:8]}")
+    except Exception as e:
+        logger.warning(f"Co-occurrence update failed (non-blocking): {e}")
+
     db.delete_outfit(outfit_id)
     
     logger.info(f"Outfit deleted: {outfit_id}")
@@ -655,7 +671,15 @@ async def toggle_outfit_favorite(
             logger.info(f"Tracked 'like' feedback for outfit {outfit_id}")
         except Exception as e:
             logger.error(f"Failed to track outfit feedback: {e}")
-    
+
+        # Update compatibility co-occurrence for liked outfit
+        try:
+            from services.compatibility import update_co_occurrence
+            edges_updated = update_co_occurrence(outfit_id, action='like', db=db)
+            logger.info(f"Updated {edges_updated} compatibility edges for outfit {outfit_id[:8]}")
+        except Exception as e:
+            logger.warning(f"Co-occurrence update failed (non-blocking): {e}")
+
     # Get updated outfit
     updated_outfit = db.get_outfit(outfit_id)
     item_ids = db.get_outfit_items(outfit_id)

@@ -68,6 +68,7 @@ async def lifespan(app: FastAPI):
                 '001_add_style_profile.sql',
                 '002_add_ai_quality_tracking.sql',
                 '003_add_outfit_items_layer_role.sql',
+                '005_add_compatibility_graph.sql',
             ]
             
             with db.get_connection() as conn:

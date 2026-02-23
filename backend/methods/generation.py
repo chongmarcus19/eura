@@ -1802,23 +1802,56 @@ def suggest_complementary_items(
             'error': 'Invalid parameters'
         }
     
-    # Find similar items
-    # If category not specified, suggest complementary category
-    if not category:
-        # Simple rule: if upper, suggest lower; if lower, suggest upper
-        if seed_category == 'top':
-            category = 'pants'
-        elif seed_category == 'pants':
-            category = 'top'
-    
-    # Get matching items by embedding similarity
-    candidates = get_matching_items(
-        user_id=user_id,
-        target_embedding=seed_embedding,
-        top_k=top_k * 2,  # Get extra to filter by tone
-        category=category
-    )
-    
+    # If seed_item_id is available, use the compatibility graph for real
+    # multi-dimensional ranking instead of pure embedding similarity.
+    if seed_item_id:
+        try:
+            from services.compatibility import get_top_partners
+            from services.storage.closet_db import ClosetDatabase
+            _graph_db = ClosetDatabase()
+            graph_candidates = get_top_partners(
+                item_id=seed_item_id,
+                user_id=user_id,
+                db=_graph_db,
+                layer=category,
+                k=top_k * 2,
+            )
+            if graph_candidates:
+                # Graph returned results — use them, still score tone below
+                candidates = graph_candidates
+                logger.info(
+                    f"Complementary items via graph: {len(candidates)} candidates"
+                )
+            else:
+                raise ValueError("graph returned no results — falling back")
+        except Exception as e:
+            logger.warning(f"Graph lookup failed, falling back to embedding search: {e}")
+            # Fall back: infer category then use embedding search
+            if not category:
+                if seed_category == 'top':
+                    category = 'pants'
+                elif seed_category == 'pants':
+                    category = 'top'
+            candidates = get_matching_items(
+                user_id=user_id,
+                target_embedding=seed_embedding,
+                top_k=top_k * 2,
+                category=category,
+            )
+    else:
+        # Frame-embedding mode: no item_id, use embedding search with category hint
+        if not category:
+            if seed_category == 'top':
+                category = 'pants'
+            elif seed_category == 'pants':
+                category = 'top'
+        candidates = get_matching_items(
+            user_id=user_id,
+            target_embedding=seed_embedding,
+            top_k=top_k * 2,
+            category=category,
+        )
+
     # Score candidates by tone compatibility
     scored_suggestions = []
     for item in candidates:
@@ -2611,6 +2644,7 @@ def get_candidates_for_layer(
     excluded_item_ids: Optional[List[str]] = None,
     item_types: Optional[List[str]] = None,
     user_profile: Optional[Dict] = None,
+    locked_items: Optional[Dict] = None,
 ) -> List[Dict]:
     """
     Retrieve and score candidate items for a specific layer slot.
@@ -2669,11 +2703,49 @@ def get_candidates_for_layer(
         f"{len(semantic_candidates)} semantic candidates"
     )
 
-    return merge_and_score_candidates(
+    candidate_pool = merge_and_score_candidates(
         clip_candidates, semantic_candidates, targets,
         excluded_ids=excluded_item_ids,
         user_profile=user_profile,
     )
+
+    # ---- Compatibility graph boost (applied when anchor items are locked) ----
+    if locked_items and candidate_pool:
+        try:
+            from services.storage.closet_db import ClosetDatabase
+            from services.compatibility import compute_context_boost
+            _graph_db = ClosetDatabase()
+            locked_ids = [str(i['item_id']) for i in locked_items.values() if i]
+            candidate_ids = [str(c['item_id']) for c in candidate_pool]
+            edge_data = _graph_db.get_batch_compatibility(candidate_ids, locked_ids, user_id)
+
+            for candidate in candidate_pool:
+                cid = str(candidate['item_id'])
+                edges = edge_data.get(cid, {})
+                candidate['_graph_boost'] = compute_context_boost(edges, targets)
+
+            # Soft pre-filter: drop candidates with very poor pairwise compatibility
+            candidate_pool = [
+                c for c in candidate_pool if c.get('_graph_boost', 0.5) >= 0.15
+            ]
+
+            # Blend graph boost into composite_score (15% weight)
+            graph_weight = 0.15
+            original_weight = 1.0 - graph_weight
+            for candidate in candidate_pool:
+                candidate['composite_score'] = (
+                    original_weight * candidate.get('composite_score', 0.0)
+                    + graph_weight * candidate.get('_graph_boost', 0.5)
+                )
+            candidate_pool.sort(key=lambda x: x.get('composite_score', 0.0), reverse=True)
+            logger.debug(
+                f"[LAYER:{layer_position}] Graph boost applied, "
+                f"{len(candidate_pool)} candidates remaining"
+            )
+        except Exception as e:
+            logger.warning(f"Graph boost failed (non-blocking): {e}")
+
+    return candidate_pool
 
 
 def resolve_pick_one(

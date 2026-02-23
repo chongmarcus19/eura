@@ -230,6 +230,10 @@ class ClosetGapAnalyzer:
         layer_gaps = self._analyze_layer_coverage(items)
         gaps.extend(layer_gaps)
 
+        # 8. Item Connectivity (orphan detection via graph)
+        connectivity_gaps = self._analyze_item_connectivity(items, db, user_id)
+        gaps.extend(connectivity_gaps)
+
         # Sort by priority score
         gaps = sorted(gaps, key=lambda g: g.get('priorityScore', 0), reverse=True)
         
@@ -645,6 +649,37 @@ class ClosetGapAnalyzer:
         'full': 'full-body (dresses)',
     }
 
+    def _analyze_item_connectivity(self, items: List[Dict], db: Any, user_id: str) -> List[Dict]:
+        """
+        Identify items with no strong compatible partners in the compatibility graph.
+        Items below the orphan threshold rarely appear in generated outfits.
+
+        Requires the graph to be populated; silently skips if no edges exist yet.
+        """
+        gaps = []
+        try:
+            from services.compatibility import get_orphan_items
+            orphan_ids = get_orphan_items(user_id=user_id, db=db, threshold=0.3)
+            if len(orphan_ids) >= 3:
+                gaps.append({
+                    "type": "compatibility",
+                    "category": "orphan_items",
+                    "severity": "medium",
+                    "description": (
+                        f"{len(orphan_ids)} item{'s' if len(orphan_ids) != 1 else ''} "
+                        "don't pair well with anything in your closet"
+                    ),
+                    "recommendations": ["Consider items that bridge style gaps"],
+                    "impact": "These items rarely appear in generated outfits",
+                    "priorityScore": 50,
+                    "currentCount": len(orphan_ids),
+                    "targetCount": 0,
+                    "orphanItemIds": orphan_ids,
+                })
+        except Exception as e:
+            logger.debug(f"[ClosetGapAnalysis] Orphan detection skipped: {e}")
+        return gaps
+
     def _analyze_layer_coverage(self, items: List[Dict]) -> List[Dict]:
         """Check if user has adequate items for each layering position."""
         gaps = []
@@ -838,7 +873,7 @@ class ClosetGapAnalyzer:
             "occasionsCovered": occasions_covered,
             "averageWearCount": round(sum(i.get('wear_count', 0) or 0 for i in items) / len(items), 1) if items else 0
         }
-    
+
     # Helper methods
     
     def _is_occasion_needed(self, occasion: str, lifestyle: str) -> bool:
@@ -948,3 +983,57 @@ class ClosetGapAnalyzer:
                 "averageWearCount": 0
             }
         }
+
+# =============================================================================
+# MODULE-LEVEL HELPERS
+# =============================================================================
+
+def get_orphan_details(user_id: str, db: Any) -> List[Dict]:
+    """
+    Get orphan items with context for Eura to communicate proactively.
+
+    Returns each orphan with the layer that has the weakest compatibility
+    and a natural-language suggestion for what item would unlock it.
+
+    Requires:
+        - services.compatibility.get_orphan_items
+        - db.get_item_layer_connectivity(item_id, user_id) -> Dict[layer, avg_score]
+        - db.get_user_items(user_id) keyed by item_id for metadata lookup
+
+    Returns:
+        List of dicts with keys: item, weakest_connection, suggestion, potential_outfits
+    """
+    try:
+        from services.compatibility import get_orphan_items
+        orphan_ids = get_orphan_items(user_id=user_id, db=db, threshold=0.3)
+    except Exception as e:
+        logger.warning(f"[get_orphan_details] Could not fetch orphan ids: {e}")
+        return []
+
+    if not orphan_ids:
+        return []
+
+    # Build a lookup dict for item metadata
+    try:
+        all_items = db.get_user_items(user_id, lifecycle_states=['ACTIVE'])
+        item_meta = {str(i['item_id']): i for i in all_items}
+    except Exception:
+        item_meta = {}
+
+    detailed: List[Dict] = []
+    for item_id in orphan_ids:
+        try:
+            layer_scores: Dict[str, float] = db.get_item_layer_connectivity(item_id, user_id)
+            if not layer_scores:
+                continue
+            weakest_layer = min(layer_scores, key=lambda k: layer_scores[k])
+            detailed.append({
+                'item': item_meta.get(item_id, {'item_id': item_id}),
+                'weakest_connection': weakest_layer,
+                'suggestion': f"A {weakest_layer}-layer item would unlock this piece",
+                'potential_outfits': layer_scores,
+            })
+        except Exception as e:
+            logger.debug(f"[get_orphan_details] Skipping item {item_id}: {e}")
+
+    return detailed

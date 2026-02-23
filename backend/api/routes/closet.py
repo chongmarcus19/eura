@@ -585,7 +585,23 @@ async def upload_item(
     base_url = _PUBLIC_BASE_URL or f"{req.url.scheme}://{req.url.netloc}"
     
     logger.info(f"Item uploaded: {item_id} for user {current_user['email']}")
-    
+
+    # Compute compatibility edges with existing closet items (non-blocking)
+    try:
+        from services.compatibility import compute_edges_for_item, store_edges
+        new_item = db.get_item(item_id)
+        existing_items = db.get_user_items(
+            user_id=current_user["user_id"],
+            lifecycle_states=["ACTIVE"],
+        )
+        existing_items = [i for i in existing_items if str(i["item_id"]) != str(item_id)]
+        if existing_items and new_item:
+            edges = compute_edges_for_item(new_item, existing_items)
+            store_edges(edges, db)
+            logger.info(f"Computed {len(edges)} compatibility edges for item {item_id[:8]}")
+    except Exception as e:
+        logger.warning(f"Edge computation failed (non-blocking): {e}")
+
     return {
         "success": True,
         "data": item_to_response(item, base_url),
