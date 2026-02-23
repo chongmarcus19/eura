@@ -1590,3 +1590,200 @@ async def get_enriched_gaps(
             headers={"X-Error-Code": "ENRICHED_GAPS_FAILED"}
         )
 
+
+# =============================================================================
+# COMPATIBILITY GRAPH ENDPOINTS
+# =============================================================================
+
+@router.get("/items/{item_id}/compatibility", response_model=ApiResponse)
+async def get_item_compatibility(
+    item_id: str,
+    layer: str = None,
+    k: int = 10,
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """
+    Return the top-k most compatible wardrobe partners for an item,
+    ranked by the pre-computed composite compatibility score.
+
+    Query params:
+      - layer: optional layer slot to restrict results (e.g. 'bottom', 'outer')
+      - k: number of results (default 10, max 50)
+    """
+    user_id = current_user["user_id"]
+
+    item = db.get_item(item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found")
+    if str(item["user_id"]) != user_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    k = min(k, 50)
+
+    try:
+        from services.compatibility import get_top_partners
+        partners = get_top_partners(
+            item_id=item_id,
+            user_id=user_id,
+            db=db,
+            layer=layer,
+            k=k,
+        )
+        # Strip non-serializable fields (image bytes, datetimes) via item_to_response
+        safe_partners = []
+        for p in partners:
+            safe = item_to_response(p)
+            safe["layerPosition"] = p.get("layer_position")
+            safe["compatibilityScore"] = round(float(p.get("_compatibility_score", 0.0)), 4)
+            safe_partners.append(safe)
+        return {"success": True, "data": {"item_id": item_id, "partners": safe_partners}}
+    except Exception as e:
+        logger.error(f"[Compatibility] get_top_partners failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/compatibility/stats", response_model=ApiResponse)
+async def get_compatibility_stats(
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """
+    Return graph health statistics for the authenticated user:
+    total edges, average composite score, weak-edge count, and orphan count.
+    """
+    user_id = current_user["user_id"]
+    try:
+        from services.compatibility import get_connectivity_stats, get_orphan_items
+        stats = get_connectivity_stats(user_id=user_id, db=db)
+        orphan_ids = get_orphan_items(user_id=user_id, db=db, threshold=0.3)
+        stats["orphan_count"] = len(orphan_ids)
+        return {"success": True, "data": stats}
+    except Exception as e:
+        logger.error(f"[Compatibility] stats failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/items/{item_id}/compatibility/explain", response_model=ApiResponse)
+async def explain_compatibility(
+    item_id: str,
+    partner_id: str,
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """
+    Explain why two items are compatible (or not).
+
+    Returns composite_score, top scoring dimensions, and human-readable reasons
+    suitable for Eura to surface to the user.
+
+    Query params:
+      - partner_id: the other item's UUID (required)
+    """
+    user_id = current_user["user_id"]
+
+    for iid in (item_id, partner_id):
+        item = db.get_item(iid)
+        if not item:
+            raise HTTPException(status_code=404, detail=f"Item {iid} not found")
+        if str(item["user_id"]) != user_id:
+            raise HTTPException(status_code=403, detail="Access denied")
+
+    try:
+        from services.compatibility import get_edge_explanation
+        explanation = get_edge_explanation(
+            item_a_id=item_id,
+            item_b_id=partner_id,
+            user_id=user_id,
+            db=db,
+        )
+        return {"success": True, "data": explanation}
+    except Exception as e:
+        logger.error(f"[Compatibility] explain failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/compatibility/override", response_model=ApiResponse)
+async def set_compatibility_override(
+    req: Request,
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """
+    Explicitly set a compatibility score between two items (user override).
+
+    Body:
+      - item_a_id (str, UUID)
+      - item_b_id (str, UUID)
+      - composite  (float 0.0 – 1.0): 0.0 = "never pair", 1.0 = "always pair"
+
+    Overridden edges are protected from future recomputation.
+    """
+    user_id = current_user["user_id"]
+    body = await req.json()
+
+    item_a_id = body.get("item_a_id")
+    item_b_id = body.get("item_b_id")
+    composite = body.get("composite", 0.0)
+
+    if not item_a_id or not item_b_id:
+        raise HTTPException(status_code=400, detail="item_a_id and item_b_id are required")
+    if not (0.0 <= float(composite) <= 1.0):
+        raise HTTPException(status_code=400, detail="composite must be between 0.0 and 1.0")
+
+    for iid in (item_a_id, item_b_id):
+        item = db.get_item(iid)
+        if not item:
+            raise HTTPException(status_code=404, detail=f"Item {iid} not found")
+        if str(item["user_id"]) != user_id:
+            raise HTTPException(status_code=403, detail="Access denied")
+
+    try:
+        from services.compatibility import set_user_override
+        set_user_override(
+            item_a_id=item_a_id,
+            item_b_id=item_b_id,
+            user_id=user_id,
+            db=db,
+            composite=float(composite),
+        )
+        return {
+            "success": True,
+            "data": {
+                "item_a_id": item_a_id,
+                "item_b_id": item_b_id,
+                "composite": float(composite),
+                "user_override": True,
+            },
+        }
+    except Exception as e:
+        logger.error(f"[Compatibility] override failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/compatibility/orphans", response_model=ApiResponse)
+async def get_orphan_items_endpoint(
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """
+    Return items with no strong compatible partners in the closet graph.
+
+    Each result includes:
+      - item metadata
+      - weakest_connection: the layer slot this item has the fewest good partners in
+      - suggestion: natural-language recommendation Eura can surface
+      - potential_outfits: avg compatibility score per partner layer
+
+    Items below the 0.3 composite threshold qualify as orphans.
+    """
+    user_id = current_user["user_id"]
+    try:
+        from methods.closet_analysis import get_orphan_details
+        orphans = get_orphan_details(user_id=user_id, db=db)
+        # Strip non-serializable fields from embedded item dicts
+        for o in orphans:
+            if o.get("item"):
+                o["item"] = item_to_response(o["item"])
+        return {
+            "success": True,
+            "data": {"orphan_count": len(orphans), "orphans": orphans},
+        }
+    except Exception as e:
+        logger.error(f"[Compatibility] orphan fetch failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
