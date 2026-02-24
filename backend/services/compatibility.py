@@ -84,6 +84,38 @@ def _cosine(a: List[float], b: List[float]) -> float:
     return float(np.clip(np.dot(va / na, vb / nb), 0.0, 1.0))
 
 
+def _parse_emb(raw) -> Optional[List[float]]:
+    """
+    Normalise an embedding from whatever form the DB returns.
+    Handles: list/tuple of floats, JSON string '[0.1, ...]',
+    numpy arrays, and psycopg2 array strings.
+    Returns None if the value is falsy or cannot be parsed.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, (list, tuple)) and raw:
+        try:
+            return [float(x) for x in raw]
+        except (TypeError, ValueError):
+            return None
+    if isinstance(raw, np.ndarray):
+        return raw.tolist()
+    if isinstance(raw, str):
+        try:
+            import json
+            parsed = json.loads(raw)
+            return [float(x) for x in parsed]
+        except Exception:
+            pass
+        # psycopg2 vector string: '{0.1,0.2,...}'
+        try:
+            stripped = raw.strip().lstrip('{[').rstrip('}]')
+            return [float(x) for x in stripped.split(',') if x.strip()]
+        except Exception:
+            return None
+    return None
+
+
 def _parse_occasions(item: Dict) -> Set[str]:
     """Parse occasion tags from semantic_data, tolerating list or string."""
     sd = item.get("semantic_data") or {}
@@ -167,8 +199,8 @@ def compute_edge(
     boldness_compat = float(sum(dim_scores) / len(dim_scores))
 
     # ---- visual_similarity -------------------------------------------------
-    emb_a = item_a.get("image_embedding")
-    emb_b = item_b.get("image_embedding")
+    emb_a = _parse_emb(item_a.get("image_embedding"))
+    emb_b = _parse_emb(item_b.get("image_embedding"))
     if emb_a and emb_b:
         raw_cosine = _cosine(emb_a, emb_b)
         # Same-layer pairs: invert — visually distinct items serve different
@@ -180,7 +212,7 @@ def compute_edge(
     # ---- style_fit ---------------------------------------------------------
     style_fit = 0.5  # neutral default
     if style_dna:
-        dna_emb = style_dna.get("embedding")
+        dna_emb = _parse_emb(style_dna.get("embedding"))
         if dna_emb and emb_a and emb_b:
             align_a = _cosine(emb_a, dna_emb)
             align_b = _cosine(emb_b, dna_emb)
@@ -330,7 +362,7 @@ def recompute_style_fit(
 
     item_alignments: Dict[str, float] = {}
     for item in items:
-        emb = item.get("image_embedding")
+        emb = _parse_emb(item.get("image_embedding"))
         if emb:
             emb_vec = np.array(emb, dtype=np.float32)
             emb_norm = np.linalg.norm(emb_vec)
@@ -384,7 +416,7 @@ def recompute_style_fit(
 # Co-occurrence feedback (triggered on outfit save / like / reject)
 # ---------------------------------------------------------------------------
 
-def update_co_occurrence(outfit_id: str, action: str, db) -> int:
+def update_co_occurrence(outfit_id: str, action: str, db, user_id: Optional[str] = None) -> int:
     """
     Update co_occurrence edge weights for all item pairs in an outfit.
 
@@ -392,6 +424,7 @@ def update_co_occurrence(outfit_id: str, action: str, db) -> int:
         outfit_id: The outfit being acted on.
         action:    'save' | 'like' | 'reject'
         db:        ClosetDatabase instance.
+        user_id:   Owner of the outfit (filters edges to the right user).
 
     Returns:
         Number of edges updated.
@@ -400,6 +433,18 @@ def update_co_occurrence(outfit_id: str, action: str, db) -> int:
     item_ids = [str(i["item_id"]) for i in items]
     if len(item_ids) < 2:
         return 0
+
+    # Resolve user_id from outfit if not supplied
+    if user_id is None:
+        try:
+            with db.get_connection() as _conn:
+                _cur = _conn.cursor()
+                _cur.execute("SELECT user_id FROM outfits WHERE outfit_id = %s", (outfit_id,))
+                _row = _cur.fetchone()
+                if _row:
+                    user_id = str(_row["user_id"])
+        except Exception:
+            pass
 
     pairs = []
     for i in range(len(item_ids)):
@@ -413,21 +458,30 @@ def update_co_occurrence(outfit_id: str, action: str, db) -> int:
     if delta == 0.0:
         return 0
 
-    a_ids = [a for a, b in pairs]
-    b_ids = [b for a, b in pairs]
+    # Build explicit OR conditions for each pair — safe and unambiguous
+    conditions = " OR ".join(
+        "(item_a_id = %s::uuid AND item_b_id = %s::uuid)" for _ in pairs
+    )
+    flat_pair_params = [val for a, b in pairs for val in (a, b)]
+
+    user_filter = ""
+    user_params: list = []
+    if user_id:
+        user_filter = "AND user_id = %s::uuid"
+        user_params = [user_id]
 
     with db.get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(f"""
             SELECT item_a_id, item_b_id,
                    tone_compat, formality_compat, pattern_compat,
                    boldness_compat, visual_similarity, style_fit,
                    occasion_overlap, co_occurrence
             FROM item_compatibility
-            WHERE (item_a_id, item_b_id) IN (
-                SELECT unnest(%s::uuid[]), unnest(%s::uuid[])
-            ) AND user_override = FALSE
-        """, (a_ids, b_ids))
+            WHERE ({conditions})
+              {user_filter}
+              AND user_override = FALSE
+        """, flat_pair_params + user_params)
         rows = cursor.fetchall()
 
         if not rows:
@@ -450,7 +504,7 @@ def update_co_occurrence(outfit_id: str, action: str, db) -> int:
             WHERE item_a_id = %s::uuid AND item_b_id = %s::uuid
         """, updates)
 
-    logger.debug(f"Updated co_occurrence for {len(updates)} edges (outfit {outfit_id[:8]}, action={action})")
+    logger.debug(f"Updated co_occurrence for {len(updates)} edges (outfit {outfit_id[:8]}, user={str(user_id)[:8] if user_id else 'unknown'}, action={action})")
     return len(updates)
 
 
@@ -606,7 +660,7 @@ def get_orphan_items(
     with db.get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT item_id, avg_score
+            SELECT item_id, AVG(avg_score) AS avg_score
             FROM (
                 SELECT item_a_id AS item_id, AVG(composite_score) AS avg_score
                 FROM item_compatibility

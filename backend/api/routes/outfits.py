@@ -435,7 +435,7 @@ async def create_outfit_endpoint(
     # Update compatibility co-occurrence for all item pairs in this outfit
     try:
         from services.compatibility import update_co_occurrence
-        edges_updated = update_co_occurrence(outfit_id, action='save', db=db)
+        edges_updated = update_co_occurrence(outfit_id, action='save', db=db, user_id=current_user["user_id"])
         logger.info(f"Updated {edges_updated} compatibility edges for outfit {outfit_id[:8]}")
     except Exception as e:
         logger.warning(f"Co-occurrence update failed (non-blocking): {e}")
@@ -609,7 +609,7 @@ async def delete_outfit(
     # Update compatibility co-occurrence before deletion (cascade will remove edges)
     try:
         from services.compatibility import update_co_occurrence
-        edges_updated = update_co_occurrence(outfit_id, action='reject', db=db)
+        edges_updated = update_co_occurrence(outfit_id, action='reject', db=db, user_id=current_user["user_id"])
         logger.info(f"Updated {edges_updated} compatibility edges for outfit {outfit_id[:8]}")
     except Exception as e:
         logger.warning(f"Co-occurrence update failed (non-blocking): {e}")
@@ -675,7 +675,7 @@ async def toggle_outfit_favorite(
         # Update compatibility co-occurrence for liked outfit
         try:
             from services.compatibility import update_co_occurrence
-            edges_updated = update_co_occurrence(outfit_id, action='like', db=db)
+            edges_updated = update_co_occurrence(outfit_id, action='like', db=db, user_id=current_user["user_id"])
             logger.info(f"Updated {edges_updated} compatibility edges for outfit {outfit_id[:8]}")
         except Exception as e:
             logger.warning(f"Co-occurrence update failed (non-blocking): {e}")
@@ -723,7 +723,17 @@ async def rate_outfit(
             "UPDATE outfits SET rating = %s, updated_at = %s WHERE outfit_id = %s",
             (request.rating, datetime.now(timezone.utc), outfit_id)
         )
-    
+
+    # Map star rating to co-occurrence signal: 4-5★ = like, 1-2★ = reject
+    try:
+        from services.compatibility import update_co_occurrence
+        co_action = 'like' if request.rating >= 4 else ('reject' if request.rating <= 2 else None)
+        if co_action:
+            edges_updated = update_co_occurrence(outfit_id, action=co_action, db=db, user_id=current_user["user_id"])
+            logger.info(f"Rating {request.rating}★ → co_action={co_action}, updated {edges_updated} edges for outfit {outfit_id[:8]}")
+    except Exception as e:
+        logger.warning(f"Co-occurrence update from rating failed (non-blocking): {e}")
+
     # Get updated outfit
     updated_outfit = db.get_outfit(outfit_id)
     item_ids = db.get_outfit_items(outfit_id)
