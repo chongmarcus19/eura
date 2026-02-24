@@ -66,7 +66,8 @@ async def lifespan(app: FastAPI):
             # List of migrations to run in order
             migration_files = [
                 '001_add_style_profile.sql',
-                '002_add_ai_quality_tracking.sql'
+                '002_add_ai_quality_tracking.sql',
+                '003_add_outfit_items_layer_role.sql',
             ]
             
             with db.get_connection() as conn:
