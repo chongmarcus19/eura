@@ -9,7 +9,7 @@ import { authService } from '../services/api/auth.service';
 import { User, LoginRequest, RegisterRequest, StyleProfile } from '../services/api/types';
 
 // DEBUG: Set to true to always show onboarding on app launch (for testing)
-export const DEBUG_ALWAYS_SHOW_ONBOARDING = true;
+export const DEBUG_ALWAYS_SHOW_ONBOARDING = false;
 
 interface AuthContextType {
   user: User | null;

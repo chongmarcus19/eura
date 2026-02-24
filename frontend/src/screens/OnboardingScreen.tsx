@@ -39,11 +39,10 @@ export function OnboardingScreen() {
   const totalOnboardingSteps = 2; // Steps 1 and 2
 
   const finishOnboarding = async () => {
-    try {
-      await onboardingService.completeOnboarding();
-    } catch (err) {
+    // Fire-and-forget: don't block navigation waiting for server response
+    onboardingService.completeOnboarding().catch(err => {
       console.error('Failed to mark onboarding complete on server:', err);
-    }
+    });
     await setHasCompletedOnboarding(true);
     navigation.replace('Main', { screen: 'Live' });
   };
