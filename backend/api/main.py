@@ -232,6 +232,12 @@ async def general_exception_handler(request: Request, exc: Exception) -> JSONRes
     )
 
 
+# Include EC2 ML proxy (only active when EC2_ML_HOST is set, i.e. on Railway)
+from api.routes.ec2_proxy import router as ec2_proxy_router, is_proxy_enabled
+if is_proxy_enabled():
+    app.include_router(ec2_proxy_router)
+    logger.info(f"EC2 ML proxy enabled -> {os.getenv('EC2_ML_HOST')}")
+
 # Include routers
 app.include_router(auth_router)
 app.include_router(user_router)
