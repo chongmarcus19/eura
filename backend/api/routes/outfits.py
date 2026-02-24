@@ -258,6 +258,44 @@ async def get_outfit_preview_image(
     )
 
 
+@router.get("/scheduled", response_model=ApiResponse)
+async def get_scheduled_outfits(
+    start_date: str = Query(..., alias="startDate"),
+    end_date: str = Query(..., alias="endDate"),
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get outfits scheduled for a date range.
+    """
+    scheduled = scheduled_model.get_scheduled_outfits(
+        user_id=current_user["user_id"],
+        start_date=start_date,
+        end_date=end_date
+    )
+
+    # Get full outfit details for each scheduled item
+    result = []
+    for sch in scheduled:
+        outfit = db.get_outfit(sch['outfitId'])
+        if outfit:
+            item_ids = db.get_outfit_items(sch['outfitId'])
+            items = [db.get_item(str(id)) for id in item_ids if db.get_item(str(id))]
+
+            result.append({
+                "id": sch['id'],
+                "outfitId": sch['outfitId'],
+                "date": sch['date'],
+                "outfit": outfit_to_response(outfit, items, get_base_url()),
+                "occasion": sch.get('occasion'),
+                "notes": sch.get('notes')
+            })
+
+    return {
+        "success": True,
+        "data": result
+    }
+
+
 @router.get("/{outfit_id}", response_model=ApiResponse)
 async def get_outfit(
     outfit_id: str,
@@ -964,43 +1002,6 @@ async def randomize_outfit(
         "data": outfit_response
     }
 
-
-@router.get("/scheduled", response_model=ApiResponse)
-async def get_scheduled_outfits(
-    start_date: str = Query(..., alias="startDate"),
-    end_date: str = Query(..., alias="endDate"),
-    current_user: dict = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get outfits scheduled for a date range.
-    """
-    scheduled = scheduled_model.get_scheduled_outfits(
-        user_id=current_user["user_id"],
-        start_date=start_date,
-        end_date=end_date
-    )
-    
-    # Get full outfit details for each scheduled item
-    result = []
-    for sch in scheduled:
-        outfit = db.get_outfit(sch['outfitId'])
-        if outfit:
-            item_ids = db.get_outfit_items(sch['outfitId'])
-            items = [db.get_item(str(id)) for id in item_ids if db.get_item(str(id))]
-            
-            result.append({
-                "id": sch['id'],
-                "outfitId": sch['outfitId'],
-                "date": sch['date'],
-                "outfit": outfit_to_response(outfit, items, get_base_url()),
-                "occasion": sch.get('occasion'),
-                "notes": sch.get('notes')
-            })
-    
-    return {
-        "success": True,
-        "data": result
-    }
 
 
 @router.post("/schedule", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
