@@ -606,11 +606,18 @@ async def delete_outfit(
     except Exception as e:
         logger.error(f"Failed to track outfit feedback: {e}")
 
-    # Update compatibility co-occurrence before deletion (cascade will remove edges)
+    # Update compatibility co-occurrence before deletion.
+    # Only apply a reject penalty when the outfit was explicitly rated low (1-2★).
+    # Plain deletion is often housekeeping (accidentally saved, donated items, etc.)
+    # and injecting -0.03 noise for every delete would contaminate co-occurrence signal.
     try:
         from services.compatibility import update_co_occurrence
-        edges_updated = update_co_occurrence(outfit_id, action='reject', db=db, user_id=current_user["user_id"])
-        logger.info(f"Updated {edges_updated} compatibility edges for outfit {outfit_id[:8]}")
+        outfit_rating = outfit.get('rating')
+        if outfit_rating is not None and outfit_rating <= 2:
+            edges_updated = update_co_occurrence(outfit_id, action='reject', db=db, user_id=current_user["user_id"])
+            logger.info(f"Rating {outfit_rating}★ delete → reject co-occurrence, updated {edges_updated} edges for outfit {outfit_id[:8]}")
+        else:
+            logger.debug(f"Delete without low rating (rating={outfit_rating}) — skipping co-occurrence reject penalty")
     except Exception as e:
         logger.warning(f"Co-occurrence update failed (non-blocking): {e}")
 

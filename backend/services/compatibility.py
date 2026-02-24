@@ -453,6 +453,10 @@ def update_co_occurrence(outfit_id: str, action: str, db, user_id: Optional[str]
             pairs.append((a, b))
 
     # Save = real-world wear (strongest), like = aspirational, reject = mild negative
+    # Signal stacking is intentional: an outfit that is saved + liked + rated 5★
+    # accumulates +0.20, reflecting that the user has endorsed it across multiple
+    # interactions. The np.clip(0.0, 1.0) ceiling prevents runaway saturation.
+    # Revisit weighting if data shows frequent 1.0 saturation post-TestFlight.
     increments = {"save": 0.10, "like": 0.05, "reject": -0.03}
     delta = increments.get(action, 0.0)
     if delta == 0.0:
