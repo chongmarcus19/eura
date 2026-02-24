@@ -214,6 +214,18 @@ class ClosetDatabase:
             cursor.execute("SELECT * FROM closet_items WHERE item_id = %s", (item_id,))
             result = cursor.fetchone()
             return dict(result) if result else None
+
+    def get_items_batch(self, item_ids: List[str]) -> Dict[str, Dict]:
+        """Fetch multiple items in a single query. Returns {item_id_str: item_dict}."""
+        if not item_ids:
+            return {}
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT * FROM closet_items WHERE item_id = ANY(%s::uuid[])",
+                (item_ids,)
+            )
+            return {str(row["item_id"]): dict(row) for row in cursor.fetchall()}
     
     def get_user_items(self, user_id: str, 
                       lifecycle_states: List[str] = None,

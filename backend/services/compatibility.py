@@ -558,9 +558,15 @@ def get_top_partners(
 
         rows = cursor.fetchall()
 
+    if not rows:
+        return []
+
+    # Batch-fetch all partner items in one query — avoids N individual get_item() calls.
+    partner_ids = [str(r["partner_id"]) for r in rows]
+    items_map = db.get_items_batch(partner_ids)
     results = []
     for row in rows:
-        item = db.get_item(str(row["partner_id"]))
+        item = items_map.get(str(row["partner_id"]))
         if item:
             item["_compatibility_score"] = float(row["composite_score"])
             results.append(item)
@@ -603,9 +609,15 @@ def get_compatible_items(
               item_ids, target_layer, item_ids, target_layer, k))
         rows = cursor.fetchall()
 
+    if not rows:
+        return []
+
+    # Batch-fetch all candidate items in one query — avoids N individual get_item() calls.
+    candidate_ids = [str(r["candidate_id"]) for r in rows]
+    items_map = db.get_items_batch(candidate_ids)
     results = []
     for row in rows:
-        item = db.get_item(str(row["candidate_id"]))
+        item = items_map.get(str(row["candidate_id"]))
         if item:
             item["_graph_boost"] = float(row["avg_score"])
             results.append(item)

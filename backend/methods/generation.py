@@ -30,6 +30,18 @@ from services.styling_profile.color_utils import colors_similar
 
 logger = logging.getLogger(__name__)
 
+# Lazy singleton for compatibility graph DB access inside generation functions.
+# Avoids creating a new ClosetDatabase() (and TCP connection) on every
+# get_candidates_for_layer() / suggest_complementary_items() call.
+_COMPAT_DB = None
+
+def _get_compat_db():
+    global _COMPAT_DB
+    if _COMPAT_DB is None:
+        from services.storage.closet_db import ClosetDatabase
+        _COMPAT_DB = ClosetDatabase()
+    return _COMPAT_DB
+
 # Feature flags
 import os
 import random
@@ -1807,12 +1819,10 @@ def suggest_complementary_items(
     if seed_item_id:
         try:
             from services.compatibility import get_top_partners
-            from services.storage.closet_db import ClosetDatabase
-            _graph_db = ClosetDatabase()
             graph_candidates = get_top_partners(
                 item_id=seed_item_id,
                 user_id=user_id,
-                db=_graph_db,
+                db=_get_compat_db(),
                 layer=category,
                 k=top_k * 2,
             )
@@ -2712,12 +2722,10 @@ def get_candidates_for_layer(
     # ---- Compatibility graph boost (applied when anchor items are locked) ----
     if locked_items and candidate_pool:
         try:
-            from services.storage.closet_db import ClosetDatabase
             from services.compatibility import compute_context_boost
-            _graph_db = ClosetDatabase()
             locked_ids = [str(i['item_id']) for i in locked_items.values() if i]
             candidate_ids = [str(c['item_id']) for c in candidate_pool]
-            edge_data = _graph_db.get_batch_compatibility(candidate_ids, locked_ids, user_id)
+            edge_data = _get_compat_db().get_batch_compatibility(candidate_ids, locked_ids, user_id)
 
             for candidate in candidate_pool:
                 cid = str(candidate['item_id'])
