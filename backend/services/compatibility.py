@@ -494,7 +494,21 @@ def update_co_occurrence(outfit_id: str, action: str, db, user_id: Optional[str]
         updates = []
         for row in rows:
             edge = dict(row)
-            new_co = float(np.clip(edge["co_occurrence"] + delta, 0.0, 1.0))
+            current_co = float(edge["co_occurrence"])
+            if delta > 0:
+                # Diminishing returns: scale positive increments by remaining headroom.
+                # Prevents rapid triple-stacking (save+like+5★) from saturating a pair
+                # in one session, and ensures pairs asymptotically approach 1.0 rather
+                # than hitting the ceiling after a handful of interactions.
+                #   co=0.0 → full delta  (0.10 × 1.0 = 0.10)
+                #   co=0.5 → half delta  (0.10 × 0.5 = 0.05)
+                #   co=0.9 → 10% delta   (0.10 × 0.1 = 0.01)
+                effective_delta = delta * (1.0 - current_co)
+            else:
+                # Negative signals (reject) always apply at full strength — you want
+                # a dislike to register even on a highly-worn pair.
+                effective_delta = delta
+            new_co = float(np.clip(current_co + effective_delta, 0.0, 1.0))
             edge["co_occurrence"] = new_co
             new_composite = compute_composite(edge)
             updates.append((new_co, new_composite,
