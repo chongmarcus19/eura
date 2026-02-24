@@ -486,8 +486,6 @@ async def create_item(
             logger.info(f"Computed {len(edges)} compatibility edges for item {item_id[:8]}")
     except Exception as e:
         logger.warning(f"Edge computation failed (non-blocking): {e}")
-    except Exception as e:
-        logger.warning(f"Edge computation failed (non-blocking): {e}")
 
     return {
         "success": True,
