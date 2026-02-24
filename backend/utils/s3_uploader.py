@@ -9,7 +9,7 @@ import os
 import boto3
 import logging
 from typing import Optional
-from datetime import datetime
+from datetime import datetime, timezone
 import uuid
 from botocore.exceptions import ClientError, NoCredentialsError
 
@@ -97,7 +97,7 @@ class S3Uploader:
             Presigned URL (public for expires_in seconds)
         """
         # Generate unique filename
-        timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         unique_id = uuid.uuid4().hex[:8]
         filename = f"reverse-search/{timestamp}_{unique_id}.jpg"
         
