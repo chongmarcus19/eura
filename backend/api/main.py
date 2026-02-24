@@ -111,21 +111,23 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Could not run migrations: {e}")
     
-    # Start Style DNA auto-snapshot scheduler
-    try:
-        from services.style_dna_scheduler import start_scheduler
-        scheduler = start_scheduler(db, check_interval_hours=12)
-        logger.info("Style DNA auto-snapshot scheduler started (checks every 12h)")
-    except Exception as e:
-        logger.warning(f"Could not start Style DNA scheduler: {e}")
-    
-    # Start data retention scheduler
-    try:
-        from services.data_retention_scheduler import start_retention_scheduler
-        retention_scheduler = start_retention_scheduler(db, run_at_hour=3)
-        logger.info("Data retention scheduler started (runs daily at 3 AM)")
-    except Exception as e:
-        logger.warning(f"Could not start data retention scheduler: {e}")
+    # Start background schedulers (disabled on Railway to avoid duplicate jobs with EC2)
+    if os.getenv("DISABLE_SCHEDULERS", "").lower() != "true":
+        try:
+            from services.style_dna_scheduler import start_scheduler
+            scheduler = start_scheduler(db, check_interval_hours=12)
+            logger.info("Style DNA auto-snapshot scheduler started (checks every 12h)")
+        except Exception as e:
+            logger.warning(f"Could not start Style DNA scheduler: {e}")
+
+        try:
+            from services.data_retention_scheduler import start_retention_scheduler
+            retention_scheduler = start_retention_scheduler(db, run_at_hour=3)
+            logger.info("Data retention scheduler started (runs daily at 3 AM)")
+        except Exception as e:
+            logger.warning(f"Could not start data retention scheduler: {e}")
+    else:
+        logger.info("Background schedulers disabled (DISABLE_SCHEDULERS=true)")
     
     logger.info("Mira Backend API started successfully")
     
@@ -265,8 +267,6 @@ async def health_check():
         "status": "healthy",
         "version": "1.0.0",
         "service": "mira-backend",
-        "ec2_proxy": is_proxy_enabled(),
-        "ec2_host": os.getenv("EC2_ML_HOST", "not set"),
     }
 
 

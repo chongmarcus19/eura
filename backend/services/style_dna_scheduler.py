@@ -6,7 +6,7 @@ Uses drift detection to only snapshot when meaningful changes occur.
 """
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Optional
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
@@ -288,7 +288,7 @@ class StyleDNAScheduler:
             "color_distribution": color_dist,
             "top_brands": top_brands,
             "avg_formality": round(avg_formality, 2),
-            "snapshot_date": datetime.utcnow().isoformat()
+            "snapshot_date": datetime.now(timezone.utc).isoformat()
         }
 
 

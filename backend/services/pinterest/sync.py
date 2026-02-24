@@ -16,7 +16,7 @@ import asyncio
 import httpx
 import numpy as np
 from typing import Optional, List, Dict, Any, Tuple
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 from psycopg2.extras import Json
 
@@ -143,7 +143,7 @@ class PinterestSyncService:
         result = {
             "success": False,
             "user_id": user_id,
-            "started_at": datetime.utcnow().isoformat(),
+            "started_at": datetime.now(timezone.utc).isoformat(),
             "boards_found": 0,
             "boards_processed": 0,
             "pins_found": 0,
@@ -244,7 +244,7 @@ class PinterestSyncService:
                     result["confidence"] = profile.confidence
                 
                 result["success"] = True
-                result["completed_at"] = datetime.utcnow().isoformat()
+                result["completed_at"] = datetime.now(timezone.utc).isoformat()
                 
         except PinterestAPIError as e:
             result["errors"].append(f"Pinterest API error: {e.message}")

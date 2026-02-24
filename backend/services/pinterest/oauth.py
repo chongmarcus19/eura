@@ -16,7 +16,7 @@ import base64
 import secrets
 import hashlib
 import httpx
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple, Dict, Any
 from urllib.parse import urlencode
 import logging
@@ -108,7 +108,7 @@ class PinterestOAuth:
             state = secrets.token_urlsafe(32)
         
         # Store state with expiration (10 minutes)
-        self._pending_states[state] = datetime.utcnow() + timedelta(minutes=10)
+        self._pending_states[state] = datetime.now(timezone.utc) + timedelta(minutes=10)
         self._cleanup_expired_states()
         
         # Build authorization URL
@@ -187,7 +187,7 @@ class PinterestOAuth:
                 
                 # Calculate expiration timestamp
                 expires_in = tokens.get("expires_in", 3600)
-                tokens["expires_at"] = datetime.utcnow() + timedelta(seconds=expires_in)
+                tokens["expires_at"] = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
                 
                 logger.info("Successfully exchanged Pinterest auth code for tokens")
                 return tokens
@@ -248,7 +248,7 @@ class PinterestOAuth:
                 
                 # Calculate expiration timestamp
                 expires_in = tokens.get("expires_in", 3600)
-                tokens["expires_at"] = datetime.utcnow() + timedelta(seconds=expires_in)
+                tokens["expires_at"] = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
                 
                 logger.info("Successfully refreshed Pinterest access token")
                 return tokens
@@ -265,14 +265,14 @@ class PinterestOAuth:
             return False
         
         expiration = self._pending_states.pop(state)
-        if datetime.utcnow() > expiration:
+        if datetime.now(timezone.utc) > expiration:
             return False
         
         return True
     
     def _cleanup_expired_states(self):
         """Remove expired state tokens"""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         expired = [s for s, exp in self._pending_states.items() if exp < now]
         for state in expired:
             del self._pending_states[state]
