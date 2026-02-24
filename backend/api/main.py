@@ -264,7 +264,9 @@ async def health_check():
     return {
         "status": "healthy",
         "version": "1.0.0",
-        "service": "mira-backend"
+        "service": "mira-backend",
+        "ec2_proxy": is_proxy_enabled(),
+        "ec2_host": os.getenv("EC2_ML_HOST", "not set"),
     }
 
 
