@@ -3266,7 +3266,29 @@ def create_outfit(
                     item['anchor_type'] = classify_anchor_type(item, user_outfits)
                     target_score = score_item_against_targets(item, targets, user_profile)
                     item['anchor_score'] = target_score['composite_score']
-                
+
+                # Graph connectivity boost: items with more cross-layer partners
+                # make better anchors — blend 10% connectivity into anchor_score.
+                try:
+                    from services.compatibility import get_anchor_connectivity
+                    candidate_ids = [str(c['item_id']) for c in candidates]
+                    connectivity = get_anchor_connectivity(candidate_ids, user_id, db)
+                    if connectivity:
+                        graph_w = 0.10
+                        base_w = 1.0 - graph_w
+                        for item in candidates:
+                            cid = str(item['item_id'])
+                            conn_score = connectivity.get(cid, item.get('anchor_score', 0.5))
+                            item['anchor_score'] = (
+                                base_w * item['anchor_score'] + graph_w * conn_score
+                            )
+                        logger.debug(
+                            f"[ANCHOR] Graph connectivity boost applied to "
+                            f"{len(connectivity)} / {len(candidates)} candidates"
+                        )
+                except Exception as _ge:
+                    logger.debug(f"[ANCHOR] Graph boost skipped (non-blocking): {_ge}")
+
                 # If we have a preferred type, prioritize it
                 if preferred_type:
                     preferred_candidates = [c for c in candidates if c['anchor_type'] == preferred_type]
