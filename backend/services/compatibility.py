@@ -588,10 +588,7 @@ def get_compatible_items(
             SELECT
                 CASE WHEN item_a_id = ANY(%s::uuid[]) THEN item_b_id ELSE item_a_id END AS candidate_id,
                 AVG(composite_score) AS avg_score,
-                COUNT(*) AS pair_count,
-                tone_compat, formality_compat, pattern_compat,
-                boldness_compat, visual_similarity, style_fit,
-                occasion_overlap, co_occurrence
+                COUNT(*) AS pair_count
             FROM item_compatibility
             WHERE (item_a_id = ANY(%s::uuid[]) OR item_b_id = ANY(%s::uuid[]))
               AND user_id = %s::uuid
@@ -599,10 +596,7 @@ def get_compatible_items(
                 (item_a_id = ANY(%s::uuid[]) AND layer_b = %s)
                 OR (item_b_id = ANY(%s::uuid[]) AND layer_a = %s)
               )
-            GROUP BY candidate_id,
-                     tone_compat, formality_compat, pattern_compat,
-                     boldness_compat, visual_similarity, style_fit,
-                     occasion_overlap, co_occurrence
+            GROUP BY candidate_id
             ORDER BY avg_score DESC
             LIMIT %s
         """, (item_ids, item_ids, item_ids, user_id,

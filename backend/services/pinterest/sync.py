@@ -246,7 +246,7 @@ class PinterestSyncService:
                                 from services.compatibility import recompute_style_fit
                                 recompute_style_fit(
                                     user_id=user_id,
-                                    embedding=profile.style_dna_embedding,
+                                    style_dna_embedding=profile.style_dna_embedding,
                                     db=self.db,
                                 )
                                 logger.info(

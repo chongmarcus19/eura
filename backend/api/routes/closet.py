@@ -1679,11 +1679,19 @@ async def explain_compatibility(
     """
     user_id = current_user["user_id"]
 
+    # Single query to verify ownership of both items — avoids 2 separate get_item() round-trips.
+    with db.get_connection() as _conn:
+        _cur = _conn.cursor()
+        _cur.execute(
+            "SELECT item_id, user_id FROM closet_items WHERE item_id = ANY(%s::uuid[])",
+            ([item_id, partner_id],)
+        )
+        _found = {str(r["item_id"]): str(r["user_id"]) for r in _cur.fetchall()}
+
     for iid in (item_id, partner_id):
-        item = db.get_item(iid)
-        if not item:
+        if iid not in _found:
             raise HTTPException(status_code=404, detail=f"Item {iid} not found")
-        if str(item["user_id"]) != user_id:
+        if _found[iid] != user_id:
             raise HTTPException(status_code=403, detail="Access denied")
 
     try:
