@@ -336,7 +336,7 @@ class ClosetDatabase:
         
         query = """
             SELECT item_id, category, color, style, semantic_data,
-                   1 - (image_embedding <#> %s::vector) as similarity
+                   1 - (image_embedding::vector <#> %s::vector) as similarity
             FROM closet_items
             WHERE user_id = %s
               AND image_embedding IS NOT NULL
@@ -353,7 +353,7 @@ class ClosetDatabase:
             query += " AND category = %s"
             params.append(category)
         
-        query += " ORDER BY image_embedding <#> %s::vector LIMIT %s"
+        query += " ORDER BY image_embedding::vector <#> %s::vector LIMIT %s"
         params.extend([query_embedding, limit])
         
         with self.get_connection() as conn:
@@ -376,7 +376,7 @@ class ClosetDatabase:
         
         query = """
             SELECT item_id, category, color, style, semantic_data,
-                   1 - (text_embedding <#> %s::vector) as similarity
+                   1 - (text_embedding::vector <#> %s::vector) as similarity
             FROM closet_items
             WHERE user_id = %s
               AND text_embedding IS NOT NULL
@@ -393,7 +393,7 @@ class ClosetDatabase:
             query += " AND category = %s"
             params.append(category)
         
-        query += " ORDER BY text_embedding <#> %s::vector LIMIT %s"
+        query += " ORDER BY text_embedding::vector <#> %s::vector LIMIT %s"
         params.extend([query_embedding, limit])
         
         with self.get_connection() as conn:
@@ -487,7 +487,7 @@ class ClosetDatabase:
         query = """
             SELECT item_id, category, subcategory, item_type, layer_position,
                    color, style, semantic_data,
-                   1 - (image_embedding <#> %s::vector) as similarity
+                   1 - (image_embedding::vector <#> %s::vector) as similarity
             FROM closet_items
             WHERE user_id = %s
               AND image_embedding IS NOT NULL
@@ -500,7 +500,7 @@ class ClosetDatabase:
             query += f" AND lifecycle_state IN ({placeholders})"
             params.extend(lifecycle_states)
 
-        query += " ORDER BY image_embedding <#> %s::vector LIMIT %s"
+        query += " ORDER BY image_embedding::vector <#> %s::vector LIMIT %s"
         params.extend([query_embedding, limit])
 
         with self.get_connection() as conn:
@@ -524,7 +524,7 @@ class ClosetDatabase:
         query = """
             SELECT item_id, category, subcategory, item_type, layer_position,
                    color, style, semantic_data,
-                   1 - (text_embedding <#> %s::vector) as similarity
+                   1 - (text_embedding::vector <#> %s::vector) as similarity
             FROM closet_items
             WHERE user_id = %s
               AND text_embedding IS NOT NULL
@@ -537,7 +537,7 @@ class ClosetDatabase:
             query += f" AND lifecycle_state IN ({placeholders})"
             params.extend(lifecycle_states)
 
-        query += " ORDER BY text_embedding <#> %s::vector LIMIT %s"
+        query += " ORDER BY text_embedding::vector <#> %s::vector LIMIT %s"
         params.extend([query_embedding, limit])
 
         with self.get_connection() as conn:
@@ -721,11 +721,11 @@ class ClosetDatabase:
         """
         query = """
             SELECT item_id, category, color, style, semantic_data,
-                   1 - (image_embedding <=> %s::vector) as similarity
+                   1 - (image_embedding::vector <=> %s::vector) as similarity
             FROM closet_items
             WHERE user_id = %s
               AND image_embedding IS NOT NULL
-            ORDER BY image_embedding <=> %s::vector
+            ORDER BY image_embedding::vector <=> %s::vector
             LIMIT 1
         """
         
