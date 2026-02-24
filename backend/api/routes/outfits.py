@@ -166,7 +166,7 @@ async def get_outfits(
     }
     sort_key = sort_key_mapping.get(sort_by, 'created_at')
     reverse = sort_order.lower() == 'desc'
-    outfits.sort(key=lambda x: x.get(sort_key) or datetime.min, reverse=reverse)
+    outfits.sort(key=lambda x: x.get(sort_key) or '', reverse=reverse)
     
     # Pagination
     total = len(outfits)
