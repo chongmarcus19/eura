@@ -17,7 +17,7 @@ Key change from pre-Milestone 1:
 from fastapi import APIRouter, HTTPException, status, Depends, Query, Request, BackgroundTasks
 from fastapi.responses import HTMLResponse, JSONResponse
 from typing import Dict, Any, List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pydantic import BaseModel
 import logging
 import os
@@ -121,7 +121,7 @@ async def _get_valid_access_token(user_id: str) -> str:
             # Strip timezone info for comparison with utcnow() (naive)
             if exp.tzinfo is not None:
                 exp = exp.replace(tzinfo=None)
-            if exp < datetime.utcnow() + timedelta(minutes=5):
+            if exp < datetime.now(timezone.utc) + timedelta(minutes=5):
                 logger.info(f"[Pinterest] Token expired for user {user_id[:8]}, refreshing...")
                 refresh_token = connection.get('refresh_token')
                 if not refresh_token:
@@ -261,7 +261,7 @@ async def pinterest_callback(
         # Exchange code for tokens
         oauth = get_pinterest_oauth()
         # Add state to pending states to bypass strict validation
-        oauth._pending_states[state] = datetime.utcnow() + timedelta(minutes=10)
+        oauth._pending_states[state] = datetime.now(timezone.utc) + timedelta(minutes=10)
         tokens = await oauth.exchange_code(code, state)
         logger.info("[Pinterest Callback] Tokens received successfully")
 

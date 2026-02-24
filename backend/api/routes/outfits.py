@@ -6,7 +6,7 @@ Handles outfit CRUD operations, AI-powered generation, and scheduling.
 from fastapi import APIRouter, HTTPException, status, Depends, Query
 from fastapi.responses import Response
 from typing import Dict, Any, Optional, List
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 import logging
 import uuid
 import os
@@ -86,8 +86,8 @@ def item_to_response(item: Dict, base_url: str = "") -> Dict:
         "isFavorite": item.get('is_favorite', False) or False,
         "tags": semantic_data.get('tags', []) or [],
         "layerPosition": item.get('layer_position'),
-        "createdAt": item['created_at'].isoformat() if item.get('created_at') else datetime.utcnow().isoformat(),
-        "updatedAt": item['updated_at'].isoformat() if item.get('updated_at') else datetime.utcnow().isoformat()
+        "createdAt": item['created_at'].isoformat() if item.get('created_at') else datetime.now(timezone.utc).isoformat(),
+        "updatedAt": item['updated_at'].isoformat() if item.get('updated_at') else datetime.now(timezone.utc).isoformat()
     }
 
 
@@ -118,8 +118,8 @@ def outfit_to_response(outfit: Dict, items: List[Dict], base_url: str = "") -> D
         "isGenerated": outfit.get('is_generated', False) or False,
         "tags": outfit.get('tags', []) or [],
         "previewImageUrl": preview_url,
-        "createdAt": outfit['created_at'].isoformat() if outfit.get('created_at') else datetime.utcnow().isoformat(),
-        "updatedAt": outfit['updated_at'].isoformat() if outfit.get('updated_at') else datetime.utcnow().isoformat()
+        "createdAt": outfit['created_at'].isoformat() if outfit.get('created_at') else datetime.now(timezone.utc).isoformat(),
+        "updatedAt": outfit['updated_at'].isoformat() if outfit.get('updated_at') else datetime.now(timezone.utc).isoformat()
     }
 
 
@@ -375,7 +375,7 @@ async def create_outfit_endpoint(
             WHERE outfit_id = %s
         """, (
             request.name, request.season, request.weather, request.notes,
-            request.tags, False, datetime.utcnow(), outfit_id
+            request.tags, False, datetime.now(timezone.utc), outfit_id
         ))
     
     # Get created outfit (items already fetched above)
@@ -498,7 +498,7 @@ async def update_outfit_endpoint(
         params.append(request.tags)
     
     updates.append("updated_at = %s")
-    params.append(datetime.utcnow())
+    params.append(datetime.now(timezone.utc))
     params.append(outfit_id)
     
     if updates:
@@ -601,7 +601,7 @@ async def toggle_outfit_favorite(
         cursor = conn.cursor()
         cursor.execute(
             "UPDATE outfits SET is_favorite = %s, updated_at = %s WHERE outfit_id = %s",
-            (new_favorite, datetime.utcnow(), outfit_id)
+            (new_favorite, datetime.now(timezone.utc), outfit_id)
         )
     
     # Track feedback if favorited (not unfavorited)
@@ -659,7 +659,7 @@ async def rate_outfit(
         cursor = conn.cursor()
         cursor.execute(
             "UPDATE outfits SET rating = %s, updated_at = %s WHERE outfit_id = %s",
-            (request.rating, datetime.utcnow(), outfit_id)
+            (request.rating, datetime.now(timezone.utc), outfit_id)
         )
     
     # Get updated outfit
@@ -815,8 +815,8 @@ async def generate_outfit(
                                 "isFavorite": False,
                                 "wearCount": 0,
                                 "tags": [],
-                                "createdAt": datetime.utcnow().isoformat(),
-                                "updatedAt": datetime.utcnow().isoformat()
+                                "createdAt": datetime.now(timezone.utc).isoformat(),
+                                "updatedAt": datetime.now(timezone.utc).isoformat()
                             },
                             "matchScore": result.get('score', 0.8) * 100,
                             "reasoning": result.get('reasoning', 'AI-generated outfit based on your preferences'),
@@ -857,8 +857,8 @@ async def generate_outfit(
                         "isFavorite": False,
                         "wearCount": 0,
                         "tags": [],
-                        "createdAt": datetime.utcnow().isoformat(),
-                        "updatedAt": datetime.utcnow().isoformat()
+                        "createdAt": datetime.now(timezone.utc).isoformat(),
+                        "updatedAt": datetime.now(timezone.utc).isoformat()
                     },
                     "matchScore": 70,
                     "reasoning": "Basic outfit suggestion from your closet",
@@ -955,8 +955,8 @@ async def randomize_outfit(
         "isFavorite": False,
         "wearCount": 0,
         "tags": [],
-        "createdAt": datetime.utcnow().isoformat(),
-        "updatedAt": datetime.utcnow().isoformat()
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+        "updatedAt": datetime.now(timezone.utc).isoformat()
     }
     
     return {

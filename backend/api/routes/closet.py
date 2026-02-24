@@ -5,7 +5,7 @@ Handles CRUD operations for clothing items and image analysis.
 
 from fastapi import APIRouter, HTTPException, status, Depends, Query, UploadFile, File, Form, Request
 from typing import Dict, Any, Optional, List
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 import logging
 import base64
 import uuid
@@ -115,8 +115,8 @@ def item_to_response(item: Dict, base_url: str = "") -> Dict:
         "lastWornDate": str(item['last_worn_date']) if item.get('last_worn_date') else None,
         "isFavorite": item.get('is_favorite', False) or False,
         "tags": semantic_data.get('tags', []) or [],
-        "createdAt": item['created_at'].isoformat() if item.get('created_at') else datetime.utcnow().isoformat(),
-        "updatedAt": item['updated_at'].isoformat() if item.get('updated_at') else datetime.utcnow().isoformat(),
+        "createdAt": item['created_at'].isoformat() if item.get('created_at') else datetime.now(timezone.utc).isoformat(),
+        "updatedAt": item['updated_at'].isoformat() if item.get('updated_at') else datetime.now(timezone.utc).isoformat(),
         
         # Lifecycle fields
         "lifecycleState": lifecycle_labels.get(item.get('lifecycle_state'), 'In rotation'),
@@ -700,7 +700,7 @@ async def update_item(
     
     # Add parameters in correct order
     params.append(Json(semantic_data))  # For semantic_data
-    params.append(datetime.utcnow())     # For updated_at
+    params.append(datetime.now(timezone.utc))     # For updated_at
     params.append(item_id)               # For WHERE clause
     
     with db.get_connection() as conn:
@@ -856,7 +856,7 @@ async def toggle_favorite(
         cursor = conn.cursor()
         cursor.execute(
             "UPDATE closet_items SET is_favorite = %s, updated_at = %s WHERE item_id = %s",
-            (new_favorite, datetime.utcnow(), item_id)
+            (new_favorite, datetime.now(timezone.utc), item_id)
         )
     
     # Get updated item
@@ -917,7 +917,7 @@ async def record_wear(
             UPDATE closet_items 
             SET wear_count = %s, last_worn_date = %s, updated_at = %s 
             WHERE item_id = %s
-        """, (new_wear_count, wear_date, datetime.utcnow(), item_id))
+        """, (new_wear_count, wear_date, datetime.now(timezone.utc), item_id))
     
     # Get updated item
     updated_item = db.get_item(item_id)

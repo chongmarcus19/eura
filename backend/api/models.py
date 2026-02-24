@@ -4,7 +4,7 @@ Extends the existing database schema with additional tables for authentication a
 """
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Dict, Any
 import hashlib
 import secrets
@@ -58,7 +58,7 @@ class UserModel:
                 return None
             
             user_id = str(uuid.uuid4())
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             
             # Prepare default preferences
             default_preferences = {
@@ -167,7 +167,7 @@ class UserModel:
             return self.get_user_by_id(user_id)
         
         updates.append("updated_at = %s")
-        params.append(datetime.utcnow())
+        params.append(datetime.now(timezone.utc))
         params.append(user_id)
         
         with self.db.get_connection() as conn:
@@ -694,7 +694,7 @@ class TokenModel:
                 cursor.execute("""
                     INSERT INTO refresh_tokens (user_id, token_hash, expires_at, created_at)
                     VALUES (%s, %s, %s, %s)
-                """, (user_id, token_hash, expires_at, datetime.utcnow()))
+                """, (user_id, token_hash, expires_at, datetime.now(timezone.utc)))
                 return True
             except Exception:
                 return False
@@ -716,7 +716,7 @@ class TokenModel:
                 return None
             if row['revoked']:
                 return None
-            if row['expires_at'] < datetime.utcnow():
+            if row['expires_at'] < datetime.now(timezone.utc):
                 return None
             
             return str(row['user_id'])
@@ -748,7 +748,7 @@ class TokenModel:
             cursor.execute("""
                 DELETE FROM refresh_tokens 
                 WHERE expires_at < %s OR revoked = true
-            """, (datetime.utcnow(),))
+            """, (datetime.now(timezone.utc),))
             return cursor.rowcount
 
 
@@ -764,7 +764,7 @@ class PasswordResetModel:
         """Create a password reset token."""
         token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(token.encode()).hexdigest()
-        expires_at = datetime.utcnow() + timedelta(hours=24)
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
         
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
@@ -777,7 +777,7 @@ class PasswordResetModel:
             cursor.execute("""
                 INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_at)
                 VALUES (%s, %s, %s, %s)
-            """, (user_id, token_hash, expires_at, datetime.utcnow()))
+            """, (user_id, token_hash, expires_at, datetime.now(timezone.utc)))
         
         return token
     
@@ -801,7 +801,7 @@ class PasswordResetModel:
                 return None
             if row['used']:
                 return None
-            if row['expires_at'] < datetime.utcnow():
+            if row['expires_at'] < datetime.now(timezone.utc):
                 return None
             
             # Mark as used
@@ -828,7 +828,7 @@ class ConversationModel:
     ) -> Dict:
         """Create a new conversation."""
         conversation_id = str(uuid.uuid4())
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
@@ -910,7 +910,7 @@ class ConversationModel:
     ) -> Dict:
         """Add a message to a conversation."""
         message_id = str(uuid.uuid4())
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
@@ -948,7 +948,7 @@ class ConversationModel:
             cursor.execute("""
                 UPDATE conversations SET ended_at = %s 
                 WHERE conversation_id = %s
-            """, (datetime.utcnow(), conversation_id))
+            """, (datetime.now(timezone.utc), conversation_id))
             return cursor.rowcount > 0
     
     def delete_conversation(self, conversation_id: str) -> bool:
