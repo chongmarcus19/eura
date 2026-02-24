@@ -16,10 +16,16 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 # ── Config ─────────────────────────────────────────────────────────────────────
-BASE_URL = "http://localhost:8000"
-DB_CONN  = dict(host="localhost", port=5432, dbname="mira_db",
-                user="postgres", password="mira_db_2025")
-JWT_SECRET = "test-jwt-secret-placeholder"
+# Values fall back to dev/local defaults; override via environment variables.
+BASE_URL = os.environ.get("TEST_BASE_URL", "http://localhost:8000")
+DB_CONN  = dict(
+    host=os.environ.get("DB_HOST", "localhost"),
+    port=int(os.environ.get("DB_PORT", 5432)),
+    dbname=os.environ.get("DB_NAME", "mira_db"),
+    user=os.environ.get("DB_USER", "postgres"),
+    password=os.environ.get("DB_PASSWORD", "mira_db_2025"),
+)
+JWT_SECRET = os.environ.get("JWT_SECRET_KEY", "test-jwt-secret-placeholder")
 JWT_ALGO   = "HS256"
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -189,11 +195,12 @@ def main():
         r = api("get", f"/closet/items/{item_id}/compatibility", token)
         if r.status_code == 200:
             data = r.json().get("data", {})
-            partners = data.get("compatible_items", data.get("partners", []))
+            # Endpoint serializes as 'partners' with 'compatibilityScore' (camelCase)
+            partners = data.get("partners", data.get("compatible_items", []))
             ok(f"→ 200  ({len(partners)} partners)")
             if len(partners) >= 2:
-                scores = [p.get("composite_score", 0) for p in partners]
-                ok("Partners sorted by composite_score DESC") \
+                scores = [p.get("compatibilityScore", 0) for p in partners]
+                ok(f"Partners sorted by compatibilityScore DESC (top={scores[0]}, last={scores[-1]})") \
                     if scores == sorted(scores, reverse=True) else \
                     fail("Partners NOT sorted DESC", str(scores[:5]))
         else:
@@ -294,6 +301,11 @@ def main():
         raw_items = outfit[0]["items"]
         i0, i1 = str(raw_items[0]), str(raw_items[1])
 
+        # Snapshot original outfit state so we can restore it after the test
+        orig = q("SELECT rating, is_favorite FROM outfits WHERE outfit_id = %s", (oid,))[0]
+        orig_rating    = orig["rating"]
+        orig_favorite  = orig["is_favorite"]
+
         def get_co(a, b):
             rows = q("""
                 SELECT co_occurrence FROM item_compatibility
@@ -366,6 +378,11 @@ def main():
                 ok("Co-occurrence at floor 0.0 after 1★ — correct")
             else:
                 skip("Co-occurrence unchanged after 1★", "may already be at/near 0")
+
+        # Restore original outfit state so the test is non-destructive
+        q("UPDATE outfits SET rating = %s, is_favorite = %s, updated_at = NOW() WHERE outfit_id = %s",
+          (orig_rating, orig_favorite, oid))
+        ok(f"Outfit state restored: rating={orig_rating}, is_favorite={orig_favorite}")
 
     # ── 8. Delete-signal guard (rating ≤ 2 only) ──────────────────────────────
     section("8 · Delete signal guarding (reject only fires when rating ≤ 2)")
