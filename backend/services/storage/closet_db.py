@@ -1185,9 +1185,9 @@ class ClosetDatabase:
 
         return {str(row["candidate_id"]): dict(row) for row in rows}
 
-    def get_item_connectivity(self, item_id: str) -> Dict:
+    def get_item_connectivity(self, item_id: str, user_id: str) -> Dict:
         """
-        Average composite_score and edge count for an item.
+        Average composite_score and edge count for an item, scoped to the owner.
         Used by closet analysis to identify orphan items.
         """
         with self.get_connection() as conn:
@@ -1195,8 +1195,9 @@ class ClosetDatabase:
             cursor.execute("""
                 SELECT COUNT(*) AS edge_count, AVG(composite_score) AS avg_score
                 FROM item_compatibility
-                WHERE item_a_id = %s::uuid OR item_b_id = %s::uuid
-            """, (item_id, item_id))
+                WHERE (item_a_id = %s::uuid OR item_b_id = %s::uuid)
+                  AND user_id = %s::uuid
+            """, (item_id, item_id, user_id))
             row = cursor.fetchone()
         return dict(row) if row else {"edge_count": 0, "avg_score": 0.0}
 

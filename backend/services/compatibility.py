@@ -794,15 +794,18 @@ def set_user_override(
     a_id, b_id = sorted([item_a_id, item_b_id])
     with db.get_connection() as conn:
         cursor = conn.cursor()
+        # UPSERT: if the edge doesn't exist yet (e.g. edge computation failed on
+        # upload, or items were never worn together), create a minimal stub with
+        # the override score rather than silently no-oping.
         cursor.execute("""
-            UPDATE item_compatibility
-            SET composite_score = %s,
+            INSERT INTO item_compatibility
+                (item_a_id, item_b_id, user_id, composite_score, user_override, updated_at)
+            VALUES (%s::uuid, %s::uuid, %s::uuid, %s, TRUE, NOW())
+            ON CONFLICT (item_a_id, item_b_id) DO UPDATE
+            SET composite_score = EXCLUDED.composite_score,
                 user_override   = TRUE,
                 updated_at      = NOW()
-            WHERE item_a_id = %s::uuid
-              AND item_b_id = %s::uuid
-              AND user_id   = %s::uuid
-        """, (float(composite), a_id, b_id, user_id))
+        """, (a_id, b_id, user_id, float(composite)))
 
 
 # ---------------------------------------------------------------------------
