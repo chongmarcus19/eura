@@ -1,8 +1,11 @@
 """
-EC2 ML Proxy Router
+EC2 ML Proxy Middleware
 
-When running on Railway, proxies compute-heavy requests (ML inference, GPT-4V
-pipelines) to the EC2 instance where models are loaded in memory.
+When running on Railway, intercepts compute-heavy requests (ML inference, GPT-4V
+pipelines) and proxies them to the EC2 instance where models are loaded in memory.
+
+Implemented as ASGI middleware so it runs BEFORE FastAPI's router layer,
+ensuring proxied routes are intercepted regardless of specific route handlers.
 
 Activated only when EC2_ML_HOST is set in environment variables.
 """
@@ -11,14 +14,14 @@ import os
 import logging
 
 import httpx
-from fastapi import APIRouter, Request, Response
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import Response
 
 logger = logging.getLogger(__name__)
 
 EC2_ML_HOST = os.getenv("EC2_ML_HOST", "")  # e.g. "http://203.0.113.10:8000"
 EC2_PROXY_TIMEOUT = int(os.getenv("EC2_PROXY_TIMEOUT", "180"))  # 3 minutes default
-
-router = APIRouter(tags=["EC2 Proxy"])
 
 # Exact paths to proxy
 _EXACT_ROUTES = {
@@ -48,75 +51,75 @@ def is_proxy_enabled() -> bool:
     return bool(EC2_ML_HOST)
 
 
-@router.api_route("/{path:path}", methods=["POST"])
-async def proxy_to_ec2(request: Request, path: str):
-    """Forward heavy POST requests to EC2 ML worker."""
-    full_path = f"/{path}"
+class EC2ProxyMiddleware(BaseHTTPMiddleware):
+    """Intercepts heavy POST requests and forwards them to EC2."""
 
-    if not is_proxied_route(full_path):
-        # Not a proxied route — let it fall through to local handlers
-        from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="Not found")
+    async def dispatch(self, request: Request, call_next):
+        path = request.url.path
 
-    target_url = f"{EC2_ML_HOST}{full_path}"
-    if request.url.query:
-        target_url += f"?{request.url.query}"
+        # Only proxy POST requests to known heavy routes
+        if request.method != "POST" or not is_proxied_route(path):
+            return await call_next(request)
 
-    # Forward headers, stripping hop-by-hop headers
-    forward_headers = {}
-    for key, value in request.headers.items():
-        if key.lower() not in ("host", "content-length", "transfer-encoding"):
-            forward_headers[key] = value
+        target_url = f"{EC2_ML_HOST}{path}"
+        if request.url.query:
+            target_url += f"?{request.url.query}"
 
-    body = await request.body()
+        # Forward headers, stripping hop-by-hop headers
+        forward_headers = {}
+        for key, value in request.headers.items():
+            if key.lower() not in ("host", "content-length", "transfer-encoding"):
+                forward_headers[key] = value
 
-    logger.info(f"Proxying {request.method} {full_path} -> {target_url}")
+        body = await request.body()
 
-    # Health-check EC2 before long request
-    try:
-        async with httpx.AsyncClient(timeout=5) as probe:
-            health = await probe.get(f"{EC2_ML_HOST}/health")
-            health.raise_for_status()
-    except Exception:
-        logger.error(f"EC2 ML worker unreachable at {EC2_ML_HOST}")
-        return Response(
-            content='{"success":false,"error":"ML processing service unavailable","code":"ML_SERVICE_DOWN"}',
-            status_code=503,
-            media_type="application/json",
-        )
+        logger.info(f"[EC2 Proxy] {request.method} {path} -> {target_url}")
 
-    try:
-        async with httpx.AsyncClient(timeout=EC2_PROXY_TIMEOUT) as client:
-            resp = await client.request(
-                method=request.method,
-                url=target_url,
-                headers=forward_headers,
-                content=body,
+        # Health-check EC2 before long request
+        try:
+            async with httpx.AsyncClient(timeout=5) as probe:
+                health = await probe.get(f"{EC2_ML_HOST}/health")
+                health.raise_for_status()
+        except Exception:
+            logger.error(f"[EC2 Proxy] ML worker unreachable at {EC2_ML_HOST}")
+            return Response(
+                content='{"success":false,"error":"ML processing service unavailable","code":"ML_SERVICE_DOWN"}',
+                status_code=503,
+                media_type="application/json",
             )
-    except httpx.TimeoutException:
-        logger.error(f"Proxy timeout after {EC2_PROXY_TIMEOUT}s for {full_path}")
-        return Response(
-            content='{"success":false,"error":"ML processing timed out","code":"ML_TIMEOUT"}',
-            status_code=504,
-            media_type="application/json",
-        )
-    except httpx.ConnectError:
-        logger.error(f"Cannot connect to EC2 at {EC2_ML_HOST}")
-        return Response(
-            content='{"success":false,"error":"ML processing service unavailable","code":"ML_SERVICE_DOWN"}',
-            status_code=503,
-            media_type="application/json",
-        )
 
-    # Forward response headers, stripping hop-by-hop
-    response_headers = {}
-    for key, value in resp.headers.items():
-        if key.lower() not in ("content-encoding", "content-length", "transfer-encoding"):
-            response_headers[key] = value
+        try:
+            async with httpx.AsyncClient(timeout=EC2_PROXY_TIMEOUT) as client:
+                resp = await client.request(
+                    method=request.method,
+                    url=target_url,
+                    headers=forward_headers,
+                    content=body,
+                )
+        except httpx.TimeoutException:
+            logger.error(f"[EC2 Proxy] Timeout after {EC2_PROXY_TIMEOUT}s for {path}")
+            return Response(
+                content='{"success":false,"error":"ML processing timed out","code":"ML_TIMEOUT"}',
+                status_code=504,
+                media_type="application/json",
+            )
+        except httpx.ConnectError:
+            logger.error(f"[EC2 Proxy] Cannot connect to EC2 at {EC2_ML_HOST}")
+            return Response(
+                content='{"success":false,"error":"ML processing service unavailable","code":"ML_SERVICE_DOWN"}',
+                status_code=503,
+                media_type="application/json",
+            )
 
-    return Response(
-        content=resp.content,
-        status_code=resp.status_code,
-        headers=response_headers,
-        media_type=resp.headers.get("content-type"),
-    )
+        # Forward response headers, stripping hop-by-hop
+        response_headers = {}
+        for key, value in resp.headers.items():
+            if key.lower() not in ("content-encoding", "content-length", "transfer-encoding"):
+                response_headers[key] = value
+
+        return Response(
+            content=resp.content,
+            status_code=resp.status_code,
+            headers=response_headers,
+            media_type=resp.headers.get("content-type"),
+        )
