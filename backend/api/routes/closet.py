@@ -9,6 +9,7 @@ from datetime import datetime, date, timezone
 import logging
 import base64
 import uuid
+import os
 from pathlib import Path
 import sys
 
@@ -43,6 +44,9 @@ router = APIRouter(prefix="/closet", tags=["Closet Management"])
 
 # Initialize services
 db = ClosetDatabase()
+
+# Public base URL for image URLs (avoids http:// behind TLS-terminating proxies)
+_PUBLIC_BASE_URL = os.getenv("PUBLIC_API_URL", "").rstrip("/")
 
 
 def get_available_transitions(current_state: str) -> List[Dict]:
@@ -215,7 +219,7 @@ async def get_items(
     paginated_items = items[offset:offset + limit]
     
     # Get base URL from request
-    base_url = f"{request.url.scheme}://{request.url.netloc}"
+    base_url = _PUBLIC_BASE_URL or f"{request.url.scheme}://{request.url.netloc}"
     
     # Convert to response format
     response_items = [item_to_response(item, base_url) for item in paginated_items]
@@ -259,7 +263,7 @@ async def get_item(
         )
     
     # Get base URL from request
-    base_url = f"{request.url.scheme}://{request.url.netloc}"
+    base_url = _PUBLIC_BASE_URL or f"{request.url.scheme}://{request.url.netloc}"
     
     return {
         "success": True,
@@ -462,7 +466,7 @@ async def create_item(
     item = db.get_item(item_id)
     
     # Get base URL from request
-    base_url = f"{req.url.scheme}://{req.url.netloc}"
+    base_url = _PUBLIC_BASE_URL or f"{req.url.scheme}://{req.url.netloc}"
     
     logger.info(f"Item created: {item_id} for user {current_user['email']}")
     
@@ -578,7 +582,7 @@ async def upload_item(
     item = db.get_item(item_id)
     
     # Get base URL from request
-    base_url = f"{req.url.scheme}://{req.url.netloc}"
+    base_url = _PUBLIC_BASE_URL or f"{req.url.scheme}://{req.url.netloc}"
     
     logger.info(f"Item uploaded: {item_id} for user {current_user['email']}")
     
@@ -714,7 +718,7 @@ async def update_item(
     updated_item = db.get_item(item_id)
     
     # Get base URL from request
-    base_url = f"{req.url.scheme}://{req.url.netloc}"
+    base_url = _PUBLIC_BASE_URL or f"{req.url.scheme}://{req.url.netloc}"
     
     logger.info(f"Item updated: {item_id}")
     
@@ -807,7 +811,7 @@ async def update_item_lifecycle(
     bump_closet_version(current_user["user_id"])
     gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
     
-    base_url = f"{req.url.scheme}://{req.url.netloc}"
+    base_url = _PUBLIC_BASE_URL or f"{req.url.scheme}://{req.url.netloc}"
     
     # User-friendly message
     messages = {
@@ -863,7 +867,7 @@ async def toggle_favorite(
     updated_item = db.get_item(item_id)
     
     # Get base URL from request
-    base_url = f"{req.url.scheme}://{req.url.netloc}"
+    base_url = _PUBLIC_BASE_URL or f"{req.url.scheme}://{req.url.netloc}"
     
     message = "Item favorited" if new_favorite else "Item unfavorited"
     
@@ -923,7 +927,7 @@ async def record_wear(
     updated_item = db.get_item(item_id)
     
     # Get base URL from request
-    base_url = f"{req.url.scheme}://{req.url.netloc}"
+    base_url = _PUBLIC_BASE_URL or f"{req.url.scheme}://{req.url.netloc}"
     
     return {
         "success": True,
@@ -1204,7 +1208,7 @@ async def analyze_and_add_items(
         items_added = items_after[:len(items_after) - items_before]  # Get newly added items
         
         # Get base URL
-        base_url = f"{req.url.scheme}://{req.url.netloc}"
+        base_url = _PUBLIC_BASE_URL or f"{req.url.scheme}://{req.url.netloc}"
         
         # Convert to response format
         added_items_response = [item_to_response(item, base_url) for item in items_added]
