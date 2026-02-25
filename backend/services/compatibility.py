@@ -587,6 +587,7 @@ def get_top_partners(
         item = items_map.get(str(row["partner_id"]))
         if item:
             item["_compatibility_score"] = float(row["composite_score"])
+            item["_partner_layer"] = row.get("partner_layer")
             results.append(item)
     return results
 

@@ -1615,7 +1615,7 @@ async def get_enriched_gaps(
 async def get_item_compatibility(
     item_id: str,
     layer: str = None,
-    k: int = 10,
+    k: int = Query(default=10, ge=1, le=50),
     current_user: dict = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
@@ -1624,7 +1624,7 @@ async def get_item_compatibility(
 
     Query params:
       - layer: optional layer slot to restrict results (e.g. 'bottom', 'outer')
-      - k: number of results (default 10, max 50)
+      - k: number of results (1-50, default 10)
     """
     user_id = current_user["user_id"]
 
@@ -1633,8 +1633,6 @@ async def get_item_compatibility(
         raise HTTPException(status_code=404, detail="Item not found")
     if str(item["user_id"]) != user_id:
         raise HTTPException(status_code=403, detail="Access denied")
-
-    k = min(k, 50)
 
     try:
         from services.compatibility import get_top_partners
@@ -1649,7 +1647,7 @@ async def get_item_compatibility(
         safe_partners = []
         for p in partners:
             safe = item_to_response(p)
-            safe["layerPosition"] = p.get("layer_position")
+            safe["layerPosition"] = p.get("_partner_layer") or p.get("layer_position")
             safe["compatibilityScore"] = round(float(p.get("_compatibility_score", 0.0)), 4)
             safe_partners.append(safe)
         return {"success": True, "data": {"item_id": item_id, "partners": safe_partners}}
@@ -1694,6 +1692,13 @@ async def explain_compatibility(
       - partner_id: the other item's UUID (required)
     """
     user_id = current_user["user_id"]
+
+    # Validate UUID format before hitting the database
+    for label, iid in (("item_id", item_id), ("partner_id", partner_id)):
+        try:
+            uuid.UUID(iid)
+        except (ValueError, AttributeError):
+            raise HTTPException(status_code=400, detail=f"Invalid UUID for {label}: {iid}")
 
     # Single query to verify ownership of both items — avoids 2 separate get_item() round-trips.
     with db.get_connection() as _conn:
@@ -1740,7 +1745,11 @@ async def set_compatibility_override(
     Overridden edges are protected from future recomputation.
     """
     user_id = current_user["user_id"]
-    body = await req.json()
+
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid or missing JSON body")
 
     item_a_id = body.get("item_a_id")
     item_b_id = body.get("item_b_id")
@@ -1748,7 +1757,11 @@ async def set_compatibility_override(
 
     if not item_a_id or not item_b_id:
         raise HTTPException(status_code=400, detail="item_a_id and item_b_id are required")
-    if not (0.0 <= float(composite) <= 1.0):
+    try:
+        composite = float(composite)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="composite must be a number between 0.0 and 1.0")
+    if not (0.0 <= composite <= 1.0):
         raise HTTPException(status_code=400, detail="composite must be between 0.0 and 1.0")
 
     for iid in (item_a_id, item_b_id):
@@ -1765,14 +1778,14 @@ async def set_compatibility_override(
             item_b_id=item_b_id,
             user_id=user_id,
             db=db,
-            composite=float(composite),
+            composite=composite,
         )
         return {
             "success": True,
             "data": {
                 "item_a_id": item_a_id,
                 "item_b_id": item_b_id,
-                "composite": float(composite),
+                "composite": composite,
                 "user_override": True,
             },
         }
