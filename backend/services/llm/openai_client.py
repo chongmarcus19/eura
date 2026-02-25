@@ -85,8 +85,17 @@ class OpenAIClient:
                 }
             })
         
-        # Add text prompt
+        # Add system context + text prompt
         messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a professional fashion stylist AI. Your job is to analyze "
+                    "CLOTHING, ACCESSORIES, and STYLING visible in photos. Focus exclusively "
+                    "on garments, colors, textures, patterns, fit, and styling choices. "
+                    "Never describe or identify the person — only analyze what they are wearing."
+                )
+            },
             {
                 "role": "user",
                 "content": [

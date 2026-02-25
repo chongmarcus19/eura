@@ -30,6 +30,18 @@ from services.styling_profile.color_utils import colors_similar
 
 logger = logging.getLogger(__name__)
 
+# Lazy singleton for compatibility graph DB access inside generation functions.
+# Avoids creating a new ClosetDatabase() (and TCP connection) on every
+# get_candidates_for_layer() / suggest_complementary_items() call.
+_COMPAT_DB = None
+
+def _get_compat_db():
+    global _COMPAT_DB
+    if _COMPAT_DB is None:
+        from services.storage.closet_db import ClosetDatabase
+        _COMPAT_DB = ClosetDatabase()
+    return _COMPAT_DB
+
 # Feature flags
 import os
 import random
@@ -259,7 +271,7 @@ def get_openai_client():
 def filter_candidates_with_scorecard(
     candidates: List[Dict],
     targets: Dict,
-    min_gate_cap: float = 3.0,   # Start loose, tighten based on metrics
+    min_gate_cap: float = 3.5,   # Tightened: was 3.0 (off-by-one meant gates at 3.0 never filtered)
     max_penalty: float = 4.0,    # Start loose, tighten based on metrics
     recent_outfit_item_ids: set = None,  # For recency penalty
     anchor_item_ids: set = None          # Exempt from recency penalty
@@ -325,7 +337,7 @@ def filter_candidates_with_scorecard(
             logger.info(f"[SCORECARD] Candidate {idx}: gates triggered: {[(g.gate_name.value, g.score_cap) for g in triggered_gates]}")
         
         # Skip if hard gate triggered with low cap
-        if gate_cap < min_gate_cap:
+        if gate_cap <= min_gate_cap:
             logger.debug(f"Filtered out: gate_cap={gate_cap}")
             continue
         
@@ -1096,6 +1108,8 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
         palette_weight = 0.15 if color_palette_weight > 0 else 0.25
         formality_weight = 0.20 if color_palette_weight > 0 else 0.25
         color_palette_weight = 0.15 if color_palette_weight > 0 else 0.0
+        profile_weight = 0.10
+        weather_weight = 0.10
         logger.debug(f"[SCORE] Item {item.get('item_id', '')[:8]} has statement anchor type - boosting vibe/palette")
     elif item_anchor_type == 'identity':
         # Identity pieces are personal favorites - boost profile match
@@ -1802,23 +1816,54 @@ def suggest_complementary_items(
             'error': 'Invalid parameters'
         }
     
-    # Find similar items
-    # If category not specified, suggest complementary category
-    if not category:
-        # Simple rule: if upper, suggest lower; if lower, suggest upper
-        if seed_category == 'top':
-            category = 'pants'
-        elif seed_category == 'pants':
-            category = 'top'
-    
-    # Get matching items by embedding similarity
-    candidates = get_matching_items(
-        user_id=user_id,
-        target_embedding=seed_embedding,
-        top_k=top_k * 2,  # Get extra to filter by tone
-        category=category
-    )
-    
+    # If seed_item_id is available, use the compatibility graph for real
+    # multi-dimensional ranking instead of pure embedding similarity.
+    if seed_item_id:
+        try:
+            from services.compatibility import get_top_partners
+            graph_candidates = get_top_partners(
+                item_id=seed_item_id,
+                user_id=user_id,
+                db=_get_compat_db(),
+                layer=category,
+                k=top_k * 2,
+            )
+            if graph_candidates:
+                # Graph returned results — use them, still score tone below
+                candidates = graph_candidates
+                logger.info(
+                    f"Complementary items via graph: {len(candidates)} candidates"
+                )
+            else:
+                raise ValueError("graph returned no results — falling back")
+        except Exception as e:
+            logger.warning(f"Graph lookup failed, falling back to embedding search: {e}")
+            # Fall back: infer category then use embedding search
+            if not category:
+                if seed_category == 'top':
+                    category = 'pants'
+                elif seed_category == 'pants':
+                    category = 'top'
+            candidates = get_matching_items(
+                user_id=user_id,
+                target_embedding=seed_embedding,
+                top_k=top_k * 2,
+                category=category,
+            )
+    else:
+        # Frame-embedding mode: no item_id, use embedding search with category hint
+        if not category:
+            if seed_category == 'top':
+                category = 'pants'
+            elif seed_category == 'pants':
+                category = 'top'
+        candidates = get_matching_items(
+            user_id=user_id,
+            target_embedding=seed_embedding,
+            top_k=top_k * 2,
+            category=category,
+        )
+
     # Score candidates by tone compatibility
     scored_suggestions = []
     for item in candidates:
@@ -2611,6 +2656,7 @@ def get_candidates_for_layer(
     excluded_item_ids: Optional[List[str]] = None,
     item_types: Optional[List[str]] = None,
     user_profile: Optional[Dict] = None,
+    locked_items: Optional[Dict] = None,
 ) -> List[Dict]:
     """
     Retrieve and score candidate items for a specific layer slot.
@@ -2669,11 +2715,61 @@ def get_candidates_for_layer(
         f"{len(semantic_candidates)} semantic candidates"
     )
 
-    return merge_and_score_candidates(
+    candidate_pool = merge_and_score_candidates(
         clip_candidates, semantic_candidates, targets,
         excluded_ids=excluded_item_ids,
         user_profile=user_profile,
     )
+
+    # ---- Compatibility graph boost (applied when anchor items are locked) ----
+    if locked_items and candidate_pool:
+        try:
+            from services.compatibility import compute_context_boost, MIN_GRAPH_EDGES_FOR_BOOST
+            locked_ids = [str(i['item_id']) for i in locked_items.values() if i]
+            candidate_ids = [str(c['item_id']) for c in candidate_pool]
+            edge_data = _get_compat_db().get_batch_compatibility(candidate_ids, locked_ids, user_id)
+
+            # Only apply boost when enough candidates have real edge data.
+            # Below this threshold the graph is too sparse — a near-constant
+            # offset would compress scoring range without improving ranking.
+            if len(edge_data) >= MIN_GRAPH_EDGES_FOR_BOOST:
+                for candidate in candidate_pool:
+                    cid = str(candidate['item_id'])
+                    edges = edge_data.get(cid)
+                    if edges:
+                        candidate['_graph_boost'] = compute_context_boost(edges, targets)
+
+                # Soft pre-filter: drop candidates with known poor compatibility.
+                # Candidates without graph data (no '_graph_boost') pass through.
+                candidate_pool = [
+                    c for c in candidate_pool if c.get('_graph_boost', 1.0) >= 0.15
+                ]
+
+                # Blend graph boost into composite_score (15% weight) — only for
+                # candidates with real edge data; others keep original score.
+                graph_weight = 0.15
+                original_weight = 1.0 - graph_weight
+                for candidate in candidate_pool:
+                    if '_graph_boost' in candidate:
+                        candidate['composite_score'] = (
+                            original_weight * candidate.get('composite_score', 0.0)
+                            + graph_weight * candidate['_graph_boost']
+                        )
+                candidate_pool.sort(key=lambda x: x.get('composite_score', 0.0), reverse=True)
+                logger.debug(
+                    f"[LAYER:{layer_position}] Graph boost applied to "
+                    f"{len(edge_data)} / {len(candidate_pool)} candidates"
+                )
+            else:
+                logger.debug(
+                    f"[LAYER:{layer_position}] Graph boost skipped — "
+                    f"{len(edge_data)} candidates with edges "
+                    f"(need {MIN_GRAPH_EDGES_FOR_BOOST})"
+                )
+        except Exception as e:
+            logger.warning(f"Graph boost failed (non-blocking): {e}")
+
+    return candidate_pool
 
 
 def resolve_pick_one(
@@ -3194,7 +3290,29 @@ def create_outfit(
                     item['anchor_type'] = classify_anchor_type(item, user_outfits)
                     target_score = score_item_against_targets(item, targets, user_profile)
                     item['anchor_score'] = target_score['composite_score']
-                
+
+                # Graph connectivity boost: items with more cross-layer partners
+                # make better anchors — blend 10% connectivity into anchor_score.
+                try:
+                    from services.compatibility import get_anchor_connectivity
+                    candidate_ids = [str(c['item_id']) for c in candidates]
+                    connectivity = get_anchor_connectivity(candidate_ids, user_id, db)
+                    if connectivity:
+                        graph_w = 0.10
+                        base_w = 1.0 - graph_w
+                        for item in candidates:
+                            cid = str(item['item_id'])
+                            conn_score = connectivity.get(cid, item.get('anchor_score', 0.5))
+                            item['anchor_score'] = (
+                                base_w * item['anchor_score'] + graph_w * conn_score
+                            )
+                        logger.debug(
+                            f"[ANCHOR] Graph connectivity boost applied to "
+                            f"{len(connectivity)} / {len(candidates)} candidates"
+                        )
+                except Exception as _ge:
+                    logger.debug(f"[ANCHOR] Graph boost skipped (non-blocking): {_ge}")
+
                 # If we have a preferred type, prioritize it
                 if preferred_type:
                     preferred_candidates = [c for c in candidates if c['anchor_type'] == preferred_type]

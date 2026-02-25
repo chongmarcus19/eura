@@ -214,6 +214,18 @@ class ClosetDatabase:
             cursor.execute("SELECT * FROM closet_items WHERE item_id = %s", (item_id,))
             result = cursor.fetchone()
             return dict(result) if result else None
+
+    def get_items_batch(self, item_ids: List[str]) -> Dict[str, Dict]:
+        """Fetch multiple items in a single query. Returns {item_id_str: item_dict}."""
+        if not item_ids:
+            return {}
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT * FROM closet_items WHERE item_id = ANY(%s::uuid[])",
+                (item_ids,)
+            )
+            return {str(row["item_id"]): dict(row) for row in cursor.fetchall()}
     
     def get_user_items(self, user_id: str, 
                       lifecycle_states: List[str] = None,
@@ -1071,3 +1083,159 @@ class ClosetDatabase:
             cursor = conn.cursor()
             cursor.execute(query, (user_id, user_id))
             return [dict(row) for row in cursor.fetchall()]
+
+    # ==================== COMPATIBILITY GRAPH ====================
+
+    def get_edge(self, item_a_id: str, item_b_id: str, user_id: str) -> Optional[Dict]:
+        """Fetch a single edge from item_compatibility (canonical a < b ordering)."""
+        a_id, b_id = sorted([item_a_id, item_b_id])
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT * FROM item_compatibility
+                WHERE item_a_id = %s::uuid AND item_b_id = %s::uuid AND user_id = %s::uuid
+            """, (a_id, b_id, user_id))
+            row = cursor.fetchone()
+        return dict(row) if row else None
+
+    def get_compatible_items_graph(
+        self,
+        item_id: str,
+        user_id: str,
+        target_layer: str = None,
+        k: int = 10,
+    ) -> List[Dict]:
+        """
+        Get top-k most compatible items from the graph for item_id.
+        Optionally filtered by target layer slot.
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            if target_layer:
+                cursor.execute("""
+                    SELECT
+                        CASE WHEN item_a_id = %s::uuid THEN item_b_id ELSE item_a_id END AS partner_id,
+                        composite_score
+                    FROM item_compatibility
+                    WHERE (item_a_id = %s::uuid OR item_b_id = %s::uuid)
+                      AND user_id = %s::uuid
+                      AND (
+                        (item_a_id = %s::uuid AND layer_b = %s)
+                        OR (item_b_id = %s::uuid AND layer_a = %s)
+                      )
+                    ORDER BY composite_score DESC
+                    LIMIT %s
+                """, (item_id, item_id, item_id, user_id,
+                      item_id, target_layer, item_id, target_layer, k))
+            else:
+                cursor.execute("""
+                    SELECT
+                        CASE WHEN item_a_id = %s::uuid THEN item_b_id ELSE item_a_id END AS partner_id,
+                        composite_score
+                    FROM item_compatibility
+                    WHERE (item_a_id = %s::uuid OR item_b_id = %s::uuid)
+                      AND user_id = %s::uuid
+                    ORDER BY composite_score DESC
+                    LIMIT %s
+                """, (item_id, item_id, item_id, user_id, k))
+            return [dict(row) for row in cursor.fetchall()]
+
+    def get_batch_compatibility(
+        self,
+        candidate_ids: List[str],
+        locked_ids: List[str],
+        user_id: str,
+    ) -> Dict[str, Dict]:
+        """
+        For each candidate, return the averaged raw edge dimensions against all locked items.
+        Returns: {candidate_id: {dimension: avg_value, ...}}
+        Used by generation pre-filter for context-weighted boosting.
+        """
+        if not candidate_ids or not locked_ids:
+            return {}
+
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT
+                    CASE
+                        WHEN item_a_id = ANY(%s::uuid[]) THEN item_a_id
+                        ELSE item_b_id
+                    END AS candidate_id,
+                    AVG(tone_compat)       AS tone_compat,
+                    AVG(formality_compat)  AS formality_compat,
+                    AVG(pattern_compat)    AS pattern_compat,
+                    AVG(boldness_compat)   AS boldness_compat,
+                    AVG(visual_similarity) AS visual_similarity,
+                    AVG(style_fit)         AS style_fit,
+                    AVG(occasion_overlap)  AS occasion_overlap,
+                    AVG(co_occurrence)     AS co_occurrence,
+                    AVG(composite_score)   AS composite_score
+                FROM item_compatibility
+                WHERE user_id = %s::uuid
+                  AND (
+                    (item_a_id = ANY(%s::uuid[]) AND item_b_id = ANY(%s::uuid[]))
+                    OR (item_b_id = ANY(%s::uuid[]) AND item_a_id = ANY(%s::uuid[]))
+                  )
+                GROUP BY candidate_id
+            """, (candidate_ids, user_id,
+                  candidate_ids, locked_ids,
+                  candidate_ids, locked_ids))
+            rows = cursor.fetchall()
+
+        return {str(row["candidate_id"]): dict(row) for row in rows}
+
+    def get_item_connectivity(self, item_id: str, user_id: str) -> Dict:
+        """
+        Average composite_score and edge count for an item, scoped to the owner.
+        Used by closet analysis to identify orphan items.
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT COUNT(*) AS edge_count, AVG(composite_score) AS avg_score
+                FROM item_compatibility
+                WHERE (item_a_id = %s::uuid OR item_b_id = %s::uuid)
+                  AND user_id = %s::uuid
+            """, (item_id, item_id, user_id))
+            row = cursor.fetchone()
+        return dict(row) if row else {"edge_count": 0, "avg_score": 0.0}
+
+    def get_item_layer_connectivity(self, item_id: str, user_id: str) -> Dict[str, float]:
+        """
+        Average composite_score per partner layer for a given item.
+        Used by orphan surfacing to identify which layer would unlock an item.
+        Returns: {layer_name: avg_score}
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT
+                    CASE WHEN item_a_id = %s::uuid THEN layer_b ELSE layer_a END AS partner_layer,
+                    AVG(composite_score) AS avg_score
+                FROM item_compatibility
+                WHERE (item_a_id = %s::uuid OR item_b_id = %s::uuid)
+                  AND user_id = %s::uuid
+                  AND same_layer = FALSE
+                GROUP BY partner_layer
+            """, (item_id, item_id, item_id, user_id))
+            rows = cursor.fetchall()
+        return {str(row["partner_layer"]): float(row["avg_score"]) for row in rows if row["partner_layer"]}
+
+    def get_user_graph_stats(self, user_id: str) -> Dict:
+        """
+        Aggregate graph statistics for a user.
+        Returns: {total_edges, avg_score, items_with_no_strong_edges}
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT
+                    COUNT(*)                                              AS total_edges,
+                    COALESCE(AVG(composite_score), 0.0)                   AS avg_score,
+                    COUNT(CASE WHEN composite_score < 0.3 THEN 1 END)     AS weak_edges
+                FROM item_compatibility
+                WHERE user_id = %s::uuid
+            """, (user_id,))
+            row = cursor.fetchone()
+        return dict(row) if row else {"total_edges": 0, "avg_score": 0.0, "weak_edges": 0}

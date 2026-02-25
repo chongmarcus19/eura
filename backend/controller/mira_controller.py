@@ -40,7 +40,7 @@ from controller.response_combiner import combine_responses
 # Import methods (your existing code - unchanged)
 from methods.rating import score_outfit_from_photo, score_outfit_from_items
 from methods.generation import create_outfit, suggest_complementary_items
-from methods.retrieval import get_item_by_id, get_closet_items
+from methods.retrieval import get_item_by_id, get_closet_items, get_matching_items
 from services.clothing_taxonomy import derive_layer_position, classify_clothing_item
 
 # Import CV services
@@ -522,10 +522,12 @@ class MiraController:
             'reject_item': self._handle_reject_item,
             'suggest_improvements': self._handle_improvement_suggestions,
             'find_complementary': self._handle_complementary_search,
+            'check_compatibility': self._handle_check_compatibility,
             'add_to_closet': self._handle_closet_addition,
             'remove_from_closet': self._handle_closet_removal,
             'get_item_info': self._handle_item_info_request,
             'show_closet': self._handle_show_closet,
+            'wardrobe_analytics': self._handle_wardrobe_analytics,
             'general_chat': self._handle_general_chat,
             'small_talk': self._handle_small_talk,
             'fashion_question': self._handle_fashion_question,
@@ -3039,35 +3041,308 @@ Your response:"""
                 'data': None
             }
     
+    @staticmethod
+    def _infer_category_from_name(item_name: str) -> Optional[str]:
+        """Extract garment category from a natural language item name.
+
+        Uses the clothing taxonomy to map type keywords to canonical categories.
+        E.g., "navy blazer" → "top", "white sneakers" → "shoes"
+        """
+        _DEFAULT = ('top', 'tees')  # classify_clothing_item's fallback
+
+        # Try the full name first (handles "dress shoes", "running shoes", etc.)
+        result = classify_clothing_item(item_name)
+        if result != _DEFAULT:
+            return result[0]
+
+        # Try individual words — the garment-type word will classify correctly
+        # while color/modifier words ("navy", "white") hit the default
+        for word in item_name.strip().split():
+            result = classify_clothing_item(word)
+            if result != _DEFAULT:
+                return result[0]
+
+        return None
+
+    async def _resolve_items_by_name(self, item_names: list) -> list:
+        """Resolve user-provided item names to closet items using text embedding similarity.
+
+        Uses category inference to avoid cross-category mismatches
+        (e.g., "navy blazer" matching "navy pants" instead of a jacket).
+        """
+        results = []
+        model, processor = load_fashionclip_model()
+
+        for name in item_names:
+            text_emb = generate_text_embedding(name, model, processor)
+            if text_emb is None:
+                results.append(None)
+                continue
+
+            # Convert numpy array to Python list for psycopg2 compatibility
+            if hasattr(text_emb, 'tolist'):
+                text_emb = text_emb.tolist()
+
+            # Infer garment category from the item name
+            inferred_cat = self._infer_category_from_name(name)
+
+            # Try category-filtered search first
+            if inferred_cat:
+                matches = get_matching_items(
+                    user_id=self.user_id,
+                    target_embedding=text_emb,
+                    embedding_type="text",
+                    category=inferred_cat,
+                    top_k=1,
+                    min_similarity=0.3
+                )
+                if matches:
+                    full_item = self.db.get_item(str(matches[0]['item_id']))
+                    results.append(full_item)
+                    continue
+
+            # Fallback: unfiltered search (no category constraint)
+            matches = get_matching_items(
+                user_id=self.user_id,
+                target_embedding=text_emb,
+                embedding_type="text",
+                top_k=1,
+                min_similarity=0.3
+            )
+
+            if matches:
+                full_item = self.db.get_item(str(matches[0]['item_id']))
+                results.append(full_item)
+            else:
+                results.append(None)
+
+        return results
+
+    async def _handle_check_compatibility(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """Handle: 'Do my navy blazer and white sneakers go together?' """
+        try:
+            item_names = params.get('item_names', [])
+
+            if len(item_names) < 2:
+                return {
+                    'response': "I'd need at least two items to check compatibility. Which pieces are you thinking about?",
+                    'data': None
+                }
+
+            # Resolve item names to closet items
+            resolved = await self._resolve_items_by_name(item_names[:2])
+
+            item_a = resolved[0]
+            item_b = resolved[1]
+
+            if not item_a:
+                return {
+                    'response': f"I couldn't find \"{item_names[0]}\" in your closet. Could you describe it differently?",
+                    'data': None
+                }
+            if not item_b:
+                return {
+                    'response': f"I couldn't find \"{item_names[1]}\" in your closet. Could you describe it differently?",
+                    'data': None
+                }
+
+            # Query compatibility graph
+            from services.compatibility import get_edge_explanation
+            explanation = get_edge_explanation(
+                str(item_a['item_id']),
+                str(item_b['item_id']),
+                self.user_id,
+                self.db
+            )
+
+            # Build item display names
+            item_a_name = item_a.get('name') or f"{item_a.get('color', '')} {item_a.get('category', '')}".strip()
+            item_b_name = item_b.get('name') or f"{item_b.get('color', '')} {item_b.get('category', '')}".strip()
+
+            score = explanation.get('composite_score', 0)
+            reasons = explanation.get('reasons', [])
+
+            if reasons:
+                reasons_text = ". ".join(reasons[:2])
+            else:
+                reasons_text = "I don't have enough data on this pairing yet"
+
+            # Format natural response based on score
+            if score >= 0.7:
+                verdict = f"Your {item_a_name} and {item_b_name} are a great match! {reasons_text}."
+            elif score >= 0.5:
+                verdict = f"Your {item_a_name} and {item_b_name} work reasonably well together. {reasons_text}."
+            elif score > 0:
+                verdict = f"Your {item_a_name} and {item_b_name} might clash a bit. {reasons_text}."
+            else:
+                verdict = f"I don't have compatibility data for your {item_a_name} and {item_b_name} yet. Try wearing them together and I'll learn!"
+
+            # Encode images for frontend
+            import base64
+            items_data = []
+            for item in [item_a, item_b]:
+                item_copy = dict(item)
+                display_img = item_copy.get('display_image_data')
+                if display_img:
+                    item_copy['image_base64'] = base64.b64encode(display_img).decode('utf-8')
+                    item_copy.pop('display_image_data', None)
+                item_copy.pop('image_data', None)
+                item_copy.pop('image_embedding', None)
+                item_copy.pop('text_embedding', None)
+                items_data.append(item_copy)
+
+            return {
+                'response': verdict,
+                'data': {
+                    'compatibility': explanation,
+                    'items': items_data
+                }
+            }
+
+        except Exception as e:
+            logger.error(f"Check compatibility handler failed: {e}")
+            return {
+                'response': "I had trouble checking that pairing. Could you try describing the items again?",
+                'data': None
+            }
+
+    async def _handle_wardrobe_analytics(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """Handle: 'What are my most versatile pieces?' """
+        try:
+            from services.compatibility import get_most_versatile_items
+
+            # Get top versatile items from graph
+            versatile = get_most_versatile_items(self.user_id, self.db, k=5)
+
+            if not versatile:
+                return {
+                    'response': "I don't have enough data yet to identify your most versatile pieces. Keep building outfits and I'll learn which pieces work best!",
+                    'data': None
+                }
+
+            # Build response
+            import base64
+            items_data = []
+            item_descriptions = []
+
+            for i, item in enumerate(versatile, 1):
+                name = item.get('name') or f"{item.get('color', '')} {item.get('category', '')}".strip()
+                edge_count = item.get('_edge_count', 0)
+                avg_score = item.get('_avg_compatibility', 0)
+
+                item_descriptions.append(f"{name} — pairs with {edge_count} items")
+
+                # Encode image for frontend
+                item_copy = dict(item)
+                display_img = item_copy.get('display_image_data')
+                if display_img:
+                    item_copy['image_base64'] = base64.b64encode(display_img).decode('utf-8')
+                    item_copy.pop('display_image_data', None)
+                item_copy.pop('image_data', None)
+                item_copy.pop('image_embedding', None)
+                item_copy.pop('text_embedding', None)
+                items_data.append(item_copy)
+
+            # Natural voice-friendly response
+            top_name = versatile[0].get('name') or f"{versatile[0].get('color', '')} {versatile[0].get('category', '')}".strip()
+            response = f"Your most versatile piece is your {top_name}! Here are your top {len(versatile)} wardrobe workhorses: {', '.join(item_descriptions)}."
+
+            return {
+                'response': response,
+                'data': {
+                    'items': items_data,
+                    'count': len(items_data),
+                    'analytics_type': 'versatile_pieces'
+                }
+            }
+
+        except Exception as e:
+            logger.error(f"Wardrobe analytics handler failed: {e}")
+            return {
+                'response': "I had trouble analyzing your wardrobe. Let me try again later!",
+                'data': None
+            }
+
     async def _handle_fashion_question(
         self,
         params: Dict,
         user_input: str,
         context: Dict
     ) -> Dict:
-        """Handle: General fashion questions, styling advice, fashion knowledge"""
-        
+        """Handle: General fashion questions, styling advice, fashion knowledge — with closet awareness"""
+
         try:
-            # Use OpenAI to answer fashion questions
-            prompt = f"""You are Mira, an expert fashion stylist. The user asked: "{user_input}"
+            # Build closet context for personalized answers
+            closet_context = ""
+            try:
+                from services.compatibility import get_connectivity_stats, get_orphan_items
+                from collections import Counter
+
+                items = get_closet_items(self.user_id)
+                if items:
+                    # Category breakdown
+                    categories = Counter(item.get('category', 'unknown') for item in items)
+                    cat_summary = ", ".join(f"{count} {cat}" for cat, count in categories.most_common(6))
+
+                    # Top colors
+                    colors = Counter(item.get('color', '').lower() for item in items if item.get('color'))
+                    color_summary = ", ".join(color for color, _ in colors.most_common(5))
+
+                    # Graph stats
+                    stats = get_connectivity_stats(self.user_id, self.db)
+                    avg_compat = stats.get('avg_score', 0)
+
+                    # Orphan items (hard to pair)
+                    orphan_ids = get_orphan_items(self.user_id, self.db, threshold=0.3)
+                    orphan_items = self.db.get_items_batch(orphan_ids) if orphan_ids else {}
+                    orphan_desc = ", ".join(
+                        f"{item.get('name') or (item.get('color', '') + ' ' + item.get('category', '')).strip()}"
+                        for item in list(orphan_items.values())[:3]
+                    ) if orphan_items else "none identified"
+
+                    closet_context = f"""
+The user's closet has {len(items)} items: {cat_summary}.
+Top colors: {color_summary}.
+Average item compatibility: {avg_compat:.0%}.
+Hard-to-pair items: {orphan_desc}.
+"""
+            except Exception as e:
+                logger.warning(f"Could not build closet context for fashion question: {e}")
+
+            # Use OpenAI to answer with closet context
+            prompt = f"""You are Mira, an expert fashion stylist who knows this user's wardrobe.
+{closet_context}
+The user asked: "{user_input}"
 
 Provide helpful, accurate fashion advice. Be conversational and concise (2-4 sentences). Focus on practical, actionable tips.
+When relevant, reference what's actually in their closet — suggest pairings with items they own, or note gaps they could fill.
+Do NOT list their entire closet contents back. Only mention specific items if directly relevant to the question.
 
 Your response:"""
 
             result = self.llm_client.analyze_with_text(
                 prompt=prompt,
-                max_tokens=200,
+                max_tokens=250,
                 temperature=0.7
             )
-            
+
             response_text = result.get('response', "Great question! I'd love to help you with that. Could you be more specific about what you're looking for?")
-            
+
             return {
                 'response': response_text,
                 'data': {'question': user_input}
             }
-            
+
         except Exception as e:
             logger.error(f"Fashion question handler failed: {e}")
             # Fallback response

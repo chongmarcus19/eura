@@ -78,9 +78,9 @@ class ScorecardGates:
         items: List[ScorecardItemView]
     ) -> GateResult:
         """
-        Gate 1: Formality Spread > 6 levels.
+        Gate 1: Formality Spread > 3 levels.
 
-        Triggers if outfit has items spanning more than 6 formality levels.
+        Triggers if outfit has items spanning more than 3 formality levels.
         Formality uses 1-10 scale. Max possible spread is 9.
 
         Caps score at 3.0 (severe mismatch).
@@ -105,7 +105,7 @@ class ScorecardGates:
         max_form = max(formalities)
         spread = max_form - min_form
         
-        triggered = spread > 6
+        triggered = spread > 3
         
         return GateResult(
             gate_name=GateName.FORMALITY_SPREAD,
