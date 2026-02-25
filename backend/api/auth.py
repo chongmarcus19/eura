@@ -21,13 +21,19 @@ env_path = Path(__file__).parent.parent / '.env'
 load_dotenv(env_path)
 
 # JWT Configuration
-_jwt_secret = os.getenv("JWT_SECRET_KEY")
-if not _jwt_secret:
-    raise RuntimeError(
-        "JWT_SECRET_KEY environment variable is required. "
-        "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(32))\""
-    )
-JWT_SECRET_KEY = _jwt_secret
+# Reads from env at import time; validated at server startup via validate_jwt_config().
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
+
+
+def validate_jwt_config() -> None:
+    """Call during server startup to ensure JWT_SECRET_KEY is set.
+    Raises RuntimeError if missing so the server fails fast with a clear message,
+    but importing this module for tests or workers won't crash."""
+    if not JWT_SECRET_KEY:
+        raise RuntimeError(
+            "JWT_SECRET_KEY environment variable is required. "
+            "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(32))\""
+        )
 JWT_ALGORITHM = "HS256"
 JWT_ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
 JWT_REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("JWT_REFRESH_TOKEN_EXPIRE_DAYS", "7"))

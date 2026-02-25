@@ -170,27 +170,38 @@ async def get_outfits(
     sql_sort_key = sort_key_mapping.get(sort_by, 'created_at')
     sql_sort_order = 'DESC' if sort_order.lower() == 'desc' else 'ASC'
 
-    # Get total count and paginated outfits from DB
-    total = db.count_user_outfits(user_id=current_user["user_id"], filters=filters)
-    total_pages = (total + limit - 1) // limit if total > 0 else 1
-    offset = (page - 1) * limit
-
-    outfits = db.get_user_outfits(
-        user_id=current_user["user_id"],
-        limit=limit,
-        offset=offset,
-        filters=filters,
-        sort_by=sql_sort_key,
-        sort_order=sql_sort_order,
-    )
-
-    # Apply tag filter in Python (JSONB array filter is complex)
+    # When tags are provided we must filter in Python (JSONB array),
+    # so fetch all SQL-filtered outfits first, then paginate after tag filtering.
     if tags:
+        all_outfits = db.get_user_outfits(
+            user_id=current_user["user_id"],
+            limit=1000,
+            offset=0,
+            filters=filters,
+            sort_by=sql_sort_key,
+            sort_order=sql_sort_order,
+        )
         tag_list = [t.strip() for t in tags.split(',')]
-        outfits = [
-            o for o in outfits
+        all_outfits = [
+            o for o in all_outfits
             if any(t in (o.get('tags') or []) for t in tag_list)
         ]
+        total = len(all_outfits)
+        total_pages = (total + limit - 1) // limit if total > 0 else 1
+        offset = (page - 1) * limit
+        outfits = all_outfits[offset:offset + limit]
+    else:
+        total = db.count_user_outfits(user_id=current_user["user_id"], filters=filters)
+        total_pages = (total + limit - 1) // limit if total > 0 else 1
+        offset = (page - 1) * limit
+        outfits = db.get_user_outfits(
+            user_id=current_user["user_id"],
+            limit=limit,
+            offset=offset,
+            filters=filters,
+            sort_by=sql_sort_key,
+            sort_order=sql_sort_order,
+        )
 
     # Collect all item IDs across outfits, then batch-fetch
     all_item_ids = []

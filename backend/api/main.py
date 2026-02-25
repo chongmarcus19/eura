@@ -54,7 +54,11 @@ async def lifespan(app: FastAPI):
     """
     # Startup
     logger.info("Starting Mira Backend API...")
-    
+
+    # Validate critical config before anything else
+    from api.auth import validate_jwt_config
+    validate_jwt_config()
+
     # Run database migrations if needed
     try:
         from services.storage.closet_db import ClosetDatabase
