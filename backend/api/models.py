@@ -1047,14 +1047,20 @@ class ScheduledOutfitModel:
                 "notes": row['notes']
             } for row in cursor.fetchall()]
     
-    def delete_scheduled_outfit(self, schedule_id: str) -> bool:
-        """Delete a scheduled outfit."""
+    def delete_scheduled_outfit(self, schedule_id: str, user_id: str = None) -> bool:
+        """Delete a scheduled outfit. If user_id is provided, only delete if owned by that user."""
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                "DELETE FROM scheduled_outfits WHERE schedule_id = %s",
-                (schedule_id,)
-            )
+            if user_id:
+                cursor.execute(
+                    "DELETE FROM scheduled_outfits WHERE schedule_id = %s AND user_id = %s",
+                    (schedule_id, user_id)
+                )
+            else:
+                cursor.execute(
+                    "DELETE FROM scheduled_outfits WHERE schedule_id = %s",
+                    (schedule_id,)
+                )
             return cursor.rowcount > 0
 
 

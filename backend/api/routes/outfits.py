@@ -279,7 +279,7 @@ async def get_scheduled_outfits(
         outfit = db.get_outfit(sch['outfitId'])
         if outfit:
             item_ids = db.get_outfit_items(sch['outfitId'])
-            items = [db.get_item(str(id)) for id in item_ids if db.get_item(str(id))]
+            items = [item for id in item_ids if (item := db.get_item(str(id))) is not None]
 
             result.append({
                 "id": sch['id'],
@@ -1070,17 +1070,27 @@ async def schedule_outfit(
         )
     
     # Schedule the outfit
-    scheduled = scheduled_model.schedule_outfit(
-        user_id=current_user["user_id"],
-        outfit_id=request.outfit_id,
-        date=request.date,
-        occasion=request.occasion,
-        notes=request.notes
-    )
+    try:
+        scheduled = scheduled_model.schedule_outfit(
+            user_id=current_user["user_id"],
+            outfit_id=request.outfit_id,
+            date=request.date,
+            occasion=request.occasion,
+            notes=request.notes
+        )
+    except Exception as e:
+        # Catch duplicate scheduling (unique constraint on user_id, scheduled_date, outfit_id)
+        from psycopg2.errors import UniqueViolation
+        if isinstance(getattr(e, '__cause__', None), UniqueViolation) or 'unique' in str(e).lower():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This outfit is already scheduled for this date"
+            )
+        raise
     
     # Get full outfit details
     item_ids = db.get_outfit_items(request.outfit_id)
-    items = [db.get_item(str(id)) for id in item_ids if db.get_item(str(id))]
+    items = [item for id in item_ids if (item := db.get_item(str(id))) is not None]
     
     return {
         "success": True,
@@ -1104,7 +1114,7 @@ async def delete_scheduled_outfit(
     """
     Remove a scheduled outfit.
     """
-    deleted = scheduled_model.delete_scheduled_outfit(schedule_id)
+    deleted = scheduled_model.delete_scheduled_outfit(schedule_id, user_id=current_user["user_id"])
     
     if not deleted:
         raise HTTPException(

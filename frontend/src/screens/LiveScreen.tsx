@@ -3,10 +3,12 @@ import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Camera, CameraView } from 'expo-camera';
 import { Track } from 'livekit-client';
-import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, Plus } from 'lucide-react-native';
+import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, Plus, Calendar } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS } from 'react-native-reanimated';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
+import { format } from 'date-fns';
 import { MiraOrb } from '../components/MiraOrb';
+import { CalendarGrid } from '../components/CalendarGrid';
 import { Button } from '../components/ui/Button';
 import { useTheme } from '../theme/ThemeContext';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -34,6 +36,16 @@ export function LiveScreen() {
   const [isVisualizingOutfit, setIsVisualizingOutfit] = useState(false);
   const [isSavingOutfit, setIsSavingOutfit] = useState(false);
   const [visualizedImage, setVisualizedImage] = useState<string | null>(null);
+
+  // Post-save scheduling state (idle → saved → scheduled)
+  const [saveState, setSaveState] = useState<'idle' | 'saved' | 'scheduled'>('idle');
+  const [savedOutfitId, setSavedOutfitId] = useState<string | null>(null);
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [scheduledDate, setScheduledDate] = useState<string | null>(null);
+  const [scheduleEntryId, setScheduleEntryId] = useState<string | null>(null);
+  const [datePickerMonth, setDatePickerMonth] = useState<Date>(new Date());
+  const [isScheduling, setIsScheduling] = useState(false);
+  const autoDismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Add Mode
   const addMode = useAddMode();
@@ -180,29 +192,107 @@ export function LiveScreen() {
     }
   };
 
+  const resetSaveState = useCallback(() => {
+    if (autoDismissTimer.current) {
+      clearTimeout(autoDismissTimer.current);
+      autoDismissTimer.current = null;
+    }
+    setSaveState('idle');
+    setSavedOutfitId(null);
+    setScheduledDate(null);
+    setScheduleEntryId(null);
+    setShowDatePicker(false);
+    setDatePickerMonth(new Date());
+    setIsScheduling(false);
+  }, []);
+
+  // Clean up auto-dismiss timer on unmount
+  useEffect(() => {
+    return () => {
+      if (autoDismissTimer.current) {
+        clearTimeout(autoDismissTimer.current);
+      }
+    };
+  }, []);
+
   const handleSaveOutfit = async () => {
     if (!currentOutfit || currentOutfit.length === 0) return;
-    
+
     setIsSavingOutfit(true);
     try {
       const itemIds = currentOutfit.map(item => item.item_id);
-      await outfitService.createOutfit({
+      const outfit = await outfitService.createOutfit({
         name: `Eura's ${currentOutfit[0]?.display_name || 'Outfit'}`,
         itemIds: itemIds,
       });
-      
-      Alert.alert('Saved!', 'Outfit saved to your wardrobe');
-      
-      // Auto-dismiss after 2 seconds
-      setTimeout(() => {
-        dismissOutfit();
-        setVisualizedImage(null);
-      }, 2000);
+      setSavedOutfitId(outfit.id);
+      setSaveState('saved');
+      // No auto-dismiss — sheet stays until user taps Done or swipes
     } catch (error: any) {
       console.error('Error saving outfit:', error);
       Alert.alert('Error', 'Failed to save outfit');
     } finally {
       setIsSavingOutfit(false);
+    }
+  };
+
+  const handleScheduleToday = async () => {
+    if (!savedOutfitId || isScheduling) return;
+    setIsScheduling(true);
+    const today = format(new Date(), 'yyyy-MM-dd');
+    try {
+      const scheduled = await outfitService.scheduleOutfit(savedOutfitId, today);
+      setScheduledDate(today);
+      setScheduleEntryId(scheduled.id);
+      setSaveState('scheduled');
+      // Auto-dismiss after 5 seconds — gives user time to read confirmation
+      // and reach "Change Date" if needed. Timer is cancelled on "Change Date" tap.
+      autoDismissTimer.current = setTimeout(() => {
+        dismissOutfit();
+        setVisualizedImage(null);
+        resetSaveState();
+      }, 5000);
+    } catch (err: any) {
+      if (err?.statusCode === 409) {
+        Alert.alert('Already Scheduled', 'This outfit is already scheduled for today.');
+      } else {
+        Alert.alert('Error', 'Failed to schedule outfit');
+      }
+    } finally {
+      setIsScheduling(false);
+    }
+  };
+
+  const handleScheduleDate = async (date: Date) => {
+    if (!savedOutfitId || isScheduling) return;
+    setIsScheduling(true);
+    const dateKey = format(date, 'yyyy-MM-dd');
+    const previousEntryId = scheduleEntryId;
+    try {
+      // Create the new schedule first, then clean up the old one.
+      // This way if the create fails the original schedule is preserved.
+      const scheduled = await outfitService.scheduleOutfit(savedOutfitId, dateKey);
+      setScheduledDate(dateKey);
+      setScheduleEntryId(scheduled.id);
+      setSaveState('scheduled');
+      setShowDatePicker(false);
+      // Best-effort delete of the previous entry (harmless if it fails)
+      if (previousEntryId) {
+        outfitService.removeScheduledOutfit(previousEntryId).catch(() => {});
+      }
+      autoDismissTimer.current = setTimeout(() => {
+        dismissOutfit();
+        setVisualizedImage(null);
+        resetSaveState();
+      }, 5000);
+    } catch (err: any) {
+      if (err?.statusCode === 409) {
+        Alert.alert('Already Scheduled', 'This outfit is already scheduled for this date.');
+      } else {
+        Alert.alert('Error', 'Failed to schedule outfit');
+      }
+    } finally {
+      setIsScheduling(false);
     }
   };
 
@@ -315,8 +405,9 @@ export function LiveScreen() {
     .onEnd((event) => {
       // Only allow swipe down (positive y velocity)
       if (event.translationY > 100 && event.velocityY > 500) {
-        dismissOutfit();
-        setVisualizedImage(null);
+        runOnJS(dismissOutfit)();
+        runOnJS(setVisualizedImage)(null);
+        runOnJS(resetSaveState)();
       }
     });
 
@@ -653,8 +744,8 @@ export function LiveScreen() {
           />
         )}
 
-        {/* Flip Camera Button - Bottom Right (iPhone style), always visible */}
-        <View
+        {/* Flip Camera Button - Bottom Right (iPhone style), hidden when outfit preview is showing */}
+        {!(currentOutfit && currentOutfit.length > 0) && <View
           style={{
             position: 'absolute',
             bottom: 32,
@@ -684,7 +775,7 @@ export function LiveScreen() {
           >
             <SwitchCamera color="#F7F6F3" size={24} />
           </TouchableOpacity>
-        </View>
+        </View>}
 
         {/* Outfit Preview Section */}
         {currentOutfit && currentOutfit.length > 0 && (
@@ -716,6 +807,7 @@ export function LiveScreen() {
               onPress={() => {
                 dismissOutfit();
                 setVisualizedImage(null);
+                resetSaveState();
               }}
               style={{
                 position: 'absolute',
@@ -821,62 +913,166 @@ export function LiveScreen() {
                 </View>
               </View>
             )}
-            {/* Action Buttons */}
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              {!visualizedImage && (
-                <TouchableOpacity
-                  onPress={handleVisualizeOutfit}
-                  disabled={isVisualizingOutfit}
-                  style={{
-                  flex: 1,
-                  backgroundColor: colors.primary,
-                  paddingVertical: 14,
-                  borderRadius: 12,
-                  alignItems: 'center',
-                  opacity: isVisualizingOutfit ? 0.6 : 1,
-                  flexDirection: 'row',
-                  justifyContent: 'center',
-                }}
-              >
-                {isVisualizingOutfit && (
-                  <ActivityIndicator 
-                    size="small" 
-                    color={colors.primaryForeground} 
-                    style={{ marginRight: 8 }} 
-                  />
+            {/* Action Buttons — state machine: idle → saved → scheduled */}
+            {saveState === 'idle' && (
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                {!visualizedImage && (
+                  <TouchableOpacity
+                    onPress={handleVisualizeOutfit}
+                    disabled={isVisualizingOutfit}
+                    style={{
+                      flex: 1,
+                      backgroundColor: colors.primary,
+                      paddingVertical: 14,
+                      borderRadius: 12,
+                      alignItems: 'center',
+                      opacity: isVisualizingOutfit ? 0.6 : 1,
+                      flexDirection: 'row',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {isVisualizingOutfit && (
+                      <ActivityIndicator
+                        size="small"
+                        color={colors.primaryForeground}
+                        style={{ marginRight: 8 }}
+                      />
+                    )}
+                    <Text style={{ color: colors.primaryForeground, fontWeight: '600', fontSize: 15 }}>
+                      {isVisualizingOutfit ? 'Visualizing...' : 'Visualize'}
+                    </Text>
+                  </TouchableOpacity>
                 )}
-                <Text style={{ color: colors.primaryForeground, fontWeight: '600', fontSize: 15 }}>
-                  {isVisualizingOutfit ? 'Visualizing...' : 'Visualize'}
-                </Text>
-              </TouchableOpacity>
-              )}
 
-              <TouchableOpacity
-                onPress={handleSaveOutfit}
-                disabled={isSavingOutfit}
-                style={{
-                  flex: 1,
-                  backgroundColor: colors.secondary,
-                  paddingVertical: 14,
-                  borderRadius: 12,
-                  alignItems: 'center',
-                  opacity: isSavingOutfit ? 0.6 : 1,
-                  flexDirection: 'row',
-                  justifyContent: 'center',
-                }}
-              >
-                {isSavingOutfit && (
-                  <ActivityIndicator 
-                    size="small" 
-                    color={colors.foreground} 
-                    style={{ marginRight: 8 }} 
-                  />
-                )}
-                <Text style={{ color: colors.foreground, fontWeight: '600', fontSize: 15 }}>
-                  {isSavingOutfit ? 'Saving...' : 'Save'}
+                <TouchableOpacity
+                  onPress={handleSaveOutfit}
+                  disabled={isSavingOutfit}
+                  style={{
+                    flex: 1,
+                    backgroundColor: colors.secondary,
+                    paddingVertical: 14,
+                    borderRadius: 12,
+                    alignItems: 'center',
+                    opacity: isSavingOutfit ? 0.6 : 1,
+                    flexDirection: 'row',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {isSavingOutfit && (
+                    <ActivityIndicator
+                      size="small"
+                      color={colors.foreground}
+                      style={{ marginRight: 8 }}
+                    />
+                  )}
+                  <Text style={{ color: colors.foreground, fontWeight: '600', fontSize: 15 }}>
+                    {isSavingOutfit ? 'Saving...' : 'Save'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {saveState === 'saved' && (
+              <View style={{ gap: 12 }}>
+                <Text style={{ color: colors.foreground, fontWeight: '600', fontSize: 16, textAlign: 'center' }}>
+                  ✓ Saved
                 </Text>
-              </TouchableOpacity>
-            </View>
+                <View style={{ flexDirection: 'row', gap: 10 }}>
+                  <TouchableOpacity
+                    onPress={handleScheduleToday}
+                    disabled={isScheduling}
+                    style={{
+                      flex: 1,
+                      backgroundColor: colors.primary,
+                      paddingVertical: 14,
+                      borderRadius: 12,
+                      alignItems: 'center',
+                      flexDirection: 'row',
+                      justifyContent: 'center',
+                      gap: 8,
+                      opacity: isScheduling ? 0.6 : 1,
+                    }}
+                  >
+                    {isScheduling ? (
+                      <ActivityIndicator size="small" color={colors.primaryForeground} />
+                    ) : (
+                      <Calendar size={18} color={colors.primaryForeground} />
+                    )}
+                    <Text style={{ color: colors.primaryForeground, fontWeight: '600', fontSize: 15 }}>
+                      {isScheduling ? 'Scheduling...' : 'Schedule'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() => {
+                      dismissOutfit();
+                      setVisualizedImage(null);
+                      resetSaveState();
+                    }}
+                    style={{
+                      flex: 1,
+                      backgroundColor: colors.secondary,
+                      paddingVertical: 14,
+                      borderRadius: 12,
+                      alignItems: 'center',
+                    }}
+                  >
+                    <Text style={{ color: colors.foreground, fontWeight: '600', fontSize: 15 }}>
+                      Done
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+
+            {saveState === 'scheduled' && (
+              <View style={{ gap: 8, alignItems: 'center' }}>
+                <Text style={{ color: colors.foreground, fontWeight: '600', fontSize: 16 }}>
+                  ✓ Scheduled for
+                </Text>
+                <Text style={{ color: colors.primary, fontWeight: '600', fontSize: 16 }}>
+                  {scheduledDate === format(new Date(), 'yyyy-MM-dd')
+                    ? `Today, ${format(new Date(), 'MMM d')}`
+                    : scheduledDate
+                      ? format(new Date(scheduledDate + 'T12:00:00'), 'EEE, MMM d')
+                      : ''}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    if (autoDismissTimer.current) {
+                      clearTimeout(autoDismissTimer.current);
+                      autoDismissTimer.current = null;
+                    }
+                    setShowDatePicker(true);
+                  }}
+                  style={{ marginTop: 4 }}
+                >
+                  <Text style={{ color: colors.mutedForeground, fontSize: 14, textDecorationLine: 'underline' }}>
+                    Change Date
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* Calendar date picker (shown when "Change Date" is tapped) */}
+            {showDatePicker && (
+              <View style={{
+                marginTop: 12,
+                backgroundColor: colors.card,
+                borderWidth: 1,
+                borderColor: colors.border,
+                borderRadius: 16,
+                padding: 12,
+              }}>
+                <CalendarGrid
+                  currentMonth={datePickerMonth}
+                  selectedDate={null}
+                  onSelectDate={handleScheduleDate}
+                  onMonthChange={setDatePickerMonth}
+                  showNavigation
+                />
+              </View>
+            )}
             </ScrollView>
             </Animated.View>
           </GestureDetector>

@@ -1,15 +1,17 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, Pressable, TextInput, Alert, ActivityIndicator, RefreshControl, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Menu, Shuffle, Scan, Sparkles, Save, Share, X, Calendar, Plus, AlertCircle, ImageIcon, Trash2 } from 'lucide-react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
+import { format, startOfMonth, endOfMonth } from 'date-fns';
 import { Button } from '../components/ui/Button';
 import { Dialog } from '../components/ui/Dialog';
+import { CalendarGrid } from '../components/CalendarGrid';
 import { useSidebar } from '../navigation/RootNavigator';
 import { useTheme } from '../theme/ThemeContext';
 import { closetService } from '../services/api/closet.service';
 import { outfitService, deleteOutfit } from '../services/api/outfit.service';
-import { ClothingItem, Outfit, CreateOutfitRequest, LayerPosition, LAYER_DISPLAY_ORDER, LAYER_POSITION_LABELS } from '../services/api/types';
+import { ClothingItem, Outfit, CreateOutfitRequest, ScheduledOutfit, LayerPosition, LAYER_DISPLAY_ORDER, LAYER_POSITION_LABELS } from '../services/api/types';
 import { getAccessToken } from '../services/api';
 import { trackOutfitSaved } from '../services/api/tracking.service';
 
@@ -79,9 +81,13 @@ export function OutfitLabScreen() {
   const [showScheduleDialog, setShowScheduleDialog] = useState(false);
   const [selectedOutfit, setSelectedOutfit] = useState<Outfit | null>(null);
   const [showOutfitDetailDialog, setShowOutfitDetailDialog] = useState(false);
-  const [scheduledOutfits, setScheduledOutfits] = useState<{ [key: string]: Outfit }>({});
+  const [scheduledOutfits, setScheduledOutfits] = useState<{ [key: string]: ScheduledOutfit[] }>({});
+  const [currentMonth, setCurrentMonth] = useState<Date>(new Date());
+  const [isLoadingSchedule, setIsLoadingSchedule] = useState(false);
   const [showSaveWithDateDialog, setShowSaveWithDateDialog] = useState(false);
   const [showScheduleWithCalendarDialog, setShowScheduleWithCalendarDialog] = useState(false);
+  // Dialog-local month state so navigating months in dialogs doesn't affect the main calendar tab
+  const [dialogMonth, setDialogMonth] = useState<Date>(new Date());
   const [showVisualizationDialog, setShowVisualizationDialog] = useState(false);
   const [visualizationImage, setVisualizationImage] = useState<string | null>(null);
   const [isVisualizing, setIsVisualizing] = useState(false);
@@ -124,10 +130,50 @@ export function OutfitLabScreen() {
     }
   }, []);
 
+  // Fetch scheduled outfits for the visible calendar month.
+  // Scheduled outfits on past dates are treated as an implicit "worn" signal
+  // (~0.8 confidence) for the ML pipeline — no explicit user confirmation needed.
+  const scheduleFetchId = useRef(0);
+  const fetchScheduledOutfits = useCallback(async (month: Date) => {
+    const fetchId = ++scheduleFetchId.current;
+    setIsLoadingSchedule(true);
+    try {
+      const start = startOfMonth(month);
+      const end = endOfMonth(month);
+      const data = await outfitService.getScheduledOutfits(
+        format(start, 'yyyy-MM-dd'),
+        format(end, 'yyyy-MM-dd'),
+      );
+      // Only apply if this is still the latest request (prevents stale data from slow responses)
+      if (fetchId !== scheduleFetchId.current) return;
+      const grouped: { [key: string]: ScheduledOutfit[] } = {};
+      for (const item of data) {
+        const key = item.date;
+        if (!grouped[key]) grouped[key] = [];
+        grouped[key].push(item);
+      }
+      setScheduledOutfits(grouped);
+    } catch (err: any) {
+      console.error('Error fetching scheduled outfits:', err);
+    } finally {
+      if (fetchId === scheduleFetchId.current) setIsLoadingSchedule(false);
+    }
+  }, []);
+
+  const datesWithOutfits = useMemo(
+    () => new Set(Object.keys(scheduledOutfits)),
+    [scheduledOutfits],
+  );
+
   useEffect(() => {
     setActiveScreen('OutfitLab');
     fetchData();
   }, []);
+
+  // Re-fetch schedule data when the calendar tab is active or month changes
+  useEffect(() => {
+    if (activeTab === 'calendar') fetchScheduledOutfits(currentMonth);
+  }, [activeTab, currentMonth]);
 
   const handleRandomOutfit = async () => {
     if (availableItems.length === 0) {
@@ -306,16 +352,22 @@ export function OutfitLabScreen() {
   };
 
   const handleScheduleOutfit = async (outfit: Outfit, date: Date) => {
+    const dateKey = format(date, 'yyyy-MM-dd');
     try {
-      await outfitService.scheduleOutfit(outfit.id, date.toISOString());
-      const dateKey = date.toISOString().split('T')[0];
-      setScheduledOutfits((prev) => ({ ...prev, [dateKey]: outfit }));
-      Alert.alert('Outfit Scheduled', `"${outfit.name}" has been scheduled for ${date.toLocaleDateString()}.`);
+      const scheduled = await outfitService.scheduleOutfit(outfit.id, dateKey);
+      setScheduledOutfits(prev => ({
+        ...prev,
+        [dateKey]: [...(prev[dateKey] || []), scheduled],
+      }));
+      Alert.alert('Outfit Scheduled', `"${outfit.name}" scheduled for ${format(date, 'MMMM d, yyyy')}.`);
       setShowScheduleDialog(false);
-      setSelectedDate(null);
+      setSelectedDate(date);
     } catch (err: any) {
-      console.error('Error scheduling outfit:', err);
-      Alert.alert('Error', err.message || 'Failed to schedule outfit');
+      if (err?.statusCode === 409) {
+        Alert.alert('Already Scheduled', 'This outfit is already scheduled for this date.');
+      } else {
+        Alert.alert('Error', err.message || 'Failed to schedule outfit');
+      }
     }
   };
 
@@ -357,19 +409,32 @@ export function OutfitLabScreen() {
       Alert.alert('Empty Outfit', 'Please add items to your outfit before saving.');
       return;
     }
+    setDialogMonth(new Date());
     setShowSaveWithDateDialog(true);
   };
 
-  const handleScheduleWithCalendar = (date: Date) => {
+  const handleScheduleWithCalendar = async (date: Date) => {
     if (!selectedOutfit) {
       Alert.alert('No Outfit Selected', 'Please select an outfit to schedule.');
       return;
     }
-    const dateKey = date.toISOString().split('T')[0];
-    setScheduledOutfits((prev) => ({ ...prev, [dateKey]: selectedOutfit }));
-    Alert.alert('Outfit Scheduled', `"${selectedOutfit.name}" has been scheduled for ${date.toLocaleDateString()}.`);
-    setShowScheduleWithCalendarDialog(false);
-    setSelectedDate(null);
+    const dateKey = format(date, 'yyyy-MM-dd');
+    try {
+      const scheduled = await outfitService.scheduleOutfit(selectedOutfit.id, dateKey);
+      setScheduledOutfits(prev => ({
+        ...prev,
+        [dateKey]: [...(prev[dateKey] || []), scheduled],
+      }));
+      Alert.alert('Outfit Scheduled', `"${selectedOutfit.name}" scheduled for ${format(date, 'MMMM d, yyyy')}.`);
+      setShowScheduleWithCalendarDialog(false);
+      setSelectedDate(date);
+    } catch (err: any) {
+      if (err?.statusCode === 409) {
+        Alert.alert('Already Scheduled', 'This outfit is already scheduled for this date.');
+      } else {
+        Alert.alert('Error', err.message || 'Failed to schedule outfit');
+      }
+    }
   };
 
   const confirmSaveWithDate = async (date: Date) => {
@@ -377,7 +442,7 @@ export function OutfitLabScreen() {
       Alert.alert('Name Required', 'Please enter a name for your outfit.');
       return;
     }
-    
+
     setIsSaving(true);
     try {
       const newOutfit = await outfitService.createOutfit({
@@ -387,40 +452,71 @@ export function OutfitLabScreen() {
         season: '',
         tags: [],
       });
-      
+
+      // Fire-and-forget: log generation + saved action for ML training data
+      trackOutfitSaved(
+        currentOutfit.map(item => item.id),
+        newOutfit.id,
+        generationTriggerRef.current,
+      );
+
       // Schedule the outfit
-      await outfitService.scheduleOutfit(newOutfit.id, date.toISOString());
-      
+      const dateKey = format(date, 'yyyy-MM-dd');
+      const scheduled = await outfitService.scheduleOutfit(newOutfit.id, dateKey);
+
       setSavedOutfits(prev => [...prev, newOutfit]);
-      const dateKey = date.toISOString().split('T')[0];
-      setScheduledOutfits((prev) => ({ ...prev, [dateKey]: newOutfit }));
+      setScheduledOutfits(prev => ({
+        ...prev,
+        [dateKey]: [...(prev[dateKey] || []), scheduled],
+      }));
       setShowSaveWithDateDialog(false);
       setShowSaveDialog(false);
       setOutfitName('');
       setIsBuilding(false);
       setCurrentOutfit([]);
       setActiveTab('calendar');
-      Alert.alert('Success', `"${outfitName}" has been saved and scheduled for ${date.toLocaleDateString()}!`);
+      setSelectedDate(date);
+      setCurrentMonth(date);
+      Alert.alert('Success', `"${outfitName}" has been saved and scheduled for ${format(date, 'MMMM d, yyyy')}!`);
     } catch (err: any) {
       console.error('Error saving outfit:', err);
-      Alert.alert('Error', err.message || 'Failed to save outfit');
+      if (err?.statusCode === 409) {
+        Alert.alert('Already Scheduled', 'This outfit is already scheduled for this date.');
+      } else {
+        Alert.alert('Error', err.message || 'Failed to save outfit');
+      }
     } finally {
       setIsSaving(false);
     }
   };
 
-  const getScheduledOutfitForDate = (date: Date) => {
-    const dateKey = date.toISOString().split('T')[0];
-    return scheduledOutfits[dateKey];
+  const getScheduledOutfitsForDate = (date: Date): ScheduledOutfit[] => {
+    const dateKey = format(date, 'yyyy-MM-dd');
+    return scheduledOutfits[dateKey] || [];
   };
 
-  const removeScheduledOutfit = (date: Date) => {
-    const dateKey = date.toISOString().split('T')[0];
-    setScheduledOutfits((prev) => {
-      const updated = { ...prev };
-      delete updated[dateKey];
-      return updated;
+  const handleRemoveScheduledOutfit = async (scheduleId: string, dateKey: string) => {
+    // Snapshot for rollback
+    const prev = { ...scheduledOutfits };
+
+    // Optimistic remove
+    setScheduledOutfits(current => {
+      const remaining = (current[dateKey] || []).filter(s => s.id !== scheduleId);
+      if (remaining.length === 0) {
+        const { [dateKey]: _, ...rest } = current;
+        return rest;
+      }
+      return { ...current, [dateKey]: remaining };
     });
+
+    try {
+      await outfitService.removeScheduledOutfit(scheduleId);
+    } catch {
+      // Rollback: re-fetch the month to get consistent state
+      setScheduledOutfits(prev);
+      fetchScheduledOutfits(currentMonth);
+      Alert.alert('Error', 'Failed to remove scheduled outfit. Please try again.');
+    }
   };
 
   const tabs = [
@@ -485,7 +581,10 @@ export function OutfitLabScreen() {
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
-              onRefresh={() => fetchData(true)}
+              onRefresh={() => {
+                fetchData(true);
+                if (activeTab === 'calendar') fetchScheduledOutfits(currentMonth);
+              }}
               tintColor={colors.primary}
             />
           }
@@ -790,89 +889,107 @@ export function OutfitLabScreen() {
                 }}
                 className="rounded-2xl p-4"
               >
-                <Text style={{ color: colors.foreground }} className="text-center mb-4 font-semibold">November 2025</Text>
-                <View className="gap-2">
-                  <View className="flex-row justify-between">
-                    {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((day) => (
-                      <Text key={day} style={{ color: colors.mutedForeground }} className="w-10 text-center">
-                        {day}
-                      </Text>
-                    ))}
-                  </View>
-                  {[...Array(5)].map((_, weekIndex) => (
-                    <View key={weekIndex} className="flex-row justify-between">
-                      {[...Array(7)].map((_, dayIndex) => {
-                        const dayNum = weekIndex * 7 + dayIndex - 2;
-                        const isSelected = dayNum === 18;
-                        return (
-                          <TouchableOpacity
-                            key={dayIndex}
-                            onPress={() => {
-                              if (dayNum > 0 && dayNum <= 30) {
-                                setSelectedDate(new Date(2025, 10, dayNum));
-                              }
-                            }}
-                            style={{
-                              backgroundColor: isSelected ? colors.primary : 'transparent',
-                            }}
-                            className="w-10 h-10 items-center justify-center rounded-full"
-                          >
-                            <Text
-                              style={{
-                                color: isSelected
-                                  ? colors.primaryForeground
-                                  : dayNum > 0 && dayNum <= 30
-                                  ? colors.foreground
-                                  : colors.mutedForeground,
-                                fontWeight: isSelected ? 'bold' : 'normal',
-                                opacity: dayNum > 0 && dayNum <= 30 ? 1 : 0.3,
-                              }}
-                            >
-                              {dayNum > 0 && dayNum <= 30 ? dayNum : ''}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                  ))}
-                </View>
+                <CalendarGrid
+                  currentMonth={currentMonth}
+                  selectedDate={selectedDate}
+                  onSelectDate={setSelectedDate}
+                  onMonthChange={setCurrentMonth}
+                  datesWithOutfits={datesWithOutfits}
+                  showNavigation
+                />
               </View>
 
+              {/* Day detail section */}
               <View>
                 <Text style={{ color: colors.foreground }} className="text-lg font-semibold mb-3">
-                  {selectedDate ? selectedDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : 'Monday, November 18'}
+                  {selectedDate
+                    ? format(selectedDate, 'EEEE, MMMM d')
+                    : format(new Date(), 'EEEE, MMMM d')}
                 </Text>
-                {(() => {
-                  const outfit = getScheduledOutfitForDate(selectedDate || new Date(2025, 10, 18));
-                  return outfit ? (
-                    <View
-                      style={{
-                        backgroundColor: colors.card,
-                        borderWidth: 2,
-                        borderColor: colors.border,
-                      }}
-                      className="p-4 rounded-2xl"
-                    >
-                      <View className="flex-row items-center justify-between mb-3">
-                        <Text style={{ color: colors.foreground }} className="font-semibold text-lg">{outfit.name}</Text>
-                        <TouchableOpacity
-                          onPress={() => removeScheduledOutfit(selectedDate || new Date(2025, 10, 18))}
+
+                {isLoadingSchedule ? (
+                  <ActivityIndicator size="small" color={colors.primary} style={{ marginVertical: 20 }} />
+                ) : (() => {
+                  const outfitsForDay = getScheduledOutfitsForDate(selectedDate || new Date());
+                  return outfitsForDay.length > 0 ? (
+                    <View className="gap-3">
+                      {outfitsForDay.map((scheduled) => (
+                        <View
+                          key={scheduled.id}
+                          style={{
+                            backgroundColor: colors.card,
+                            borderWidth: 2,
+                            borderColor: colors.border,
+                          }}
+                          className="p-4 rounded-2xl"
                         >
-                          <X size={20} color={colors.foreground} />
-                        </TouchableOpacity>
-                      </View>
-                      <Text style={{ color: colors.mutedForeground }} className="mb-2">{outfit.items?.length || 0} items</Text>
-                      <View className="gap-2">
-                        {(outfit.items || []).map((item, idx) => (
-                          <View
-                            key={idx}
-                            style={{ backgroundColor: colors.secondary }}
-                            className="p-3 rounded-xl"
-                          >
-                            <Text style={{ color: colors.foreground }}>{item.name}</Text>
+                          <View className="flex-row items-start">
+                            {/* Preview: mini grid of item images */}
+                            <View style={{ width: 64, height: 80, marginRight: 12 }} className="flex-row flex-wrap overflow-hidden rounded-lg">
+                              {(scheduled.outfit?.items || []).slice(0, 3).map((item, idx) => (
+                                <View
+                                  key={idx}
+                                  style={{
+                                    width: idx === 0 ? 64 : 32,
+                                    height: idx === 0 ? 52 : 28,
+                                    backgroundColor: colors.secondary,
+                                  }}
+                                >
+                                  {item.imageUrl ? (
+                                    <Image
+                                      source={{
+                                        uri: item.imageUrl,
+                                        headers: { Authorization: `Bearer ${getAccessToken()}` },
+                                      }}
+                                      style={{ width: '100%', height: '100%' }}
+                                      resizeMode="cover"
+                                    />
+                                  ) : (
+                                    <View className="flex-1 items-center justify-center">
+                                      <ImageIcon size={12} color={colors.mutedForeground} />
+                                    </View>
+                                  )}
+                                </View>
+                              ))}
+                            </View>
+
+                            {/* Details */}
+                            <View className="flex-1">
+                              <Text style={{ color: colors.foreground }} className="font-semibold text-base">
+                                {scheduled.outfit?.name || 'Outfit'}
+                              </Text>
+                              <Text style={{ color: colors.mutedForeground }} className="text-sm">
+                                {scheduled.outfit?.items?.length || 0} items
+                              </Text>
+                              {scheduled.occasion && (
+                                <Text style={{ color: colors.mutedForeground }} className="text-sm mt-1">
+                                  {scheduled.occasion}
+                                </Text>
+                              )}
+                            </View>
+
+                            {/* Remove button */}
+                            <TouchableOpacity
+                              onPress={() => handleRemoveScheduledOutfit(
+                                scheduled.id,
+                                format(selectedDate || new Date(), 'yyyy-MM-dd'),
+                              )}
+                              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                            >
+                              <X size={18} color={colors.destructive} />
+                            </TouchableOpacity>
                           </View>
-                        ))}
-                      </View>
+                        </View>
+                      ))}
+
+                      {/* Add more button */}
+                      <TouchableOpacity
+                        onPress={() => setShowScheduleDialog(true)}
+                        style={{ borderWidth: 1.5, borderColor: colors.primary, borderStyle: 'dashed' }}
+                        className="rounded-full px-6 py-3 items-center"
+                      >
+                        <Text style={{ color: colors.primary }} className="font-semibold">Schedule Another Outfit</Text>
+                      </TouchableOpacity>
                     </View>
                   ) : (
                     <View
@@ -1073,52 +1190,13 @@ export function OutfitLabScreen() {
               }}
               className="rounded-2xl p-4"
             >
-              <Text style={{ color: colors.foreground }} className="text-center mb-4 font-semibold">November 2025</Text>
-              <View className="gap-2">
-                <View className="flex-row justify-between">
-                  {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((day) => (
-                    <Text key={day} style={{ color: colors.mutedForeground }} className="w-10 text-center">
-                      {day}
-                    </Text>
-                  ))}
-                </View>
-                {[...Array(5)].map((_, weekIndex) => (
-                  <View key={weekIndex} className="flex-row justify-between">
-                    {[...Array(7)].map((_, dayIndex) => {
-                      const dayNum = weekIndex * 7 + dayIndex - 2;
-                      const isSelected = dayNum === 18;
-                      return (
-                        <TouchableOpacity
-                          key={dayIndex}
-                          onPress={() => {
-                            if (dayNum > 0 && dayNum <= 30) {
-                              confirmSaveWithDate(new Date(2025, 10, dayNum));
-                            }
-                          }}
-                          style={{
-                            backgroundColor: isSelected ? colors.primary : 'transparent',
-                          }}
-                          className="w-10 h-10 items-center justify-center rounded-full"
-                        >
-                          <Text
-                            style={{
-                              color: isSelected
-                                ? colors.primaryForeground
-                                : dayNum > 0 && dayNum <= 30
-                                ? colors.foreground
-                                : colors.mutedForeground,
-                              fontWeight: isSelected ? 'bold' : 'normal',
-                              opacity: dayNum > 0 && dayNum <= 30 ? 1 : 0.3,
-                            }}
-                          >
-                            {dayNum > 0 && dayNum <= 30 ? dayNum : ''}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                ))}
-              </View>
+              <CalendarGrid
+                currentMonth={dialogMonth}
+                selectedDate={null}
+                onSelectDate={(date) => confirmSaveWithDate(date)}
+                onMonthChange={setDialogMonth}
+                showNavigation
+              />
             </View>
           </View>
         </Dialog>
@@ -1211,6 +1289,7 @@ export function OutfitLabScreen() {
                   onPress={() => {
                     setShowOutfitDetailDialog(false);
                     setSelectedOutfit(selectedOutfit);
+                    setDialogMonth(new Date());
                     setShowScheduleWithCalendarDialog(true);
                   }}
                   style={{
@@ -1243,26 +1322,76 @@ export function OutfitLabScreen() {
         {/* Schedule Dialog */}
         <Dialog visible={showScheduleDialog} onClose={() => setShowScheduleDialog(false)} title="Schedule Outfit">
           <View className="gap-4">
-            <Text style={{ color: colors.foreground }}>Select an outfit to schedule:</Text>
-            <ScrollView className="max-h-60" showsVerticalScrollIndicator={false}>
-              {savedOutfits.map((outfit) => (
+            <Text style={{ color: colors.foreground }}>
+              {selectedDate
+                ? `Schedule for ${format(selectedDate, 'MMMM d, yyyy')}:`
+                : 'Select an outfit to schedule:'}
+            </Text>
+            {savedOutfits.length === 0 ? (
+              <View className="items-center py-8 gap-4">
+                <Text style={{ color: colors.mutedForeground }} className="text-center">
+                  No saved outfits yet
+                </Text>
                 <TouchableOpacity
-                  key={outfit.id}
                   onPress={() => {
-                    handleScheduleOutfit(outfit, selectedDate || new Date());
+                    setShowScheduleDialog(false);
+                    setActiveTab('build');
                   }}
-                  style={{
-                    backgroundColor: colors.secondary,
-                    borderWidth: 1,
-                    borderColor: colors.border,
-                  }}
-                  className="p-4 rounded-xl mb-2"
+                  style={{ backgroundColor: colors.primary }}
+                  className="rounded-full px-6 py-3"
                 >
-                  <Text style={{ color: colors.foreground }} className="font-medium">{outfit.name}</Text>
-                  <Text style={{ color: colors.mutedForeground }} className="text-sm">{outfit.items?.length || 0} items</Text>
+                  <Text style={{ color: colors.primaryForeground }} className="font-semibold">Go to Build</Text>
                 </TouchableOpacity>
-              ))}
-            </ScrollView>
+              </View>
+            ) : (
+              <ScrollView className="max-h-72" showsVerticalScrollIndicator={false}>
+                {savedOutfits.map((outfit) => (
+                  <TouchableOpacity
+                    key={outfit.id}
+                    onPress={() => handleScheduleOutfit(outfit, selectedDate || new Date())}
+                    style={{
+                      backgroundColor: colors.secondary,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                    }}
+                    className="p-3 rounded-xl mb-2 flex-row items-center"
+                  >
+                    {/* Preview thumbnail */}
+                    <View
+                      style={{
+                        width: 48,
+                        height: 48,
+                        borderRadius: 8,
+                        backgroundColor: colors.card,
+                        overflow: 'hidden',
+                        marginRight: 12,
+                      }}
+                    >
+                      {outfit.items?.[0]?.imageUrl ? (
+                        <Image
+                          source={{
+                            uri: outfit.items[0].imageUrl,
+                            headers: { Authorization: `Bearer ${getAccessToken()}` },
+                          }}
+                          style={{ width: 48, height: 48 }}
+                          resizeMode="cover"
+                        />
+                      ) : (
+                        <View className="flex-1 items-center justify-center">
+                          <ImageIcon size={16} color={colors.mutedForeground} />
+                        </View>
+                      )}
+                    </View>
+                    <View className="flex-1">
+                      <Text style={{ color: colors.foreground }} className="font-medium">{outfit.name}</Text>
+                      <Text style={{ color: colors.mutedForeground }} className="text-sm" numberOfLines={1}>
+                        {outfit.items?.length || 0} items{outfit.items?.length ? `  ·  ${outfit.items.map(i => i.name).join(', ')}` : ''}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            )}
           </View>
         </Dialog>
 
@@ -1278,52 +1407,13 @@ export function OutfitLabScreen() {
               }}
               className="rounded-2xl p-4"
             >
-              <Text style={{ color: colors.foreground }} className="text-center mb-4 font-semibold">November 2025</Text>
-              <View className="gap-2">
-                <View className="flex-row justify-between">
-                  {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((day) => (
-                    <Text key={day} style={{ color: colors.mutedForeground }} className="w-10 text-center">
-                      {day}
-                    </Text>
-                  ))}
-                </View>
-                {[...Array(5)].map((_, weekIndex) => (
-                  <View key={weekIndex} className="flex-row justify-between">
-                    {[...Array(7)].map((_, dayIndex) => {
-                      const dayNum = weekIndex * 7 + dayIndex - 2;
-                      const isSelected = dayNum === 18;
-                      return (
-                        <TouchableOpacity
-                          key={dayIndex}
-                          onPress={() => {
-                            if (dayNum > 0 && dayNum <= 30) {
-                              handleScheduleWithCalendar(new Date(2025, 10, dayNum));
-                            }
-                          }}
-                          style={{
-                            backgroundColor: isSelected ? colors.primary : 'transparent',
-                          }}
-                          className="w-10 h-10 items-center justify-center rounded-full"
-                        >
-                          <Text
-                            style={{
-                              color: isSelected
-                                ? colors.primaryForeground
-                                : dayNum > 0 && dayNum <= 30
-                                ? colors.foreground
-                                : colors.mutedForeground,
-                              fontWeight: isSelected ? 'bold' : 'normal',
-                              opacity: dayNum > 0 && dayNum <= 30 ? 1 : 0.3,
-                            }}
-                          >
-                            {dayNum > 0 && dayNum <= 30 ? dayNum : ''}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                ))}
-              </View>
+              <CalendarGrid
+                currentMonth={dialogMonth}
+                selectedDate={null}
+                onSelectDate={(date) => handleScheduleWithCalendar(date)}
+                onMonthChange={setDialogMonth}
+                showNavigation
+              />
             </View>
           </View>
         </Dialog>
