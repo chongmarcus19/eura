@@ -843,24 +843,75 @@ class ClosetDatabase:
             result = cursor.fetchone()
             return dict(result) if result else None
     
-    def get_user_outfits(self, user_id: str, limit: int = 10) -> List[Dict]:
-        """Get user's outfit history with item IDs"""
+    def get_user_outfits(
+        self,
+        user_id: str,
+        limit: int = 10,
+        offset: int = 0,
+        filters: dict = None,
+        sort_by: str = "created_at",
+        sort_order: str = "DESC",
+    ) -> List[Dict]:
+        """Get user's outfit history with item IDs, supporting SQL-level pagination, filtering, and sorting."""
+        # Whitelist sort columns to prevent SQL injection
+        allowed_sort_cols = {"created_at", "updated_at", "name", "rating"}
+        if sort_by not in allowed_sort_cols:
+            sort_by = "created_at"
+        if sort_order.upper() not in ("ASC", "DESC"):
+            sort_order = "DESC"
+
+        query = """
+            SELECT
+                o.*,
+                ARRAY_AGG(oi.item_id ORDER BY oi.position) as item_ids,
+                json_object_agg(oi.item_id::text, oi.layer_role)
+                    FILTER (WHERE oi.layer_role IS NOT NULL) as layer_roles
+            FROM outfits o
+            LEFT JOIN outfit_items oi ON o.outfit_id = oi.outfit_id
+            WHERE o.user_id = %s
+        """
+        params: list = [user_id]
+
+        if filters:
+            if 'event' in filters:
+                query += " AND o.event = %s"
+                params.append(filters['event'])
+            if 'season' in filters:
+                query += " AND o.season = %s"
+                params.append(filters['season'])
+            if 'is_favorite' in filters:
+                query += " AND o.is_favorite = %s"
+                params.append(filters['is_favorite'])
+
+        query += f" GROUP BY o.outfit_id ORDER BY o.{sort_by} {sort_order} LIMIT %s OFFSET %s"
+        params.extend([limit, offset])
+
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
-                SELECT
-                    o.*,
-                    ARRAY_AGG(oi.item_id ORDER BY oi.position) as item_ids,
-                    json_object_agg(oi.item_id::text, oi.layer_role)
-                        FILTER (WHERE oi.layer_role IS NOT NULL) as layer_roles
-                FROM outfits o
-                LEFT JOIN outfit_items oi ON o.outfit_id = oi.outfit_id
-                WHERE o.user_id = %s
-                GROUP BY o.outfit_id
-                ORDER BY o.created_at DESC
-                LIMIT %s
-            """, (user_id, limit))
+            cursor.execute(query, params)
             return [dict(row) for row in cursor.fetchall()]
+
+    def count_user_outfits(self, user_id: str, filters: dict = None) -> int:
+        """Count user's outfits with optional filters (for pagination metadata)."""
+        query = "SELECT COUNT(*) as cnt FROM outfits WHERE user_id = %s"
+        params: list = [user_id]
+
+        if filters:
+            if 'event' in filters:
+                query += " AND event = %s"
+                params.append(filters['event'])
+            if 'season' in filters:
+                query += " AND season = %s"
+                params.append(filters['season'])
+            if 'is_favorite' in filters:
+                query += " AND is_favorite = %s"
+                params.append(filters['is_favorite'])
+
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            result = cursor.fetchone()
+            return result['cnt'] if result else 0
     
     def update_outfit(self, outfit_id: str, score: float = None,
                      event: str = None, reasoning: str = None,

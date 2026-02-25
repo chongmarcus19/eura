@@ -21,7 +21,13 @@ env_path = Path(__file__).parent.parent / '.env'
 load_dotenv(env_path)
 
 # JWT Configuration
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", secrets.token_urlsafe(32))
+_jwt_secret = os.getenv("JWT_SECRET_KEY")
+if not _jwt_secret:
+    raise RuntimeError(
+        "JWT_SECRET_KEY environment variable is required. "
+        "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(32))\""
+    )
+JWT_SECRET_KEY = _jwt_secret
 JWT_ALGORITHM = "HS256"
 JWT_ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
 JWT_REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("JWT_REFRESH_TOKEN_EXPIRE_DAYS", "7"))
@@ -224,10 +230,22 @@ class RateLimiter:
     Simple in-memory rate limiter.
     For production, use Redis-based rate limiting.
     """
-    
+
+    _CLEANUP_INTERVAL = 300  # Purge stale keys every 5 minutes
+
     def __init__(self):
         self._requests = {}
-    
+        self._last_cleanup = datetime.now(timezone.utc)
+
+    def _maybe_cleanup(self, now: datetime) -> None:
+        """Periodically remove empty/stale keys to prevent memory leak."""
+        if (now - self._last_cleanup).total_seconds() < self._CLEANUP_INTERVAL:
+            return
+        stale_keys = [k for k, v in self._requests.items() if not v]
+        for k in stale_keys:
+            del self._requests[k]
+        self._last_cleanup = now
+
     def is_rate_limited(
         self,
         key: str,
@@ -236,19 +254,22 @@ class RateLimiter:
     ) -> Tuple[bool, int, int]:
         """
         Check if a key is rate limited.
-        
+
         Args:
             key: Identifier (e.g., user_id or IP)
             limit: Maximum requests allowed
             window_seconds: Time window in seconds
-        
+
         Returns:
             Tuple of (is_limited, remaining, reset_time)
         """
         now = datetime.now(timezone.utc)
         window_start = now - timedelta(seconds=window_seconds)
-        
-        # Clean old entries
+
+        # Periodic cleanup of stale keys
+        self._maybe_cleanup(now)
+
+        # Clean old entries for this key
         if key in self._requests:
             self._requests[key] = [
                 ts for ts in self._requests[key]
@@ -256,20 +277,20 @@ class RateLimiter:
             ]
         else:
             self._requests[key] = []
-        
+
         current_count = len(self._requests[key])
         remaining = max(0, limit - current_count)
-        
+
         # Calculate reset time
         if self._requests[key]:
             oldest = min(self._requests[key])
             reset_time = int((oldest + timedelta(seconds=window_seconds) - now).total_seconds())
         else:
             reset_time = window_seconds
-        
+
         if current_count >= limit:
             return True, 0, reset_time
-        
+
         # Record this request
         self._requests[key].append(now)
         return False, remaining - 1, reset_time

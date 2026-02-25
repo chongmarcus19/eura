@@ -29,14 +29,6 @@ export default {
         ITSAppUsesNonExemptEncryption: false,
         NSAppTransportSecurity: {
           NSAllowsLocalNetworking: true,
-          NSAllowsArbitraryLoads: true,
-          NSExceptionDomains: {
-            "203.0.113.10": {
-              NSExceptionAllowsInsecureHTTPLoads: true,
-              NSIncludesSubdomains: true,
-              NSTemporaryExceptionAllowsInsecureHTTPLoads: true,
-            },
-          },
         },
         CFBundleURLTypes: [
           {
@@ -54,9 +46,6 @@ export default {
       edgeToEdgeEnabled: true,
       predictiveBackGestureEnabled: false,
       permissions: [
-        "android.permission.CAMERA",
-        "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS"
