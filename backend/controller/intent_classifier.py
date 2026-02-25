@@ -128,10 +128,12 @@ Available intents:
 - reject_item: User wants to REPLACE a specific item with something else - "change the top", "different pants", "switch the shoes", "not that shirt", "can you change the pants", "something else for the top" (valid in generation/rating flow)
 - suggest_improvements: User wants styling tips or feedback on their OWN outfit from a photo (NOT changing generated items)
 - find_complementary: User wants items that match something specific
+- check_compatibility: User asks if specific closet items go well together BY NAME (e.g., "do my navy blazer and white sneakers go together?", "does my black dress match my red heels?", "how do my jeans and that flannel shirt pair?")
 - add_to_closet: User wants to save current item/outfit
 - remove_from_closet: User wants to delete an item
 - get_item_info: User asking about details of a specific item
 - show_closet: User wants to see their wardrobe
+- wardrobe_analytics: User asks about wardrobe insights — most versatile pieces, best basics, staple items, what to wear more (e.g., "most versatile pieces?", "which items go with the most?", "my best basics", "what are my staples?")
 - general_chat: ONLY greetings (hi, hey, hello), thanks, goodbyes, confirmations (yes, ok, sure) - NO outfit-related statements
 - small_talk: Casual conversation, sharing feelings/emotions, personal updates (e.g., "I had a bad day", "feeling tired", "excited for my date", "just got promoted")
 - fashion_question: General fashion advice or knowledge questions NOT about their current outfit (e.g., "what colors match with navy?", "how do I style a leather jacket?", "what's business casual?", "tell me about denim jackets")
@@ -150,6 +152,7 @@ For each intent found, extract relevant parameters:
 - formality_adjustment: For refine_outfit - "more_casual", "more_formal", or null
 - selection_index: For select_previous - which suggestion (1=first, 2=second, etc.)
 - rejected_category: For reject_item - which item category to reject (e.g., "top", "pants", "shoes")
+- item_names: For check_compatibility - list of item names mentioned (e.g., ["navy blazer", "white sneakers"])
 
 IMPORTANT for find_complementary:
 - "What pants go with this?" → target_category="pants", seed_scope="item"
@@ -174,6 +177,8 @@ IMPORTANT (general):
   * "Got a date on Friday" → generate_outfit (occasion=date)
   The key signal is: user describes WHERE they're going or WHAT they're doing. That implies they want outfit help.
 - If user asks fashion knowledge questions -> fashion_question (e.g., "what matches navy?", "how to wear blazers?")
+- "do X and Y go together?", "does X match Y?", "how do X and Y pair?" (specific named closet items) -> check_compatibility (NOT analyze_outfit or find_complementary)
+- "most versatile", "best basics", "go with the most", "my staples", "wardrobe workhorses" -> wardrobe_analytics (NOT show_closet or fashion_question)
 - "change the top", "switch the pants", "different shoes", "can you change the X" -> reject_item (user wants to REPLACE an item in the suggestion)
 - "something different", "try again", "another one", "more casual" -> refine_outfit (user wants a NEW outfit)
 - "the first one", "go back to option 2" -> select_previous with selection_index

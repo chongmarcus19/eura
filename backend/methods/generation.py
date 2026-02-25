@@ -271,7 +271,7 @@ def get_openai_client():
 def filter_candidates_with_scorecard(
     candidates: List[Dict],
     targets: Dict,
-    min_gate_cap: float = 3.0,   # Start loose, tighten based on metrics
+    min_gate_cap: float = 3.5,   # Tightened: was 3.0 (off-by-one meant gates at 3.0 never filtered)
     max_penalty: float = 4.0,    # Start loose, tighten based on metrics
     recent_outfit_item_ids: set = None,  # For recency penalty
     anchor_item_ids: set = None          # Exempt from recency penalty
@@ -337,7 +337,7 @@ def filter_candidates_with_scorecard(
             logger.info(f"[SCORECARD] Candidate {idx}: gates triggered: {[(g.gate_name.value, g.score_cap) for g in triggered_gates]}")
         
         # Skip if hard gate triggered with low cap
-        if gate_cap < min_gate_cap:
+        if gate_cap <= min_gate_cap:
             logger.debug(f"Filtered out: gate_cap={gate_cap}")
             continue
         
@@ -1108,6 +1108,8 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
         palette_weight = 0.15 if color_palette_weight > 0 else 0.25
         formality_weight = 0.20 if color_palette_weight > 0 else 0.25
         color_palette_weight = 0.15 if color_palette_weight > 0 else 0.0
+        profile_weight = 0.10
+        weather_weight = 0.10
         logger.debug(f"[SCORE] Item {item.get('item_id', '')[:8]} has statement anchor type - boosting vibe/palette")
     elif item_anchor_type == 'identity':
         # Identity pieces are personal favorites - boost profile match

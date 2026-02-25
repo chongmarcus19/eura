@@ -723,6 +723,54 @@ def get_connectivity_stats(user_id: str, db) -> Dict:
     return dict(row)
 
 
+def get_most_versatile_items(
+    user_id: str,
+    db,
+    k: int = 5,
+) -> List[Dict]:
+    """
+    Return the top-k most versatile items — those with the highest degree
+    (most edges) and highest average composite score in the compatibility graph.
+
+    Items that pair well with many other items are the most versatile wardrobe pieces.
+    """
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT item_id, COUNT(*) AS edge_count, AVG(composite_score) AS avg_score
+            FROM (
+                SELECT item_a_id AS item_id, composite_score
+                FROM item_compatibility
+                WHERE user_id = %s::uuid
+                UNION ALL
+                SELECT item_b_id AS item_id, composite_score
+                FROM item_compatibility
+                WHERE user_id = %s::uuid
+            ) sub
+            GROUP BY item_id
+            ORDER BY edge_count DESC, avg_score DESC
+            LIMIT %s
+        """, (user_id, user_id, k))
+        rows = cursor.fetchall()
+
+    if not rows:
+        return []
+
+    # Batch-fetch full item details
+    item_ids = [str(row["item_id"]) for row in rows]
+    items_map = db.get_items_batch(item_ids)
+
+    results = []
+    for row in rows:
+        item = items_map.get(str(row["item_id"]))
+        if item:
+            item["_edge_count"] = int(row["edge_count"])
+            item["_avg_compatibility"] = float(row["avg_score"])
+            results.append(item)
+
+    return results
+
+
 # ---------------------------------------------------------------------------
 # Eura-facing features
 # ---------------------------------------------------------------------------
