@@ -1628,6 +1628,11 @@ async def get_item_compatibility(
     """
     user_id = current_user["user_id"]
 
+    try:
+        uuid.UUID(item_id)
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=400, detail=f"Invalid UUID for item_id: {item_id}")
+
     item = db.get_item(item_id)
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
@@ -1764,7 +1769,11 @@ async def set_compatibility_override(
     if not (0.0 <= composite <= 1.0):
         raise HTTPException(status_code=400, detail="composite must be between 0.0 and 1.0")
 
-    for iid in (item_a_id, item_b_id):
+    for label, iid in (("item_a_id", item_a_id), ("item_b_id", item_b_id)):
+        try:
+            uuid.UUID(iid)
+        except (ValueError, AttributeError):
+            raise HTTPException(status_code=400, detail=f"Invalid UUID for {label}: {iid}")
         item = db.get_item(iid)
         if not item:
             raise HTTPException(status_code=404, detail=f"Item {iid} not found")

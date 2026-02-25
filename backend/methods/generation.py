@@ -2724,34 +2724,48 @@ def get_candidates_for_layer(
     # ---- Compatibility graph boost (applied when anchor items are locked) ----
     if locked_items and candidate_pool:
         try:
-            from services.compatibility import compute_context_boost
+            from services.compatibility import compute_context_boost, MIN_GRAPH_EDGES_FOR_BOOST
             locked_ids = [str(i['item_id']) for i in locked_items.values() if i]
             candidate_ids = [str(c['item_id']) for c in candidate_pool]
             edge_data = _get_compat_db().get_batch_compatibility(candidate_ids, locked_ids, user_id)
 
-            for candidate in candidate_pool:
-                cid = str(candidate['item_id'])
-                edges = edge_data.get(cid, {})
-                candidate['_graph_boost'] = compute_context_boost(edges, targets)
+            # Only apply boost when enough candidates have real edge data.
+            # Below this threshold the graph is too sparse — a near-constant
+            # offset would compress scoring range without improving ranking.
+            if len(edge_data) >= MIN_GRAPH_EDGES_FOR_BOOST:
+                for candidate in candidate_pool:
+                    cid = str(candidate['item_id'])
+                    edges = edge_data.get(cid)
+                    if edges:
+                        candidate['_graph_boost'] = compute_context_boost(edges, targets)
 
-            # Soft pre-filter: drop candidates with very poor pairwise compatibility
-            candidate_pool = [
-                c for c in candidate_pool if c.get('_graph_boost', 0.5) >= 0.15
-            ]
+                # Soft pre-filter: drop candidates with known poor compatibility.
+                # Candidates without graph data (no '_graph_boost') pass through.
+                candidate_pool = [
+                    c for c in candidate_pool if c.get('_graph_boost', 1.0) >= 0.15
+                ]
 
-            # Blend graph boost into composite_score (15% weight)
-            graph_weight = 0.15
-            original_weight = 1.0 - graph_weight
-            for candidate in candidate_pool:
-                candidate['composite_score'] = (
-                    original_weight * candidate.get('composite_score', 0.0)
-                    + graph_weight * candidate.get('_graph_boost', 0.5)
+                # Blend graph boost into composite_score (15% weight) — only for
+                # candidates with real edge data; others keep original score.
+                graph_weight = 0.15
+                original_weight = 1.0 - graph_weight
+                for candidate in candidate_pool:
+                    if '_graph_boost' in candidate:
+                        candidate['composite_score'] = (
+                            original_weight * candidate.get('composite_score', 0.0)
+                            + graph_weight * candidate['_graph_boost']
+                        )
+                candidate_pool.sort(key=lambda x: x.get('composite_score', 0.0), reverse=True)
+                logger.debug(
+                    f"[LAYER:{layer_position}] Graph boost applied to "
+                    f"{len(edge_data)} / {len(candidate_pool)} candidates"
                 )
-            candidate_pool.sort(key=lambda x: x.get('composite_score', 0.0), reverse=True)
-            logger.debug(
-                f"[LAYER:{layer_position}] Graph boost applied, "
-                f"{len(candidate_pool)} candidates remaining"
-            )
+            else:
+                logger.debug(
+                    f"[LAYER:{layer_position}] Graph boost skipped — "
+                    f"{len(edge_data)} candidates with edges "
+                    f"(need {MIN_GRAPH_EDGES_FOR_BOOST})"
+                )
         except Exception as e:
             logger.warning(f"Graph boost failed (non-blocking): {e}")
 

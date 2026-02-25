@@ -49,6 +49,25 @@ COMPOSITE_WEIGHTS: Dict[str, float] = {
 # Excluded from the composite (and their weight redistributed) until non-zero.
 COLD_START_DIMENSIONS: Set[str] = {"co_occurrence", "occasion_overlap"}
 
+# Co-occurrence signal increments per user action.
+# Positive signals use diminishing returns (scaled by remaining headroom);
+# negative signals apply at full strength.
+# Eval plan: after 4-6 weeks of TestFlight data, compare average outfit
+# scores for users with >20 co-occurrence updates vs. those without.
+# If the delta is <0.5 points, increase save/like magnitudes; if saturation
+# (co_occurrence >= 0.95) exceeds 15% of edges, decrease them.
+CO_OCCURRENCE_INCREMENTS: Dict[str, float] = {
+    "save":   0.10,   # real-world wear — strongest positive signal
+    "like":   0.05,   # aspirational / favorited
+    "reject": -0.03,  # mild negative (delete or low rating)
+}
+
+# Minimum number of cross-layer edges a user's graph must have before
+# graph-based boosts are applied in outfit generation.  Below this
+# threshold the graph is too sparse to carry meaningful signal and
+# the boost would add near-constant noise to every candidate.
+MIN_GRAPH_EDGES_FOR_BOOST: int = 8
+
 
 # ---------------------------------------------------------------------------
 # Composite scoring
@@ -452,13 +471,7 @@ def update_co_occurrence(outfit_id: str, action: str, db, user_id: Optional[str]
             a, b = sorted([item_ids[i], item_ids[j]])
             pairs.append((a, b))
 
-    # Save = real-world wear (strongest), like = aspirational, reject = mild negative
-    # Signal stacking is intentional: an outfit that is saved + liked + rated 5★
-    # accumulates +0.20, reflecting that the user has endorsed it across multiple
-    # interactions. The np.clip(0.0, 1.0) ceiling prevents runaway saturation.
-    # Revisit weighting if data shows frequent 1.0 saturation post-TestFlight.
-    increments = {"save": 0.10, "like": 0.05, "reject": -0.03}
-    delta = increments.get(action, 0.0)
+    delta = CO_OCCURRENCE_INCREMENTS.get(action, 0.0)
     if delta == 0.0:
         return 0
 
