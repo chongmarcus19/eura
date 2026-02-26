@@ -289,13 +289,15 @@ async def health_check():
     except Exception:
         pass
 
-    status = "healthy" if db_ok else "degraded"
-    return {
-        "status": status,
+    payload = {
+        "status": "healthy" if db_ok else "degraded",
         "version": "1.0.0",
         "service": "mira-backend",
         "database": "connected" if db_ok else "unreachable",
     }
+    if not db_ok:
+        return JSONResponse(status_code=503, content=payload)
+    return payload
 
 
 # Root endpoint
