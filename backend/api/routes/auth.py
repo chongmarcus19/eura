@@ -279,8 +279,7 @@ async def forgot_password(request: ForgotPasswordRequest) -> Dict[str, Any]:
         
         # TODO: Send email with reset token
         # In production, integrate with an email service (SendGrid, SES, etc.)
-        # For now, log the token (development only)
-        logger.info(f"Password reset token generated for {request.email}: {reset_token}")
+        logger.info(f"Password reset token generated for {request.email}")
     
     # Always return success to prevent email enumeration
     return {

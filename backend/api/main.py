@@ -160,13 +160,15 @@ async def lifespan(app: FastAPI):
 
 
 # Create FastAPI application
+# Disable API docs in production (set ENVIRONMENT=production)
+_is_production = os.getenv("ENVIRONMENT", "").lower() == "production"
 app = FastAPI(
     title="Mira Backend API",
     description="AI Fashion Assistant API - Provides endpoints for closet management, outfit generation, and AI-powered style conversations.",
     version="1.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/openapi.json",
+    docs_url=None if _is_production else "/docs",
+    redoc_url=None if _is_production else "/redoc",
+    openapi_url=None if _is_production else "/openapi.json",
     lifespan=lifespan
 )
 
@@ -274,12 +276,25 @@ app.include_router(tracking_router)
 async def health_check():
     """
     Health check endpoint.
-    Returns server status and basic information.
+    Returns server status and basic information including database connectivity.
     """
+    db_ok = False
+    try:
+        from services.storage.closet_db import ClosetDatabase
+        db = ClosetDatabase()
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT 1")
+            db_ok = True
+    except Exception:
+        pass
+
+    status = "healthy" if db_ok else "degraded"
     return {
-        "status": "healthy",
+        "status": status,
         "version": "1.0.0",
         "service": "mira-backend",
+        "database": "connected" if db_ok else "unreachable",
     }
 
 

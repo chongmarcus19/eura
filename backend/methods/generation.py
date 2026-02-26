@@ -4210,7 +4210,7 @@ def create_outfit_options(
     # Step 8: Apply minimum score filter if specified
     if filters and 'min_score' in filters:
         min_score = filters['min_score']
-        scored_outfits = [o for o in scored_outfits if o.get('score', 0) >= min_score]
+        scored_outfits = [o for o in scored_outfits if o.get('final_score', 0) >= min_score]
         logger.info(f"Filtered to {len(scored_outfits)} outfits with score >= {min_score}")
     
     # Step 9: Sort by final score and return top num_options

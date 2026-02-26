@@ -228,21 +228,11 @@ async def send_message(
         
     except Exception as e:
         logger.error(f"Failed to process message: {e}", exc_info=True)
-        
-        # Add error message
-        error_message = conversation_model.add_message(
-            conversation_id=conversation_id,
-            role="assistant",
-            content="I'm sorry, I encountered an issue processing your request. Please try again."
+
+        raise HTTPException(
+            status_code=502,
+            detail="AI processing failed. Please try again."
         )
-        
-        return {
-            "success": True,
-            "data": {
-                "userMessage": user_message,
-                "assistantMessage": error_message
-            }
-        }
 
 
 @router.post("/{conversation_id}/voice", response_model=ApiResponse)

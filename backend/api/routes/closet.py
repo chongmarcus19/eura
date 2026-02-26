@@ -316,13 +316,20 @@ async def get_item_image(
         )
     
     item = db.get_item(item_id)
-    
+
     if not item:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Item not found"
         )
-    
+
+    # Verify ownership — prevent IDOR
+    if str(item['user_id']) != current_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+
     # Get display image or fallback to regular image
     image_data = db.get_item_display_image(item_id) or db.get_item_image(item_id)
     
@@ -784,8 +791,8 @@ async def delete_item(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied"
         )
-    
-    db.delete_item(item_id)
+
+    db.delete_item(item_id, user_id=current_user["user_id"])
 
     # Invalidate caches for this user's closet
     bump_closet_version(current_user["user_id"])

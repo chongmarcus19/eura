@@ -12,10 +12,11 @@ from typing import Optional, Dict, Any
 
 import numpy as np
 from PIL import Image
-from fastapi import APIRouter, HTTPException, File, UploadFile, Form
+from fastapi import APIRouter, HTTPException, File, UploadFile, Form, Depends
 from pydantic import BaseModel, Field
 
 from services.photo_grading import PhotoGrader, GradingConfig
+from api.auth import get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -144,7 +145,7 @@ def encode_image_to_base64(image: np.ndarray, max_size: tuple = (200, 200)) -> s
 
 
 @router.post("/grade", response_model=GradePhotoResponse)
-async def grade_photo(request: GradePhotoRequest):
+async def grade_photo(request: GradePhotoRequest, current_user: dict = Depends(get_current_user)):
     """
     Grade a photo using computer vision metrics.
     
@@ -288,7 +289,8 @@ async def grade_photo(request: GradePhotoRequest):
 @router.post("/grade-upload", response_model=GradePhotoResponse)
 async def grade_uploaded_file(
     file: UploadFile = File(...),
-    is_reference: bool = Form(False)
+    is_reference: bool = Form(False),
+    current_user: dict = Depends(get_current_user),
 ):
     """
     Grade an uploaded photo file.
@@ -327,7 +329,7 @@ async def grade_uploaded_file(
 
 
 @router.get("/config")
-async def get_config():
+async def get_config(current_user: dict = Depends(get_current_user)):
     """
     Get current grading configuration.
     

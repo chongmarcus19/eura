@@ -207,11 +207,14 @@ class ClosetDatabase:
                   subcategory, formality, item_type, layer_position))
             return str(cursor.fetchone()['item_id'])
     
-    def get_item(self, item_id: str) -> Optional[Dict]:
-        """Get single item by ID"""
+    def get_item(self, item_id: str, user_id: str = None) -> Optional[Dict]:
+        """Get single item by ID. When user_id is provided, also scope to that user (defense-in-depth)."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT * FROM closet_items WHERE item_id = %s", (item_id,))
+            if user_id:
+                cursor.execute("SELECT * FROM closet_items WHERE item_id = %s AND user_id = %s", (item_id, user_id))
+            else:
+                cursor.execute("SELECT * FROM closet_items WHERE item_id = %s", (item_id,))
             result = cursor.fetchone()
             return dict(result) if result else None
 
@@ -281,15 +284,15 @@ class ClosetDatabase:
             cursor.execute(query, params)
             return [dict(row) for row in cursor.fetchall()]
     
-    def update_item(self, item_id: str, **kwargs) -> bool:
-        """Update item attributes"""
+    def update_item(self, item_id: str, user_id: str = None, **kwargs) -> bool:
+        """Update item attributes. When user_id is provided, also scope to that user (defense-in-depth)."""
         allowed_fields = ['category', 'color', 'style', 'season', 'material',
                          'image_data', 'display_image_data', 'image_embedding', 'text_embedding',
                          'semantic_data', 'layer_position']
-        
+
         updates = []
         params = []
-        
+
         for field, value in kwargs.items():
             if field in allowed_fields and value is not None:
                 if field == 'semantic_data':
@@ -298,23 +301,29 @@ class ClosetDatabase:
                 else:
                     updates.append(f"{field} = %s")
                     params.append(value)
-        
+
         if not updates:
             return False
-        
+
         params.append(item_id)
         query = f"UPDATE closet_items SET {', '.join(updates)} WHERE item_id = %s"
-        
+        if user_id:
+            query += " AND user_id = %s"
+            params.append(user_id)
+
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(query, params)
             return cursor.rowcount > 0
     
-    def delete_item(self, item_id: str) -> bool:
-        """Delete item from closet"""
+    def delete_item(self, item_id: str, user_id: str = None) -> bool:
+        """Delete item from closet. When user_id is provided, also scope to that user (defense-in-depth)."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("DELETE FROM closet_items WHERE item_id = %s", (item_id,))
+            if user_id:
+                cursor.execute("DELETE FROM closet_items WHERE item_id = %s AND user_id = %s", (item_id, user_id))
+            else:
+                cursor.execute("DELETE FROM closet_items WHERE item_id = %s", (item_id,))
             return cursor.rowcount > 0
     
     def get_item_image(self, item_id: str) -> Optional[bytes]:
@@ -785,11 +794,14 @@ class ClosetDatabase:
             
             return outfit_id
     
-    def get_outfit(self, outfit_id: str) -> Optional[Dict]:
-        """Get outfit metadata"""
+    def get_outfit(self, outfit_id: str, user_id: str = None) -> Optional[Dict]:
+        """Get outfit metadata. When user_id is provided, also scope to that user (defense-in-depth)."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT * FROM outfits WHERE outfit_id = %s", (outfit_id,))
+            if user_id:
+                cursor.execute("SELECT * FROM outfits WHERE outfit_id = %s AND user_id = %s", (outfit_id, user_id))
+            else:
+                cursor.execute("SELECT * FROM outfits WHERE outfit_id = %s", (outfit_id,))
             result = cursor.fetchone()
             return dict(result) if result else None
     
@@ -913,10 +925,10 @@ class ClosetDatabase:
             result = cursor.fetchone()
             return result['cnt'] if result else 0
     
-    def update_outfit(self, outfit_id: str, score: float = None,
+    def update_outfit(self, outfit_id: str, user_id: str = None, score: float = None,
                      event: str = None, reasoning: str = None,
                      context: dict = None) -> bool:
-        """Update outfit metadata"""
+        """Update outfit metadata. When user_id is provided, also scope to that user (defense-in-depth)."""
         updates = []
         params = []
         
@@ -938,36 +950,50 @@ class ClosetDatabase:
         
         params.append(outfit_id)
         query = f"UPDATE outfits SET {', '.join(updates)} WHERE outfit_id = %s"
-        
+        if user_id:
+            query += " AND user_id = %s"
+            params.append(user_id)
+
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(query, params)
             return cursor.rowcount > 0
-    
-    def delete_outfit(self, outfit_id: str) -> bool:
-        """Delete outfit (cascades to outfit_items)"""
+
+    def delete_outfit(self, outfit_id: str, user_id: str = None) -> bool:
+        """Delete outfit (cascades to outfit_items). When user_id is provided, also scope to that user."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("DELETE FROM outfits WHERE outfit_id = %s", (outfit_id,))
+            if user_id:
+                cursor.execute("DELETE FROM outfits WHERE outfit_id = %s AND user_id = %s", (outfit_id, user_id))
+            else:
+                cursor.execute("DELETE FROM outfits WHERE outfit_id = %s", (outfit_id,))
             return cursor.rowcount > 0
     
-    def get_outfit_preview_image(self, outfit_id: str) -> Optional[bytes]:
-        """Get outfit preview image"""
+    def get_outfit_preview_image(self, outfit_id: str, user_id: str = None) -> Optional[bytes]:
+        """Get outfit preview image. When user_id is provided, also scope to that user."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT preview_image FROM outfits WHERE outfit_id = %s", (outfit_id,))
+            if user_id:
+                cursor.execute("SELECT preview_image FROM outfits WHERE outfit_id = %s AND user_id = %s", (outfit_id, user_id))
+            else:
+                cursor.execute("SELECT preview_image FROM outfits WHERE outfit_id = %s", (outfit_id,))
             result = cursor.fetchone()
             if result and result['preview_image']:
                 return bytes(result['preview_image'])
             return None
-    
-    def update_outfit_preview_image(self, outfit_id: str, preview_image: bytes) -> bool:
-        """Update outfit preview image"""
+
+    def update_outfit_preview_image(self, outfit_id: str, preview_image: bytes, user_id: str = None) -> bool:
+        """Update outfit preview image. When user_id is provided, also scope to that user."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
-                UPDATE outfits SET preview_image = %s WHERE outfit_id = %s
-            """, (preview_image, outfit_id))
+            if user_id:
+                cursor.execute("""
+                    UPDATE outfits SET preview_image = %s WHERE outfit_id = %s AND user_id = %s
+                """, (preview_image, outfit_id, user_id))
+            else:
+                cursor.execute("""
+                    UPDATE outfits SET preview_image = %s WHERE outfit_id = %s
+                """, (preview_image, outfit_id))
             return cursor.rowcount > 0
     
     # ==================== WARDROBE INTEGRATION ====================

@@ -635,8 +635,8 @@ async def delete_outfit(
     except Exception as e:
         logger.warning(f"Co-occurrence update failed (non-blocking): {e}")
 
-    db.delete_outfit(outfit_id)
-    
+    db.delete_outfit(outfit_id, user_id=current_user["user_id"])
+
     logger.info(f"Outfit deleted: {outfit_id}")
     
     return {
@@ -1156,15 +1156,13 @@ import base64
 @router.post("/visualize", response_model=VisualizeOutfitResponse)
 async def visualize_outfit_endpoint(
     request: VisualizeOutfitRequest,
-    current_user: Optional[dict] = Depends(get_current_user_optional)
+    current_user: dict = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
     Generate a visualization of an outfit on a mannequin.
-    
+
     Takes garment images (base64) and composites them onto a mannequin
     using AI image generation.
-    
-    Note: Authentication is optional for this endpoint to support LiveKit client.
     """
     logger.info(f"Visualization request: {len(request.garments)} garments (user: {current_user.get('user_id') if current_user else 'anonymous'})")
     
