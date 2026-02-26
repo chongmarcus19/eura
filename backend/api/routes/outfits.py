@@ -175,7 +175,7 @@ async def get_outfits(
     if tags:
         all_outfits = db.get_user_outfits(
             user_id=current_user["user_id"],
-            limit=1000,
+            limit=10000,
             offset=0,
             filters=filters,
             sort_by=sql_sort_key,
