@@ -46,6 +46,19 @@ def get_base_url() -> str:
     return os.getenv('PUBLIC_API_URL', 'https://api.eura.style')
 
 
+def _parse_item_ids(item_ids_raw) -> List[str]:
+    """Parse item IDs from various PostgreSQL return formats into a clean list of strings."""
+    if not item_ids_raw:
+        return []
+    if isinstance(item_ids_raw, list):
+        return [str(iid) for iid in item_ids_raw if iid is not None]
+    if isinstance(item_ids_raw, str):
+        # PostgreSQL array string like "{uuid1,uuid2,uuid3}"
+        cleaned = item_ids_raw.strip('{}')
+        return [iid.strip() for iid in cleaned.split(',') if iid.strip()] if cleaned else []
+    return []
+
+
 def item_to_response(item: Dict, base_url: str = "") -> Dict:
     """Convert database item to API response format."""
     semantic_data = item.get('semantic_data', {}) or {}
@@ -138,75 +151,75 @@ async def get_outfits(
     """
     Get paginated list of user's outfits.
     """
-    outfits = db.get_user_outfits(user_id=current_user["user_id"], limit=1000)
-    
-    # Apply filters
+    # Build SQL-level filters
+    filters = {}
     if occasion:
-        outfits = [o for o in outfits if o.get('event') == occasion]
-    
+        filters['event'] = occasion
     if season:
-        outfits = [o for o in outfits if o.get('season') == season]
-    
+        filters['season'] = season
     if is_favorite is not None:
-        outfits = [o for o in outfits if o.get('is_favorite', False) == is_favorite]
-    
-    if tags:
-        tag_list = [t.strip() for t in tags.split(',')]
-        outfits = [
-            o for o in outfits
-            if any(t in (o.get('tags') or []) for t in tag_list)
-        ]
-    
-    # Sort
+        filters['is_favorite'] = is_favorite
+
+    # Sort mapping
     sort_key_mapping = {
         'createdAt': 'created_at',
         'updatedAt': 'updated_at',
         'name': 'name',
         'rating': 'rating'
     }
-    sort_key = sort_key_mapping.get(sort_by, 'created_at')
-    reverse = sort_order.lower() == 'desc'
-    outfits.sort(key=lambda x: x.get(sort_key) or '', reverse=reverse)
-    
-    # Pagination
-    total = len(outfits)
-    total_pages = (total + limit - 1) // limit
-    offset = (page - 1) * limit
-    paginated_outfits = outfits[offset:offset + limit]
-    
-    # Get items for each outfit
+    sql_sort_key = sort_key_mapping.get(sort_by, 'created_at')
+    sql_sort_order = 'DESC' if sort_order.lower() == 'desc' else 'ASC'
+
+    # When tags are provided we must filter in Python (JSONB array),
+    # so fetch all SQL-filtered outfits first, then paginate after tag filtering.
+    if tags:
+        all_outfits = db.get_user_outfits(
+            user_id=current_user["user_id"],
+            limit=10000,
+            offset=0,
+            filters=filters,
+            sort_by=sql_sort_key,
+            sort_order=sql_sort_order,
+        )
+        tag_list = [t.strip() for t in tags.split(',')]
+        all_outfits = [
+            o for o in all_outfits
+            if any(t in (o.get('tags') or []) for t in tag_list)
+        ]
+        total = len(all_outfits)
+        total_pages = (total + limit - 1) // limit if total > 0 else 1
+        offset = (page - 1) * limit
+        outfits = all_outfits[offset:offset + limit]
+    else:
+        total = db.count_user_outfits(user_id=current_user["user_id"], filters=filters)
+        total_pages = (total + limit - 1) // limit if total > 0 else 1
+        offset = (page - 1) * limit
+        outfits = db.get_user_outfits(
+            user_id=current_user["user_id"],
+            limit=limit,
+            offset=offset,
+            filters=filters,
+            sort_by=sql_sort_key,
+            sort_order=sql_sort_order,
+        )
+
+    # Collect all item IDs across outfits, then batch-fetch
+    all_item_ids = []
+    outfit_item_map = []  # list of (outfit, [item_id_str, ...])
+    for outfit in outfits:
+        item_ids = _parse_item_ids(outfit.get('item_ids'))
+        outfit_item_map.append((outfit, item_ids))
+        all_item_ids.extend(item_ids)
+
+    # Single batch query instead of N+1
+    items_by_id = db.get_items_batch(all_item_ids) if all_item_ids else {}
+
     response_outfits = []
-    for outfit in paginated_outfits:
-        # Handle item_ids which could be a list, string (PostgreSQL array), or None
-        item_ids_raw = outfit.get('item_ids')
-        item_ids = []
-        
-        if item_ids_raw:
-            if isinstance(item_ids_raw, list):
-                item_ids = item_ids_raw
-            elif isinstance(item_ids_raw, str):
-                # PostgreSQL array comes as string like "{uuid1,uuid2,uuid3}"
-                # Remove braces and split by comma
-                item_ids_str = item_ids_raw.strip('{}')
-                if item_ids_str:
-                    item_ids = [id.strip() for id in item_ids_str.split(',') if id.strip()]
-            elif isinstance(item_ids_raw, dict):
-                # Sometimes might come as dict, skip it
-                item_ids = []
-        
-        items = []
-        for item_id in item_ids:
-            if item_id:  # Skip None/empty values
-                try:
-                    item = db.get_item(str(item_id))
-                    if item:
-                        items.append(item)
-                except Exception as e:
-                    logger.warning(f"Failed to get item {item_id}: {e}")
-                    continue
-        
-        response_outfits.append(outfit_to_response(outfit, items, get_base_url()))
-    
+    base_url = get_base_url()
+    for outfit, item_ids in outfit_item_map:
+        items = [items_by_id[iid] for iid in item_ids if iid in items_by_id]
+        response_outfits.append(outfit_to_response(outfit, items, base_url))
+
     return {
         "success": True,
         "data": response_outfits,
@@ -558,7 +571,8 @@ async def update_outfit_endpoint(
     # Get updated outfit
     updated_outfit = db.get_outfit(outfit_id)
     item_ids = db.get_outfit_items(outfit_id)
-    items = [db.get_item(str(id)) for id in item_ids if db.get_item(str(id))]
+    items_map = db.get_items_batch([str(id) for id in item_ids]) if item_ids else {}
+    items = [items_map[str(id)] for id in item_ids if str(id) in items_map]
     
     logger.info(f"Outfit updated: {outfit_id}")
     
@@ -690,7 +704,8 @@ async def toggle_outfit_favorite(
     # Get updated outfit
     updated_outfit = db.get_outfit(outfit_id)
     item_ids = db.get_outfit_items(outfit_id)
-    items = [db.get_item(str(id)) for id in item_ids if db.get_item(str(id))]
+    items_map = db.get_items_batch([str(id) for id in item_ids]) if item_ids else {}
+    items = [items_map[str(id)] for id in item_ids if str(id) in items_map]
     
     return {
         "success": True,
@@ -744,7 +759,8 @@ async def rate_outfit(
     # Get updated outfit
     updated_outfit = db.get_outfit(outfit_id)
     item_ids = db.get_outfit_items(outfit_id)
-    items = [db.get_item(str(id)) for id in item_ids if db.get_item(str(id))]
+    items_map = db.get_items_batch([str(id) for id in item_ids]) if item_ids else {}
+    items = [items_map[str(id)] for id in item_ids if str(id) in items_map]
     
     return {
         "success": True,

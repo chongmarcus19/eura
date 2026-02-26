@@ -54,7 +54,11 @@ async def lifespan(app: FastAPI):
     """
     # Startup
     logger.info("Starting Mira Backend API...")
-    
+
+    # Validate critical config before anything else
+    from api.auth import validate_jwt_config
+    validate_jwt_config()
+
     # Run database migrations if needed
     try:
         from services.storage.closet_db import ClosetDatabase
@@ -167,12 +171,19 @@ app = FastAPI(
 )
 
 # Configure CORS
-# In production, replace with specific origins
-ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "*").split(",")
+ALLOWED_ORIGINS_RAW = os.getenv("ALLOWED_ORIGINS", "")
+if not ALLOWED_ORIGINS_RAW or ALLOWED_ORIGINS_RAW.strip() == "*":
+    logger.warning(
+        "ALLOWED_ORIGINS is not set or set to '*'. "
+        "This is insecure for production. Set ALLOWED_ORIGINS to your frontend domain(s)."
+    )
+    ALLOWED_ORIGINS = ["*"]
+else:
+    ALLOWED_ORIGINS = [origin.strip() for origin in ALLOWED_ORIGINS_RAW.split(",") if origin.strip()]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=ALLOWED_ORIGINS if ALLOWED_ORIGINS != ["*"] else ["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
