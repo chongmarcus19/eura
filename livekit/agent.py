@@ -90,10 +90,12 @@ async def entrypoint(ctx: JobContext):
                 "Cannot determine user — disconnecting."
             )
             print(f"❌ Cannot extract user_id from identity: {participant.identity}", flush=True)
+            await ctx.room.disconnect()
             return
     except Exception as e:
         logger.error(f"Failed to extract user_id: {e}. Cannot determine user — disconnecting.")
         print(f"❌ Error extracting user_id: {e}", flush=True)
+        await ctx.room.disconnect()
         return
     
     # Initialize MIRA controller for this specific user

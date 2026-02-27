@@ -350,9 +350,19 @@ async def get_item_thumbnail(
     """
     Get thumbnail image for a closet item.
     """
-    # For now, return the same as the regular image
-    # In production, you'd want to generate and cache thumbnails
-    return await get_item_image(item_id)
+    from fastapi.responses import Response
+
+    item = db.get_item(item_id)
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
+    if str(item['user_id']) != current_user["user_id"]:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    image_data = db.get_item_display_image(item_id) or db.get_item_image(item_id)
+    if not image_data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+
+    return Response(content=bytes(image_data), media_type="image/jpeg")
 
 
 @router.post("/items", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
@@ -749,8 +759,8 @@ async def update_item(
     with db.get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute(
-            f"UPDATE closet_items SET {', '.join(updates)} WHERE item_id = %s",
-            params
+            f"UPDATE closet_items SET {', '.join(updates)} WHERE item_id = %s AND user_id = %s",
+            params + [current_user["user_id"]]
         )
     
     # Get updated item

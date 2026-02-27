@@ -23,7 +23,7 @@ from api.schemas import (
     ScheduleOutfitRequest, VisualizeOutfitRequest, VisualizeOutfitResponse,
     VisualizeOutfitByItemsRequest
 )
-from api.auth import get_current_user, get_current_user_optional, rate_limiter
+from api.auth import get_current_user, rate_limiter
 from api.models import ScheduledOutfitModel, UserModel
 from services.storage.closet_db import ClosetDatabase
 from methods.generation import create_outfit, suggest_complementary_items, USE_STYLING_PROFILE
@@ -236,21 +236,21 @@ async def get_outfits(
 @router.get("/{outfit_id}/preview-image")
 async def get_outfit_preview_image(
     outfit_id: str,
-    current_user: dict = Depends(get_current_user_optional)
+    current_user: dict = Depends(get_current_user)
 ) -> Response:
     """
     Get outfit preview image.
     """
     outfit = db.get_outfit(outfit_id)
-    
+
     if not outfit:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Outfit not found"
         )
-    
-    # Verify ownership if user is authenticated
-    if current_user and str(outfit['user_id']) != current_user["user_id"]:
+
+    # Verify ownership
+    if str(outfit['user_id']) != current_user["user_id"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied"
