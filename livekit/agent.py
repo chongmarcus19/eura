@@ -85,17 +85,18 @@ async def entrypoint(ctx: JobContext):
             print(f"✓ Extracted user_id: {user_id}", flush=True)
             logger.info(f"✓ Extracted user_id from participant: {user_id}")
         else:
-            # Fallback for unexpected identity format
-            logger.warning(
+            logger.error(
                 f"Unexpected participant identity format: {participant.identity}. "
-                "Using test user as fallback."
+                "Cannot determine user — disconnecting."
             )
-            user_id = "e3434a00-7195-4a88-b7d0-4ca6874431c9"
-            print(f"⚠️  Using fallback user_id: {user_id}", flush=True)
+            print(f"❌ Cannot extract user_id from identity: {participant.identity}", flush=True)
+            await ctx.room.disconnect()
+            return
     except Exception as e:
-        logger.error(f"Failed to extract user_id: {e}. Using test user as fallback.")
-        user_id = "e3434a00-7195-4a88-b7d0-4ca6874431c9"
-        print(f"⚠️  Error extracting user_id, using fallback: {user_id}", flush=True)
+        logger.error(f"Failed to extract user_id: {e}. Cannot determine user — disconnecting.")
+        print(f"❌ Error extracting user_id: {e}", flush=True)
+        await ctx.room.disconnect()
+        return
     
     # Initialize MIRA controller for this specific user
     print(f"🔧 Initializing MiraController for user: {user_id}...", flush=True)
@@ -758,7 +759,8 @@ async def entrypoint(ctx: JobContext):
                     
                     # Import visualization method
                     import sys
-                    sys.path.insert(0, '/home/ubuntu/Mira/backend')
+                    from pathlib import Path
+                    sys.path.insert(0, str(Path(__file__).parent.parent / 'backend'))
                     from methods.visualization import visualize_outfit as viz_outfit
                     
                     # Fetch cutout images (transparent PNGs) from database for each item

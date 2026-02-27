@@ -17,7 +17,7 @@ Mira is an AI-powered fashion assistant that helps users with outfit recommendat
 - MediaPipe (face detection for skin tone)
 - OpenCV, PIL, scikit-image (image processing)
 - scikit-learn (clustering, analysis)
-- python-jose + PyJWT + passlib (authentication)
+- PyJWT + passlib (authentication)
 
 **Frontend/Mobile:**
 - React Native 0.81.5 + Expo ~54.0
