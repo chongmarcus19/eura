@@ -74,6 +74,7 @@ async def lifespan(app: FastAPI):
                 '003_add_outfit_items_layer_role.sql',
                 '005_add_compatibility_graph.sql',
                 '006_compatibility_graph_constraints.sql',
+                '007_add_lifecycle_state.sql',
             ]
             
             with db.get_connection() as conn:
@@ -141,7 +142,14 @@ async def lifespan(app: FastAPI):
     
     # Shutdown
     logger.info("Shutting down Mira Backend API...")
-    
+
+    # Close database connection pool
+    try:
+        from services.storage.closet_db import close_pool
+        close_pool()
+    except Exception as e:
+        logger.warning(f"Could not close database pool: {e}")
+
     # Stop Style DNA scheduler
     try:
         from services.style_dna_scheduler import stop_scheduler
@@ -177,18 +185,19 @@ ALLOWED_ORIGINS_RAW = os.getenv("ALLOWED_ORIGINS", "")
 if not ALLOWED_ORIGINS_RAW or ALLOWED_ORIGINS_RAW.strip() == "*":
     logger.warning(
         "ALLOWED_ORIGINS is not set or set to '*'. "
-        "This is insecure for production. Set ALLOWED_ORIGINS to your frontend domain(s)."
+        "Defaulting to empty list (no origins allowed). "
+        "Set ALLOWED_ORIGINS to your frontend domain(s) in production."
     )
-    ALLOWED_ORIGINS = ["*"]
+    ALLOWED_ORIGINS = []
 else:
     ALLOWED_ORIGINS = [origin.strip() for origin in ALLOWED_ORIGINS_RAW.split(",") if origin.strip()]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
+    allow_headers=["Authorization", "Content-Type"],
     expose_headers=["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "X-Error-Code"]
 )
 

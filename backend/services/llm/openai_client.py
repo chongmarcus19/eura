@@ -151,24 +151,30 @@ class OpenAIClient:
         self,
         prompt: str,
         max_tokens: int = 500,
-        temperature: float = 0.7
+        temperature: float = 0.7,
+        system_prompt: str = None
     ) -> Dict:
         """
         Call OpenAI API with text-only prompt (no images)
-        
+
         Args:
-            prompt: Text prompt
+            prompt: Text prompt (sent as user message)
             max_tokens: Maximum tokens in response
             temperature: Sampling temperature
-            
+            system_prompt: Optional system message to separate instructions from user input
+
         Returns:
             Parsed JSON response
         """
         try:
             logger.info("Calling OpenAI API (text-only)")
+            messages = []
+            if system_prompt:
+                messages.append({"role": "system", "content": system_prompt})
+            messages.append({"role": "user", "content": prompt})
             response = self.client.chat.completions.create(
                 model=self.model,
-                messages=[{"role": "user", "content": prompt}],
+                messages=messages,
                 max_tokens=max_tokens,
                 temperature=temperature
             )

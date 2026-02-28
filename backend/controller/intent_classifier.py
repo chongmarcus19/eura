@@ -115,10 +115,10 @@ async def classify_intents(
         }
         flow_context_str = f"\nCurrent conversation flow: {current_flow}\nContext: {flow_descriptions.get(current_flow, '')}\n"
     
-    prompt = f"""You are Mira, an AI fashion stylist. Analyze the user's request and identify ALL intents and their parameters.
+    # Build system prompt (instructions only — no user input)
+    system_prompt = f"""You are Eura, an AI fashion stylist. Analyze the user's request and identify ALL intents and their parameters.
 
-{f"Recent conversation:{chr(10)}{context_str}{chr(10)}" if context_str else ""}{flow_context_str}User said: "{user_input}"
-
+{f"Recent conversation:{chr(10)}{context_str}{chr(10)}" if context_str else ""}{flow_context_str}
 Available intents:
 - analyze_outfit: User wants general feedback/analysis on their outfit (e.g., "how do I look", "what do you think", "does this look good", "thoughts?", "how's this outfit")
 - rate_outfit: User explicitly wants numerical rating/score (e.g., "rate my outfit", "give me a score", "rate this", "score out of 10")
@@ -182,7 +182,7 @@ IMPORTANT (general):
 - "change the top", "switch the pants", "different shoes", "can you change the X" -> reject_item (user wants to REPLACE an item in the suggestion)
 - "something different", "try again", "another one", "more casual" -> refine_outfit (user wants a NEW outfit)
 - "the first one", "go back to option 2" -> select_previous with selection_index
-- suggest_improvements is for feedback on user's OWN photo/outfit, NOT for changing Mira's suggestions
+- suggest_improvements is for feedback on user's OWN photo/outfit, NOT for changing Eura's suggestions
 - If multiple intents, order by logical execution priority (1 = first)
 - Extract all parameters mentioned in the request
 - For vague references like "that one", "it", note in params
@@ -197,11 +197,17 @@ Respond with ONLY valid JSON array, no other text:
   }}
 ]"""
 
+    # Enforce input length limits
+    MAX_TEXT_LENGTH = 2000
+    if len(user_input) > MAX_TEXT_LENGTH:
+        user_input = user_input[:MAX_TEXT_LENGTH]
+
     try:
-        # Call OpenAI
+        # Call OpenAI — user input is sent as a separate user message
         client = OpenAIClient()
         response = client.analyze_with_text(
-            prompt=prompt,
+            prompt=user_input,
+            system_prompt=system_prompt,
             max_tokens=250,
             temperature=0.2  # Low temp for more consistent classification
         )

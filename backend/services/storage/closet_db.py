@@ -3,10 +3,12 @@ PostgreSQL database client for Mira closet management.
 Provides CRUD operations for users, closet items, and outfits.
 """
 import psycopg2
+import psycopg2.pool
 from psycopg2.extras import RealDictCursor, Json
 from contextlib import contextmanager
 from typing import List, Dict, Optional
 from datetime import datetime
+import logging
 import sys
 from pathlib import Path
 
@@ -17,18 +19,53 @@ sys.path.insert(0, str(backend_path))
 from utils.config import DATABASE_CONFIG
 from utils.image_utils import compress_image
 
+logger = logging.getLogger(__name__)
+
+# Module-level connection pool (shared across all ClosetDatabase instances)
+_pool: Optional[psycopg2.pool.ThreadedConnectionPool] = None
+_pool_config: Optional[dict] = None
+
+
+def _get_pool(config: dict) -> psycopg2.pool.ThreadedConnectionPool:
+    """Get or create the shared connection pool."""
+    global _pool, _pool_config
+    if _pool is not None and not _pool.closed and _pool_config == config:
+        return _pool
+    if _pool is not None and not _pool.closed:
+        _pool.closeall()
+    logger.info("Creating database connection pool (minconn=2, maxconn=20)")
+    _pool = psycopg2.pool.ThreadedConnectionPool(
+        minconn=2,
+        maxconn=20,
+        cursor_factory=RealDictCursor,
+        **config
+    )
+    _pool_config = config
+    return _pool
+
+
+def close_pool():
+    """Close the shared connection pool. Call during app shutdown."""
+    global _pool
+    if _pool is not None and not _pool.closed:
+        _pool.closeall()
+        logger.info("Database connection pool closed")
+        _pool = None
+
 
 class ClosetDatabase:
     """Database client for Mira closet operations"""
-    
+
     def __init__(self, config=None):
         """Initialize database client with connection config"""
         self.config = config or DATABASE_CONFIG
-    
+
     @contextmanager
     def get_connection(self):
-        """Context manager for database connections with automatic commit/rollback"""
-        conn = psycopg2.connect(**self.config, cursor_factory=RealDictCursor)
+        """Context manager for database connections with automatic commit/rollback.
+        Uses a shared ThreadedConnectionPool instead of opening a new connection each time."""
+        pool = _get_pool(self.config)
+        conn = pool.getconn()
         try:
             yield conn
             conn.commit()
@@ -36,7 +73,7 @@ class ClosetDatabase:
             conn.rollback()
             raise e
         finally:
-            conn.close()
+            pool.putconn(conn)
     
     # ==================== USER OPERATIONS ====================
     
@@ -840,8 +877,7 @@ class ClosetDatabase:
                             'category', ci.category,
                             'color', ci.color,
                             'style', ci.style,
-                            'image_path', ci.image_path,
-                            'embedding_path', ci.embedding_path,
+                            'name', ci.name,
                             'layer_role', oi.layer_role,
                             'layer_position', ci.layer_position
                         ) ORDER BY oi.position
