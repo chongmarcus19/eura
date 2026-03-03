@@ -19,9 +19,9 @@ Welcome to the **Mira AI Fashion Assistant** technical documentation.
 
 ### Component-Specific Documentation
 - **[../backend/DATABASE_SCHEMA.md](../backend/DATABASE_SCHEMA.md)** - Database schema with pgvector setup
-- **[../backend/BACKEND_README.md](../backend/BACKEND_README.md)** - Backend architecture details
+- **[../ARCHITECTURE.md](../ARCHITECTURE.md)** - Backend architecture details
 - **[../frontend/README.md](../frontend/README.md)** - Frontend setup and development
-- **[../livekit/README.md](../livekit/README.md)** - LiveKit agent configuration
+- **[../livekit/agent.md](../livekit/agent.md)** - LiveKit agent configuration
 
 ## 🚀 Quick Start
 
@@ -70,12 +70,12 @@ New to the project? Follow this path:
 
 ```bash
 # Backend
-cd /home/ubuntu/Mira/backend
+cd /home/ubuntu/<founder>/Mira/backend
 source .venv/bin/activate
 pytest tests/
 
 # Frontend
-cd /home/ubuntu/Mira/frontend
+cd /home/ubuntu/<founder>/Mira/frontend
 npm test
 
 # End-to-end (manual for now)
@@ -99,7 +99,7 @@ FastAPI Backend (Python)
     ↓
 PostgreSQL + pgvector
     ↓
-AI Services (GPT-4V, FashionCLIP, SegFormer)
+AI Services (GPT-4o, FashionCLIP, FASHN, SegFormer)
 
 + LiveKit Agent (Voice + Camera)
 ```
@@ -152,6 +152,6 @@ See [V1.md Section 12](V1.md#limitations--future-work) for:
 
 ---
 
-**Last Updated:** January 2025  
-**Documentation Version:** 1.0  
+**Last Updated:** March 2026
+**Documentation Version:** 1.1
 **System Version:** V1
