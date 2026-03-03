@@ -925,7 +925,10 @@ async def entrypoint(ctx: JobContext):
         # and will cancel tasks on shutdown — no custom signal handling needed.
         logger.info("Running in worker thread — relying on framework for shutdown")
 
-    await shutdown_event.wait()
+    try:
+        await shutdown_event.wait()
+    except asyncio.CancelledError:
+        logger.info("Entrypoint cancelled by framework — shutting down")
     logger.info("Voice agent shutting down")
 
 
