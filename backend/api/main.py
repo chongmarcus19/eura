@@ -21,7 +21,14 @@ from dotenv import load_dotenv
 env_path = Path(__file__).parent.parent / '.env'
 load_dotenv(env_path)
 
-# Initialize Sentry (must be before FastAPI app creation)
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
+
+# Initialize Sentry (after logging so we can see the confirmation)
 import sentry_sdk
 
 _sentry_dsn = os.getenv("SENTRY_DSN", "")
@@ -32,14 +39,7 @@ if _sentry_dsn:
         traces_sample_rate=0.1,
         send_default_pii=False,
     )
-    logging.getLogger(__name__).info("Sentry error monitoring enabled")
-
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+    logger.info("Sentry error monitoring enabled")
 
 # Import routes
 from api.routes import (
