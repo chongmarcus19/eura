@@ -44,6 +44,9 @@ passlib[bcrypt]>=1.7.4
 bcrypt==4.0.1  # Pinned for passlib compatibility (4.1+ breaks passlib)
 PyJWT>=2.8.0
 
+# Email (SendGrid for password reset, notifications)
+sendgrid>=6.11.0
+
 # File Uploads
 python-multipart>=0.0.6
 
