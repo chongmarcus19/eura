@@ -145,9 +145,10 @@ async def analyze_color(
 
         analysis = analyze_color_palette(image_bytes)
     except RuntimeError as e:
+        logger.error(f"Color analysis runtime error: {e}")
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(e),
+            detail="Color analysis could not be completed",
         )
     except Exception as e:
         logger.error(f"Color analysis failed: {e}")

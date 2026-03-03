@@ -342,15 +342,17 @@ async def analyze_color_palette_endpoint(
         }
 
     except ValueError as e:
+        logger.error(f"Color palette validation error: {e}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e)
+            detail="Invalid input for color palette analysis"
         )
     except RuntimeError as e:
         # GPT-4o failed after retries
+        logger.error(f"Color palette analysis runtime error: {e}")
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(e)
+            detail="Color palette analysis could not be completed"
         )
     except HTTPException:
         raise
