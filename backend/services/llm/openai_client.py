@@ -54,23 +54,32 @@ class OpenAIClient:
         """
         return base64.b64encode(image_data).decode('utf-8')
     
+    _DEFAULT_VISION_SYSTEM = (
+        "You are Eura, a professional fashion stylist with a sharp eye. "
+        "Your job is to analyze CLOTHING, ACCESSORIES, and STYLING visible in photos. "
+        "Focus exclusively on garments, colors, textures, patterns, fit, and styling choices. "
+        "Never describe or identify the person — only analyze what they are wearing."
+    )
+
     def analyze_with_vision(
         self,
         prompt: str,
         images: List[bytes],
         max_tokens: int = 1000,
         temperature: float = 0.7,
-        response_format: Optional[Dict] = None
+        response_format: Optional[Dict] = None,
+        system_message: Optional[str] = None,
     ) -> Dict:
         """
         Call OpenAI Vision API with images and prompt
-        
+
         Args:
             prompt: Text prompt for analysis
             images: List of image data (bytes)
             max_tokens: Maximum tokens in response
             temperature: Sampling temperature (0-2)
-            
+            system_message: Custom system message. Falls back to default if None.
+
         Returns:
             Parsed JSON response from OpenAI
         """
@@ -84,17 +93,12 @@ class OpenAIClient:
                     "url": f"data:image/jpeg;base64,{base64_image}"
                 }
             })
-        
+
         # Add system context + text prompt
         messages = [
             {
                 "role": "system",
-                "content": (
-                    "You are a professional fashion stylist AI. Your job is to analyze "
-                    "CLOTHING, ACCESSORIES, and STYLING visible in photos. Focus exclusively "
-                    "on garments, colors, textures, patterns, fit, and styling choices. "
-                    "Never describe or identify the person — only analyze what they are wearing."
-                )
+                "content": system_message if system_message is not None else self._DEFAULT_VISION_SYSTEM,
             },
             {
                 "role": "user",
@@ -152,7 +156,7 @@ class OpenAIClient:
         prompt: str,
         max_tokens: int = 500,
         temperature: float = 0.7,
-        system_prompt: str = None
+        system_message: Optional[str] = None,
     ) -> Dict:
         """
         Call OpenAI API with text-only prompt (no images)
@@ -161,7 +165,7 @@ class OpenAIClient:
             prompt: Text prompt (sent as user message)
             max_tokens: Maximum tokens in response
             temperature: Sampling temperature
-            system_prompt: Optional system message to separate instructions from user input
+            system_message: Optional system message prepended to the conversation.
 
         Returns:
             Parsed JSON response
@@ -169,8 +173,8 @@ class OpenAIClient:
         try:
             logger.info("Calling OpenAI API (text-only)")
             messages = []
-            if system_prompt:
-                messages.append({"role": "system", "content": system_prompt})
+            if system_message is not None:
+                messages.append({"role": "system", "content": system_message})
             messages.append({"role": "user", "content": prompt})
             response = self.client.chat.completions.create(
                 model=self.model,

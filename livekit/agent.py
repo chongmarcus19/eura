@@ -100,7 +100,7 @@ async def entrypoint(ctx: JobContext):
     
     # Initialize MIRA controller for this specific user
     print(f"🔧 Initializing MiraController for user: {user_id}...", flush=True)
-    mira_controller = MiraController(user_id=user_id)
+    mira_controller = MiraController(user_id=user_id, modality="voice")
     print("✅ MiraController initialized", flush=True)
     logger.info(f"✅ MiraController initialized for user: {user_id}")
     
@@ -191,7 +191,8 @@ async def entrypoint(ctx: JobContext):
             last_speech_end_time = asyncio.get_event_loop().time()
     
     # Send greeting
-    await say("Hi! I'm MIRA, your personal fashion assistant. You can speak to me or capture an image for visual analysis!")
+    from controller.eura_persona import get_voice_greeting
+    await say(get_voice_greeting())
     
     # Define audio processing function BEFORE it's used
     async def process_audio(track: rtc.RemoteAudioTrack):

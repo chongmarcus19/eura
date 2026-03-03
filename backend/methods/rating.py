@@ -455,11 +455,15 @@ def score_outfit_from_photo(
             prompt += style_context
             logger.info("Including user style preferences in comparison rating")
         
+        # Build persona system message for comparison (same voice as single-image)
+        from controller.eura_persona import get_system_prompt
+        comp_system_msg = get_system_prompt("rating", user_context_block=style_context)
+
         # Call with both images
         try:
             client = _get_openai_client()
             images = [image_data, ref['data']]
-            result = client.analyze_with_vision(prompt, images)
+            result = client.analyze_with_vision(prompt, images, system_message=comp_system_msg)
             # Normalize structured reasoning fields for comparison result
             result = _normalize_and_merge(result)
             elapsed = time.time() - start_time
@@ -474,25 +478,29 @@ def score_outfit_from_photo(
         # Standard single-image analysis
         # Load and format prompt
         prompt_template = _load_prompt("score_outfit_structured_from_photo")
-        
+
         # Add user context if provided
         context_text = f"\nUser Context: {user_context}" if user_context else ""
-        
+
         # Add user style preferences context (from Pinterest)
         style_context = _build_style_preferences_context(user_profile)
         if style_context:
             logger.info("Including user style preferences in rating prompt")
-        
+
         prompt = prompt_template.format(
             occasion=occasion,
             season=season,
             weather=weather
-        ) + context_text + style_context
-        
+        ) + context_text
+
+        # Build persona system message (style context goes into system message as passthrough)
+        from controller.eura_persona import get_system_prompt
+        system_msg = get_system_prompt("rating", user_context_block=style_context)
+
         # Call OpenAI Vision API
         try:
             client = _get_openai_client()
-            result = client.analyze_with_vision(prompt, [image_data])
+            result = client.analyze_with_vision(prompt, [image_data], system_message=system_msg)
 
             # Normalize structured reasoning fields
             result = _normalize_and_merge(result)

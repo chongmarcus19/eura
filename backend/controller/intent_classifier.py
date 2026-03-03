@@ -100,7 +100,7 @@ async def classify_intents(
         context_lines = []
         for exchange in recent:
             context_lines.append(f"User: {exchange['user']}")
-            context_lines.append(f"Mira: {exchange['mira']}")
+            context_lines.append(f"Eura: {exchange['mira']}")
         context_str = "\n".join(context_lines)
     
     # Build prompt
@@ -108,15 +108,17 @@ async def classify_intents(
     flow_context_str = ""
     if current_flow and current_flow != 'idle':
         flow_descriptions = {
-            'rating': "Mira just rated the user's outfit. Follow-ups like 'add it', 'what would you change' relate to the rated outfit.",
-            'generation': "Mira just suggested an outfit. Follow-ups like 'something different', 'more casual', 'I like it' relate to the suggestion.",
-            'addition': "Mira just added item(s) to closet. Follow-ups like 'actually it's blue', 'that's wrong' are corrections.",
-            'search': "Mira just showed complementary item suggestions. Follow-ups like 'the second one', 'something brighter' relate to those."
+            'rating': "Eura just rated the user's outfit. Follow-ups like 'add it', 'what would you change' relate to the rated outfit.",
+            'generation': "Eura just suggested an outfit. Follow-ups like 'something different', 'more casual', 'I like it' relate to the suggestion.",
+            'addition': "Eura just added item(s) to closet. Follow-ups like 'actually it's blue', 'that's wrong' are corrections.",
+            'search': "Eura just showed complementary item suggestions. Follow-ups like 'the second one', 'something brighter' relate to those."
         }
         flow_context_str = f"\nCurrent conversation flow: {current_flow}\nContext: {flow_descriptions.get(current_flow, '')}\n"
     
-    # Build system prompt (instructions only — no user input)
-    system_prompt = f"""You are Eura, an AI fashion stylist. Analyze the user's request and identify ALL intents and their parameters.
+    from controller.eura_persona import get_system_prompt
+    system_msg = get_system_prompt("intent_classifier")
+
+    prompt = f"""Analyze the user's request and identify ALL intents and their parameters.
 
 {f"Recent conversation:{chr(10)}{context_str}{chr(10)}" if context_str else ""}{flow_context_str}
 Available intents:
@@ -207,9 +209,9 @@ Respond with ONLY valid JSON array, no other text:
         client = OpenAIClient()
         response = client.analyze_with_text(
             prompt=user_input,
-            system_prompt=system_prompt,
             max_tokens=250,
-            temperature=0.2  # Low temp for more consistent classification
+            temperature=0.2,  # Low temp for more consistent classification
+            system_message=system_msg,
         )
         
         # Parse JSON response

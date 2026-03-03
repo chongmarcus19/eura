@@ -29,7 +29,7 @@ async def combine_responses(
     Uses OpenAI to create a coherent response that:
     - Flows naturally (not robotic)
     - Addresses all parts of the user's request
-    - Maintains Mira's friendly, helpful personality
+    - Maintains Eura's voice and personality
     - Handles contradictions gracefully
     
     Args:
@@ -95,35 +95,25 @@ async def _openai_combine(
     if conversation_history:
         recent = conversation_history[-1:]  # Just last exchange
         if recent:
-            context_str = f"\nPrevious exchange:\nUser: {recent[0]['user']}\nMira: {recent[0]['mira']}"
-    
-    prompt = f"""You are Mira, a friendly AI fashion stylist with a warm, encouraging personality. The user asked: "{original_request}"{context_str}
+            context_str = f"\nPrevious exchange:\nUser: {recent[0]['user']}\nEura: {recent[0]['mira']}"
+
+    from controller.eura_persona import get_combiner_voice
+    system_msg = get_combiner_voice()
+
+    prompt = f"""The user asked: "{original_request}"{context_str}
 
 You performed multiple actions and got these results:
 {chr(10).join(responses_text)}
 
-Combine these into ONE natural, conversational response that:
-1. Flows naturally like a human conversation (not robotic or formal)
-2. Addresses all parts of the user's request
-3. Maintains Mira's voice: helpful, encouraging, fashion-forward, friendly
-4. Uses casual language ("I'd give this...", "Love this!", "Perfect!")
-5. Keep it concise (2-4 sentences max)
-6. If results contradict (e.g., low score but saved), acknowledge naturally
-
-DO NOT:
-- Start with "Sure!" or "Absolutely!" or "Of course!"
-- Sound like a corporate chatbot
-- Just concatenate the responses
-- Add extra pleasantries or questions unless natural
-
-Respond with ONLY the combined message, nothing else:"""
+Combine these into ONE natural message. Respond with ONLY the combined message, nothing else:"""
 
     try:
         client = OpenAIClient()
         result = client.analyze_with_text(
             prompt=prompt,
             max_tokens=200,
-            temperature=0.7  # Higher temp = more natural/varied
+            temperature=0.7,
+            system_message=system_msg,
         )
         
         combined = result.get('response', '').strip()

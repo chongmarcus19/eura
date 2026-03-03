@@ -81,15 +81,17 @@ class MiraController:
         print(response)  # "I'd suggest a grey hoodie with black pants..."
     """
     
-    def __init__(self, user_id: str, session_id: Optional[str] = None):
+    def __init__(self, user_id: str, session_id: Optional[str] = None, modality: str = "text"):
         """
         Initialize controller for a user session.
-        
+
         Args:
             user_id: UUID of the user
             session_id: Optional session ID (generated if not provided)
+            modality: "text" (API) or "voice" (LiveKit agent)
         """
         self.user_id = user_id
+        self.modality = modality
         # Only pass session_id if explicitly provided
         if session_id:
             self.state = SessionState(user_id=user_id, session_id=session_id)
@@ -1226,42 +1228,41 @@ class MiraController:
     def _add_proactive_hint(self, response: str, context_type: str, data: Dict = None) -> str:
         """
         Add a proactive follow-up hint to responses.
-        Makes Mira feel more helpful and conversational.
-        
+
         Args:
             response: The base response text
             context_type: 'generation', 'rating', or 'addition'
             data: Optional context data (score for rating, items for addition)
-        
+
         Returns:
             Response with proactive hint appended
         """
         import random
-        
+
         hints = {
             'generation': [
-                " Want me to try something different, or is this the one?",
-                " Let me know if you'd like to see other options!",
+                " Want me to try a different direction, or is this the one?",
                 " Say 'something different' if this isn't quite right.",
+                " I can swap individual pieces too — just say the word.",
             ],
             'rating': {
                 'high': [  # Score 7+
-                    " Looking great! Want me to suggest an outfit with similar vibes?",
-                    " Love this look! Should I save it to your favorites?",
+                    " This is working — want me to build more outfits with this energy?",
+                    " Solid look. Want me to save it?",
                 ],
                 'medium': [  # Score 4-6
-                    " Want some suggestions to elevate this look?",
-                    " I can suggest some tweaks if you'd like!",
+                    " Want me to suggest a few tweaks?",
+                    " I've got ideas to push this higher — want to hear them?",
                 ],
                 'low': [  # Score 1-3
-                    " Would you like me to create a better outfit for you?",
-                    " I can definitely help you put together something that works better!",
+                    " Want me to put something together that works better?",
+                    " Let me build you something from scratch — I know your closet.",
                 ]
             },
             'addition': [
-                " Want me to create an outfit featuring this piece?",
-                " I can suggest what pairs well with this!",
-                " This will look great with some of your other pieces!",
+                " Want me to build an outfit around this piece?",
+                " I can show you what pairs well with this.",
+                " Good addition — I already see some pairings in your closet.",
             ]
         }
         
@@ -2958,8 +2959,8 @@ Respond in JSON format:
         # For simple greetings/thanks/goodbye, use quick hardcoded responses
         # These are so common that LLM would be overkill
         quick_responses = {
-            'greeting': "Hi! How can I help you today?",
-            'goodbye': "See you later! Come back anytime.",
+            'greeting': "Hey! What are we working on today?",
+            'goodbye': "See you! Your closet's not going anywhere.",
         }
         
         if chat_type in quick_responses:
@@ -2969,21 +2970,23 @@ Respond in JSON format:
             }
         
         # For thanks, confirmations, and unknown - use LLM for natural response
-        system_prompt = """You are Eura, a friendly AI fashion stylist assistant.
-
-Respond naturally and briefly (1 sentence max). Be warm but concise.
-- If they're saying thanks/appreciation: acknowledge warmly, offer to help more
-- If they're confirming (yes, ok, sure): acknowledge and ask what they'd like to do
-- Otherwise: respond appropriately and keep it fashion-related if relevant
-
-Your response (1 sentence only):"""
+        from controller.eura_persona import get_system_prompt
+        system_msg = get_system_prompt("general_chat", self.modality)
+        user_msg = (
+            f'The user just said: "{user_input[:2000]}"\n\n'
+            "Respond naturally and briefly (1 sentence max).\n"
+            "- If they're saying thanks: acknowledge warmly\n"
+            "- If they're confirming (yes, ok, sure): acknowledge and ask what's next\n"
+            "- Otherwise: respond and keep it fashion-related if relevant\n\n"
+            "Your response (1 sentence only):"
+        )
 
         try:
             result = self.llm_client.analyze_with_text(
-                prompt=user_input[:2000],
-                system_prompt=system_prompt,
+                prompt=user_msg,
                 max_tokens=50,
-                temperature=0.7
+                temperature=0.7,
+                system_message=system_msg,
             )
             # analyze_with_text returns {"response": content} for non-JSON
             if isinstance(result, dict):
@@ -3010,36 +3013,34 @@ Your response (1 sentence only):"""
         
         try:
             # Use OpenAI for empathetic, context-aware responses
-            system_prompt = """You are Eura, a friendly AI fashion stylist.
-
-Respond warmly and empathetically. Keep it brief (1-2 sentences). If appropriate, gently connect to fashion/style to stay on-brand, but prioritize being supportive.
-
-Examples:
-- "I had a bad day" → "I'm sorry to hear that! Sometimes picking out a great outfit can help lift your spirits. Want me to suggest something cozy?"
-- "I'm so excited for my date tonight!" → "That's amazing! Want me to help you pick the perfect outfit to feel confident?"
-- "Feeling tired today" → "I hear you! A comfy, effortless look might be just what you need. Want some suggestions?"
-
-Your response:"""
+            from controller.eura_persona import get_system_prompt
+            system_msg = get_system_prompt("small_talk", self.modality)
+            user_msg = (
+                f'The user just said: "{user_input[:2000]}"\n\n'
+                "Respond warmly and empathetically. Keep it brief (1-2 sentences). "
+                "If appropriate, gently connect to fashion/style, but prioritize being supportive.\n\n"
+                "Your response:"
+            )
 
             result = self.llm_client.analyze_with_text(
-                prompt=user_input[:2000],
-                system_prompt=system_prompt,
+                prompt=user_msg,
                 max_tokens=100,
-                temperature=0.7
+                temperature=0.7,
+                system_message=system_msg,
             )
             
-            response_text = result.get('response', "I'm here for you! How can I help with your style today?")
-            
+            response_text = result.get('response', "I hear you. Want to talk style or just hang?")
+
             return {
                 'response': response_text,
                 'data': None
             }
-            
+
         except Exception as e:
             logger.error(f"Small talk handler failed: {e}")
-            # Fallback to generic supportive response
+            # Fallback response
             return {
-                'response': "I'm here for you! How can I help with your style today?",
+                'response': "I hear you. Want to talk style or just hang?",
                 'data': None
             }
     
@@ -3322,22 +3323,25 @@ Hard-to-pair items: {orphan_desc}.
                 logger.warning(f"Could not build closet context for fashion question: {e}")
 
             # Use OpenAI to answer with closet context
-            system_prompt = f"""You are Eura, an expert fashion stylist who knows this user's wardrobe.
-{closet_context}
-Provide helpful, accurate fashion advice. Be conversational and concise (2-4 sentences). Focus on practical, actionable tips.
-When relevant, reference what's actually in their closet — suggest pairings with items they own, or note gaps they could fill.
-Do NOT list their entire closet contents back. Only mention specific items if directly relevant to the question.
-
-Your response:"""
-
-            result = self.llm_client.analyze_with_text(
-                prompt=user_input[:2000],
-                system_prompt=system_prompt,
-                max_tokens=250,
-                temperature=0.7
+            from controller.eura_persona import get_system_prompt
+            system_msg = get_system_prompt("fashion_question", self.modality, user_context_block=closet_context)
+            user_msg = (
+                f'The user asked: "{user_input[:2000]}"\n\n'
+                "Provide helpful, accurate fashion advice. Be conversational and concise (2-4 sentences). "
+                "Focus on practical, actionable tips.\n"
+                "When relevant, reference what's actually in their closet — suggest pairings with items they own, or note gaps they could fill.\n"
+                "Do NOT list their entire closet contents back. Only mention specific items if directly relevant.\n\n"
+                "Your response:"
             )
 
-            response_text = result.get('response', "Great question! I'd love to help you with that. Could you be more specific about what you're looking for?")
+            result = self.llm_client.analyze_with_text(
+                prompt=user_msg,
+                max_tokens=250,
+                temperature=0.7,
+                system_message=system_msg,
+            )
+
+            response_text = result.get('response', "Good question — can you give me a bit more detail so I can be specific?")
 
             return {
                 'response': response_text,
@@ -3348,7 +3352,7 @@ Your response:"""
             logger.error(f"Fashion question handler failed: {e}")
             # Fallback response
             return {
-                'response': "That's a great fashion question! I'd be happy to help. Could you give me a bit more detail?",
+                'response': "Good question — can you give me a bit more detail so I can be specific?",
                 'data': None
             }
     

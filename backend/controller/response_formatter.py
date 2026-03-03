@@ -8,6 +8,36 @@ from typing import Dict, List, Optional
 # Tune these thresholds without hunting through function bodies.
 RAPID_FIRE_THRESHOLD = 4  # ratings in 5 min before switching to tier 1
 
+def _pick(choices: list, seed_text: str) -> str:
+    """Deterministically pick from choices using a hash of seed_text.
+
+    Gives varied output across different ratings (different verdicts produce
+    different hashes) while keeping the same rating reproducible for testing.
+    """
+    idx = hash(seed_text) % len(choices)
+    return choices[idx]
+
+
+# Rotate transition phrases to avoid every rating sounding identical.
+_POSITIVE_LEADS = [
+    "What's working here:",
+    "The color story is strong —",
+    "This lands because",
+    "What I like:",
+]
+_NEGATIVE_LEADS = [
+    "One thing I'd change:",
+    "Where it loses me:",
+    "The weak spot:",
+    "What's holding it back:",
+]
+_FIX_LEADS = [
+    "To level this up —",
+    "Quick fix —",
+    "My move here:",
+    "What I'd swap:",
+]
+
 
 def score_to_word(score: float) -> str:
     """Map numeric score to a natural-language descriptor."""
@@ -50,11 +80,45 @@ def select_reasoning_tier(
     else:
         tier = 2
 
-    # First rating of session: floor at tier 2 so the user sees Mira can reason
+    # First rating of session: floor at tier 2 so the user sees Eura can reason
     if session_rating_count == 0:
         tier = max(tier, 2)
 
     return tier
+
+
+# Phrases that unambiguously signal the model cannot assess the image at all.
+# Must be multi-word or specific enough to avoid false positives.
+# e.g. "static" alone matches "static photo, but outfit is clear" — bad.
+# "too dark to" or "cannot analyze" only appear when assessment is impossible.
+_UNRATABLE_SIGNALS = [
+    "can't analyze", "cannot analyze",
+    "can't assess", "cannot assess",
+    "can't make out", "cannot make out",
+    "can't evaluate", "cannot evaluate",
+    "can't see any", "cannot see any",
+    "can't determine", "cannot determine",
+    "impossible to assess", "impossible to analyze",
+    "impossible to determine", "impossible to evaluate",
+    "nothing can be", "nothing is visible",
+    "no visible clothing", "no visible outfit",
+    "no clothing visible", "no outfit visible",
+    "too pixelated to", "too blurry to", "too dark to",
+    "too poor to", "too distorted",
+    "unrecognizable", "indistinguishable",
+    "not possible to assess", "not possible to analyze",
+]
+
+
+def _is_unratable(confidence_note: str) -> bool:
+    """Return True if the confidence note signals total inability to assess.
+
+    Uses phrase-level matching to avoid false positives from common words
+    like 'entirely', 'completely', or 'static' that can appear in notes
+    where the model CAN still rate (e.g. "static photo, but outfit is clear").
+    """
+    lower = confidence_note.lower()
+    return any(signal in lower for signal in _UNRATABLE_SIGNALS)
 
 
 def format_rating_response(score_result: Dict, tier: int = 2, analysis_mode: bool = False) -> str:
@@ -76,23 +140,49 @@ def format_rating_response(score_result: Dict, tier: int = 2, analysis_mode: boo
     reasons = score_result.get('reasons', [])
     teaching = score_result.get('teaching_moment')
     fix = score_result.get('fix')
+    confidence_note = score_result.get('confidence_note')
+    # Normalize string "null" → actual None (LLMs sometimes return the literal)
+    if confidence_note and str(confidence_note).strip().lower() == "null":
+        confidence_note = None
+
+    # If the model admits total inability to assess, or gives a score of 0,
+    # skip the numeric score and ask for a re-upload.
+    if confidence_note and _is_unratable(confidence_note):
+        return (
+            "I can't make out this image well enough to give you a rating. "
+            "Can you try again with better lighting or a clearer photo?"
+        )
+    if score == 0:
+        return (
+            "I can't make out this image well enough to give you a rating. "
+            "Can you try again with better lighting or a clearer photo?"
+        )
 
     # Use structured format if available (skip error paths where score == 0)
     if verdict and len(reasons) >= 2 and score > 0:
         score_word = score_to_word(score)
 
+        # Confidence note prepended when present
+        prefix = ""
+        if confidence_note:
+            prefix = f"{confidence_note} "
+
         if analysis_mode:
             # Analysis mode: conversational feedback without explicit numeric score
             if tier == 1:
-                return verdict
+                return f"{prefix}{verdict}" if prefix else verdict
 
-            parts = [verdict]
+            parts = [f"{prefix}{verdict}"]
         else:
             # Rating mode: include explicit score
             if tier == 1:
-                return f"I'd give this {score_word} {score:.0f} out of 10. {verdict}"
+                return f"{prefix}I'd give this {score_word} {score:.0f} out of 10. {verdict}"
 
-            parts = [f"I'd give this {score_word} {score:.0f} out of 10. {verdict}"]
+            parts = [f"{prefix}I'd give this {score_word} {score:.0f} out of 10. {verdict}"]
+
+        pos_lead = _pick(_POSITIVE_LEADS, verdict)
+        neg_lead = _pick(_NEGATIVE_LEADS, verdict + "neg")
+        fix_lead = _pick(_FIX_LEADS, verdict + "fix")
 
         negative_count = 0
         for r in reasons[:2]:
@@ -100,23 +190,23 @@ def format_rating_response(score_result: Dict, tier: int = 2, analysis_mode: boo
             if detail:
                 direction = r.get('direction', 'positive') if isinstance(r, dict) else 'positive'
                 if direction == 'positive':
-                    parts.append(f"What's working: {detail}")
+                    parts.append(f"{pos_lead} {detail}")
                 else:
                     negative_count += 1
                     if negative_count == 1:
-                        parts.append(f"One thing I'd flag: {detail}")
+                        parts.append(f"{neg_lead} {detail}")
                     else:
                         parts.append(f"Also: {detail}")
 
         if tier == 3 and teaching and isinstance(teaching, dict):
             principle = teaching.get('principle', '')
             if principle:
-                parts.append(f"Style tip to remember: {principle}")
+                parts.append(f"The principle here: {principle}")
 
         if tier >= 2 and fix and isinstance(fix, dict):
             suggestion = fix.get('suggestion', '')
             if suggestion:
-                parts.append(f"To take this up a notch — {suggestion}")
+                parts.append(f"{fix_lead} {suggestion}")
 
         return " ".join(parts)
 
@@ -181,7 +271,7 @@ def format_outfit_generation_response(outfit_result: Dict) -> str:
     reasoning = outfit_result.get('reasoning', '').strip()
     
     if not items:
-        return "I couldn't find any items to create an outfit. Try adding some items to your closet first!"
+        return "I need more to work with — try adding some items to your closet first."
     
     # Build item descriptions using display_name (concise for voice)
     item_descriptions = []
@@ -222,11 +312,11 @@ def format_outfit_generation_response(outfit_result: Dict) -> str:
     match_notes = outfit_result.get('match_notes', [])
     
     if match_quality == 'poor':
-        response = f"I don't have many items matching that request, but I'd suggest {outfit_desc}. "
+        response = f"Your closet's a bit thin for that request, but here's what I'd pull together: {outfit_desc}. "
     elif match_quality == 'partial' and 'color' in match_notes:
-        response = f"I don't have that exact color in your closet, but I'd suggest {outfit_desc}. "
+        response = f"I don't have that exact color to work with, but try {outfit_desc}. "
     else:
-        response = f"I'd suggest {outfit_desc}. "
+        response = f"Here's what I'd put together: {outfit_desc}. "
     
     # Don't automatically include rating - only provide if user asks
     # if reasoning:
@@ -439,11 +529,11 @@ def format_general_chat_response(chat_type: str) -> str:
         Friendly response
     """
     responses = {
-        'greeting': "Hi! I'm Mira, your personal stylist. How can I help you today?",
-        'thanks': "You're welcome! Let me know if you need anything else.",
-        'goodbye': "See you later! Feel free to come back anytime for style advice.",
-        'confirmation': "Great! What would you like to do?",
-        'unknown': "I'm here to help with your wardrobe! What would you like to do today?"
+        'greeting': "Hey! I'm Eura, your personal stylist. What are we working on today?",
+        'thanks': "Anytime! I'm here when you need me.",
+        'goodbye': "See you! Your closet's not going anywhere.",
+        'confirmation': "Got it — what's next?",
+        'unknown': "I'm all about style — tell me what you're working with and I'll help."
     }
     
     return responses.get(chat_type, responses['unknown'])
