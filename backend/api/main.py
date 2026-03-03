@@ -43,6 +43,7 @@ from api.routes import (
     color_analysis_router,
     style_signals_router,
     tracking_router,
+    waitlist_router,
 )
 
 
@@ -75,6 +76,7 @@ async def lifespan(app: FastAPI):
                 '005_add_compatibility_graph.sql',
                 '006_compatibility_graph_constraints.sql',
                 '007_add_lifecycle_state.sql',
+                '008_add_waitlist.sql',
             ]
             
             with db.get_connection() as conn:
@@ -278,6 +280,7 @@ app.include_router(mart_router)
 app.include_router(color_analysis_router)
 app.include_router(style_signals_router)
 app.include_router(tracking_router)
+app.include_router(waitlist_router)
 
 
 # Health check endpoint
