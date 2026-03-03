@@ -920,15 +920,10 @@ async def entrypoint(ctx: JobContext):
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, _signal_handler)
     except (RuntimeError, NotImplementedError):
-        # add_signal_handler fails in non-main threads (e.g. THREAD executor)
-        # Install plain signal handlers that set the event from any thread
-        def _sync_signal_handler(signum, frame):
-            logger.info(f"Shutdown signal {signum} received (sync handler)")
-            loop.call_soon_threadsafe(shutdown_event.set)
-
-        for sig in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(sig, _sync_signal_handler)
-        logger.info("Installed sync signal handlers (worker thread mode)")
+        # add_signal_handler and signal.signal both fail in non-main threads.
+        # In THREAD executor mode, cli.run_app manages the process lifecycle
+        # and will cancel tasks on shutdown — no custom signal handling needed.
+        logger.info("Running in worker thread — relying on framework for shutdown")
 
     await shutdown_event.wait()
     logger.info("Voice agent shutting down")
