@@ -35,12 +35,14 @@ async def join_waitlist(request: WaitlistRequest, req: Request):
             detail="Too many requests. Please try again later.",
         )
 
+    email = request.email.lower()
+
     try:
         with db.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
                 "INSERT INTO waitlist_subscribers (email) VALUES (%s)",
-                (request.email,),
+                (email,),
             )
             conn.commit()
     except Exception as e:
@@ -55,5 +57,5 @@ async def join_waitlist(request: WaitlistRequest, req: Request):
             detail="Something went wrong. Please try again.",
         )
 
-    logger.info(f"New waitlist signup: {request.email}")
+    logger.info(f"New waitlist signup: {email}")
     return {"success": True, "message": "You're on the list!"}

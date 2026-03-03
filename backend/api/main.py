@@ -145,28 +145,27 @@ async def lifespan(app: FastAPI):
     # Shutdown
     logger.info("Shutting down Mira Backend API...")
 
-    # Close database connection pool
-    try:
-        from services.storage.closet_db import close_pool
-        close_pool()
-    except Exception as e:
-        logger.warning(f"Could not close database pool: {e}")
-
-    # Stop Style DNA scheduler
+    # Stop schedulers first (they may hold DB connections)
     try:
         from services.style_dna_scheduler import stop_scheduler
         stop_scheduler()
         logger.info("Style DNA scheduler stopped")
     except Exception as e:
         logger.warning(f"Could not stop Style DNA scheduler: {e}")
-    
-    # Stop data retention scheduler
+
     try:
         from services.data_retention_scheduler import stop_retention_scheduler
         stop_retention_scheduler()
         logger.info("Data retention scheduler stopped")
     except Exception as e:
         logger.warning(f"Could not stop data retention scheduler: {e}")
+
+    # Close database connection pool last
+    try:
+        from services.storage.closet_db import close_pool
+        close_pool()
+    except Exception as e:
+        logger.warning(f"Could not close database pool: {e}")
 
 
 # Create FastAPI application
@@ -185,12 +184,16 @@ app = FastAPI(
 # Configure CORS
 ALLOWED_ORIGINS_RAW = os.getenv("ALLOWED_ORIGINS", "")
 if not ALLOWED_ORIGINS_RAW or ALLOWED_ORIGINS_RAW.strip() == "*":
-    logger.warning(
-        "ALLOWED_ORIGINS is not set or set to '*'. "
-        "Defaulting to empty list (no origins allowed). "
-        "Set ALLOWED_ORIGINS to your frontend domain(s) in production."
-    )
-    ALLOWED_ORIGINS = []
+    if _is_production:
+        logger.warning(
+            "ALLOWED_ORIGINS is not set in production! "
+            "Defaulting to empty list (no origins allowed). "
+            "Set ALLOWED_ORIGINS to your frontend domain(s)."
+        )
+        ALLOWED_ORIGINS = []
+    else:
+        ALLOWED_ORIGINS = ["http://localhost:*", "http://127.0.0.1:*"]
+        logger.info(f"ALLOWED_ORIGINS not set — using dev defaults: {ALLOWED_ORIGINS}")
 else:
     ALLOWED_ORIGINS = [origin.strip() for origin in ALLOWED_ORIGINS_RAW.split(",") if origin.strip()]
 
