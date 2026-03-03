@@ -276,10 +276,18 @@ async def forgot_password(request: ForgotPasswordRequest) -> Dict[str, Any]:
     if user:
         # Generate reset token
         reset_token = password_reset_model.create_reset_token(user["id"])
-        
-        # TODO: Send email with reset token
-        # In production, integrate with an email service (SendGrid, SES, etc.)
-        logger.info(f"Password reset token generated for {request.email}")
+
+        # Send password reset email
+        from services.email_service import send_password_reset_email
+        email_sent = send_password_reset_email(
+            to_email=request.email,
+            reset_token=reset_token,
+            user_name=user.get("name"),
+        )
+        if email_sent:
+            logger.info(f"Password reset email sent to {request.email}")
+        else:
+            logger.warning(f"Password reset email failed for {request.email} (token still valid)")
     
     # Always return success to prevent email enumeration
     return {
