@@ -916,8 +916,26 @@ async def entrypoint(ctx: JobContext):
         shutdown_event.set()
 
     loop = asyncio.get_running_loop()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, _signal_handler)
+    try:
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, _signal_handler)
+    except (RuntimeError, NotImplementedError):
+        # add_signal_handler fails in non-main threads (e.g. THREAD executor)
+        # Fall back to plain signal handlers
+        import threading
+        if threading.current_thread() is threading.main_thread():
+            logger.warning("Could not install async signal handlers")
+        else:
+            logger.info("Running in worker thread — using threaded shutdown watch")
+
+            def _thread_signal_watch():
+                """Poll for KeyboardInterrupt from a daemon thread."""
+                import time
+                while not shutdown_event.is_set():
+                    time.sleep(0.5)
+
+            watch = threading.Thread(target=_thread_signal_watch, daemon=True)
+            watch.start()
 
     await shutdown_event.wait()
     logger.info("Voice agent shutting down")

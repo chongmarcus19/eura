@@ -44,9 +44,7 @@ if _sentry_dsn:
 # Validate critical environment variables
 _jwt_secret = os.getenv("JWT_SECRET_KEY", "")
 if not _jwt_secret:
-    logger.critical("JWT_SECRET_KEY is not set — refusing to start")
-    import sys
-    sys.exit(1)
+    raise RuntimeError("JWT_SECRET_KEY is not set — refusing to start")
 
 _openai_key = os.getenv("OPENAI_API_KEY", "")
 if not _openai_key:

@@ -93,7 +93,7 @@ async def register(request: RegisterRequest) -> Dict[str, Any]:
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Registration failed for {request.email}: {e}")
+        logger.exception(f"Registration failed for {request.email}")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Service temporarily unavailable"
@@ -136,7 +136,7 @@ async def login(request: LoginRequest) -> Dict[str, Any]:
         # Get user by email
         user = user_model.get_user_by_email(request.email)
     except Exception as e:
-        logger.error(f"Login DB lookup failed for {request.email}: {e}")
+        logger.exception(f"Login DB lookup failed for {request.email}")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Service temporarily unavailable"
@@ -172,7 +172,7 @@ async def login(request: LoginRequest) -> Dict[str, Any]:
         stats = user_model.get_user_stats(user["id"])
         user["stats"] = stats
     except Exception as e:
-        logger.error(f"Login token generation failed for {user['email']}: {e}")
+        logger.exception(f"Login token generation failed for {user['email']}")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Service temporarily unavailable"
@@ -248,7 +248,7 @@ async def refresh_token(request: RefreshTokenRequest) -> Dict[str, Any]:
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Token refresh failed: {e}")
+        logger.exception("Token refresh failed")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Service temporarily unavailable"
@@ -277,7 +277,7 @@ async def logout(current_user: dict = Depends(get_current_user)) -> Dict[str, An
         # Revoke all user tokens
         revoked_count = token_model.revoke_all_user_tokens(current_user["user_id"])
     except Exception as e:
-        logger.error(f"Logout failed for {current_user['email']}: {e}")
+        logger.exception(f"Logout failed for {current_user['email']}")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Service temporarily unavailable"
@@ -373,7 +373,7 @@ async def reset_password(request: ResetPasswordRequest) -> Dict[str, Any]:
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Password reset failed: {e}")
+        logger.exception("Password reset failed")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Service temporarily unavailable"
