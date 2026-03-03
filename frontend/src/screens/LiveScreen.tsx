@@ -76,6 +76,7 @@ export function LiveScreen() {
     disconnect,
     audioLevel,
     currentOutfit,
+    isOutfitLoading,
     dismissOutfit,
     fitPreferencePrompt,
     dismissFitPreference,
@@ -776,6 +777,45 @@ export function LiveScreen() {
             <SwitchCamera color="#F7F6F3" size={24} />
           </TouchableOpacity>
         </View>}
+
+        {/* Outfit Loading State */}
+        {isOutfitLoading && !currentOutfit && (
+          <Animated.View
+            entering={SlideInDown.duration(400)}
+            exiting={SlideOutDown.duration(300)}
+            style={{
+              position: 'absolute',
+              bottom: 0,
+              left: 0,
+              right: 0,
+              backgroundColor: colors.card,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              paddingTop: 40,
+              paddingBottom: 60,
+              paddingHorizontal: 20,
+              zIndex: 30,
+              shadowColor: '#000',
+              shadowOffset: { width: 0, height: -4 },
+              shadowOpacity: 0.3,
+              shadowRadius: 12,
+              elevation: 10,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <ActivityIndicator size="large" color={colors.foreground} />
+            <Text
+              style={{
+                color: colors.mutedForeground,
+                fontSize: 14,
+                marginTop: 16,
+              }}
+            >
+              Putting your outfit together...
+            </Text>
+          </Animated.View>
+        )}
 
         {/* Outfit Preview Section */}
         {currentOutfit && currentOutfit.length > 0 && (

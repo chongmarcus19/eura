@@ -179,3 +179,114 @@ def get_uncertainty_prefix(confidence: str, reason: str) -> str:
 def get_combiner_voice() -> str:
     """Return preservative personality instructions for the response combiner."""
     return _COMBINER_VOICE
+
+
+# ---------------------------------------------------------------------------
+# Latency-masking progress messages (Task 2.2)
+# ---------------------------------------------------------------------------
+# Written in Eura's voice: confident, warm, specific. Never generic.
+# Organized by operation type so messages match the user's request.
+
+import random
+
+_PROGRESS_MESSAGES = {
+    "generation": [
+        "Let me pull some pieces together for you.",
+        "I have a few ideas already \u2014 give me a sec to narrow it down.",
+        "Digging through your closet... you've got some good options here.",
+        "I'm thinking about color balance for this one.",
+        "Let me match some silhouettes that'll work together.",
+        "Working on a few combinations \u2014 want to get this right.",
+        "Okay, I see where this is going. Pulling it together now.",
+        "Considering the proportions here... almost there.",
+        "Your closet has some underrated pieces \u2014 let me work with those.",
+        "Balancing the tones for this \u2014 one second.",
+    ],
+    "rating": [
+        "Let me take a closer look at what you've got on.",
+        "Looking at the color story and proportions here.",
+        "Analyzing the fit and how these pieces work together.",
+        "Checking the overall balance of this outfit.",
+        "Taking in the details \u2014 give me a moment.",
+        "I see what you're going for. Let me break it down.",
+    ],
+    "addition": [
+        "Nice piece \u2014 let me get the details on this.",
+        "Identifying the item and its colors.",
+        "Classifying this for your closet \u2014 one sec.",
+        "Getting a good read on the color and category.",
+    ],
+    "complementary": [
+        "Thinking about what would pair well with this.",
+        "Scanning your closet for matches.",
+        "Looking for pieces that complement what you've got.",
+        "Let me find something that ties this together.",
+    ],
+    "default": [
+        "Let me think about this for a sec.",
+        "Working on that for you.",
+        "Give me just a moment.",
+        "On it \u2014 just a sec.",
+        "Scanning your closet for options.",
+        "Taking in the details \u2014 give me a moment.",
+        "Let me pull something together for you.",
+        "Looking at what we're working with here.",
+        "Checking a few things \u2014 one sec.",
+        "I've got some ideas. Give me a moment.",
+    ],
+}
+
+# Second-wave messages for operations exceeding 5 seconds
+_EXTENDED_PROGRESS_MESSAGES = {
+    "generation": [
+        "Still refining \u2014 I want to get the styling right.",
+        "Comparing a few more options to find the best combo.",
+        "Almost done. Tweaking the last piece.",
+        "Narrowing it down between two strong options.",
+    ],
+    "rating": [
+        "Really examining the details here \u2014 almost done.",
+        "Just finishing up my analysis.",
+    ],
+    "addition": [
+        "Still working on this one \u2014 the image is taking a moment to process.",
+        "Almost finished adding that.",
+    ],
+    "default": [
+        "Taking a bit longer than usual \u2014 hang tight.",
+        "Still working on it. Almost there.",
+        "Almost there \u2014 just narrowing it down.",
+        "Bear with me \u2014 want to get this right.",
+        "Finishing up. One more sec.",
+    ],
+}
+
+# Track last used message index to avoid immediate repetition
+_last_message_index: dict = {}
+
+
+def get_progress_message(intent_category: str, extended: bool = False) -> str:
+    """
+    Get a latency-masking progress message in Eura's voice.
+    Never repeats the same message consecutively for a given category.
+
+    Args:
+        intent_category: One of 'generation', 'rating', 'addition',
+                         'complementary', 'default'
+        extended: If True, returns a second-wave message for long
+                  operations (>5s)
+    """
+    bank = _EXTENDED_PROGRESS_MESSAGES if extended else _PROGRESS_MESSAGES
+    messages = bank.get(intent_category, bank["default"])
+
+    key = f"{'ext_' if extended else ''}{intent_category}"
+    last_idx = _last_message_index.get(key, -1)
+
+    # Pick a random index that isn't the same as last time
+    available = [i for i in range(len(messages)) if i != last_idx]
+    if not available:
+        available = list(range(len(messages)))
+
+    idx = random.choice(available)
+    _last_message_index[key] = idx
+    return messages[idx]

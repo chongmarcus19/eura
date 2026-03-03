@@ -191,6 +191,59 @@ async def entrypoint(ctx: JobContext):
             is_speaking = False
             last_speech_end_time = asyncio.get_event_loop().time()
     
+    async def run_with_progress(coro):
+        """
+        Run a coroutine with latency-masking progress messages.
+        Speaks a first message after a 400ms grace period (so fast operations
+        skip the filler entirely). If the operation exceeds 5s, speaks a
+        second message. Uses generic-warm messages from Eura's default bank.
+        """
+        from controller.eura_persona import get_progress_message
+
+        done = asyncio.Event()
+        result_box = {}
+
+        async def _run():
+            try:
+                result_box["value"] = await coro
+            except Exception as e:
+                result_box["error"] = e
+            finally:
+                done.set()
+
+        async def _progress():
+            # Grace period: let fast operations finish before speaking
+            await asyncio.sleep(0.4)
+
+            # First message: speak only if still processing
+            if not done.is_set():
+                msg = get_progress_message("default", extended=False)
+                await say(msg)
+
+            # Wait up to 5s for processing to finish
+            try:
+                await asyncio.wait_for(done.wait(), timeout=5.0)
+                return  # Finished within 5s — no second message needed
+            except asyncio.TimeoutError:
+                pass
+
+            # Still processing after 5s — speak second message
+            if not done.is_set():
+                msg2 = get_progress_message("default", extended=True)
+                await say(msg2)
+
+            # Wait for processing to complete
+            await done.wait()
+
+        await asyncio.gather(
+            asyncio.create_task(_run()),
+            asyncio.create_task(_progress()),
+        )
+
+        if "error" in result_box:
+            raise result_box["error"]
+        return result_box["value"]
+
     # Send greeting
     from controller.eura_persona import get_voice_greeting
     await say(get_voice_greeting())
@@ -343,8 +396,10 @@ async def entrypoint(ctx: JobContext):
                                 mira_controller.set_frame(latest_frame)
                             
                             print("🔄 Processing with MiraController...")
-                            # Process request (get full result to check for outfit images)
-                            full_result = await mira_controller.process_user_request(user_text, return_full_result=True)
+                            # Process request with latency-masking progress messages
+                            full_result = await run_with_progress(
+                                mira_controller.process_user_request(user_text, return_full_result=True),
+                            )
                             print(f"✅ MiraController response received")
                             
                             logger.info(f"📋 Result type: {type(full_result)}, keys: {full_result.keys() if isinstance(full_result, dict) else 'N/A'}")
@@ -685,10 +740,10 @@ async def entrypoint(ctx: JobContext):
                 image_bytes = bytes(data.data)
                 logger.info(f"👕 Received upload for closet ({len(image_bytes) / 1024:.1f} KB)")
                 
-                await say("Got it! Processing your item... this might take a moment.")
-                
                 try:
-                    result = await mira_controller.add_item_from_upload(image_bytes)
+                    result = await run_with_progress(
+                        mira_controller.add_item_from_upload(image_bytes),
+                    )
                     
                     item_name = result.get('display_name', 'item')
                     item_color = result.get('color', '')

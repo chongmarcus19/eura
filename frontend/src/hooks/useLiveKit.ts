@@ -3,7 +3,7 @@
  * Manages LiveKit room connection and media tracks using React Native components
  */
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { registerGlobals, AudioSession } from '@livekit/react-native';
 import { Room, RoomEvent, Track, ConnectionState, VideoPresets } from 'livekit-client';
 import type { RemoteParticipant, LocalParticipant, RemoteTrackPublication, Participant } from 'livekit-client';
@@ -65,6 +65,7 @@ interface UseLiveKitReturn {
   
   // Outfit preview
   currentOutfit: OutfitItem[] | null;
+  isOutfitLoading: boolean;
   dismissOutfit: () => void;
 
   // Fit preference prompt
@@ -92,6 +93,8 @@ export function useLiveKit(): UseLiveKitReturn {
   const [currentOutfit, setCurrentOutfit] = useState<OutfitItem[] | null>(null);
   const [outfitBuffer, setOutfitBuffer] = useState<OutfitItem[]>([]);
   const [expectedItemCount, setExpectedItemCount] = useState(0);
+  const [isOutfitLoading, setIsOutfitLoading] = useState(false);
+  const outfitLoadingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Fit preference prompt state
   const [fitPreferencePrompt, setFitPreferencePrompt] = useState<FitPreferencePrompt | null>(null);
@@ -101,6 +104,10 @@ export function useLiveKit(): UseLiveKitReturn {
     return () => {
       if (room) {
         room.disconnect();
+      }
+      if (outfitLoadingTimeoutRef.current) {
+        clearTimeout(outfitLoadingTimeoutRef.current);
+        outfitLoadingTimeoutRef.current = null;
       }
       AudioSession.stopAudioSession();
     };
@@ -215,11 +222,17 @@ export function useLiveKit(): UseLiveKitReturn {
           } else if (data.type === 'agent_state') {
             setAgentState(data.state as AgentState);
           } else if (data.type === 'outfit_header') {
-            // Start of new outfit - reset buffer
             console.log(`[Outfit] Receiving ${data.total_items} items...`);
             setExpectedItemCount(data.total_items);
             setOutfitBuffer([]);
-            setCurrentOutfit(null); // Clear previous outfit
+            setIsOutfitLoading(true);
+            setCurrentOutfit(null); // Clear previous outfit — loading indicator shown separately
+
+            // Auto-dismiss loading panel after 20s if no items arrive (prevents stuck state)
+            if (outfitLoadingTimeoutRef.current) clearTimeout(outfitLoadingTimeoutRef.current);
+            outfitLoadingTimeoutRef.current = setTimeout(() => {
+              setIsOutfitLoading(false);
+            }, 20000);
           } else if (data.type === 'fit_preference_prompt') {
             // Deferred fit preference collection — show tappable cards
             setFitPreferencePrompt({ options: data.options || [] });
@@ -244,6 +257,11 @@ export function useLiveKit(): UseLiveKitReturn {
                 setCurrentOutfit(newBuffer);
                 setOutfitBuffer([]); // Clear buffer
                 setExpectedItemCount(0);
+                setIsOutfitLoading(false);
+                if (outfitLoadingTimeoutRef.current) {
+                  clearTimeout(outfitLoadingTimeoutRef.current);
+                  outfitLoadingTimeoutRef.current = null;
+                }
               }
               
               return newBuffer;
@@ -281,11 +299,16 @@ export function useLiveKit(): UseLiveKitReturn {
       await room.disconnect();
       setRoom(null);
     }
+    if (outfitLoadingTimeoutRef.current) {
+      clearTimeout(outfitLoadingTimeoutRef.current);
+      outfitLoadingTimeoutRef.current = null;
+    }
     await AudioSession.stopAudioSession();
     setConnectionStatus('disconnected');
     setAgentState('idle');
     setAgentTranscript('');
     setUserTranscript('');
+    setIsOutfitLoading(false);
   }, [room]);
 
   const toggleVideo = useCallback(async () => {
@@ -378,6 +401,11 @@ export function useLiveKit(): UseLiveKitReturn {
     setCurrentOutfit(null);
     setOutfitBuffer([]);
     setExpectedItemCount(0);
+    setIsOutfitLoading(false);
+    if (outfitLoadingTimeoutRef.current) {
+      clearTimeout(outfitLoadingTimeoutRef.current);
+      outfitLoadingTimeoutRef.current = null;
+    }
   }, []);
 
   const dismissFitPreference = useCallback(() => {
@@ -402,6 +430,7 @@ export function useLiveKit(): UseLiveKitReturn {
     disconnect,
     audioLevel,
     currentOutfit,
+    isOutfitLoading,
     dismissOutfit,
     fitPreferencePrompt,
     dismissFitPreference,

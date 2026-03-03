@@ -51,7 +51,7 @@ async def start_conversation(
     current_user: dict = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
-    Start a new conversation with Mira AI.
+    Start a new conversation with Eura AI.
     
     Creates a new conversation session and returns a personalized greeting.
     """
@@ -78,11 +78,11 @@ async def start_conversation(
     )
     
     # Generate personalized greeting
-    greeting = "Hi! I'm Mira, your AI fashion assistant. How can I help you today?"
+    greeting = "Hi! I'm Eura, your stylist. What are we working with today?"
     
     if context:
         if context.get("occasion"):
-            greeting = f"Hi! I see you're planning for {context['occasion']}. I'm excited to help you look your best! What are you thinking?"
+            greeting = f"Hey! Planning for {context['occasion']} \u2014 I'm on it. What are you thinking?"
         elif context.get("weather"):
             weather = context["weather"]
             if weather.get("condition"):

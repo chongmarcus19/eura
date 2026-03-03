@@ -197,7 +197,9 @@ Respond with ONLY valid JSON array, no other text:
     "params": {{"key": "value"}},
     "priority": 1
   }}
-]"""
+]
+
+User's message: "{user_input}" """
 
     # Enforce input length limits
     MAX_TEXT_LENGTH = 2000
@@ -205,10 +207,10 @@ Respond with ONLY valid JSON array, no other text:
         user_input = user_input[:MAX_TEXT_LENGTH]
 
     try:
-        # Call OpenAI — user input is sent as a separate user message
+        # Call OpenAI with the full classification prompt (taxonomy + user input)
         client = OpenAIClient()
         response = client.analyze_with_text(
-            prompt=user_input,
+            prompt=prompt,
             max_tokens=250,
             temperature=0.2,  # Low temp for more consistent classification
             system_message=system_msg,

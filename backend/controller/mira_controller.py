@@ -601,14 +601,15 @@ class MiraController:
                     user_profile['color_preferences'] = {}
 
             # Use the same structured rating pipeline
-            score_result = score_outfit_from_photo(
+            score_result = await asyncio.to_thread(
+                score_outfit_from_photo,
                 image_data=self.state.current_frame,
                 occasion=occasion,
                 season=season,
                 weather=weather,
                 reference_images=references,
                 comparison_mode=should_compare,
-                user_profile=user_profile
+                user_profile=user_profile,
             )
 
             # Compute reasoning tier — same logic as rating, but count both intents
@@ -720,14 +721,15 @@ class MiraController:
                     user_profile['color_preferences'] = {}
             
             # Call rating method
-            score_result = score_outfit_from_photo(
+            score_result = await asyncio.to_thread(
+                score_outfit_from_photo,
                 image_data=self.state.current_frame,
                 occasion=occasion,
                 season=season,
                 weather=weather,
                 reference_images=references,
                 comparison_mode=should_compare,
-                user_profile=user_profile  # NEW: Pass user preferences for personalized rating
+                user_profile=user_profile,
             )
             
             # Compute reasoning tier based on score, session velocity, and user intent
@@ -878,13 +880,14 @@ class MiraController:
                 }
 
             # Call generation method (YOUR code)
-            outfit_result = create_outfit(
+            outfit_result = await asyncio.to_thread(
+                create_outfit,
                 user_id=self.user_id,
                 user_prompt=prompt,
                 seed_items=seed_items,
                 top_n_candidates=3,
                 reference_images=references,
-                user_profile=user_profile
+                user_profile=user_profile,
             )
             
             # Check for errors
@@ -1784,13 +1787,14 @@ class MiraController:
                     # This finds items that match the overall vibe
                 
                 # Step 5: Call complementary search with embedding
-                result = suggest_complementary_items(
+                result = await asyncio.to_thread(
+                    suggest_complementary_items,
                     seed_embedding=seed_embedding,
                     seed_category=seed_item_category,
                     seed_tone=seed_tone,
                     user_id=self.user_id,
                     category=target_category,
-                    top_k=3
+                    top_k=3,
                 )
             
             # SCENARIO 2: No frame - fall back to database search
@@ -1822,10 +1826,11 @@ class MiraController:
                 logger.info(f"Found seed item in closet: {seed_item_id[:8]}... ({items[0].get('color')} {items[0].get('category')})")
                 
                 # Call complementary search with item_id
-                result = suggest_complementary_items(
+                result = await asyncio.to_thread(
+                    suggest_complementary_items,
                     seed_item_id=seed_item_id,
                     category=target_category,
-                    top_k=3
+                    top_k=3,
                 )
             
             # Check for errors
