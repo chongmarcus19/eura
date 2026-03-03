@@ -47,6 +47,9 @@ PyJWT>=2.8.0
 # Email (SendGrid for password reset, notifications)
 sendgrid>=6.11.0
 
+# Error Monitoring
+sentry-sdk[fastapi]>=2.0.0
+
 # File Uploads
 python-multipart>=0.0.6
 

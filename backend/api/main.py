@@ -21,6 +21,19 @@ from dotenv import load_dotenv
 env_path = Path(__file__).parent.parent / '.env'
 load_dotenv(env_path)
 
+# Initialize Sentry (must be before FastAPI app creation)
+import sentry_sdk
+
+_sentry_dsn = os.getenv("SENTRY_DSN", "")
+if _sentry_dsn:
+    sentry_sdk.init(
+        dsn=_sentry_dsn,
+        environment=os.getenv("SENTRY_ENVIRONMENT", "production"),
+        traces_sample_rate=0.1,
+        send_default_pii=False,
+    )
+    logging.getLogger(__name__).info("Sentry error monitoring enabled")
+
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
