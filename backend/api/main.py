@@ -41,6 +41,17 @@ if _sentry_dsn:
     )
     logger.info("Sentry error monitoring enabled")
 
+# Validate critical environment variables
+_jwt_secret = os.getenv("JWT_SECRET_KEY", "")
+if not _jwt_secret:
+    logger.critical("JWT_SECRET_KEY is not set — refusing to start")
+    import sys
+    sys.exit(1)
+
+_openai_key = os.getenv("OPENAI_API_KEY", "")
+if not _openai_key:
+    logger.warning("OPENAI_API_KEY not set — AI features will fail")
+
 # Import routes
 from api.routes import (
     auth_router,

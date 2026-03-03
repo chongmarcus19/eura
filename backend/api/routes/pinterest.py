@@ -346,9 +346,10 @@ async def get_boards(
         return {"boards": boards}
 
     except PinterestAPIError as e:
+        logger.error(f"Pinterest API error: {e}")
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Pinterest API error: {e}",
+            detail="Failed to fetch data from Pinterest",
         )
 
 

@@ -348,7 +348,7 @@ async def get_feed(
         logger.error(f"[Mart] Feed failed: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e),
+            detail="Failed to load mart feed",
             headers={"X-Error-Code": "MART_FEED_FAILED"},
         )
 
@@ -405,7 +405,7 @@ async def get_feed_item(
         logger.error(f"[Mart] Item detail failed for {product_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e),
+            detail="Failed to load item details",
             headers={"X-Error-Code": "MART_ITEM_DETAIL_FAILED"},
         )
 

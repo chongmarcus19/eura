@@ -850,9 +850,10 @@ async def update_item_lifecycle(
     try:
         updated_item = db.update_lifecycle_state(item_id, request.state)
     except ValueError as e:
+        logger.error(f"Invalid lifecycle transition for item {item_id}: {e}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
+            detail="Invalid lifecycle state transition",
             headers={"X-Error-Code": "INVALID_LIFECYCLE_TRANSITION"}
         )
 
@@ -1280,7 +1281,7 @@ async def analyze_and_add_items(
         logger.error(f"Failed to analyze and add items: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Analysis failed: {str(e)}",
+            detail="Analysis failed. Please try again.",
             headers={"X-Error-Code": "ANALYSIS_FAILED"}
         )
 
@@ -1343,7 +1344,7 @@ async def get_closet_gaps(
         logger.error(f"[GapAnalysis] Failed: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e),
+            detail="Gap analysis failed. Please try again.",
             headers={"X-Error-Code": "GAP_ANALYSIS_FAILED"}
         )
 
@@ -1459,7 +1460,7 @@ async def score_item_integration(
         logger.error(f"[IntegrationScore] Failed: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e),
+            detail="Failed to calculate integration score",
             headers={"X-Error-Code": "INTEGRATION_SCORE_FAILED"}
         )
 
@@ -1530,7 +1531,7 @@ async def detect_orphan_items(
         logger.error(f"[OrphanDetection] Failed: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e),
+            detail="Orphan detection failed. Please try again.",
             headers={"X-Error-Code": "ORPHAN_DETECTION_FAILED"}
         )
 
@@ -1619,7 +1620,7 @@ async def get_enriched_gaps(
         logger.error(f"[EnrichedGaps] Failed: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e),
+            detail="Enriched gap analysis failed. Please try again.",
             headers={"X-Error-Code": "ENRICHED_GAPS_FAILED"}
         )
 
@@ -1675,7 +1676,7 @@ async def get_item_compatibility(
         return {"success": True, "data": {"item_id": item_id, "partners": safe_partners}}
     except Exception as e:
         logger.error(f"[Compatibility] get_top_partners failed: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to retrieve compatible items")
 
 
 @router.get("/compatibility/stats", response_model=ApiResponse)
@@ -1695,7 +1696,7 @@ async def get_compatibility_stats(
         return {"success": True, "data": stats}
     except Exception as e:
         logger.error(f"[Compatibility] stats failed: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to retrieve compatibility stats")
 
 
 @router.get("/items/{item_id}/compatibility/explain", response_model=ApiResponse)
@@ -1748,7 +1749,7 @@ async def explain_compatibility(
         return {"success": True, "data": explanation}
     except Exception as e:
         logger.error(f"[Compatibility] explain failed: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to explain compatibility")
 
 
 @router.post("/compatibility/override", response_model=ApiResponse)
@@ -1817,7 +1818,7 @@ async def set_compatibility_override(
         }
     except Exception as e:
         logger.error(f"[Compatibility] override failed: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to set compatibility override")
 
 
 @router.get("/compatibility/orphans", response_model=ApiResponse)
@@ -1849,4 +1850,4 @@ async def get_orphan_items_endpoint(
         }
     except Exception as e:
         logger.error(f"[Compatibility] orphan fetch failed: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to retrieve orphan items")

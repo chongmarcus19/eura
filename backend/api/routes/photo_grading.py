@@ -166,7 +166,8 @@ async def grade_photo(request: GradePhotoRequest, current_user: dict = Depends(g
         try:
             image = decode_base64_image(request.image)
         except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
+            logger.error(f"Image decode failed: {e}")
+            raise HTTPException(status_code=400, detail="Failed to decode image")
         
         # Create grading config with overrides if provided
         config = GradingConfig()
@@ -283,7 +284,7 @@ async def grade_photo(request: GradePhotoRequest, current_user: dict = Depends(g
         raise
     except Exception as e:
         logger.error(f"Photo grading failed: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Photo grading failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Photo grading failed. Please try again.")
 
 
 @router.post("/grade-upload", response_model=GradePhotoResponse)
@@ -325,7 +326,7 @@ async def grade_uploaded_file(
         
     except Exception as e:
         logger.error(f"File upload grading failed: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"File upload failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="File upload grading failed. Please try again.")
 
 
 @router.get("/config")

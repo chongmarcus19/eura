@@ -106,5 +106,5 @@ async def get_livekit_token(
         logger.error(f"Error generating LiveKit token: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to generate token: {str(e)}"
+            detail="Failed to generate token"
         )

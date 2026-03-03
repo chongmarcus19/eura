@@ -117,7 +117,7 @@ async def log_mart_event(
         logger.error(f"Error logging mart event: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to log event: {str(e)}"
+            detail="Failed to log event"
         )
 
 
@@ -192,7 +192,7 @@ async def log_mart_events_batch(
         logger.error(f"Error logging mart event batch: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to log batch: {str(e)}"
+            detail="Failed to log event batch"
         )
 
 
@@ -277,7 +277,7 @@ async def get_mart_analytics(
         logger.error(f"Error getting mart analytics: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get analytics: {str(e)}"
+            detail="Failed to retrieve analytics"
         )
 
 
@@ -352,7 +352,7 @@ async def log_outfit_generation(
         logger.error(f"Error logging outfit generation: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to log generation: {str(e)}"
+            detail="Failed to log outfit generation"
         )
 
 
@@ -439,7 +439,7 @@ async def update_outfit_generation(
         logger.error(f"Error updating outfit generation: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to update generation: {str(e)}"
+            detail="Failed to update outfit generation"
         )
 
 
@@ -503,7 +503,7 @@ async def log_outfit_worn(
         logger.error(f"Error logging outfit worn: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to log wear event: {str(e)}"
+            detail="Failed to log wear event"
         )
 
 
@@ -593,7 +593,7 @@ async def get_outfit_generation_analytics(
         logger.error(f"Error getting outfit analytics: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get analytics: {str(e)}"
+            detail="Failed to retrieve outfit analytics"
         )
 
 
@@ -661,7 +661,7 @@ async def create_style_dna_snapshot(
         logger.error(f"Error creating style DNA snapshot: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to create snapshot: {str(e)}"
+            detail="Failed to create style DNA snapshot"
         )
 
 
@@ -732,7 +732,7 @@ async def get_style_dna_history(
         logger.error(f"Error getting style DNA history: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get history: {str(e)}"
+            detail="Failed to retrieve style DNA history"
         )
 
 
@@ -881,7 +881,7 @@ async def compare_style_dna_snapshots(
         logger.error(f"Error comparing style DNA snapshots: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to compare snapshots: {str(e)}"
+            detail="Failed to compare style DNA snapshots"
         )
 
 
@@ -963,7 +963,7 @@ async def log_gap_resolution(
         logger.error(f"Error logging gap resolution: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to log resolution: {str(e)}"
+            detail="Failed to log gap resolution"
         )
 
 
@@ -1048,7 +1048,7 @@ async def get_gap_resolution_analytics(
         logger.error(f"Error getting gap analytics: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get analytics: {str(e)}"
+            detail="Failed to retrieve gap analytics"
         )
 
 
@@ -1102,5 +1102,5 @@ async def check_style_dna_snapshot(
         logger.error(f"Error checking Style DNA snapshot: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to check snapshot: {str(e)}"
+            detail="Failed to check style DNA snapshot"
         )

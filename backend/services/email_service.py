@@ -37,7 +37,7 @@ def send_password_reset_email(to_email: str, reset_token: str, user_name: Option
     """
     client = _get_client()
     if not client:
-        logger.warning(f"Email not sent (no client) — reset token for {to_email}: {reset_token}")
+        logger.warning(f"Email not sent (no client) for {to_email} — token generated but undeliverable")
         return False
 
     reset_link = f"{RESET_URL_BASE}?token={reset_token}"

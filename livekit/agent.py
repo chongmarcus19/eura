@@ -8,6 +8,7 @@ import os
 import sys
 import asyncio
 import logging
+import signal
 import warnings
 from pathlib import Path
 from dotenv import load_dotenv
@@ -907,8 +908,19 @@ async def entrypoint(ctx: JobContext):
     
     logger.info("✅ Voice agent ready!")
     
-    # Keep agent running
-    await asyncio.Event().wait()
+    # Keep agent running until shutdown signal
+    shutdown_event = asyncio.Event()
+
+    def _signal_handler():
+        logger.info("Shutdown signal received")
+        shutdown_event.set()
+
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, _signal_handler)
+
+    await shutdown_event.wait()
+    logger.info("Voice agent shutting down")
 
 
 if __name__ == "__main__":

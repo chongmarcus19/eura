@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, status, Depends, Query, UploadFile
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 import logging
+from cachetools import TTLCache
 import uuid
 from pathlib import Path
 import sys
@@ -31,7 +32,7 @@ router = APIRouter(prefix="/conversation", tags=["Conversation/AI"])
 conversation_model = ConversationModel()
 
 # Cache for active controllers
-_controllers: Dict[str, MiraController] = {}
+_controllers: TTLCache = TTLCache(maxsize=100, ttl=900)
 
 
 def get_or_create_controller(user_id: str, session_id: Optional[str] = None) -> MiraController:
