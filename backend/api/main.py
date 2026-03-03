@@ -183,6 +183,7 @@ app = FastAPI(
 
 # Configure CORS
 ALLOWED_ORIGINS_RAW = os.getenv("ALLOWED_ORIGINS", "")
+_dev_origin_regex = None
 if not ALLOWED_ORIGINS_RAW or ALLOWED_ORIGINS_RAW.strip() == "*":
     if _is_production:
         logger.warning(
@@ -192,14 +193,16 @@ if not ALLOWED_ORIGINS_RAW or ALLOWED_ORIGINS_RAW.strip() == "*":
         )
         ALLOWED_ORIGINS = []
     else:
-        ALLOWED_ORIGINS = ["http://localhost:*", "http://127.0.0.1:*"]
-        logger.info(f"ALLOWED_ORIGINS not set — using dev defaults: {ALLOWED_ORIGINS}")
+        ALLOWED_ORIGINS = []
+        _dev_origin_regex = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+        logger.info("ALLOWED_ORIGINS not set — using dev regex for localhost")
 else:
     ALLOWED_ORIGINS = [origin.strip() for origin in ALLOWED_ORIGINS_RAW.split(",") if origin.strip()]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=_dev_origin_regex,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
     allow_headers=["Authorization", "Content-Type"],
