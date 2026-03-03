@@ -110,7 +110,7 @@ async def lifespan(app: FastAPI):
                         
                         # Record that migration was applied
                         cursor.execute(
-                            "INSERT INTO schema_migrations (migration_name) VALUES (%s)",
+                            "INSERT INTO schema_migrations (migration_name) VALUES (%s) ON CONFLICT (migration_name) DO NOTHING",
                             (migration_file,)
                         )
                         logger.info(f"Migration {migration_file} applied successfully")

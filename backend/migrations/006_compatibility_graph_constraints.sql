@@ -45,6 +45,4 @@ CREATE INDEX IF NOT EXISTS idx_compat_user_cross_layer
     ON item_compatibility(user_id, composite_score DESC)
     WHERE same_layer = FALSE;
 
-INSERT INTO schema_migrations (migration_name, applied_at)
-VALUES ('006_compatibility_graph_constraints.sql', NOW())
-ON CONFLICT (migration_name) DO NOTHING;
+-- Note: schema_migrations recording is handled by the migration runner in main.py
