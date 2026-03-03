@@ -43,6 +43,7 @@ from api.routes import (
     color_analysis_router,
     style_signals_router,
     tracking_router,
+    waitlist_router,
 )
 
 
@@ -74,6 +75,8 @@ async def lifespan(app: FastAPI):
                 '003_add_outfit_items_layer_role.sql',
                 '005_add_compatibility_graph.sql',
                 '006_compatibility_graph_constraints.sql',
+                '007_add_lifecycle_state.sql',
+                '008_add_waitlist.sql',
             ]
             
             with db.get_connection() as conn:
@@ -141,22 +144,28 @@ async def lifespan(app: FastAPI):
     
     # Shutdown
     logger.info("Shutting down Mira Backend API...")
-    
-    # Stop Style DNA scheduler
+
+    # Stop schedulers first (they may hold DB connections)
     try:
         from services.style_dna_scheduler import stop_scheduler
         stop_scheduler()
         logger.info("Style DNA scheduler stopped")
     except Exception as e:
         logger.warning(f"Could not stop Style DNA scheduler: {e}")
-    
-    # Stop data retention scheduler
+
     try:
         from services.data_retention_scheduler import stop_retention_scheduler
         stop_retention_scheduler()
         logger.info("Data retention scheduler stopped")
     except Exception as e:
         logger.warning(f"Could not stop data retention scheduler: {e}")
+
+    # Close database connection pool last
+    try:
+        from services.storage.closet_db import close_pool
+        close_pool()
+    except Exception as e:
+        logger.warning(f"Could not close database pool: {e}")
 
 
 # Create FastAPI application
@@ -174,21 +183,29 @@ app = FastAPI(
 
 # Configure CORS
 ALLOWED_ORIGINS_RAW = os.getenv("ALLOWED_ORIGINS", "")
+_dev_origin_regex = None
 if not ALLOWED_ORIGINS_RAW or ALLOWED_ORIGINS_RAW.strip() == "*":
-    logger.warning(
-        "ALLOWED_ORIGINS is not set or set to '*'. "
-        "This is insecure for production. Set ALLOWED_ORIGINS to your frontend domain(s)."
-    )
-    ALLOWED_ORIGINS = ["*"]
+    if _is_production:
+        logger.warning(
+            "ALLOWED_ORIGINS is not set in production! "
+            "Defaulting to empty list (no origins allowed). "
+            "Set ALLOWED_ORIGINS to your frontend domain(s)."
+        )
+        ALLOWED_ORIGINS = []
+    else:
+        ALLOWED_ORIGINS = []
+        _dev_origin_regex = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+        logger.info("ALLOWED_ORIGINS not set — using dev regex for localhost")
 else:
     ALLOWED_ORIGINS = [origin.strip() for origin in ALLOWED_ORIGINS_RAW.split(",") if origin.strip()]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origin_regex=_dev_origin_regex,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
+    allow_headers=["Authorization", "Content-Type"],
     expose_headers=["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "X-Error-Code"]
 )
 
@@ -269,6 +286,7 @@ app.include_router(mart_router)
 app.include_router(color_analysis_router)
 app.include_router(style_signals_router)
 app.include_router(tracking_router)
+app.include_router(waitlist_router)
 
 
 # Health check endpoint

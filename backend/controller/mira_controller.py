@@ -2969,7 +2969,7 @@ Respond in JSON format:
             }
         
         # For thanks, confirmations, and unknown - use LLM for natural response
-        prompt = f"""You are Mira, a friendly AI fashion stylist assistant. The user just said: "{user_input}"
+        system_prompt = """You are Eura, a friendly AI fashion stylist assistant.
 
 Respond naturally and briefly (1 sentence max). Be warm but concise.
 - If they're saying thanks/appreciation: acknowledge warmly, offer to help more
@@ -2980,7 +2980,8 @@ Your response (1 sentence only):"""
 
         try:
             result = self.llm_client.analyze_with_text(
-                prompt=prompt,
+                prompt=user_input[:2000],
+                system_prompt=system_prompt,
                 max_tokens=50,
                 temperature=0.7
             )
@@ -3009,7 +3010,7 @@ Your response (1 sentence only):"""
         
         try:
             # Use OpenAI for empathetic, context-aware responses
-            prompt = f"""You are Mira, a friendly AI fashion stylist. The user just said: "{user_input}"
+            system_prompt = """You are Eura, a friendly AI fashion stylist.
 
 Respond warmly and empathetically. Keep it brief (1-2 sentences). If appropriate, gently connect to fashion/style to stay on-brand, but prioritize being supportive.
 
@@ -3021,7 +3022,8 @@ Examples:
 Your response:"""
 
             result = self.llm_client.analyze_with_text(
-                prompt=prompt,
+                prompt=user_input[:2000],
+                system_prompt=system_prompt,
                 max_tokens=100,
                 temperature=0.7
             )
@@ -3320,10 +3322,8 @@ Hard-to-pair items: {orphan_desc}.
                 logger.warning(f"Could not build closet context for fashion question: {e}")
 
             # Use OpenAI to answer with closet context
-            prompt = f"""You are Mira, an expert fashion stylist who knows this user's wardrobe.
+            system_prompt = f"""You are Eura, an expert fashion stylist who knows this user's wardrobe.
 {closet_context}
-The user asked: "{user_input}"
-
 Provide helpful, accurate fashion advice. Be conversational and concise (2-4 sentences). Focus on practical, actionable tips.
 When relevant, reference what's actually in their closet — suggest pairings with items they own, or note gaps they could fill.
 Do NOT list their entire closet contents back. Only mention specific items if directly relevant to the question.
@@ -3331,7 +3331,8 @@ Do NOT list their entire closet contents back. Only mention specific items if di
 Your response:"""
 
             result = self.llm_client.analyze_with_text(
-                prompt=prompt,
+                prompt=user_input[:2000],
+                system_prompt=system_prompt,
                 max_tokens=250,
                 temperature=0.7
             )

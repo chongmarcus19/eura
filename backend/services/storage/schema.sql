@@ -85,15 +85,19 @@ CREATE TABLE IF NOT EXISTS closet_items (
             'bottom', 'full', 'feet', 'accent'
         )),
 
+    -- Lifecycle state
+    lifecycle_state VARCHAR(20) DEFAULT 'ACTIVE'
+        CHECK (lifecycle_state IN ('ACTIVE', 'ARCHIVED', 'OFFBOARDING', 'REMOVED')),
+
     -- Notes
     notes TEXT,
-    
+
     -- Timestamps
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
-    CONSTRAINT fk_user FOREIGN KEY (user_id) 
-        REFERENCES users(user_id) 
+
+    CONSTRAINT fk_user FOREIGN KEY (user_id)
+        REFERENCES users(user_id)
         ON DELETE CASCADE
 );
 
@@ -352,13 +356,6 @@ CREATE TRIGGER update_closet_items_updated_at
 DROP TRIGGER IF EXISTS update_outfits_updated_at ON outfits;
 CREATE TRIGGER update_outfits_updated_at
     BEFORE UPDATE ON outfits
-    FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
-
--- Apply to marketplace table
-DROP TRIGGER IF EXISTS update_marketplace_updated_at ON marketplace;
-CREATE TRIGGER update_marketplace_updated_at
-    BEFORE UPDATE ON marketplace
     FOR EACH ROW
     EXECUTE FUNCTION update_updated_at_column();
 
