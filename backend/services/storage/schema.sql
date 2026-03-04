@@ -163,6 +163,8 @@ CREATE TABLE IF NOT EXISTS outfit_items (
         REFERENCES outfits(outfit_id) 
         ON DELETE CASCADE,
     
+    -- RESTRICT prevents accidental item deletion when referenced by outfits.
+    -- Delete route returns 409 ITEM_IN_USE; users must remove from outfits or archive first.
     CONSTRAINT fk_item FOREIGN KEY (item_id)
         REFERENCES closet_items(item_id)
         ON DELETE RESTRICT

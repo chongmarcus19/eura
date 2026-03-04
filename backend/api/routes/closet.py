@@ -13,23 +13,28 @@ import os
 from pathlib import Path
 import sys
 
-# Magic bytes for image format validation (Content-Type is client-spoofable)
-_IMAGE_SIGNATURES = {
-    b'\xFF\xD8\xFF': 'image/jpeg',
-    b'\x89PNG\r\n\x1A\n': 'image/png',
-    b'GIF87a': 'image/gif',
-    b'GIF89a': 'image/gif',
-    b'RIFF': 'image/webp',  # WebP starts with RIFF....WEBP
-}
+# Magic byte prefixes for image format validation (Content-Type is client-spoofable)
+_IMAGE_MAGIC = (
+    b'\xFF\xD8\xFF',           # JPEG
+    b'\x89PNG\r\n\x1A\n',     # PNG
+    b'GIF87a',                 # GIF87a
+    b'GIF89a',                 # GIF89a
+)
+
+# HEIC/HEIF ftyp subtypes (must appear at offset 8 after 'ftyp' box at offset 4)
+_HEIF_FTYPES = {b'heic', b'heix', b'hevc', b'hevx', b'mif1'}
 
 
 def _validate_image_bytes(data: bytes) -> bool:
     """Validate image data by checking magic bytes, not just Content-Type."""
-    for signature in _IMAGE_SIGNATURES:
-        if data[:len(signature)] == signature:
+    for sig in _IMAGE_MAGIC:
+        if data[:len(sig)] == sig:
             return True
-    # HEIC/HEIF: check for 'ftyp' box at offset 4
-    if len(data) >= 12 and data[4:8] == b'ftyp':
+    # WebP: must be RIFF....WEBP (not just any RIFF container)
+    if len(data) >= 12 and data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        return True
+    # HEIC/HEIF: ftyp box at offset 4, subtype at offset 8
+    if len(data) >= 12 and data[4:8] == b'ftyp' and data[8:12] in _HEIF_FTYPES:
         return True
     return False
 

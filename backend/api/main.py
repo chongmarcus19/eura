@@ -99,6 +99,7 @@ async def lifespan(app: FastAPI):
                 '006_compatibility_graph_constraints.sql',
                 '007_add_lifecycle_state.sql',
                 '008_add_waitlist.sql',
+                '009_outfit_items_fk_restrict.sql',
                 '009_add_user_style_dna.sql',
                 '010_add_outfit_outcomes.sql',
             ]

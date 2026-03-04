@@ -2980,12 +2980,12 @@ def create_outfit(
     if not user_id or not isinstance(user_id, str):
         return {'error': 'user_id is required and must be a string'}
 
-    # Minimum closet size check — avoid wasting LLM calls with insufficient items
+    # Minimum closet size check — only count ACTIVE items to avoid misleading results
     MIN_CLOSET_SIZE = 3
-    all_items = get_closet_items(user_id)
-    if len(all_items) < MIN_CLOSET_SIZE:
+    active_items = get_closet_items(user_id, lifecycle_states=['ACTIVE'])
+    if len(active_items) < MIN_CLOSET_SIZE:
         return {
-            'error': f'You need at least {MIN_CLOSET_SIZE} items in your closet to generate outfits. You currently have {len(all_items)}.',
+            'error': f'You need at least {MIN_CLOSET_SIZE} active items in your closet to generate outfits. You currently have {len(active_items)}.',
             'success': False
         }
 
