@@ -9,6 +9,7 @@ Usage:
     python scripts/smoke_test.py                         # default: http://localhost:8000
     python scripts/smoke_test.py --base-url https://api.eura.style
     python scripts/smoke_test.py --keep-user              # don't delete test user after run
+    python scripts/smoke_test.py --allow-degraded-ai      # treat AI 500/502 as warnings not failures
 
 Covers:
     1. Health check
@@ -44,6 +45,7 @@ DEFAULT_BASE_URL = "http://localhost:8000"
 TEST_EMAIL = f"smoketest_{uuid.uuid4().hex[:8]}@test.eura.style"
 TEST_PASSWORD = "SmokeTest_2026!"
 TEST_NAME = "Smoke Tester"
+REQUEST_TIMEOUT = 30  # seconds per request
 
 # Minimal 1x1 red PNG for upload tests (89 bytes)
 TINY_PNG = (
@@ -54,10 +56,19 @@ TINY_PNG = (
 )
 
 
+def safe_json(resp: requests.Response) -> dict:
+    """Parse JSON response, returning {} on non-JSON bodies."""
+    try:
+        return resp.json()
+    except (ValueError, TypeError):
+        return {}
+
+
 class SmokeTest:
-    def __init__(self, base_url: str, keep_user: bool = False):
+    def __init__(self, base_url: str, keep_user: bool = False, allow_degraded_ai: bool = False):
         self.base_url = base_url.rstrip("/")
         self.keep_user = keep_user
+        self.allow_degraded_ai = allow_degraded_ai
         self.session = requests.Session()
         self.access_token = None
         self.refresh_token = None
@@ -67,6 +78,7 @@ class SmokeTest:
         self.conversation_id = None
         self.passed = 0
         self.failed = 0
+        self.warnings = 0
         self.errors = []
 
     def _headers(self) -> dict:
@@ -75,11 +87,29 @@ class SmokeTest:
             h["Authorization"] = f"Bearer {self.access_token}"
         return h
 
+    def _request(self, method: str, url: str, **kwargs) -> requests.Response:
+        """Make an HTTP request with timeout and error handling."""
+        kwargs.setdefault("timeout", REQUEST_TIMEOUT)
+        try:
+            return self.session.request(method, url, **kwargs)
+        except requests.RequestException as e:
+            # Create a fake response for the checker
+            fake = requests.Response()
+            fake.status_code = 0
+            fake._content = str(e).encode()
+            return fake
+
     def _check(self, name: str, resp: requests.Response, expected_status: int = 200):
         if resp.status_code == expected_status:
             self.passed += 1
             print(f"  ✓ {name} ({resp.status_code})")
             return True
+        elif resp.status_code == 0:
+            self.failed += 1
+            msg = f"  ✗ {name} — connection error: {resp.text[:200]}"
+            print(msg)
+            self.errors.append(msg)
+            return False
         else:
             self.failed += 1
             body = resp.text[:200]
@@ -88,35 +118,46 @@ class SmokeTest:
             self.errors.append(msg)
             return False
 
+    def _warn(self, name: str, resp: requests.Response, reason: str):
+        """Record an AI-degraded warning (pass if --allow-degraded-ai, fail otherwise)."""
+        if self.allow_degraded_ai:
+            self.warnings += 1
+            print(f"  ⚠ {name} ({resp.status_code} — {reason})")
+        else:
+            self.failed += 1
+            msg = f"  ✗ {name} — {reason} ({resp.status_code}). Pass --allow-degraded-ai to treat as warning."
+            print(msg)
+            self.errors.append(msg)
+
     # ------------------------------------------------------------------
     # Tests
     # ------------------------------------------------------------------
 
     def test_health(self):
         print("\n[1] Health check")
-        resp = self.session.get(f"{self.base_url}/health")
+        resp = self._request("GET", f"{self.base_url}/health")
         self._check("GET /health", resp)
 
     def test_register(self):
         print("\n[2] Register")
-        resp = self.session.post(
-            f"{self.base_url}/auth/register",
+        resp = self._request(
+            "POST", f"{self.base_url}/auth/register",
             json={"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME},
         )
         if self._check("POST /auth/register", resp, 201):
-            data = resp.json().get("data", {})
+            data = safe_json(resp).get("data", {})
             self.access_token = data.get("accessToken") or data.get("access_token")
             self.refresh_token = data.get("refreshToken") or data.get("refresh_token")
             self.user_id = data.get("user", {}).get("id") or data.get("user", {}).get("user_id")
 
     def test_login(self):
         print("\n[3] Login")
-        resp = self.session.post(
-            f"{self.base_url}/auth/login",
+        resp = self._request(
+            "POST", f"{self.base_url}/auth/login",
             json={"email": TEST_EMAIL, "password": TEST_PASSWORD},
         )
         if self._check("POST /auth/login", resp):
-            data = resp.json().get("data", {})
+            data = safe_json(resp).get("data", {})
             self.access_token = data.get("accessToken") or data.get("access_token")
             self.refresh_token = data.get("refreshToken") or data.get("refresh_token")
 
@@ -125,23 +166,23 @@ class SmokeTest:
         if not self.refresh_token:
             print("  ⊘ Skipped (no refresh token)")
             return
-        resp = self.session.post(
-            f"{self.base_url}/auth/refresh",
+        resp = self._request(
+            "POST", f"{self.base_url}/auth/refresh",
             json={"refreshToken": self.refresh_token},
         )
         if self._check("POST /auth/refresh", resp):
-            data = resp.json().get("data", {})
+            data = safe_json(resp).get("data", {})
             self.access_token = data.get("accessToken") or data.get("access_token")
             self.refresh_token = data.get("refreshToken") or data.get("refresh_token", self.refresh_token)
 
     def test_profile(self):
         print("\n[5] Get profile")
-        resp = self.session.get(f"{self.base_url}/user/profile", headers=self._headers())
+        resp = self._request("GET", f"{self.base_url}/user/profile", headers=self._headers())
         self._check("GET /user/profile", resp)
 
     def test_onboarding_status(self):
         print("\n[6] Onboarding status")
-        resp = self.session.get(f"{self.base_url}/user/onboarding-status", headers=self._headers())
+        resp = self._request("GET", f"{self.base_url}/user/onboarding-status", headers=self._headers())
         self._check("GET /user/onboarding-status", resp)
 
     def test_upload_item(self):
@@ -149,74 +190,85 @@ class SmokeTest:
         headers = {"Authorization": f"Bearer {self.access_token}"}
         files = {"file": ("test_item.png", TINY_PNG, "image/png")}
         data = {"name": "Smoke Test Shirt", "category": "tops"}
-        resp = self.session.post(
-            f"{self.base_url}/closet/items/upload",
-            headers=headers,
-            files=files,
-            data=data,
+        resp = self._request(
+            "POST", f"{self.base_url}/closet/items/upload",
+            headers=headers, files=files, data=data,
         )
-        # Upload may 500 if AI image analysis fails on the tiny test PNG — that's OK
-        if resp.status_code in (201, 500):
+        if resp.status_code == 201:
             self.passed += 1
-            status_msg = "uploaded" if resp.status_code == 201 else "accepted (AI analysis failed on test image)"
-            print(f"  ✓ POST /closet/items/upload ({resp.status_code} — {status_msg})")
-            if resp.status_code == 201:
-                item_data = resp.json().get("data", {})
-                self.item_id = item_data.get("item_id") or item_data.get("id")
+            print(f"  ✓ POST /closet/items/upload ({resp.status_code})")
+            item_data = safe_json(resp).get("data", {})
+            self.item_id = item_data.get("item_id") or item_data.get("id")
+        elif resp.status_code == 500:
+            self._warn("POST /closet/items/upload", resp, "AI analysis failed on test image")
         else:
             self._check("POST /closet/items/upload", resp, 201)
 
     def test_list_items(self):
         print("\n[8] List closet items")
-        resp = self.session.get(f"{self.base_url}/closet/items", headers=self._headers())
+        resp = self._request("GET", f"{self.base_url}/closet/items", headers=self._headers())
         if self._check("GET /closet/items", resp):
-            data = resp.json().get("data", [])
+            data = safe_json(resp).get("data", [])
             items = data if isinstance(data, list) else data.get("items", [])
             print(f"       → {len(items)} item(s) in closet")
 
+    def test_generate_outfit(self):
+        print("\n[9] Generate outfit")
+        resp = self._request(
+            "POST", f"{self.base_url}/outfits/generate",
+            headers=self._headers(), json={},
+        )
+        if resp.status_code == 200:
+            self.passed += 1
+            print(f"  ✓ POST /outfits/generate ({resp.status_code})")
+        elif resp.status_code in (400, 500, 502):
+            # 400 = not enough items, 500/502 = AI unavailable — expected with empty closet
+            self._warn("POST /outfits/generate", resp, "expected with empty/tiny closet")
+        else:
+            self._check("POST /outfits/generate", resp)
+
     def test_list_outfits(self):
-        print("\n[9] List outfits")
-        resp = self.session.get(f"{self.base_url}/outfits", headers=self._headers())
+        print("\n[10] List outfits")
+        resp = self._request("GET", f"{self.base_url}/outfits", headers=self._headers())
         if self._check("GET /outfits", resp):
-            data = resp.json().get("data", [])
+            data = safe_json(resp).get("data", [])
             outfits = data if isinstance(data, list) else data.get("outfits", [])
             print(f"       → {len(outfits)} outfit(s)")
 
     def test_start_conversation(self):
-        print("\n[10] Start conversation")
-        resp = self.session.post(
-            f"{self.base_url}/conversation/start",
-            headers=self._headers(),
-            json={},
+        print("\n[11] Start conversation")
+        resp = self._request(
+            "POST", f"{self.base_url}/conversation/start",
+            headers=self._headers(), json={},
         )
         if self._check("POST /conversation/start", resp, 201):
-            data = resp.json().get("data", {})
+            data = safe_json(resp).get("data", {})
             conv = data.get("conversation", {})
             self.conversation_id = conv.get("id") or data.get("conversation_id")
 
     def test_send_message(self):
-        print("\n[11] Send message")
+        print("\n[12] Send message")
         if not self.conversation_id:
             print("  ⊘ Skipped (no conversation)")
             return
-        resp = self.session.post(
-            f"{self.base_url}/conversation/{self.conversation_id}/message",
-            headers=self._headers(),
-            json={"content": "What should I wear today?"},
+        resp = self._request(
+            "POST", f"{self.base_url}/conversation/{self.conversation_id}/message",
+            headers=self._headers(), json={"content": "What should I wear today?"},
         )
-        # Conversation may return 200 or 502 if AI is unavailable; both are valid smoke signals
-        if resp.status_code in (200, 502):
+        if resp.status_code == 200:
             self.passed += 1
             print(f"  ✓ POST /conversation/message ({resp.status_code})")
+        elif resp.status_code == 502:
+            self._warn("POST /conversation/message", resp, "AI unavailable")
         else:
             self._check("POST /conversation/message", resp)
 
     def test_delete_user(self):
-        print("\n[12] Cleanup — delete test user")
+        print("\n[13] Cleanup — delete test user")
         if self.keep_user:
             print("  ⊘ Skipped (--keep-user)")
             return
-        resp = self.session.delete(f"{self.base_url}/user/account", headers=self._headers())
+        resp = self._request("DELETE", f"{self.base_url}/user/account", headers=self._headers())
         self._check("DELETE /user/account", resp)
 
     # ------------------------------------------------------------------
@@ -227,6 +279,8 @@ class SmokeTest:
         print(f"═══ Eura Smoke Test ═══")
         print(f"Target: {self.base_url}")
         print(f"Test user: {TEST_EMAIL}")
+        if self.allow_degraded_ai:
+            print("Mode: --allow-degraded-ai (AI failures are warnings)")
         start = time.time()
 
         self.test_health()
@@ -242,6 +296,7 @@ class SmokeTest:
         self.test_onboarding_status()
         self.test_upload_item()
         self.test_list_items()
+        self.test_generate_outfit()
         self.test_list_outfits()
         self.test_start_conversation()
         self.test_send_message()
@@ -249,7 +304,8 @@ class SmokeTest:
 
         elapsed = time.time() - start
         total = self.passed + self.failed
-        print(f"\n═══ Results: {self.passed}/{total} passed in {elapsed:.1f}s ═══")
+        warning_str = f", {self.warnings} warning(s)" if self.warnings else ""
+        print(f"\n═══ Results: {self.passed}/{total} passed{warning_str} in {elapsed:.1f}s ═══")
 
         if self.errors:
             print("\nFailures:")
@@ -271,9 +327,14 @@ def main():
         action="store_true",
         help="Don't delete the test user after the run",
     )
+    parser.add_argument(
+        "--allow-degraded-ai",
+        action="store_true",
+        help="Treat AI-related 500/502 as warnings instead of failures",
+    )
     args = parser.parse_args()
 
-    test = SmokeTest(args.base_url, args.keep_user)
+    test = SmokeTest(args.base_url, args.keep_user, args.allow_degraded_ai)
     success = test.run()
     sys.exit(0 if success else 1)
 
