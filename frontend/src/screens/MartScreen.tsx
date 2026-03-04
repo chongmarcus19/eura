@@ -4,6 +4,7 @@ import {
   ActivityIndicator, RefreshControl, Linking, Modal, AppState,
 } from 'react-native';
 import { Image } from 'expo-image';
+import { MartSkeleton } from '../components/Skeleton';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   Menu, Filter, ExternalLink,
@@ -542,14 +543,7 @@ export function MartScreen() {
         )}
 
         {/* Loading State */}
-        {(isLoading || (showSaved && isSavedLoading)) && (
-          <View className="flex-1 items-center justify-center">
-            <ActivityIndicator size="large" color={colors.primary} />
-            <Text style={{ color: colors.mutedForeground }} className="mt-4">
-              {showSaved ? 'Loading saved items...' : 'Finding products for you...'}
-            </Text>
-          </View>
-        )}
+        {(isLoading || (showSaved && isSavedLoading)) && <MartSkeleton />}
 
         {/* Error State */}
         {error && !isLoading && !showSaved && (
