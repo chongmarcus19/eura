@@ -20,7 +20,7 @@ from pathlib import Path
 from datetime import datetime, date, timedelta
 import psycopg2
 from psycopg2.extras import RealDictCursor, Json
-from passlib.context import CryptContext
+import bcrypt
 
 # Add backend to path
 backend_path = Path(__file__).parent.parent
@@ -29,7 +29,6 @@ sys.path.insert(0, str(backend_path))
 from utils.config import DATABASE_CONFIG
 
 # Password hashing (same as api/auth.py)
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 # Test user credentials
 TEST_USER_EMAIL = "test@mira.app"
@@ -71,7 +70,7 @@ def create_test_user() -> str:
     cursor = conn.cursor()
     
     # Hash the password properly using bcrypt
-    password_hash = pwd_context.hash(TEST_USER_PASSWORD)
+    password_hash = bcrypt.hashpw(TEST_USER_PASSWORD.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
     
     style_preferences = {
         "preferred_styles": ["casual", "smart_casual", "streetwear"],
