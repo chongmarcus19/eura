@@ -45,6 +45,16 @@ from controller import MiraController
 # Load environment variables
 load_dotenv()
 
+# Initialize Sentry (before logging so errors during setup are captured)
+import sentry_sdk
+_sentry_dsn = os.getenv("SENTRY_DSN", "")
+if _sentry_dsn:
+    sentry_sdk.init(
+        dsn=_sentry_dsn,
+        environment=os.getenv("SENTRY_ENVIRONMENT", "production"),
+        traces_sample_rate=0.2,
+    )
+
 # Setup logging
 logging.basicConfig(
     level=logging.INFO,
