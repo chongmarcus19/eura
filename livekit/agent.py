@@ -10,6 +10,7 @@ import asyncio
 import logging
 import signal
 import warnings
+from collections import deque
 from pathlib import Path
 from dotenv import load_dotenv
 import base64
@@ -261,7 +262,7 @@ async def entrypoint(ctx: JobContext):
         is_collecting = False
         is_processing = False  # Lock to prevent concurrent request processing
         # Buffer recent frames to capture speech that started just before VAD detected it
-        frame_buffer = []
+        frame_buffer = deque(maxlen=BUFFER_SIZE)
         BUFFER_SIZE = 75  # ~750ms of frames at 100fps - generous buffer for sentence starts
         
         # Create tasks for audio feeding and VAD processing
@@ -274,8 +275,6 @@ async def entrypoint(ctx: JobContext):
                     
                     # Always keep a rolling buffer of recent frames
                     frame_buffer.append(event.frame)
-                    if len(frame_buffer) > BUFFER_SIZE:
-                        frame_buffer.pop(0)
                     
                     # Collect frames during speech
                     if is_collecting:

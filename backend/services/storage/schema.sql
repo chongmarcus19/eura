@@ -163,9 +163,9 @@ CREATE TABLE IF NOT EXISTS outfit_items (
         REFERENCES outfits(outfit_id) 
         ON DELETE CASCADE,
     
-    CONSTRAINT fk_item FOREIGN KEY (item_id) 
-        REFERENCES closet_items(item_id) 
-        ON DELETE CASCADE
+    CONSTRAINT fk_item FOREIGN KEY (item_id)
+        REFERENCES closet_items(item_id)
+        ON DELETE RESTRICT
 );
 
 -- ============================================

@@ -13,6 +13,26 @@ import os
 from pathlib import Path
 import sys
 
+# Magic bytes for image format validation (Content-Type is client-spoofable)
+_IMAGE_SIGNATURES = {
+    b'\xFF\xD8\xFF': 'image/jpeg',
+    b'\x89PNG\r\n\x1A\n': 'image/png',
+    b'GIF87a': 'image/gif',
+    b'GIF89a': 'image/gif',
+    b'RIFF': 'image/webp',  # WebP starts with RIFF....WEBP
+}
+
+
+def _validate_image_bytes(data: bytes) -> bool:
+    """Validate image data by checking magic bytes, not just Content-Type."""
+    for signature in _IMAGE_SIGNATURES:
+        if data[:len(signature)] == signature:
+            return True
+    # HEIC/HEIF: check for 'ftyp' box at offset 4
+    if len(data) >= 12 and data[4:8] == b'ftyp':
+        return True
+    return False
+
 # Add backend to path
 backend_path = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(backend_path))
@@ -543,7 +563,15 @@ async def upload_item(
             detail="File too large (max 10MB)",
             headers={"X-Error-Code": "FILE_TOO_LARGE"}
         )
-    
+
+    # Validate actual image bytes (Content-Type is client-spoofable)
+    if not _validate_image_bytes(contents):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File does not appear to be a valid image",
+            headers={"X-Error-Code": "INVALID_IMAGE_DATA"}
+        )
+
     # Map category if provided
     category_mapping = {
         'Tops': 'top',
@@ -1064,7 +1092,15 @@ async def analyze_image(
             detail="File too large (max 10MB)",
             headers={"X-Error-Code": "FILE_TOO_LARGE"}
         )
-    
+
+    # Validate actual image bytes
+    if not _validate_image_bytes(contents):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File does not appear to be a valid image",
+            headers={"X-Error-Code": "INVALID_IMAGE_DATA"}
+        )
+
     try:
         # Use OpenAI Vision with taxonomy-constrained prompt
         llm_client = OpenAIClient()
