@@ -582,7 +582,7 @@ export function ProfileScreen() {
                   <ChevronRight size={20} color={colors.foreground} />
                 </TouchableOpacity>
                 <TouchableOpacity
-                  onPress={() => Linking.openSettings().catch(() => {})}
+                  onPress={() => Linking.openSettings().catch(() => Alert.alert('Error', 'Unable to open device settings.'))}
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center justify-between p-4 rounded-xl"
                 >

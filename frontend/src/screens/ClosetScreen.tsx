@@ -278,7 +278,11 @@ export function ClosetScreen() {
               Alert.alert('Success', 'Item deleted successfully');
             } catch (err: any) {
               console.error('Error deleting item:', err);
-              Alert.alert('Error', 'Failed to delete item');
+              if (err?.statusCode === 409) {
+                Alert.alert('Item In Use', err.message || 'This item is used in one or more outfits. Remove it from those outfits first, or archive it instead.');
+              } else {
+                Alert.alert('Error', 'Failed to delete item');
+              }
             } finally {
               setIsDeletingItem(false);
             }

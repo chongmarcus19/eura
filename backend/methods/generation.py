@@ -15,7 +15,7 @@ import sys
 backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
-from methods.retrieval import get_matching_items, get_semantic_candidates, get_item_by_id, get_closet_items, get_user_outfits
+from methods.retrieval import get_matching_items, get_semantic_candidates, get_item_by_id, get_closet_items, get_user_outfits, count_active_items
 from methods.rating import score_outfit_from_items
 from services.llm import OpenAIClient
 from services.computer_vision import tones_compatible, load_fashionclip_model, generate_text_embedding
@@ -2980,12 +2980,12 @@ def create_outfit(
     if not user_id or not isinstance(user_id, str):
         return {'error': 'user_id is required and must be a string'}
 
-    # Minimum closet size check — only count ACTIVE items to avoid misleading results
+    # Minimum closet size check — lightweight COUNT query, no row fetching
     MIN_CLOSET_SIZE = 3
-    active_items = get_closet_items(user_id, lifecycle_states=['ACTIVE'])
-    if len(active_items) < MIN_CLOSET_SIZE:
+    active_count = count_active_items(user_id)
+    if active_count < MIN_CLOSET_SIZE:
         return {
-            'error': f'You need at least {MIN_CLOSET_SIZE} active items in your closet to generate outfits. You currently have {len(active_items)}.',
+            'error': f'You need at least {MIN_CLOSET_SIZE} active items in your closet to generate outfits. You currently have {active_count}.',
             'success': False
         }
 

@@ -12,6 +12,7 @@ import uuid
 import os
 from pathlib import Path
 import sys
+import psycopg2.errors
 
 # Magic byte prefixes for image format validation (Content-Type is client-spoofable)
 _IMAGE_MAGIC = (
@@ -553,7 +554,7 @@ async def upload_item(
     Optionally analyzes the image to auto-detect attributes.
     """
     # Validate file type
-    if not file.content_type.startswith('image/'):
+    if not (file.content_type and file.content_type.startswith('image/')):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="File must be an image",
@@ -837,15 +838,12 @@ async def delete_item(
 
     try:
         db.delete_item(item_id, user_id=current_user["user_id"])
-    except Exception as e:
-        # FK RESTRICT violation — item is referenced by an outfit
-        if "violates foreign key constraint" in str(e):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="This item is used in one or more outfits. Remove it from those outfits first, or archive it instead.",
-                headers={"X-Error-Code": "ITEM_IN_USE"}
-            )
-        raise
+    except psycopg2.errors.ForeignKeyViolation:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This item is used in one or more outfits. Remove it from those outfits first, or archive it instead.",
+            headers={"X-Error-Code": "ITEM_IN_USE"}
+        )
 
     # Invalidate caches for this user's closet
     bump_closet_version(current_user["user_id"])
@@ -1091,7 +1089,7 @@ async def analyze_image(
     AI-powered image analysis to auto-detect item attributes.
     """
     # Validate file type
-    if not file.content_type.startswith('image/'):
+    if not (file.content_type and file.content_type.startswith('image/')):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="File must be an image",

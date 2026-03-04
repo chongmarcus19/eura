@@ -50,10 +50,11 @@ export function OnboardingScreen() {
         try {
           await onboardingService.completeOnboarding();
           return;
-        } catch {
+        } catch (err) {
           if (attempt < 3) await new Promise(r => setTimeout(r, 1000 * attempt));
         }
       }
+      console.warn('Onboarding server sync failed after 3 attempts — will retry on next launch');
     })();
   };
 
