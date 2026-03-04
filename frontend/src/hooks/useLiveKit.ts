@@ -75,6 +75,7 @@ interface UseLiveKitReturn {
 
 export function useLiveKit(): UseLiveKitReturn {
   const [room, setRoom] = useState<Room | null>(null);
+  const roomRef = useRef<Room | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
   const [error, setError] = useState<string | null>(null);
   const [localParticipant, setLocalParticipant] = useState<LocalParticipant | null>(null);
@@ -99,12 +100,17 @@ export function useLiveKit(): UseLiveKitReturn {
   // Fit preference prompt state
   const [fitPreferencePrompt, setFitPreferencePrompt] = useState<FitPreferencePrompt | null>(null);
 
+  // Keep roomRef in sync with room state
+  useEffect(() => {
+    roomRef.current = room;
+  }, [room]);
+
   // Clean up on unmount
   useEffect(() => {
     return () => {
-      if (room) {
-        room.removeAllListeners();
-        room.disconnect();
+      if (roomRef.current) {
+        roomRef.current.removeAllListeners();
+        roomRef.current.disconnect();
       }
       if (outfitLoadingTimeoutRef.current) {
         clearTimeout(outfitLoadingTimeoutRef.current);
@@ -112,14 +118,15 @@ export function useLiveKit(): UseLiveKitReturn {
       }
       AudioSession.stopAudioSession();
     };
-  }, [room]);
+  }, []);
 
   const connect = useCallback(async () => {
     try {
       // Clean up any existing room and its listeners before creating a new one
-      if (room) {
-        room.removeAllListeners();
-        await room.disconnect();
+      const currentRoom = roomRef.current;
+      if (currentRoom) {
+        currentRoom.removeAllListeners();
+        await currentRoom.disconnect();
         setRoom(null);
       }
 
@@ -303,9 +310,10 @@ export function useLiveKit(): UseLiveKitReturn {
   }, [isVideoEnabled, isAudioEnabled]);
 
   const disconnect = useCallback(async () => {
-    if (room) {
-      room.removeAllListeners();
-      await room.disconnect();
+    const currentRoom = roomRef.current;
+    if (currentRoom) {
+      currentRoom.removeAllListeners();
+      await currentRoom.disconnect();
       setRoom(null);
     }
     if (outfitLoadingTimeoutRef.current) {
@@ -318,7 +326,7 @@ export function useLiveKit(): UseLiveKitReturn {
     setAgentTranscript('');
     setUserTranscript('');
     setIsOutfitLoading(false);
-  }, [room]);
+  }, []);
 
   const toggleVideo = useCallback(async () => {
     if (room?.localParticipant) {
