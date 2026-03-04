@@ -619,6 +619,20 @@ class StyleAdviceResponse(BaseModel):
     suggestions: Optional[List[Dict[str, Any]]] = None
 
 
+class OutcomeRequest(BaseModel):
+    """Request to record an outfit outcome (wore/saved/rejected/tweaked)."""
+    outcome: str
+    notes: Optional[str] = None
+
+    @field_validator('outcome')
+    @classmethod
+    def validate_outcome(cls, v: str) -> str:
+        allowed = {'wore', 'saved', 'rejected', 'tweaked'}
+        if v not in allowed:
+            raise ValueError(f'outcome must be one of: {allowed}')
+        return v
+
+
 # ============================================
 # VISUALIZATION SCHEMAS
 # ============================================

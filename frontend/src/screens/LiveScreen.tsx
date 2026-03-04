@@ -205,6 +205,7 @@ export function LiveScreen() {
     setShowDatePicker(false);
     setDatePickerMonth(new Date());
     setIsScheduling(false);
+    setOutcomeRecorded(null);
   }, []);
 
   // Clean up auto-dismiss timer on unmount
@@ -294,6 +295,20 @@ export function LiveScreen() {
       }
     } finally {
       setIsScheduling(false);
+    }
+  };
+
+  // Outcome logging
+  const [outcomeRecorded, setOutcomeRecorded] = useState<string | null>(null);
+
+  const handleOutcome = async (outcome: 'wore' | 'tweaked' | 'rejected') => {
+    if (!savedOutfitId || outcomeRecorded) return;
+    try {
+      await outfitService.recordOutcome(savedOutfitId, outcome);
+      setOutcomeRecorded(outcome);
+    } catch (e) {
+      console.error('Outcome logging failed:', e);
+      Alert.alert('Couldn\u2019t save', 'Tap again to retry.');
     }
   };
 
@@ -1062,6 +1077,52 @@ export function LiveScreen() {
                     </Text>
                   </TouchableOpacity>
                 </View>
+
+                {/* Outcome buttons */}
+                {outcomeRecorded ? (
+                  <Text style={{ color: colors.mutedForeground, fontSize: 13, textAlign: 'center' }}>
+                    {outcomeRecorded === 'wore' ? 'Marked as worn' : outcomeRecorded === 'tweaked' ? 'Marked as tweaked' : 'Passed'}
+                  </Text>
+                ) : (
+                  <View style={{ flexDirection: 'row', gap: 8, justifyContent: 'center' }}>
+                    <TouchableOpacity
+                      onPress={() => handleOutcome('wore')}
+                      style={{
+                        paddingVertical: 8,
+                        paddingHorizontal: 16,
+                        borderRadius: 20,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                      }}
+                    >
+                      <Text style={{ color: colors.foreground, fontSize: 13 }}>Wore it</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => handleOutcome('tweaked')}
+                      style={{
+                        paddingVertical: 8,
+                        paddingHorizontal: 16,
+                        borderRadius: 20,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                      }}
+                    >
+                      <Text style={{ color: colors.foreground, fontSize: 13 }}>Tweaked it</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => handleOutcome('rejected')}
+                      style={{
+                        paddingVertical: 8,
+                        paddingHorizontal: 16,
+                        borderRadius: 20,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                      }}
+                    >
+                      <Text style={{ color: colors.foreground, fontSize: 13 }}>Pass</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
               </View>
             )}
 

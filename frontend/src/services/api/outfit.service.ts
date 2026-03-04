@@ -157,6 +157,17 @@ export async function visualizeOutfit(data: {
   });
 }
 
+/**
+ * Record outfit outcome (wore/saved/rejected/tweaked)
+ */
+export async function recordOutcome(
+  outfitId: string,
+  outcome: 'wore' | 'saved' | 'rejected' | 'tweaked',
+  notes?: string
+): Promise<{ outfit_id: string; outcome: string; duplicate?: boolean }> {
+  return http.post(`/outfits/${outfitId}/outcome`, { outcome, notes });
+}
+
 export const outfitService = {
   getOutfits,
   getOutfit,
@@ -171,6 +182,7 @@ export const outfitService = {
   scheduleOutfit,
   removeScheduledOutfit,
   visualizeOutfit,
+  recordOutcome,
 };
 
 export default outfitService;

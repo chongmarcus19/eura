@@ -178,13 +178,250 @@ class ClosetDatabase:
             """, (user_id, Json(updates), Json(updates)))
             return cursor.rowcount > 0
 
+    # ==================== TASTE LEDGER OPERATIONS ====================
+
+    def upsert_taste_extraction(self, user_id: str, extraction: dict) -> bool:
+        """Merge LLM-extracted preferences into user_style_dna.
+
+        Uses JSONB || to merge at the top level of each column. The ||
+        operator is additive for NEW keys (e.g. adding 'avoids' when only
+        'gravitates_toward' existed) but REPLACES existing keys (e.g. a
+        new 'gravitates_toward' array overwrites the old one entirely).
+        This means contradicting preferences naturally replace older ones.
+
+        Bumps item_count and confidence on each successful upsert.
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+
+            # Build per-column merge expressions
+            merge_cols = []
+            merge_vals = []
+
+            if 'color_preferences' in extraction:
+                merge_cols.append(
+                    "color_preferences = user_style_dna.color_preferences || %s"
+                )
+                merge_vals.append(Json(extraction['color_preferences']))
+
+            if 'dislikes_constraints' in extraction:
+                merge_cols.append(
+                    "dislikes_constraints = user_style_dna.dislikes_constraints || %s"
+                )
+                merge_vals.append(Json(extraction['dislikes_constraints']))
+
+            # style_preferences catches silhouette_preferences, formality_range, style_notes
+            style_updates = {}
+            for key in ('silhouette_preferences', 'formality_range', 'style_notes',
+                        'fit_preference', 'pattern_preferences', 'material_preferences'):
+                if key in extraction:
+                    style_updates[key] = extraction[key]
+            if style_updates:
+                merge_cols.append(
+                    "style_preferences = user_style_dna.style_preferences || %s"
+                )
+                merge_vals.append(Json(style_updates))
+
+            if not merge_cols:
+                return False
+
+            # Always bump item_count and confidence
+            merge_cols.append("item_count = user_style_dna.item_count + 1")
+            merge_cols.append(
+                "confidence = LEAST(1.0, user_style_dna.confidence + 0.1)"
+            )
+            merge_cols.append("updated_at = CURRENT_TIMESTAMP")
+
+            set_clause = ", ".join(merge_cols)
+
+            # Build initial insert values
+            init_style = Json(style_updates) if style_updates else Json({})
+            init_color = Json(extraction.get('color_preferences', {}))
+            init_dislikes = Json(extraction.get('dislikes_constraints', {}))
+
+            cursor.execute(f"""
+                INSERT INTO user_style_dna
+                    (user_id, style_preferences, color_preferences,
+                     dislikes_constraints, source, item_count, confidence)
+                VALUES (%s, %s, %s, %s, 'conversation', 1, 0.1)
+                ON CONFLICT (user_id)
+                DO UPDATE SET {set_clause}
+            """, (user_id, init_style, init_color, init_dislikes, *merge_vals))
+            return cursor.rowcount > 0
+
+    def insert_outcome(self, user_id: str, outfit_id: str,
+                       outcome: str, notes: str = None) -> bool:
+        """Insert outcome into outfit_outcomes table.
+
+        Uses ON CONFLICT DO NOTHING for idempotency (one outcome per outfit per day).
+        Returns True if a row was inserted, False if duplicate.
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO outfit_outcomes
+                    (user_id, outfit_id, outcome, notes, outcome_date)
+                VALUES (%s, %s, %s, %s, CURRENT_DATE)
+                ON CONFLICT ON CONSTRAINT uq_outfit_outcome_daily DO NOTHING
+            """, (user_id, outfit_id, outcome, notes))
+            return cursor.rowcount > 0
+
+    def rebuild_outcomes_summary(self, user_id: str) -> None:
+        """Rebuild denormalized recent_outcomes_summary in user_style_dna.
+
+        Queries outfit_outcomes for last 10 outcomes and 7-day wore count,
+        then writes the summary to user_style_dna.recent_outcomes_summary.
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+
+            # Last 10 outcomes
+            cursor.execute("""
+                SELECT outfit_id, outcome, outcome_date AS date
+                FROM outfit_outcomes
+                WHERE user_id = %s
+                ORDER BY created_at DESC
+                LIMIT 10
+            """, (user_id,))
+            recent = [
+                {
+                    'outfit_id': str(row['outfit_id']),
+                    'outcome': row['outcome'],
+                    'date': str(row['date']),
+                }
+                for row in cursor.fetchall()
+            ]
+
+            # 7-day wore count (WDL metric)
+            cursor.execute("""
+                SELECT COUNT(*) AS cnt
+                FROM outfit_outcomes
+                WHERE user_id = %s
+                  AND outcome = 'wore'
+                  AND outcome_date > CURRENT_DATE - INTERVAL '7 days'
+            """, (user_id,))
+            wore_7d = cursor.fetchone()['cnt']
+
+            # Total outcomes
+            cursor.execute("""
+                SELECT COUNT(*) AS cnt
+                FROM outfit_outcomes
+                WHERE user_id = %s
+            """, (user_id,))
+            total = cursor.fetchone()['cnt']
+
+            summary = {
+                'total_outcomes': total,
+                'wore_count_7d': wore_7d,
+                'recent': recent,
+            }
+
+            cursor.execute("""
+                INSERT INTO user_style_dna (user_id, recent_outcomes_summary)
+                VALUES (%s, %s)
+                ON CONFLICT (user_id)
+                DO UPDATE SET
+                    recent_outcomes_summary = %s,
+                    updated_at = CURRENT_TIMESTAMP
+            """, (user_id, Json(summary), Json(summary)))
+
+    def get_taste_context(self, user_id: str) -> Optional[str]:
+        """Load user_style_dna and format as natural language for prompt injection.
+
+        Returns a taste context block written in Eura's internal-notes voice,
+        or None if insufficient data (< 3 signals = cold start).
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT style_preferences, color_preferences,
+                       dislikes_constraints,
+                       recent_outcomes_summary, item_count, confidence
+                FROM user_style_dna
+                WHERE user_id = %s
+            """, (user_id,))
+            row = cursor.fetchone()
+
+        if not row or (row.get('item_count') or 0) < 3:
+            return None
+
+        parts = ["MY NOTES ON THIS USER:"]
+
+        # Color preferences
+        colors = row.get('color_preferences') or {}
+        if isinstance(colors, dict):
+            gt = colors.get('gravitates_toward')
+            if isinstance(gt, list) and gt:
+                parts.append(
+                    f"She gravitates toward {', '.join(str(c) for c in gt[:4])}."
+                )
+            avoids = colors.get('avoids')
+            if isinstance(avoids, list) and avoids:
+                parts.append(
+                    f"Hard no on {', '.join(str(c) for c in avoids[:3])}."
+                )
+
+        # Style preferences
+        style = row.get('style_preferences') or {}
+        if isinstance(style, dict):
+            if style.get('fit_preference'):
+                parts.append(f"Prefers {style['fit_preference']} fits.")
+            sils = style.get('silhouette_preferences')
+            if isinstance(sils, list) and sils:
+                parts.append(f"Likes {', '.join(str(s) for s in sils[:3])} silhouettes.")
+            fr = style.get('formality_range')
+            if isinstance(fr, dict):
+                parts.append(
+                    f"Formality range: {fr.get('low', '?')} to {fr.get('high', '?')}."
+                )
+            if style.get('style_notes'):
+                parts.append(str(style['style_notes']))
+
+        # Dislikes
+        dislikes = row.get('dislikes_constraints') or {}
+        if isinstance(dislikes, dict):
+            dl_items = dislikes.get('items')
+            if isinstance(dl_items, list) and dl_items:
+                parts.append(
+                    f"Dislikes: {', '.join(str(d) for d in dl_items[:4])}."
+                )
+            dl_attrs = dislikes.get('attributes')
+            if isinstance(dl_attrs, list) and dl_attrs:
+                parts.append(
+                    f"Avoids: {', '.join(str(a) for a in dl_attrs[:3])}."
+                )
+
+        # Outcomes summary
+        outcomes = row.get('recent_outcomes_summary') or {}
+        if outcomes.get('total_outcomes', 0) > 0:
+            wore = outcomes.get('wore_count_7d', 0)
+            total = outcomes.get('total_outcomes', 0)
+            parts.append(
+                f"She wore {wore} of my suggestions this week "
+                f"({total} total outcomes logged)."
+            )
+
+        # Priority frame — taste within occasion constraints
+        parts.append(
+            "\nSTYLING RULE: These preferences guide my choices WITHIN "
+            "occasion-appropriate boundaries. Occasion, formality, and weather "
+            "are hard constraints — I never sacrifice appropriateness for taste. "
+            "If she asks for an interview outfit, I pick the most *her* version "
+            "of interview-appropriate — not her casual style with a blazer "
+            "thrown on. When giving feedback on an occasion-specific outfit, "
+            "I evaluate appropriateness FIRST, then suggest taste-aligned swaps "
+            "that stay within the formality floor."
+        )
+
+        return "\n".join(parts)
+
     def delete_user(self, user_id: str) -> bool:
         """Delete user (cascades to items and outfits)"""
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
             return cursor.rowcount > 0
-    
+
     # ==================== CLOSET ITEM OPERATIONS ====================
     
     def add_item(self, user_id: str, category: str,

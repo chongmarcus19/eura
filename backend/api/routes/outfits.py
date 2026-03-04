@@ -21,7 +21,7 @@ from api.schemas import (
     ApiResponse, CreateOutfitRequest, UpdateOutfitRequest, OutfitResponse,
     RateOutfitRequest, GenerateOutfitRequest, RandomizeOutfitRequest,
     ScheduleOutfitRequest, VisualizeOutfitRequest, VisualizeOutfitResponse,
-    VisualizeOutfitByItemsRequest
+    VisualizeOutfitByItemsRequest, OutcomeRequest
 )
 from api.auth import get_current_user, rate_limiter
 from api.models import ScheduledOutfitModel, UserModel
@@ -765,6 +765,87 @@ async def rate_outfit(
     return {
         "success": True,
         "data": outfit_to_response(updated_outfit, items, get_base_url())
+    }
+
+
+@router.post("/{outfit_id}/outcome", response_model=ApiResponse)
+async def record_outfit_outcome(
+    outfit_id: str,
+    request: OutcomeRequest,
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Record outfit outcome (wore/saved/rejected/tweaked).
+    Feeds into Taste Ledger for personalization.
+    Idempotent: one outcome per outfit per day (DB constraint).
+    """
+    try:
+        uuid.UUID(outfit_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid outfit_id format")
+
+    outfit = db.get_outfit(outfit_id)
+    if not outfit:
+        raise HTTPException(status_code=404, detail="Outfit not found")
+    if str(outfit['user_id']) != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    user_id = current_user["user_id"]
+
+    # 1. Insert into outfit_outcomes table (idempotent via daily unique constraint)
+    inserted = db.insert_outcome(user_id, outfit_id, request.outcome, request.notes)
+    if not inserted:
+        # Duplicate for today — treat as idempotent success
+        logger.info(f"Duplicate outcome for outfit {outfit_id[:8]} today — idempotent skip")
+        return {
+            "success": True,
+            "data": {"outfit_id": outfit_id, "outcome": request.outcome, "duplicate": True}
+        }
+
+    # 2. Update outfit record (wear_count, last_worn_date) for 'wore'
+    if request.outcome == "wore":
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE outfits
+                SET wear_count = COALESCE(wear_count, 0) + 1,
+                    last_worn_date = CURRENT_DATE,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE outfit_id = %s AND user_id = %s
+            """, (outfit_id, user_id))
+
+    # 3. Record in outfit_feedback table (reuse existing infrastructure)
+    try:
+        feedback_type_map = {
+            "wore": "wear", "saved": "like",
+            "rejected": "dislike", "tweaked": "skip"
+        }
+        user_model.track_outfit_feedback(
+            user_id=user_id,
+            outfit_id=outfit_id,
+            action=feedback_type_map.get(request.outcome, "skip"),
+            context=request.notes
+        )
+    except Exception as e:
+        logger.warning(f"Outfit feedback tracking failed (non-blocking): {e}")
+
+    # 4. Rebuild denormalized outcomes summary in user_style_dna
+    try:
+        db.rebuild_outcomes_summary(user_id)
+    except Exception as e:
+        logger.warning(f"Outcomes summary rebuild failed (non-blocking): {e}")
+
+    # 5. Update co-occurrence graph
+    try:
+        from services.compatibility import update_co_occurrence
+        co_action = 'like' if request.outcome in ('wore', 'saved') else 'reject'
+        update_co_occurrence(outfit_id, action=co_action, db=db, user_id=user_id)
+    except Exception as e:
+        logger.warning(f"Co-occurrence update from outcome failed (non-blocking): {e}")
+
+    return {
+        "success": True,
+        "data": {"outfit_id": outfit_id, "outcome": request.outcome}
     }
 
 

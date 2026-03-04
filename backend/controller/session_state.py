@@ -240,7 +240,23 @@ class SessionState:
     
     MAX_GENERATION_HISTORY: int = field(default=5, init=False)
     """Maximum outfit suggestions to keep in history"""
-    
+
+    # ============================================
+    # OUTCOME TRACKING STATE
+    # ============================================
+
+    awaiting_outcome: bool = False
+    """
+    Set True after outfit presentation. Checked on every input before
+    intent classification. Cleared after outcome received OR 3 turns pass.
+    """
+
+    awaiting_outcome_turns: int = 0
+    """Turns elapsed since outcome was requested. Clears awaiting_outcome at 3."""
+
+    awaiting_outcome_outfit_id: Optional[str] = None
+    """The outfit_id we're awaiting outcome for."""
+
     # ============================================
     # METHODS
     # ============================================
@@ -322,6 +338,10 @@ class SessionState:
         self.current_flow = ConversationFlow.IDLE
         self.flow_start_time = None
         self.generation_history = []
+        # Clear outcome tracking
+        self.awaiting_outcome = False
+        self.awaiting_outcome_turns = 0
+        self.awaiting_outcome_outfit_id = None
     
     def is_duplicate_request(self, user_input: str, window_seconds: int = 5) -> bool:
         """

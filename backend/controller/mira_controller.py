@@ -12,6 +12,8 @@ _diag_logger.warning(f"[DIAG] mira_controller loaded from: {_diag_os.path.abspat
 # === END DIAGNOSTIC ===
 
 import asyncio
+import re
+from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 from pathlib import Path
 import sys
@@ -108,7 +110,12 @@ class MiraController:
         # Initialize database and LLM clients
         self.db = ClosetDatabase()
         self.llm_client = OpenAIClient()
-        
+
+        # Taste context cache (avoids repeated DB reads within a session)
+        self._taste_context_cache: Optional[str] = None
+        self._taste_context_loaded_at: Optional[datetime] = None
+        self._extraction_turn_counter: int = 0
+
         session_preview = self.state.session_id[:8] if self.state.session_id else "unknown"
         logger.info(f"Initialized MiraController for user {user_id[:8]}... session {session_preview}...")
     
@@ -163,7 +170,30 @@ class MiraController:
         
         # Update activity timestamp
         self.state.touch()
-        
+
+        # Check for outcome signal BEFORE flow timeout
+        # (flow timeout resets current_flow to IDLE, which would lose context)
+        if self.state.awaiting_outcome:
+            self.state.awaiting_outcome_turns += 1
+
+            if self.state.awaiting_outcome_turns > 3:
+                # Window expired — clear silently
+                self.state.awaiting_outcome = False
+                self.state.awaiting_outcome_outfit_id = None
+            else:
+                outcome = self._check_outcome_signal(user_input)
+                if outcome:
+                    self.state.awaiting_outcome = False
+                    if self.state.awaiting_outcome_outfit_id:
+                        await self._log_voice_outcome(
+                            self.state.awaiting_outcome_outfit_id, outcome
+                        )
+                    response = self._format_outcome_acknowledgement(outcome)
+                    self.state.add_to_history(user_input, response, ['outcome_signal'])
+                    if return_full_result:
+                        return {'response': response, 'data': {'outcome': outcome}}
+                    return response
+
         # Check for flow timeout (5 min) - reset to IDLE if expired
         flow_was_expired = False
         expired_flow = None
@@ -241,7 +271,14 @@ class MiraController:
             # 4. Update conversation history
             intent_names = [i['intent'] for i in intents]
             self.state.add_to_history(user_input, final_response, intent_names)
-            
+
+            # 5. Extract taste signals (non-blocking, fire-and-forget)
+            asyncio.create_task(self._extract_taste_signals(
+                user_input=user_input,
+                response=final_response,
+                intents=intent_names,
+            ))
+
             logger.info(f"Response: {final_response[:100]}...")
             
             # Return full result with data if requested
@@ -260,14 +297,175 @@ class MiraController:
                 return {'response': error_msg, 'data': None}
             return error_msg
     
+    # ============================================
+    # TASTE LEDGER — Extraction, Injection, Outcome
+    # ============================================
+
+    def _get_taste_context_block(self) -> str:
+        """Load user's taste profile and format for system prompt injection.
+
+        Cached for 5 minutes to avoid repeated DB reads.
+        Falls back to "" on any error — taste context is non-critical enrichment.
+        """
+        now = datetime.now()
+        if (self._taste_context_cache is not None
+                and self._taste_context_loaded_at
+                and (now - self._taste_context_loaded_at).total_seconds() < 300):
+            return self._taste_context_cache
+
+        try:
+            self._taste_context_cache = self.db.get_taste_context(self.user_id) or ""
+        except Exception as e:
+            logger.warning(f"Taste context load failed (falling back to empty): {e}")
+            self._taste_context_cache = ""
+        self._taste_context_loaded_at = now
+        return self._taste_context_cache
+
+    async def _extract_taste_signals(self, user_input: str, response: str, intents: list):
+        """Extract style preferences from conversation and persist to user_style_dna.
+
+        Only runs when conversation has >= 2 turns (enough signal).
+        Uses lightweight GPT-4o-mini extraction prompt.
+        Non-blocking — failure doesn't affect user response.
+        """
+        try:
+            if len(self.state.conversation_history) < 2:
+                return
+
+            # Skip for non-style intents
+            non_style_intents = {'general_chat', 'unclear', 'small_talk'}
+            if all(i in non_style_intents for i in intents):
+                return
+
+            # Debounce: only extract every 3 style-relevant turns
+            self._extraction_turn_counter += 1
+            if self._extraction_turn_counter % 3 != 0:
+                return
+
+            recent_history = self.state.conversation_history[-3:]
+            conversation_text = "\n".join([
+                f"User: {ex['user']}\nEura: {ex['mira']}"
+                for ex in recent_history
+            ])
+
+            extraction_prompt = (
+                "Given this conversation between a user and their fashion stylist, "
+                "extract style preferences that the USER EXPLICITLY STATED about their own taste.\n\n"
+                "RULES:\n"
+                "- ONLY extract preferences the user directly expressed "
+                '("I love earth tones", "I hate pastels", "I prefer relaxed fits").\n'
+                "- Do NOT infer preferences from occasion requests. "
+                '"Make me a work outfit" does NOT mean "prefers formal clothing."\n'
+                "- Do NOT infer preferences from what Eura suggested. "
+                "Only capture what the USER said about their own taste.\n"
+                "- If the user's statement contradicts a previously known preference, "
+                'note it as a replacement (e.g., "gravitates_toward" replaces, not appends).\n\n'
+                f"CONVERSATION:\n{conversation_text}\n\n"
+                "Return JSON with ONLY fields that have EXPLICIT evidence from the user's "
+                "own words (omit fields with no signal):\n"
+                "{\n"
+                '  "color_preferences": {"gravitates_toward": [...], "avoids": [...]},\n'
+                '  "silhouette_preferences": [...],\n'
+                '  "dislikes_constraints": {"items": [...], "attributes": [...], "stated_reasons": {}},\n'
+                '  "formality_range": {"low": "...", "high": "..."},\n'
+                '  "style_notes": "one-sentence summary of any new preference discovered"\n'
+                "}\n\n"
+                "If no explicit preferences were stated by the user, return {}."
+            )
+
+            result = await asyncio.to_thread(
+                self.llm_client.analyze_with_text,
+                prompt=extraction_prompt,
+                max_tokens=300,
+                temperature=0.2,
+                model="gpt-4o-mini",
+                response_format={"type": "json_object"},
+            )
+
+            extracted = result if isinstance(result, dict) else {}
+            extracted = {k: v for k, v in extracted.items() if v}
+
+            # Validate expected shape — JSONB || requires dict operands
+            _DICT_FIELDS = {'color_preferences', 'dislikes_constraints', 'formality_range'}
+            for field in _DICT_FIELDS:
+                if field in extracted and not isinstance(extracted[field], dict):
+                    logger.warning(f"Dropping malformed extraction field {field}: expected dict")
+                    del extracted[field]
+
+            if extracted:
+                self.db.upsert_taste_extraction(self.user_id, extracted)
+                # Invalidate cache so next prompt picks up new data
+                self._taste_context_cache = None
+                logger.info(
+                    f"Extracted taste signals for user {self.user_id[:8]}: "
+                    f"{list(extracted.keys())}"
+                )
+
+        except Exception as e:
+            logger.warning(f"Taste extraction failed (non-blocking): {e}")
+
+    def _check_outcome_signal(self, user_input: str) -> Optional[str]:
+        """Check if user input is an outcome signal (wore/pass/save).
+
+        Gates on awaiting_outcome flag ONLY, not current_flow.
+        Uses word-boundary regex to avoid substring false positives
+        (e.g. "pass" must not match "passionflower").
+        """
+        if not self.state.awaiting_outcome:
+            return None
+
+        lower = user_input.lower().strip()
+
+        # Strong positive signals (word-boundary matched)
+        strong_positive = [
+            r"i'd wear", r"wear it", r"love it", r"save it",
+            r"i'd rock that", r"yes definitely", r"absolutely",
+        ]
+        if any(re.search(rf'\b{p}\b', lower) for p in strong_positive):
+            return 'saved'
+
+        # Strong negative signals (word-boundary matched)
+        strong_negative = [
+            r"pass", r"not for me", r"skip it", r"don't like",
+            r"no way", r"hard no", r"next",
+        ]
+        if any(re.search(rf'\b{n}\b', lower) for n in strong_negative):
+            return 'rejected'
+
+        # Weak signals — only match for very short inputs (< 4 words)
+        words = lower.split()
+        if len(words) <= 3:
+            if lower in ('yes', 'yeah', 'yep', 'yup', 'sure', 'perfect'):
+                return 'saved'
+            if lower in ('no', 'nah', 'nope', 'meh'):
+                return 'rejected'
+
+        return None
+
+    def _format_outcome_acknowledgement(self, outcome: str) -> str:
+        """Brief acknowledgement in Eura's voice after outcome recorded."""
+        if outcome == 'saved':
+            return "Noted \u2014 I'll keep that style direction in mind for next time."
+        return "Got it. I'll adjust. Want me to try something different?"
+
+    async def _log_voice_outcome(self, outfit_id: str, outcome: str):
+        """Log outcome from voice flow. Non-blocking."""
+        try:
+            self.db.insert_outcome(self.user_id, outfit_id, outcome)
+            self.db.rebuild_outcomes_summary(self.user_id)
+            # Invalidate taste cache so next prompt picks up new data
+            self._taste_context_cache = None
+        except Exception as e:
+            logger.warning(f"Voice outcome logging failed (non-blocking): {e}")
+
     async def process_frame(self, frame: np.ndarray):
         """
         Process camera frame (async, non-blocking).
         Stores frame for when user asks about outfit.
-        
+
         Args:
             frame: Camera frame as numpy array (RGB)
-        
+
         Note:
             This is called continuously by camera feed.
             Frame is stored in state for rating requests.
@@ -935,7 +1133,18 @@ class MiraController:
             # Add proactive suggestion for first generation
             if len(self.state.generation_history) == 1:
                 response_text = self._add_proactive_hint(response_text, 'generation')
-            
+
+            # Set awaiting_outcome flag for voice outcome tracking
+            if self.state.last_suggested_outfit:
+                outfit_items = self.state.last_suggested_outfit.get('items', [])
+                if outfit_items:
+                    self.state.awaiting_outcome = True
+                    self.state.awaiting_outcome_turns = 0
+                    self.state.awaiting_outcome_outfit_id = self.state.last_suggested_outfit.get('outfit_id')
+                    # Prompt on first generation only (teaches habit)
+                    if len(self.state.generation_history) == 1:
+                        response_text += " Would you wear this one?"
+
             return {
                 'response': response_text,
                 'data': outfit_result
@@ -2976,7 +3185,7 @@ Respond in JSON format:
         
         # For thanks, confirmations, and unknown - use LLM for natural response
         from controller.eura_persona import get_system_prompt
-        system_msg = get_system_prompt("general_chat", self.modality)
+        system_msg = get_system_prompt("general_chat", self.modality, user_context_block=self._get_taste_context_block())
         user_msg = (
             f'The user just said: "{user_input[:2000]}"\n\n'
             "Respond naturally and briefly (1 sentence max).\n"
@@ -3019,7 +3228,7 @@ Respond in JSON format:
         try:
             # Use OpenAI for empathetic, context-aware responses
             from controller.eura_persona import get_system_prompt
-            system_msg = get_system_prompt("small_talk", self.modality)
+            system_msg = get_system_prompt("small_talk", self.modality, user_context_block=self._get_taste_context_block())
             user_msg = (
                 f'The user just said: "{user_input[:2000]}"\n\n'
                 "Respond warmly and empathetically. Keep it brief (1-2 sentences). "
@@ -3329,7 +3538,11 @@ Hard-to-pair items: {orphan_desc}.
 
             # Use OpenAI to answer with closet context
             from controller.eura_persona import get_system_prompt
-            system_msg = get_system_prompt("fashion_question", self.modality, user_context_block=closet_context)
+            # Prepend taste context before closet context so priority frame
+            # sits closer to the identity block
+            taste_block = self._get_taste_context_block()
+            combined_context = (taste_block + "\n\n" + closet_context).strip() if taste_block else closet_context
+            system_msg = get_system_prompt("fashion_question", self.modality, user_context_block=combined_context)
             user_msg = (
                 f'The user asked: "{user_input[:2000]}"\n\n'
                 "Provide helpful, accurate fashion advice. Be conversational and concise (2-4 sentences). "

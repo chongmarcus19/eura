@@ -157,6 +157,8 @@ class OpenAIClient:
         max_tokens: int = 500,
         temperature: float = 0.7,
         system_message: Optional[str] = None,
+        model: Optional[str] = None,
+        response_format: Optional[Dict] = None,
     ) -> Dict:
         """
         Call OpenAI API with text-only prompt (no images)
@@ -166,6 +168,8 @@ class OpenAIClient:
             max_tokens: Maximum tokens in response
             temperature: Sampling temperature
             system_message: Optional system message prepended to the conversation.
+            model: Optional model override (defaults to self.model).
+            response_format: Optional response format (e.g. {"type": "json_object"}).
 
         Returns:
             Parsed JSON response
@@ -176,12 +180,15 @@ class OpenAIClient:
             if system_message is not None:
                 messages.append({"role": "system", "content": system_message})
             messages.append({"role": "user", "content": prompt})
-            response = self.client.chat.completions.create(
-                model=self.model,
+            kwargs = dict(
+                model=model or self.model,
                 messages=messages,
                 max_tokens=max_tokens,
-                temperature=temperature
+                temperature=temperature,
             )
+            if response_format:
+                kwargs["response_format"] = response_format
+            response = self.client.chat.completions.create(**kwargs)
             
             content = response.choices[0].message.content
             

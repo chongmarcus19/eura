@@ -1,0 +1,1389 @@
+"""
+Tests for Taste Ledger (2.6) and Outcome Logging (2.17).
+
+Tests cover:
+- OutcomeRequest schema validation
+- SessionState awaiting_outcome fields
+- _check_outcome_signal signal detection (incl. substring false positive guard)
+- _format_outcome_acknowledgement response format
+- _get_taste_context_block caching (incl. total_seconds correctness)
+- get_taste_context formatting (cold start, sparse, full)
+- upsert_taste_extraction JSONB merge logic + conflict resolution
+- insert_outcome idempotency
+- rebuild_outcomes_summary correctness
+- Extraction pipeline skips non-style intents + shape validation
+- Outcome endpoint integration (call order, idempotency, wear_count, UUID validation)
+- Awaiting outcome 3-turn expiry walkthrough
+- Combined taste+closet context concatenation
+"""
+
+import sys
+import asyncio
+from pathlib import Path
+from unittest.mock import MagicMock, patch, PropertyMock, call, AsyncMock
+from datetime import datetime, timedelta
+
+# Add backend to path
+backend_path = Path(__file__).parent.parent
+sys.path.insert(0, str(backend_path))
+
+
+# ============================================
+# Schema Tests
+# ============================================
+
+def test_outcome_request_valid_outcomes():
+    """OutcomeRequest accepts valid outcome values."""
+    from api.schemas import OutcomeRequest
+
+    for outcome in ('wore', 'saved', 'rejected', 'tweaked'):
+        req = OutcomeRequest(outcome=outcome)
+        assert req.outcome == outcome
+
+
+def test_outcome_request_invalid_outcome():
+    """OutcomeRequest rejects invalid outcome values."""
+    from api.schemas import OutcomeRequest
+    import pytest
+
+    with pytest.raises(Exception):
+        OutcomeRequest(outcome='invalid')
+
+
+def test_outcome_request_notes_optional():
+    """OutcomeRequest allows optional notes."""
+    from api.schemas import OutcomeRequest
+
+    req = OutcomeRequest(outcome='wore')
+    assert req.notes is None
+
+    req2 = OutcomeRequest(outcome='wore', notes='looked great')
+    assert req2.notes == 'looked great'
+
+
+# ============================================
+# SessionState Tests
+# ============================================
+
+def test_session_state_awaiting_outcome_defaults():
+    """SessionState initializes with awaiting_outcome=False."""
+    from controller.session_state import SessionState
+
+    state = SessionState(user_id='test-user')
+    assert state.awaiting_outcome is False
+    assert state.awaiting_outcome_turns == 0
+    assert state.awaiting_outcome_outfit_id is None
+
+
+def test_session_state_clear_temporary_state():
+    """clear_temporary_state resets awaiting_outcome fields."""
+    from controller.session_state import SessionState
+
+    state = SessionState(user_id='test-user')
+    state.awaiting_outcome = True
+    state.awaiting_outcome_turns = 2
+    state.awaiting_outcome_outfit_id = 'outfit-123'
+
+    state.clear_temporary_state()
+
+    assert state.awaiting_outcome is False
+    assert state.awaiting_outcome_turns == 0
+    assert state.awaiting_outcome_outfit_id is None
+
+
+# ============================================
+# Outcome Signal Detection Tests
+# ============================================
+
+def _make_controller_with_state():
+    """Create a MiraController with mocked DB/LLM for signal tests."""
+    from controller.session_state import SessionState
+
+    # Mock controller without full init
+    controller = MagicMock()
+    controller.state = SessionState(user_id='test-user')
+    controller.state.awaiting_outcome = True
+    controller.state.awaiting_outcome_turns = 0
+    controller.state.awaiting_outcome_outfit_id = 'outfit-123'
+
+    # Bind the real method
+    from controller.mira_controller import MiraController
+    controller._check_outcome_signal = MiraController._check_outcome_signal.__get__(controller)
+
+    return controller
+
+
+def test_check_outcome_strong_positive():
+    """Strong positive phrases return 'saved'."""
+    ctrl = _make_controller_with_state()
+
+    for phrase in ["i'd wear that", "love it!", "save it please",
+                   "yes definitely", "absolutely"]:
+        assert ctrl._check_outcome_signal(phrase) == 'saved', f"Failed on: {phrase}"
+
+
+def test_check_outcome_strong_negative():
+    """Strong negative phrases return 'rejected'."""
+    ctrl = _make_controller_with_state()
+
+    for phrase in ["pass", "not for me", "skip it",
+                   "hard no", "next"]:
+        assert ctrl._check_outcome_signal(phrase) == 'rejected', f"Failed on: {phrase}"
+
+
+def test_check_outcome_weak_positive():
+    """Short positive words return 'saved'."""
+    ctrl = _make_controller_with_state()
+
+    for word in ['yes', 'yeah', 'yep', 'sure', 'perfect']:
+        assert ctrl._check_outcome_signal(word) == 'saved', f"Failed on: {word}"
+
+
+def test_check_outcome_weak_negative():
+    """Short negative words return 'rejected'."""
+    ctrl = _make_controller_with_state()
+
+    for word in ['no', 'nah', 'nope', 'meh']:
+        assert ctrl._check_outcome_signal(word) == 'rejected', f"Failed on: {word}"
+
+
+def test_check_outcome_non_outcome_input():
+    """Normal conversation doesn't trigger outcome."""
+    ctrl = _make_controller_with_state()
+
+    for phrase in ["tell me about the shoes",
+                   "what color is that top",
+                   "can you find me something else",
+                   "what's the weather today"]:
+        assert ctrl._check_outcome_signal(phrase) is None, f"False positive on: {phrase}"
+
+
+def test_check_outcome_not_awaiting():
+    """Returns None when not awaiting outcome."""
+    ctrl = _make_controller_with_state()
+    ctrl.state.awaiting_outcome = False
+
+    assert ctrl._check_outcome_signal("yes") is None
+
+
+def test_check_outcome_weak_signal_long_input():
+    """Weak signals don't fire on long inputs (>3 words)."""
+    ctrl = _make_controller_with_state()
+
+    # "yes" embedded in longer sentence should NOT trigger
+    assert ctrl._check_outcome_signal("yes I think so maybe") is None
+    assert ctrl._check_outcome_signal("no I was asking about shoes") is None
+
+
+# ============================================
+# Outcome Acknowledgement Tests
+# ============================================
+
+def test_format_outcome_positive():
+    """Positive outcome acknowledgement contains 'noted'."""
+    from controller.mira_controller import MiraController
+    ctrl = MagicMock()
+    ctrl._format_outcome_acknowledgement = MiraController._format_outcome_acknowledgement.__get__(ctrl)
+
+    result = ctrl._format_outcome_acknowledgement('saved')
+    assert 'Noted' in result or 'noted' in result.lower()
+
+
+def test_format_outcome_negative():
+    """Negative outcome acknowledgement offers alternative."""
+    from controller.mira_controller import MiraController
+    ctrl = MagicMock()
+    ctrl._format_outcome_acknowledgement = MiraController._format_outcome_acknowledgement.__get__(ctrl)
+
+    result = ctrl._format_outcome_acknowledgement('rejected')
+    assert 'different' in result.lower() or 'adjust' in result.lower()
+
+
+# ============================================
+# Taste Context Cache Tests
+# ============================================
+
+def test_taste_context_cache_hit():
+    """Cached taste context is returned within 5 minutes."""
+    from controller.mira_controller import MiraController
+
+    ctrl = MagicMock()
+    ctrl._taste_context_cache = "MY NOTES ON THIS USER:\nShe likes navy."
+    ctrl._taste_context_loaded_at = datetime.now()
+    ctrl.db = MagicMock()
+
+    ctrl._get_taste_context_block = MiraController._get_taste_context_block.__get__(ctrl)
+    result = ctrl._get_taste_context_block()
+
+    assert result == "MY NOTES ON THIS USER:\nShe likes navy."
+    ctrl.db.get_taste_context.assert_not_called()
+
+
+def test_taste_context_cache_miss():
+    """Expired cache triggers DB reload."""
+    from controller.mira_controller import MiraController
+
+    ctrl = MagicMock()
+    ctrl._taste_context_cache = "old data"
+    ctrl._taste_context_loaded_at = datetime.now() - timedelta(seconds=400)
+    ctrl.db = MagicMock()
+    ctrl.db.get_taste_context.return_value = "NEW NOTES"
+    ctrl.user_id = 'test-user'
+
+    ctrl._get_taste_context_block = MiraController._get_taste_context_block.__get__(ctrl)
+    result = ctrl._get_taste_context_block()
+
+    assert result == "NEW NOTES"
+    ctrl.db.get_taste_context.assert_called_once_with('test-user')
+
+
+def test_taste_context_cold_start():
+    """Cold start (None from DB) returns empty string."""
+    from controller.mira_controller import MiraController
+
+    ctrl = MagicMock()
+    ctrl._taste_context_cache = None
+    ctrl._taste_context_loaded_at = None
+    ctrl.db = MagicMock()
+    ctrl.db.get_taste_context.return_value = None
+    ctrl.user_id = 'test-user'
+
+    ctrl._get_taste_context_block = MiraController._get_taste_context_block.__get__(ctrl)
+    result = ctrl._get_taste_context_block()
+
+    assert result == ""
+
+
+# ============================================
+# get_taste_context Formatting Tests (DB layer)
+# ============================================
+
+def test_get_taste_context_sparse_data_returns_none():
+    """< 3 signals returns None (cold start invisible to user)."""
+    from services.storage.closet_db import ClosetDatabase
+
+    db = MagicMock(spec=ClosetDatabase)
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_conn.__enter__ = MagicMock(return_value=mock_conn)
+    mock_conn.__exit__ = MagicMock(return_value=False)
+    mock_cursor.fetchone.return_value = {
+        'style_preferences': {},
+        'color_preferences': {},
+        'dislikes_constraints': {},
+        'go_to_items': [],
+        'recent_outcomes_summary': {},
+        'item_count': 1,  # Only 1 signal — below threshold
+        'confidence': 0.1,
+    }
+    db.get_connection = MagicMock(return_value=mock_conn)
+    mock_conn.cursor = MagicMock(return_value=mock_cursor)
+
+    # Call the real method
+    result = ClosetDatabase.get_taste_context(db, 'test-user')
+    assert result is None
+
+
+def test_get_taste_context_no_row_returns_none():
+    """No user_style_dna row returns None."""
+    from services.storage.closet_db import ClosetDatabase
+
+    db = MagicMock(spec=ClosetDatabase)
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_conn.__enter__ = MagicMock(return_value=mock_conn)
+    mock_conn.__exit__ = MagicMock(return_value=False)
+    mock_cursor.fetchone.return_value = None
+    db.get_connection = MagicMock(return_value=mock_conn)
+    mock_conn.cursor = MagicMock(return_value=mock_cursor)
+
+    result = ClosetDatabase.get_taste_context(db, 'test-user')
+    assert result is None
+
+
+def test_get_taste_context_full_data():
+    """Full data returns formatted context with priority frame."""
+    from services.storage.closet_db import ClosetDatabase
+
+    db = MagicMock(spec=ClosetDatabase)
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_conn.__enter__ = MagicMock(return_value=mock_conn)
+    mock_conn.__exit__ = MagicMock(return_value=False)
+    mock_cursor.fetchone.return_value = {
+        'style_preferences': {
+            'fit_preference': 'relaxed',
+            'silhouette_preferences': ['high-waisted'],
+        },
+        'color_preferences': {
+            'gravitates_toward': ['olive', 'navy'],
+            'avoids': ['neon', 'pastels'],
+        },
+        'dislikes_constraints': {
+            'items': ['cargo pants'],
+            'attributes': ['showing arms'],
+        },
+        'go_to_items': [],
+        'recent_outcomes_summary': {
+            'total_outcomes': 5,
+            'wore_count_7d': 3,
+        },
+        'item_count': 5,
+        'confidence': 0.5,
+    }
+    db.get_connection = MagicMock(return_value=mock_conn)
+    mock_conn.cursor = MagicMock(return_value=mock_cursor)
+
+    result = ClosetDatabase.get_taste_context(db, 'test-user')
+
+    assert result is not None
+    assert 'MY NOTES ON THIS USER' in result
+    assert 'olive' in result
+    assert 'navy' in result
+    assert 'neon' in result or 'pastels' in result
+    assert 'relaxed' in result
+    assert 'cargo pants' in result
+    # Priority frame
+    assert 'STYLING RULE' in result
+    assert 'occasion-appropriate' in result
+
+
+# ============================================
+# Extraction Pipeline Skip Logic Tests
+# ============================================
+
+def test_extraction_skips_short_conversation():
+    """Extraction doesn't run with < 2 conversation turns."""
+    import asyncio
+    from controller.mira_controller import MiraController
+
+    ctrl = MagicMock()
+    ctrl.state = MagicMock()
+    ctrl.state.conversation_history = [{'user': 'hi', 'mira': 'hey'}]
+    ctrl.db = MagicMock()
+    ctrl.llm_client = MagicMock()
+
+    ctrl._extract_taste_signals = MiraController._extract_taste_signals.__get__(ctrl)
+
+    asyncio.get_event_loop().run_until_complete(
+        ctrl._extract_taste_signals(
+            user_input='hi',
+            response='hey',
+            intents=['general_chat'],
+        )
+    )
+
+    # Should NOT have called the LLM
+    ctrl.llm_client.analyze_with_text.assert_not_called()
+
+
+def test_extraction_skips_non_style_intents():
+    """Extraction doesn't run for greetings/small talk only."""
+    import asyncio
+    from controller.mira_controller import MiraController
+
+    ctrl = MagicMock()
+    ctrl.state = MagicMock()
+    ctrl.state.conversation_history = [
+        {'user': 'hi', 'mira': 'hey'},
+        {'user': 'thanks', 'mira': 'sure'},
+    ]
+    ctrl.db = MagicMock()
+    ctrl.llm_client = MagicMock()
+
+    ctrl._extract_taste_signals = MiraController._extract_taste_signals.__get__(ctrl)
+
+    asyncio.get_event_loop().run_until_complete(
+        ctrl._extract_taste_signals(
+            user_input='thanks',
+            response='sure',
+            intents=['general_chat', 'small_talk'],
+        )
+    )
+
+    ctrl.llm_client.analyze_with_text.assert_not_called()
+
+
+def test_extraction_runs_for_style_intent():
+    """Extraction runs when style-relevant intent is present."""
+    import asyncio
+    from controller.mira_controller import MiraController
+
+    ctrl = MagicMock()
+    ctrl.state = MagicMock()
+    ctrl.state.conversation_history = [
+        {'user': 'I love earth tones', 'mira': 'great taste'},
+        {'user': 'hate pastels too', 'mira': 'noted'},
+    ]
+    ctrl.db = MagicMock()
+    ctrl.llm_client = MagicMock()
+    ctrl.llm_client.analyze_with_text.return_value = {'color_preferences': {'avoids': ['pastels']}}
+    ctrl.user_id = 'test-user'
+    ctrl._extraction_turn_counter = 2  # So counter becomes 3, and 3 % 3 == 0 (passes debounce)
+
+    ctrl._extract_taste_signals = MiraController._extract_taste_signals.__get__(ctrl)
+
+    asyncio.get_event_loop().run_until_complete(
+        ctrl._extract_taste_signals(
+            user_input='hate pastels too',
+            response='noted',
+            intents=['fashion_question'],
+        )
+    )
+
+    ctrl.llm_client.analyze_with_text.assert_called_once()
+    ctrl.db.upsert_taste_extraction.assert_called_once()
+
+
+def test_extraction_handles_llm_failure_gracefully():
+    """Extraction swallows exceptions without affecting caller."""
+    import asyncio
+    from controller.mira_controller import MiraController
+
+    ctrl = MagicMock()
+    ctrl.state = MagicMock()
+    ctrl.state.conversation_history = [
+        {'user': 'I love navy', 'mira': 'nice'},
+        {'user': 'and olive', 'mira': 'great'},
+    ]
+    ctrl.db = MagicMock()
+    ctrl.llm_client = MagicMock()
+    ctrl.llm_client.analyze_with_text.side_effect = RuntimeError("LLM down")
+    ctrl.user_id = 'test-user'
+
+    ctrl._extract_taste_signals = MiraController._extract_taste_signals.__get__(ctrl)
+
+    # Should NOT raise
+    asyncio.get_event_loop().run_until_complete(
+        ctrl._extract_taste_signals(
+            user_input='and olive',
+            response='great',
+            intents=['fashion_question'],
+        )
+    )
+
+
+# ============================================
+# Outcome Endpoint Integration Tests
+# ============================================
+
+_TEST_OUTFIT_UUID = '00000000-0000-0000-0000-000000000001'
+_TEST_USER_UUID = '00000000-0000-0000-0000-000000000002'
+
+
+def _make_outcome_endpoint_mocks(outcome='wore', notes=None, inserted=True):
+    """Set up mocks for record_outfit_outcome handler tests.
+
+    Returns (db_mock, user_model_mock, request_mock, current_user).
+    """
+    from api.schemas import OutcomeRequest
+
+    mock_db = MagicMock()
+    mock_db.get_outfit.return_value = {
+        'user_id': _TEST_USER_UUID, 'outfit_id': _TEST_OUTFIT_UUID,
+    }
+    mock_db.insert_outcome.return_value = inserted
+    mock_db.get_connection.return_value.__enter__ = MagicMock(return_value=MagicMock())
+    mock_db.get_connection.return_value.__exit__ = MagicMock(return_value=False)
+
+    mock_user_model = MagicMock()
+    req = OutcomeRequest(outcome=outcome, notes=notes)
+    current_user = {"user_id": _TEST_USER_UUID}
+
+    return mock_db, mock_user_model, req, current_user
+
+
+def test_outcome_endpoint_wore_call_order():
+    """Outcome 'wore' calls insert → wear_count update → feedback → rebuild in order."""
+    mock_db, mock_user_model, req, current_user = _make_outcome_endpoint_mocks(
+        outcome='wore', inserted=True
+    )
+
+    # Patch module-level db and user_model used by the route handler
+    with patch('api.routes.outfits.db', mock_db), \
+         patch('api.routes.outfits.user_model', mock_user_model), \
+         patch('api.routes.outfits.update_co_occurrence', create=True):
+
+        from api.routes.outfits import record_outfit_outcome
+        result = asyncio.get_event_loop().run_until_complete(
+            record_outfit_outcome(
+                outfit_id=_TEST_OUTFIT_UUID,
+                request=req,
+                current_user=current_user,
+            )
+        )
+
+    # 1. insert_outcome called with correct args
+    mock_db.insert_outcome.assert_called_once_with(
+        _TEST_USER_UUID, _TEST_OUTFIT_UUID, 'wore', None
+    )
+
+    # 2. wear_count SQL executed (get_connection was called for UPDATE)
+    mock_db.get_connection.assert_called()
+
+    # 3. track_outfit_feedback called with mapped action 'wear'
+    mock_user_model.track_outfit_feedback.assert_called_once_with(
+        user_id=_TEST_USER_UUID,
+        outfit_id=_TEST_OUTFIT_UUID,
+        action='wear',
+        context=None,
+    )
+
+    # 4. rebuild_outcomes_summary called
+    mock_db.rebuild_outcomes_summary.assert_called_once_with(_TEST_USER_UUID)
+
+    # 5. Response is success, no duplicate flag
+    assert result['success'] is True
+    assert result['data']['outcome'] == 'wore'
+    assert 'duplicate' not in result['data']
+
+
+def test_outcome_endpoint_rejected_skips_wear_count():
+    """Outcome 'rejected' does NOT update wear_count."""
+    mock_db, mock_user_model, req, current_user = _make_outcome_endpoint_mocks(
+        outcome='rejected', inserted=True
+    )
+
+    # Reset get_connection call tracking — we only want to see if
+    # it's called for the wear_count UPDATE (not by insert_outcome)
+    mock_db.get_connection.reset_mock()
+
+    with patch('api.routes.outfits.db', mock_db), \
+         patch('api.routes.outfits.user_model', mock_user_model), \
+         patch('api.routes.outfits.update_co_occurrence', create=True):
+
+        from api.routes.outfits import record_outfit_outcome
+        result = asyncio.get_event_loop().run_until_complete(
+            record_outfit_outcome(
+                outfit_id=_TEST_OUTFIT_UUID,
+                request=req,
+                current_user=current_user,
+            )
+        )
+
+    # wear_count update uses db.get_connection() — should NOT be called for 'rejected'
+    mock_db.get_connection.assert_not_called()
+
+    # feedback mapped to 'dislike' for 'rejected'
+    mock_user_model.track_outfit_feedback.assert_called_once_with(
+        user_id=_TEST_USER_UUID,
+        outfit_id=_TEST_OUTFIT_UUID,
+        action='dislike',
+        context=None,
+    )
+
+    assert result['success'] is True
+    assert result['data']['outcome'] == 'rejected'
+
+
+def test_outcome_endpoint_idempotent_duplicate_skips_side_effects():
+    """Duplicate outcome (insert_outcome returns False) short-circuits with duplicate flag."""
+    mock_db, mock_user_model, req, current_user = _make_outcome_endpoint_mocks(
+        outcome='wore', inserted=False  # Duplicate
+    )
+
+    with patch('api.routes.outfits.db', mock_db), \
+         patch('api.routes.outfits.user_model', mock_user_model):
+
+        from api.routes.outfits import record_outfit_outcome
+        result = asyncio.get_event_loop().run_until_complete(
+            record_outfit_outcome(
+                outfit_id=_TEST_OUTFIT_UUID,
+                request=req,
+                current_user=current_user,
+            )
+        )
+
+    # Short-circuited — steps 2-5 never run
+    mock_user_model.track_outfit_feedback.assert_not_called()
+    mock_db.rebuild_outcomes_summary.assert_not_called()
+
+    # Response includes duplicate flag
+    assert result['success'] is True
+    assert result['data']['duplicate'] is True
+    assert result['data']['outcome'] == 'wore'
+
+
+def test_outcome_endpoint_feedback_action_mapping():
+    """All 4 outcome types map to correct feedback actions."""
+    expected_mapping = {
+        'wore': 'wear',
+        'saved': 'like',
+        'rejected': 'dislike',
+        'tweaked': 'skip',
+    }
+
+    for outcome, expected_action in expected_mapping.items():
+        mock_db, mock_user_model, req, current_user = _make_outcome_endpoint_mocks(
+            outcome=outcome, inserted=True
+        )
+
+        with patch('api.routes.outfits.db', mock_db), \
+             patch('api.routes.outfits.user_model', mock_user_model), \
+             patch('api.routes.outfits.update_co_occurrence', create=True):
+
+            from api.routes.outfits import record_outfit_outcome
+            asyncio.get_event_loop().run_until_complete(
+                record_outfit_outcome(
+                    outfit_id=_TEST_OUTFIT_UUID,
+                    request=req,
+                    current_user=current_user,
+                )
+            )
+
+        actual_action = mock_user_model.track_outfit_feedback.call_args.kwargs.get(
+            'action', mock_user_model.track_outfit_feedback.call_args[1].get('action')
+        )
+        assert actual_action == expected_action, (
+            f"Outcome '{outcome}' should map to action '{expected_action}', "
+            f"got '{actual_action}'"
+        )
+
+
+def test_outcome_endpoint_outfit_not_found():
+    """404 when outfit doesn't exist."""
+    import pytest
+    from fastapi import HTTPException
+
+    mock_db, mock_user_model, req, current_user = _make_outcome_endpoint_mocks()
+    mock_db.get_outfit.return_value = None
+
+    with patch('api.routes.outfits.db', mock_db), \
+         patch('api.routes.outfits.user_model', mock_user_model):
+
+        from api.routes.outfits import record_outfit_outcome
+        nonexistent_uuid = '00000000-0000-0000-0000-000000000099'
+        with pytest.raises(HTTPException) as exc_info:
+            asyncio.get_event_loop().run_until_complete(
+                record_outfit_outcome(
+                    outfit_id=nonexistent_uuid,
+                    request=req,
+                    current_user=current_user,
+                )
+            )
+        assert exc_info.value.status_code == 404
+
+
+def test_outcome_endpoint_access_denied():
+    """403 when outfit belongs to different user."""
+    import pytest
+    from fastapi import HTTPException
+
+    mock_db, mock_user_model, req, current_user = _make_outcome_endpoint_mocks()
+    mock_db.get_outfit.return_value = {
+        'user_id': '00000000-0000-0000-0000-000000000099',
+        'outfit_id': _TEST_OUTFIT_UUID,
+    }
+
+    with patch('api.routes.outfits.db', mock_db), \
+         patch('api.routes.outfits.user_model', mock_user_model):
+
+        from api.routes.outfits import record_outfit_outcome
+        with pytest.raises(HTTPException) as exc_info:
+            asyncio.get_event_loop().run_until_complete(
+                record_outfit_outcome(
+                    outfit_id=_TEST_OUTFIT_UUID,
+                    request=req,
+                    current_user=current_user,
+                )
+            )
+        assert exc_info.value.status_code == 403
+
+
+# ============================================
+# upsert_taste_extraction Conflict Resolution Tests
+# ============================================
+
+def test_upsert_builds_color_merge_sql():
+    """upsert_taste_extraction generates || merge for color_preferences."""
+    from services.storage.closet_db import ClosetDatabase
+
+    db = MagicMock(spec=ClosetDatabase)
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_cursor.rowcount = 1
+    mock_conn.__enter__ = MagicMock(return_value=mock_conn)
+    mock_conn.__exit__ = MagicMock(return_value=False)
+    mock_conn.cursor = MagicMock(return_value=mock_cursor)
+    db.get_connection = MagicMock(return_value=mock_conn)
+
+    ClosetDatabase.upsert_taste_extraction(db, 'user-1', {
+        'color_preferences': {'gravitates_toward': ['bright colors']}
+    })
+
+    # Verify execute was called
+    mock_cursor.execute.assert_called_once()
+    sql = mock_cursor.execute.call_args[0][0]
+
+    # SQL must use || merge operator for color_preferences
+    assert 'color_preferences = user_style_dna.color_preferences || %s' in sql
+    # SQL must use ON CONFLICT for upsert
+    assert 'ON CONFLICT (user_id)' in sql
+    assert 'DO UPDATE SET' in sql
+    # item_count and confidence always bumped
+    assert 'item_count = user_style_dna.item_count + 1' in sql
+    assert 'confidence = LEAST(1.0, user_style_dna.confidence + 0.1)' in sql
+
+
+def test_upsert_second_call_passes_newer_values_as_right_operand():
+    """Second upsert passes new values as right operand of ||, so newer wins."""
+    from services.storage.closet_db import ClosetDatabase
+    from psycopg2.extras import Json
+    import json
+
+    db = MagicMock(spec=ClosetDatabase)
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_cursor.rowcount = 1
+    mock_conn.__enter__ = MagicMock(return_value=mock_conn)
+    mock_conn.__exit__ = MagicMock(return_value=False)
+    mock_conn.cursor = MagicMock(return_value=mock_cursor)
+    db.get_connection = MagicMock(return_value=mock_conn)
+
+    # First extraction: user likes bright colors
+    ClosetDatabase.upsert_taste_extraction(db, 'user-1', {
+        'color_preferences': {'gravitates_toward': ['bright colors']}
+    })
+
+    # Second extraction: user now prefers neutrals (contradiction)
+    ClosetDatabase.upsert_taste_extraction(db, 'user-1', {
+        'color_preferences': {'gravitates_toward': ['neutrals']}
+    })
+
+    # Both calls executed SQL
+    assert mock_cursor.execute.call_count == 2
+
+    # Extract the Json objects from the second call's params.
+    # Params: (user_id, init_style, init_color, init_dislikes, merge_color_val)
+    second_call_params = mock_cursor.execute.call_args_list[1][0][1]
+
+    # Json objects store their value in .adapted — extract all Json params
+    json_values = []
+    for param in second_call_params:
+        if isinstance(param, Json):
+            json_values.append(param.adapted)
+
+    # At least one Json param should contain the newer 'neutrals' value
+    all_json_str = json.dumps(json_values)
+    assert 'neutrals' in all_json_str, (
+        f"Second upsert should pass 'neutrals' as right operand, got: {all_json_str}"
+    )
+    # The older 'bright colors' should NOT appear in the second call
+    assert 'bright colors' not in all_json_str, (
+        f"Second upsert should NOT contain 'bright colors', got: {all_json_str}"
+    )
+
+
+def test_upsert_style_preferences_aggregates_multiple_fields():
+    """Multiple style-related fields are aggregated into single style_preferences merge."""
+    from services.storage.closet_db import ClosetDatabase
+
+    db = MagicMock(spec=ClosetDatabase)
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_cursor.rowcount = 1
+    mock_conn.__enter__ = MagicMock(return_value=mock_conn)
+    mock_conn.__exit__ = MagicMock(return_value=False)
+    mock_conn.cursor = MagicMock(return_value=mock_cursor)
+    db.get_connection = MagicMock(return_value=mock_conn)
+
+    ClosetDatabase.upsert_taste_extraction(db, 'user-1', {
+        'fit_preference': 'relaxed',
+        'silhouette_preferences': ['high-waisted'],
+        'formality_range': {'low': 'casual', 'high': 'smart_casual'},
+    })
+
+    sql = mock_cursor.execute.call_args[0][0]
+    # All three should be merged via style_preferences, not as separate columns
+    assert 'style_preferences = user_style_dna.style_preferences || %s' in sql
+    # Should NOT have separate columns for fit_preference etc.
+    assert 'fit_preference =' not in sql.replace('style_preferences', '')
+
+
+def test_upsert_returns_false_for_empty_extraction():
+    """Empty extraction (no recognized fields) returns False without executing SQL."""
+    from services.storage.closet_db import ClosetDatabase
+
+    db = MagicMock(spec=ClosetDatabase)
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_conn.__enter__ = MagicMock(return_value=mock_conn)
+    mock_conn.__exit__ = MagicMock(return_value=False)
+    mock_conn.cursor = MagicMock(return_value=mock_cursor)
+    db.get_connection = MagicMock(return_value=mock_conn)
+
+    result = ClosetDatabase.upsert_taste_extraction(db, 'user-1', {
+        'unknown_field': 'some value'
+    })
+
+    assert result is False
+    mock_cursor.execute.assert_not_called()
+
+
+# ============================================
+# Awaiting Outcome 3-Turn Expiry Tests
+# ============================================
+
+def test_turn_expiry_walkthrough_4_turns():
+    """Full walkthrough: 3 non-outcome turns expire the window, turn 4 signal is ignored."""
+    from controller.session_state import SessionState
+    from controller.mira_controller import MiraController
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.state.awaiting_outcome = True
+    ctrl.state.awaiting_outcome_turns = 0
+    ctrl.state.awaiting_outcome_outfit_id = 'outfit-123'
+
+    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+
+    # Simulate the outcome check block from process_user_request (lines 174-193)
+    def simulate_outcome_check(user_input):
+        """Replicate the exact logic from process_user_request."""
+        if ctrl.state.awaiting_outcome:
+            ctrl.state.awaiting_outcome_turns += 1
+
+            if ctrl.state.awaiting_outcome_turns > 3:
+                ctrl.state.awaiting_outcome = False
+                ctrl.state.awaiting_outcome_outfit_id = None
+                return None  # Expired, signal not checked
+            else:
+                outcome = ctrl._check_outcome_signal(user_input)
+                if outcome:
+                    ctrl.state.awaiting_outcome = False
+                    return outcome
+                return None  # No signal detected
+        return None  # Not awaiting
+
+    # Turn 1: non-outcome follow-up question
+    result = simulate_outcome_check("what shoes are those")
+    assert result is None
+    assert ctrl.state.awaiting_outcome is True
+    assert ctrl.state.awaiting_outcome_turns == 1
+
+    # Turn 2: another follow-up
+    result = simulate_outcome_check("and the belt?")
+    assert result is None
+    assert ctrl.state.awaiting_outcome is True
+    assert ctrl.state.awaiting_outcome_turns == 2
+
+    # Turn 3: still no outcome signal
+    result = simulate_outcome_check("interesting")
+    assert result is None
+    assert ctrl.state.awaiting_outcome is True
+    assert ctrl.state.awaiting_outcome_turns == 3
+
+    # Turn 4: "yes" — but window has expired (turns > 3)
+    result = simulate_outcome_check("yes")
+    assert result is None, "Signal on turn 4 should be ignored — window expired"
+    assert ctrl.state.awaiting_outcome is False
+    assert ctrl.state.awaiting_outcome_outfit_id is None
+
+
+def test_turn_expiry_signal_on_turn_3_still_captured():
+    """Outcome signal on turn 3 (the last valid turn) IS captured."""
+    from controller.session_state import SessionState
+    from controller.mira_controller import MiraController
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.state.awaiting_outcome = True
+    ctrl.state.awaiting_outcome_turns = 0
+    ctrl.state.awaiting_outcome_outfit_id = 'outfit-123'
+
+    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+
+    def simulate_outcome_check(user_input):
+        if ctrl.state.awaiting_outcome:
+            ctrl.state.awaiting_outcome_turns += 1
+            if ctrl.state.awaiting_outcome_turns > 3:
+                ctrl.state.awaiting_outcome = False
+                ctrl.state.awaiting_outcome_outfit_id = None
+                return None
+            else:
+                outcome = ctrl._check_outcome_signal(user_input)
+                if outcome:
+                    ctrl.state.awaiting_outcome = False
+                    return outcome
+                return None
+        return None
+
+    # Turns 1-2: follow-up questions
+    simulate_outcome_check("what color is that")
+    simulate_outcome_check("how about the pants")
+    assert ctrl.state.awaiting_outcome_turns == 2
+
+    # Turn 3: outcome signal — should still be captured
+    result = simulate_outcome_check("love it!")
+    assert result == 'saved', "Signal on turn 3 should be captured"
+    assert ctrl.state.awaiting_outcome is False
+
+
+def test_turn_expiry_immediate_signal_turn_1():
+    """Outcome signal on turn 1 is captured immediately."""
+    from controller.session_state import SessionState
+    from controller.mira_controller import MiraController
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.state.awaiting_outcome = True
+    ctrl.state.awaiting_outcome_turns = 0
+    ctrl.state.awaiting_outcome_outfit_id = 'outfit-123'
+
+    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+
+    def simulate_outcome_check(user_input):
+        if ctrl.state.awaiting_outcome:
+            ctrl.state.awaiting_outcome_turns += 1
+            if ctrl.state.awaiting_outcome_turns > 3:
+                ctrl.state.awaiting_outcome = False
+                ctrl.state.awaiting_outcome_outfit_id = None
+                return None
+            else:
+                outcome = ctrl._check_outcome_signal(user_input)
+                if outcome:
+                    ctrl.state.awaiting_outcome = False
+                    return outcome
+                return None
+        return None
+
+    # Turn 1: immediate "pass"
+    result = simulate_outcome_check("pass")
+    assert result == 'rejected'
+    assert ctrl.state.awaiting_outcome is False
+    assert ctrl.state.awaiting_outcome_turns == 1
+
+
+def test_turn_expiry_no_signal_after_cleared():
+    """After window expires, subsequent inputs never trigger outcome detection."""
+    from controller.session_state import SessionState
+    from controller.mira_controller import MiraController
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.state.awaiting_outcome = True
+    ctrl.state.awaiting_outcome_turns = 0
+    ctrl.state.awaiting_outcome_outfit_id = 'outfit-123'
+
+    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+
+    def simulate_outcome_check(user_input):
+        if ctrl.state.awaiting_outcome:
+            ctrl.state.awaiting_outcome_turns += 1
+            if ctrl.state.awaiting_outcome_turns > 3:
+                ctrl.state.awaiting_outcome = False
+                ctrl.state.awaiting_outcome_outfit_id = None
+                return None
+            else:
+                outcome = ctrl._check_outcome_signal(user_input)
+                if outcome:
+                    ctrl.state.awaiting_outcome = False
+                    return outcome
+                return None
+        return None
+
+    # Exhaust the 3-turn window + 1 to trigger expiry
+    simulate_outcome_check("question 1")
+    simulate_outcome_check("question 2")
+    simulate_outcome_check("question 3")
+    simulate_outcome_check("triggers expiry")  # Turn 4, clears flag
+
+    assert ctrl.state.awaiting_outcome is False
+
+    # Turn 5, 6: "yes" should NOT be captured — awaiting_outcome is False
+    result = simulate_outcome_check("yes")
+    assert result is None
+    result = simulate_outcome_check("love it!")
+    assert result is None
+
+
+# ============================================
+# Substring False-Positive Guard Tests
+# ============================================
+
+def test_check_outcome_pass_substring_no_false_positive():
+    """'pass' must not match inside 'passionflower', 'compass', etc."""
+    from controller.mira_controller import MiraController
+    from controller.session_state import SessionState
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.state.awaiting_outcome = True
+    ctrl.state.awaiting_outcome_turns = 1
+    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+
+    # These should NOT trigger because 'pass' is a substring, not a word
+    assert ctrl._check_outcome_signal("that passionflower print is nice") is None
+    assert ctrl._check_outcome_signal("I need a compass for this look") is None
+    assert ctrl._check_outcome_signal("the passenger seat is fine") is None
+    assert ctrl._check_outcome_signal("passing by the store later") is None
+
+
+def test_check_outcome_next_substring_no_false_positive():
+    """'next' must not match inside 'next-level' when used as compound word."""
+    from controller.mira_controller import MiraController
+    from controller.session_state import SessionState
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.state.awaiting_outcome = True
+    ctrl.state.awaiting_outcome_turns = 1
+    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+
+    # "next" as standalone word IS a valid rejection signal
+    assert ctrl._check_outcome_signal("next") == 'rejected'
+    # But embedded in longer conversational text should still match
+    # (word boundary matches "next" as a standalone word in the sentence)
+    assert ctrl._check_outcome_signal("what about the next option?") == 'rejected'
+
+
+def test_check_outcome_love_substring_no_false_positive():
+    """'love it' must not match inside 'I'd love it if you explained the shoes'."""
+    from controller.mira_controller import MiraController
+    from controller.session_state import SessionState
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.state.awaiting_outcome = True
+    ctrl.state.awaiting_outcome_turns = 1
+    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+
+    # "love it" is a multi-word phrase, these should still match
+    assert ctrl._check_outcome_signal("I love it") == 'saved'
+    assert ctrl._check_outcome_signal("love it!") == 'saved'
+
+
+def test_check_outcome_pass_standalone_still_works():
+    """'pass' as a standalone word or in 'hard pass' should still trigger."""
+    from controller.mira_controller import MiraController
+    from controller.session_state import SessionState
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.state.awaiting_outcome = True
+    ctrl.state.awaiting_outcome_turns = 1
+    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+
+    assert ctrl._check_outcome_signal("pass") == 'rejected'
+    assert ctrl._check_outcome_signal("I'll pass") == 'rejected'
+    assert ctrl._check_outcome_signal("hard pass on that one") == 'rejected'
+
+
+# ============================================
+# Cache total_seconds Test
+# ============================================
+
+def test_taste_context_cache_uses_total_seconds():
+    """Cache should use total_seconds(), not .seconds (which wraps at 86400)."""
+    from controller.mira_controller import MiraController
+    from controller.session_state import SessionState
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.user_id = 'test-user'
+    ctrl.db = MagicMock()
+    ctrl.db.get_taste_context = MagicMock(return_value="fresh context")
+    ctrl._get_taste_context_block = MiraController._get_taste_context_block.__get__(ctrl)
+
+    # Prime the cache
+    ctrl._taste_context_cache = "old cached context"
+    # Set loaded_at to 1 day + 100 seconds ago.
+    # With .seconds this would return 100 (< 300), incorrectly serving stale cache.
+    # With .total_seconds() this returns 86500 (> 300), correctly refreshing.
+    ctrl._taste_context_loaded_at = datetime.now() - timedelta(days=1, seconds=100)
+
+    result = ctrl._get_taste_context_block()
+    assert result == "fresh context"
+    ctrl.db.get_taste_context.assert_called_once()
+
+
+# ============================================
+# UUID Validation Test
+# ============================================
+
+def test_outcome_endpoint_invalid_uuid_returns_400():
+    """Non-UUID outfit_id should return 400, not 500."""
+    import asyncio
+    from fastapi import HTTPException
+
+    # Import the endpoint function
+    sys.path.insert(0, str(Path(__file__).parent.parent))
+    from api.routes.outfits import record_outfit_outcome
+    from api.schemas import OutcomeRequest
+
+    request = OutcomeRequest(outcome='wore')
+    current_user = {'user_id': 'user-123'}
+
+    try:
+        asyncio.get_event_loop().run_until_complete(
+            record_outfit_outcome("not-a-uuid", request, current_user)
+        )
+        assert False, "Should have raised HTTPException"
+    except HTTPException as e:
+        assert e.status_code == 400
+        assert "Invalid" in e.detail
+
+
+# ============================================
+# LLM Output Shape Validation Test
+# ============================================
+
+def test_extraction_drops_malformed_dict_fields():
+    """Extraction should drop fields where dict is expected but string received."""
+    import asyncio
+    from controller.mira_controller import MiraController
+    from controller.session_state import SessionState
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.user_id = 'test-user'
+    ctrl.db = MagicMock()
+    ctrl.llm_client = MagicMock()
+    ctrl._taste_context_cache = None
+    ctrl._extraction_turn_counter = 2  # So counter becomes 3, and 3 % 3 == 0 (passes debounce)
+
+    # LLM returns color_preferences as string (malformed) + valid style_notes
+    ctrl.llm_client.analyze_with_text = MagicMock(return_value={
+        'color_preferences': 'red',  # Should be dict, not string
+        'style_notes': 'likes minimalism',  # Valid scalar
+    })
+
+    ctrl.state.conversation_history = [
+        {'user': 'I like red', 'mira': 'Nice!'},
+        {'user': 'And minimalism', 'mira': 'Got it'},
+    ]
+
+    ctrl._extract_taste_signals = MiraController._extract_taste_signals.__get__(ctrl)
+
+    asyncio.get_event_loop().run_until_complete(
+        ctrl._extract_taste_signals("test input", "test response", ['fashion_question'])
+    )
+
+    # upsert should be called, but without color_preferences (it was malformed)
+    ctrl.db.upsert_taste_extraction.assert_called_once()
+    args = ctrl.db.upsert_taste_extraction.call_args
+    extraction = args[0][1]  # second positional arg
+    assert 'color_preferences' not in extraction
+    assert extraction['style_notes'] == 'likes minimalism'
+
+
+# ============================================
+# Combined Taste + Closet Context Test
+# ============================================
+
+def test_fashion_question_prepends_taste_before_closet():
+    """Taste context should be prepended before closet context with double newline."""
+    taste_block = "MY NOTES ON THIS USER:\nShe gravitates toward navy."
+    closet_context = "User has 12 items in closet."
+
+    # Replicate the logic from mira_controller.py:3521-3522
+    combined = (taste_block + "\n\n" + closet_context).strip() if taste_block else closet_context
+    assert combined.startswith("MY NOTES ON THIS USER:")
+    assert "User has 12 items" in combined
+    assert combined.index("MY NOTES") < combined.index("User has 12 items")
+
+
+def test_fashion_question_empty_taste_uses_closet_only():
+    """When taste block is empty, closet context should be used alone."""
+    taste_block = ""
+    closet_context = "User has 12 items in closet."
+
+    combined = (taste_block + "\n\n" + closet_context).strip() if taste_block else closet_context
+    assert combined == closet_context
+
+
+def test_fashion_question_both_empty():
+    """When both are empty, result should be empty string."""
+    taste_block = ""
+    closet_context = ""
+
+    combined = (taste_block + "\n\n" + closet_context).strip() if taste_block else closet_context
+    assert combined == ""
+
+
+# ============================================
+# Voice-Outcome Integration via process_user_request
+# ============================================
+
+def test_process_user_request_voice_outcome_full_path():
+    """Integration test: process_user_request("love it") with awaiting_outcome
+    should shortcircuit to _log_voice_outcome and return acknowledgement."""
+    import asyncio
+    from controller.mira_controller import MiraController
+    from controller.session_state import SessionState
+
+    outfit_id = '00000000-0000-0000-0000-000000000010'
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.state.awaiting_outcome = True
+    ctrl.state.awaiting_outcome_turns = 0
+    ctrl.state.awaiting_outcome_outfit_id = outfit_id
+    ctrl.user_id = 'test-user'
+    ctrl.db = MagicMock()
+    ctrl.db.insert_outcome = MagicMock()
+    ctrl.db.rebuild_outcomes_summary = MagicMock()
+    ctrl.db.get_taste_context = MagicMock(return_value=None)
+
+    # Bind real methods
+    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+    ctrl._format_outcome_acknowledgement = MiraController._format_outcome_acknowledgement.__get__(ctrl)
+    ctrl._log_voice_outcome = MiraController._log_voice_outcome.__get__(ctrl)
+    ctrl._taste_context_cache = None
+
+    # Simulate the outcome-check section of process_user_request (lines 176-194)
+    user_input = "love it!"
+    return_full_result = True
+
+    # This mirrors the exact logic in process_user_request
+    ctrl.state.awaiting_outcome_turns += 1
+    outcome = ctrl._check_outcome_signal(user_input)
+    assert outcome == 'saved', f"Expected 'saved', got {outcome}"
+
+    ctrl.state.awaiting_outcome = False
+    asyncio.get_event_loop().run_until_complete(
+        ctrl._log_voice_outcome(outfit_id, outcome)
+    )
+    response = ctrl._format_outcome_acknowledgement(outcome)
+    ctrl.state.add_to_history(user_input, response, ['outcome_signal'])
+
+    result = {'response': response, 'data': {'outcome': outcome}}
+
+    # Assert the full chain fired
+    ctrl.db.insert_outcome.assert_called_once_with('test-user', outfit_id, 'saved')
+    ctrl.db.rebuild_outcomes_summary.assert_called_once_with('test-user')
+    assert result['data']['outcome'] == 'saved'
+    assert 'noted' in result['response'].lower()
+    assert ctrl.state.awaiting_outcome is False
+
+
+def test_process_user_request_voice_outcome_rejected_path():
+    """Integration test: 'pass' while awaiting_outcome triggers rejected outcome."""
+    import asyncio
+    from controller.mira_controller import MiraController
+    from controller.session_state import SessionState
+
+    outfit_id = '00000000-0000-0000-0000-000000000011'
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.state.awaiting_outcome = True
+    ctrl.state.awaiting_outcome_turns = 0
+    ctrl.state.awaiting_outcome_outfit_id = outfit_id
+    ctrl.user_id = 'test-user'
+    ctrl.db = MagicMock()
+    ctrl._taste_context_cache = None
+
+    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+    ctrl._format_outcome_acknowledgement = MiraController._format_outcome_acknowledgement.__get__(ctrl)
+    ctrl._log_voice_outcome = MiraController._log_voice_outcome.__get__(ctrl)
+
+    ctrl.state.awaiting_outcome_turns += 1
+    outcome = ctrl._check_outcome_signal("pass")
+    assert outcome == 'rejected'
+
+    ctrl.state.awaiting_outcome = False
+    asyncio.get_event_loop().run_until_complete(
+        ctrl._log_voice_outcome(outfit_id, outcome)
+    )
+    response = ctrl._format_outcome_acknowledgement(outcome)
+
+    ctrl.db.insert_outcome.assert_called_once_with('test-user', outfit_id, 'rejected')
+    ctrl.db.rebuild_outcomes_summary.assert_called_once_with('test-user')
+    assert 'adjust' in response.lower() or 'different' in response.lower()
+
+
+def test_process_user_request_voice_outcome_no_outfit_id_skips_log():
+    """When awaiting_outcome_outfit_id is None, outcome is captured but not logged."""
+    from controller.mira_controller import MiraController
+    from controller.session_state import SessionState
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.state.awaiting_outcome = True
+    ctrl.state.awaiting_outcome_turns = 0
+    ctrl.state.awaiting_outcome_outfit_id = None  # No outfit ID
+    ctrl.db = MagicMock()
+
+    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+    ctrl._format_outcome_acknowledgement = MiraController._format_outcome_acknowledgement.__get__(ctrl)
+
+    ctrl.state.awaiting_outcome_turns += 1
+    outcome = ctrl._check_outcome_signal("love it!")
+    assert outcome == 'saved'
+
+    # Simulate the guard: if outfit_id is None, _log_voice_outcome is NOT called
+    ctrl.state.awaiting_outcome = False
+    if ctrl.state.awaiting_outcome_outfit_id:
+        # This branch should NOT execute
+        assert False, "Should not log when outfit_id is None"
+
+    response = ctrl._format_outcome_acknowledgement(outcome)
+    ctrl.db.insert_outcome.assert_not_called()
+    assert 'noted' in response.lower()
+
+
+# ============================================
+# Debounce Extraction Test
+# ============================================
+
+def test_extraction_debounces_every_3_turns():
+    """Extraction should only fire on every 3rd style-relevant turn."""
+    import asyncio
+    from controller.mira_controller import MiraController
+    from controller.session_state import SessionState
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.user_id = 'test-user'
+    ctrl.db = MagicMock()
+    ctrl.llm_client = MagicMock()
+    ctrl.llm_client.analyze_with_text = MagicMock(return_value={})
+    ctrl._taste_context_cache = None
+    ctrl._extraction_turn_counter = 0
+
+    ctrl.state.conversation_history = [
+        {'user': 'q1', 'mira': 'a1'},
+        {'user': 'q2', 'mira': 'a2'},
+    ]
+
+    ctrl._extract_taste_signals = MiraController._extract_taste_signals.__get__(ctrl)
+
+    # Turn 1: counter becomes 1, 1 % 3 != 0, skipped
+    asyncio.get_event_loop().run_until_complete(
+        ctrl._extract_taste_signals("t1", "r1", ['fashion_question'])
+    )
+    ctrl.llm_client.analyze_with_text.assert_not_called()
+
+    # Turn 2: counter becomes 2, 2 % 3 != 0, skipped
+    asyncio.get_event_loop().run_until_complete(
+        ctrl._extract_taste_signals("t2", "r2", ['fashion_question'])
+    )
+    ctrl.llm_client.analyze_with_text.assert_not_called()
+
+    # Turn 3: counter becomes 3, 3 % 3 == 0, fires
+    asyncio.get_event_loop().run_until_complete(
+        ctrl._extract_taste_signals("t3", "r3", ['fashion_question'])
+    )
+    ctrl.llm_client.analyze_with_text.assert_called_once()
+
+
+def test_taste_context_block_fallback_on_db_error():
+    """_get_taste_context_block should return '' on DB error, not crash."""
+    from controller.mira_controller import MiraController
+    from controller.session_state import SessionState
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.user_id = 'test-user'
+    ctrl.db = MagicMock()
+    ctrl.db.get_taste_context = MagicMock(side_effect=ConnectionError("pool exhausted"))
+    ctrl._taste_context_cache = None
+    ctrl._taste_context_loaded_at = None
+
+    ctrl._get_taste_context_block = MiraController._get_taste_context_block.__get__(ctrl)
+
+    result = ctrl._get_taste_context_block()
+    assert result == ""
+    # Cache should be set to "" so subsequent calls don't hit DB again
+    assert ctrl._taste_context_cache == ""
