@@ -40,24 +40,21 @@ export function OnboardingScreen() {
   const totalOnboardingSteps = 2; // Steps 1 and 2
 
   const finishOnboarding = async () => {
-    // Await server confirmation with retry (3 attempts, exponential backoff)
-    let attempts = 0;
-    while (attempts < 3) {
-      try {
-        await onboardingService.completeOnboarding();
-        break;
-      } catch (err) {
-        attempts++;
-        if (attempts >= 3) {
-          // After 3 failures, proceed anyway — local state will be set
-          // and the server will be updated on next app launch via AuthContext
-          break;
-        }
-        await new Promise(r => setTimeout(r, 1000 * attempts)); // 1s, 2s backoff
-      }
-    }
+    // Navigate immediately — don't block UX on network
     await setHasCompletedOnboarding(true);
     navigation.replace('Main', { screen: 'Live' });
+
+    // Sync server in background with retry (best-effort)
+    (async () => {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          await onboardingService.completeOnboarding();
+          return;
+        } catch {
+          if (attempt < 3) await new Promise(r => setTimeout(r, 1000 * attempt));
+        }
+      }
+    })();
   };
 
   // --- Auth handlers ---
@@ -158,12 +155,8 @@ export function OnboardingScreen() {
                   Alert.alert('Enter your email', 'Please enter your email address first, then tap Forgot Password.');
                   return;
                 }
-                try {
-                  await authService.forgotPassword(authEmail.trim());
-                  Alert.alert('Check your email', 'If an account exists for that email, we sent a password reset link.');
-                } catch {
-                  Alert.alert('Check your email', 'If an account exists for that email, we sent a password reset link.');
-                }
+                await authService.forgotPassword(authEmail.trim()).catch(() => {});
+                Alert.alert('Check your email', 'If an account exists for that email, we sent a password reset link.');
               }}
               className="mt-2 self-end"
             >

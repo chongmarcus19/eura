@@ -19,19 +19,7 @@ let accessToken: string | null = null;
 let refreshToken: string | null = null;
 
 // Mutex for token refresh — prevents concurrent 401s from racing
-let isRefreshing = false;
-let refreshSubscribers: Array<(token: string) => void> = [];
-
-function onTokenRefreshed(newToken: string) {
-  refreshSubscribers.forEach(cb => cb(newToken));
-  refreshSubscribers = [];
-}
-
-function waitForRefresh(): Promise<string> {
-  return new Promise(resolve => {
-    refreshSubscribers.push(resolve);
-  });
-}
+let refreshPromise: Promise<string> | null = null;
 
 /**
  * Initialize tokens from storage
@@ -172,9 +160,38 @@ async function request<T>(
 
       // Handle 401 Unauthorized - token might be expired
       if (error.response.status === 401 && requireAuth) {
-        // If another request is already refreshing, wait for it
-        if (isRefreshing) {
-          const newToken = await waitForRefresh();
+        // If no refresh in flight, start one; otherwise piggyback on it.
+        // refreshPromise is shared: all concurrent 401s await the same
+        // promise, which resolves with the new token or rejects on failure.
+        if (!refreshPromise) {
+          refreshPromise = (async () => {
+            const refreshTokenValue = await AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
+            if (!refreshTokenValue) {
+              await clearTokens();
+              throw new ApiError('Authentication required', 401, 'AUTH_REQUIRED');
+            }
+
+            const refreshResponse = await axiosClient.post('/auth/refresh', {
+              refreshToken: refreshTokenValue,
+            });
+
+            const tokens = refreshResponse.data?.data || refreshResponse.data;
+
+            if (!tokens.accessToken || !tokens.refreshToken) {
+              await clearTokens();
+              throw new ApiError('Token refresh failed', 401, 'AUTH_REFRESH_FAILED');
+            }
+
+            await setTokens(tokens.accessToken, tokens.refreshToken);
+            return tokens.accessToken as string;
+          })().finally(() => {
+            refreshPromise = null;
+          });
+        }
+
+        try {
+          const newToken = await refreshPromise;
+          // Retry the original request with new token
           const retryResponse = await axiosClient.request({
             method,
             url,
@@ -186,51 +203,10 @@ async function request<T>(
             return retryData.data as T;
           }
           return retryData as T;
-        }
-
-        isRefreshing = true;
-        try {
-          const refreshTokenValue = await AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
-          if (!refreshTokenValue) {
-            await clearTokens();
-            throw new ApiError('Authentication required', 401, 'AUTH_REQUIRED');
-          }
-
-          const refreshResponse = await axiosClient.post('/auth/refresh', {
-            refreshToken: refreshTokenValue,
-          });
-
-          const tokens = refreshResponse.data?.data || refreshResponse.data;
-
-          if (!tokens.accessToken || !tokens.refreshToken) {
-            await clearTokens();
-            throw new ApiError('Token refresh failed', 401, 'AUTH_REFRESH_FAILED');
-          }
-
-          await setTokens(tokens.accessToken, tokens.refreshToken);
-
-          // Notify all waiting requests
-          onTokenRefreshed(tokens.accessToken);
-
-          // Retry the original request with new token
-          const retryResponse = await axiosClient.request({
-            method,
-            url,
-            data: body,
-            headers: { ...requestHeaders, 'Authorization': `Bearer ${tokens.accessToken}` },
-          });
-
-          const retryData = retryResponse.data;
-          if (retryData && typeof retryData === 'object' && 'data' in retryData) {
-            return retryData.data as T;
-          }
-          return retryData as T;
         } catch (refreshError) {
-          refreshSubscribers = [];
+          if (refreshError instanceof ApiError) throw refreshError;
           await clearTokens();
           throw new ApiError('Session expired. Please log in again.', 401, 'AUTH_SESSION_EXPIRED');
-        } finally {
-          isRefreshing = false;
         }
       }
 
