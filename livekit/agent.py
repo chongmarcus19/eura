@@ -262,8 +262,8 @@ async def entrypoint(ctx: JobContext):
         is_collecting = False
         is_processing = False  # Lock to prevent concurrent request processing
         # Buffer recent frames to capture speech that started just before VAD detected it
-        frame_buffer = deque(maxlen=BUFFER_SIZE)
         BUFFER_SIZE = 75  # ~750ms of frames at 100fps - generous buffer for sentence starts
+        frame_buffer = deque(maxlen=BUFFER_SIZE)
         
         # Create tasks for audio feeding and VAD processing
         async def feed_audio():

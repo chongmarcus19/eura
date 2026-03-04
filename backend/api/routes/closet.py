@@ -830,14 +830,24 @@ async def delete_item(
             detail="Access denied"
         )
 
-    db.delete_item(item_id, user_id=current_user["user_id"])
+    try:
+        db.delete_item(item_id, user_id=current_user["user_id"])
+    except Exception as e:
+        # FK RESTRICT violation — item is referenced by an outfit
+        if "violates foreign key constraint" in str(e):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This item is used in one or more outfits. Remove it from those outfits first, or archive it instead.",
+                headers={"X-Error-Code": "ITEM_IN_USE"}
+            )
+        raise
 
     # Invalidate caches for this user's closet
     bump_closet_version(current_user["user_id"])
     gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
-    
+
     logger.info(f"Item deleted: {item_id}")
-    
+
     return {
         "success": True,
         "message": "Item deleted successfully"
