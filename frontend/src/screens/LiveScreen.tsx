@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Image, Alert, Animated as RNAnimated } from 'react-native';
+import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Animated as RNAnimated } from 'react-native';
+import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Camera, CameraView } from 'expo-camera';
 import { Track } from 'livekit-client';
@@ -918,7 +919,7 @@ export function LiveScreen() {
                         width: '100%',
                         height: '100%',
                       }}
-                      resizeMode="cover"
+                      contentFit="cover"
                     />
                   </View>
                   <Text
@@ -963,7 +964,7 @@ export function LiveScreen() {
                       width: '100%',
                       height: '100%',
                     }}
-                    resizeMode="contain"
+                    contentFit="contain"
                   />
                 </View>
               </View>

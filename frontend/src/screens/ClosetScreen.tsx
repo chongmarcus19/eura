@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Pressable, TextInput, ActivityIndicator, RefreshControl, Image, Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Pressable, TextInput, ActivityIndicator, RefreshControl, Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import { Image } from 'expo-image';
+import { ClosetSkeleton } from '../components/Skeleton';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, useFocusEffect } from '@react-navigation/native';
 import { Menu, Filter, Heart, Plus, ChevronDown, X, Camera, AlertCircle, ImageIcon } from 'lucide-react-native';
@@ -489,14 +491,7 @@ export function ClosetScreen() {
           }
         >
           {/* Loading State */}
-          {isLoading && (
-            <View className="flex-1 items-center justify-center py-20">
-              <ActivityIndicator size="large" color={colors.primary} />
-              <Text style={{ color: colors.mutedForeground }} className="mt-4">
-                Loading your closet...
-              </Text>
-            </View>
-          )}
+          {isLoading && <ClosetSkeleton />}
 
           {/* Error State */}
           {error && !isLoading && (
@@ -555,7 +550,7 @@ export function ClosetScreen() {
                             }
                           }}
                           style={{ width: '100%', height: '100%' }}
-                          resizeMode="cover"
+                          contentFit="cover"
                         />
                       ) : (
                         <>
@@ -733,7 +728,7 @@ export function ClosetScreen() {
                   <Image
                     source={{ uri: selectedImage }}
                     style={{ width: '100%', height: '100%' }}
-                    resizeMode="cover"
+                    contentFit="cover"
                   />
                   <View 
                     style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}
@@ -829,7 +824,7 @@ export function ClosetScreen() {
                           }
                         }}
                         style={{ width: '100%', height: '100%' }}
-                        resizeMode="cover"
+                        contentFit="cover"
                       />
                     ) : (
                       <View className="flex-1 items-center justify-center">

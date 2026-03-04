@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, Image, Alert, Modal, StyleSheet, StatusBar } from 'react-native';
+import { View, Text, TouchableOpacity, Alert, Modal, StyleSheet, StatusBar } from 'react-native';
+import { Image } from 'expo-image';
 import { ScrollView } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import * as ImagePicker from 'expo-image-picker';
@@ -251,8 +252,8 @@ export function ColorPaletteStep({ onComplete, onManualSelect }: ColorPaletteSte
           <View className="items-center mb-6">
             <Image
               source={{ uri: selfieUri }}
-              className="w-48 h-64 rounded-2xl"
-              resizeMode="cover"
+              style={{ width: 192, height: 256, borderRadius: 16 }}
+              contentFit="cover"
             />
             <TouchableOpacity onPress={handleTryDifferent} className="mt-3">
               <Text className="text-[#A2A7F2] font-medium">Try a different photo</Text>

@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Pressable, TextInput, Alert, ActivityIndicator, RefreshControl, Image } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Pressable, TextInput, Alert, ActivityIndicator, RefreshControl } from 'react-native';
+import { Image } from 'expo-image';
+import { OutfitLabSkeleton } from '../components/Skeleton';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Menu, Shuffle, Scan, Sparkles, Save, Share, X, Calendar, Plus, AlertCircle, ImageIcon, Trash2 } from 'lucide-react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
@@ -590,14 +592,7 @@ export function OutfitLabScreen() {
           }
         >
           {/* Loading State */}
-          {isLoading && (
-            <View className="flex-1 items-center justify-center py-20">
-              <ActivityIndicator size="large" color={colors.primary} />
-              <Text style={{ color: colors.mutedForeground }} className="mt-4">
-                Loading...
-              </Text>
-            </View>
-          )}
+          {isLoading && <OutfitLabSkeleton />}
 
           {/* Error State */}
           {error && !isLoading && (
@@ -701,7 +696,7 @@ export function OutfitLabScreen() {
                                 }
                               }}
                               style={{ width: '100%', height: '100%' }}
-                              resizeMode="cover"
+                              contentFit="cover"
                             />
                           ) : (
                             <View className="flex-1 items-center justify-center">
@@ -856,7 +851,7 @@ export function OutfitLabScreen() {
                                   }
                                 }}
                                 style={{ width: '100%', height: '100%' }}
-                                resizeMode="cover"
+                                contentFit="cover"
                               />
                             ) : (
                               <View className="flex-1 items-center justify-center">
@@ -942,7 +937,7 @@ export function OutfitLabScreen() {
                                         headers: { Authorization: `Bearer ${getAccessToken()}` },
                                       }}
                                       style={{ width: '100%', height: '100%' }}
-                                      resizeMode="cover"
+                                      contentFit="cover"
                                     />
                                   ) : (
                                     <View className="flex-1 items-center justify-center">
@@ -1076,7 +1071,7 @@ export function OutfitLabScreen() {
                               }
                             }}
                             style={{ width: '100%', height: '100%' }}
-                            resizeMode="cover"
+                            contentFit="cover"
                           />
                         </View>
                       ) : (
@@ -1099,7 +1094,7 @@ export function OutfitLabScreen() {
                                     }
                                   }}
                                   style={{ width: '100%', height: '100%' }}
-                                  resizeMode="cover"
+                                  contentFit="cover"
                                 />
                               ) : (
                                 <View className="flex-1 items-center justify-center">
@@ -1229,7 +1224,7 @@ export function OutfitLabScreen() {
                             }
                           }}
                           style={{ width: '100%', height: '100%' }}
-                          resizeMode="cover"
+                          contentFit="cover"
                         />
                       ) : (
                         <View className="flex-1 items-center justify-center">
@@ -1268,7 +1263,7 @@ export function OutfitLabScreen() {
                               }
                             }}
                             style={{ width: '100%', height: '100%' }}
-                            resizeMode="cover"
+                            contentFit="cover"
                           />
                         ) : (
                           <View className="flex-1 items-center justify-center">
@@ -1374,7 +1369,7 @@ export function OutfitLabScreen() {
                             headers: { Authorization: `Bearer ${getAccessToken()}` },
                           }}
                           style={{ width: 48, height: 48 }}
-                          resizeMode="cover"
+                          contentFit="cover"
                         />
                       ) : (
                         <View className="flex-1 items-center justify-center">
@@ -1443,7 +1438,7 @@ export function OutfitLabScreen() {
                 <Image
                   source={{ uri: visualizationImage }}
                   style={{ width: '100%', aspectRatio: 1 }}
-                  resizeMode="contain"
+                  contentFit="contain"
                 />
               </View>
             )}

@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, FlatList, Image, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, FlatList, StyleSheet } from 'react-native';
+import { Image } from 'expo-image';
 import Animated, { FadeIn, FadeOut, FadeInDown } from 'react-native-reanimated';
 import { X, Plus } from 'lucide-react-native';
 import { CapturedPhoto } from '../hooks/useAddMode';
