@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Alert, AppState } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Alert, AppState, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { Menu, ChevronRight, Sparkles, Archive, Mic, AlertCircle, LogOut } from 'lucide-react-native';
@@ -484,6 +484,7 @@ export function ProfileScreen() {
                   </View>
                 </View>
                 <TouchableOpacity
+                  onPress={() => Alert.alert('Coming Soon', 'Preference management is coming in a future update.')}
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center justify-between p-4 rounded-xl"
                 >
@@ -573,6 +574,7 @@ export function ProfileScreen() {
               <Text style={{ color: colors.foreground }} className="font-semibold mb-3">Privacy</Text>
               <View className="gap-2">
                 <TouchableOpacity
+                  onPress={() => Alert.alert('Coming Soon', 'Data management is coming in a future update.')}
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center justify-between p-4 rounded-xl"
                 >
@@ -580,6 +582,7 @@ export function ProfileScreen() {
                   <ChevronRight size={20} color={colors.foreground} />
                 </TouchableOpacity>
                 <TouchableOpacity
+                  onPress={() => Linking.openSettings().catch(() => Alert.alert('Error', 'Unable to open device settings.'))}
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center justify-between p-4 rounded-xl"
                 >
@@ -591,6 +594,7 @@ export function ProfileScreen() {
 
             {/* Edit Profile Button */}
             <TouchableOpacity
+              onPress={() => Alert.alert('Coming Soon', 'Profile editing is coming in a future update.')}
               style={{ backgroundColor: colors.primary }}
               className="w-full rounded-full h-12 mb-4 items-center justify-center"
             >

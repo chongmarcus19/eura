@@ -123,6 +123,19 @@ def get_closet_items(
     return items
 
 
+def count_active_items(user_id: str) -> int:
+    """Return the number of ACTIVE closet items via a lightweight DB count query."""
+    db = _get_db()
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT COUNT(*) FROM closet_items WHERE user_id = %s AND lifecycle_state = 'ACTIVE'",
+            (user_id,)
+        )
+        result = cursor.fetchone()
+        return result['count'] if result else 0
+
+
 def get_matching_items(
     user_id: str,
     target_embedding: List[float],

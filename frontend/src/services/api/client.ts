@@ -14,9 +14,11 @@ const axiosClient = axios.create({
   headers: DEFAULT_HEADERS,
 });
 
-// Token storage for current session
+// Token storage for current session (refresh token is read from AsyncStorage on demand)
 let accessToken: string | null = null;
-let refreshToken: string | null = null;
+
+// Mutex for token refresh — prevents concurrent 401s from racing
+let refreshPromise: Promise<string> | null = null;
 
 /**
  * Initialize tokens from storage
@@ -24,7 +26,6 @@ let refreshToken: string | null = null;
 export async function initializeTokens(): Promise<void> {
   try {
     accessToken = await AsyncStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
-    refreshToken = await AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
   } catch (error) {
     console.error('Error loading tokens:', error);
   }
@@ -35,7 +36,6 @@ export async function initializeTokens(): Promise<void> {
  */
 export async function setTokens(access: string, refresh: string): Promise<void> {
   accessToken = access;
-  refreshToken = refresh;
   try {
     await AsyncStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, access);
     await AsyncStorage.setItem(STORAGE_KEYS.REFRESH_TOKEN, refresh);
@@ -49,7 +49,6 @@ export async function setTokens(access: string, refresh: string): Promise<void> 
  */
 export async function clearTokens(): Promise<void> {
   accessToken = null;
-  refreshToken = null;
   try {
     await AsyncStorage.removeItem(STORAGE_KEYS.ACCESS_TOKEN);
     await AsyncStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN);
@@ -157,46 +156,51 @@ async function request<T>(
 
       // Handle 401 Unauthorized - token might be expired
       if (error.response.status === 401 && requireAuth) {
-        console.log('[API] 401 Unauthorized, attempting token refresh...');
+        // If no refresh in flight, start one; otherwise piggyback on it.
+        // refreshPromise is shared: all concurrent 401s await the same
+        // promise, which resolves with the new token or rejects on failure.
+        if (!refreshPromise) {
+          refreshPromise = (async () => {
+            const refreshTokenValue = await AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
+            if (!refreshTokenValue) {
+              await clearTokens();
+              throw new ApiError('Authentication required', 401, 'AUTH_REQUIRED');
+            }
+
+            const refreshResponse = await axiosClient.post('/auth/refresh', {
+              refreshToken: refreshTokenValue,
+            });
+
+            const tokens = refreshResponse.data?.data || refreshResponse.data;
+
+            if (!tokens.accessToken || !tokens.refreshToken) {
+              await clearTokens();
+              throw new ApiError('Token refresh failed', 401, 'AUTH_REFRESH_FAILED');
+            }
+
+            await setTokens(tokens.accessToken, tokens.refreshToken);
+            return tokens.accessToken as string;
+          })().finally(() => {
+            refreshPromise = null;
+          });
+        }
 
         try {
-          const refreshTokenValue = await AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
-          if (!refreshTokenValue) {
-            console.log('[API] No refresh token available');
-            await clearTokens();
-            throw new ApiError('Authentication required', 401, 'AUTH_REQUIRED');
-          }
-
-          const refreshResponse = await axiosClient.post('/auth/refresh', {
-            refreshToken: refreshTokenValue,
-          });
-
-          const tokens = refreshResponse.data?.data || refreshResponse.data;
-
-          if (!tokens.accessToken || !tokens.refreshToken) {
-            console.error('[API] Invalid refresh response:', refreshResponse.data);
-            await clearTokens();
-            throw new ApiError('Token refresh failed', 401, 'AUTH_REFRESH_FAILED');
-          }
-
-          await setTokens(tokens.accessToken, tokens.refreshToken);
-          console.log('[API] Token refreshed successfully, retrying request...');
-
+          const newToken = await refreshPromise;
           // Retry the original request with new token
           const retryResponse = await axiosClient.request({
             method,
             url,
             data: body,
-            headers: { ...requestHeaders, 'Authorization': `Bearer ${tokens.accessToken}` },
+            headers: { ...requestHeaders, 'Authorization': `Bearer ${newToken}` },
           });
-
           const retryData = retryResponse.data;
           if (retryData && typeof retryData === 'object' && 'data' in retryData) {
             return retryData.data as T;
           }
           return retryData as T;
         } catch (refreshError) {
-          console.error('[API] Token refresh exception:', refreshError);
+          if (refreshError instanceof ApiError) throw refreshError;
           await clearTokens();
           throw new ApiError('Session expired. Please log in again.', 401, 'AUTH_SESSION_EXPIRED');
         }

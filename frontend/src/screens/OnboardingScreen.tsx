@@ -10,6 +10,7 @@ import { Input } from '../components/ui/Input';
 import { MiraOrb } from '../components/MiraOrb';
 import { RootStackParamList } from '../types/navigation';
 import { useAuth, DEBUG_ALWAYS_SHOW_ONBOARDING } from '../contexts/AuthContext';
+import { authService } from '../services/api/auth.service';
 import { onboardingService } from '../services/api/onboarding.service';
 import { ColorPaletteStep } from '../components/onboarding/ColorPaletteStep';
 import { PinterestStep } from '../components/onboarding/PinterestStep';
@@ -39,12 +40,36 @@ export function OnboardingScreen() {
   const totalOnboardingSteps = 2; // Steps 1 and 2
 
   const finishOnboarding = async () => {
-    // Fire-and-forget: don't block navigation waiting for server response
-    onboardingService.completeOnboarding().catch(err => {
-      console.error('Failed to mark onboarding complete on server:', err);
-    });
+    // Navigate immediately — don't block UX on network
     await setHasCompletedOnboarding(true);
     navigation.replace('Main', { screen: 'Live' });
+
+    // Sync server in background with retry (best-effort)
+    (async () => {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          await onboardingService.completeOnboarding();
+          return;
+        } catch (err) {
+          if (attempt < 3) await new Promise(r => setTimeout(r, 1000 * attempt));
+        }
+      }
+      console.warn('Onboarding server sync failed after 3 attempts — will retry on next launch');
+    })();
+  };
+
+  // Forgot password with in-flight guard
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const handleForgotPassword = async () => {
+    if (!authEmail.trim()) {
+      Alert.alert('Enter your email', 'Please enter your email address first, then tap Forgot Password.');
+      return;
+    }
+    if (forgotLoading) return;
+    setForgotLoading(true);
+    await authService.forgotPassword(authEmail.trim()).catch(() => {});
+    setForgotLoading(false);
+    Alert.alert('Check your email', 'If an account exists for that email, we sent a password reset link.');
   };
 
   // --- Auth handlers ---
@@ -139,9 +164,19 @@ export function OnboardingScreen() {
               </View>
             </View>
 
+            <TouchableOpacity
+              onPress={handleForgotPassword}
+              disabled={forgotLoading}
+              className="mt-2 self-end"
+            >
+              <Text className="text-[#A2A7F2] text-sm font-medium">
+                {forgotLoading ? 'Sending...' : 'Forgot Password?'}
+              </Text>
+            </TouchableOpacity>
+
             <Button
               onPress={handleLogin}
-              className="mt-8 bg-[#A2A7F2] rounded-full h-12"
+              className="mt-4 bg-[#A2A7F2] rounded-full h-12"
               disabled={authLoading}
             >
               {authLoading ? (

@@ -15,7 +15,7 @@ import sys
 backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
-from methods.retrieval import get_matching_items, get_semantic_candidates, get_item_by_id, get_closet_items, get_user_outfits
+from methods.retrieval import get_matching_items, get_semantic_candidates, get_item_by_id, get_closet_items, get_user_outfits, count_active_items
 from methods.rating import score_outfit_from_items
 from services.llm import OpenAIClient
 from services.computer_vision import tones_compatible, load_fashionclip_model, generate_text_embedding
@@ -1602,136 +1602,6 @@ def _load_prompt(prompt_name: str) -> str:
         return f.read()
 
 
-def _extract_outfit_context(user_prompt: str, reference_images: Optional[List[Dict]] = None) -> Dict:
-    """
-    Extract structured context from natural language prompt using OpenAI.
-    
-    Args:
-        user_prompt: User's natural language request
-        reference_images: Optional reference images for visual style extraction
-        
-    Returns:
-        {
-            'occasion': str,
-            'style': str,
-            'formality': str,
-            'mood': str,
-            'season': str,
-            'weather': str,
-            'reference_style': str (if reference provided)
-        }
-    """
-    logger.info(f"Extracting context from prompt: {user_prompt}")
-    
-    try:
-        client = get_openai_client()
-        
-        # If reference images provided, extract visual style first
-        reference_style = None
-        if reference_images:
-            ref = reference_images[0]
-            ref_type = ref.get('type', 'unknown')
-            ref_desc = ref.get('description', 'reference image')
-            ref_data = ref.get('data')
-            
-            logger.info(f"Extracting style from reference: {ref_type} - {ref_desc}")
-            
-            # Build vision prompt based on reference type
-            if ref_type == 'outfit':
-                vision_prompt = """Analyze the outfit in this image and extract key style elements for outfit generation:
-
-1. Overall aesthetic/vibe (e.g., minimalist, streetwear, preppy, edgy)
-2. Color palette (specific colors and combinations)
-3. Formality level (casual, smart-casual, business, formal)
-4. Key style elements (e.g., layering, proportions, textures)
-5. Garment categories present (e.g., hoodie, jeans, sneakers)
-
-Provide a concise style description in 2-3 sentences that captures the essence of this outfit."""
-            
-            elif ref_type == 'inspiration':
-                vision_prompt = f"""This is a style inspiration image ({ref_desc}). Extract the aesthetic and mood for outfit creation:
-
-1. Overall vibe/aesthetic (e.g., vintage, modern, bohemian, athletic)
-2. Color palette and tones
-3. Mood and energy (e.g., relaxed, energetic, elegant, edgy)
-4. Style elements that could translate to clothing
-
-Provide a concise style description in 2-3 sentences."""
-            
-            else:
-                vision_prompt = """Analyze this reference image to extract style elements for outfit generation:
-
-1. Visual aesthetic and mood
-2. Color palette
-3. Style characteristics
-4. How this could inspire an outfit
-
-Provide a concise description in 2-3 sentences."""
-            
-            try:
-                vision_result = client.analyze_with_vision(
-                    prompt=vision_prompt,
-                    images=[ref_data],
-                    max_tokens=200
-                )
-                reference_style = vision_result.get('response', '')
-                logger.info(f"Extracted reference style: {reference_style[:100]}...")
-            except Exception as e:
-                logger.warning(f"Failed to extract reference style: {e}")
-        
-        # Load prompt template
-        prompt_template = _load_prompt("extract_outfit_context")
-        
-        # If we have reference style, modify the prompt to incorporate it
-        if reference_style:
-            # Add reference context to the prompt
-            enhanced_prompt = f"{user_prompt}\n\nREFERENCE STYLE: {reference_style}"
-            prompt = prompt_template.format(user_prompt=enhanced_prompt)
-        else:
-            prompt = prompt_template.format(user_prompt=user_prompt)
-        
-        # Call OpenAI
-        result = client.analyze_with_text(prompt, max_tokens=150, temperature=0.3)
-        
-        # Add reference style to result if present
-        if reference_style:
-            result['reference_style'] = reference_style
-        
-        # If response key exists, it means parsing failed - extract from response
-        if 'response' in result and not all(k in result for k in ['occasion', 'style']):
-            import json
-            import re
-            response_text = result.get('response', '')
-            # Try to extract JSON from markdown code blocks
-            json_match = re.search(r'```json\s*\n(.*?)\n```', response_text, re.DOTALL)
-            if json_match:
-                try:
-                    result = json.loads(json_match.group(1))
-                except:
-                    pass
-        
-        # Validate required fields
-        required_fields = ['occasion', 'style', 'formality', 'mood', 'season', 'weather']
-        for field in required_fields:
-            if field not in result:
-                result[field] = 'Unknown'
-        
-        logger.info(f"Extracted context: {result}")
-        return result
-        
-    except Exception as e:
-        logger.error(f"Failed to extract context: {e}")
-        # Return default context
-        return {
-            'occasion': 'Casual',
-            'style': 'comfortable',
-            'formality': 'casual',
-            'mood': 'relaxed',
-            'season': 'All seasons',
-            'weather': 'Mild'
-        }
-
-
 def suggest_complementary_items(
     seed_item_id: Optional[str] = None,
     seed_embedding: Optional[List[float]] = None,
@@ -3109,7 +2979,16 @@ def create_outfit(
     
     if not user_id or not isinstance(user_id, str):
         return {'error': 'user_id is required and must be a string'}
-    
+
+    # Minimum closet size check — lightweight COUNT query, no row fetching
+    MIN_CLOSET_SIZE = 3
+    active_count = count_active_items(user_id)
+    if active_count < MIN_CLOSET_SIZE:
+        return {
+            'error': f'You need at least {MIN_CLOSET_SIZE} active items in your closet to generate outfits. You currently have {active_count}.',
+            'success': False
+        }
+
     logger.info(f"[USER:{user_id[:8]}] Creating outfit for: '{user_prompt}'")
     
     # Initialize LLM client (cached singleton)

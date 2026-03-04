@@ -60,8 +60,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           } else {
             try {
               const { onboardingService } = await import('../services/api/onboarding.service');
+              const localOnboarding = await AsyncStorage.getItem('hasCompletedOnboarding');
+              const localCompleted = localOnboarding === 'true';
               const serverStatus = await onboardingService.getOnboardingStatus();
-              if (mounted) {
+
+              if (localCompleted && !serverStatus.onboarding_completed) {
+                // Local says done but server disagrees — trust local, re-sync server
+                if (mounted) setHasCompletedOnboardingState(true);
+                onboardingService.completeOnboarding().catch(() => {});
+              } else if (mounted) {
                 setHasCompletedOnboardingState(serverStatus.onboarding_completed);
                 await AsyncStorage.setItem(
                   'hasCompletedOnboarding',

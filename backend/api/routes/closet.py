@@ -12,6 +12,32 @@ import uuid
 import os
 from pathlib import Path
 import sys
+import psycopg2.errors
+
+# Magic byte prefixes for image format validation (Content-Type is client-spoofable)
+_IMAGE_MAGIC = (
+    b'\xFF\xD8\xFF',           # JPEG
+    b'\x89PNG\r\n\x1A\n',     # PNG
+    b'GIF87a',                 # GIF87a
+    b'GIF89a',                 # GIF89a
+)
+
+# HEIC/HEIF ftyp subtypes (must appear at offset 8 after 'ftyp' box at offset 4)
+_HEIF_FTYPES = {b'heic', b'heix', b'hevc', b'hevx', b'mif1'}
+
+
+def _validate_image_bytes(data: bytes) -> bool:
+    """Validate image data by checking magic bytes, not just Content-Type."""
+    for sig in _IMAGE_MAGIC:
+        if data[:len(sig)] == sig:
+            return True
+    # WebP: must be RIFF....WEBP (not just any RIFF container)
+    if len(data) >= 12 and data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        return True
+    # HEIC/HEIF: ftyp box at offset 4, subtype at offset 8
+    if len(data) >= 12 and data[4:8] == b'ftyp' and data[8:12] in _HEIF_FTYPES:
+        return True
+    return False
 
 # Add backend to path
 backend_path = Path(__file__).parent.parent.parent
@@ -528,7 +554,7 @@ async def upload_item(
     Optionally analyzes the image to auto-detect attributes.
     """
     # Validate file type
-    if not file.content_type.startswith('image/'):
+    if not (file.content_type and file.content_type.startswith('image/')):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="File must be an image",
@@ -543,7 +569,15 @@ async def upload_item(
             detail="File too large (max 10MB)",
             headers={"X-Error-Code": "FILE_TOO_LARGE"}
         )
-    
+
+    # Validate actual image bytes (Content-Type is client-spoofable)
+    if not _validate_image_bytes(contents):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File does not appear to be a valid image",
+            headers={"X-Error-Code": "INVALID_IMAGE_DATA"}
+        )
+
     # Map category if provided
     category_mapping = {
         'Tops': 'top',
@@ -802,14 +836,28 @@ async def delete_item(
             detail="Access denied"
         )
 
-    db.delete_item(item_id, user_id=current_user["user_id"])
+    try:
+        deleted = db.delete_item(item_id, user_id=current_user["user_id"])
+    except psycopg2.errors.ForeignKeyViolation:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This item is used in one or more outfits. Remove it from those outfits first, or archive it instead.",
+            headers={"X-Error-Code": "ITEM_IN_USE"}
+        )
+
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Item not found or already deleted",
+            headers={"X-Error-Code": "ITEM_NOT_FOUND"}
+        )
 
     # Invalidate caches for this user's closet
     bump_closet_version(current_user["user_id"])
     gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
-    
+
     logger.info(f"Item deleted: {item_id}")
-    
+
     return {
         "success": True,
         "message": "Item deleted successfully"
@@ -1048,7 +1096,7 @@ async def analyze_image(
     AI-powered image analysis to auto-detect item attributes.
     """
     # Validate file type
-    if not file.content_type.startswith('image/'):
+    if not (file.content_type and file.content_type.startswith('image/')):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="File must be an image",
@@ -1064,7 +1112,15 @@ async def analyze_image(
             detail="File too large (max 10MB)",
             headers={"X-Error-Code": "FILE_TOO_LARGE"}
         )
-    
+
+    # Validate actual image bytes
+    if not _validate_image_bytes(contents):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File does not appear to be a valid image",
+            headers={"X-Error-Code": "INVALID_IMAGE_DATA"}
+        )
+
     try:
         # Use OpenAI Vision with taxonomy-constrained prompt
         llm_client = OpenAIClient()

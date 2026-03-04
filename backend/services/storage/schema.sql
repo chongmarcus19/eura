@@ -163,28 +163,28 @@ CREATE TABLE IF NOT EXISTS outfit_items (
         REFERENCES outfits(outfit_id) 
         ON DELETE CASCADE,
     
-    CONSTRAINT fk_item FOREIGN KEY (item_id) 
-        REFERENCES closet_items(item_id) 
-        ON DELETE CASCADE
+    -- RESTRICT prevents accidental item deletion when referenced by outfits.
+    -- Delete route returns 409 ITEM_IN_USE; users must remove from outfits or archive first.
+    CONSTRAINT fk_item FOREIGN KEY (item_id)
+        REFERENCES closet_items(item_id)
+        ON DELETE RESTRICT
 );
 
 -- ============================================
 -- OUTFIT FEEDBACK TABLE (Styling Profile Learning)
 -- ============================================
 CREATE TABLE IF NOT EXISTS outfit_feedback (
-    feedback_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id SERIAL PRIMARY KEY,
     user_id UUID NOT NULL,
     outfit_id UUID NOT NULL,
-    feedback_type VARCHAR(20) CHECK (feedback_type IN ('like', 'dislike', 'wear', 'skip')),
-    context JSONB,                                -- Event type, weather, mood, etc.
+    action VARCHAR NOT NULL,                      -- 'save' | 'reject' | 'like' | 'dislike'
+    context VARCHAR,                              -- 'office' | 'date' | 'casual' | null
+    user_dials_snapshot JSONB,                    -- Snapshot of user's style dials at time of feedback
+    outfit_traits JSONB,                          -- Outfit traits (populated in Phase 3)
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    
+
     CONSTRAINT fk_user_feedback FOREIGN KEY (user_id)
         REFERENCES users(user_id)
-        ON DELETE CASCADE,
-        
-    CONSTRAINT fk_outfit_feedback FOREIGN KEY (outfit_id)
-        REFERENCES outfits(outfit_id)
         ON DELETE CASCADE
 );
 
@@ -314,10 +314,9 @@ CREATE INDEX IF NOT EXISTS idx_password_reset_user ON password_reset_tokens(user
 CREATE INDEX IF NOT EXISTS idx_password_reset_hash ON password_reset_tokens(token_hash);
 
 -- Outfit feedback indexes (Styling Profile)
-CREATE INDEX IF NOT EXISTS idx_feedback_user ON outfit_feedback(user_id);
-CREATE INDEX IF NOT EXISTS idx_feedback_outfit ON outfit_feedback(outfit_id);
-CREATE INDEX IF NOT EXISTS idx_feedback_type ON outfit_feedback(feedback_type);
-CREATE INDEX IF NOT EXISTS idx_feedback_created ON outfit_feedback(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_outfit_feedback_user ON outfit_feedback(user_id);
+CREATE INDEX IF NOT EXISTS idx_outfit_feedback_action ON outfit_feedback(action);
+CREATE INDEX IF NOT EXISTS idx_outfit_feedback_created ON outfit_feedback(created_at);
 
 -- Conversation indexes
 CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id);

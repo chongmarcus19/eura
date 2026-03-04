@@ -521,11 +521,11 @@ def test_outcome_endpoint_wore_call_order():
     # 2. wear_count SQL executed (get_connection was called for UPDATE)
     mock_db.get_connection.assert_called()
 
-    # 3. track_outfit_feedback called with mapped action 'wear'
+    # 3. track_outfit_feedback called with mapped action 'like' (wore→like)
     mock_user_model.track_outfit_feedback.assert_called_once_with(
         user_id=_TEST_USER_UUID,
         outfit_id=_TEST_OUTFIT_UUID,
-        action='wear',
+        action='like',
         context=None,
     )
 
@@ -564,11 +564,11 @@ def test_outcome_endpoint_rejected_skips_wear_count():
     # wear_count update uses db.get_connection() — should NOT be called for 'rejected'
     mock_db.get_connection.assert_not_called()
 
-    # feedback mapped to 'dislike' for 'rejected'
+    # feedback mapped to 'reject' for 'rejected'
     mock_user_model.track_outfit_feedback.assert_called_once_with(
         user_id=_TEST_USER_UUID,
         outfit_id=_TEST_OUTFIT_UUID,
-        action='dislike',
+        action='reject',
         context=None,
     )
 
@@ -607,10 +607,10 @@ def test_outcome_endpoint_idempotent_duplicate_skips_side_effects():
 def test_outcome_endpoint_feedback_action_mapping():
     """All 4 outcome types map to correct feedback actions."""
     expected_mapping = {
-        'wore': 'wear',
-        'saved': 'like',
-        'rejected': 'dislike',
-        'tweaked': 'skip',
+        'wore': 'like',
+        'saved': 'save',
+        'rejected': 'reject',
+        'tweaked': 'dislike',
     }
 
     for outcome, expected_action in expected_mapping.items():
@@ -1320,6 +1320,46 @@ def test_process_user_request_voice_outcome_no_outfit_id_skips_log():
 
     response = ctrl._format_outcome_acknowledgement(outcome)
     ctrl.db.insert_outcome.assert_not_called()
+    assert 'noted' in response.lower()
+
+
+def test_process_user_request_voice_outcome_generated_id_skips_db():
+    """When awaiting_outcome_outfit_id is a generated_* placeholder,
+    _log_voice_outcome should skip DB persistence (no FK-backed row exists)."""
+    import asyncio
+    from controller.mira_controller import MiraController
+    from controller.session_state import SessionState
+
+    generated_id = 'generated_test-user_0'
+
+    ctrl = MagicMock()
+    ctrl.state = SessionState(user_id='test-user')
+    ctrl.state.awaiting_outcome = True
+    ctrl.state.awaiting_outcome_turns = 0
+    ctrl.state.awaiting_outcome_outfit_id = generated_id
+    ctrl.user_id = 'test-user'
+    ctrl.db = MagicMock()
+    ctrl._taste_context_cache = None
+
+    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+    ctrl._format_outcome_acknowledgement = MiraController._format_outcome_acknowledgement.__get__(ctrl)
+    ctrl._log_voice_outcome = MiraController._log_voice_outcome.__get__(ctrl)
+
+    ctrl.state.awaiting_outcome_turns += 1
+    outcome = ctrl._check_outcome_signal("love it!")
+    assert outcome == 'saved'
+
+    ctrl.state.awaiting_outcome = False
+    asyncio.get_event_loop().run_until_complete(
+        ctrl._log_voice_outcome(generated_id, outcome)
+    )
+
+    # DB should NOT be called for generated_* IDs
+    ctrl.db.insert_outcome.assert_not_called()
+    ctrl.db.rebuild_outcomes_summary.assert_not_called()
+
+    # Acknowledgement still works
+    response = ctrl._format_outcome_acknowledgement(outcome)
     assert 'noted' in response.lower()
 
 
