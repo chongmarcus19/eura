@@ -837,12 +837,19 @@ async def delete_item(
         )
 
     try:
-        db.delete_item(item_id, user_id=current_user["user_id"])
+        deleted = db.delete_item(item_id, user_id=current_user["user_id"])
     except psycopg2.errors.ForeignKeyViolation:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="This item is used in one or more outfits. Remove it from those outfits first, or archive it instead.",
             headers={"X-Error-Code": "ITEM_IN_USE"}
+        )
+
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Item not found or already deleted",
+            headers={"X-Error-Code": "ITEM_NOT_FOUND"}
         )
 
     # Invalidate caches for this user's closet
