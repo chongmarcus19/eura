@@ -222,9 +222,13 @@ class SmokeTest:
         if resp.status_code == 200:
             self.passed += 1
             print(f"  ✓ POST /outfits/generate ({resp.status_code})")
-        elif resp.status_code in (400, 500, 502):
-            # 400 = not enough items, 500/502 = AI unavailable — expected with empty closet
-            self._warn("POST /outfits/generate", resp, "expected with empty/tiny closet")
+        elif resp.status_code == 400:
+            # 400 = not enough items — expected with empty/tiny closet, always pass
+            self.passed += 1
+            print(f"  ✓ POST /outfits/generate (400 — not enough items, expected)")
+        elif resp.status_code in (500, 502):
+            # AI availability issue — only degraded if flag set
+            self._warn("POST /outfits/generate", resp, "AI unavailable")
         else:
             self._check("POST /outfits/generate", resp)
 
