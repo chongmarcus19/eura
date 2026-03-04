@@ -817,13 +817,13 @@ async def record_outfit_outcome(
     # 3. Record in outfit_feedback table (reuse existing infrastructure)
     try:
         feedback_type_map = {
-            "wore": "wear", "saved": "like",
-            "rejected": "dislike", "tweaked": "skip"
+            "wore": "like", "saved": "save",
+            "rejected": "reject", "tweaked": "dislike"
         }
         user_model.track_outfit_feedback(
             user_id=user_id,
             outfit_id=outfit_id,
-            action=feedback_type_map.get(request.outcome, "skip"),
+            action=feedback_type_map[request.outcome],
             context=request.notes
         )
     except Exception as e:

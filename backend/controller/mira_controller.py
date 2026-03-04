@@ -449,7 +449,14 @@ class MiraController:
         return "Got it. I'll adjust. Want me to try something different?"
 
     async def _log_voice_outcome(self, outfit_id: str, outcome: str):
-        """Log outcome from voice flow. Non-blocking."""
+        """Log outcome from voice flow. Non-blocking.
+
+        Skips DB persistence for non-persisted outfit IDs (generated_* placeholders)
+        since they have no FK-backed row in the outfits table.
+        """
+        if not outfit_id or outfit_id.startswith("generated_"):
+            logger.info(f"Skipping outcome persistence for non-persisted outfit: {outfit_id}")
+            return
         try:
             self.db.insert_outcome(self.user_id, outfit_id, outcome)
             self.db.rebuild_outcomes_summary(self.user_id)
