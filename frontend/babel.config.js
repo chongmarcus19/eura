@@ -4,7 +4,7 @@ module.exports = function(api) {
   const plugins = ['react-native-reanimated/plugin'];
 
   if (process.env.NODE_ENV === 'production') {
-    plugins.unshift('transform-remove-console');
+    plugins.unshift(['transform-remove-console', { exclude: ['error', 'warn'] }]);
   }
 
   return {

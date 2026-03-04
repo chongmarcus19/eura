@@ -57,6 +57,20 @@ export function OnboardingScreen() {
     })();
   };
 
+  // Forgot password with in-flight guard
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const handleForgotPassword = async () => {
+    if (!authEmail.trim()) {
+      Alert.alert('Enter your email', 'Please enter your email address first, then tap Forgot Password.');
+      return;
+    }
+    if (forgotLoading) return;
+    setForgotLoading(true);
+    await authService.forgotPassword(authEmail.trim()).catch(() => {});
+    setForgotLoading(false);
+    Alert.alert('Check your email', 'If an account exists for that email, we sent a password reset link.');
+  };
+
   // --- Auth handlers ---
 
   const handleLogin = async () => {
@@ -150,17 +164,13 @@ export function OnboardingScreen() {
             </View>
 
             <TouchableOpacity
-              onPress={async () => {
-                if (!authEmail.trim()) {
-                  Alert.alert('Enter your email', 'Please enter your email address first, then tap Forgot Password.');
-                  return;
-                }
-                await authService.forgotPassword(authEmail.trim()).catch(() => {});
-                Alert.alert('Check your email', 'If an account exists for that email, we sent a password reset link.');
-              }}
+              onPress={handleForgotPassword}
+              disabled={forgotLoading}
               className="mt-2 self-end"
             >
-              <Text className="text-[#A2A7F2] text-sm font-medium">Forgot Password?</Text>
+              <Text className="text-[#A2A7F2] text-sm font-medium">
+                {forgotLoading ? 'Sending...' : 'Forgot Password?'}
+              </Text>
             </TouchableOpacity>
 
             <Button

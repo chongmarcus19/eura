@@ -14,9 +14,8 @@ const axiosClient = axios.create({
   headers: DEFAULT_HEADERS,
 });
 
-// Token storage for current session
+// Token storage for current session (refresh token is read from AsyncStorage on demand)
 let accessToken: string | null = null;
-let refreshToken: string | null = null;
 
 // Mutex for token refresh — prevents concurrent 401s from racing
 let refreshPromise: Promise<string> | null = null;
@@ -27,7 +26,6 @@ let refreshPromise: Promise<string> | null = null;
 export async function initializeTokens(): Promise<void> {
   try {
     accessToken = await AsyncStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
-    refreshToken = await AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
   } catch (error) {
     console.error('Error loading tokens:', error);
   }
@@ -38,7 +36,6 @@ export async function initializeTokens(): Promise<void> {
  */
 export async function setTokens(access: string, refresh: string): Promise<void> {
   accessToken = access;
-  refreshToken = refresh;
   try {
     await AsyncStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, access);
     await AsyncStorage.setItem(STORAGE_KEYS.REFRESH_TOKEN, refresh);
@@ -52,7 +49,6 @@ export async function setTokens(access: string, refresh: string): Promise<void> 
  */
 export async function clearTokens(): Promise<void> {
   accessToken = null;
-  refreshToken = null;
   try {
     await AsyncStorage.removeItem(STORAGE_KEYS.ACCESS_TOKEN);
     await AsyncStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN);
