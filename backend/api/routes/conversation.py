@@ -131,6 +131,34 @@ async def start_conversation(
     }
 
 
+@router.get("/history", response_model=ApiResponse)
+async def get_conversation_history(
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=100),
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get user's conversation history.
+    """
+    conversations = conversation_model.get_user_conversations(
+        user_id=current_user["user_id"],
+        page=page,
+        limit=limit
+    )
+
+    return {
+        "success": True,
+        "data": conversations,
+        "pagination": {
+            "page": page,
+            "limit": limit,
+            "total": len(conversations),
+            "totalPages": 1,
+            "hasMore": len(conversations) == limit
+        }
+    }
+
+
 @router.post("/{conversation_id}/message", response_model=ApiResponse)
 async def send_message(
     conversation_id: str,
@@ -369,34 +397,6 @@ async def get_conversation(
     return {
         "success": True,
         "data": conversation
-    }
-
-
-@router.get("/history", response_model=ApiResponse)
-async def get_conversation_history(
-    page: int = Query(1, ge=1),
-    limit: int = Query(20, ge=1, le=100),
-    current_user: dict = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get user's conversation history.
-    """
-    conversations = conversation_model.get_user_conversations(
-        user_id=current_user["user_id"],
-        page=page,
-        limit=limit
-    )
-    
-    return {
-        "success": True,
-        "data": conversations,
-        "pagination": {
-            "page": page,
-            "limit": limit,
-            "total": len(conversations),  # Would need COUNT query for actual total
-            "totalPages": 1,
-            "hasMore": len(conversations) == limit
-        }
     }
 
 

@@ -103,6 +103,7 @@ export function useLiveKit(): UseLiveKitReturn {
   useEffect(() => {
     return () => {
       if (room) {
+        room.removeAllListeners();
         room.disconnect();
       }
       if (outfitLoadingTimeoutRef.current) {
@@ -115,6 +116,13 @@ export function useLiveKit(): UseLiveKitReturn {
 
   const connect = useCallback(async () => {
     try {
+      // Clean up any existing room and its listeners before creating a new one
+      if (room) {
+        room.removeAllListeners();
+        await room.disconnect();
+        setRoom(null);
+      }
+
       setConnectionStatus('connecting');
       setError(null);
 
@@ -296,6 +304,7 @@ export function useLiveKit(): UseLiveKitReturn {
 
   const disconnect = useCallback(async () => {
     if (room) {
+      room.removeAllListeners();
       await room.disconnect();
       setRoom(null);
     }

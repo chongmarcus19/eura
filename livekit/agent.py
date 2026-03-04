@@ -666,10 +666,18 @@ async def entrypoint(ctx: JobContext):
             import traceback
             traceback.print_exc()
     
+    # Track active stream tasks per participant for cleanup
+    _participant_tasks: dict[str, list[asyncio.Task]] = {}
+
     @ctx.room.on("participant_disconnected")
     def on_participant_disconnected(participant: rtc.RemoteParticipant):
         logger.info(f"👤 Participant disconnected: {participant.identity}")
-        print(f"👤 PARTICIPANT DISCONNECTED: {participant.identity}", flush=True)
+        # Cancel all stream tasks for this participant
+        tasks = _participant_tasks.pop(participant.identity, [])
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            logger.info(f"🧹 Cancelled {len(tasks)} stream task(s) for {participant.identity}")
 
     @ctx.room.on("track_unsubscribed")
     def on_track_unsubscribed(track: rtc.Track, publication: rtc.RemoteTrackPublication, participant: rtc.RemoteParticipant):
@@ -688,11 +696,12 @@ async def entrypoint(ctx: JobContext):
         
         if track.kind == rtc.TrackKind.KIND_AUDIO:
             logger.info(f"🎤 Audio track subscribed from {participant.identity}")
-            asyncio.create_task(process_audio(track))
+            task = asyncio.create_task(process_audio(track))
+            _participant_tasks.setdefault(participant.identity, []).append(task)
         elif track.kind == rtc.TrackKind.KIND_VIDEO:
             logger.info(f"📹 Video track subscribed from {participant.identity}")
-            print(f"📹 VIDEO TRACK SUBSCRIBED from {participant.identity}", flush=True)
-            asyncio.create_task(process_video(track))
+            task = asyncio.create_task(process_video(track))
+            _participant_tasks.setdefault(participant.identity, []).append(task)
 
     @ctx.room.on("track_published")
     def on_track_published(publication: rtc.RemoteTrackPublication, participant: rtc.RemoteParticipant):
@@ -711,10 +720,12 @@ async def entrypoint(ctx: JobContext):
                 track = track_publication.track
                 if track.kind == rtc.TrackKind.KIND_AUDIO:
                     logger.info(f"🎤 Found existing audio track from {remote_participant.identity}")
-                    asyncio.create_task(process_audio(track))
+                    task = asyncio.create_task(process_audio(track))
+                    _participant_tasks.setdefault(remote_participant.identity, []).append(task)
                 elif track.kind == rtc.TrackKind.KIND_VIDEO:
                     logger.info(f"📹 Found existing video track from {remote_participant.identity}")
-                    asyncio.create_task(process_video(track))
+                    task = asyncio.create_task(process_video(track))
+                    _participant_tasks.setdefault(remote_participant.identity, []).append(task)
     
     # Handle data channel messages (camera frames)
     @ctx.room.on("data_received")
