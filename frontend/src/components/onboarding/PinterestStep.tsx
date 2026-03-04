@@ -307,7 +307,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
                         {board.cover_image_url ? (
                           <Image
                             source={{ uri: board.cover_image_url }}
-                            className="w-full h-full"
+                            style={{ width: '100%', height: '100%' }}
                             contentFit="cover"
                           />
                         ) : (

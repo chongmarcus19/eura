@@ -252,7 +252,7 @@ export function ColorPaletteStep({ onComplete, onManualSelect }: ColorPaletteSte
           <View className="items-center mb-6">
             <Image
               source={{ uri: selfieUri }}
-              className="w-48 h-64 rounded-2xl"
+              style={{ width: 192, height: 256, borderRadius: 16 }}
               contentFit="cover"
             />
             <TouchableOpacity onPress={handleTryDifferent} className="mt-3">

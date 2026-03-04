@@ -57,9 +57,10 @@ TINY_PNG = (
 
 
 def safe_json(resp: requests.Response) -> dict:
-    """Parse JSON response, returning {} on non-JSON bodies."""
+    """Parse JSON response, returning {} on non-JSON or non-dict bodies."""
     try:
-        return resp.json()
+        obj = resp.json()
+        return obj if isinstance(obj, dict) else {}
     except (ValueError, TypeError):
         return {}
 
@@ -216,7 +217,7 @@ class SmokeTest:
         print("\n[9] Generate outfit")
         resp = self._request(
             "POST", f"{self.base_url}/outfits/generate",
-            headers=self._headers(), json={},
+            headers=self._headers(), json={"occasion": "casual", "count": 1},
         )
         if resp.status_code == 200:
             self.passed += 1
