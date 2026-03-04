@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, Pressable,
-  ActivityIndicator, RefreshControl, Image, Linking, Modal, AppState,
+  ActivityIndicator, RefreshControl, Linking, Modal, AppState,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   Menu, Filter, ExternalLink,
@@ -372,7 +373,7 @@ export function MartScreen() {
               <Image
                 source={{ uri: item.image_url }}
                 style={{ width: '100%', height: '100%' }}
-                resizeMode="cover"
+                contentFit="cover"
               />
             ) : (
               <ImageIcon size={48} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
@@ -734,7 +735,7 @@ export function MartScreen() {
                       <Image
                         source={{ uri: selectedItem.image_url }}
                         style={{ width: '100%', height: '100%' }}
-                        resizeMode="cover"
+                        contentFit="cover"
                         onError={() => {
                           setSelectedItem(prev => prev ? { ...prev, image_url: '' } : prev);
                         }}
@@ -905,7 +906,7 @@ export function MartScreen() {
                                               headers: { Authorization: `Bearer ${getAccessToken()}` },
                                             }}
                                             style={{ width: 56, height: 56 }}
-                                            resizeMode="cover"
+                                            contentFit="cover"
                                           />
                                         )}
                                       </View>

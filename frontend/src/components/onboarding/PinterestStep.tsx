@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator, Image, Alert } from 'react-native';
+import { View, Text, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
+import { Image } from 'expo-image';
 import { ScrollView } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { MiraOrb } from '../MiraOrb';
@@ -307,7 +308,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
                           <Image
                             source={{ uri: board.cover_image_url }}
                             className="w-full h-full"
-                            resizeMode="cover"
+                            contentFit="cover"
                           />
                         ) : (
                           <Text className="text-3xl text-[#1C1C20]/20">P</Text>

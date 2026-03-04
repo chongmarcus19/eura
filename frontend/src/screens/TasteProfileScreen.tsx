@@ -6,9 +6,9 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Alert,
-  Image,
   RefreshControl,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { ArrowLeft, RefreshCw, Unplug, Info } from 'lucide-react-native';
@@ -456,7 +456,7 @@ export function TasteProfileScreen() {
                         <Image
                           source={{ uri: signal.thumbnail }}
                           style={{ width: '100%', height: '100%' }}
-                          resizeMode="cover"
+                          contentFit="cover"
                         />
                       ) : (
                         <View className="flex-1 items-center justify-center">
