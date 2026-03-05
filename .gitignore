@@ -290,3 +290,7 @@ frontend/package-lock.json
 # Testing outputs
 backend/methods/tests/
 .vscode/
+
+# Logs
+log_mira.txt
+log_mira_2.txt

@@ -155,7 +155,6 @@ export function LiveScreen() {
 
   useEffect(() => {
     setActiveScreen('Live');
-    console.log('LiveScreen mounted, sidebar context:', sidebarContext);
     
     // Check if user has seen greeting before
     (async () => {
@@ -231,9 +230,7 @@ export function LiveScreen() {
     setIsVisualizingOutfit(true);
     try {
       const itemIds = displayedOutfit.map(item => item.item_id);
-      console.log('Visualizing outfit with itemIds:', itemIds);
       const result = await outfitService.visualizeOutfit({ itemIds });
-      console.log('Visualize result:', result);
       
       if (result.success && result.image) {
         setVisualizedImage(result.image);
@@ -651,17 +648,7 @@ export function LiveScreen() {
   const localVideoTrack = localParticipant?.getTrackPublications()
     .find((pub) => pub.track?.kind === 'video')?.track;
 
-  // Debug video track state
-  useEffect(() => {
-    if (connectionStatus === 'connected' && isVideoEnabled) {
-      console.log('Video state debug:', {
-        localParticipant: !!localParticipant,
-        videoTrack: !!localVideoTrack,
-        trackType: localVideoTrack?.kind,
-        trackEnabled: localVideoTrack?.isMuted === false
-      });
-    }
-  }, [connectionStatus, isVideoEnabled, localParticipant, localVideoTrack]);
+  // Debug video track state — logging removed for production
 
   // Double tap gesture to flip camera
   // Using maxDeltaX/Y to prevent accidental triggers from drags
@@ -673,22 +660,17 @@ export function LiveScreen() {
     .maxDeltaX(20)     // Allow small movement between taps
     .maxDeltaY(20)
     .onStart(() => {
-      console.log('[DoubleTap] Gesture started');
     })
     .onEnd(() => {
-      console.log('[DoubleTap] Gesture detected!');
       if (!(displayedOutfit && displayedOutfit.length > 0)) {
         if (connectionStatus === 'connected' && isVideoEnabled) {
-          console.log('[DoubleTap] Calling flipCamera (LiveKit)...');
           runOnJS(flipCamera)();
         } else if (connectionStatus !== 'connected') {
-          console.log('[DoubleTap] Calling flipCamera (CameraView)...');
-          runOnJS(flipCamera)();
+          runOnJS(setCameraFacing)((prev: 'front' | 'back') => prev === 'front' ? 'back' : 'front');
         }
       }
     })
     .onFinalize(() => {
-      console.log('[DoubleTap] Gesture finalized');
     });
 
   // Swipe down gesture to dismiss outfit
@@ -802,7 +784,6 @@ export function LiveScreen() {
               justifyContent: 'center',
             }}
             onPress={() => {
-              console.log('Menu button pressed');
               setSidebarVisible(true);
             }}
           >
@@ -1229,7 +1210,37 @@ export function LiveScreen() {
           />
         )}
 
-        {/* Flip camera is now integrated into the capture row above */}
+{/* Flip Camera Button - Bottom Right (iPhone style), hidden when outfit preview is showing */}
+                {!(currentOutfit && currentOutfit.length > 0) && <View
+          style={{
+            position: 'absolute',
+            bottom: 32,
+            right: 24,
+            zIndex: 55,
+          }}
+        >
+          <TouchableOpacity
+            onPress={() => {
+              if (connectionStatus === 'connected') {
+                flipCamera();
+              } else {
+                setCameraFacing(prev => prev === 'front' ? 'back' : 'front');
+              }
+            }}
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: 24,
+              backgroundColor: 'rgba(13, 13, 15, 0.6)',
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderWidth: 1,
+              borderColor: 'rgba(230, 229, 225, 0.1)',
+            }}
+          >
+            <SwitchCamera color="#F7F6F3" size={24} />
+          </TouchableOpacity>
+        </View>}
 
         {/* Outfit Loading State */}
         {interactionMode === 'voice' && isOutfitLoading && !currentOutfit && (

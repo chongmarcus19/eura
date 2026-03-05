@@ -72,10 +72,8 @@ export function ProfileScreen() {
   // Start polling when sync is in progress
   useEffect(() => {
     if (pinterestStatus?.onboarding_status === 'scanning') {
-      console.log('[ProfileScreen] Starting Pinterest sync polling...');
       startPinterestPolling();
     } else if (pollIntervalId) {
-      console.log('[ProfileScreen] Stopping Pinterest sync polling');
       clearInterval(pollIntervalId);
       setPollIntervalId(null);
     }
@@ -84,8 +82,6 @@ export function ProfileScreen() {
   // Refresh status when screen comes into focus (e.g., returning from OAuth or ColorPalette)
   useFocusEffect(
     React.useCallback(() => {
-      console.log('[ProfileScreen] Screen focused, refreshing status');
-      fetchStats();
       fetchPinterestStatus();
       fetchOnboardingStatus();
       fetchStyleSummary();
@@ -144,7 +140,6 @@ export function ProfileScreen() {
 
         // Stop polling when sync is complete
         if (status.onboarding_status !== 'scanning' && status.onboarding_completed) {
-          console.log('[ProfileScreen] Sync complete! Stopping polling and refreshing style summary');
           clearInterval(intervalId);
           setPollIntervalId(null);
           // Refresh style summary with new Pinterest data
@@ -161,7 +156,6 @@ export function ProfileScreen() {
     // This handles the case where sync fails but onboarding_status stays 'scanning'
     setTimeout(async () => {
       if (intervalId) {
-        console.log('[ProfileScreen] Polling timeout reached, stopping and refreshing status');
         clearInterval(intervalId);
         setPollIntervalId(null);
         // Force refresh to get final state (success or stuck at scanning)
@@ -177,15 +171,16 @@ export function ProfileScreen() {
   };
 
   const handleConnectPinterest = async () => {
-    console.log('[ProfileScreen] Connect Pinterest button pressed');
     try {
       setPinterestLoading(true);
-      console.log('[ProfileScreen] Starting Pinterest sync...');
       await pinterestService.startPinterestAuth();
-      console.log('[ProfileScreen] Pinterest sync initiated — browser opened');
-      // OAuth flow opens in browser. When user returns:
-      // 1. Deep link handler in App.tsx fires for pinterest-success/error
-      // 2. AppState 'active' listener refreshes Pinterest status
+      // OAuth flow will open in browser
+      // After callback, user returns to app via deep link
+      Alert.alert(
+        'Pinterest Authorization',
+        'You\'ll be redirected to Pinterest to authorize access. After authorization, your pins will be synced automatically.',
+        [{ text: 'OK' }]
+      );
     } catch (error: any) {
       console.error('[ProfileScreen] Error connecting Pinterest:', error);
       Alert.alert('Error', error.message || 'Failed to connect Pinterest');
@@ -246,12 +241,8 @@ export function ProfileScreen() {
   // Fetch comprehensive style summary
   const fetchStyleSummary = async () => {
     try {
-      console.log('[ProfileScreen] 🔍 Fetching style summary...');
       setSummaryLoading(true);
       const summary = await getStyleSummary();
-      console.log('[ProfileScreen] ✅ Style summary received:', JSON.stringify(summary, null, 2));
-      console.log('[ProfileScreen] pinterestPins:', summary.pinterestPins);
-      console.log('[ProfileScreen] summary text:', summary.summary);
       setStyleSummary(summary);
     } catch (error) {
       console.error('[ProfileScreen] ❌ Error fetching style summary:', error);

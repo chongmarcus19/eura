@@ -66,6 +66,7 @@ from api.routes import (
     style_signals_router,
     tracking_router,
     waitlist_router,
+    memories_router,
 )
 
 
@@ -104,6 +105,7 @@ async def lifespan(app: FastAPI):
                 '010_add_outfit_outcomes.sql',
                 '011_fix_outfit_feedback_schema.sql',
                 '012_add_favorite_brands.sql',
+                '013_add_user_memories.sql',
             ]
             
             with db.get_connection() as conn:
@@ -314,6 +316,7 @@ app.include_router(color_analysis_router)
 app.include_router(style_signals_router)
 app.include_router(tracking_router)
 app.include_router(waitlist_router)
+app.include_router(memories_router)
 
 
 # Health check endpoint
