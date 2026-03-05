@@ -115,6 +115,12 @@ def _backfill_outfit_images(data: Any) -> None:
     if not isinstance(items, list):
         return
 
+    # Log what the controller provided
+    for i, item in enumerate(items):
+        if isinstance(item, dict):
+            has_img = bool(item.get("image_base64") or item.get("image"))
+            logger.info(f"[TextMode] Item {i}: id={str(item.get('item_id', '?'))[:8]} has_image={has_img}")
+
     # Collect item_ids that need images
     needs_image = [
         item for item in items
@@ -123,22 +129,35 @@ def _backfill_outfit_images(data: Any) -> None:
         and not (item.get("image_base64") or item.get("image"))
     ]
     if not needs_image:
+        logger.info(f"[TextMode] All {len(items)} items already have images, no backfill needed")
         return
+
+    logger.info(f"[TextMode] {len(needs_image)}/{len(items)} items need image backfill")
 
     try:
         db = ClosetDatabase()
-        item_ids = [item["item_id"] for item in needs_image]
+        # Convert all IDs to strings for consistent lookup
+        item_ids = [str(item["item_id"]) for item in needs_image]
         items_batch = db.get_items_batch(item_ids)
+        logger.info(f"[TextMode] DB batch returned {len(items_batch)} items for {len(item_ids)} IDs")
+
+        backfilled = 0
         for item in needs_image:
-            db_item = items_batch.get(item["item_id"])
+            item_id_str = str(item["item_id"])
+            db_item = items_batch.get(item_id_str)
             if not db_item:
+                logger.warning(f"[TextMode] Item {item_id_str[:8]} not found in DB batch")
                 continue
             img = db_item.get("display_image_data") or db_item.get("image_data")
             if img:
                 item["image_base64"] = base64.b64encode(img if isinstance(img, bytes) else bytes(img)).decode("utf-8")
-                logger.info(f"[TextMode] Backfilled image for item {item['item_id'][:8]}")
+                backfilled += 1
+            else:
+                logger.warning(f"[TextMode] Item {item_id_str[:8]} has no image data in DB")
+
+        logger.info(f"[TextMode] Backfilled {backfilled}/{len(needs_image)} items with images")
     except Exception as e:
-        logger.warning(f"[TextMode] Image backfill failed: {e}")
+        logger.error(f"[TextMode] Image backfill failed: {e}", exc_info=True)
 
 
 @router.post("/start", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
