@@ -222,7 +222,7 @@ def build_starter_feed(
             product["integration_score"] = None
             product["outfit_unlock_count"] = None
             product["best_pairings"] = []
-            product["is_favorite_brand"] = product.get("brand", "").lower() in fav_lower
+            product["is_favorite_brand"] = (product.get("brand") or "").lower() in fav_lower
         items.extend(products)
 
     return {
@@ -296,7 +296,7 @@ def build_gap_feed(
             product["gap_severity"] = gap.get("severity", "medium")
             product["outfit_unlock_count"] = gap.get("outfitUnlockCount", 0)
             product["mode"] = "gap"
-            product["is_favorite_brand"] = product.get("brand", "").lower() in fav_lower
+            product["is_favorite_brand"] = (product.get("brand") or "").lower() in fav_lower
 
             if i < score_top_n and gap_score_result is not None:
                 product["integration_score"] = gap_score_result.get("integrationScore")

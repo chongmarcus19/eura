@@ -537,7 +537,7 @@ async def disconnect_pinterest(
 
     connection = conn_model.get_connection(user_id)
     if not connection:
-        return {"success": True, "data": None, "error": None, "message": "No Pinterest connection to remove"}
+        return {"success": True, "data": {"message": "No Pinterest connection to remove"}, "error": None}
 
     # Delete in order: signals → board scans → connection
     signals_deleted = signal_model.delete_signals_by_source(user_id, 'pinterest')

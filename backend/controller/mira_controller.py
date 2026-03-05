@@ -1773,26 +1773,12 @@ class MiraController:
                     old_item = item
                     break
 
-        # Fetch the replacement item details
-        replacement_items = get_closet_items(
-            user_id=self.user_id,
-            category=category,
-            limit=1,
-            include_images=True,
-        )
-        replacement = None
-        for r in replacement_items:
-            if r.get('item_id') == new_item_id:
-                replacement = r
-                break
-
-        if not replacement:
-            # Fetch by ID directly
-            try:
-                replacement = get_item_by_id(new_item_id, include_image=True)
-            except Exception as e:
-                logger.warning(f"[swap_item] get_item_by_id({new_item_id}) raised unexpectedly: {e}")
-                replacement = None
+        # Fetch the replacement item by ID
+        try:
+            replacement = get_item_by_id(new_item_id, include_image=True)
+        except Exception as e:
+            logger.warning(f"[swap_item] get_item_by_id({new_item_id}) raised unexpectedly: {e}")
+            replacement = None
 
         if not replacement:
             return {
@@ -1990,9 +1976,9 @@ class MiraController:
             result = model.schedule_outfit(
                 user_id=self.user_id,
                 outfit_id=outfit_id,
-                scheduled_date=parsed_date.isoformat(),
+                date=parsed_date.isoformat(),
                 occasion=occasion,
-                notes=f"Scheduled via conversation",
+                notes="Scheduled via conversation",
             )
             day_name = parsed_date.strftime('%A, %B %d')
             return {

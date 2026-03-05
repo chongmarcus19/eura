@@ -103,7 +103,9 @@ def get_closet_items(
         style=style,
         season=season,
         material=material,
-        limit=limit
+        limit=limit,
+        include_images=include_images,
+        include_embeddings=include_embeddings,
     )
     
     # Strip heavy data if not requested

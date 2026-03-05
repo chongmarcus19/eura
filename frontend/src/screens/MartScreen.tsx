@@ -472,7 +472,7 @@ export function MartScreen() {
     // Active brand chip filter — show only items from selected brand
     if (activeBrandFilter) {
       filtered = filtered.filter(item =>
-        item.brand.toLowerCase() === activeBrandFilter.toLowerCase()
+        (item.brand || '').toLowerCase() === activeBrandFilter.toLowerCase()
       );
     }
 

@@ -53,7 +53,6 @@ export function ProfileScreen() {
     // Refresh when returning from browser (Pinterest OAuth)
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
-        console.log('[ProfileScreen] App became active, refreshing status');
         fetchPinterestStatus();
         fetchOnboardingStatus();
         fetchStyleSummary();

@@ -787,8 +787,10 @@ async def record_outfit_outcome(
     user_id = current_user["user_id"]
 
     outfit = db.get_outfit(outfit_id)
-    if not outfit or str(outfit['user_id']) != user_id:
+    if not outfit:
         raise HTTPException(status_code=404, detail="Outfit not found")
+    if str(outfit['user_id']) != user_id:
+        raise HTTPException(status_code=403, detail="Not authorized to access this outfit")
 
     # 1. Insert into outfit_outcomes table (idempotent via daily unique constraint)
     inserted = db.insert_outcome(user_id, outfit_id, request.outcome, request.notes)

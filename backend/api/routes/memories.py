@@ -99,7 +99,7 @@ async def delete_memory(
             detail="Memory not found",
         )
 
-    return {"success": True, "message": "Memory deleted"}
+    return {"success": True, "data": {"message": "Memory deleted"}, "error": None}
 
 
 @router.delete("", response_model=ApiResponse)

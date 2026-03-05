@@ -551,6 +551,7 @@ class ClosetDatabase:
                           color: str = None, style: str = None,
                           season: str = None, material: str = None,
                           limit: int = None,
+                          include_images: bool = False,
                           include_embeddings: bool = False) -> List[Dict]:
         """
         Get user's closet items with optional filters.
@@ -560,9 +561,15 @@ class ClosetDatabase:
                              None = ['ACTIVE', 'ARCHIVED', 'OFFBOARDING'] (excludes REMOVED)
                                           ['ACTIVE'] = only active items
                              Pass all states explicitly to include REMOVED items
-            include_embeddings: If True, selects all columns including image/text embeddings.
+            include_images: If True, selects all columns (includes BYTEA image data).
+            include_embeddings: If True, selects metadata + embedding columns.
         """
-        cols = self._EMB_COLS if include_embeddings else self._LIGHT_COLS
+        if include_images:
+            cols = "*"
+        elif include_embeddings:
+            cols = self._EMB_COLS
+        else:
+            cols = self._LIGHT_COLS
         query = f"SELECT {cols} FROM closet_items WHERE user_id = %s"
         params = [user_id]
         
