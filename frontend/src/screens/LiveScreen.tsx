@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Animated as RNAnimated } from 'react-native';
+import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Animated as RNAnimated, FlatList, KeyboardAvoidingView, Platform } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Camera, CameraView } from 'expo-camera';
 import { Track } from 'livekit-client';
-import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, Plus, Calendar } from 'lucide-react-native';
+import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, Plus, Calendar, MessageCircle, ImagePlus } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS } from 'react-native-reanimated';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import { format } from 'date-fns';
+import * as ImagePicker from 'expo-image-picker';
 import { MiraOrb } from '../components/MiraOrb';
 import { CalendarGrid } from '../components/CalendarGrid';
 import { Button } from '../components/ui/Button';
@@ -22,6 +23,11 @@ import { useAddMode } from '../hooks/useAddMode';
 import { PhotoFilmstrip } from '../components/PhotoFilmstrip';
 import { AddModePill } from '../components/AddModePill';
 import { withAlpha } from '../utils/withAlpha';
+import { useConversation } from '../hooks/useConversation';
+import { MessageBubble } from '../components/chat/MessageBubble';
+import { MessageInput } from '../components/chat/MessageInput';
+import { TypingIndicator } from '../components/chat/TypingIndicator';
+import type { Message as ChatMessage, MessageAttachment } from '../services/api/types';
 
 interface Message {
   role: 'user' | 'mira';
@@ -48,6 +54,24 @@ export function LiveScreen() {
   const [datePickerMonth, setDatePickerMonth] = useState<Date>(new Date());
   const [isScheduling, setIsScheduling] = useState(false);
   const autoDismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Interaction mode: voice (camera + LiveKit) or text (chat)
+  const [interactionMode, setInteractionMode] = useState<'voice' | 'text'>('voice');
+
+  // Text mode state
+  const {
+    messages: chatMessages,
+    isLoading: isChatLoading,
+    isSending: isChatSending,
+    error: conversationError,
+    startNewConversation,
+    sendMessage: sendChatMessage,
+    setError: setChatError,
+    clearError: clearConversationError,
+  } = useConversation();
+  const [chatInputText, setChatInputText] = useState('');
+  const chatListRef = useRef<FlatList>(null);
+  const hasStartedConversation = useRef(false);
 
   // Add Mode
   const addMode = useAddMode();
@@ -140,15 +164,16 @@ export function LiveScreen() {
       }
 
       const isOnLiveScreen = sidebarContext.activeScreen === 'Live';
-      
-      if (isOnLiveScreen && !isVideoEnabled) {
+      const shouldHaveCamera = isOnLiveScreen && interactionMode === 'voice';
+
+      if (shouldHaveCamera && !isVideoEnabled) {
         // Re-enable camera when returning to Live screen
         console.log('Returning to Live screen - enabling camera');
         // Small delay to ensure UI updates smoothly
         setTimeout(async () => {
           await room.localParticipant.setCameraEnabled(true);
         }, 100);
-      } else if (!isOnLiveScreen && isVideoEnabled) {
+      } else if (!shouldHaveCamera && isVideoEnabled) {
         // Disable camera when leaving Live screen (but keep mic enabled)
         console.log(`Navigating to ${sidebarContext.activeScreen} - disabling camera`);
         await room.localParticipant.setCameraEnabled(false);
@@ -156,7 +181,7 @@ export function LiveScreen() {
     };
 
     manageCameraState();
-  }, [sidebarContext.activeScreen, connectionStatus, room, isVideoEnabled]);
+  }, [sidebarContext.activeScreen, connectionStatus, room, isVideoEnabled, interactionMode]);
 
   const handleConnect = async () => {
     if (connectionStatus === 'connected') {
@@ -373,6 +398,113 @@ export function LiveScreen() {
     addMode.commitPhotos();
   }, [addMode.commitPhotos]);
 
+  // Handle "Show Eura" — send photos to conversation, switch to text mode
+  const handleShowEura = useCallback(async () => {
+    const { photos: photosData, skipped } = await addMode.getPhotosBase64();
+    if (photosData.length === 0) {
+      if (skipped > 0) {
+        setChatError(`${skipped} photo${skipped > 1 ? 's' : ''} couldn't be attached (too large or unreadable)`);
+      }
+      return;
+    }
+
+    if (skipped > 0) {
+      setChatError(`${skipped} photo${skipped > 1 ? 's' : ''} skipped (too large or unreadable)`);
+    }
+
+    // Ensure we're in text mode with an active conversation
+    if (interactionMode !== 'text') {
+      setInteractionMode('text');
+      // Disable camera
+      if (connectionStatus === 'connected' && room?.localParticipant && isVideoEnabled) {
+        await room.localParticipant.setCameraEnabled(false);
+      }
+    }
+    if (!hasStartedConversation.current) {
+      hasStartedConversation.current = true;
+      await startNewConversation();
+    }
+
+    // Send all photos in a single message
+    const attachments = photosData.map(photo => ({ type: 'image' as const, data: photo.base64 }));
+    await sendChatMessage(
+      photosData.length === 1 ? 'What do you think of this?' : `What do you think of these ${photosData.length} items?`,
+      attachments,
+    );
+  }, [addMode.getPhotosBase64, interactionMode, connectionStatus, room, isVideoEnabled, startNewConversation, sendChatMessage, setChatError]);
+
+  // --- Mode switching ---
+  const switchToTextMode = useCallback(async () => {
+    setInteractionMode('text');
+    // Disable camera when entering text mode
+    if (connectionStatus === 'connected' && room?.localParticipant && isVideoEnabled) {
+      await room.localParticipant.setCameraEnabled(false);
+    }
+    // Start conversation on first switch
+    if (!hasStartedConversation.current) {
+      hasStartedConversation.current = true;
+      await startNewConversation();
+    }
+  }, [connectionStatus, room, isVideoEnabled, startNewConversation]);
+
+  const switchToVoiceMode = useCallback(async () => {
+    setInteractionMode('voice');
+    // Re-enable camera
+    if (connectionStatus === 'connected' && room?.localParticipant) {
+      setTimeout(() => room.localParticipant.setCameraEnabled(true), 100);
+    }
+  }, [connectionStatus, room]);
+
+  // --- Text mode chat handlers ---
+  const handleChatSend = useCallback(async () => {
+    const text = chatInputText.trim();
+    if (!text) return;
+
+    setChatInputText('');
+    await sendChatMessage(text);
+  }, [chatInputText, sendChatMessage]);
+
+  // Shared gallery picker — adds to filmstrip (works in both modes)
+  const handlePickFromGallery = useCallback(async () => {
+    if (!addMode.canCapture) return;
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+      });
+      if (result.canceled) return;
+      const asset = result.assets?.[0];
+      if (!asset?.uri) return;
+      addMode.addPhoto(asset.uri);
+    } catch {
+      setChatError('Could not open photo library — check permissions');
+    }
+  }, [addMode.canCapture, addMode.addPhoto, setChatError]);
+
+  const handleSuggestionPress = useCallback(async (label: string) => {
+    if (isChatSending) return;
+    await sendChatMessage(label);
+  }, [sendChatMessage, isChatSending]);
+
+  const handleActionPress = useCallback(async (action: { type: string; label: string; payload: any }) => {
+    if (isChatSending) return;
+    // Send the action label as a message so Eura can process the intent
+    await sendChatMessage(action.label);
+  }, [sendChatMessage, isChatSending]);
+
+  const renderChatMessage = useCallback(({ item }: { item: ChatMessage }) => (
+    <MessageBubble message={item} onSuggestionPress={handleSuggestionPress} onActionPress={handleActionPress} />
+  ), [handleSuggestionPress, handleActionPress]);
+
+  const chatKeyExtractor = useCallback((item: ChatMessage) => item.id, []);
+
+  // Scroll to bottom on new chat messages
+  useEffect(() => {
+    if (interactionMode === 'text' && chatMessages.length > 0) {
+      setTimeout(() => chatListRef.current?.scrollToEnd({ animated: true }), 100);
+    }
+  }, [chatMessages.length, interactionMode]);
+
   // Get local video track for preview
   const localVideoTrack = localParticipant?.getTrackPublications()
     .find((pub) => pub.track?.kind === 'video')?.track;
@@ -460,9 +592,8 @@ export function LiveScreen() {
   return (
     <View style={{ flex: 1 }}>
       <View className="flex-1 bg-[#1C1C20]">
-        {/* Camera Background - LiveKit video track, CameraView (add mode), or fallback */}
-        {/* Wrap video area with double-tap gesture */}
-        <GestureDetector gesture={doubleTap}>
+        {/* Camera Background - only shown in voice mode */}
+        {interactionMode === 'voice' && <GestureDetector gesture={doubleTap}>
           <View
             style={{
               position: 'absolute',
@@ -511,7 +642,7 @@ export function LiveScreen() {
               pointerEvents="none"
             />
           </View>
-        </GestureDetector>
+        </GestureDetector>}
 
       <SafeAreaView className="flex-1" pointerEvents="box-none">
         {/* Menu Button */}
@@ -534,25 +665,115 @@ export function LiveScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Add Item Button - top right, hidden during background processing or at max photos */}
-        {addMode.canCapture && (
-          <View style={{ position: 'absolute', top: 60, right: 16, zIndex: 9999 }} pointerEvents="box-none">
+        {/* Mode Toggle — Voice / Text (top right) */}
+        <View style={{ position: 'absolute', top: 60, right: 16, zIndex: 9999, flexDirection: 'row', gap: 8 }} pointerEvents="box-none">
+          {interactionMode === 'text' && (
             <TouchableOpacity
-              onPress={handleCapture}
+              onPress={() => {
+                hasStartedConversation.current = true;
+                startNewConversation();
+              }}
               style={{
-                width: 48,
-                height: 48,
-                borderRadius: 24,
+                width: 40,
+                height: 40,
+                borderRadius: 20,
                 backgroundColor: 'rgba(13, 13, 15, 0.4)',
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
-              <Plus color="#F7F6F3" size={24} />
+              <Plus color="#F7F6F3" size={20} />
             </TouchableOpacity>
+          )}
+          <View style={{
+            flexDirection: 'row',
+            backgroundColor: 'rgba(13, 13, 15, 0.4)',
+            borderRadius: 20,
+            padding: 2,
+          }}>
+            <TouchableOpacity
+              onPress={switchToVoiceMode}
+              style={{
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                borderRadius: 18,
+                backgroundColor: interactionMode === 'voice' ? 'rgba(162, 167, 242, 0.3)' : 'transparent',
+              }}
+            >
+              <Mic size={18} color="#F7F6F3" />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={switchToTextMode}
+              style={{
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                borderRadius: 18,
+                backgroundColor: interactionMode === 'text' ? 'rgba(162, 167, 242, 0.3)' : 'transparent',
+              }}
+            >
+              <MessageCircle size={18} color="#F7F6F3" />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* ===== TEXT MODE UI ===== */}
+        {interactionMode === 'text' && (
+          <View style={{ flex: 1, backgroundColor: colors.background, marginTop: 120 }}>
+            {/* Error banner */}
+            {conversationError && (
+              <TouchableOpacity
+                onPress={clearConversationError}
+                style={{
+                  backgroundColor: colors.destructive,
+                  paddingHorizontal: 16,
+                  paddingVertical: 10,
+                }}
+              >
+                <Text style={{ color: '#fff', fontSize: 13 }}>
+                  {conversationError} — tap to dismiss
+                </Text>
+              </TouchableOpacity>
+            )}
+            <KeyboardAvoidingView
+              style={{ flex: 1 }}
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+              keyboardVerticalOffset={0}
+            >
+              <FlatList
+                ref={chatListRef}
+                data={chatMessages}
+                renderItem={renderChatMessage}
+                keyExtractor={chatKeyExtractor}
+                contentContainerStyle={{ paddingVertical: 12 }}
+                showsVerticalScrollIndicator={false}
+                ListEmptyComponent={
+                  isChatLoading ? (
+                    <View style={{ alignItems: 'center', paddingTop: 40 }}>
+                      <Text style={{ color: colors.mutedForeground, fontSize: 14 }}>
+                        Starting conversation...
+                      </Text>
+                    </View>
+                  ) : null
+                }
+                ListFooterComponent={isChatSending ? <TypingIndicator /> : null}
+                onContentSizeChange={() => {
+                  chatListRef.current?.scrollToEnd({ animated: false });
+                }}
+              />
+              <MessageInput
+                value={chatInputText}
+                onChangeText={setChatInputText}
+                onSend={handleChatSend}
+                onAttach={handlePickFromGallery}
+                attachment={null}
+                onRemoveAttachment={() => {}}
+                isSending={isChatSending}
+              />
+            </KeyboardAvoidingView>
           </View>
         )}
 
+        {/* ===== VOICE MODE UI ===== */}
         {/* Add Mode Pill - background processing indicator */}
         {addMode.backgroundProcessing.isActive && (
           <AddModePill
@@ -563,7 +784,7 @@ export function LiveScreen() {
         )}
 
         {/* Greeting Overlay */}
-        {showGreeting && (
+        {interactionMode === 'voice' && showGreeting && (
           <Animated.View
             entering={FadeIn}
             exiting={FadeOut}
@@ -612,8 +833,8 @@ export function LiveScreen() {
           </Animated.View>
         )}
 
-        {/* Conversation Bubbles */}
-        {conversation.length > 0 && (
+        {/* Conversation Bubbles (voice mode transcript) */}
+        {interactionMode === 'voice' && conversation.length > 0 && (
           <ScrollView
             className="absolute top-24 left-0 right-0 px-6 z-10"
             contentContainerStyle={{ gap: 12 }}
@@ -644,7 +865,7 @@ export function LiveScreen() {
         )}
 
         {/* Connection Error */}
-        {error && (
+        {interactionMode === 'voice' && error && (
           <Animated.View
             entering={FadeIn}
             className="absolute top-24 left-6 right-6 z-10"
@@ -656,7 +877,7 @@ export function LiveScreen() {
         )}
 
         {/* Video Error */}
-        {videoError && (
+        {interactionMode === 'voice' && videoError && (
           <Animated.View
             entering={FadeIn}
             className="absolute top-36 left-6 right-6 z-10"
@@ -673,8 +894,8 @@ export function LiveScreen() {
           </Animated.View>
         )}
 
-        {/* Bottom Controls */}
-        <View className="absolute bottom-0 left-0 right-0 pb-16 pt-24 z-10">
+        {/* Bottom Controls — voice mode only */}
+        {interactionMode === 'voice' && <View className="absolute bottom-0 left-0 right-0 pb-12 pt-24 z-10">
           <LinearGradient
             colors={['rgba(13, 13, 15, 0)', 'rgba(13, 13, 15, 0.8)']}
             style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
@@ -690,111 +911,173 @@ export function LiveScreen() {
 
           {/* Help Text */}
           {connectionStatus === 'disconnected' && !showGreeting && (
-            <Text className="text-center text-[#E6E5E1]/70 mb-8 px-6">
+            <Text className="text-center text-[#E6E5E1]/70 mb-6 px-6">
               Tap the orb to connect with Eura
             </Text>
           )}
 
           {connectionStatus === 'connected' && (
-            <Text className="text-center text-[#E6E5E1]/50 mb-6 px-6">
-              {agentState === 'listening' ? "I'm listening..." : 
+            <Text className="text-center text-[#E6E5E1]/50 mb-4 px-6">
+              {agentState === 'listening' ? "I'm listening..." :
                agentState === 'thinking' ? "Let me think..." :
                agentState === 'speaking' ? "Speaking..." :
                "Tap the orb to disconnect"}
             </Text>
           )}
 
-          {/* Mira Orb */}
-          <View className="items-center">
-            <MiraOrb
-              state={getOrbState()}
-              size="lg"
-              onPress={handleConnect}
-              audioLevel={audioLevel}
-            />
-          </View>
-
-          {/* Media Controls - always visible */}
-          <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 16, marginTop: 24 }}>
+          {/* Call controls row: Mute — Orb — Video */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 24 }}>
+            {/* Mute toggle */}
+            <View style={{ alignItems: 'center', gap: 4 }}>
               <TouchableOpacity
                 onPress={toggleAudio}
                 style={{
                   width: 48,
                   height: 48,
                   borderRadius: 24,
-                  backgroundColor: isAudioEnabled ? 'rgba(162, 167, 242, 0.3)' : 'rgba(239, 68, 68, 0.3)',
+                  backgroundColor: isAudioEnabled ? 'rgba(255, 255, 255, 0.15)' : 'rgba(239, 68, 68, 0.25)',
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
               >
                 {isAudioEnabled ? (
-                  <Mic color="#F7F6F3" size={24} />
+                  <Mic color="#F7F6F3" size={22} />
                 ) : (
-                  <MicOff color="#EF4444" size={24} />
+                  <MicOff color="#EF4444" size={22} />
                 )}
               </TouchableOpacity>
+              <Text style={{ color: 'rgba(247, 246, 243, 0.5)', fontSize: 11 }}>
+                {isAudioEnabled ? 'Mute' : 'Unmute'}
+              </Text>
+            </View>
 
+            {/* Orb (center) */}
+            <View style={{ alignItems: 'center', gap: 4 }}>
+              <MiraOrb
+                state={getOrbState()}
+                size="lg"
+                onPress={handleConnect}
+                audioLevel={audioLevel}
+              />
+              <Text style={{ color: 'rgba(247, 246, 243, 0.5)', fontSize: 11 }}>
+                {connectionStatus === 'connected' ? 'Disconnect' : 'Connect'}
+              </Text>
+            </View>
+
+            {/* Video toggle */}
+            <View style={{ alignItems: 'center', gap: 4 }}>
               <TouchableOpacity
                 onPress={toggleVideo}
                 style={{
                   width: 48,
                   height: 48,
                   borderRadius: 24,
-                  backgroundColor: isVideoEnabled ? 'rgba(162, 167, 242, 0.3)' : 'rgba(239, 68, 68, 0.3)',
+                  backgroundColor: isVideoEnabled ? 'rgba(255, 255, 255, 0.15)' : 'rgba(239, 68, 68, 0.25)',
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
               >
                 {isVideoEnabled ? (
-                  <Video color="#F7F6F3" size={24} />
+                  <Video color="#F7F6F3" size={22} />
                 ) : (
-                  <VideoOff color="#EF4444" size={24} />
+                  <VideoOff color="#EF4444" size={22} />
                 )}
               </TouchableOpacity>
+              <Text style={{ color: 'rgba(247, 246, 243, 0.5)', fontSize: 11 }}>
+                Video
+              </Text>
+            </View>
           </View>
-        </View>
 
-        {/* Photo Filmstrip - shows captured thumbnails */}
+          {/* Capture row: Gallery — Big Capture — Flip Camera */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 24, paddingHorizontal: 40 }}>
+            {/* Gallery picker (left) */}
+            <TouchableOpacity
+              onPress={handlePickFromGallery}
+              disabled={!addMode.canCapture}
+              style={{
+                width: 48,
+                height: 48,
+                borderRadius: 12,
+                backgroundColor: 'rgba(255, 255, 255, 0.12)',
+                alignItems: 'center',
+                justifyContent: 'center',
+                opacity: addMode.canCapture ? 1 : 0.4,
+              }}
+            >
+              <ImagePlus color="#F7F6F3" size={22} />
+            </TouchableOpacity>
+
+            {/* Spacer */}
+            <View style={{ flex: 1 }} />
+
+            {/* Big capture button (center) */}
+            <TouchableOpacity
+              onPress={handleCapture}
+              disabled={!addMode.canCapture}
+              style={{
+                width: 72,
+                height: 72,
+                borderRadius: 36,
+                backgroundColor: '#F7F6F3',
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderWidth: 3,
+                borderColor: 'rgba(255, 255, 255, 0.3)',
+                opacity: addMode.canCapture ? 1 : 0.4,
+              }}
+            >
+              <View style={{
+                width: 60,
+                height: 60,
+                borderRadius: 30,
+                backgroundColor: '#F7F6F3',
+                borderWidth: 2,
+                borderColor: 'rgba(13, 13, 15, 0.15)',
+              }} />
+            </TouchableOpacity>
+
+            {/* Spacer */}
+            <View style={{ flex: 1 }} />
+
+            {/* Flip camera (right) */}
+            <TouchableOpacity
+              onPress={() => {
+                if (connectionStatus === 'connected') {
+                  flipCamera();
+                } else {
+                  setCameraFacing(prev => prev === 'front' ? 'back' : 'front');
+                }
+              }}
+              style={{
+                width: 48,
+                height: 48,
+                borderRadius: 24,
+                backgroundColor: 'rgba(255, 255, 255, 0.12)',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <SwitchCamera color="#F7F6F3" size={22} />
+            </TouchableOpacity>
+          </View>
+        </View>}
+
+        {/* Photo Filmstrip - shows captured thumbnails (both modes) */}
         {addMode.photos.length > 0 && (
           <PhotoFilmstrip
             photos={addMode.photos}
             onRemovePhoto={addMode.removePhoto}
             onCommit={handleCommitPhotos}
+            onShowEura={handleShowEura}
             onClear={addMode.clearPhotos}
           />
         )}
 
-        {/* Flip Camera Button - Bottom Right (iPhone style), hidden when outfit preview is showing */}
-        {!(currentOutfit && currentOutfit.length > 0) && <View
-          style={{
-            position: 'absolute',
-            bottom: 32,
-            right: 24,
-            zIndex: 55,
-          }}
-        >
-          <TouchableOpacity
-            onPress={() => {
-              console.log('Flip button pressed');
-              flipCamera();
-            }}
-            style={{
-              width: 48,
-              height: 48,
-              borderRadius: 24,
-              backgroundColor: 'rgba(13, 13, 15, 0.6)',
-              alignItems: 'center',
-              justifyContent: 'center',
-              borderWidth: 1,
-              borderColor: 'rgba(230, 229, 225, 0.1)',
-            }}
-          >
-            <SwitchCamera color="#F7F6F3" size={24} />
-          </TouchableOpacity>
-        </View>}
+        {/* Flip camera is now integrated into the capture row above */}
 
         {/* Outfit Loading State */}
-        {isOutfitLoading && !currentOutfit && (
+        {interactionMode === 'voice' && isOutfitLoading && !currentOutfit && (
           <Animated.View
             entering={SlideInDown.duration(400)}
             exiting={SlideOutDown.duration(300)}
@@ -833,7 +1116,7 @@ export function LiveScreen() {
         )}
 
         {/* Outfit Preview Section */}
-        {currentOutfit && currentOutfit.length > 0 && (
+        {interactionMode === 'voice' && currentOutfit && currentOutfit.length > 0 && (
           <GestureDetector gesture={swipeDown}>
             <Animated.View
               entering={SlideInDown.duration(400)}
@@ -1180,7 +1463,7 @@ export function LiveScreen() {
         )}
 
         {/* Fit Preference Prompt Cards */}
-        {fitPreferencePrompt && fitPreferencePrompt.options.length > 0 && (
+        {interactionMode === 'voice' && fitPreferencePrompt && fitPreferencePrompt.options.length > 0 && (
           <Animated.View
             entering={SlideInDown.duration(400)}
             exiting={SlideOutDown.duration(300)}

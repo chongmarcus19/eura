@@ -21,8 +21,8 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
   const menuItems = [
     {
       id: 'Live',
-      label: 'Eura Live',
-      description: 'Real-time AI styling advice',
+      label: 'Eura',
+      description: 'Voice & text AI styling',
       icon: Camera,
     },
     {

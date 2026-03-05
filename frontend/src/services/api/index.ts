@@ -22,6 +22,7 @@ export { martService, default as mart } from './mart.service';
 export { martAnalyticsService } from './mart-analytics.service';
 export { outfitTrackingService, trackOutfitSaved, trackOutfitWear } from './tracking.service';
 export { photoGradingService } from './photoGrading.service';
+export { conversationService } from './conversation.service';
 
 // Mart Types
 export * from './mart.types';

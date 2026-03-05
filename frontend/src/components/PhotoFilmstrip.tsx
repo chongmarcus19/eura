@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { View, FlatList, TouchableOpacity, Text, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
-import { X, ShoppingBag, ChevronUp } from 'lucide-react-native';
+import { X, ShoppingBag, ChevronUp, MessageCircle } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from 'react-native-reanimated';
 import { GradeBadge } from './GradeBadge';
 import type { CapturedPhoto } from '../hooks/useAddMode';
@@ -12,10 +12,11 @@ interface PhotoFilmstripProps {
   photos: CapturedPhoto[];
   onRemovePhoto: (id: string) => void;
   onCommit: () => void;
+  onShowEura: () => void;
   onClear: () => void;
 }
 
-export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onClear }: PhotoFilmstripProps) {
+export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, onClear }: PhotoFilmstripProps) {
   const [expanded, setExpanded] = useState(false);
 
   // Auto-collapse when all photos are removed
@@ -98,11 +99,17 @@ export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onClear }: Pho
         )}
       />
 
-      {/* Commit button */}
-      <TouchableOpacity onPress={onCommit} style={styles.commitButton}>
-        <ShoppingBag color="#F7F6F3" size={16} />
-        <Text style={styles.commitText}>Add to Closet</Text>
-      </TouchableOpacity>
+      {/* Destination buttons */}
+      <View style={styles.destinationRow}>
+        <TouchableOpacity onPress={onCommit} style={styles.commitButton}>
+          <ShoppingBag color="#F7F6F3" size={16} />
+          <Text style={styles.commitText}>Add to Closet</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={onShowEura} style={styles.showEuraButton}>
+          <MessageCircle color="#F7F6F3" size={16} />
+          <Text style={styles.commitText}>Show Eura</Text>
+        </TouchableOpacity>
+      </View>
     </Animated.View>
   );
 }
@@ -225,15 +232,32 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  destinationRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 8,
+  },
   commitButton: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 6,
     backgroundColor: 'rgba(162, 167, 242, 0.9)',
     borderRadius: 12,
     paddingVertical: 10,
-    marginTop: 8,
+  },
+  showEuraButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    borderRadius: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
   },
   commitText: {
     color: '#F7F6F3',

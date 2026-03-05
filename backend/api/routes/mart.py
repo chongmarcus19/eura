@@ -11,6 +11,7 @@ import hashlib
 import logging
 import os
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any, List
 
@@ -162,10 +163,12 @@ def _score_integration(hypothetical: Dict, user_id: str, user_profile) -> Dict[s
 # Feed builders
 # ---------------------------------------------------------------------------
 
-def _search_products(query: str, max_results: int = 3, start: int = 0) -> List[Dict[str, Any]]:
+def _search_products(query: str, max_results: int = 3, start: int = 0,
+                     brands: List[str] = None) -> List[Dict[str, Any]]:
     """Wrap search with error handling — never let SerpAPI crash the feed."""
     try:
-        return search.search_products(query=query, max_results=max_results, start=start)
+        return search.search_products(query=query, brands=brands,
+                                      max_results=max_results, start=start)
     except Exception as e:
         logger.warning(f"[Mart] SerpAPI search failed for '{query}': {e}")
         return []
@@ -177,6 +180,7 @@ def build_starter_feed(
     user_preferences,
     max_per_essential: int = 3,
     page: int = 1,
+    favorite_brands: List[str] = None,
 ) -> Dict[str, Any]:
     gap_report = _get_gap_report(user_id, style_dna, user_preferences)
     next_purchases = gap_report.get("nextPurchases", [])
@@ -200,13 +204,14 @@ def build_starter_feed(
     search_results: Dict[int, List[Dict]] = {}
     with ThreadPoolExecutor(max_workers=5) as pool:
         futures = {
-            pool.submit(_search_products, essential["query"], max_per_essential, serp_offset): idx
+            pool.submit(_search_products, essential["query"], max_per_essential, serp_offset, favorite_brands): idx
             for idx, essential in enumerate(page_essentials)
         }
         for future in as_completed(futures):
             idx = futures[future]
             search_results[idx] = future.result()
 
+    fav_lower = {b.lower() for b in (favorite_brands or [])}
     for idx, essential in enumerate(page_essentials):
         products = search_results.get(idx, [])
         for product in products:
@@ -217,6 +222,7 @@ def build_starter_feed(
             product["integration_score"] = None
             product["outfit_unlock_count"] = None
             product["best_pairings"] = []
+            product["is_favorite_brand"] = product.get("brand", "").lower() in fav_lower
         items.extend(products)
 
     return {
@@ -238,6 +244,7 @@ def build_gap_feed(
     max_per_gap: int = 3,
     score_top_n: int = 2,
     page: int = 1,
+    favorite_brands: List[str] = None,
 ) -> Dict[str, Any]:
     enriched = _get_enriched_gaps_cached(user_id, style_dna, user_preferences, user_profile)
     gaps = enriched.get("gaps", [])
@@ -261,7 +268,7 @@ def build_gap_feed(
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         futures = {
-            pool.submit(_search_products, query, max_per_gap, serp_offset): idx
+            pool.submit(_search_products, query, max_per_gap, serp_offset, favorite_brands): idx
             for idx, (gap, query) in enumerate(gap_queries)
         }
         for future in as_completed(futures):
@@ -269,6 +276,7 @@ def build_gap_feed(
             search_results[idx] = future.result()
 
     # Annotate products with gap metadata + integration scores
+    fav_lower = {b.lower() for b in (favorite_brands or [])}
     for idx, (gap, query) in enumerate(gap_queries):
         products = search_results.get(idx, [])
         hypothetical = gap_to_hypothetical(gap)
@@ -280,6 +288,7 @@ def build_gap_feed(
             product["gap_severity"] = gap.get("severity", "medium")
             product["outfit_unlock_count"] = gap.get("outfitUnlockCount", 0)
             product["mode"] = "gap"
+            product["is_favorite_brand"] = product.get("brand", "").lower() in fav_lower
 
             if i < score_top_n:
                 try:
@@ -337,16 +346,19 @@ async def get_feed(
         logger.info(f"[Mart] Feed request - user={user_id[:8]}, mode={mode}, closet={count}, page={page}")
 
         style_dna, user_preferences, user_profile = _load_user_context(user_id)
+        favorite_brands = db.get_favorite_brand_names(user_id)
 
         if mode == "starter":
             result = await asyncio.to_thread(
                 build_starter_feed, user_id, style_dna, user_preferences,
-                max_per_essential=max_per_gap, page=page
+                max_per_essential=max_per_gap, page=page,
+                favorite_brands=favorite_brands,
             )
         else:
             result = await asyncio.to_thread(
                 build_gap_feed, user_id, style_dna, user_preferences, user_profile,
-                max_per_gap=max_per_gap, page=page
+                max_per_gap=max_per_gap, page=page,
+                favorite_brands=favorite_brands,
             )
 
         return {"success": True, "data": result}
@@ -483,6 +495,87 @@ async def get_bookmark_ids(
     user_id = current_user["user_id"]
     ids = db.get_mart_bookmark_ids(user_id)
     return {"success": True, "data": ids}
+
+
+# ---------------------------------------------------------------------------
+# Favorite brands
+# ---------------------------------------------------------------------------
+
+def _validate_uuid(value: str) -> str:
+    """Validate a string is a valid UUID, raise 400 if not."""
+    try:
+        uuid.UUID(value)
+        return value
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid brand_id format",
+        )
+
+
+class FavoriteBrandRequest(BaseModel):
+    brand_id: str
+
+
+@router.get("/brands")
+async def search_brands(
+    q: str = Query("", min_length=0, max_length=100),
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Search the shared brand catalog. Returns brands with is_favorite flag."""
+    user_id = current_user["user_id"]
+    if not q.strip():
+        # No query — return all brands (capped at 50)
+        brands = db.search_brands("", user_id=user_id, limit=50)
+    else:
+        brands = db.search_brands(q.strip(), user_id=user_id, limit=20)
+    return {"success": True, "data": brands}
+
+
+@router.get("/brands/favorites")
+async def get_favorite_brands(
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Get user's favorite brands."""
+    user_id = current_user["user_id"]
+    brands = db.get_favorite_brands(user_id)
+    return {"success": True, "data": brands}
+
+
+@router.post("/brands/favorites")
+async def add_favorite_brand(
+    body: FavoriteBrandRequest,
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Add a brand to user's favorites. Max 20."""
+    user_id = current_user["user_id"]
+    _validate_uuid(body.brand_id)
+    try:
+        added = db.add_favorite_brand(user_id, body.brand_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Brand not found",
+        )
+    if not added:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Favorite brands limit reached (max 20)",
+            headers={"X-Error-Code": "BRAND_LIMIT_REACHED"},
+        )
+    return {"success": True, "data": None}
+
+
+@router.delete("/brands/favorites/{brand_id}")
+async def remove_favorite_brand(
+    brand_id: str,
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Remove a brand from user's favorites."""
+    user_id = current_user["user_id"]
+    _validate_uuid(brand_id)
+    db.remove_favorite_brand(user_id, brand_id)
+    return {"success": True, "data": None}
 
 
 # ---------------------------------------------------------------------------

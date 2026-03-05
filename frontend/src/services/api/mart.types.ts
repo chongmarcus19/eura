@@ -44,6 +44,7 @@ export interface MartProduct {
   confidence?: string;
   outfit_unlock_count: number | null;
   best_pairings: MartOutfitPairing[];
+  is_favorite_brand?: boolean;
 }
 
 // ============================================
@@ -99,4 +100,15 @@ export interface MartFilters {
 
 export interface MartClosetCountResponse {
   count: number;
+}
+
+// ============================================
+// Brand Types
+// ============================================
+
+export interface Brand {
+  brand_id: string;
+  name: string;
+  category: string | null;
+  is_favorite?: boolean;
 }

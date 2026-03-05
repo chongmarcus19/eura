@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, Pressable,
   ActivityIndicator, RefreshControl, Linking, Modal, AppState,
+  ScrollView, TextInput, Alert,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { MartSkeleton } from '../components/Skeleton';
@@ -9,6 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   Menu, Filter, ExternalLink,
   AlertCircle, X, Target, ImageIcon, Heart,
+  Plus, Search, ChevronLeft,
 } from 'lucide-react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import * as WebBrowser from 'expo-web-browser';
@@ -17,7 +19,7 @@ import { Dialog } from '../components/ui/Dialog';
 import { useSidebar } from '../navigation/RootNavigator';
 import { useTheme } from '../theme/ThemeContext';
 import { martService } from '../services/api/mart.service';
-import { MartProduct, MartFeedResponse, MartFilters, MartPairingItem } from '../services/api/mart.types';
+import { MartProduct, MartFeedResponse, MartFilters, MartPairingItem, Brand } from '../services/api/mart.types';
 import { getAccessToken } from '../services/api';
 import { API_BASE_URL } from '../services/api/config';
 import { trackEvent, startAnalytics, stopAnalytics } from '../services/api/mart-analytics.service';
@@ -163,6 +165,15 @@ export function MartScreen() {
   const [showFilterDialog, setShowFilterDialog] = useState(false);
   const [filters, setFilters] = useState<MartFilters>({ categories: [], brands: [] });
 
+  // Favorite brands
+  const [favoriteBrands, setFavoriteBrands] = useState<Brand[]>([]);
+  const [activeBrandFilter, setActiveBrandFilter] = useState<string | null>(null);
+  const [showBrandPicker, setShowBrandPicker] = useState(false);
+  const [brandSearchQuery, setBrandSearchQuery] = useState('');
+  const [brandSearchResults, setBrandSearchResults] = useState<Brand[]>([]);
+  const [isBrandSearching, setIsBrandSearching] = useState(false);
+  const [allBrands, setAllBrands] = useState<Brand[]>([]);
+
   // Detail modal
   const [selectedItem, setSelectedItem] = useState<MartProduct | null>(null);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
@@ -219,6 +230,115 @@ export function MartScreen() {
     }
   }, []);
 
+  // Load favorite brands
+  const fetchFavoriteBrands = useCallback(async () => {
+    try {
+      const brands = await martService.getFavoriteBrands();
+      setFavoriteBrands(brands);
+    } catch {
+      // silent — non-critical
+    }
+  }, []);
+
+  // Load all brands for picker (initial load)
+  const fetchAllBrands = useCallback(async () => {
+    try {
+      const brands = await martService.searchBrands('');
+      setAllBrands(brands);
+    } catch {
+      setAllBrands([]);
+    }
+  }, []);
+
+  // Search brands with debounce + stale response guard
+  const brandSearchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const brandSearchVersion = useRef(0);
+  const handleBrandSearch = useCallback((query: string) => {
+    setBrandSearchQuery(query);
+    if (brandSearchTimeout.current) clearTimeout(brandSearchTimeout.current);
+    if (!query.trim()) {
+      brandSearchVersion.current++;
+      setBrandSearchResults([]);
+      setIsBrandSearching(false);
+      return;
+    }
+    setIsBrandSearching(true);
+    const version = ++brandSearchVersion.current;
+    brandSearchTimeout.current = setTimeout(async () => {
+      try {
+        const results = await martService.searchBrands(query.trim());
+        if (version === brandSearchVersion.current) {
+          setBrandSearchResults(results);
+        }
+      } catch {
+        if (version === brandSearchVersion.current) {
+          setBrandSearchResults([]);
+        }
+      } finally {
+        if (version === brandSearchVersion.current) {
+          setIsBrandSearching(false);
+        }
+      }
+    }, 300);
+  }, []);
+
+  // Toggle a brand favorite
+  const toggleBrandFavorite = useCallback(async (brand: Brand) => {
+    const isFav = favoriteBrands.some(b => b.brand_id === brand.brand_id);
+    const prevBrandFilter = activeBrandFilter;
+    // Optimistic update
+    if (isFav) {
+      setFavoriteBrands(prev => prev.filter(b => b.brand_id !== brand.brand_id));
+      // Clear active filter if removing the brand that's currently filtering
+      if (activeBrandFilter === brand.name) {
+        setActiveBrandFilter(null);
+      }
+    } else {
+      setFavoriteBrands(prev => [...prev, { ...brand, is_favorite: true }]);
+    }
+    // Update search results / all brands to reflect toggle
+    const updateBrandList = (list: Brand[]) =>
+      list.map(b => b.brand_id === brand.brand_id ? { ...b, is_favorite: !isFav } : b);
+    setAllBrands(updateBrandList);
+    setBrandSearchResults(updateBrandList);
+
+    try {
+      if (isFav) {
+        await martService.removeFavoriteBrand(brand.brand_id);
+      } else {
+        await martService.addFavoriteBrand(brand.brand_id);
+      }
+      // Reload feed to apply brand bias
+      fetchFeed(true);
+    } catch (err: any) {
+      // Revert all optimistic state on failure
+      if (isFav) {
+        setFavoriteBrands(prev => [...prev, brand]);
+        setActiveBrandFilter(prevBrandFilter);
+      } else {
+        setFavoriteBrands(prev => prev.filter(b => b.brand_id !== brand.brand_id));
+      }
+      // Revert search/all brand lists too
+      const revertBrandList = (list: Brand[]) =>
+        list.map(b => b.brand_id === brand.brand_id ? { ...b, is_favorite: isFav } : b);
+      setAllBrands(revertBrandList);
+      setBrandSearchResults(revertBrandList);
+
+      const message = err?.message?.includes('limit')
+        ? 'You can only have up to 20 favorite brands'
+        : isFav ? 'Could not remove brand' : 'Could not add brand';
+      Alert.alert('Oops', message);
+    }
+  }, [favoriteBrands, activeBrandFilter, fetchFeed]);
+
+  // Open brand picker
+  const openBrandPicker = useCallback(() => {
+    setShowBrandPicker(true);
+    setBrandSearchQuery('');
+    setBrandSearchResults([]);
+    fetchAllBrands();
+  }, [fetchAllBrands]);
+
   // Load next page (infinite scroll) — uses refs to avoid stale closures
   const loadNextPage = useCallback(async () => {
     if (loadingMoreRef.current || !hasMoreRef.current) return;
@@ -243,6 +363,7 @@ export function MartScreen() {
   useEffect(() => {
     setActiveScreen('Mart');
     fetchFeed();
+    fetchFavoriteBrands();
     startAnalytics();
     return () => { stopAnalytics(); };
   }, []);
@@ -333,13 +454,21 @@ export function MartScreen() {
       filtered = filtered.filter(item => filters.brands.includes(item.brand));
     }
 
+    // Active brand chip filter — show only items from selected brand
+    if (activeBrandFilter) {
+      filtered = filtered.filter(item =>
+        item.brand.toLowerCase() === activeBrandFilter.toLowerCase()
+      );
+    }
+
     return filtered;
   };
 
   const filteredItems = showSaved ? savedItems : applyFilters(items);
 
   // Derive filter options from feed data
-  const availableCategories = [...new Set(items.map(i => i.gap_category).filter(Boolean))].sort();
+  const availableCategories = [...new Set(items.map(i => i.gap_category).filter(Boolean))] as string[];
+  availableCategories.sort();
   const availableBrands = [...new Set(items.map(i => i.brand))].sort();
 
   const toggleFilter = (type: 'categories' | 'brands', value: string) => {
@@ -576,6 +705,57 @@ export function MartScreen() {
               </Text>
             </TouchableOpacity>
           </View>
+
+          {/* Favorite brands chip row */}
+          {!showSaved && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ marginTop: 8 }}
+              contentContainerStyle={{ gap: 8, paddingRight: 8 }}
+            >
+              {favoriteBrands.map(brand => {
+                const isActive = activeBrandFilter === brand.name;
+                return (
+                  <TouchableOpacity
+                    key={brand.brand_id}
+                    onPress={() => setActiveBrandFilter(isActive ? null : brand.name)}
+                    style={{
+                      backgroundColor: isActive ? colors.primary : colors.secondary,
+                      paddingHorizontal: 14,
+                      paddingVertical: 6,
+                      borderRadius: 16,
+                    }}
+                  >
+                    <Text style={{
+                      color: isActive ? colors.primaryForeground : colors.foreground,
+                      fontSize: 13,
+                      fontWeight: '500',
+                    }}>
+                      {brand.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+              <TouchableOpacity
+                onPress={openBrandPicker}
+                style={{
+                  backgroundColor: colors.secondary,
+                  paddingHorizontal: 12,
+                  paddingVertical: 6,
+                  borderRadius: 16,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+              >
+                <Plus size={14} color={colors.primary} />
+                <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '500' }}>
+                  {favoriteBrands.length === 0 ? 'Add Brands' : ''}
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
+          )}
         </View>
 
         {/* Gap context banner — shown when navigating from OutfitLab gap hint */}
@@ -752,6 +932,156 @@ export function MartScreen() {
             showsVerticalScrollIndicator={false}
           />
         </Dialog>
+
+        {/* Brand Picker Modal */}
+        <Modal
+          visible={showBrandPicker}
+          animationType="slide"
+          presentationStyle="pageSheet"
+          onRequestClose={() => setShowBrandPicker(false)}
+        >
+          <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+            {/* Header */}
+            <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }} className="px-4 py-3">
+              <View className="flex-row items-center justify-between">
+                <TouchableOpacity onPress={() => setShowBrandPicker(false)}>
+                  <ChevronLeft size={24} color={colors.foreground} />
+                </TouchableOpacity>
+                <Text style={{ color: colors.foreground }} className="text-lg font-semibold">Favorite Brands</Text>
+                <View style={{ width: 24 }} />
+              </View>
+
+              {/* Search bar */}
+              <View
+                style={{ backgroundColor: colors.secondary, borderRadius: 12, marginTop: 12 }}
+                className="flex-row items-center px-3 py-2"
+              >
+                <Search size={16} color={colors.mutedForeground} />
+                <TextInput
+                  value={brandSearchQuery}
+                  onChangeText={handleBrandSearch}
+                  placeholder="Search brands..."
+                  placeholderTextColor={colors.mutedForeground}
+                  style={{ flex: 1, color: colors.foreground, marginLeft: 8, fontSize: 15 }}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                {brandSearchQuery.length > 0 && (
+                  <TouchableOpacity onPress={() => handleBrandSearch('')}>
+                    <X size={16} color={colors.mutedForeground} />
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+
+            <FlatList
+              data={[{ key: 'brands' }]}
+              renderItem={() => (
+                <View className="px-4 py-4">
+                  {/* Your Favorites */}
+                  {favoriteBrands.length > 0 && !brandSearchQuery && (
+                    <View className="mb-6">
+                      <Text style={{ color: colors.foreground }} className="font-semibold text-base mb-3">
+                        Your Favorites
+                      </Text>
+                      {favoriteBrands.map(brand => (
+                        <TouchableOpacity
+                          key={brand.brand_id}
+                          onPress={() => toggleBrandFavorite(brand)}
+                          style={{ backgroundColor: colors.secondary }}
+                          className="flex-row items-center justify-between p-3 rounded-xl mb-2"
+                        >
+                          <View>
+                            <Text style={{ color: colors.foreground }} className="font-medium">{brand.name}</Text>
+                            {brand.category && (
+                              <Text style={{ color: colors.mutedForeground }} className="text-xs mt-0.5">{brand.category}</Text>
+                            )}
+                          </View>
+                          <Heart size={18} color="#ef4444" fill="#ef4444" />
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+
+                  {/* Search results */}
+                  {brandSearchQuery ? (
+                    <View>
+                      <Text style={{ color: colors.foreground }} className="font-semibold text-base mb-3">
+                        Results
+                      </Text>
+                      {isBrandSearching ? (
+                        <ActivityIndicator size="small" color={colors.primary} style={{ marginTop: 16 }} />
+                      ) : brandSearchResults.length === 0 ? (
+                        <Text style={{ color: colors.mutedForeground }} className="text-center mt-4">
+                          No brands found for "{brandSearchQuery}"
+                        </Text>
+                      ) : (
+                        brandSearchResults.map(brand => {
+                          const isFav = favoriteBrands.some(b => b.brand_id === brand.brand_id);
+                          return (
+                            <TouchableOpacity
+                              key={brand.brand_id}
+                              onPress={() => toggleBrandFavorite(brand)}
+                              style={{ backgroundColor: colors.secondary }}
+                              className="flex-row items-center justify-between p-3 rounded-xl mb-2"
+                            >
+                              <View>
+                                <Text style={{ color: colors.foreground }} className="font-medium">{brand.name}</Text>
+                                {brand.category && (
+                                  <Text style={{ color: colors.mutedForeground }} className="text-xs mt-0.5">{brand.category}</Text>
+                                )}
+                              </View>
+                              <Heart
+                                size={18}
+                                color={isFav ? '#ef4444' : colors.mutedForeground}
+                                fill={isFav ? '#ef4444' : 'transparent'}
+                              />
+                            </TouchableOpacity>
+                          );
+                        })
+                      )}
+                    </View>
+                  ) : (
+                    /* All Brands */
+                    <View>
+                      <Text style={{ color: colors.foreground }} className="font-semibold text-base mb-3">
+                        All Brands
+                      </Text>
+                      {allBrands.length === 0 ? (
+                        <ActivityIndicator size="small" color={colors.primary} style={{ marginTop: 16 }} />
+                      ) : (
+                        allBrands.map(brand => {
+                          const isFav = favoriteBrands.some(b => b.brand_id === brand.brand_id);
+                          return (
+                            <TouchableOpacity
+                              key={brand.brand_id}
+                              onPress={() => toggleBrandFavorite(brand)}
+                              style={{ backgroundColor: colors.secondary }}
+                              className="flex-row items-center justify-between p-3 rounded-xl mb-2"
+                            >
+                              <View>
+                                <Text style={{ color: colors.foreground }} className="font-medium">{brand.name}</Text>
+                                {brand.category && (
+                                  <Text style={{ color: colors.mutedForeground }} className="text-xs mt-0.5">{brand.category}</Text>
+                                )}
+                              </View>
+                              <Heart
+                                size={18}
+                                color={isFav ? '#ef4444' : colors.mutedForeground}
+                                fill={isFav ? '#ef4444' : 'transparent'}
+                              />
+                            </TouchableOpacity>
+                          );
+                        })
+                      )}
+                    </View>
+                  )}
+                </View>
+              )}
+              showsVerticalScrollIndicator={false}
+            />
+          </SafeAreaView>
+        </Modal>
 
         {/* Item Detail Modal */}
         <Modal

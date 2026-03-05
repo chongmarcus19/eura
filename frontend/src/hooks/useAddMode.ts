@@ -45,6 +45,7 @@ export interface UseAddModeReturn {
   addPhoto: (uri: string) => void;
   removePhoto: (id: string) => void;
   commitPhotos: () => void;
+  getPhotosBase64: () => Promise<{ photos: { uri: string; base64: string }[]; skipped: number }>;
   clearPhotos: () => void;
   backgroundProcessing: BackgroundProcessing;
   dismissPill: () => void;
@@ -127,6 +128,40 @@ export function useAddMode(): UseAddModeReturn {
     });
   }, []);
 
+  const getPhotosBase64 = useCallback(async (): Promise<{ photos: { uri: string; base64: string }[]; skipped: number }> => {
+    if (photos.length === 0) return { photos: [], skipped: 0 };
+
+    const photosToRead = [...photos];
+    setPhotos([]);
+
+    // ~4 MB base64 ≈ ~3 MB raw image — reasonable limit per photo
+    const MAX_BASE64_LENGTH = 4 * 1024 * 1024;
+    const results: { uri: string; base64: string }[] = [];
+    let skipped = 0;
+    for (const photo of photosToRead) {
+      try {
+        const base64 = await FileSystem.readAsStringAsync(photo.uri, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        if (base64.length > MAX_BASE64_LENGTH) {
+          console.warn(`Photo ${photo.id} exceeds max size (${(base64.length / 1024 / 1024).toFixed(1)} MB), skipping`);
+          skipped++;
+          continue;
+        }
+        results.push({ uri: photo.uri, base64 });
+      } catch {
+        skipped++;
+      }
+    }
+
+    // Clean up temp files
+    for (const photo of photosToRead) {
+      FileSystem.deleteAsync(photo.uri, { idempotent: true }).catch(() => {});
+    }
+
+    return { photos: results, skipped };
+  }, [photos]);
+
   const commitPhotos = useCallback(() => {
     if (photos.length === 0) return;
 
@@ -201,6 +236,7 @@ export function useAddMode(): UseAddModeReturn {
     addPhoto,
     removePhoto,
     commitPhotos,
+    getPhotosBase64,
     clearPhotos,
     backgroundProcessing,
     dismissPill,

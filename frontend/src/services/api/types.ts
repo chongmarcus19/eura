@@ -362,6 +362,26 @@ export interface Conversation {
   };
 }
 
+export interface StartConversationRequest {
+  context?: ConversationContext;
+  initialMessage?: string;
+}
+
+export interface StartConversationResponse {
+  conversation: Conversation;
+  greeting: string;
+}
+
+export interface SendMessageRequest {
+  content: string;
+  attachments?: MessageAttachment[];
+}
+
+export interface SendMessageResponse {
+  userMessage: Message;
+  assistantMessage: Message;
+}
+
 // ============================================
 // Onboarding Types
 // ============================================
