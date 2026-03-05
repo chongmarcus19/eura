@@ -71,9 +71,7 @@ export interface PinterestConnectResponse {
  * Get onboarding status (for polling).
  */
 export async function getPinterestStatus(): Promise<PinterestStatus> {
-  console.log('[Pinterest] Fetching status...');
   const response = await http.get<PinterestStatus>('/pinterest/status');
-  console.log('[Pinterest] Status:', response);
   return response;
 }
 
@@ -81,9 +79,7 @@ export async function getPinterestStatus(): Promise<PinterestStatus> {
  * Initiate Pinterest OAuth — returns auth URL.
  */
 export async function connectPinterest(): Promise<PinterestConnectResponse> {
-  console.log('[Pinterest] Initiating OAuth...');
   const response = await http.post<PinterestConnectResponse>('/pinterest/connect');
-  console.log('[Pinterest] Auth URL received');
   return response;
 }
 
@@ -104,9 +100,7 @@ export async function startPinterestAuth(): Promise<void> {
  * Requires a stored Pinterest connection (call after OAuth callback).
  */
 export async function getBoards(): Promise<Board[]> {
-  console.log('[Pinterest] Fetching boards...');
   const response = await http.get<{ boards: Board[] }>('/pinterest/boards');
-  console.log('[Pinterest] Received', response.boards.length, 'boards');
   return response.boards;
 }
 
@@ -115,9 +109,7 @@ export async function getBoards(): Promise<Board[]> {
  * Frontend should poll getPinterestStatus() for completion.
  */
 export async function startOnboarding(boardIds: string[]): Promise<void> {
-  console.log('[Pinterest] Starting onboarding with', boardIds.length, 'boards');
   await http.post('/pinterest/onboard', { board_ids: boardIds });
-  console.log('[Pinterest] Onboarding scan queued');
 }
 
 /**
@@ -125,9 +117,7 @@ export async function startOnboarding(boardIds: string[]): Promise<void> {
  * Preserves upload signals.
  */
 export async function disconnectPinterest(): Promise<{ success: boolean; message: string }> {
-  console.log('[Pinterest] Disconnecting...');
   const response = await http.delete<{ success: boolean; message: string }>('/pinterest/disconnect');
-  console.log('[Pinterest] Disconnect:', response.message);
   return response;
 }
 
@@ -140,9 +130,7 @@ export async function disconnectPinterest(): Promise<{ success: boolean; message
  * Frontend should poll getPinterestStatus() for completion.
  */
 export async function triggerSync(): Promise<void> {
-  console.log('[Pinterest] Triggering manual sync...');
   await http.post('/pinterest/sync');
-  console.log('[Pinterest] Sync queued');
 }
 
 /**
@@ -150,9 +138,7 @@ export async function triggerSync(): Promise<void> {
  * Returns immediately — board creation happens in background.
  */
 export async function createMiraBoard(): Promise<{ message: string; mira_board_id?: string }> {
-  console.log('[Pinterest] Creating Mira board...');
   const response = await http.post<{ message: string; mira_board_id?: string }>('/pinterest/create-board');
-  console.log('[Pinterest] Board creation:', response.message);
   return response;
 }
 
@@ -164,10 +150,8 @@ export async function createMiraBoard(): Promise<{ message: string; mira_board_i
  * Get the canonical taste profile (from ALL signals + closet).
  */
 export async function getTasteProfile(): Promise<TasteProfile> {
-  console.log('[Pinterest] Fetching taste profile...');
   // http.get auto-unwraps {success, data} → returns the TasteProfile directly
   const profile = await http.get<TasteProfile>('/style/profile');
-  console.log('[Pinterest] Profile received');
   return profile;
 }
 

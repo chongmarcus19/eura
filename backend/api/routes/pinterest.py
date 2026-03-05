@@ -192,7 +192,7 @@ async def get_pinterest_status(
     }
 
 
-@router.post("/connect", response_model=ConnectResponse)
+@router.post("/connect")
 async def connect_pinterest(
     current_user: dict = Depends(get_current_user),
     _: None = Depends(require_pinterest_configured),
@@ -216,7 +216,7 @@ async def connect_pinterest(
         auth_url, state = oauth.get_authorization_url(state=state_with_user)
 
         logger.info(f"[Pinterest Connect] Auth URL generated for user {user_id}")
-        return {"auth_url": auth_url, "state": state}
+        return {"success": True, "data": {"auth_url": auth_url, "state": state}, "error": None}
 
     except PinterestOAuthError as e:
         raise HTTPException(
@@ -355,7 +355,7 @@ async def get_boards(
         boards.sort(key=lambda b: b["fashion_confidence"], reverse=True)
 
         logger.info(f"[Pinterest Boards] Returned {len(boards)} boards for user {user_id[:8]}")
-        return {"boards": boards}
+        return {"success": True, "data": {"boards": boards}, "error": None}
 
     except PinterestAPIError as e:
         logger.error(f"Pinterest API error: {e}")
@@ -409,7 +409,7 @@ async def start_onboarding(
         f"boards={board_ids}"
     )
 
-    return {"message": "Onboarding scan started", "boards": len(board_ids)}
+    return {"success": True, "data": {"message": "Onboarding scan started", "boards": len(board_ids)}, "error": None}
 
 
 @router.post("/create-board", status_code=status.HTTP_202_ACCEPTED)
@@ -438,7 +438,7 @@ async def create_mira_board(
         )
 
     if connection.get("mira_board_id"):
-        return {"message": "Board already exists", "mira_board_id": connection["mira_board_id"]}
+        return {"success": True, "data": {"message": "Board already exists", "mira_board_id": connection["mira_board_id"]}, "error": None}
 
     access_token = await _get_valid_access_token(user_id)
 
@@ -452,7 +452,7 @@ async def create_mira_board(
     )
     logger.info(f"[Pinterest] Queued Mira board creation for user {user_id[:8]}")
 
-    return {"message": "Board creation started"}
+    return {"success": True, "data": {"message": "Board creation started"}, "error": None}
 
 
 @router.post("/sync", status_code=status.HTTP_202_ACCEPTED)
@@ -506,7 +506,7 @@ async def trigger_sync(
     )
     logger.info(f"[Pinterest Sync] Queued manual sync for user {user_id[:8]}")
 
-    return {"message": "Sync started"}
+    return {"success": True, "data": {"message": "Sync started"}, "error": None}
 
 
 @router.delete("/disconnect")
@@ -537,7 +537,7 @@ async def disconnect_pinterest(
 
     connection = conn_model.get_connection(user_id)
     if not connection:
-        return {"success": True, "message": "No Pinterest connection to remove"}
+        return {"success": True, "data": None, "error": None, "message": "No Pinterest connection to remove"}
 
     # Delete in order: signals → board scans → connection
     signals_deleted = signal_model.delete_signals_by_source(user_id, 'pinterest')
@@ -551,9 +551,12 @@ async def disconnect_pinterest(
 
     return {
         "success": True,
-        "message": "Pinterest disconnected",
-        "signals_deleted": signals_deleted,
-        "scans_deleted": scans_deleted,
+        "data": {
+            "message": "Pinterest disconnected",
+            "signals_deleted": signals_deleted,
+            "scans_deleted": scans_deleted,
+        },
+        "error": None,
     }
 
 
@@ -579,17 +582,21 @@ async def get_style_dna(
         )
 
     return {
-        "userId": style_dna["userId"],
-        "hasEmbedding": style_dna.get("embedding") is not None,
-        "stylePreferences": style_dna["stylePreferences"],
-        "colorPreferences": style_dna["colorPreferences"],
-        "source": style_dna["source"],
-        "itemCount": style_dna["itemCount"],
-        "clusterCount": style_dna["clusterCount"],
-        "confidence": style_dna["confidence"],
-        "lastSyncedAt": style_dna["lastSyncedAt"],
-        "createdAt": style_dna["createdAt"],
-        "updatedAt": style_dna["updatedAt"],
+        "success": True,
+        "data": {
+            "userId": style_dna["userId"],
+            "hasEmbedding": style_dna.get("embedding") is not None,
+            "stylePreferences": style_dna["stylePreferences"],
+            "colorPreferences": style_dna["colorPreferences"],
+            "source": style_dna["source"],
+            "itemCount": style_dna["itemCount"],
+            "clusterCount": style_dna["clusterCount"],
+            "confidence": style_dna["confidence"],
+            "lastSyncedAt": style_dna["lastSyncedAt"],
+            "createdAt": style_dna["createdAt"],
+            "updatedAt": style_dna["updatedAt"],
+        },
+        "error": None,
     }
 
 

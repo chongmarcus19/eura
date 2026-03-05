@@ -454,7 +454,7 @@ async def add_bookmark(
             detail="Bookmark limit reached (200)",
             headers={"X-Error-Code": "BOOKMARK_LIMIT"},
         )
-    return {"success": True}
+    return {"success": True, "data": None, "error": None}
 
 
 @router.delete("/bookmarks/{product_id}")
@@ -465,7 +465,7 @@ async def remove_bookmark(
     """Remove a bookmark."""
     user_id = current_user["user_id"]
     db.remove_mart_bookmark(user_id, product_id)
-    return {"success": True}
+    return {"success": True, "data": None, "error": None}
 
 
 @router.get("/bookmarks")

@@ -29,7 +29,6 @@ interface MiraVoiceModuleInterface {
  * 
  * // Listen for wake word detection events
  * MiraVoiceModule.addListener('onWakeWordDetected', (event) => {
- *   console.log('Wake word detected!', event.transcript);
  * });
  * 
  * // Stop listening

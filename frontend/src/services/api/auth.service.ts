@@ -6,6 +6,7 @@
 import { http, setTokens, clearTokens, initializeTokens, isAuthenticated, getAccessToken } from './client';
 import { STORAGE_KEYS } from './config';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getSecureItem } from './secureStorage';
 import {
   User,
   AuthResponse,
@@ -26,16 +27,13 @@ export async function initAuth(): Promise<User | null> {
   
   try {
     // Ensure token is valid, refresh if expired
-    console.log('Checking token validity on startup...');
     const validToken = await ensureValidToken();
     
     if (!validToken) {
-      console.log('Token invalid or expired, clearing auth state');
       await clearTokens();
       return null;
     }
     
-    console.log('Token is valid');
     
     // Get cached user or fetch from API
     const userJson = await AsyncStorage.getItem(STORAGE_KEYS.USER);
@@ -85,7 +83,6 @@ export async function logout(): Promise<void> {
     await http.post('/auth/logout', {});
   } catch (error) {
     // Ignore errors on logout
-    console.log('Logout API call failed (may be expected):', error);
   } finally {
     await clearTokens();
   }
@@ -121,7 +118,7 @@ export async function updateStyleProfile(styleProfile: StyleProfile): Promise<St
  */
 export async function refreshAccessToken(): Promise<boolean> {
   try {
-    const refreshTokenValue = await AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
+    const refreshTokenValue = await getSecureItem(STORAGE_KEYS.REFRESH_TOKEN);
     if (!refreshTokenValue) {
       return false;
     }
@@ -173,7 +170,6 @@ function base64Decode(str: string): string {
 export async function ensureValidToken(): Promise<string | null> {
   const token = getAccessToken();
   if (!token) {
-    console.log('[Auth] No token available');
     return null;
   }
 
@@ -181,7 +177,6 @@ export async function ensureValidToken(): Promise<string | null> {
   try {
     const parts = token.split('.');
     if (parts.length !== 3) {
-      console.log('[Auth] Invalid token format');
       return null;
     }
     
@@ -189,12 +184,9 @@ export async function ensureValidToken(): Promise<string | null> {
     const expiresAt = payload.exp * 1000; // Convert to milliseconds
     const now = Date.now();
     
-    console.log(`[Auth] Token expires at: ${new Date(expiresAt).toISOString()}`);
-    console.log(`[Auth] Time until expiration: ${Math.floor((expiresAt - now) / 1000 / 60)} minutes`);
     
     // If token is already expired
     if (expiresAt <= now) {
-      console.log('[Auth] Token expired, refreshing...');
       const refreshed = await refreshAccessToken();
       if (refreshed) {
         return getAccessToken();
@@ -204,7 +196,6 @@ export async function ensureValidToken(): Promise<string | null> {
     
     // If token expires in less than 5 minutes, refresh it proactively
     if (expiresAt - now < 5 * 60 * 1000) {
-      console.log('[Auth] Token expiring soon, refreshing...');
       const refreshed = await refreshAccessToken();
       if (refreshed) {
         return getAccessToken();
@@ -213,7 +204,6 @@ export async function ensureValidToken(): Promise<string | null> {
       return token;
     }
     
-    console.log('[Auth] Token is valid');
     return token;
   } catch (error) {
     console.error('[Auth] Error checking token expiration:', error);

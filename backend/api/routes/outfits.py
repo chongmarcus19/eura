@@ -1396,5 +1396,5 @@ async def visualize_outfit_by_items(
         return {
             "success": False,
             "image": None,
-            "error": f"Server error: {str(e)}"
+            "error": "Visualization failed. Please try again."
         }

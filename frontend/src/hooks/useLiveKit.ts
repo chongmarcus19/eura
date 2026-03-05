@@ -167,13 +167,11 @@ export function useLiveKit(): UseLiveKitReturn {
 
       // Set up event listeners
       newRoom.on(RoomEvent.Connected, () => {
-        console.log('Connected to LiveKit room');
         setConnectionStatus('connected');
         setLocalParticipant(newRoom.localParticipant);
       });
 
       newRoom.on(RoomEvent.Disconnected, () => {
-        console.log('Disconnected from LiveKit room');
         setConnectionStatus('disconnected');
         setLocalParticipant(null);
         setRemoteParticipants([]);
@@ -181,7 +179,6 @@ export function useLiveKit(): UseLiveKitReturn {
       });
 
       newRoom.on(RoomEvent.ParticipantConnected, (participant: RemoteParticipant) => {
-        console.log('Participant connected:', participant.identity);
         setRemoteParticipants((prev) => [...prev, participant]);
         
         // Check if this is the AI agent
@@ -191,14 +188,12 @@ export function useLiveKit(): UseLiveKitReturn {
       });
 
       newRoom.on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
-        console.log('Participant disconnected:', participant.identity);
         setRemoteParticipants((prev) => 
           prev.filter((p) => p.identity !== participant.identity)
         );
       });
 
       newRoom.on(RoomEvent.TrackSubscribed, (track: Track, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
-        console.log('Track subscribed:', track.kind, 'from', participant.identity);
         
         // Handle agent audio track for speaking state
         if (participant.identity.startsWith('agent-') && track.kind === Track.Kind.Audio) {
@@ -207,7 +202,6 @@ export function useLiveKit(): UseLiveKitReturn {
       });
 
       newRoom.on(RoomEvent.TrackUnsubscribed, (track: Track, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
-        console.log('Track unsubscribed:', track.kind, 'from', participant.identity);
         
         if (participant.identity.startsWith('agent-') && track.kind === Track.Kind.Audio) {
           setAgentState('idle');
@@ -238,7 +232,6 @@ export function useLiveKit(): UseLiveKitReturn {
           } else if (data.type === 'agent_state') {
             setAgentState(data.state as AgentState);
           } else if (data.type === 'outfit_header') {
-            console.log(`[Outfit] Receiving ${data.total_items} items...`);
             setExpectedItemCount(data.total_items);
             setOutfitBuffer([]);
             setIsOutfitLoading(true);
@@ -274,11 +267,9 @@ export function useLiveKit(): UseLiveKitReturn {
 
             setOutfitBuffer(prev => {
               const newBuffer = [...prev, item];
-              console.log(`[Outfit] Received item ${data.index + 1}/${data.total}: ${item.display_name}`);
               
               // Check if we have all items
               if (newBuffer.length === data.total) {
-                console.log('[Outfit] All items received, displaying outfit');
                 setCurrentOutfit(newBuffer);
                 setOutfitBuffer([]); // Clear buffer
                 setExpectedItemCount(0);
@@ -298,7 +289,6 @@ export function useLiveKit(): UseLiveKitReturn {
       });
 
       newRoom.on(RoomEvent.ConnectionStateChanged, (state: ConnectionState) => {
-        console.log('Connection state changed:', state);
         if (state === ConnectionState.Reconnecting) {
           setConnectionStatus('connecting');
         }
@@ -377,8 +367,6 @@ export function useLiveKit(): UseLiveKitReturn {
     }
 
     try {
-      console.log('Starting camera flip...');
-
       // Query local devices and switch to the opposite camera.
       const devices = await Room.getLocalDevices('videoinput');
       const targetFacing = newFacing ? 'front' : 'back';
@@ -408,7 +396,6 @@ export function useLiveKit(): UseLiveKitReturn {
       }
 
       await room.switchActiveDevice('videoinput', targetDevice.deviceId);
-      console.log('Camera flipped successfully');
     } catch (err) {
       console.error('Error flipping camera:', err);
       // Revert local state if switch fails while connected.
@@ -417,7 +404,6 @@ export function useLiveKit(): UseLiveKitReturn {
   }, [room, isFrontCamera]);
 
   const dismissOutfit = useCallback(() => {
-    console.log('[Outfit] Dismissing outfit preview');
     setCurrentOutfit(null);
     setOutfitBuffer([]);
     setExpectedItemCount(0);

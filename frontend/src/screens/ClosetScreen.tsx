@@ -224,10 +224,8 @@ export function ClosetScreen() {
   };
 
   const handleItemPress = (item: ClothingItem) => {
-    console.log('Item pressed:', item);
     const displayName = (item as any).display_name || item.name;
     const editData = { name: displayName, category: item.category, color: item.color };
-    console.log('Edit data:', editData);
     
     setSelectedItem(item);
     setEditedItem(editData);

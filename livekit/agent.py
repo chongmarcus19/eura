@@ -175,14 +175,16 @@ async def entrypoint(ctx: JobContext):
     is_speaking = False
     last_speech_end_time = 0  # Cooldown after TTS
     TTS_COOLDOWN_SECONDS = 0.8  # Wait 800ms after TTS before processing speech
-    
+    _state_lock = asyncio.Lock()  # Guards is_speaking, is_collecting, is_processing
+
     # Store latest camera frame
     latest_frame = None
 
     async def say(text: str):
         """Speak text using TTS"""
         nonlocal is_speaking, last_speech_end_time
-        is_speaking = True
+        async with _state_lock:
+            is_speaking = True
         logger.info(f"🤖 MIRA: {text}")
         
         try:
@@ -197,8 +199,9 @@ async def entrypoint(ctx: JobContext):
         except Exception as e:
             logger.error(f"❌ TTS error: {e}")
         finally:
-            is_speaking = False
-            last_speech_end_time = asyncio.get_event_loop().time()
+            async with _state_lock:
+                is_speaking = False
+                last_speech_end_time = asyncio.get_event_loop().time()
     
     async def run_with_progress(coro):
         """
@@ -312,7 +315,8 @@ async def entrypoint(ctx: JobContext):
                 async for event in vad_stream:
                     if event.type == agents_vad.VADEventType.START_OF_SPEECH:
                         logger.info("🗣️ Speech started")
-                        is_collecting = True
+                        async with _state_lock:
+                            is_collecting = True
                         # Prepend buffered frames to capture speech onset
                         speech_frames.clear()
                         speech_frames.extend(frame_buffer.copy())
@@ -320,45 +324,45 @@ async def entrypoint(ctx: JobContext):
                     
                     elif event.type == agents_vad.VADEventType.END_OF_SPEECH:
                         logger.info("🛑 Speech ended")
-                        
-                        if not is_collecting:
-                            continue
-                        
-                        is_collecting = False
-                        
-                        # Skip if already processing a previous request (prevents duplicates)
-                        if is_processing:
-                            logger.info("⏭️ Skipping - already processing previous request")
-                            speech_frames.clear()
-                            continue
-                        
-                        # Skip if agent is currently speaking
-                        if is_speaking:
-                            logger.info("⏭️ Skipping - agent is speaking")
-                            speech_frames.clear()
-                            continue
-                        
+
+                        # Atomically check and update state flags
+                        async with _state_lock:
+                            if not is_collecting:
+                                continue
+                            is_collecting = False
+
+                            if is_processing:
+                                logger.info("⏭️ Skipping - already processing previous request")
+                                speech_frames.clear()
+                                continue
+
+                            if is_speaking:
+                                logger.info("⏭️ Skipping - agent is speaking")
+                                speech_frames.clear()
+                                continue
+
                         # Skip if we're still in cooldown period after TTS
                         current_time = asyncio.get_event_loop().time()
                         if current_time - last_speech_end_time < TTS_COOLDOWN_SECONDS:
                             logger.info(f"⏭️ Skipping - TTS cooldown ({TTS_COOLDOWN_SECONDS - (current_time - last_speech_end_time):.1f}s remaining)")
                             speech_frames.clear()
                             continue
-                        
+
                         # Skip if no frames collected
                         if not speech_frames:
                             logger.info("⚠️ No speech frames collected")
                             continue
-                        
+
                         # Skip if speech duration is too short (likely noise)
                         total_duration = sum(f.duration for f in speech_frames)
                         if total_duration < 0.4:  # Less than 400ms
                             logger.info(f"⏭️ Skipping - speech too short ({total_duration:.2f}s)")
                             speech_frames.clear()
                             continue
-                        
+
                         # Mark as processing to prevent concurrent requests
-                        is_processing = True
+                        async with _state_lock:
+                            is_processing = True
                         
                         # Make a copy of frames for processing
                         frames_to_process = speech_frames.copy()
@@ -587,7 +591,8 @@ async def entrypoint(ctx: JobContext):
                             traceback.print_exc()
                         finally:
                             # Always reset processing lock
-                            is_processing = False
+                            async with _state_lock:
+                                is_processing = False
             
             except Exception as e:
                 logger.error(f"❌ VAD processing error: {e}")
@@ -1009,7 +1014,9 @@ async def entrypoint(ctx: JobContext):
         logger.info("Running in worker thread — relying on framework for shutdown")
 
     try:
-        await shutdown_event.wait()
+        await asyncio.wait_for(shutdown_event.wait(), timeout=86400)  # 24h max
+    except asyncio.TimeoutError:
+        logger.warning("Voice agent reached 24h timeout — shutting down")
     except asyncio.CancelledError:
         logger.info("Entrypoint cancelled by framework — shutting down")
     logger.info("Voice agent shutting down")

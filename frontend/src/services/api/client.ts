@@ -6,6 +6,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
 import { API_BASE_URL, API_TIMEOUT, DEFAULT_HEADERS, STORAGE_KEYS } from './config';
+import { getSecureItem, setSecureItem, removeSecureItem, migrateTokensIfNeeded } from './secureStorage';
 
 // Create axios instance
 const axiosClient = axios.create({
@@ -25,7 +26,8 @@ let refreshPromise: Promise<string> | null = null;
  */
 export async function initializeTokens(): Promise<void> {
   try {
-    accessToken = await AsyncStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
+    await migrateTokensIfNeeded();
+    accessToken = await getSecureItem(STORAGE_KEYS.ACCESS_TOKEN);
   } catch (error) {
     console.error('Error loading tokens:', error);
   }
@@ -37,8 +39,8 @@ export async function initializeTokens(): Promise<void> {
 export async function setTokens(access: string, refresh: string): Promise<void> {
   accessToken = access;
   try {
-    await AsyncStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, access);
-    await AsyncStorage.setItem(STORAGE_KEYS.REFRESH_TOKEN, refresh);
+    await setSecureItem(STORAGE_KEYS.ACCESS_TOKEN, access);
+    await setSecureItem(STORAGE_KEYS.REFRESH_TOKEN, refresh);
   } catch (error) {
     console.error('Error saving tokens:', error);
   }
@@ -50,8 +52,8 @@ export async function setTokens(access: string, refresh: string): Promise<void> 
 export async function clearTokens(): Promise<void> {
   accessToken = null;
   try {
-    await AsyncStorage.removeItem(STORAGE_KEYS.ACCESS_TOKEN);
-    await AsyncStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN);
+    await removeSecureItem(STORAGE_KEYS.ACCESS_TOKEN);
+    await removeSecureItem(STORAGE_KEYS.REFRESH_TOKEN);
     await AsyncStorage.removeItem(STORAGE_KEYS.USER);
   } catch (error) {
     console.error('Error clearing tokens:', error);
@@ -128,7 +130,6 @@ async function request<T>(
   }
 
   try {
-    console.log(`[API] ${method} ${API_BASE_URL}${endpoint}`);
 
     const response = await axiosClient.request({
       method,
@@ -165,7 +166,7 @@ async function request<T>(
         // promise, which resolves with the new token or rejects on failure.
         if (!refreshPromise) {
           refreshPromise = (async () => {
-            const refreshTokenValue = await AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
+            const refreshTokenValue = await getSecureItem(STORAGE_KEYS.REFRESH_TOKEN);
             if (!refreshTokenValue) {
               await clearTokens();
               throw new ApiError('Authentication required', 401, 'AUTH_REQUIRED');

@@ -15,6 +15,7 @@ backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
 from services.llm import OpenAIClient
+from utils.prompt_guard import sanitize_for_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -69,8 +70,11 @@ async def classify_intents(
         - unclear: Cannot determine intent
     """
     
+    # Sanitize user input before any prompt interpolation
+    user_input = sanitize_for_prompt(user_input)
+
     logger.info(f"Classifying intent for: {user_input[:50]}... (flow={current_flow or 'idle'})")
-    
+
     # If there's a pending clarification, this is likely an answer
     if pending_clarification:
         logger.info(f"Treating as clarification response for: {pending_clarification}")
@@ -136,6 +140,8 @@ Available intents:
 - get_item_info: User asking about details of a specific item
 - show_closet: User wants to see their wardrobe
 - wardrobe_analytics: User asks about wardrobe insights — most versatile pieces, best basics, staple items, what to wear more (e.g., "most versatile pieces?", "which items go with the most?", "my best basics", "what are my staples?")
+- schedule_outfit: User wants to save/schedule an outfit for a specific date - "save this for Saturday", "schedule this for my interview Tuesday", "put this on my calendar for the 15th" (valid in generation flow)
+- check_schedule: User asks what they're wearing on a date - "what am I wearing Friday?", "what's planned for Saturday?", "show me my week"
 - general_chat: ONLY greetings (hi, hey, hello), thanks, goodbyes, confirmations (yes, ok, sure) - NO outfit-related statements
 - small_talk: Casual conversation, sharing feelings/emotions, personal updates (e.g., "I had a bad day", "feeling tired", "excited for my date", "just got promoted")
 - fashion_question: General fashion advice or knowledge questions NOT about their current outfit (e.g., "what colors match with navy?", "how do I style a leather jacket?", "what's business casual?", "tell me about denim jackets")
@@ -155,6 +161,7 @@ For each intent found, extract relevant parameters:
 - selection_index: For select_previous - which suggestion (1=first, 2=second, etc.)
 - rejected_category: For reject_item - which item category to reject (e.g., "top", "pants", "shoes")
 - item_names: For check_compatibility - list of item names mentioned (e.g., ["navy blazer", "white sneakers"])
+- schedule_date: For schedule_outfit/check_schedule - the date mentioned (e.g., "Saturday", "March 15", "next Tuesday"). Return the natural language date string as-is.
 
 IMPORTANT for find_complementary:
 - "What pants go with this?" → target_category="pants", seed_scope="item"
@@ -200,11 +207,6 @@ Respond with ONLY valid JSON array, no other text:
 ]
 
 User's message: "{user_input}" """
-
-    # Enforce input length limits
-    MAX_TEXT_LENGTH = 2000
-    if len(user_input) > MAX_TEXT_LENGTH:
-        user_input = user_input[:MAX_TEXT_LENGTH]
 
     try:
         # Call OpenAI with the full classification prompt (taxonomy + user input)

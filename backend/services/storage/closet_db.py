@@ -507,25 +507,36 @@ class ClosetDatabase:
                   subcategory, formality, item_type, layer_position))
             return str(cursor.fetchone()['item_id'])
     
+    # Lightweight column set: excludes heavy BYTEA (images) and vector (embeddings) columns.
+    # Use SELECT * only when you explicitly need image_data/display_image_data/embeddings.
+    _LIGHT_COLS = (
+        "item_id, user_id, name, category, subcategory, item_type, formality, "
+        "color, style, season, material, brand, size, semantic_data, "
+        "purchase_date, purchase_price, wear_count, last_worn_date, is_favorite, "
+        "layer_position, lifecycle_state, is_signature_candidate, signature_confidence, "
+        "signature_source, notes, created_at, updated_at"
+    )
+
     def get_item(self, item_id: str, user_id: str = None) -> Optional[Dict]:
         """Get single item by ID. When user_id is provided, also scope to that user (defense-in-depth)."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
             if user_id:
-                cursor.execute("SELECT * FROM closet_items WHERE item_id = %s AND user_id = %s", (item_id, user_id))
+                cursor.execute(f"SELECT {self._LIGHT_COLS} FROM closet_items WHERE item_id = %s AND user_id = %s", (item_id, user_id))
             else:
-                cursor.execute("SELECT * FROM closet_items WHERE item_id = %s", (item_id,))
+                cursor.execute(f"SELECT {self._LIGHT_COLS} FROM closet_items WHERE item_id = %s", (item_id,))
             result = cursor.fetchone()
             return dict(result) if result else None
 
-    def get_items_batch(self, item_ids: List[str]) -> Dict[str, Dict]:
+    def get_items_batch(self, item_ids: List[str], include_embeddings: bool = False) -> Dict[str, Dict]:
         """Fetch multiple items in a single query. Returns {item_id_str: item_dict}."""
         if not item_ids:
             return {}
+        cols = "*" if include_embeddings else self._LIGHT_COLS
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT * FROM closet_items WHERE item_id = ANY(%s::uuid[])",
+                f"SELECT {cols} FROM closet_items WHERE item_id = ANY(%s::uuid[])",
                 (item_ids,)
             )
             return {str(row["item_id"]): dict(row) for row in cursor.fetchall()}
@@ -545,7 +556,7 @@ class ClosetDatabase:
                              ['ACTIVE'] = only active items
                              Pass all states explicitly to include REMOVED items
         """
-        query = "SELECT * FROM closet_items WHERE user_id = %s"
+        query = f"SELECT {self._LIGHT_COLS} FROM closet_items WHERE user_id = %s"
         params = [user_id]
         
         # Filter by lifecycle state (default excludes REMOVED)
