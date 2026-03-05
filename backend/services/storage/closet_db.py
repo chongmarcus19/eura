@@ -522,7 +522,7 @@ class ClosetDatabase:
     def get_item(self, item_id: str, user_id: str = None, include_image: bool = False, include_embedding: bool = False) -> Optional[Dict]:
         """Get single item by ID. When user_id is provided, also scope to that user (defense-in-depth).
         Use include_image/include_embedding=True to fetch heavy BYTEA/vector columns."""
-        cols = "*" if (include_image or include_embedding) else self._LIGHT_COLS
+        cols = "*" if include_image else (self._EMB_COLS if include_embedding else self._LIGHT_COLS)
         with self.get_connection() as conn:
             cursor = conn.cursor()
             if user_id:
