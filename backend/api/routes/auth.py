@@ -259,6 +259,7 @@ async def refresh_token(request: RefreshTokenRequest) -> Dict[str, Any]:
     return {
         "success": True,
         "data": {
+            "user": user,
             "accessToken": new_access_token,
             "refreshToken": new_refresh_token
         }

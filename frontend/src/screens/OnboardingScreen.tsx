@@ -15,6 +15,7 @@ import { onboardingService } from '../services/api/onboarding.service';
 import { ColorPaletteStep } from '../components/onboarding/ColorPaletteStep';
 import { PinterestStep } from '../components/onboarding/PinterestStep';
 import type { ColorAnalysisResponse } from '../services/api/types';
+import { useTheme } from '../theme/ThemeContext';
 
 type OnboardingNavigationProp = NativeStackNavigationProp<RootStackParamList, 'Onboarding'>;
 
@@ -27,6 +28,7 @@ type OnboardingNavigationProp = NativeStackNavigationProp<RootStackParamList, 'O
 export function OnboardingScreen() {
   const navigation = useNavigation<OnboardingNavigationProp>();
   const { login, register, isLoading: authLoading, isAuthenticated, setHasCompletedOnboarding } = useAuth();
+  const { colors } = useTheme();
 
   // Auth state
   const [authMode, setAuthMode] = useState<'welcome' | 'login' | 'register'>('welcome');
@@ -69,7 +71,7 @@ export function OnboardingScreen() {
     setForgotLoading(true);
     await authService.forgotPassword(authEmail.trim()).catch(() => {});
     setForgotLoading(false);
-    Alert.alert('Check your email', 'If an account exists for that email, we sent a password reset link.');
+    Alert.alert('Check your email', `Reset link sent to ${authEmail.trim()}`);
   };
 
   // --- Auth handlers ---
@@ -133,18 +135,18 @@ export function OnboardingScreen() {
 
   if (authMode === 'login') {
     return (
-      <View className="flex-1 bg-[#F7F6F3]">
+      <View className="flex-1" style={{ backgroundColor: colors.background }}>
         <SafeAreaView className="flex-1">
           <View className="flex-1 px-6 pt-8">
             <TouchableOpacity onPress={() => setAuthMode('welcome')} className="mb-6">
-              <ChevronLeft size={24} color="#0D0D0F" />
+              <ChevronLeft size={24} color={colors.foreground} />
             </TouchableOpacity>
-            <Text className="text-3xl font-semibold text-[#0D0D0F] mb-2">Welcome back</Text>
-            <Text className="text-base text-[#1C1C20]/70 mb-8">Sign in to continue</Text>
+            <Text style={{ color: colors.foreground }} className="text-3xl font-semibold mb-2">Welcome back</Text>
+            <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base mb-8">Sign in to continue</Text>
 
             <View className="gap-4">
               <View>
-                <Text className="text-[#0D0D0F] mb-2 font-medium">Email</Text>
+                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">Email</Text>
                 <Input
                   placeholder="Enter your email"
                   value={authEmail}
@@ -154,7 +156,7 @@ export function OnboardingScreen() {
                 />
               </View>
               <View>
-                <Text className="text-[#0D0D0F] mb-2 font-medium">Password</Text>
+                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">Password</Text>
                 <Input
                   placeholder="Enter your password"
                   value={authPassword}
@@ -169,26 +171,27 @@ export function OnboardingScreen() {
               disabled={forgotLoading}
               className="mt-2 self-end"
             >
-              <Text className="text-[#A2A7F2] text-sm font-medium">
+              <Text style={{ color: colors.primary }} className="text-sm font-medium">
                 {forgotLoading ? 'Sending...' : 'Forgot Password?'}
               </Text>
             </TouchableOpacity>
 
             <Button
               onPress={handleLogin}
-              className="mt-4 bg-[#A2A7F2] rounded-full h-12"
+              className="mt-4 rounded-full h-12"
+              style={{ backgroundColor: colors.primary }}
               disabled={authLoading}
             >
               {authLoading ? (
-                <ActivityIndicator color="#F7F6F3" />
+                <ActivityIndicator color={colors.primaryForeground} />
               ) : (
-                <Text className="text-[#F7F6F3] font-semibold text-base">Sign In</Text>
+                <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">Sign In</Text>
               )}
             </Button>
 
             <TouchableOpacity onPress={() => setAuthMode('register')} className="mt-4">
-              <Text className="text-center text-[#1C1C20]/70">
-                Don't have an account? <Text className="text-[#A2A7F2] font-medium">Sign up</Text>
+              <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-center">
+                Don't have an account? <Text style={{ color: colors.primary }} className="font-medium">Sign up</Text>
               </Text>
             </TouchableOpacity>
           </View>
@@ -199,18 +202,18 @@ export function OnboardingScreen() {
 
   if (authMode === 'register') {
     return (
-      <View className="flex-1 bg-[#F7F6F3]">
+      <View className="flex-1" style={{ backgroundColor: colors.background }}>
         <SafeAreaView className="flex-1">
           <View className="flex-1 px-6 pt-8">
             <TouchableOpacity onPress={() => setAuthMode('welcome')} className="mb-6">
-              <ChevronLeft size={24} color="#0D0D0F" />
+              <ChevronLeft size={24} color={colors.foreground} />
             </TouchableOpacity>
-            <Text className="text-3xl font-semibold text-[#0D0D0F] mb-2">Create account</Text>
-            <Text className="text-base text-[#1C1C20]/70 mb-8">Join Eura to get started</Text>
+            <Text style={{ color: colors.foreground }} className="text-3xl font-semibold mb-2">Create account</Text>
+            <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base mb-8">Join Eura to get started</Text>
 
             <View className="gap-4">
               <View>
-                <Text className="text-[#0D0D0F] mb-2 font-medium">Name</Text>
+                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">Name</Text>
                 <Input
                   placeholder="Enter your name"
                   value={authName}
@@ -218,7 +221,7 @@ export function OnboardingScreen() {
                 />
               </View>
               <View>
-                <Text className="text-[#0D0D0F] mb-2 font-medium">Email</Text>
+                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">Email</Text>
                 <Input
                   placeholder="Enter your email"
                   value={authEmail}
@@ -228,7 +231,7 @@ export function OnboardingScreen() {
                 />
               </View>
               <View>
-                <Text className="text-[#0D0D0F] mb-2 font-medium">Password</Text>
+                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">Password</Text>
                 <Input
                   placeholder="Create a password"
                   value={authPassword}
@@ -240,19 +243,20 @@ export function OnboardingScreen() {
 
             <Button
               onPress={handleRegister}
-              className="mt-8 bg-[#A2A7F2] rounded-full h-12"
+              className="mt-8 rounded-full h-12"
+              style={{ backgroundColor: colors.primary }}
               disabled={authLoading}
             >
               {authLoading ? (
-                <ActivityIndicator color="#F7F6F3" />
+                <ActivityIndicator color={colors.primaryForeground} />
               ) : (
-                <Text className="text-[#F7F6F3] font-semibold text-base">Create Account</Text>
+                <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">Create Account</Text>
               )}
             </Button>
 
             <TouchableOpacity onPress={() => setAuthMode('login')} className="mt-4">
-              <Text className="text-center text-[#1C1C20]/70">
-                Already have an account? <Text className="text-[#A2A7F2] font-medium">Sign in</Text>
+              <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-center">
+                Already have an account? <Text style={{ color: colors.primary }} className="font-medium">Sign in</Text>
               </Text>
             </TouchableOpacity>
           </View>
@@ -272,28 +276,30 @@ export function OnboardingScreen() {
             <Animated.View entering={FadeIn.duration(800)} className="items-center mb-8">
               <MiraOrb size="lg" state="idle" />
             </Animated.View>
-            <Text className="text-4xl font-semibold text-center text-[#0D0D0F] mb-3">
+            <Text style={{ color: colors.foreground }} className="text-4xl font-semibold text-center mb-3">
               Welcome to Eura
             </Text>
-            <Text className="text-lg text-center text-[#1C1C20] mb-2">
+            <Text style={{ color: colors.foreground }} className="text-lg text-center mb-2">
               Your AI fashion stylist
             </Text>
-            <Text className="text-base text-center text-[#1C1C20]/70 max-w-sm mb-8">
+            <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base text-center max-w-sm mb-8">
               Let's get to know you so I can help you look and feel amazing every day.
             </Text>
 
             <View className="w-full gap-3">
               <Button
                 onPress={() => setAuthMode('login')}
-                className="bg-[#A2A7F2] rounded-full h-12"
+                className="rounded-full h-12"
+                style={{ backgroundColor: colors.primary }}
               >
-                <Text className="text-[#F7F6F3] font-semibold text-base">Sign In</Text>
+                <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">Sign In</Text>
               </Button>
               <Button
                 onPress={() => setAuthMode('register')}
-                className="bg-transparent border-2 border-[#A2A7F2] rounded-full h-12"
+                className="bg-transparent rounded-full h-12"
+                style={{ borderWidth: 2, borderColor: colors.primary }}
               >
-                <Text className="text-[#A2A7F2] font-semibold text-base">Create Account</Text>
+                <Text style={{ color: colors.primary }} className="font-semibold text-base">Create Account</Text>
               </Button>
             </View>
           </View>
@@ -323,14 +329,15 @@ export function OnboardingScreen() {
   };
 
   return (
-    <View className="flex-1 bg-[#F7F6F3]">
+    <View className="flex-1" style={{ backgroundColor: colors.background }}>
       {/* Progress Bar — only show during onboarding steps (1 and 2) */}
       {currentStep > 0 && (
-        <View className="flex-row h-1 bg-[#E6E5E1]">
+        <View className="flex-row h-1" style={{ backgroundColor: colors.secondary }}>
           {Array.from({ length: totalOnboardingSteps }).map((_, i) => (
             <View
               key={i}
-              className={`flex-1 h-full ${i < currentStep ? 'bg-[#A2A7F2]' : 'bg-[#E6E5E1]'}`}
+              className="flex-1 h-full"
+              style={{ backgroundColor: i < currentStep ? colors.primary : colors.secondary }}
             />
           ))}
         </View>

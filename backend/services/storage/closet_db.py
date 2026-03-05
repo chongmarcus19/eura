@@ -34,11 +34,17 @@ def _get_pool(config: dict) -> psycopg2.pool.ThreadedConnectionPool:
     if _pool is not None and not _pool.closed:
         _pool.closeall()
     logger.info("Creating database connection pool (minconn=2, maxconn=20)")
+    # TCP keepalive options prevent Railway's proxy from silently killing idle connections.
+    # keepalives_idle=60: send first probe after 60s idle (Railway kills at ~120-300s)
+    # keepalives_interval=15: re-probe every 15s after first probe
+    # keepalives_count=4: give up after 4 failed probes (~60s of no response)
+    pool_config = {**config, 'keepalives': 1, 'keepalives_idle': 60,
+                   'keepalives_interval': 15, 'keepalives_count': 4}
     _pool = psycopg2.pool.ThreadedConnectionPool(
         minconn=2,
         maxconn=20,
         cursor_factory=RealDictCursor,
-        **config
+        **pool_config
     )
     _pool_config = config
     return _pool
@@ -63,9 +69,29 @@ class ClosetDatabase:
     @contextmanager
     def get_connection(self):
         """Context manager for database connections with automatic commit/rollback.
-        Uses a shared ThreadedConnectionPool instead of opening a new connection each time."""
+        Uses a shared ThreadedConnectionPool instead of opening a new connection each time.
+        Validates connection health before use — if Railway's proxy killed it, we replace it."""
         pool = _get_pool(self.config)
         conn = pool.getconn()
+        try:
+            # Health check: detect connections killed by Railway's proxy
+            if conn.closed:
+                pool.putconn(conn, close=True)
+                conn = pool.getconn()
+            else:
+                try:
+                    conn.cursor().execute("SELECT 1")
+                    conn.commit()
+                except Exception:
+                    pool.putconn(conn, close=True)
+                    conn = pool.getconn()
+        except Exception:
+            # If health check itself fails, try once more with a fresh connection
+            try:
+                pool.putconn(conn, close=True)
+            except Exception:
+                pass
+            conn = pool.getconn()
         try:
             yield conn
             conn.commit()

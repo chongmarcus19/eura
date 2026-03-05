@@ -3,6 +3,8 @@ import { View, Text, ScrollView, TouchableOpacity } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { Lightbulb } from 'lucide-react-native';
 import type { ColorAnalysisResponse } from '../../services/api/types';
+import { useTheme } from '../../theme/ThemeContext';
+import { withAlpha } from '../../utils/withAlpha';
 
 /** Map season names to gradient-like background colors */
 const SEASON_COLORS: Record<string, string> = {
@@ -175,6 +177,7 @@ export function ColorPaletteResult({
   onReAnalyze,
   hideRetakeNudge = false,
 }: ColorPaletteResultProps) {
+  const { colors } = useTheme();
   const bgColor = SEASON_COLORS[result.season ?? ''] || '#F0EBF0';
   const bestColors = result.best_colors ?? [];
   const avoidColors = result.avoid_colors ?? [];
@@ -191,16 +194,16 @@ export function ColorPaletteResult({
 
   return (
     <ScrollView className="flex-1 px-6 pt-2" contentContainerStyle={{ paddingBottom: 32 }}>
-      {/* Season Card */}
+      {/* Season Card — keeps dark text since background is always pastel */}
       <Animated.View
         entering={FadeIn.duration(600)}
         className="rounded-3xl p-6 mb-6 items-center"
         style={{ backgroundColor: bgColor }}
       >
-        <Text className="text-sm font-medium text-[#1C1C20]/60 mb-1 uppercase tracking-wider">
+        <Text style={{ color: 'rgba(28,28,32,0.6)' }} className="text-sm font-medium mb-1 uppercase tracking-wider">
           Your Season
         </Text>
-        <Text className="text-3xl font-bold text-[#0D0D0F] mb-3">
+        <Text style={{ color: '#0D0D0F' }} className="text-3xl font-bold mb-3">
           {result.season}
         </Text>
 
@@ -208,21 +211,21 @@ export function ColorPaletteResult({
         <View className="flex-row flex-wrap gap-2 mb-4">
           {result.undertone && (
             <View className="bg-white/60 rounded-full px-3 py-1">
-              <Text className="text-xs font-medium text-[#1C1C20]">
+              <Text style={{ color: '#1C1C20' }} className="text-xs font-medium">
                 {humanizeBadge('undertone', result.undertone)}
               </Text>
             </View>
           )}
           {result.depth && (
             <View className="bg-white/60 rounded-full px-3 py-1">
-              <Text className="text-xs font-medium text-[#1C1C20]">
+              <Text style={{ color: '#1C1C20' }} className="text-xs font-medium">
                 {humanizeBadge('depth', result.depth)}
               </Text>
             </View>
           )}
           {result.chroma && (
             <View className="bg-white/60 rounded-full px-3 py-1">
-              <Text className="text-xs font-medium text-[#1C1C20]">
+              <Text style={{ color: '#1C1C20' }} className="text-xs font-medium">
                 {humanizeBadge('chroma', result.chroma)}
               </Text>
             </View>
@@ -233,7 +236,7 @@ export function ColorPaletteResult({
       {/* Reasoning */}
       {reasoning.length > 0 && (
         <Animated.View entering={FadeInDown.delay(200).duration(400)} className="mb-5">
-          <Text className="text-sm text-[#1C1C20]/70 leading-5 italic">
+          <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-sm leading-5 italic">
             "{reasoning}"
           </Text>
         </Animated.View>
@@ -242,17 +245,17 @@ export function ColorPaletteResult({
       {/* Best Colors */}
       {bestColors.length > 0 && (
         <Animated.View entering={FadeInDown.delay(300).duration(400)} className="mb-6">
-          <Text className="text-lg font-semibold text-[#0D0D0F] mb-3">
+          <Text style={{ color: colors.foreground }} className="text-lg font-semibold mb-3">
             Your Best Colors
           </Text>
           <View className="flex-row flex-wrap gap-3">
             {bestColors.map((color) => (
               <View key={color} className="items-center">
                 <View
-                  className="w-12 h-12 rounded-full border border-[#E6E5E1]"
-                  style={{ backgroundColor: colorNameToHex(color) }}
+                  className="w-12 h-12 rounded-full"
+                  style={{ backgroundColor: colorNameToHex(color), borderWidth: 1, borderColor: colors.border }}
                 />
-                <Text className="text-xs text-[#1C1C20]/70 mt-1 max-w-[56px] text-center">
+                <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-xs mt-1 max-w-[56px] text-center">
                   {color}
                 </Text>
               </View>
@@ -264,17 +267,17 @@ export function ColorPaletteResult({
       {/* Colors to Avoid */}
       {avoidColors.length > 0 && (
         <Animated.View entering={FadeInDown.delay(400).duration(400)} className="mb-6">
-          <Text className="text-base font-medium text-[#1C1C20]/60 mb-2">
+          <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-base font-medium mb-2">
             Colors to Avoid
           </Text>
           <View className="flex-row flex-wrap gap-2">
             {avoidColors.map((color) => (
-              <View key={color} className="flex-row items-center bg-[#F0EFEC] rounded-full px-3 py-1.5">
+              <View key={color} style={{ backgroundColor: colors.secondary }} className="flex-row items-center rounded-full px-3 py-1.5">
                 <View
-                  className="w-4 h-4 rounded-full mr-2 border border-[#E6E5E1]"
-                  style={{ backgroundColor: colorNameToHex(color) }}
+                  className="w-4 h-4 rounded-full mr-2"
+                  style={{ backgroundColor: colorNameToHex(color), borderWidth: 1, borderColor: colors.border }}
                 />
-                <Text className="text-xs text-[#1C1C20]/70">{color}</Text>
+                <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-xs">{color}</Text>
               </View>
             ))}
           </View>
@@ -284,17 +287,17 @@ export function ColorPaletteResult({
       {/* Dual palette: only show colors unique to the alternative season */}
       {showDual && uniqueAltColors.length > 0 && (
         <Animated.View entering={FadeInDown.delay(450).duration(400)} className="mb-6">
-          <Text className="text-sm text-[#1C1C20]/50 mb-2">
+          <Text style={{ color: colors.mutedForeground, opacity: 0.5 }} className="text-sm mb-2">
             {result.alternative_season} also adds:
           </Text>
           <View className="flex-row flex-wrap gap-2">
             {uniqueAltColors.map((color) => (
-              <View key={color} className="flex-row items-center bg-[#F5F4F0] rounded-full px-2.5 py-1">
+              <View key={color} style={{ backgroundColor: colors.secondary }} className="flex-row items-center rounded-full px-2.5 py-1">
                 <View
-                  className="w-4 h-4 rounded-full mr-1.5 border border-[#E6E5E1]"
-                  style={{ backgroundColor: colorNameToHex(color) }}
+                  className="w-4 h-4 rounded-full mr-1.5"
+                  style={{ backgroundColor: colorNameToHex(color), borderWidth: 1, borderColor: colors.border }}
                 />
-                <Text className="text-[10px] text-[#1C1C20]/50">
+                <Text style={{ color: colors.mutedForeground, opacity: 0.5 }} className="text-[10px]">
                   {color}
                 </Text>
               </View>
@@ -310,8 +313,8 @@ export function ColorPaletteResult({
             onPress={onReAnalyze}
             className="flex-row items-center justify-center"
           >
-            <Lightbulb size={12} color="rgba(28,28,32,0.35)" style={{ marginRight: 4 }} />
-            <Text className="text-xs text-[#1C1C20]/35">
+            <Lightbulb size={12} color={withAlpha(colors.mutedForeground, 0.35)} style={{ marginRight: 4 }} />
+            <Text style={{ color: colors.mutedForeground, opacity: 0.35 }} className="text-xs">
               Retake in natural daylight for even better results
             </Text>
           </TouchableOpacity>
@@ -322,13 +325,14 @@ export function ColorPaletteResult({
       <Animated.View entering={FadeInDown.delay(500).duration(400)}>
         <TouchableOpacity
           onPress={onConfirm}
-          className="bg-[#A2A7F2] rounded-full h-12 items-center justify-center mb-3"
+          style={{ backgroundColor: colors.primary }}
+          className="rounded-full h-12 items-center justify-center mb-3"
         >
-          <Text className="text-[#F7F6F3] font-semibold text-base">This looks right!</Text>
+          <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">This looks right!</Text>
         </TouchableOpacity>
 
         <TouchableOpacity onPress={onReAnalyze} className="items-center mt-1">
-          <Text className="text-[#A2A7F2] font-medium text-sm">Re-analyze</Text>
+          <Text style={{ color: colors.primary }} className="font-medium text-sm">Re-analyze</Text>
         </TouchableOpacity>
       </Animated.View>
     </ScrollView>

@@ -21,6 +21,7 @@ import { outfitService } from '../services/api/outfit.service';
 import { useAddMode } from '../hooks/useAddMode';
 import { PhotoFilmstrip } from '../components/PhotoFilmstrip';
 import { AddModePill } from '../components/AddModePill';
+import { withAlpha } from '../utils/withAlpha';
 
 interface Message {
   role: 'user' | 'mira';
@@ -53,7 +54,7 @@ export function LiveScreen() {
   const cameraRef = useRef<CameraView>(null);
   const flashOpacity = useRef(new RNAnimated.Value(0)).current;
   const isCapturingRef = useRef(false);
-  const [cameraFacing, setCameraFacing] = useState<'front' | 'back'>('front');
+  // Camera facing derived from LiveKit's isFrontCamera (single source of truth)
 
   // Feature flag: disable VideoView if it causes issues
   const USE_LIVEKIT_VIDEO = true; // Set to false to disable VideoView completely
@@ -73,6 +74,7 @@ export function LiveScreen() {
     toggleVideo,
     toggleAudio,
     flipCamera,
+    isFrontCamera,
     connect,
     disconnect,
     audioLevel,
@@ -406,8 +408,8 @@ export function LiveScreen() {
           console.log('[DoubleTap] Calling flipCamera (LiveKit)...');
           runOnJS(flipCamera)();
         } else if (connectionStatus !== 'connected') {
-          console.log('[DoubleTap] Calling setCameraFacing (CameraView)...');
-          runOnJS(setCameraFacing)((prev: 'front' | 'back') => prev === 'front' ? 'back' : 'front');
+          console.log('[DoubleTap] Calling flipCamera (CameraView)...');
+          runOnJS(flipCamera)();
         }
       }
     })
@@ -472,12 +474,14 @@ export function LiveScreen() {
                 : '100%',
             }}
           >
-            {/* Base layer: CameraView always mounted with ref for instant capture */}
-            <CameraView
-              ref={cameraRef}
-              style={StyleSheet.absoluteFill}
-              facing={cameraFacing}
-            />
+            {/* Base layer: CameraView mounted when video is enabled (or add mode needs capture) */}
+            {(isVideoEnabled || addMode.isAddMode) && (
+              <CameraView
+                ref={cameraRef}
+                style={StyleSheet.absoluteFill}
+                facing={isFrontCamera ? 'front' : 'back'}
+              />
+            )}
             {/* VideoView overlay when connected to LiveKit */}
             {connectionStatus === 'connected' && isVideoEnabled && (() => {
               try {
@@ -486,7 +490,7 @@ export function LiveScreen() {
                     <VideoView
                       style={{ ...StyleSheet.absoluteFillObject }}
                       videoTrack={localVideoTrack as any}
-                      mirror={true}
+                      mirror={isFrontCamera}
                     />
                   );
                 }
@@ -571,19 +575,20 @@ export function LiveScreen() {
             />
             <Animated.View
               entering={SlideInDown.springify()}
-              className="bg-[#F7F6F3] rounded-3xl p-10 shadow-2xl border border-[#E6E5E1] mx-6"
+              className="rounded-3xl p-10 shadow-2xl mx-6"
+              style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border }}
             >
-              <Text className="text-2xl font-semibold text-[#0D0D0F] mb-3 text-center">
+              <Text style={{ color: colors.foreground }} className="text-2xl font-semibold mb-3 text-center">
                 Hi, I'm Eura
               </Text>
-              <Text className="text-[#1C1C20] mb-8 text-center">
+              <Text style={{ color: colors.foreground }} className="mb-8 text-center">
                 Your AI fashion stylist, ready to help you look amazing every day
               </Text>
 
               <View className="items-center gap-5">
-                <View className="flex-row items-center gap-2 px-5 py-3 rounded-full bg-[#A2A7F2]/10 border border-[#A2A7F2]/30">
-                  <Mic color="#A2A7F2" size={16} />
-                  <Text className="text-[#0D0D0F]">
+                <View className="flex-row items-center gap-2 px-5 py-3 rounded-full" style={{ backgroundColor: withAlpha(colors.primary, 0.1), borderWidth: 1, borderColor: withAlpha(colors.primary, 0.3) }}>
+                  <Mic color={colors.primary} size={16} />
+                  <Text style={{ color: colors.foreground }}>
                     Tap the orb to start
                   </Text>
                 </View>
@@ -597,9 +602,10 @@ export function LiveScreen() {
                     }
                     setShowGreeting(false);
                   }}
-                  className="w-full rounded-full h-12 bg-[#A2A7F2] items-center justify-center shadow-lg"
+                  className="w-full rounded-full h-12 items-center justify-center shadow-lg"
+                  style={{ backgroundColor: colors.primary }}
                 >
-                  <Text className="text-[#F7F6F3] font-semibold">Get Started</Text>
+                  <Text style={{ color: colors.primaryForeground }} className="font-semibold">Get Started</Text>
                 </TouchableOpacity>
               </View>
             </Animated.View>
@@ -621,16 +627,13 @@ export function LiveScreen() {
                 <View
                   className={`max-w-[80%] p-5 rounded-2xl shadow-lg ${
                     message.role === 'user'
-                      ? 'bg-[#E6E5E1] rounded-tr-sm'
-                      : 'bg-[#A2A7F2] rounded-tl-sm'
+                      ? 'rounded-tr-sm'
+                      : 'rounded-tl-sm'
                   }`}
+                  style={{ backgroundColor: message.role === 'user' ? colors.secondary : colors.primary }}
                 >
                   <Text
-                    className={
-                      message.role === 'user'
-                        ? 'text-[#0D0D0F]'
-                        : 'text-[#F7F6F3]'
-                    }
+                    style={{ color: message.role === 'user' ? colors.foreground : colors.primaryForeground }}
                   >
                     {message.text}
                   </Text>
@@ -773,11 +776,7 @@ export function LiveScreen() {
           <TouchableOpacity
             onPress={() => {
               console.log('Flip button pressed');
-              if (connectionStatus === 'connected') {
-                flipCamera();
-              } else {
-                setCameraFacing(prev => prev === 'front' ? 'back' : 'front');
-              }
+              flipCamera();
             }}
             style={{
               width: 48,

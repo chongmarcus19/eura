@@ -11,6 +11,8 @@ import { MiraOrb } from '../MiraOrb';
 import { onboardingService } from '../../services/api/onboarding.service';
 import type { ColorAnalysisResponse, CaptureGuidanceTip } from '../../services/api/types';
 import { ColorPaletteResult } from './ColorPaletteResult';
+import { useTheme } from '../../theme/ThemeContext';
+import { withAlpha } from '../../utils/withAlpha';
 
 /** Max retake nudges before we stop showing the nudge (client-side cap). */
 const MAX_RETAKE_NUDGES = 2;
@@ -33,6 +35,7 @@ export function ColorPaletteStep({ onComplete, onManualSelect }: ColorPaletteSte
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
   const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
 
   // Fetch capture guidance tips on mount
   useEffect(() => {
@@ -211,10 +214,10 @@ export function ColorPaletteStep({ onComplete, onManualSelect }: ColorPaletteSte
     return (
       <View className="flex-1 items-center justify-center px-6">
         <MiraOrb state="thinking" size="lg" />
-        <Text className="text-xl font-semibold text-[#0D0D0F] mt-6">
+        <Text style={{ color: colors.foreground }} className="text-xl font-semibold mt-6">
           Analyzing your colors...
         </Text>
-        <Text className="text-base text-[#1C1C20]/70 mt-2 text-center">
+        <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base mt-2 text-center">
           This takes a few seconds
         </Text>
       </View>
@@ -227,21 +230,21 @@ export function ColorPaletteStep({ onComplete, onManualSelect }: ColorPaletteSte
     <ScrollView className="flex-1 px-6 pt-8" contentContainerStyle={{ flexGrow: 1 }}>
       <Animated.View entering={FadeIn.duration(500)}>
         {/* Header */}
-        <Text className="text-3xl font-semibold text-[#0D0D0F] mb-2">
+        <Text style={{ color: colors.foreground }} className="text-3xl font-semibold mb-2">
           Let's find your colors
         </Text>
-        <Text className="text-base text-[#1C1C20]/70 mb-6">
+        <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base mb-6">
           Take a selfie and Eura will determine which colors look best on you based on your skin tone, hair, and eyes.
         </Text>
 
         {/* Capture guidance tips */}
         {captureTips.length > 0 && (
-          <View className="bg-[#A2A7F2]/10 rounded-2xl p-4 mb-6">
-            <Text className="text-sm font-medium text-[#0D0D0F] mb-2">For best results:</Text>
+          <View style={{ backgroundColor: withAlpha(colors.primary, 0.08) }} className="rounded-2xl p-4 mb-6">
+            <Text style={{ color: colors.foreground }} className="text-sm font-medium mb-2">For best results:</Text>
             {captureTips.map((tip) => (
               <View key={tip.text} className="mb-2">
-                <Text className="text-sm text-[#1C1C20]/80">{tip.text}</Text>
-                <Text className="text-xs text-[#1C1C20]/50">{tip.detail}</Text>
+                <Text style={{ color: colors.mutedForeground, opacity: 0.8 }} className="text-sm">{tip.text}</Text>
+                <Text style={{ color: colors.mutedForeground, opacity: 0.5 }} className="text-xs">{tip.detail}</Text>
               </View>
             ))}
           </View>
@@ -256,15 +259,16 @@ export function ColorPaletteStep({ onComplete, onManualSelect }: ColorPaletteSte
               contentFit="cover"
             />
             <TouchableOpacity onPress={handleTryDifferent} className="mt-3">
-              <Text className="text-[#A2A7F2] font-medium">Try a different photo</Text>
+              <Text style={{ color: colors.primary }} className="font-medium">Try a different photo</Text>
             </TouchableOpacity>
 
             {/* Analyze button */}
             <TouchableOpacity
               onPress={handleAnalyze}
-              className="mt-4 bg-[#A2A7F2] rounded-full px-8 py-3"
+              style={{ backgroundColor: colors.primary }}
+              className="mt-4 rounded-full px-8 py-3"
             >
-              <Text className="text-[#F7F6F3] font-semibold text-base">
+              <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">
                 Analyze My Colors
               </Text>
             </TouchableOpacity>
@@ -273,14 +277,15 @@ export function ColorPaletteStep({ onComplete, onManualSelect }: ColorPaletteSte
           <View className="mb-6">
             <TouchableOpacity
               onPress={handleOpenCamera}
-              className="bg-[#A2A7F2] rounded-full h-12 flex-row items-center justify-center mb-3"
+              style={{ backgroundColor: colors.primary }}
+              className="rounded-full h-12 flex-row items-center justify-center mb-3"
             >
-              <CameraIcon size={20} color="#F7F6F3" style={{ marginRight: 8 }} />
-              <Text className="text-[#F7F6F3] font-semibold text-base">Take a Selfie</Text>
+              <CameraIcon size={20} color={colors.primaryForeground} style={{ marginRight: 8 }} />
+              <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">Take a Selfie</Text>
             </TouchableOpacity>
 
             <TouchableOpacity onPress={handlePickImage} className="items-center">
-              <Text className="text-[#A2A7F2] font-medium text-sm">or import from library</Text>
+              <Text style={{ color: colors.primary }} className="font-medium text-sm">or import from library</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -295,7 +300,7 @@ export function ColorPaletteStep({ onComplete, onManualSelect }: ColorPaletteSte
 
         {/* Skip this step */}
         <TouchableOpacity onPress={onManualSelect} className="mt-2 mb-8">
-          <Text className="text-center text-[#1C1C20]/60 text-sm">
+          <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-center text-sm">
             Skip for now — I'll set this up later
           </Text>
         </TouchableOpacity>

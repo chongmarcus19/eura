@@ -269,9 +269,10 @@ export function RootNavigator() {
 
 // Placeholder component for modals we haven't built yet
 function PlaceholderScreen() {
+  const { colors } = useTheme();
   return (
-    <View className="flex-1 items-center justify-center bg-[#F7F6F3]">
-      <Text className="text-[#0D0D0F]">Coming Soon</Text>
+    <View className="flex-1 items-center justify-center" style={{ backgroundColor: colors.background }}>
+      <Text style={{ color: colors.foreground }}>Coming Soon</Text>
     </View>
   );
 }

@@ -15,10 +15,14 @@ import { ArrowLeft, RefreshCw, Unplug, Info } from 'lucide-react-native';
 import { useTheme } from '../theme/ThemeContext';
 import * as pinterestService from '../services/api/pinterest.service';
 import type {
+import { withAlpha } from '../utils/withAlpha';
   PinterestStatus,
   TasteProfile,
   StyleSignal,
 } from '../services/api/pinterest.service';
+
+// Feature flag: disable Eura Style Board until Pinterest grants standard access
+const ENABLE_STYLE_BOARD = false;
 
 export function TasteProfileScreen() {
   const { colors } = useTheme();
@@ -87,6 +91,7 @@ export function TasteProfileScreen() {
   // Auto-create Mira board if connected but no board exists
   useEffect(() => {
     if (
+      ENABLE_STYLE_BOARD &&
       pinterestStatus &&
       pinterestStatus.has_pinterest_data &&
       pinterestStatus.onboarding_completed &&
@@ -284,9 +289,9 @@ export function TasteProfileScreen() {
                 {profile.summary ? (
                   <View
                     style={{
-                      backgroundColor: `${colors.primary}15`,
+                      backgroundColor: withAlpha(colors.primary, 0.08),
                       borderWidth: 1,
-                      borderColor: `${colors.primary}30`,
+                      borderColor: withAlpha(colors.primary, 0.19),
                     }}
                     className="rounded-2xl p-4 mb-5"
                   >
@@ -341,7 +346,7 @@ export function TasteProfileScreen() {
                       {profile.vibes.map((v) => (
                         <View
                           key={v.name}
-                          style={{ backgroundColor: `${colors.primary}15` }}
+                          style={{ backgroundColor: withAlpha(colors.primary, 0.08) }}
                           className="rounded-full px-3 py-1.5 mr-2 mb-2"
                         >
                           <Text style={{ color: colors.primary }} className="text-sm">
@@ -375,7 +380,7 @@ export function TasteProfileScreen() {
                     </Text>
                     <View
                       className="flex-1 h-2 rounded-full mx-2 overflow-hidden"
-                      style={{ backgroundColor: `${colors.primary}20` }}
+                      style={{ backgroundColor: withAlpha(colors.primary, 0.13) }}
                     >
                       <View
                         className="h-full rounded-full"
@@ -409,9 +414,9 @@ export function TasteProfileScreen() {
             ) : (
               <View
                 style={{
-                  backgroundColor: `${colors.primary}10`,
+                  backgroundColor: withAlpha(colors.primary, 0.06),
                   borderWidth: 1,
-                  borderColor: `${colors.primary}20`,
+                  borderColor: withAlpha(colors.primary, 0.13),
                 }}
                 className="rounded-2xl p-6 mb-5 items-center"
               >
@@ -476,12 +481,12 @@ export function TasteProfileScreen() {
             </View>
 
             {/* ── Mira Style Board Info ────────────────────────────── */}
-            {isConnected && (
+            {ENABLE_STYLE_BOARD && isConnected && (
               <View
                 style={{
-                  backgroundColor: `${colors.primary}08`,
+                  backgroundColor: withAlpha(colors.primary, 0.03137254901960784),
                   borderWidth: 1,
-                  borderColor: `${colors.primary}20`,
+                  borderColor: withAlpha(colors.primary, 0.13),
                 }}
                 className="rounded-2xl p-4 mb-4"
               >
@@ -574,9 +579,9 @@ export function TasteProfileScreen() {
               {failureReason && !isSyncing && (
                 <View
                   style={{
-                    backgroundColor: `${colors.destructive}15`,
+                    backgroundColor: withAlpha(colors.destructive, 0.08),
                     borderWidth: 1,
-                    borderColor: `${colors.destructive}30`,
+                    borderColor: withAlpha(colors.destructive, 0.19),
                   }}
                   className="rounded-xl p-3 mb-3"
                 >

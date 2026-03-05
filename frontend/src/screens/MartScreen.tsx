@@ -22,6 +22,59 @@ import { getAccessToken } from '../services/api';
 import { API_BASE_URL } from '../services/api/config';
 import { trackEvent, startAnalytics, stopAnalytics } from '../services/api/mart-analytics.service';
 
+/** Module-level proxy state: disabled on first failure, re-enabled after cooldown. */
+let proxyAvailable = true;
+let proxyDisabledAt = 0;
+const PROXY_COOLDOWN_MS = 5 * 60 * 1000; // Re-try proxy after 5 minutes
+
+function isProxyAvailable(): boolean {
+  if (proxyAvailable) return true;
+  if (Date.now() - proxyDisabledAt > PROXY_COOLDOWN_MS) {
+    proxyAvailable = true;
+    return true;
+  }
+  return false;
+}
+
+/** Image component that tries backend proxy first, falls back to raw URL on error. */
+function MartImage({
+  url,
+  style,
+  ...rest
+}: {
+  url: string;
+  style?: any;
+  [key: string]: any;
+}) {
+  const [useProxy, setUseProxy] = useState(isProxyAvailable);
+  const src = useProxy
+    ? `${API_BASE_URL}/mart/image-proxy?url=${encodeURIComponent(url)}`
+    : url;
+
+  return (
+    <Image
+      source={{
+        uri: src,
+        headers: useProxy ? { Authorization: `Bearer ${getAccessToken()}` } : undefined,
+      }}
+      style={style}
+      contentFit="cover"
+      cachePolicy="memory-disk"
+      recyclingKey={url}
+      transition={200}
+      placeholder={{ blurhash: 'L6PZfSi_.AyE_3t7t7R**0o#DgR4' }}
+      onError={() => {
+        if (useProxy) {
+          proxyAvailable = false;
+          proxyDisabledAt = Date.now();
+          setUseProxy(false);
+        }
+      }}
+      {...rest}
+    />
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Display text helpers — generate copy from structured fields, not gap_title
 // ---------------------------------------------------------------------------
@@ -371,10 +424,9 @@ export function MartScreen() {
             className="aspect-[3/4] rounded-2xl items-center justify-center overflow-hidden"
           >
             {item.image_url ? (
-              <Image
-                source={{ uri: item.image_url }}
+              <MartImage
+                url={item.image_url}
                 style={{ width: '100%', height: '100%' }}
-                contentFit="cover"
               />
             ) : (
               <ImageIcon size={48} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
@@ -726,13 +778,9 @@ export function MartScreen() {
                     className="aspect-[3/4] rounded-2xl overflow-hidden mb-4 items-center justify-center"
                   >
                     {selectedItem?.image_url ? (
-                      <Image
-                        source={{ uri: selectedItem.image_url }}
+                      <MartImage
+                        url={selectedItem.image_url}
                         style={{ width: '100%', height: '100%' }}
-                        contentFit="cover"
-                        onError={() => {
-                          setSelectedItem(prev => prev ? { ...prev, image_url: '' } : prev);
-                        }}
                       />
                     ) : (
                       <ImageIcon size={64} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
@@ -901,6 +949,9 @@ export function MartScreen() {
                                             }}
                                             style={{ width: 56, height: 56 }}
                                             contentFit="cover"
+                                            cachePolicy="memory-disk"
+                                            recyclingKey={imageUri}
+                                            transition={150}
                                           />
                                         )}
                                       </View>

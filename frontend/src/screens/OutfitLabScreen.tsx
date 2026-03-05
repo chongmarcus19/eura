@@ -3,7 +3,7 @@ import { View, Text, ScrollView, TouchableOpacity, Pressable, TextInput, Alert, 
 import { Image } from 'expo-image';
 import { OutfitLabSkeleton } from '../components/Skeleton';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Menu, Shuffle, Scan, Sparkles, Save, Share, X, Calendar, Plus, AlertCircle, ImageIcon, Trash2 } from 'lucide-react-native';
+import { Menu, Shuffle, Scan, Sparkles, Save, X, Calendar, Plus, AlertCircle, ImageIcon, Trash2 } from 'lucide-react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { format, startOfMonth, endOfMonth } from 'date-fns';
 import { Button } from '../components/ui/Button';
@@ -22,6 +22,7 @@ interface OutfitBuildItem {
   id: string;
   name: string;
   category: string;
+  imageUrl?: string;
   /** Layer position derived from backend (under/base/mid/outer/bottom/full/feet/accent) */
   layerPosition?: LayerPosition;
 }
@@ -298,6 +299,7 @@ export function OutfitLabScreen() {
         id: item.id,
         name: item.name,
         category: item.category,
+        imageUrl: item.imageUrl,
         layerPosition: (item as any).layerPosition as LayerPosition | undefined,
       }]);
     }
@@ -649,9 +651,6 @@ export function OutfitLabScreen() {
                   <View className="gap-4">
                     <View className="flex-row items-center justify-between">
                       <Text style={{ color: colors.foreground }} className="text-lg font-semibold">Your Outfit</Text>
-                      <TouchableOpacity onPress={handleAskMira}>
-                        <Text style={{ color: colors.primary }} className="font-medium">Ask Eura</Text>
-                      </TouchableOpacity>
                     </View>
 
                     <View
@@ -727,62 +726,49 @@ export function OutfitLabScreen() {
                           Add items to your outfit
                         </Text>
                       ) : (
-                        <View className="gap-2">
+                        <View className="flex-row flex-wrap gap-2">
                           {sortByLayerOrder(currentOutfit).map((item) => (
                             <View
                               key={item.id}
                               style={{ backgroundColor: colors.secondary }}
-                              className="flex-row items-center justify-between p-3 rounded-xl"
+                              className="w-[22%] aspect-square rounded-xl overflow-hidden"
                             >
-                              <View>
-                                <Text style={{ color: colors.foreground }} className="font-medium">{item.name}</Text>
-                                <Text style={{ color: colors.mutedForeground }} className="text-xs mt-0.5">{getLayerLabel(item)}</Text>
-                              </View>
-                              <TouchableOpacity onPress={() => removeItemFromOutfit(item.id)}>
-                                <X size={20} color={colors.foreground} />
+                              {item.imageUrl ? (
+                                <Image
+                                  source={{
+                                    uri: item.imageUrl,
+                                    headers: { Authorization: `Bearer ${getAccessToken()}` },
+                                  }}
+                                  style={{ width: '100%', height: '100%' }}
+                                  contentFit="cover"
+                                  cachePolicy="memory-disk"
+                                />
+                              ) : (
+                                <View className="flex-1 items-center justify-center">
+                                  <ImageIcon size={16} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
+                                </View>
+                              )}
+                              <TouchableOpacity
+                                onPress={() => removeItemFromOutfit(item.id)}
+                                className="absolute top-1 right-1 w-5 h-5 rounded-full items-center justify-center"
+                                style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}
+                              >
+                                <X size={12} color="#fff" />
                               </TouchableOpacity>
                             </View>
                           ))}
                         </View>
                       )}
-                      {currentOutfit.length > 0 && deriveGapHints(currentOutfit).map((hint, idx) => (
-                        <TouchableOpacity
-                          key={idx}
-                          onPress={() => { setMartGap({ label: hint.label, examples: hint.examples }); navigation.navigate('Mart'); }}
-                          style={{ backgroundColor: colors.secondary, borderColor: colors.border, borderWidth: 1 }}
-                          className="flex-row items-start gap-2 p-3 rounded-xl mt-2"
-                        >
-                          <Text style={{ color: colors.primary }} className="text-sm">💡</Text>
-                          <View className="flex-1">
-                            <Text style={{ color: colors.mutedForeground }} className="text-sm">{hint.message}</Text>
-                            <Text style={{ color: colors.primary }} className="text-xs mt-0.5">Browse in Mart →</Text>
-                          </View>
-                        </TouchableOpacity>
-                      ))}
                       {currentOutfit.length > 0 && (
                         <View className="gap-2 mt-4">
-                          <View className="flex-row gap-2">
-                            <TouchableOpacity
-                              onPress={handleSaveOutfit}
-                              style={{ backgroundColor: colors.primary }}
-                              className="flex-1 flex-row items-center justify-center gap-2 p-3 rounded-xl"
-                            >
-                              <Save size={20} color={colors.primaryForeground} />
-                              <Text style={{ color: colors.primaryForeground }} className="font-semibold">Save</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                              onPress={() => Alert.alert('Share', 'Sharing outfit...')}
-                              style={{
-                                backgroundColor: colors.secondary,
-                                borderWidth: 2,
-                                borderColor: colors.border,
-                              }}
-                              className="flex-1 flex-row items-center justify-center gap-2 p-3 rounded-xl"
-                            >
-                              <Share size={20} color={colors.foreground} />
-                              <Text style={{ color: colors.foreground }} className="font-semibold">Share</Text>
-                            </TouchableOpacity>
-                          </View>
+                          <TouchableOpacity
+                            onPress={handleSaveOutfit}
+                            style={{ backgroundColor: colors.primary }}
+                            className="flex-row items-center justify-center gap-2 p-3 rounded-xl"
+                          >
+                            <Save size={20} color={colors.primaryForeground} />
+                            <Text style={{ color: colors.primaryForeground }} className="font-semibold">Save</Text>
+                          </TouchableOpacity>
                           <View className="flex-row gap-2">
                             <TouchableOpacity
                               onPress={handleSaveWithDate}
@@ -1197,119 +1183,71 @@ export function OutfitLabScreen() {
         </Dialog>
 
         {/* Outfit Detail Dialog */}
-        <Dialog visible={showOutfitDetailDialog} onClose={() => setShowOutfitDetailDialog(false)} title={selectedOutfit?.name || 'Outfit Details'}>
+        <Dialog visible={showOutfitDetailDialog} onClose={() => setShowOutfitDetailDialog(false)} showCloseButton>
           {selectedOutfit && (
             <View className="gap-4">
-              <View
+              {/* Outfit name */}
+              <Text style={{ color: colors.foreground }} className="text-xl font-semibold">
+                {selectedOutfit.name || 'Outfit'}
+              </Text>
+
+              {/* Item thumbnails grid */}
+              {(selectedOutfit.items || []).length > 0 ? (
+                <View className="flex-row flex-wrap gap-2">
+                  {(selectedOutfit.items || []).map((item, idx) => (
+                    <View
+                      key={idx}
+                      style={{ backgroundColor: colors.secondary }}
+                      className="w-[30%] aspect-square rounded-xl overflow-hidden"
+                    >
+                      {item.imageUrl ? (
+                        <Image
+                          source={{
+                            uri: item.imageUrl,
+                            headers: { Authorization: `Bearer ${getAccessToken()}` },
+                          }}
+                          style={{ width: '100%', height: '100%' }}
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                        />
+                      ) : (
+                        <View className="flex-1 items-center justify-center">
+                          <ImageIcon size={20} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
+                        </View>
+                      )}
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <View className="items-center py-6">
+                  <ImageIcon size={40} color={colors.mutedForeground} style={{ opacity: 0.2 }} />
+                  <Text style={{ color: colors.mutedForeground }} className="mt-2 text-sm">No items</Text>
+                </View>
+              )}
+
+              {/* Item count */}
+              <Text style={{ color: colors.mutedForeground }} className="text-sm">
+                {selectedOutfit.items?.length || 0} items
+              </Text>
+
+              {/* Actions */}
+              <TouchableOpacity
+                onPress={() => {
+                  setShowOutfitDetailDialog(false);
+                  setSelectedOutfit(selectedOutfit);
+                  setDialogMonth(new Date());
+                  setShowScheduleWithCalendarDialog(true);
+                }}
                 style={{
                   backgroundColor: colors.secondary,
                   borderWidth: 1,
                   borderColor: colors.border,
                 }}
-                className="rounded-2xl p-4"
+                className="flex-row items-center justify-center gap-2 p-4 rounded-xl"
               >
-                <View className="flex-row flex-wrap gap-2 justify-center">
-                  {(selectedOutfit.items || []).slice(0, 4).map((item, idx) => (
-                    <View
-                      key={idx}
-                      style={{ backgroundColor: colors.card }}
-                      className="w-[45%] aspect-[3/4] rounded-xl overflow-hidden"
-                    >
-                      {item.imageUrl ? (
-                        <Image
-                          source={{ 
-                            uri: item.imageUrl,
-                            headers: {
-                              Authorization: `Bearer ${getAccessToken()}`
-                            }
-                          }}
-                          style={{ width: '100%', height: '100%' }}
-                          contentFit="cover"
-                        />
-                      ) : (
-                        <View className="flex-1 items-center justify-center">
-                          <ImageIcon size={32} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
-                        </View>
-                      )}
-                    </View>
-                  ))}
-                  {(!selectedOutfit.items || selectedOutfit.items.length === 0) && (
-                    <View className="flex-1 items-center justify-center py-8">
-                      <ImageIcon size={48} color={colors.mutedForeground} style={{ opacity: 0.2 }} />
-                      <Text style={{ color: colors.mutedForeground }} className="mt-2">No items</Text>
-                    </View>
-                  )}
-                </View>
-              </View>
-              <View>
-                <Text style={{ color: colors.foreground }} className="font-semibold mb-2">{selectedOutfit.items?.length || 0} Items</Text>
-                <View className="gap-2">
-                  {(selectedOutfit.items || []).map((item, idx) => (
-                    <View
-                      key={idx}
-                      style={{ backgroundColor: colors.secondary }}
-                      className="flex-row items-center p-3 rounded-xl gap-3"
-                    >
-                      <View
-                        style={{ backgroundColor: colors.card }}
-                        className="w-12 h-12 rounded-lg overflow-hidden"
-                      >
-                        {item.imageUrl ? (
-                          <Image
-                            source={{ 
-                              uri: item.imageUrl,
-                              headers: {
-                                Authorization: `Bearer ${getAccessToken()}`
-                              }
-                            }}
-                            style={{ width: '100%', height: '100%' }}
-                            contentFit="cover"
-                          />
-                        ) : (
-                          <View className="flex-1 items-center justify-center">
-                            <ImageIcon size={20} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
-                          </View>
-                        )}
-                      </View>
-                      <View className="flex-1">
-                        <Text style={{ color: colors.foreground }}>{item.name}</Text>
-                        <Text style={{ color: colors.mutedForeground }} className="text-sm">{item.category}</Text>
-                      </View>
-                    </View>
-                  ))}
-                </View>
-              </View>
-              <View className="flex-row gap-3">
-                <TouchableOpacity
-                  onPress={() => {
-                    setShowOutfitDetailDialog(false);
-                    setSelectedOutfit(selectedOutfit);
-                    setDialogMonth(new Date());
-                    setShowScheduleWithCalendarDialog(true);
-                  }}
-                  style={{
-                    backgroundColor: colors.secondary,
-                    borderWidth: 2,
-                    borderColor: colors.border,
-                  }}
-                  className="flex-1 flex-row items-center justify-center gap-2 p-4 rounded-xl"
-                >
-                  <Calendar size={20} color={colors.foreground} />
-                  <Text style={{ color: colors.foreground }} className="font-semibold">Schedule</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => Alert.alert('Share', `Sharing "${selectedOutfit.name}"...`)}
-                  style={{
-                    backgroundColor: colors.secondary,
-                    borderWidth: 2,
-                    borderColor: colors.border,
-                  }}
-                  className="flex-1 flex-row items-center justify-center gap-2 p-4 rounded-xl"
-                >
-                  <Share size={20} color={colors.foreground} />
-                  <Text style={{ color: colors.foreground }} className="font-semibold">Share</Text>
-                </TouchableOpacity>
-              </View>
+                <Calendar size={20} color={colors.foreground} />
+                <Text style={{ color: colors.foreground }} className="font-semibold">Schedule</Text>
+              </TouchableOpacity>
             </View>
           )}
         </Dialog>
@@ -1442,25 +1380,16 @@ export function OutfitLabScreen() {
                 />
               </View>
             )}
-            <View className="flex-row gap-3">
-              <TouchableOpacity
-                onPress={() => {
-                  setShowVisualizationDialog(false);
-                  setVisualizationImage(null);
-                }}
-                style={{ backgroundColor: colors.secondary }}
-                className="flex-1 p-4 rounded-xl items-center"
-              >
-                <Text style={{ color: colors.foreground }} className="font-semibold">Close</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => Alert.alert('Share', 'Sharing visualization...')}
-                style={{ backgroundColor: colors.primary }}
-                className="flex-1 p-4 rounded-xl items-center"
-              >
-                <Text style={{ color: colors.primaryForeground }} className="font-semibold">Share</Text>
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+              onPress={() => {
+                setShowVisualizationDialog(false);
+                setVisualizationImage(null);
+              }}
+              style={{ backgroundColor: colors.secondary }}
+              className="p-4 rounded-xl items-center"
+            >
+              <Text style={{ color: colors.foreground }} className="font-semibold">Close</Text>
+            </TouchableOpacity>
           </View>
         </Dialog>
       </SafeAreaView>

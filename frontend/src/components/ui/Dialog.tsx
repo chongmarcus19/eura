@@ -23,12 +23,7 @@ export function Dialog({
   showCloseButton = false,
   ...props
 }: DialogProps) {
-  const { colorScheme } = useTheme();
-  const colors = {
-    light: { bg: '#F7F6F3', text: '#0D0D0F', border: '#E6E5E1' },
-    dark: { bg: '#1C1C20', text: '#F7F6F3', border: '#444' }
-  };
-  const currentColors = colorScheme === 'dark' ? colors.dark : colors.light;
+  const { colors } = useTheme();
 
   return (
     <Modal
@@ -39,23 +34,26 @@ export function Dialog({
       {...props}
     >
       <Pressable
-        className="flex-1 items-center justify-center bg-charcoal/60"
+        className="flex-1 items-center justify-center"
+        style={{ backgroundColor: 'rgba(0,0,0,0.6)' }}
         onPress={onClose}
       >
         <Pressable
           className={cn(
-            'w-11/12 max-w-lg rounded-3xl p-8',
-            'bg-off-white dark:bg-slate-gray',
-            'border border-border',
-            'shadow-2xl',
+            'w-11/12 max-w-lg rounded-3xl p-8 shadow-2xl',
             className
           )}
+          style={{
+            backgroundColor: colors.popover,
+            borderWidth: 1,
+            borderColor: colors.border,
+          }}
           onPress={(e) => e.stopPropagation()}
         >
           <View className="flex-row items-center justify-between mb-4">
             <View className="flex-1">
               {title && (
-                <Text className="text-2xl font-medium text-charcoal dark:text-off-white">
+                <Text style={{ color: colors.popoverForeground }} className="text-2xl font-medium">
                   {title}
                 </Text>
               )}
@@ -65,7 +63,7 @@ export function Dialog({
                 onPress={onClose}
                 className="ml-2 p-2"
               >
-                <X size={24} color={currentColors.text} />
+                <X size={24} color={colors.popoverForeground} />
               </TouchableOpacity>
             )}
           </View>

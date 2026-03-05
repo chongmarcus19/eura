@@ -7,14 +7,18 @@ services for personalized recommendations.
 """
 
 import asyncio
+import hashlib
 import logging
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any, List
 
 from fastapi import APIRouter, HTTPException, status, Depends, Query, Body
+from fastapi.responses import Response
 from pydantic import BaseModel
 from pathlib import Path
+import requests as http_requests
 import sys
 
 # Add backend to path
@@ -41,6 +45,11 @@ search = SearchService()
 MODE_THRESHOLD = 20
 GAPS_PER_PAGE = 8
 MAX_PAGE = 4  # Cap at 4 pages — SerpAPI quality degrades after offset ~10-15
+
+# Image proxy cache directory
+IMAGE_CACHE_DIR = Path(__file__).parent.parent.parent / "data" / "mart_image_cache"
+IMAGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+IMAGE_CACHE_TTL = 7 * 24 * 3600  # 7 days
 
 # Gap cache — avoids re-running expensive LLM-based gap analysis on every page
 gap_cache = LRUCacheTTL(max_items=200, ttl_seconds=3600)
@@ -521,3 +530,161 @@ async def log_mart_events(
     except Exception as e:
         logger.error(f"[Mart] Analytics insert failed for user={user_id[:8]}: {e}")
         return {"success": True, "data": {"inserted": 0}}
+
+
+# ---------------------------------------------------------------------------
+# Image proxy — cache SerpAPI thumbnails to guarantee availability
+# ---------------------------------------------------------------------------
+
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_CACHE_FILES = 5000
+ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/svg+xml"}
+
+
+def _url_to_cache_key(url: str) -> str:
+    """Deterministic filename from URL."""
+    return hashlib.sha256(url.encode()).hexdigest()
+
+
+def _is_safe_url(url: str) -> bool:
+    """Block SSRF: reject private IPs, cloud metadata, and non-HTTP schemes."""
+    from urllib.parse import urlparse
+    import ipaddress
+    import socket
+
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return False
+
+    if parsed.scheme not in ("http", "https"):
+        return False
+
+    hostname = parsed.hostname
+    if not hostname:
+        return False
+
+    if hostname in {"169.254.169.254", "metadata.google.internal", "100.100.100.200"}:
+        return False
+
+    try:
+        for info in socket.getaddrinfo(hostname, None, socket.AF_UNSPEC):
+            addr = info[4][0]
+            ip = ipaddress.ip_address(addr)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                return False
+    except (socket.gaierror, ValueError):
+        return False
+
+    return True
+
+
+def _evict_stale_cache() -> None:
+    """Remove expired cache files and enforce max file count."""
+    try:
+        now = time.time()
+        for f in IMAGE_CACHE_DIR.iterdir():
+            if f.name.endswith(".meta"):
+                continue
+            if now - f.stat().st_mtime > IMAGE_CACHE_TTL:
+                f.unlink(missing_ok=True)
+                (IMAGE_CACHE_DIR / f"{f.name}.meta").unlink(missing_ok=True)
+
+        data_files = sorted(
+            [f for f in IMAGE_CACHE_DIR.iterdir() if not f.name.endswith(".meta")],
+            key=lambda f: f.stat().st_mtime,
+        )
+        while len(data_files) > MAX_CACHE_FILES:
+            oldest = data_files.pop(0)
+            oldest.unlink(missing_ok=True)
+            (IMAGE_CACHE_DIR / f"{oldest.name}.meta").unlink(missing_ok=True)
+    except Exception as e:
+        logger.warning(f"[Mart] Cache eviction error: {e}")
+
+
+@router.get("/image-proxy")
+async def image_proxy(
+    url: str = Query(..., description="Original image URL to proxy"),
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Proxy and cache external product images (SerpAPI thumbnails).
+    Downloads once, serves from disk cache for 7 days.
+    Returns the image bytes with correct content type.
+    """
+    if not url:
+        raise HTTPException(status_code=400, detail="Missing url parameter")
+
+    if not _is_safe_url(url):
+        raise HTTPException(status_code=400, detail="URL not allowed")
+
+    cache_key = _url_to_cache_key(url)
+    cache_path = IMAGE_CACHE_DIR / cache_key
+    meta_path = IMAGE_CACHE_DIR / f"{cache_key}.meta"
+
+    # Serve from cache if fresh
+    if cache_path.exists() and meta_path.exists():
+        age = time.time() - cache_path.stat().st_mtime
+        if age < IMAGE_CACHE_TTL:
+            content_type = meta_path.read_text().strip() or "image/jpeg"
+            return Response(
+                content=cache_path.read_bytes(),
+                media_type=content_type,
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+
+    # Download with streaming size limit
+    try:
+        def _download():
+            resp = http_requests.get(url, timeout=8, stream=True, headers={
+                "User-Agent": "Mozilla/5.0 (compatible; MiraBot/1.0)",
+            })
+            if resp.status_code != 200:
+                return None, None, "upstream_error"
+
+            ct = resp.headers.get("Content-Type", "image/jpeg").split(";")[0].strip()
+            if ct not in ALLOWED_CONTENT_TYPES:
+                resp.close()
+                return None, None, "bad_type"
+
+            chunks = []
+            total = 0
+            for chunk in resp.iter_content(chunk_size=65536):
+                total += len(chunk)
+                if total > MAX_IMAGE_BYTES:
+                    resp.close()
+                    return None, None, "too_large"
+                chunks.append(chunk)
+            return b"".join(chunks), ct, "ok"
+
+        image_bytes, content_type, dl_status = await asyncio.to_thread(_download)
+
+        if dl_status == "bad_type":
+            raise HTTPException(status_code=400, detail="Not an image")
+        if dl_status == "too_large":
+            raise HTTPException(status_code=413, detail="Image too large")
+        if image_bytes is None:
+            raise HTTPException(status_code=502, detail="Upstream image unavailable")
+
+        # Atomic cache write (tmp → rename to avoid partial reads)
+        tmp_path = cache_path.with_suffix(".tmp")
+        tmp_path.write_bytes(image_bytes)
+        tmp_path.rename(cache_path)
+        meta_path.write_text(content_type)
+
+        # Periodic cache eviction (~1% of requests, non-blocking)
+        import random
+        if random.random() < 0.01:
+            asyncio.get_event_loop().run_in_executor(None, _evict_stale_cache)
+
+        return Response(
+            content=image_bytes,
+            media_type=content_type,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(f"[Mart] Image proxy failed for {url[:80]}: {e}")
+        raise HTTPException(status_code=502, detail="Failed to fetch image")

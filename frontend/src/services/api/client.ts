@@ -141,6 +141,10 @@ async function request<T>(
 
     // Return the data directly (backend wraps in success/data structure)
     if (data && typeof data === 'object' && 'data' in data) {
+      // Preserve pagination when present (paginated endpoints)
+      if ('pagination' in data && data.pagination) {
+        return { data: data.data, pagination: data.pagination } as T;
+      }
       return data.data as T;
     }
     return data as T;
@@ -196,6 +200,9 @@ async function request<T>(
           });
           const retryData = retryResponse.data;
           if (retryData && typeof retryData === 'object' && 'data' in retryData) {
+            if ('pagination' in retryData && retryData.pagination) {
+              return { data: retryData.data, pagination: retryData.pagination } as T;
+            }
             return retryData.data as T;
           }
           return retryData as T;

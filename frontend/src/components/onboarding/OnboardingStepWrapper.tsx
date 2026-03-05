@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { FadeInRight, FadeOutLeft } from 'react-native-reanimated';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { Button } from '../ui/Button';
+import { useTheme } from '../../theme/ThemeContext';
 
 interface OnboardingStepWrapperProps {
   /** Current step index (0-based) */
@@ -37,14 +38,17 @@ export function OnboardingStepWrapper({
   showSkip = true,
   children,
 }: OnboardingStepWrapperProps) {
+  const { colors } = useTheme();
+
   return (
-    <View className="flex-1 bg-[#F7F6F3]">
+    <View className="flex-1" style={{ backgroundColor: colors.background }}>
       {/* Progress Bar */}
-      <View className="flex-row h-1 bg-[#E6E5E1]">
+      <View className="flex-row h-1" style={{ backgroundColor: colors.secondary }}>
         {Array.from({ length: totalSteps }).map((_, i) => (
           <View
             key={i}
-            className={`flex-1 h-full ${i <= currentStep ? 'bg-[#A2A7F2]' : 'bg-[#E6E5E1]'}`}
+            className="flex-1 h-full"
+            style={{ backgroundColor: i <= currentStep ? colors.primary : colors.secondary }}
           />
         ))}
       </View>
@@ -61,32 +65,34 @@ export function OnboardingStepWrapper({
         </Animated.View>
 
         {/* Bottom navigation */}
-        <View className="px-6 pb-4 pt-3 border-t border-[#E6E5E1]">
+        <View className="px-6 pb-4 pt-3" style={{ borderTopWidth: 1, borderTopColor: colors.border }}>
           <View className="flex-row gap-3">
             {onBack && (
               <TouchableOpacity
                 onPress={onBack}
-                className="w-12 h-12 items-center justify-center rounded-full border-2 border-[#E6E5E1]"
+                className="w-12 h-12 items-center justify-center rounded-full"
+                style={{ borderWidth: 2, borderColor: colors.border }}
               >
-                <ChevronLeft size={24} color="#0D0D0F" />
+                <ChevronLeft size={24} color={colors.foreground} />
               </TouchableOpacity>
             )}
             <Button
               onPress={onNext}
-              className="flex-1 bg-[#A2A7F2] rounded-full h-12"
+              className="flex-1 rounded-full h-12"
+              style={{ backgroundColor: colors.primary }}
               disabled={ctaDisabled}
             >
               <View className="flex-row items-center justify-center">
-                <Text className="text-[#F7F6F3] font-semibold text-base mr-2">
+                <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base mr-2">
                   {ctaLabel}
                 </Text>
-                <ChevronRight size={20} color="#F7F6F3" />
+                <ChevronRight size={20} color={colors.primaryForeground} />
               </View>
             </Button>
           </View>
           {showSkip && onSkip && (
             <TouchableOpacity onPress={onSkip} className="mt-3">
-              <Text className="text-center text-[#1C1C20]/60">
+              <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-center">
                 Skip for now
               </Text>
             </TouchableOpacity>

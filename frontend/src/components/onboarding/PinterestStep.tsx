@@ -6,6 +6,8 @@ import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { MiraOrb } from '../MiraOrb';
 import * as pinterestService from '../../services/api/pinterest.service';
 import type { Board, TasteProfile } from '../../services/api/pinterest.service';
+import { useTheme } from '../../theme/ThemeContext';
+import { withAlpha } from '../../utils/withAlpha';
 
 interface PinterestStepProps {
   onComplete: () => void;
@@ -17,6 +19,7 @@ type SubStep = 'connect' | 'boards' | 'results';
 const MAX_BOARDS = 5;
 
 export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
+  const { colors } = useTheme();
   const [subStep, setSubStep] = useState<SubStep>('connect');
   const [isConnecting, setIsConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -213,10 +216,10 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
     return (
       <ScrollView className="flex-1 px-6 pt-8" contentContainerStyle={{ flexGrow: 1 }}>
         <Animated.View entering={FadeIn.duration(500)}>
-          <Text className="text-3xl font-semibold text-[#0D0D0F] mb-2">
+          <Text style={{ color: colors.foreground }} className="text-3xl font-semibold mb-2">
             Jumpstart your style profile
           </Text>
-          <Text className="text-base text-[#1C1C20]/70 mb-8">
+          <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base mb-8">
             Connect Pinterest so Eura can learn your style from your pins and boards.
           </Text>
 
@@ -224,19 +227,20 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
             <TouchableOpacity
               onPress={handleConnect}
               disabled={isConnecting}
-              className="bg-white rounded-2xl p-6 border border-[#E6E5E1] items-center mb-6"
+              className="rounded-2xl p-6 items-center mb-6"
+              style={{ backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
             >
-              <View className="w-16 h-16 rounded-full bg-[#E60023]/10 items-center justify-center mb-4">
+              <View className="w-16 h-16 rounded-full items-center justify-center mb-4" style={{ backgroundColor: 'rgba(230, 0, 35, 0.1)' }}>
                 <Text className="text-2xl font-bold" style={{ color: '#E60023' }}>P</Text>
               </View>
               {isConnecting ? (
                 <ActivityIndicator color="#E60023" />
               ) : (
                 <>
-                  <Text className="text-lg font-semibold text-[#0D0D0F] mb-1">
+                  <Text style={{ color: colors.foreground }} className="text-lg font-semibold mb-1">
                     Connect Pinterest
                   </Text>
-                  <Text className="text-sm text-[#1C1C20]/60 text-center">
+                  <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-sm text-center">
                     We'll analyze your style from your saved pins
                   </Text>
                 </>
@@ -250,12 +254,12 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
             </View>
           )}
 
-          <Text className="text-sm text-[#1C1C20]/50 text-center mb-4">
+          <Text style={{ color: colors.mutedForeground, opacity: 0.5 }} className="text-sm text-center mb-4">
             You can always connect later in your Profile
           </Text>
 
           <TouchableOpacity onPress={onSkip}>
-            <Text className="text-center text-[#1C1C20]/60">Skip for now</Text>
+            <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-center">Skip for now</Text>
           </TouchableOpacity>
         </Animated.View>
       </ScrollView>
@@ -267,25 +271,25 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
     return (
       <ScrollView className="flex-1 px-6 pt-8" contentContainerStyle={{ flexGrow: 1 }}>
         <Animated.View entering={FadeIn.duration(500)}>
-          <Text className="text-2xl font-semibold text-[#0D0D0F] mb-1">
+          <Text style={{ color: colors.foreground }} className="text-2xl font-semibold mb-1">
             Pick your style boards
           </Text>
-          <Text className="text-base text-[#1C1C20]/70 mb-6">
+          <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base mb-6">
             Eura highlighted boards that look fashion-related. Select up to {MAX_BOARDS}.
           </Text>
 
           {loadingBoards ? (
             <View className="items-center py-12">
-              <ActivityIndicator color="#A2A7F2" size="large" />
-              <Text className="text-sm text-[#1C1C20]/60 mt-3">Loading your boards...</Text>
+              <ActivityIndicator color={colors.primary} size="large" />
+              <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-sm mt-3">Loading your boards...</Text>
             </View>
           ) : boards.length === 0 ? (
             <View className="items-center py-12">
-              <Text className="text-base text-[#1C1C20]/70 text-center mb-4">
+              <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base text-center mb-4">
                 No boards found on your Pinterest account.
               </Text>
               <TouchableOpacity onPress={onSkip}>
-                <Text className="text-[#A2A7F2] font-medium">Skip this step</Text>
+                <Text style={{ color: colors.primary }} className="font-medium">Skip this step</Text>
               </TouchableOpacity>
             </View>
           ) : (
@@ -298,12 +302,11 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
                     <TouchableOpacity
                       key={board.id}
                       onPress={() => toggleBoard(board.id)}
-                      className={`w-[48%] mb-3 rounded-2xl border-2 overflow-hidden ${
-                        isSelected ? 'border-[#A2A7F2]' : 'border-[#E6E5E1]'
-                      }`}
+                      className="w-[48%] mb-3 rounded-2xl overflow-hidden"
+                      style={{ borderWidth: 2, borderColor: isSelected ? colors.primary : colors.border }}
                     >
                       {/* Cover image or placeholder */}
-                      <View className="h-24 bg-[#F7F6F3] items-center justify-center">
+                      <View className="h-24 items-center justify-center" style={{ backgroundColor: colors.secondary }}>
                         {board.cover_image_url ? (
                           <Image
                             source={{ uri: board.cover_image_url }}
@@ -311,23 +314,24 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
                             contentFit="cover"
                           />
                         ) : (
-                          <Text className="text-3xl text-[#1C1C20]/20">P</Text>
+                          <Text style={{ color: colors.mutedForeground, opacity: 0.2 }} className="text-3xl">P</Text>
                         )}
                         {/* Selection checkmark */}
                         {isSelected && (
-                          <View className="absolute top-2 right-2 w-6 h-6 rounded-full bg-[#A2A7F2] items-center justify-center">
-                            <Text className="text-white text-xs font-bold">&#10003;</Text>
+                          <View className="absolute top-2 right-2 w-6 h-6 rounded-full items-center justify-center" style={{ backgroundColor: colors.primary }}>
+                            <Text className="text-xs font-bold" style={{ color: colors.primaryForeground }}>&#10003;</Text>
                           </View>
                         )}
                       </View>
                       <View className="p-2">
                         <Text
-                          className="text-sm font-medium text-[#0D0D0F]"
+                          style={{ color: colors.foreground }}
+                          className="text-sm font-medium"
                           numberOfLines={1}
                         >
                           {board.name}
                         </Text>
-                        <Text className="text-xs text-[#1C1C20]/50">
+                        <Text style={{ color: colors.mutedForeground, opacity: 0.5 }} className="text-xs">
                           {board.pin_count} pins
                         </Text>
                       </View>
@@ -346,17 +350,16 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
               <TouchableOpacity
                 onPress={handleStartScan}
                 disabled={selectedBoardIds.size === 0}
-                className={`rounded-full h-12 w-full items-center justify-center mb-4 ${
-                  selectedBoardIds.size > 0 ? 'bg-[#A2A7F2]' : 'bg-[#A2A7F2]/40'
-                }`}
+                className="rounded-full h-12 w-full items-center justify-center mb-4"
+                style={{ backgroundColor: colors.primary, opacity: selectedBoardIds.size > 0 ? 1 : 0.4 }}
               >
-                <Text className="text-[#F7F6F3] font-semibold text-base">
+                <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">
                   Analyze My Style ({selectedBoardIds.size} board{selectedBoardIds.size !== 1 ? 's' : ''})
                 </Text>
               </TouchableOpacity>
 
               <TouchableOpacity onPress={onSkip}>
-                <Text className="text-center text-[#1C1C20]/60 mb-4">Skip for now</Text>
+                <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-center mb-4">Skip for now</Text>
               </TouchableOpacity>
             </>
           )}
@@ -372,18 +375,18 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
       return (
         <View className="flex-1 items-center justify-center px-6">
           <MiraOrb state="thinking" size="lg" />
-          <Text className="text-xl font-semibold text-[#0D0D0F] mt-6">
+          <Text style={{ color: colors.foreground }} className="text-xl font-semibold mt-6">
             Analyzing your pins...
           </Text>
-          <Text className="text-base text-[#1C1C20]/70 mt-2 text-center">
+          <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base mt-2 text-center">
             Eura is learning your style from your Pinterest boards
           </Text>
           {pinsScanned > 0 && (
-            <Text className="text-sm text-[#A2A7F2] mt-3">
+            <Text style={{ color: colors.primary }} className="text-sm mt-3">
               {pinsScanned} pins processed
             </Text>
           )}
-          <ActivityIndicator color="#A2A7F2" className="mt-4" />
+          <ActivityIndicator color={colors.primary} className="mt-4" />
         </View>
       );
     }
@@ -396,12 +399,12 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
             <Text className="text-3xl">&#10003;</Text>
           </View>
 
-          <Text className="text-2xl font-semibold text-[#0D0D0F] mb-2">
+          <Text style={{ color: colors.foreground }} className="text-2xl font-semibold mb-2">
             Here's what Eura sees
           </Text>
 
           {pinsScanned > 0 && (
-            <Text className="text-sm text-[#1C1C20]/50 mb-4">
+            <Text style={{ color: colors.mutedForeground, opacity: 0.5 }} className="text-sm mb-4">
               Based on {pinsScanned} pins
             </Text>
           )}
@@ -410,8 +413,8 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
             <View className="w-full">
               {/* AI Summary */}
               {profile.summary && (
-                <View className="bg-[#A2A7F2]/10 rounded-2xl p-4 mb-4">
-                  <Text className="text-sm text-[#1C1C20]/80 leading-5">
+                <View className="rounded-2xl p-4 mb-4" style={{ backgroundColor: withAlpha(colors.primary, 0.1) }}>
+                  <Text style={{ color: colors.foreground, opacity: 0.8 }} className="text-sm leading-5">
                     {profile.summary}
                   </Text>
                 </View>
@@ -420,16 +423,17 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
               {/* Color palette */}
               {profile.colors.length > 0 && (
                 <View className="mb-4">
-                  <Text className="text-sm font-medium text-[#1C1C20]/60 mb-2">
+                  <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-sm font-medium mb-2">
                     Your Colors
                   </Text>
                   <View className="flex-row flex-wrap">
                     {profile.colors.map((color) => (
                       <View
                         key={color.name}
-                        className="bg-white rounded-full px-3 py-1.5 mr-2 mb-2 border border-[#E6E5E1]"
+                        className="rounded-full px-3 py-1.5 mr-2 mb-2"
+                        style={{ backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
                       >
-                        <Text className="text-sm text-[#0D0D0F]">{color.name}</Text>
+                        <Text style={{ color: colors.foreground }} className="text-sm">{color.name}</Text>
                       </View>
                     ))}
                   </View>
@@ -439,16 +443,17 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
               {/* Vibes */}
               {profile.vibes.length > 0 && (
                 <View className="mb-4">
-                  <Text className="text-sm font-medium text-[#1C1C20]/60 mb-2">
+                  <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-sm font-medium mb-2">
                     Your Vibes
                   </Text>
                   <View className="flex-row flex-wrap">
                     {profile.vibes.map((vibe) => (
                       <View
                         key={vibe.name}
-                        className="bg-[#A2A7F2]/10 rounded-full px-3 py-1.5 mr-2 mb-2"
+                        className="rounded-full px-3 py-1.5 mr-2 mb-2"
+                        style={{ backgroundColor: withAlpha(colors.primary, 0.1) }}
                       >
-                        <Text className="text-sm text-[#A2A7F2]">
+                        <Text style={{ color: colors.primary }} className="text-sm">
                           {vibe.name} {vibe.percentage > 0 && `${vibe.percentage}%`}
                         </Text>
                       </View>
@@ -458,28 +463,28 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
               )}
 
               {/* Formality range */}
-              <View className="bg-white rounded-2xl p-4 border border-[#E6E5E1] mb-6">
-                <Text className="text-sm font-medium text-[#1C1C20]/60 mb-1">
+              <View className="rounded-2xl p-4 mb-6" style={{ backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+                <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-sm font-medium mb-1">
                   Formality Range
                 </Text>
-                <Text className="text-sm text-[#0D0D0F]">
+                <Text style={{ color: colors.foreground }} className="text-sm">
                   {profile.formality.min} — {profile.formality.max} (avg {profile.formality.avg})
                 </Text>
                 <View className="flex-row mt-2 items-center">
-                  <Text className="text-xs text-[#1C1C20]/40">Casual</Text>
-                  <View className="flex-1 h-2 bg-[#F7F6F3] rounded-full mx-2 overflow-hidden">
+                  <Text style={{ color: colors.mutedForeground, opacity: 0.4 }} className="text-xs">Casual</Text>
+                  <View className="flex-1 h-2 rounded-full mx-2 overflow-hidden" style={{ backgroundColor: colors.secondary }}>
                     <View
-                      className="h-full bg-[#A2A7F2] rounded-full"
-                      style={{ width: `${(profile.formality.avg / 10) * 100}%` }}
+                      className="h-full rounded-full"
+                      style={{ backgroundColor: colors.primary, width: `${(profile.formality.avg / 10) * 100}%` }}
                     />
                   </View>
-                  <Text className="text-xs text-[#1C1C20]/40">Formal</Text>
+                  <Text style={{ color: colors.mutedForeground, opacity: 0.4 }} className="text-xs">Formal</Text>
                 </View>
               </View>
             </View>
           ) : (
-            <View className="bg-[#A2A7F2]/10 rounded-2xl p-4 w-full mb-6">
-              <Text className="text-sm text-[#1C1C20]/70 text-center">
+            <View className="rounded-2xl p-4 w-full mb-6" style={{ backgroundColor: withAlpha(colors.primary, 0.1) }}>
+              <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-sm text-center">
                 Pinterest connected! Your taste profile will refine over time.
               </Text>
             </View>
@@ -487,9 +492,10 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
 
           <TouchableOpacity
             onPress={onComplete}
-            className="bg-[#A2A7F2] rounded-full h-12 w-full items-center justify-center mb-4"
+            className="rounded-full h-12 w-full items-center justify-center mb-4"
+            style={{ backgroundColor: colors.primary }}
           >
-            <Text className="text-[#F7F6F3] font-semibold text-base">Continue</Text>
+            <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">Continue</Text>
           </TouchableOpacity>
         </Animated.View>
       </ScrollView>

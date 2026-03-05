@@ -37,9 +37,8 @@ function AppContent() {
         const result = pinterestService.handlePinterestCallback(url);
         
         if (result.success) {
-          // Don't show alert - the ProfileScreen will show "Analyzing..." state
-          console.log('[App] Pinterest OAuth successful, background sync started');
-          // Note: ProfileScreen will automatically poll for status updates
+          console.log('[App] Pinterest OAuth successful');
+          Alert.alert('Pinterest Connected', 'Your Pinterest account has been linked successfully.');
         } else {
           Alert.alert('Pinterest Error', result.message);
         }

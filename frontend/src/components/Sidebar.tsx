@@ -4,7 +4,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Camera, Grid, ShoppingBag, Sparkles, User, X } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInLeft, SlideOutLeft, withSpring, withTiming } from 'react-native-reanimated';
 import { useSidebar } from '../navigation/RootNavigator';
+import { useTheme } from '../theme/ThemeContext';
 import { MiraOrb } from './MiraOrb';
+import { withAlpha } from '../utils/withAlpha';
 
 interface SidebarProps {
   visible: boolean;
@@ -15,6 +17,7 @@ interface SidebarProps {
 
 export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarProps) {
   const { navigation } = useSidebar();
+  const { colors } = useTheme();
   const menuItems = [
     {
       id: 'Live',
@@ -68,21 +71,21 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
         <Animated.View
           entering={SlideInLeft.duration(250).damping(20).stiffness(90)}
           exiting={SlideOutLeft.duration(250).damping(20).stiffness(90)}
-          style={{ backgroundColor: '#F7F6F3' }}
+          style={{ backgroundColor: colors.background }}
           className="w-80 h-full"
         >
           <SafeAreaView className="flex-1">
             {/* Header */}
-            <View style={{ borderBottomWidth: 1, borderBottomColor: '#E6E5E1' }} className="p-8">
+            <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }} className="p-8">
               <View className="flex-row items-center justify-between mb-4">
                 <View className="flex-row items-center gap-3">
                   <View style={{ transform: [{ scale: 0.6 }] }}>
                     <MiraOrb size="sm" state="idle" />
                   </View>
-                  <Text className="text-2xl font-semibold text-[#0D0D0F]">Eura</Text>
+                  <Text style={{ color: colors.foreground }} className="text-2xl font-semibold">Eura</Text>
                 </View>
                 <TouchableOpacity onPress={onClose} className="p-2">
-                  <X size={24} color="#0D0D0F" />
+                  <X size={24} color={colors.foreground} />
                 </TouchableOpacity>
               </View>
             </View>
@@ -97,33 +100,34 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
                   <TouchableOpacity
                     key={item.id}
                     onPress={() => handleNavigation(item.id)}
-                    style={{ minHeight: 80 }}
-                    className={`p-5 rounded-2xl ${
-                      isActive
-                        ? 'bg-[#A2A7F2]/20 border-2 border-[#A2A7F2]'
-                        : 'bg-white border-2 border-transparent'
-                    }`}
+                    style={{
+                      minHeight: 80,
+                      backgroundColor: isActive ? withAlpha(colors.primary, 0.13) : colors.secondary,
+                      borderWidth: 2,
+                      borderColor: isActive ? colors.primary : 'transparent',
+                    }}
+                    className="p-5 rounded-2xl"
                   >
                     <View className="flex-row items-center gap-4">
                       <View
-                        className={`p-2.5 rounded-xl ${
-                          isActive ? 'bg-[#A2A7F2]' : 'bg-[#E6E5E1]'
-                        }`}
+                        style={{
+                          backgroundColor: isActive ? colors.primary : colors.border,
+                        }}
+                        className="p-2.5 rounded-xl"
                       >
                         <Icon
                           size={20}
-                          color={isActive ? '#F7F6F3' : '#1C1C20'}
+                          color={isActive ? colors.primaryForeground : colors.foreground}
                         />
                       </View>
                       <View className="flex-1">
                         <Text
-                          className={`font-semibold mb-0.5 ${
-                            isActive ? 'text-[#0D0D0F]' : 'text-[#0D0D0F]/80'
-                          }`}
+                          style={{ color: colors.foreground, opacity: isActive ? 1 : 0.8 }}
+                          className="font-semibold mb-0.5"
                         >
                           {item.label}
                         </Text>
-                        <Text className="text-[#1C1C20]/60 text-sm">
+                        <Text style={{ color: colors.mutedForeground }} className="text-sm">
                           {item.description}
                         </Text>
                       </View>
@@ -141,7 +145,7 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
           exiting={FadeOut.duration(25)}
           style={{ flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.5)' }}
         >
-          <Pressable 
+          <Pressable
             style={{ flex: 1 }}
             onPress={onClose}
           />

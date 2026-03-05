@@ -294,6 +294,18 @@ async def pinterest_callback(
         )
         logger.info(f"[Pinterest Callback] Connection stored for user {user_id}")
 
+        # Stamp pinterest_connected_at so Profile "Complete Your Profile" hides
+        try:
+            with db.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    UPDATE users SET pinterest_connected_at = NOW()
+                    WHERE user_id = %s AND pinterest_connected_at IS NULL
+                """, (user_id,))
+                conn.commit()
+        except Exception as e:
+            logger.warning(f"[Pinterest Callback] Could not stamp pinterest_connected_at: {e}")
+
         # Redirect to app — scan has NOT started yet
         return _callback_success_html()
 

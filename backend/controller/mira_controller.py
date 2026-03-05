@@ -4,13 +4,6 @@ Handles user interactions, intent classification, workflow execution, and respon
 """
 
 import logging
-import os as _diag_os
-
-# === DIAGNOSTIC: Remove after confirming correct code loads ===
-_diag_logger = logging.getLogger("controller.mira_controller")
-_diag_logger.warning(f"[DIAG] mira_controller loaded from: {_diag_os.path.abspath(__file__)}")
-# === END DIAGNOSTIC ===
-
 import asyncio
 import re
 from datetime import datetime
@@ -1240,14 +1233,15 @@ class MiraController:
                     user_profile['color_preferences'] = {}
             
             # Regenerate with exclusions
-            outfit_result = create_outfit(
+            outfit_result = await asyncio.to_thread(
+                create_outfit,
                 user_id=self.user_id,
                 user_prompt=prompt,
                 seed_items=[],
                 top_n_candidates=3,
                 reference_images=None,
                 user_profile=user_profile,
-                excluded_item_ids=excluded_items  # NEW: Pass exclusions
+                excluded_item_ids=excluded_items,
             )
             
             if 'error' in outfit_result:
@@ -1782,7 +1776,6 @@ class MiraController:
     def _parse_occasion_response(self, response: str) -> str:
         """Parse user's occasion response into a standard category."""
         response_lower = response.lower()
-        logger.warning(f"[DIAG] _parse_occasion_response called with: '{response}' (v2-hike-fix)")
 
         # Check for formal occasions FIRST (interview, wedding have priority)
         formal_keywords = ['interview', 'wedding', 'gala', 'ceremony', 'formal', 'fancy', 'elegant', 'special event', 'funeral', 'black tie']

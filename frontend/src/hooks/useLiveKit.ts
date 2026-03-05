@@ -55,7 +55,8 @@ interface UseLiveKitReturn {
   toggleVideo: () => Promise<void>;
   toggleAudio: () => Promise<void>;
   flipCamera: () => Promise<void>;
-  
+  isFrontCamera: boolean;
+
   // Connection controls
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
@@ -443,6 +444,7 @@ export function useLiveKit(): UseLiveKitReturn {
     toggleVideo,
     toggleAudio,
     flipCamera,
+    isFrontCamera,
     connect,
     disconnect,
     audioLevel,

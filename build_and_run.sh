@@ -28,6 +28,43 @@ is_running() {
     pgrep -f "$1" > /dev/null
 }
 
+# Function to check if LiveKit agent is running (parent or orphaned worker)
+is_agent_running() {
+    # Check for parent agent.py process
+    if pgrep -f "python3.*agent.py" > /dev/null; then
+        return 0
+    fi
+    # Check for orphaned multiprocessing worker spawned from livekit dir
+    local found=0
+    for pid in $(pgrep -f "multiprocessing.spawn" 2>/dev/null); do
+        local cwd=$(readlink -f "/proc/$pid/cwd" 2>/dev/null)
+        if [ "$cwd" = "$LIVEKIT_DIR" ]; then
+            found=1
+            break
+        fi
+    done
+    [ "$found" -eq 1 ] && return 0
+    return 1
+}
+
+# Get PIDs of all agent-related processes (parent + workers)
+get_agent_pids() {
+    local pids=""
+    # Parent agent.py
+    local parent_pids=$(pgrep -f "python3.*agent.py" 2>/dev/null)
+    if [ -n "$parent_pids" ]; then
+        pids="$parent_pids"
+    fi
+    # Orphaned multiprocessing workers from livekit dir
+    for pid in $(pgrep -f "multiprocessing.spawn" 2>/dev/null) $(pgrep -f "multiprocessing.resource_tracker" 2>/dev/null); do
+        local cwd=$(readlink -f "/proc/$pid/cwd" 2>/dev/null)
+        if [ "$cwd" = "$LIVEKIT_DIR" ]; then
+            pids="$pids $pid"
+        fi
+    done
+    echo "$pids"
+}
+
 # Function to clear Python bytecode cache (ensures fresh code on restart)
 clear_python_cache() {
     echo -e "${YELLOW}🧹 Clearing Python bytecode cache...${NC}"
@@ -59,16 +96,16 @@ start_backend() {
 
 # Function to start LiveKit agent
 start_agent() {
-    if is_running "python3.*agent.py"; then
+    if is_agent_running; then
         echo -e "${YELLOW}⚠️  LiveKit agent already running${NC}"
-        ps aux | grep "python3.*agent.py" | grep -v grep
+        echo "   PIDs: $(get_agent_pids)"
     else
         echo -e "${GREEN}🎙️  Starting LiveKit agent...${NC}"
         cd "$LIVEKIT_DIR"
         nohup python3 agent.py dev > agent.log 2>&1 &
         sleep 3
-        if is_running "python3.*agent.py"; then
-            echo -e "${GREEN}✅ LiveKit agent started (PID: $(pgrep -f 'python3.*agent.py'))${NC}"
+        if is_agent_running; then
+            echo -e "${GREEN}✅ LiveKit agent started (PIDs: $(get_agent_pids))${NC}"
         else
             echo -e "${RED}❌ Failed to start LiveKit agent${NC}"
             tail -20 agent.log
@@ -98,17 +135,24 @@ stop_backend() {
 }
 
 stop_agent() {
-    if is_running "python3.*agent.py"; then
+    if is_agent_running; then
         echo -e "${YELLOW}🛑 Stopping LiveKit agent...${NC}"
-        pkill -f "python3.*agent.py"
-        # Wait up to 5 seconds for process to die
+        local pids=$(get_agent_pids)
+        echo "   Killing PIDs: $pids"
+        # Graceful kill first
+        for pid in $pids; do
+            kill "$pid" 2>/dev/null
+        done
+        # Wait up to 5 seconds for processes to die
         for i in {1..10}; do
-            if ! is_running "python3.*agent.py"; then break; fi
+            if ! is_agent_running; then break; fi
             sleep 0.5
         done
         # Force kill if still alive
-        if is_running "python3.*agent.py"; then
-            pkill -9 -f "python3.*agent.py"
+        if is_agent_running; then
+            for pid in $(get_agent_pids); do
+                kill -9 "$pid" 2>/dev/null
+            done
             sleep 1
         fi
         echo -e "${GREEN}✅ LiveKit agent stopped${NC}"
@@ -132,9 +176,9 @@ check_status() {
     
     echo ""
     
-    if is_running "python3.*agent.py"; then
+    if is_agent_running; then
         echo -e "${GREEN}✅ LiveKit Agent: RUNNING${NC}"
-        echo "   PID: $(pgrep -f 'python3.*agent.py')"
+        echo "   PIDs: $(get_agent_pids)"
     else
         echo -e "${RED}❌ LiveKit Agent: STOPPED${NC}"
     fi

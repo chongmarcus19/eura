@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Alert, AppState, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import { Menu, ChevronRight, Sparkles, Archive, Mic, AlertCircle, LogOut } from 'lucide-react-native';
+import { Menu, ChevronRight, Sparkles, Archive, Mic, AlertCircle, LogOut, Palette } from 'lucide-react-native';
 import { Button } from '../components/ui/Button';
 import { Switch } from '../components/ui/Switch';
 import { useTheme } from '../theme/ThemeContext';
@@ -15,6 +15,7 @@ import type { PinterestStatus } from '../services/api/pinterest.service';
 import { getStyleSummary, type StyleSummary } from '../services/api/user.service';
 import { onboardingService } from '../services/api/onboarding.service';
 import type { OnboardingStatus } from '../services/api/types';
+import { withAlpha } from '../utils/withAlpha';
 
 export function ProfileScreen() {
   const { toggleTheme, colorScheme, colors } = useTheme();
@@ -47,9 +48,20 @@ export function ProfileScreen() {
     fetchPinterestStatus();
     fetchStyleSummary();
     fetchOnboardingStatus();
-    
+
+    // Refresh when returning from browser (Pinterest OAuth)
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        console.log('[ProfileScreen] App became active, refreshing status');
+        fetchPinterestStatus();
+        fetchOnboardingStatus();
+        fetchStyleSummary();
+      }
+    });
+
     // Cleanup polling on unmount
     return () => {
+      appStateSub.remove();
       if (pollIntervalId) {
         clearInterval(pollIntervalId);
       }
@@ -72,8 +84,10 @@ export function ProfileScreen() {
   useFocusEffect(
     React.useCallback(() => {
       console.log('[ProfileScreen] Screen focused, refreshing status');
+      fetchStats();
       fetchPinterestStatus();
       fetchOnboardingStatus();
+      fetchStyleSummary();
     }, [])
   );
 
@@ -167,25 +181,15 @@ export function ProfileScreen() {
       setPinterestLoading(true);
       console.log('[ProfileScreen] Starting Pinterest sync...');
       await pinterestService.startPinterestAuth();
-      console.log('[ProfileScreen] Pinterest sync initiated successfully');
-      // OAuth flow will open in browser
-      // After callback, user returns to app via deep link
-      Alert.alert(
-        'Pinterest Authorization',
-        'You\'ll be redirected to Pinterest to authorize access. After authorization, your pins will be synced automatically.',
-        [{ text: 'OK' }]
-      );
+      console.log('[ProfileScreen] Pinterest sync initiated — browser opened');
+      // OAuth flow opens in browser. When user returns:
+      // 1. Deep link handler in App.tsx fires for pinterest-success/error
+      // 2. AppState 'active' listener refreshes Pinterest status
     } catch (error: any) {
       console.error('[ProfileScreen] Error connecting Pinterest:', error);
-      console.error('[ProfileScreen] Error details:', {
-        message: error.message,
-        stack: error.stack,
-        name: error.name
-      });
       Alert.alert('Error', error.message || 'Failed to connect Pinterest');
     } finally {
       setPinterestLoading(false);
-      console.log('[ProfileScreen] Connect Pinterest flow completed');
     }
   };
 
@@ -314,9 +318,9 @@ export function ProfileScreen() {
             <View className="flex-row gap-4 mb-8">
               <View
                 style={{
-                  backgroundColor: `${colors.primary}20`,
+                  backgroundColor: withAlpha(colors.primary, 0.13),
                   borderWidth: 1,
-                  borderColor: `${colors.primary}40`,
+                  borderColor: withAlpha(colors.primary, 0.25),
                 }}
                 className="flex-1 text-center p-5 rounded-2xl"
               >
@@ -334,9 +338,9 @@ export function ProfileScreen() {
               </View>
               <View
                 style={{
-                  backgroundColor: `${colors.primary}20`,
+                  backgroundColor: withAlpha(colors.primary, 0.13),
                   borderWidth: 1,
-                  borderColor: `${colors.primary}40`,
+                  borderColor: withAlpha(colors.primary, 0.25),
                 }}
                 className="flex-1 text-center p-5 rounded-2xl"
               >
@@ -357,9 +361,9 @@ export function ProfileScreen() {
             {/* Style Summary */}
             <View
               style={{
-                backgroundColor: `${colors.primary}20`,
+                backgroundColor: withAlpha(colors.primary, 0.13),
                 borderWidth: 1,
-                borderColor: `${colors.primary}40`,
+                borderColor: withAlpha(colors.primary, 0.25),
               }}
               className="mb-8 p-5 rounded-2xl"
             >
@@ -397,9 +401,9 @@ export function ProfileScreen() {
                     <TouchableOpacity
                       onPress={() => navigation.navigate('ColorPalette')}
                       style={{
-                        backgroundColor: `${colors.primary}15`,
+                        backgroundColor: withAlpha(colors.primary, 0.08),
                         borderWidth: 1,
-                        borderColor: `${colors.primary}30`,
+                        borderColor: withAlpha(colors.primary, 0.19),
                       }}
                       className="flex-row items-center p-4 rounded-xl"
                     >
@@ -418,9 +422,9 @@ export function ProfileScreen() {
                     <TouchableOpacity
                       onPress={handleConnectPinterest}
                       style={{
-                        backgroundColor: `${colors.primary}15`,
+                        backgroundColor: withAlpha(colors.primary, 0.08),
                         borderWidth: 1,
-                        borderColor: `${colors.primary}30`,
+                        borderColor: withAlpha(colors.primary, 0.19),
                       }}
                       className="flex-row items-center p-4 rounded-xl"
                     >
@@ -436,6 +440,33 @@ export function ProfileScreen() {
                     </TouchableOpacity>
                   )}
                 </View>
+              </View>
+            )}
+
+            {/* Color Palette — show update option when already completed */}
+            {onboardingStatus?.steps.color_palette.completed && (
+              <View className="mb-6">
+                <Text style={{ color: colors.foreground }} className="font-semibold mb-3">
+                  Your Color Palette
+                </Text>
+                <TouchableOpacity
+                  onPress={() => navigation.navigate('ColorPalette')}
+                  style={{ backgroundColor: colors.secondary }}
+                  className="flex-row items-center p-4 rounded-xl"
+                >
+                  <View style={{ backgroundColor: withAlpha(colors.primary, 0.13) }} className="p-2 rounded-lg mr-3">
+                    <Palette size={18} color={colors.primary} />
+                  </View>
+                  <View className="flex-1">
+                    <Text style={{ color: colors.foreground }} className="font-medium">
+                      Update Color Analysis
+                    </Text>
+                    <Text style={{ color: colors.mutedForeground }} className="text-sm mt-0.5">
+                      Retake your selfie for more accurate results
+                    </Text>
+                  </View>
+                  <ChevronRight size={20} color={colors.mutedForeground} />
+                </TouchableOpacity>
               </View>
             )}
 
@@ -466,9 +497,9 @@ export function ProfileScreen() {
               <View className="gap-2">
                 <View
                   style={{
-                    backgroundColor: `${colors.primary}20`,
+                    backgroundColor: withAlpha(colors.primary, 0.13),
                     borderWidth: 1,
-                    borderColor: `${colors.primary}40`,
+                    borderColor: withAlpha(colors.primary, 0.25),
                   }}
                   className="p-4 rounded-xl"
                 >
@@ -483,14 +514,6 @@ export function ProfileScreen() {
                     <Switch value={voiceActivation} onValueChange={setVoiceActivation} />
                   </View>
                 </View>
-                <TouchableOpacity
-                  onPress={() => Alert.alert('Coming Soon', 'Preference management is coming in a future update.')}
-                  style={{ backgroundColor: colors.secondary }}
-                  className="flex-row items-center justify-between p-4 rounded-xl"
-                >
-                  <Text style={{ color: colors.foreground }} className="font-medium">Manage Preferences</Text>
-                  <ChevronRight size={20} color={colors.foreground} />
-                </TouchableOpacity>
               </View>
             </View>
 
@@ -502,9 +525,9 @@ export function ProfileScreen() {
                   onPress={() => navigation.navigate('TasteProfile')}
                   activeOpacity={0.7}
                   style={{
-                    backgroundColor: `${colors.primary}20`,
+                    backgroundColor: withAlpha(colors.primary, 0.13),
                     borderWidth: 1,
-                    borderColor: `${colors.primary}40`,
+                    borderColor: withAlpha(colors.primary, 0.25),
                   }}
                   className="p-4 rounded-xl"
                 >
@@ -522,7 +545,9 @@ export function ProfileScreen() {
                         </View>
                       ) : (
                         <Text style={{ color: colors.mutedForeground }} className="text-sm">
-                          {pinterestStatus.pins_scanned_count} pins analyzed
+                          {pinterestStatus.pins_scanned_count > 0
+                            ? `${pinterestStatus.pins_scanned_count} pins analyzed`
+                            : 'Connected — tap to manage'}
                         </Text>
                       )}
                     </View>

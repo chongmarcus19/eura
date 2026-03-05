@@ -134,7 +134,9 @@ export async function refreshAccessToken(): Promise<boolean> {
 
     // Save new tokens
     await setTokens(response.accessToken, response.refreshToken);
-    await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(response.user));
+    if (response.user) {
+      await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(response.user));
+    }
 
     return true;
   } catch (error) {
