@@ -516,6 +516,8 @@ class ClosetDatabase:
         "layer_position, lifecycle_state, is_signature_candidate, signature_confidence, "
         "signature_source, notes, created_at, updated_at"
     )
+    # Light cols + embeddings, without heavy image BYTEA columns.
+    _EMB_COLS = _LIGHT_COLS + ", image_embedding, text_embedding"
 
     def get_item(self, item_id: str, user_id: str = None, include_image: bool = False, include_embedding: bool = False) -> Optional[Dict]:
         """Get single item by ID. When user_id is provided, also scope to that user (defense-in-depth).
@@ -534,7 +536,7 @@ class ClosetDatabase:
         """Fetch multiple items in a single query. Returns {item_id_str: item_dict}."""
         if not item_ids:
             return {}
-        cols = "*" if include_embeddings else self._LIGHT_COLS
+        cols = self._EMB_COLS if include_embeddings else self._LIGHT_COLS
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
@@ -560,7 +562,7 @@ class ClosetDatabase:
                              Pass all states explicitly to include REMOVED items
             include_embeddings: If True, selects all columns including image/text embeddings.
         """
-        cols = "*" if include_embeddings else self._LIGHT_COLS
+        cols = self._EMB_COLS if include_embeddings else self._LIGHT_COLS
         query = f"SELECT {cols} FROM closet_items WHERE user_id = %s"
         params = [user_id]
         

@@ -372,7 +372,7 @@ def recompute_style_fit(
 
     Returns number of edges updated.
     """
-    items = db.get_user_items(user_id, lifecycle_states=["ACTIVE"])
+    items = db.get_user_items(user_id, lifecycle_states=["ACTIVE"], include_embeddings=True)
 
     style_vec = np.array(style_dna_embedding, dtype=np.float32)
     style_norm = np.linalg.norm(style_vec)
