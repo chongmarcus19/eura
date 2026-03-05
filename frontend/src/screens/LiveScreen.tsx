@@ -15,7 +15,7 @@ import { Button } from '../components/ui/Button';
 import { useTheme } from '../theme/ThemeContext';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSidebar } from '../navigation/RootNavigator';
-import { useLiveKit, ConnectionStatus, AgentState } from '../hooks/useLiveKit';
+import { useLiveKit, ConnectionStatus, AgentState, OutfitItem } from '../hooks/useLiveKit';
 import { VideoView } from '@livekit/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { outfitService } from '../services/api/outfit.service';
@@ -72,12 +72,14 @@ export function LiveScreen() {
   const [chatInputText, setChatInputText] = useState('');
   const chatListRef = useRef<FlatList>(null);
   const hasStartedConversation = useRef(false);
+  const [textModeOutfit, setTextModeOutfit] = useState<OutfitItem[] | null>(null);
 
   // Add Mode
   const addMode = useAddMode();
   const cameraRef = useRef<CameraView>(null);
   const flashOpacity = useRef(new RNAnimated.Value(0)).current;
   const isCapturingRef = useRef(false);
+  const wasVoiceLiveVisibleRef = useRef(false);
   // Camera facing derived from LiveKit's isFrontCamera (single source of truth)
 
   // Feature flag: disable VideoView if it causes issues
@@ -122,15 +124,26 @@ export function LiveScreen() {
         return 'idle';
     }
   };
+  const hasLiveStarted = connectionStatus !== 'disconnected';
 
   // Build conversation from transcripts
   const conversation: Message[] = [];
   if (userTranscript) {
     conversation.push({ role: 'user', text: userTranscript });
   }
+
+  const VoiceWaveIcon = ({ color = '#F7F6F3' }: { color?: string }) => (
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
+      <View style={{ width: 3, height: 8, borderRadius: 2, backgroundColor: color, opacity: 0.8 }} />
+      <View style={{ width: 3, height: 14, borderRadius: 2, backgroundColor: color }} />
+      <View style={{ width: 3, height: 10, borderRadius: 2, backgroundColor: color, opacity: 0.9 }} />
+      <View style={{ width: 3, height: 6, borderRadius: 2, backgroundColor: color, opacity: 0.7 }} />
+    </View>
+  );
   if (agentTranscript) {
     conversation.push({ role: 'mira', text: agentTranscript });
   }
+  const displayedOutfit = interactionMode === 'voice' ? currentOutfit : textModeOutfit;
 
   useEffect(() => {
     setActiveScreen('Live');
@@ -160,28 +173,34 @@ export function LiveScreen() {
     const manageCameraState = async () => {
       // Only manage camera if we're connected to LiveKit
       if (connectionStatus !== 'connected' || !room?.localParticipant) {
+        wasVoiceLiveVisibleRef.current = false;
         return;
       }
 
       const isOnLiveScreen = sidebarContext.activeScreen === 'Live';
       const shouldHaveCamera = isOnLiveScreen && interactionMode === 'voice';
+      const wasVisible = wasVoiceLiveVisibleRef.current;
 
-      if (shouldHaveCamera && !isVideoEnabled) {
-        // Re-enable camera when returning to Live screen
-        console.log('Returning to Live screen - enabling camera');
-        // Small delay to ensure UI updates smoothly
-        setTimeout(async () => {
-          await room.localParticipant.setCameraEnabled(true);
-        }, 100);
-      } else if (!shouldHaveCamera && isVideoEnabled) {
-        // Disable camera when leaving Live screen (but keep mic enabled)
-        console.log(`Navigating to ${sidebarContext.activeScreen} - disabling camera`);
+      // Only sync when visibility context changes (screen/mode), not on every video toggle.
+      if (!wasVisible && shouldHaveCamera && isVideoEnabled) {
+        await room.localParticipant.setCameraEnabled(true);
+      } else if (wasVisible && !shouldHaveCamera && isVideoEnabled) {
         await room.localParticipant.setCameraEnabled(false);
       }
+
+      wasVoiceLiveVisibleRef.current = shouldHaveCamera;
     };
 
     manageCameraState();
-  }, [sidebarContext.activeScreen, connectionStatus, room, isVideoEnabled, interactionMode]);
+  }, [sidebarContext.activeScreen, interactionMode, connectionStatus, room, isVideoEnabled]);
+
+  // Keep ref synchronized if user disables video while visible, so the next visibility
+  // transition can correctly restore behavior.
+  useEffect(() => {
+    const isOnLiveScreen = sidebarContext.activeScreen === 'Live';
+    const shouldHaveCamera = isOnLiveScreen && interactionMode === 'voice' && isVideoEnabled;
+    wasVoiceLiveVisibleRef.current = shouldHaveCamera;
+  }, [sidebarContext.activeScreen, interactionMode, isVideoEnabled]);
 
   const handleConnect = async () => {
     if (connectionStatus === 'connected') {
@@ -199,11 +218,11 @@ export function LiveScreen() {
   };
 
   const handleVisualizeOutfit = async () => {
-    if (!currentOutfit || currentOutfit.length === 0) return;
+    if (!displayedOutfit || displayedOutfit.length === 0) return;
     
     setIsVisualizingOutfit(true);
     try {
-      const itemIds = currentOutfit.map(item => item.item_id);
+      const itemIds = displayedOutfit.map(item => item.item_id);
       console.log('Visualizing outfit with itemIds:', itemIds);
       const result = await outfitService.visualizeOutfit({ itemIds });
       console.log('Visualize result:', result);
@@ -236,6 +255,13 @@ export function LiveScreen() {
     setOutcomeRecorded(null);
   }, []);
 
+  const dismissDisplayedOutfit = useCallback(() => {
+    dismissOutfit();
+    setTextModeOutfit(null);
+    setVisualizedImage(null);
+    resetSaveState();
+  }, [dismissOutfit, resetSaveState]);
+
   // Clean up auto-dismiss timer on unmount
   useEffect(() => {
     return () => {
@@ -246,13 +272,13 @@ export function LiveScreen() {
   }, []);
 
   const handleSaveOutfit = async () => {
-    if (!currentOutfit || currentOutfit.length === 0) return;
+    if (!displayedOutfit || displayedOutfit.length === 0) return;
 
     setIsSavingOutfit(true);
     try {
-      const itemIds = currentOutfit.map(item => item.item_id);
+      const itemIds = displayedOutfit.map(item => item.item_id);
       const outfit = await outfitService.createOutfit({
-        name: `Eura's ${currentOutfit[0]?.display_name || 'Outfit'}`,
+        name: `Eura's ${displayedOutfit[0]?.display_name || 'Outfit'}`,
         itemIds: itemIds,
       });
       setSavedOutfitId(outfit.id);
@@ -278,9 +304,7 @@ export function LiveScreen() {
       // Auto-dismiss after 5 seconds — gives user time to read confirmation
       // and reach "Change Date" if needed. Timer is cancelled on "Change Date" tap.
       autoDismissTimer.current = setTimeout(() => {
-        dismissOutfit();
-        setVisualizedImage(null);
-        resetSaveState();
+        dismissDisplayedOutfit();
       }, 5000);
     } catch (err: any) {
       if (err?.statusCode === 409) {
@@ -311,9 +335,7 @@ export function LiveScreen() {
         outfitService.removeScheduledOutfit(previousEntryId).catch(() => {});
       }
       autoDismissTimer.current = setTimeout(() => {
-        dismissOutfit();
-        setVisualizedImage(null);
-        resetSaveState();
+        dismissDisplayedOutfit();
       }, 5000);
     } catch (err: any) {
       if (err?.statusCode === 409) {
@@ -505,6 +527,47 @@ export function LiveScreen() {
     }
   }, [chatMessages.length, interactionMode]);
 
+  // Parse structured outfit attachments from text mode assistant responses.
+  // Shows outfit from the most recent assistant message, clears if none found.
+  useEffect(() => {
+    if (chatMessages.length === 0) return;
+
+    // Find the latest assistant message
+    for (let i = chatMessages.length - 1; i >= 0; i--) {
+      const msg = chatMessages[i];
+      if (msg.role !== 'assistant') continue;
+
+      // If the latest assistant message has no attachments, clear stale outfit
+      if (!msg.attachments?.length) {
+        setTextModeOutfit(null);
+        return;
+      }
+
+      const outfitAttachment = msg.attachments.find(
+        (a: MessageAttachment) => a.type === 'outfit' && typeof a.data === 'string',
+      );
+      if (!outfitAttachment?.data) {
+        setTextModeOutfit(null);
+        return;
+      }
+
+      try {
+        const payload = JSON.parse(outfitAttachment.data);
+        const items = Array.isArray(payload?.items) ? payload.items : [];
+        if (items.length > 0) {
+          const valid = items.filter((it: any) => it.item_id && it.image);
+          setTextModeOutfit(valid.length > 0 ? (valid as OutfitItem[]) : null);
+        } else {
+          setTextModeOutfit(null);
+        }
+      } catch (e) {
+        console.warn('Failed to parse text-mode outfit attachment', e);
+        setTextModeOutfit(null);
+      }
+      return;
+    }
+  }, [chatMessages]);
+
   // Get local video track for preview
   const localVideoTrack = localParticipant?.getTrackPublications()
     .find((pub) => pub.track?.kind === 'video')?.track;
@@ -535,7 +598,7 @@ export function LiveScreen() {
     })
     .onEnd(() => {
       console.log('[DoubleTap] Gesture detected!');
-      if (!(currentOutfit && currentOutfit.length > 0)) {
+      if (!(displayedOutfit && displayedOutfit.length > 0)) {
         if (connectionStatus === 'connected' && isVideoEnabled) {
           console.log('[DoubleTap] Calling flipCamera (LiveKit)...');
           runOnJS(flipCamera)();
@@ -556,9 +619,7 @@ export function LiveScreen() {
     .onEnd((event) => {
       // Only allow swipe down (positive y velocity)
       if (event.translationY > 100 && event.velocityY > 500) {
-        runOnJS(dismissOutfit)();
-        runOnJS(setVisualizedImage)(null);
-        runOnJS(resetSaveState)();
+        runOnJS(dismissDisplayedOutfit)();
       }
     });
 
@@ -605,8 +666,8 @@ export function LiveScreen() {
                 : '100%',
             }}
           >
-            {/* Base layer: CameraView mounted when video is enabled (or add mode needs capture) */}
-            {(isVideoEnabled || addMode.isAddMode) && (
+            {/* Base layer: only mount local camera preview when video is enabled */}
+            {isVideoEnabled && (
               <CameraView
                 ref={cameraRef}
                 style={StyleSheet.absoluteFill}
@@ -671,6 +732,9 @@ export function LiveScreen() {
             <TouchableOpacity
               onPress={() => {
                 hasStartedConversation.current = true;
+                setTextModeOutfit(null);
+                setVisualizedImage(null);
+                resetSaveState();
                 startNewConversation();
               }}
               style={{
@@ -700,7 +764,7 @@ export function LiveScreen() {
                 backgroundColor: interactionMode === 'voice' ? 'rgba(162, 167, 242, 0.3)' : 'transparent',
               }}
             >
-              <Mic size={18} color="#F7F6F3" />
+              <VoiceWaveIcon />
             </TouchableOpacity>
             <TouchableOpacity
               onPress={switchToTextMode}
@@ -928,7 +992,7 @@ export function LiveScreen() {
           {/* Call controls row: Mute — Orb — Video */}
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 24 }}>
             {/* Mute toggle */}
-            <View style={{ alignItems: 'center', gap: 4 }}>
+            {hasLiveStarted ? (
               <TouchableOpacity
                 onPress={toggleAudio}
                 style={{
@@ -946,26 +1010,20 @@ export function LiveScreen() {
                   <MicOff color="#EF4444" size={22} />
                 )}
               </TouchableOpacity>
-              <Text style={{ color: 'rgba(247, 246, 243, 0.5)', fontSize: 11 }}>
-                {isAudioEnabled ? 'Mute' : 'Unmute'}
-              </Text>
-            </View>
+            ) : (
+              <View style={{ width: 48, height: 48 }} />
+            )}
 
             {/* Orb (center) */}
-            <View style={{ alignItems: 'center', gap: 4 }}>
-              <MiraOrb
-                state={getOrbState()}
-                size="lg"
-                onPress={handleConnect}
-                audioLevel={audioLevel}
-              />
-              <Text style={{ color: 'rgba(247, 246, 243, 0.5)', fontSize: 11 }}>
-                {connectionStatus === 'connected' ? 'Disconnect' : 'Connect'}
-              </Text>
-            </View>
+            <MiraOrb
+              state={getOrbState()}
+              size="md"
+              onPress={handleConnect}
+              audioLevel={audioLevel}
+            />
 
             {/* Video toggle */}
-            <View style={{ alignItems: 'center', gap: 4 }}>
+            {hasLiveStarted ? (
               <TouchableOpacity
                 onPress={toggleVideo}
                 style={{
@@ -983,10 +1041,9 @@ export function LiveScreen() {
                   <VideoOff color="#EF4444" size={22} />
                 )}
               </TouchableOpacity>
-              <Text style={{ color: 'rgba(247, 246, 243, 0.5)', fontSize: 11 }}>
-                Video
-              </Text>
-            </View>
+            ) : (
+              <View style={{ width: 48, height: 48 }} />
+            )}
           </View>
 
           {/* Capture row: Gallery — Big Capture — Flip Camera */}
@@ -994,7 +1051,7 @@ export function LiveScreen() {
             {/* Gallery picker (left) */}
             <TouchableOpacity
               onPress={handlePickFromGallery}
-              disabled={!addMode.canCapture}
+              disabled={!addMode.canCapture || !isVideoEnabled}
               style={{
                 width: 48,
                 height: 48,
@@ -1002,7 +1059,7 @@ export function LiveScreen() {
                 backgroundColor: 'rgba(255, 255, 255, 0.12)',
                 alignItems: 'center',
                 justifyContent: 'center',
-                opacity: addMode.canCapture ? 1 : 0.4,
+                opacity: addMode.canCapture && isVideoEnabled ? 1 : 0.4,
               }}
             >
               <ImagePlus color="#F7F6F3" size={22} />
@@ -1014,7 +1071,7 @@ export function LiveScreen() {
             {/* Big capture button (center) */}
             <TouchableOpacity
               onPress={handleCapture}
-              disabled={!addMode.canCapture}
+              disabled={!addMode.canCapture || !isVideoEnabled}
               style={{
                 width: 72,
                 height: 72,
@@ -1024,7 +1081,7 @@ export function LiveScreen() {
                 justifyContent: 'center',
                 borderWidth: 3,
                 borderColor: 'rgba(255, 255, 255, 0.3)',
-                opacity: addMode.canCapture ? 1 : 0.4,
+                opacity: addMode.canCapture && isVideoEnabled ? 1 : 0.4,
               }}
             >
               <View style={{
@@ -1042,13 +1099,8 @@ export function LiveScreen() {
 
             {/* Flip camera (right) */}
             <TouchableOpacity
-              onPress={() => {
-                if (connectionStatus === 'connected') {
-                  flipCamera();
-                } else {
-                  setCameraFacing(prev => prev === 'front' ? 'back' : 'front');
-                }
-              }}
+              onPress={() => flipCamera()}
+              disabled={!isVideoEnabled}
               style={{
                 width: 48,
                 height: 48,
@@ -1056,6 +1108,7 @@ export function LiveScreen() {
                 backgroundColor: 'rgba(255, 255, 255, 0.12)',
                 alignItems: 'center',
                 justifyContent: 'center',
+                opacity: isVideoEnabled ? 1 : 0.4,
               }}
             >
               <SwitchCamera color="#F7F6F3" size={22} />
@@ -1116,7 +1169,7 @@ export function LiveScreen() {
         )}
 
         {/* Outfit Preview Section */}
-        {interactionMode === 'voice' && currentOutfit && currentOutfit.length > 0 && (
+        {displayedOutfit && displayedOutfit.length > 0 && (
           <GestureDetector gesture={swipeDown}>
             <Animated.View
               entering={SlideInDown.duration(400)}
@@ -1142,11 +1195,7 @@ export function LiveScreen() {
             >
             {/* Close Button */}
             <TouchableOpacity
-              onPress={() => {
-                dismissOutfit();
-                setVisualizedImage(null);
-                resetSaveState();
-              }}
+              onPress={dismissDisplayedOutfit}
               style={{
                 position: 'absolute',
                 top: 16,
@@ -1180,7 +1229,7 @@ export function LiveScreen() {
             >
             {/* Outfit Items */}
             <View style={{ flexDirection: 'row', gap: 12, marginBottom: 20 }}>
-              {currentOutfit.map((item, index) => (
+              {displayedOutfit.map((item, index) => (
                 <View 
                   key={`${item.item_id}-${index}`}
                   style={{ flex: 1, alignItems: 'center' }}
@@ -1343,9 +1392,7 @@ export function LiveScreen() {
 
                   <TouchableOpacity
                     onPress={() => {
-                      dismissOutfit();
-                      setVisualizedImage(null);
-                      resetSaveState();
+                      dismissDisplayedOutfit();
                     }}
                     style={{
                       flex: 1,

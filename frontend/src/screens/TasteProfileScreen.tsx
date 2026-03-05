@@ -14,8 +14,8 @@ import { useNavigation } from '@react-navigation/native';
 import { ArrowLeft, RefreshCw, Unplug, Info } from 'lucide-react-native';
 import { useTheme } from '../theme/ThemeContext';
 import * as pinterestService from '../services/api/pinterest.service';
-import type {
 import { withAlpha } from '../utils/withAlpha';
+import type {
   PinterestStatus,
   TasteProfile,
   StyleSignal,

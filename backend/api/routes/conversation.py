@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, status, Depends, Query, UploadFile
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 import logging
+import json
 from cachetools import TTLCache
 import uuid
 from pathlib import Path
@@ -45,6 +46,61 @@ def get_or_create_controller(user_id: str, session_id: Optional[str] = None) -> 
     return _controllers[key]
 
 
+def _extract_outfit_payload(data: Any) -> Optional[Dict[str, Any]]:
+    """
+    Normalize controller result data into a frontend-friendly outfit payload.
+    Returns None when no outfit/suggestion items are present.
+    """
+    candidates: List[Dict[str, Any]] = []
+
+    if isinstance(data, dict):
+        candidates.append(data)
+    elif isinstance(data, list):
+        candidates.extend([d for d in data if isinstance(d, dict)])
+
+    for candidate in candidates:
+        items = candidate.get("items") or candidate.get("suggestions") or []
+        if not isinstance(items, list) or len(items) == 0:
+            continue
+
+        normalized_items: List[Dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            item_id = item.get("item_id")
+            if not item_id:
+                continue
+            image_b64 = item.get("image_base64") or item.get("image") or ""
+            if not image_b64:
+                continue
+
+            semantic = item.get("semantic_data") or {}
+            display_name = (
+                semantic.get("display_name")
+                or item.get("display_name")
+                or f"{item.get('color', '')} {item.get('category', 'item')}".strip()
+            )
+            description = semantic.get("description") or item.get("description") or display_name
+
+            normalized_items.append({
+                "item_id": item_id,
+                "category": item.get("category", "item"),
+                "color": item.get("color", "unknown"),
+                "display_name": display_name,
+                "description": description,
+                "image": image_b64,
+            })
+
+        if normalized_items:
+            return {
+                "items": normalized_items,
+                "score": candidate.get("score", 0),
+                "reasoning": candidate.get("reasoning", ""),
+            }
+
+    return None
+
+
 @router.post("/start", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
 async def start_conversation(
     request: StartConversationRequest = None,
@@ -70,7 +126,12 @@ async def start_conversation(
         user_id=current_user["user_id"],
         context=context
     )
-    
+    if not conversation or "id" not in conversation:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to create conversation"
+        )
+
     # Get or create controller
     controller = get_or_create_controller(
         user_id=current_user["user_id"],
@@ -221,17 +282,40 @@ async def send_message(
                     controller.set_frame(image_bytes)
                 except Exception as e:
                     logger.warning(f"Failed to process image attachment: {e}")
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Invalid image attachment: could not decode base64 data"
+                    )
     
     # Get AI response
     try:
-        response_text = await controller.process_user_request(request.content)
+        result = await controller.process_user_request(
+            request.content,
+            return_full_result=True,
+        )
+        response_text = result.get("response") if isinstance(result, dict) else str(result)
+        response_text = str(response_text or "")
+        response_data = result.get("data") if isinstance(result, dict) else None
         
         # Parse response for suggestions and actions
         suggestions = None
         actions = None
+        attachments = None
+
+        outfit_payload = _extract_outfit_payload(response_data)
+        if outfit_payload:
+            attachments = [{
+                "type": "outfit",
+                "data": json.dumps(outfit_payload),
+            }]
+            actions = [{
+                "type": "outfit_preview",
+                "label": "Open Outfit",
+                "payload": {"kind": "outfit_preview"},
+            }]
         
         # Simple heuristic: if response contains outfit recommendations
-        if "outfit" in response_text.lower() or "suggest" in response_text.lower():
+        if not actions and ("outfit" in response_text.lower() or "suggest" in response_text.lower()):
             actions = [{
                 "type": "show_outfit",
                 "label": "View Suggestions",
@@ -243,6 +327,7 @@ async def send_message(
             conversation_id=conversation_id,
             role="assistant",
             content=response_text,
+            attachments=attachments,
             suggestions=suggestions,
             actions=actions
         )

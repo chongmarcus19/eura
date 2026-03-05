@@ -253,16 +253,25 @@ export function useLiveKit(): UseLiveKitReturn {
             // Deferred fit preference collection — show tappable cards
             setFitPreferencePrompt({ options: data.options || [] });
           } else if (data.type === 'outfit_item') {
+            // Validate required fields before accepting
+            if (!data.item_id || !data.image || !data.display_name) {
+              console.warn('[Outfit] Dropped item with missing required fields:', {
+                item_id: !!data.item_id,
+                image: !!data.image,
+                display_name: !!data.display_name,
+              });
+              return;
+            }
             // Add item to buffer
             const item: OutfitItem = {
               item_id: data.item_id,
-              category: data.category,
-              color: data.color,
+              category: data.category || 'item',
+              color: data.color || 'unknown',
               display_name: data.display_name,
-              description: data.description,
+              description: data.description || data.display_name,
               image: data.image,
             };
-            
+
             setOutfitBuffer(prev => {
               const newBuffer = [...prev, item];
               console.log(`[Outfit] Received item ${data.index + 1}/${data.total}: ${item.display_name}`);
@@ -330,13 +339,20 @@ export function useLiveKit(): UseLiveKitReturn {
   }, []);
 
   const toggleVideo = useCallback(async () => {
-    if (room?.localParticipant) {
-      const newEnabled = !isVideoEnabled;
+    const previous = isVideoEnabled;
+    const newEnabled = !previous;
+    // Optimistic update for smoother UX; rollback on failure.
+    setIsVideoEnabled(newEnabled);
+
+    if (!room?.localParticipant) {
+      return;
+    }
+
+    try {
       await room.localParticipant.setCameraEnabled(newEnabled);
-      setIsVideoEnabled(newEnabled);
-    } else {
-      // Pre-set state before connecting
-      setIsVideoEnabled(prev => !prev);
+    } catch (err) {
+      console.error('Error toggling camera:', err);
+      setIsVideoEnabled(previous);
     }
   }, [room, isVideoEnabled]);
 
@@ -352,65 +368,51 @@ export function useLiveKit(): UseLiveKitReturn {
   }, [room, isAudioEnabled]);
 
   const flipCamera = useCallback(async () => {
+    // Always update local facing state so CameraView can flip even without LiveKit room.
+    const newFacing = !isFrontCamera;
+    setIsFrontCamera(newFacing);
+
     if (!room) {
-      console.log('No room available for camera flip');
       return;
     }
 
     try {
       console.log('Starting camera flip...');
-      
-      // Get all available video devices using Room's built-in method
+
+      // Query local devices and switch to the opposite camera.
       const devices = await Room.getLocalDevices('videoinput');
-      console.log(`Found ${devices.length} video devices:`, devices.map(d => ({ 
-        id: d.deviceId, 
-        label: d.label 
-      })));
-      
-      // Determine target facing mode based on current state
-      // On React Native, device labels typically contain "front" or "back"
-      const targetFacing = isFrontCamera ? 'back' : 'front';
-      console.log(`Looking for ${targetFacing} camera`);
-      
-      // Find the camera with the desired facing mode
-      // React Native devices typically have labels like "Back Camera" or "Front Camera"
-      let targetDevice = devices.find(device => 
+      const targetFacing = newFacing ? 'front' : 'back';
+
+      let targetDevice = devices.find(device =>
         device.label.toLowerCase().includes(targetFacing)
       );
-      
-      // Fallback: try alternative naming patterns
+
       if (!targetDevice && targetFacing === 'back') {
-        targetDevice = devices.find(device => 
+        targetDevice = devices.find(device =>
           device.label.toLowerCase().includes('rear') ||
           device.label.toLowerCase().includes('environment')
         );
       }
-      
-      // Another fallback: use the other camera (assumes 2 cameras)
+
       if (!targetDevice && devices.length >= 2) {
         const currentDevice = await room.localParticipant
           .getTrackPublication(Track.Source.Camera)
           ?.videoTrack?.getDeviceId();
         targetDevice = devices.find(d => d.deviceId !== currentDevice);
-        console.log('Using fallback: switching to other available camera');
       }
-      
+
       if (!targetDevice) {
-        console.warn('Target camera not found, available devices:', devices);
+        console.warn('No alternate camera device found');
+        setIsFrontCamera(!newFacing);
         return;
       }
-      
-      console.log('Switching to device:', targetDevice.label, targetDevice.deviceId);
-      
-      // Use Room's switchActiveDevice method (this is the proper LiveKit way)
+
       await room.switchActiveDevice('videoinput', targetDevice.deviceId);
-      
-      // Update our state to track which camera is active
-      setIsFrontCamera(!isFrontCamera);
-      console.log('Camera flipped successfully to:', targetFacing);
-      
+      console.log('Camera flipped successfully');
     } catch (err) {
       console.error('Error flipping camera:', err);
+      // Revert local state if switch fails while connected.
+      setIsFrontCamera(!newFacing);
     }
   }, [room, isFrontCamera]);
 

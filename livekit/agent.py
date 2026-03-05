@@ -110,12 +110,8 @@ async def entrypoint(ctx: JobContext):
         await ctx.room.disconnect()
         return
     
-    # Initialize MIRA controller for this specific user
-    print(f"🔧 Initializing MiraController for user: {user_id}...", flush=True)
-    mira_controller = MiraController(user_id=user_id, modality="voice")
-    print("✅ MiraController initialized", flush=True)
-    logger.info(f"✅ MiraController initialized for user: {user_id}")
-    
+    startup_t0 = asyncio.get_event_loop().time()
+
     # Initialize voice engines
     # Use nova-2 for better accuracy with streaming
     stt = deepgram.STT(
@@ -126,34 +122,36 @@ async def entrypoint(ctx: JobContext):
         interim_results=False,  # Only get final results
     )
     tts = openai.TTS(voice="nova")
-    # Tune VAD like Siri/ChatGPT voice mode:
-    # - Sensitive enough to catch short words ("thanks", "bye", "yes")
-    # - But waits long enough for natural pauses/stutters before processing
-    vad = silero.VAD.load(
+
+    async def warmup_stt_connection():
+        """Pre-establish Deepgram connection so first transcription is faster."""
+        logger.info("🔥 Warming up Deepgram STT connection...")
+        try:
+            warmup_samples = np.zeros(4800, dtype=np.int16)  # 100ms of silence at 48kHz
+            warmup_frame = rtc.AudioFrame(
+                data=warmup_samples.tobytes(),
+                sample_rate=48000,  # Must match audio source
+                num_channels=1,
+                samples_per_channel=4800
+            )
+            await stt.recognize(buffer=[warmup_frame])
+            logger.info("✅ Deepgram STT warmed up")
+        except Exception as e:
+            logger.warning(f"⚠️ STT warmup failed (will work on first real request): {e}")
+
+    # Start heavy startup work in parallel to minimize first-audio latency.
+    print(f"🔧 Initializing MiraController for user: {user_id}...", flush=True)
+    mira_controller_task = asyncio.create_task(
+        asyncio.to_thread(MiraController, user_id=user_id, modality="voice")
+    )
+    vad_task = asyncio.create_task(asyncio.to_thread(
+        silero.VAD.load,
         min_speech_duration=0.1,      # Catch very short words (100ms)
         min_silence_duration=0.8,     # Wait 800ms of silence - allows for stutters/pauses
         prefix_padding_duration=0.4,  # 400ms padding to catch soft sentence starts
         activation_threshold=0.4,     # Balanced - catches soft speech but not background noise
-    )
-    logger.info("🎙️ Voice engines initialized")
-    
-    # Warm up Deepgram STT connection to avoid cold start delay
-    # This pre-establishes the connection so first real transcription is fast
-    logger.info("🔥 Warming up Deepgram STT connection...")
-    try:
-        # Create a minimal silent audio frame for warmup
-        import numpy as np
-        warmup_samples = np.zeros(4800, dtype=np.int16)  # 100ms of silence at 48kHz
-        warmup_frame = rtc.AudioFrame(
-            data=warmup_samples.tobytes(),
-            sample_rate=48000,  # Must match audio source
-            num_channels=1,
-            samples_per_channel=4800
-        )
-        await stt.recognize(buffer=[warmup_frame])
-        logger.info("✅ Deepgram STT warmed up")
-    except Exception as e:
-        logger.warning(f"⚠️ STT warmup failed (will work on first real request): {e}")
+    ))
+    stt_warmup_task = asyncio.create_task(warmup_stt_connection())
     
     # Create audio source for TTS output (must match OpenAI TTS: 24kHz mono)
     audio_source = rtc.AudioSource(24000, 1)  # 24kHz mono
@@ -258,6 +256,16 @@ async def entrypoint(ctx: JobContext):
     # Send greeting
     from controller.eura_persona import get_voice_greeting
     await say(get_voice_greeting())
+
+    # Ensure processing components are fully ready before consuming user media.
+    mira_controller, vad, _ = await asyncio.gather(
+        mira_controller_task,
+        vad_task,
+        stt_warmup_task,
+    )
+    print("✅ MiraController initialized", flush=True)
+    logger.info(f"✅ MiraController initialized for user: {user_id}")
+    logger.info(f"🎙️ Voice engines initialized in {asyncio.get_event_loop().time() - startup_t0:.2f}s")
     
     # Define audio processing function BEFORE it's used
     async def process_audio(track: rtc.RemoteAudioTrack):
