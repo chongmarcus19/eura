@@ -18,6 +18,7 @@ interface MessageInputProps {
   onRemoveAttachment: () => void;
   isSending: boolean;
   bottomInset?: number;
+  onFocusInput?: () => void;
 }
 
 export function MessageInput({
@@ -29,6 +30,7 @@ export function MessageInput({
   onRemoveAttachment,
   isSending,
   bottomInset = 0,
+  onFocusInput,
 }: MessageInputProps) {
   const { colors } = useTheme();
   const canSend = (value.trim().length > 0 || attachment) && !isSending;
@@ -83,6 +85,7 @@ export function MessageInput({
         <TextInput
           value={value}
           onChangeText={onChangeText}
+          onFocus={onFocusInput}
           placeholder="Message Eura..."
           placeholderTextColor={colors.mutedForeground}
           multiline

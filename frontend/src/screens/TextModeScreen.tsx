@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, FlatList, KeyboardAvoidingView, Platform, Text, TouchableOpacity } from 'react-native';
+import { View, FlatList, KeyboardAvoidingView, Platform, Text, TouchableOpacity, Keyboard } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeContext';
@@ -29,6 +29,11 @@ export function TextModeScreen() {
   const [inputText, setInputText] = useState('');
   const [attachment, setAttachment] = useState<{ uri: string; base64: string } | null>(null);
   const flatListRef = useRef<FlatList>(null);
+  const scrollToBottom = useCallback((animated = true) => {
+    requestAnimationFrame(() => {
+      flatListRef.current?.scrollToEnd({ animated });
+    });
+  }, []);
 
   useEffect(() => {
     setActiveScreen('TextMode');
@@ -38,9 +43,16 @@ export function TextModeScreen() {
   // Scroll to bottom on new messages
   useEffect(() => {
     if (messages.length > 0) {
-      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
+      setTimeout(() => scrollToBottom(true), 100);
     }
-  }, [messages.length]);
+  }, [messages.length, scrollToBottom]);
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', () => {
+      setTimeout(() => scrollToBottom(false), 50);
+    });
+    return () => showSub.remove();
+  }, [scrollToBottom]);
 
   const handleSend = useCallback(async () => {
     const text = inputText.trim();
@@ -125,8 +137,9 @@ export function TextModeScreen() {
           data={messages}
           renderItem={renderMessage}
           keyExtractor={keyExtractor}
-          contentContainerStyle={{ paddingVertical: 12 }}
+          contentContainerStyle={{ paddingTop: 12, paddingBottom: 128 }}
           style={{ backgroundColor: '#000000' }}
+          keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           ListEmptyComponent={
             isLoading ? (
@@ -139,7 +152,7 @@ export function TextModeScreen() {
           }
           ListFooterComponent={isSending ? <TypingIndicator /> : null}
           onContentSizeChange={() => {
-            flatListRef.current?.scrollToEnd({ animated: false });
+            scrollToBottom(false);
           }}
         />
 
@@ -153,6 +166,7 @@ export function TextModeScreen() {
           onRemoveAttachment={() => setAttachment(null)}
           isSending={isSending}
           bottomInset={insets.bottom}
+          onFocusInput={() => scrollToBottom(false)}
         />
       </KeyboardAvoidingView>
     </View>

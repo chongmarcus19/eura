@@ -24,6 +24,7 @@ from api.schemas import (
 from api.auth import get_current_user, rate_limiter
 from api.models import ConversationModel
 from controller.mira_controller import MiraController
+from services.storage.closet_db import ClosetDatabase
 
 logger = logging.getLogger(__name__)
 
@@ -70,9 +71,7 @@ def _extract_outfit_payload(data: Any) -> Optional[Dict[str, Any]]:
             item_id = item.get("item_id")
             if not item_id:
                 continue
-            image_b64 = item.get("image_base64") or item.get("image") or ""
-            if not image_b64:
-                continue
+            image_b64 = item.get("image_base64") or item.get("image") or None
 
             semantic = item.get("semantic_data")
             semantic = semantic if isinstance(semantic, dict) else {}
@@ -100,6 +99,46 @@ def _extract_outfit_payload(data: Any) -> Optional[Dict[str, Any]]:
             }
 
     return None
+
+
+def _backfill_outfit_images(data: Any) -> None:
+    """
+    Backfill missing image_base64 on outfit items by fetching from DB.
+    The controller fetches display_image_data but some items may lack it.
+    This falls back to raw image_data so items aren't silently dropped.
+    Mutates items in-place.
+    """
+    import base64
+    if not isinstance(data, dict):
+        return
+    items = data.get("items") or data.get("suggestions") or []
+    if not isinstance(items, list):
+        return
+
+    # Collect item_ids that need images
+    needs_image = [
+        item for item in items
+        if isinstance(item, dict)
+        and item.get("item_id")
+        and not (item.get("image_base64") or item.get("image"))
+    ]
+    if not needs_image:
+        return
+
+    try:
+        db = ClosetDatabase()
+        item_ids = [item["item_id"] for item in needs_image]
+        items_batch = db.get_items_batch(item_ids)
+        for item in needs_image:
+            db_item = items_batch.get(item["item_id"])
+            if not db_item:
+                continue
+            img = db_item.get("display_image_data") or db_item.get("image_data")
+            if img:
+                item["image_base64"] = base64.b64encode(img if isinstance(img, bytes) else bytes(img)).decode("utf-8")
+                logger.info(f"[TextMode] Backfilled image for item {item['item_id'][:8]}")
+    except Exception as e:
+        logger.warning(f"[TextMode] Image backfill failed: {e}")
 
 
 @router.post("/start", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
@@ -303,7 +342,14 @@ async def send_message(
         actions = None
         attachments = None
 
+        _backfill_outfit_images(response_data)
         outfit_payload = _extract_outfit_payload(response_data)
+        if response_data is not None:
+            data_type = type(response_data).__name__
+            data_keys = list(response_data.keys()) if isinstance(response_data, dict) else f"len={len(response_data)}" if isinstance(response_data, list) else "N/A"
+            logger.info(f"[TextMode] response_data type={data_type}, keys={data_keys}, outfit_payload={'found' if outfit_payload else 'None'}")
+        else:
+            logger.info("[TextMode] response_data is None — no outfit data returned")
         if outfit_payload:
             attachments = [{
                 "type": "outfit",
@@ -315,6 +361,15 @@ async def send_message(
                 "payload": {"kind": "outfit_preview"},
             }]
         
+        # Handle fit preference prompt — surface options as tappable suggestions
+        if not outfit_payload and isinstance(response_data, dict) and response_data.get('type') == 'fit_preference_prompt':
+            options = response_data.get('options', [])
+            if options:
+                suggestions = [
+                    {"type": "action", "label": opt.get('label', opt.get('value', '')), "data": opt.get('value', '')}
+                    for opt in options
+                ]
+
         # Simple heuristic: if response contains outfit recommendations
         if not actions and ("outfit" in response_text.lower() or "suggest" in response_text.lower()):
             actions = [{

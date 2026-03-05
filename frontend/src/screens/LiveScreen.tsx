@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Animated as RNAnimated, FlatList, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Animated as RNAnimated, FlatList, KeyboardAvoidingView, Platform, Keyboard } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CameraView } from 'expo-camera';
@@ -74,6 +74,11 @@ export function LiveScreen() {
   const chatListRef = useRef<FlatList>(null);
   const hasStartedConversation = useRef(false);
   const [textModeOutfit, setTextModeOutfit] = useState<OutfitItem[] | null>(null);
+  const scrollChatToBottom = useCallback((animated = true) => {
+    requestAnimationFrame(() => {
+      chatListRef.current?.scrollToEnd({ animated });
+    });
+  }, []);
 
   // Add Mode
   const addMode = useAddMode();
@@ -524,9 +529,17 @@ export function LiveScreen() {
   // Scroll to bottom on new chat messages
   useEffect(() => {
     if (interactionMode === 'text' && chatMessages.length > 0) {
-      setTimeout(() => chatListRef.current?.scrollToEnd({ animated: true }), 100);
+      setTimeout(() => scrollChatToBottom(true), 100);
     }
-  }, [chatMessages.length, interactionMode]);
+  }, [chatMessages.length, interactionMode, scrollChatToBottom]);
+
+  useEffect(() => {
+    if (interactionMode !== 'text') return;
+    const showSub = Keyboard.addListener('keyboardDidShow', () => {
+      setTimeout(() => scrollChatToBottom(false), 50);
+    });
+    return () => showSub.remove();
+  }, [interactionMode, scrollChatToBottom]);
 
   // Parse structured outfit attachments from text mode assistant responses.
   // Shows outfit from the most recent assistant message, clears if none found.
@@ -556,7 +569,7 @@ export function LiveScreen() {
         const payload = JSON.parse(outfitAttachment.data);
         const items = Array.isArray(payload?.items) ? payload.items : [];
         if (items.length > 0) {
-          const valid = items.filter((it: any) => it.item_id && it.image);
+          const valid = items.filter((it: any) => it.item_id);
           setTextModeOutfit(valid.length > 0 ? (valid as OutfitItem[]) : null);
         } else {
           setTextModeOutfit(null);
@@ -819,14 +832,15 @@ export function LiveScreen() {
             <KeyboardAvoidingView
               style={{ flex: 1, backgroundColor: '#000000' }}
               behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-              keyboardVerticalOffset={Platform.OS === 'ios' ? 96 : 0}
+              keyboardVerticalOffset={Platform.OS === 'ios' ? 130 : 0}
             >
               <FlatList
                 ref={chatListRef}
                 data={chatMessages}
                 renderItem={renderChatMessage}
                 keyExtractor={chatKeyExtractor}
-                contentContainerStyle={{ paddingVertical: 12 }}
+                contentContainerStyle={{ paddingTop: 12, paddingBottom: 128 }}
+                keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
                 ListEmptyComponent={
                   isChatLoading ? (
@@ -839,7 +853,7 @@ export function LiveScreen() {
                 }
                 ListFooterComponent={isChatSending ? <TypingIndicator /> : null}
                 onContentSizeChange={() => {
-                  chatListRef.current?.scrollToEnd({ animated: false });
+                  scrollChatToBottom(false);
                 }}
               />
               <MessageInput
@@ -851,6 +865,7 @@ export function LiveScreen() {
                 onRemoveAttachment={() => {}}
                 isSending={isChatSending}
                 bottomInset={insets.bottom}
+                onFocusInput={() => scrollChatToBottom(false)}
               />
             </KeyboardAvoidingView>
           </View>
@@ -1263,14 +1278,22 @@ export function LiveScreen() {
                       marginBottom: 8,
                     }}
                   >
-                    <Image
-                      source={{ uri: `data:image/jpeg;base64,${item.image}` }}
-                      style={{
-                        width: '100%',
-                        height: '100%',
-                      }}
-                      contentFit="cover"
-                    />
+                    {item.image ? (
+                      <Image
+                        source={{ uri: `data:image/jpeg;base64,${item.image}` }}
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                        }}
+                        contentFit="cover"
+                      />
+                    ) : (
+                      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 8 }}>
+                        <Text style={{ color: colors.mutedForeground, fontSize: 12, textAlign: 'center' }} numberOfLines={3}>
+                          {item.display_name}
+                        </Text>
+                      </View>
+                    )}
                   </View>
                   <Text
                     style={{
