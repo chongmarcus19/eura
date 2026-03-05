@@ -44,7 +44,7 @@ def get_item_by_id(
         Dictionary with item data, or None if not found
     """
     db = _get_db()
-    item = db.get_item(item_id)
+    item = db.get_item(item_id, include_image=include_image, include_embedding=include_embedding)
     
     if item is None:
         logger.warning(f"Item not found: {item_id}")

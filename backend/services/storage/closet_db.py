@@ -517,14 +517,16 @@ class ClosetDatabase:
         "signature_source, notes, created_at, updated_at"
     )
 
-    def get_item(self, item_id: str, user_id: str = None) -> Optional[Dict]:
-        """Get single item by ID. When user_id is provided, also scope to that user (defense-in-depth)."""
+    def get_item(self, item_id: str, user_id: str = None, include_image: bool = False, include_embedding: bool = False) -> Optional[Dict]:
+        """Get single item by ID. When user_id is provided, also scope to that user (defense-in-depth).
+        Use include_image/include_embedding=True to fetch heavy BYTEA/vector columns."""
+        cols = "*" if (include_image or include_embedding) else self._LIGHT_COLS
         with self.get_connection() as conn:
             cursor = conn.cursor()
             if user_id:
-                cursor.execute(f"SELECT {self._LIGHT_COLS} FROM closet_items WHERE item_id = %s AND user_id = %s", (item_id, user_id))
+                cursor.execute(f"SELECT {cols} FROM closet_items WHERE item_id = %s AND user_id = %s", (item_id, user_id))
             else:
-                cursor.execute(f"SELECT {self._LIGHT_COLS} FROM closet_items WHERE item_id = %s", (item_id,))
+                cursor.execute(f"SELECT {cols} FROM closet_items WHERE item_id = %s", (item_id,))
             result = cursor.fetchone()
             return dict(result) if result else None
 

@@ -281,6 +281,14 @@ def build_gap_feed(
         products = search_results.get(idx, [])
         hypothetical = gap_to_hypothetical(gap)
 
+        # Compute integration score once per gap — inputs are identical for all products in this gap
+        gap_score_result = None
+        if products and score_top_n > 0:
+            try:
+                gap_score_result = _score_integration(hypothetical, user_id, user_profile)
+            except Exception as e:
+                logger.warning(f"[Mart] Integration scoring failed for gap {gap.get('type')}: {e}")
+
         for i, product in enumerate(products):
             product["gap_id"] = gap.get("type", "unknown")
             product["gap_title"] = gap.get("description", "")[:60]
@@ -290,19 +298,11 @@ def build_gap_feed(
             product["mode"] = "gap"
             product["is_favorite_brand"] = product.get("brand", "").lower() in fav_lower
 
-            if i < score_top_n:
-                try:
-                    score_result = _score_integration(hypothetical, user_id, user_profile)
-                    product["integration_score"] = score_result.get("integrationScore")
-                    product["viable_outfits"] = score_result.get("viableOutfitCount")
-                    product["verdict"] = score_result.get("verdict")
-                    product["best_pairings"] = score_result.get("viableOutfits", [])[:3]
-                except Exception as e:
-                    logger.warning(f"[Mart] Integration scoring failed for gap {gap.get('type')}: {e}")
-                    product["integration_score"] = None
-                    product["best_pairings"] = []
-            else:
-                product["integration_score"] = None
+            if i < score_top_n and gap_score_result is not None:
+                product["integration_score"] = gap_score_result.get("integrationScore")
+                product["viable_outfits"] = gap_score_result.get("viableOutfitCount")
+                product["verdict"] = gap_score_result.get("verdict")
+                product["best_pairings"] = gap_score_result.get("viableOutfits", [])[:3]
                 product["best_pairings"] = []
 
         items.extend(products)

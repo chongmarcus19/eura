@@ -1789,8 +1789,9 @@ class MiraController:
         if not replacement:
             # Fetch by ID directly
             try:
-                replacement = get_item_by_id(self.user_id, new_item_id, include_image=True)
-            except Exception:
+                replacement = get_item_by_id(new_item_id, include_image=True)
+            except Exception as e:
+                logger.warning(f"[swap_item] get_item_by_id({new_item_id}) raised unexpectedly: {e}")
                 replacement = None
 
         if not replacement:

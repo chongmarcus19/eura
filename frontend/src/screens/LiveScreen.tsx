@@ -448,8 +448,13 @@ export function LiveScreen() {
       }
     }
     if (!hasStartedConversation.current) {
-      hasStartedConversation.current = true;
-      await startNewConversation();
+      try {
+        await startNewConversation();
+        hasStartedConversation.current = true;
+      } catch (err) {
+        // Leave hasStartedConversation.current = false so retry is possible
+        throw err;
+      }
     }
 
     // Send all photos in a single message
@@ -469,8 +474,12 @@ export function LiveScreen() {
     }
     // Start conversation on first switch
     if (!hasStartedConversation.current) {
-      hasStartedConversation.current = true;
-      await startNewConversation();
+      try {
+        await startNewConversation();
+        hasStartedConversation.current = true;
+      } catch (err) {
+        throw err;
+      }
     }
   }, [connectionStatus, room, isVideoEnabled, startNewConversation]);
 
@@ -665,8 +674,6 @@ export function LiveScreen() {
       if (!(displayedOutfit && displayedOutfit.length > 0)) {
         if (connectionStatus === 'connected' && isVideoEnabled) {
           runOnJS(flipCamera)();
-        } else if (connectionStatus !== 'connected') {
-          runOnJS(setCameraFacing)((prev: 'front' | 'back') => prev === 'front' ? 'back' : 'front');
         }
       }
     })
@@ -727,8 +734,8 @@ export function LiveScreen() {
                 : '100%',
             }}
           >
-            {/* Base layer: only mount local camera preview when video is enabled */}
-            {isVideoEnabled && (
+            {/* Base layer: CameraView mounted when video is enabled (or add mode needs capture) */}
+            {(isVideoEnabled || addMode.photos.length > 0) && (
               <CameraView
                 ref={cameraRef}
                 style={StyleSheet.absoluteFill}
@@ -1220,13 +1227,7 @@ export function LiveScreen() {
           }}
         >
           <TouchableOpacity
-            onPress={() => {
-              if (connectionStatus === 'connected') {
-                flipCamera();
-              } else {
-                setCameraFacing(prev => prev === 'front' ? 'back' : 'front');
-              }
-            }}
+            onPress={() => { flipCamera(); }}
             style={{
               width: 48,
               height: 48,
