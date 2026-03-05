@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { View, FlatList, KeyboardAvoidingView, Platform, Text, TouchableOpacity } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeContext';
 import { useSidebar } from '../navigation/RootNavigator';
 import { useConversation } from '../hooks/useConversation';
@@ -12,6 +13,7 @@ import type { Message, MessageAttachment } from '../services/api/types';
 
 export function TextModeScreen() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const { setActiveScreen } = useSidebar();
   const {
     messages,
@@ -93,7 +95,7 @@ export function TextModeScreen() {
   const keyExtractor = useCallback((item: Message) => item.id, []);
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <View style={{ flex: 1, backgroundColor: '#000000' }}>
       <ChatHeader onNewConversation={startNewConversation} />
 
       {/* Error banner */}
@@ -113,9 +115,9 @@ export function TextModeScreen() {
       )}
 
       <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={0}
+        style={{ flex: 1, backgroundColor: '#000000' }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 72 : 0}
       >
         {/* Messages */}
         <FlatList
@@ -124,6 +126,7 @@ export function TextModeScreen() {
           renderItem={renderMessage}
           keyExtractor={keyExtractor}
           contentContainerStyle={{ paddingVertical: 12 }}
+          style={{ backgroundColor: '#000000' }}
           showsVerticalScrollIndicator={false}
           ListEmptyComponent={
             isLoading ? (
@@ -149,6 +152,7 @@ export function TextModeScreen() {
           attachment={attachment}
           onRemoveAttachment={() => setAttachment(null)}
           isSending={isSending}
+          bottomInset={insets.bottom}
         />
       </KeyboardAvoidingView>
     </View>

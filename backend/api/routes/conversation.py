@@ -74,7 +74,8 @@ def _extract_outfit_payload(data: Any) -> Optional[Dict[str, Any]]:
             if not image_b64:
                 continue
 
-            semantic = item.get("semantic_data") or {}
+            semantic = item.get("semantic_data")
+            semantic = semantic if isinstance(semantic, dict) else {}
             display_name = (
                 semantic.get("display_name")
                 or item.get("display_name")

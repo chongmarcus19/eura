@@ -221,6 +221,15 @@ export function MartScreen() {
       setHasMore(response.has_more);
       hasMoreRef.current = response.has_more;
       lastFetchTime.current = Date.now();
+
+      // Prefetch first batch of product images so they appear instantly
+      const urls = response.items
+        .slice(0, 10)
+        .map(i => i.image_url)
+        .filter(Boolean);
+      if (urls.length > 0) {
+        Image.prefetch(urls);
+      }
     } catch (err: any) {
       console.error('Error fetching mart feed:', err);
       setError(err.message || 'Failed to load Mart feed');
@@ -352,6 +361,12 @@ export function MartScreen() {
       setHasMore(response.has_more);
       hasMoreRef.current = response.has_more;
       setFeedData(prev => prev ? { ...prev, item_count: (prev.item_count || 0) + response.item_count } : response);
+
+      // Prefetch next page images
+      const urls = response.items.map(i => i.image_url).filter(Boolean);
+      if (urls.length > 0) {
+        Image.prefetch(urls);
+      }
     } catch (err: any) {
       console.error('Error loading next page:', err);
     } finally {
@@ -993,9 +1008,6 @@ export function MartScreen() {
                         >
                           <View>
                             <Text style={{ color: colors.foreground }} className="font-medium">{brand.name}</Text>
-                            {brand.category && (
-                              <Text style={{ color: colors.mutedForeground }} className="text-xs mt-0.5">{brand.category}</Text>
-                            )}
                           </View>
                           <Heart size={18} color="#ef4444" fill="#ef4444" />
                         </TouchableOpacity>
@@ -1027,9 +1039,6 @@ export function MartScreen() {
                             >
                               <View>
                                 <Text style={{ color: colors.foreground }} className="font-medium">{brand.name}</Text>
-                                {brand.category && (
-                                  <Text style={{ color: colors.mutedForeground }} className="text-xs mt-0.5">{brand.category}</Text>
-                                )}
                               </View>
                               <Heart
                                 size={18}
@@ -1061,9 +1070,6 @@ export function MartScreen() {
                             >
                               <View>
                                 <Text style={{ color: colors.foreground }} className="font-medium">{brand.name}</Text>
-                                {brand.category && (
-                                  <Text style={{ color: colors.mutedForeground }} className="text-xs mt-0.5">{brand.category}</Text>
-                                )}
                               </View>
                               <Heart
                                 size={18}

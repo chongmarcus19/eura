@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Animated as RNAnimated, FlatList, KeyboardAvoidingView, Platform } from 'react-native';
 import { Image } from 'expo-image';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CameraView } from 'expo-camera';
 import { Track } from 'livekit-client';
-import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, Plus, Calendar, MessageCircle, ImagePlus } from 'lucide-react-native';
+import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, RotateCcw, Calendar, MessageCircle, ImagePlus } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS } from 'react-native-reanimated';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import { format } from 'date-fns';
@@ -36,6 +36,7 @@ interface Message {
 
 export function LiveScreen() {
   const { colors, colorScheme } = useTheme();
+  const insets = useSafeAreaInsets();
   const sidebarContext = useSidebar();
   const { setSidebarVisible, setActiveScreen } = sidebarContext;
   const [showGreeting, setShowGreeting] = useState(false);
@@ -652,7 +653,7 @@ export function LiveScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      <View className="flex-1 bg-[#1C1C20]">
+      <View style={{ flex: 1, backgroundColor: interactionMode === 'text' ? '#000000' : '#1C1C20' }}>
         {/* Camera Background - only shown in voice mode */}
         {interactionMode === 'voice' && <GestureDetector gesture={doubleTap}>
           <View
@@ -705,7 +706,11 @@ export function LiveScreen() {
           </View>
         </GestureDetector>}
 
-      <SafeAreaView className="flex-1" pointerEvents="box-none">
+      <SafeAreaView
+        className="flex-1"
+        pointerEvents="box-none"
+        style={{ backgroundColor: interactionMode === 'text' ? '#000000' : 'transparent' }}
+      >
         {/* Menu Button */}
         <View style={{ position: 'absolute', top: 60, left: 16, zIndex: 9999 }} pointerEvents="box-none">
           <TouchableOpacity
@@ -731,11 +736,24 @@ export function LiveScreen() {
           {interactionMode === 'text' && (
             <TouchableOpacity
               onPress={() => {
-                hasStartedConversation.current = true;
-                setTextModeOutfit(null);
-                setVisualizedImage(null);
-                resetSaveState();
-                startNewConversation();
+                Alert.alert(
+                  'Restart chat?',
+                  'This will clear your current conversation and start a new one.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Restart',
+                      style: 'destructive',
+                      onPress: () => {
+                        hasStartedConversation.current = true;
+                        setTextModeOutfit(null);
+                        setVisualizedImage(null);
+                        resetSaveState();
+                        startNewConversation();
+                      },
+                    },
+                  ]
+                );
               }}
               style={{
                 width: 40,
@@ -746,7 +764,7 @@ export function LiveScreen() {
                 justifyContent: 'center',
               }}
             >
-              <Plus color="#F7F6F3" size={20} />
+              <RotateCcw color="#F7F6F3" size={18} />
             </TouchableOpacity>
           )}
           <View style={{
@@ -782,7 +800,7 @@ export function LiveScreen() {
 
         {/* ===== TEXT MODE UI ===== */}
         {interactionMode === 'text' && (
-          <View style={{ flex: 1, backgroundColor: colors.background, marginTop: 120 }}>
+          <View style={{ flex: 1, backgroundColor: '#000000', marginTop: 120 }}>
             {/* Error banner */}
             {conversationError && (
               <TouchableOpacity
@@ -799,9 +817,9 @@ export function LiveScreen() {
               </TouchableOpacity>
             )}
             <KeyboardAvoidingView
-              style={{ flex: 1 }}
-              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-              keyboardVerticalOffset={0}
+              style={{ flex: 1, backgroundColor: '#000000' }}
+              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+              keyboardVerticalOffset={Platform.OS === 'ios' ? 96 : 0}
             >
               <FlatList
                 ref={chatListRef}
@@ -832,6 +850,7 @@ export function LiveScreen() {
                 attachment={null}
                 onRemoveAttachment={() => {}}
                 isSending={isChatSending}
+                bottomInset={insets.bottom}
               />
             </KeyboardAvoidingView>
           </View>

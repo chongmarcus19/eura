@@ -3,6 +3,7 @@
  * Handles all Mira Mart shopping feed operations
  */
 
+import { Image } from 'expo-image';
 import { http } from './client';
 import {
   MartProduct,
@@ -96,6 +97,29 @@ export async function removeFavoriteBrand(brandId: string): Promise<void> {
   await http.delete(`/mart/brands/favorites/${brandId}`);
 }
 
+/**
+ * Background prefetch: fetch page-1 feed and cache product images.
+ * Call once after auth so images are ready before the user opens Mart.
+ */
+let _prefetched = false;
+export function resetPrefetch(): void {
+  _prefetched = false;
+}
+export async function prefetchFeed(): Promise<void> {
+  if (_prefetched) return;
+  _prefetched = true;
+  try {
+    const response = await getFeed(3, 1);
+    const urls = response.items.map(i => i.image_url).filter(Boolean);
+    if (urls.length > 0) {
+      Image.prefetch(urls);
+    }
+  } catch (e) {
+    console.warn('[Mart] prefetchFeed failed:', e);
+    _prefetched = false; // allow retry on next app foreground
+  }
+}
+
 export const martService = {
   getFeed,
   getItemDetail,
@@ -107,6 +131,8 @@ export const martService = {
   getFavoriteBrands,
   addFavoriteBrand,
   removeFavoriteBrand,
+  prefetchFeed,
+  resetPrefetch,
 };
 
 export default martService;

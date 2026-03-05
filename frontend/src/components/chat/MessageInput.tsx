@@ -17,6 +17,7 @@ interface MessageInputProps {
   attachment: Attachment | null;
   onRemoveAttachment: () => void;
   isSending: boolean;
+  bottomInset?: number;
 }
 
 export function MessageInput({
@@ -27,6 +28,7 @@ export function MessageInput({
   attachment,
   onRemoveAttachment,
   isSending,
+  bottomInset = 0,
 }: MessageInputProps) {
   const { colors } = useTheme();
   const canSend = (value.trim().length > 0 || attachment) && !isSending;
@@ -35,9 +37,10 @@ export function MessageInput({
     <View style={{
       borderTopWidth: 1,
       borderTopColor: colors.border,
-      backgroundColor: colors.background,
+      backgroundColor: '#000000',
       paddingHorizontal: 12,
       paddingVertical: 8,
+      paddingBottom: 8 + bottomInset,
     }}>
       {/* Attachment preview */}
       {attachment && (

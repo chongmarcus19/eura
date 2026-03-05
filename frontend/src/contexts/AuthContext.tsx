@@ -6,6 +6,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { authService } from '../services/api/auth.service';
+import { resetPrefetch } from '../services/api/mart.service';
 import { User, LoginRequest, RegisterRequest, StyleProfile } from '../services/api/types';
 
 // DEBUG: Set to true to always show onboarding on app launch (for testing)
@@ -143,6 +144,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     try {
       await authService.logout();
+      resetPrefetch();
       setUser(null);
     } catch (err: any) {
       console.error('Logout error:', err);

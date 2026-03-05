@@ -10,6 +10,7 @@ import type { MainTabParamList, RootStackParamList } from '../types/navigation';
 import { useTheme } from '../theme/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
 import { Sidebar } from '../components/Sidebar';
+import { prefetchFeed } from '../services/api/mart.service';
 
 // Import screens
 import {
@@ -235,6 +236,13 @@ function MainNavigator() {
 export function RootNavigator() {
   const { isAuthenticated, isLoading, hasCompletedOnboarding } = useAuth();
   const { colors } = useTheme();
+
+  // Prefetch mart feed images in the background once authenticated
+  useEffect(() => {
+    if (isAuthenticated && hasCompletedOnboarding) {
+      prefetchFeed();
+    }
+  }, [isAuthenticated, hasCompletedOnboarding]);
 
   // Show loading screen while checking auth status
   if (isLoading) {

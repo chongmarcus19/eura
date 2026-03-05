@@ -1,7 +1,7 @@
 import React from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
+import { View, Text, TouchableOpacity, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Menu, Plus } from 'lucide-react-native';
+import { Menu, RotateCcw } from 'lucide-react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { useSidebar } from '../../navigation/RootNavigator';
 import { MiraOrb } from '../MiraOrb';
@@ -13,9 +13,19 @@ interface ChatHeaderProps {
 export function ChatHeader({ onNewConversation }: ChatHeaderProps) {
   const { colors } = useTheme();
   const { setSidebarVisible } = useSidebar();
+  const confirmNewConversation = () => {
+    Alert.alert(
+      'Restart chat?',
+      'This will clear your current conversation and start a new one.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Restart', style: 'destructive', onPress: onNewConversation },
+      ]
+    );
+  };
 
   return (
-    <SafeAreaView edges={['top']} style={{ backgroundColor: colors.background }}>
+    <SafeAreaView edges={['top']} style={{ backgroundColor: '#000000' }}>
       <View style={{
         flexDirection: 'row',
         alignItems: 'center',
@@ -45,8 +55,8 @@ export function ChatHeader({ onNewConversation }: ChatHeaderProps) {
         </View>
 
         {/* New conversation */}
-        <TouchableOpacity onPress={onNewConversation}>
-          <Plus size={24} color={colors.foreground} />
+        <TouchableOpacity onPress={confirmNewConversation}>
+          <RotateCcw size={22} color={colors.foreground} />
         </TouchableOpacity>
       </View>
     </SafeAreaView>
