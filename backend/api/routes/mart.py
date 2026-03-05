@@ -303,6 +303,8 @@ def build_gap_feed(
                 product["viable_outfits"] = gap_score_result.get("viableOutfitCount")
                 product["verdict"] = gap_score_result.get("verdict")
                 product["best_pairings"] = gap_score_result.get("viableOutfits", [])[:3]
+            else:
+                product["integration_score"] = None
                 product["best_pairings"] = []
 
         items.extend(products)

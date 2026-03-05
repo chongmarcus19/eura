@@ -543,22 +543,25 @@ class ClosetDatabase:
             )
             return {str(row["item_id"]): dict(row) for row in cursor.fetchall()}
     
-    def get_user_items(self, user_id: str, 
-                      lifecycle_states: List[str] = None,
-                      category: str = None, 
-                      color: str = None, style: str = None, 
-                      season: str = None, material: str = None, 
-                      limit: int = None) -> List[Dict]:
+    def get_user_items(self, user_id: str,
+                          lifecycle_states: List[str] = None,
+                          category: str = None,
+                          color: str = None, style: str = None,
+                          season: str = None, material: str = None,
+                          limit: int = None,
+                          include_embeddings: bool = False) -> List[Dict]:
         """
         Get user's closet items with optional filters.
-        
+
         Args:
             lifecycle_states: List of states to include.
                              None = ['ACTIVE', 'ARCHIVED', 'OFFBOARDING'] (excludes REMOVED)
-                             ['ACTIVE'] = only active items
+                                          ['ACTIVE'] = only active items
                              Pass all states explicitly to include REMOVED items
+            include_embeddings: If True, selects all columns including image/text embeddings.
         """
-        query = f"SELECT {self._LIGHT_COLS} FROM closet_items WHERE user_id = %s"
+        cols = "*" if include_embeddings else self._LIGHT_COLS
+        query = f"SELECT {cols} FROM closet_items WHERE user_id = %s"
         params = [user_id]
         
         # Filter by lifecycle state (default excludes REMOVED)

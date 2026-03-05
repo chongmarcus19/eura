@@ -734,8 +734,8 @@ export function LiveScreen() {
                 : '100%',
             }}
           >
-            {/* Base layer: CameraView mounted when video is enabled (or add mode needs capture) */}
-            {(isVideoEnabled || addMode.photos.length > 0) && (
+            {/* Base layer: CameraView mounted when video is enabled or capture is available */}
+            {(isVideoEnabled || addMode.canCapture) && (
               <CameraView
                 ref={cameraRef}
                 style={StyleSheet.absoluteFill}
