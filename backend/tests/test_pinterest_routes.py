@@ -249,6 +249,20 @@ class TestCallbackState:
 
 
 # ---------------------------------------------------------------------------
+# Connect
+# ---------------------------------------------------------------------------
+
+class TestConnect:
+    def test_connect_missing_signing_key_returns_503(self, client):
+        """Empty JWT_SECRET_KEY should return 503, not unhandled 500."""
+        with patch("api.routes.pinterest._sign_oauth_state", side_effect=RuntimeError("JWT_SECRET_KEY is not set")), \
+             patch("api.routes.pinterest.is_pinterest_configured", return_value=True):
+            resp = client.post("/pinterest/connect")
+        assert resp.status_code == 503
+        assert "misconfigured" in resp.json()["detail"].lower()
+
+
+# ---------------------------------------------------------------------------
 # Disconnect
 # ---------------------------------------------------------------------------
 
