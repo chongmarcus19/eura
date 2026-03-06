@@ -39,7 +39,7 @@ export function MessageInput({
     <View style={{
       borderTopWidth: 1,
       borderTopColor: colors.border,
-      backgroundColor: '#000000',
+      backgroundColor: colors.background,
       paddingHorizontal: 12,
       paddingVertical: 8,
       paddingBottom: 8 + bottomInset,

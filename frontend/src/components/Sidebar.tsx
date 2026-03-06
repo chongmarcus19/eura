@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, Modal, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Camera, Grid, ShoppingBag, Sparkles, User, X } from 'lucide-react-native';
+import { Camera, Grid, ShoppingBag, Sparkles, User } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInLeft, SlideOutLeft, withSpring, withTiming } from 'react-native-reanimated';
 import { useSidebar } from '../navigation/RootNavigator';
 import { useTheme } from '../theme/ThemeContext';
@@ -77,16 +77,11 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
           <SafeAreaView className="flex-1">
             {/* Header */}
             <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }} className="p-8">
-              <View className="flex-row items-center justify-between mb-4">
-                <View className="flex-row items-center gap-3">
-                  <View style={{ transform: [{ scale: 0.6 }] }}>
-                    <MiraOrb size="sm" state="idle" />
-                  </View>
-                  <Text style={{ color: colors.foreground }} className="text-2xl font-semibold">Eura</Text>
+              <View className="flex-row items-center mb-4 gap-3">
+                <View style={{ transform: [{ scale: 0.6 }] }}>
+                  <MiraOrb size="sm" state="idle" />
                 </View>
-                <TouchableOpacity onPress={onClose} className="p-2">
-                  <X size={24} color={colors.foreground} />
-                </TouchableOpacity>
+                <Text style={{ color: colors.foreground }} className="text-2xl font-semibold">Eura</Text>
               </View>
             </View>
 

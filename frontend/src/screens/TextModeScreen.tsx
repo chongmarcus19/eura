@@ -108,7 +108,7 @@ export function TextModeScreen() {
   const keyExtractor = useCallback((item: Message) => item.id, []);
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#000000' }}>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
       <ChatHeader onNewConversation={startNewConversation} />
 
       {/* Error banner */}
@@ -128,7 +128,7 @@ export function TextModeScreen() {
       )}
 
       <KeyboardAvoidingView
-        style={{ flex: 1, backgroundColor: '#000000' }}
+        style={{ flex: 1, backgroundColor: colors.background }}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 72 : 0}
       >
@@ -139,7 +139,7 @@ export function TextModeScreen() {
           renderItem={renderMessage}
           keyExtractor={keyExtractor}
           contentContainerStyle={{ paddingTop: 12, paddingBottom: 128 }}
-          style={{ backgroundColor: '#000000' }}
+          style={{ backgroundColor: colors.background }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           ListEmptyComponent={

@@ -731,7 +731,7 @@ export function LiveScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ flex: 1, backgroundColor: interactionMode === 'text' ? '#000000' : '#1C1C20' }}>
+      <View style={{ flex: 1, backgroundColor: interactionMode === 'text' ? colors.background : '#1C1C20' }}>
         {/* Camera Background - only shown in voice mode */}
         {interactionMode === 'voice' && <GestureDetector gesture={doubleTap}>
           <View
@@ -788,7 +788,7 @@ export function LiveScreen() {
       <SafeAreaView
         className="flex-1"
         pointerEvents="box-none"
-        style={{ backgroundColor: interactionMode === 'text' ? '#000000' : 'transparent' }}
+        style={{ backgroundColor: interactionMode === 'text' ? colors.background : 'transparent' }}
       >
         {/* Menu Button */}
         <View style={{ position: 'absolute', top: 60, left: 16, zIndex: 9999 }} pointerEvents="box-none">
@@ -797,7 +797,7 @@ export function LiveScreen() {
               width: 48,
               height: 48,
               borderRadius: 24,
-              backgroundColor: 'rgba(13, 13, 15, 0.4)',
+              backgroundColor: interactionMode === 'text' ? colors.secondary : 'rgba(13, 13, 15, 0.4)',
               alignItems: 'center',
               justifyContent: 'center',
             }}
@@ -806,7 +806,7 @@ export function LiveScreen() {
               setSidebarVisible(true);
             }}
           >
-            <Menu color="#F7F6F3" size={24} />
+            <Menu color={interactionMode === 'text' ? colors.foreground : '#F7F6F3'} size={24} />
           </TouchableOpacity>
         </View>
 
@@ -838,17 +838,17 @@ export function LiveScreen() {
                 width: 40,
                 height: 40,
                 borderRadius: 20,
-                backgroundColor: 'rgba(13, 13, 15, 0.4)',
+                backgroundColor: interactionMode === 'text' ? colors.secondary : 'rgba(13, 13, 15, 0.4)',
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
-              <RotateCcw color="#F7F6F3" size={18} />
+              <RotateCcw color={interactionMode === 'text' ? colors.foreground : '#F7F6F3'} size={18} />
             </TouchableOpacity>
           )}
           <View style={{
             flexDirection: 'row',
-            backgroundColor: 'rgba(13, 13, 15, 0.4)',
+            backgroundColor: interactionMode === 'text' ? colors.secondary : 'rgba(13, 13, 15, 0.4)',
             borderRadius: 20,
             padding: 2,
           }}>
@@ -861,7 +861,7 @@ export function LiveScreen() {
                 backgroundColor: interactionMode === 'voice' ? 'rgba(162, 167, 242, 0.3)' : 'transparent',
               }}
             >
-              <VoiceWaveIcon />
+              <VoiceWaveIcon color={interactionMode === 'text' ? colors.foreground : '#F7F6F3'} />
             </TouchableOpacity>
             <TouchableOpacity
               onPress={switchToTextMode}
@@ -872,16 +872,16 @@ export function LiveScreen() {
                 backgroundColor: interactionMode === 'text' ? 'rgba(162, 167, 242, 0.3)' : 'transparent',
               }}
             >
-              <MessageCircle size={18} color="#F7F6F3" />
+              <MessageCircle size={18} color={interactionMode === 'text' ? colors.foreground : '#F7F6F3'} />
             </TouchableOpacity>
           </View>
         </View>
 
         {/* ===== TEXT MODE UI ===== */}
         {interactionMode === 'text' && (
-          <View style={{ flex: 1, backgroundColor: '#000000' }}>
+          <View style={{ flex: 1, backgroundColor: colors.background }}>
             {/* Header spacer — solid background behind the absolutely-positioned buttons */}
-            <View style={{ height: 110, backgroundColor: '#000000' }} />
+            <View style={{ height: 110, backgroundColor: colors.background }} />
             {/* Error banner */}
             {conversationError && (
               <TouchableOpacity
@@ -898,7 +898,7 @@ export function LiveScreen() {
               </TouchableOpacity>
             )}
             <KeyboardAvoidingView
-              style={{ flex: 1, backgroundColor: '#000000' }}
+              style={{ flex: 1, backgroundColor: colors.background }}
               behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
               keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
             >

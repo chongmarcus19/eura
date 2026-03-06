@@ -25,7 +25,7 @@ export function ChatHeader({ onNewConversation }: ChatHeaderProps) {
   };
 
   return (
-    <SafeAreaView edges={['top']} style={{ backgroundColor: '#000000' }}>
+    <SafeAreaView edges={['top']} style={{ backgroundColor: colors.background }}>
       <View style={{
         flexDirection: 'row',
         alignItems: 'center',
