@@ -198,6 +198,49 @@ class PinterestOAuth:
                     error_code="NETWORK_ERROR"
                 )
     
+    async def exchange_code_direct(self, code: str) -> Dict[str, Any]:
+        """Exchange authorization code for tokens WITHOUT in-memory state validation.
+
+        Used by the /callback route where state has already been validated
+        structurally (base64 user_id decoded). The /connect and /callback
+        endpoints create separate PinterestOAuth instances, so in-memory
+        state tracking cannot work across them.
+        """
+        credentials = f"{self.client_id}:{self.client_secret}"
+        auth_header = base64.b64encode(credentials.encode()).decode()
+
+        headers = {
+            "Authorization": f"Basic {auth_header}",
+            "Content-Type": "application/x-www-form-urlencoded",
+        }
+        data = {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": self.redirect_uri,
+        }
+
+        async with httpx.AsyncClient() as client:
+            try:
+                response = await client.post(
+                    PINTEREST_TOKEN_URL, headers=headers, data=data, timeout=30.0
+                )
+                if response.status_code != 200:
+                    error_data = response.json() if response.content else {}
+                    raise PinterestOAuthError(
+                        f"Token exchange failed: {error_data.get('error_description', response.text)}",
+                        error_code=error_data.get("error", "TOKEN_EXCHANGE_FAILED"),
+                    )
+                tokens = response.json()
+                expires_in = tokens.get("expires_in", 3600)
+                tokens["expires_at"] = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
+                logger.info("Successfully exchanged Pinterest auth code for tokens")
+                return tokens
+            except httpx.RequestError as e:
+                raise PinterestOAuthError(
+                    f"Network error during token exchange: {str(e)}",
+                    error_code="NETWORK_ERROR",
+                )
+
     async def refresh_access_token(
         self,
         refresh_token: str

@@ -532,17 +532,34 @@ class ClosetDatabase:
             result = cursor.fetchone()
             return dict(result) if result else None
 
-    def get_items_batch(self, item_ids: List[str], include_embeddings: bool = False) -> Dict[str, Dict]:
-        """Fetch multiple items in a single query. Returns {item_id_str: item_dict}."""
+    def get_items_batch(self, item_ids: List[str], include_embeddings: bool = False,
+                        include_images: bool = False, user_id: str = None) -> Dict[str, Dict]:
+        """Fetch multiple items in a single query. Returns {item_id_str: item_dict}.
+
+        Args:
+            include_images: If True, selects all columns including BYTEA image data.
+            user_id: If provided, scopes query to this user (defense-in-depth).
+        """
         if not item_ids:
             return {}
-        cols = self._EMB_COLS if include_embeddings else self._LIGHT_COLS
+        if include_images:
+            cols = "*"
+        elif include_embeddings:
+            cols = self._EMB_COLS
+        else:
+            cols = self._LIGHT_COLS
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                f"SELECT {cols} FROM closet_items WHERE item_id = ANY(%s::uuid[])",
-                (item_ids,)
-            )
+            if user_id:
+                cursor.execute(
+                    f"SELECT {cols} FROM closet_items WHERE item_id = ANY(%s::uuid[]) AND user_id = %s",
+                    (item_ids, user_id)
+                )
+            else:
+                cursor.execute(
+                    f"SELECT {cols} FROM closet_items WHERE item_id = ANY(%s::uuid[])",
+                    (item_ids,)
+                )
             return {str(row["item_id"]): dict(row) for row in cursor.fetchall()}
     
     def get_user_items(self, user_id: str,

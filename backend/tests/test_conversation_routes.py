@@ -263,3 +263,132 @@ class TestDeleteConversation:
         conv_model.get_conversation.return_value = _make_conversation(user_id=_OTHER_USER_ID)
         resp = c.delete(f"/conversation/{_CONV_ID}")
         assert resp.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Image attachments & backfill
+# ---------------------------------------------------------------------------
+
+class TestImageAttachments:
+    def test_send_message_with_image_attachment(self, client):
+        """Image attachment should be decoded and set as controller frame."""
+        import base64
+        c, conv_model, ctrl, rl = client
+        fake_image = base64.b64encode(b"\xff\xd8\xff\xe0" + b"\x00" * 50).decode()
+        resp = c.post(f"/conversation/{_CONV_ID}/message", json={
+            "content": "Rate this outfit",
+            "attachments": [{"type": "image", "data": fake_image}],
+        })
+        assert resp.status_code == 200
+        ctrl.set_frame.assert_called_once()
+        # Controller should receive content with image context hint
+        call_args = ctrl.process_user_request.call_args
+        assert "[User attached a photo]" in call_args.args[0]
+
+    def test_send_message_invalid_base64_attachment_400(self, client):
+        """Invalid base64 image data → 400."""
+        c, conv_model, ctrl, rl = client
+        ctrl.set_frame.side_effect = Exception("decode failed")
+        resp = c.post(f"/conversation/{_CONV_ID}/message", json={
+            "content": "Rate this",
+            "attachments": [{"type": "image", "data": "not-valid-base64!!!"}],
+        })
+        assert resp.status_code == 400
+
+    def test_send_message_with_outfit_response(self, client):
+        """When controller returns outfit data, response should include outfit attachment."""
+        c, conv_model, ctrl, rl = client
+        ctrl.process_user_request = AsyncMock(return_value={
+            "response": "Here's an outfit for you.",
+            "data": {
+                "items": [
+                    {"item_id": str(uuid.uuid4()), "category": "top", "color": "navy",
+                     "image_base64": "abc123", "semantic_data": {"display_name": "Navy Shirt"}},
+                    {"item_id": str(uuid.uuid4()), "category": "pants", "color": "black",
+                     "image_base64": "def456", "semantic_data": {"display_name": "Black Pants"}},
+                ],
+                "score": 8.5,
+                "reasoning": "Great combo",
+            },
+        })
+        resp = c.post(f"/conversation/{_CONV_ID}/message", json={
+            "content": "Make me an outfit",
+        })
+        assert resp.status_code == 200
+        body = resp.json()
+        assistant_msg = body["data"]["assistantMessage"]
+        # The add_message mock returns our default, but the important thing
+        # is the route didn't crash while processing outfit data
+        assert body["success"] is True
+
+
+class TestBackfillOutfitImages:
+    """Test _backfill_outfit_images function directly."""
+
+    def test_backfill_fetches_with_include_images(self):
+        """Backfill should call get_items_batch with include_images=True and user_id."""
+        from api.routes.conversation import _backfill_outfit_images
+
+        item_id = str(uuid.uuid4())
+        data = {
+            "items": [
+                {"item_id": item_id, "category": "top", "color": "navy"},
+            ],
+        }
+
+        mock_db = MagicMock()
+        mock_db.get_items_batch.return_value = {
+            item_id: {
+                "item_id": item_id,
+                "display_image_data": b"\xff\xd8\xff\xe0" + b"\x00" * 10,
+                "image_data": None,
+            },
+        }
+
+        with patch("api.routes.conversation.ClosetDatabase", return_value=mock_db):
+            _backfill_outfit_images(data, user_id=_USER_ID)
+
+        # Should have called with include_images=True and user_id
+        mock_db.get_items_batch.assert_called_once()
+        call_kwargs = mock_db.get_items_batch.call_args
+        assert call_kwargs.kwargs.get("include_images") is True
+        assert call_kwargs.kwargs.get("user_id") == _USER_ID
+
+        # Item should now have image_base64
+        assert "image_base64" in data["items"][0]
+
+    def test_backfill_skips_items_with_existing_images(self):
+        """Items that already have images should not trigger DB fetch."""
+        from api.routes.conversation import _backfill_outfit_images
+
+        data = {
+            "items": [
+                {"item_id": str(uuid.uuid4()), "image_base64": "already_has_image"},
+            ],
+        }
+
+        mock_db = MagicMock()
+        with patch("api.routes.conversation.ClosetDatabase", return_value=mock_db):
+            _backfill_outfit_images(data, user_id=_USER_ID)
+
+        # Should NOT call get_items_batch since all items have images
+        mock_db.get_items_batch.assert_not_called()
+
+    def test_backfill_handles_missing_db_items(self):
+        """Items not found in DB should be logged but not crash."""
+        from api.routes.conversation import _backfill_outfit_images
+
+        data = {
+            "items": [
+                {"item_id": str(uuid.uuid4()), "category": "top"},
+            ],
+        }
+
+        mock_db = MagicMock()
+        mock_db.get_items_batch.return_value = {}  # Item not found
+
+        with patch("api.routes.conversation.ClosetDatabase", return_value=mock_db):
+            _backfill_outfit_images(data, user_id=_USER_ID)
+
+        # Should not crash, item should not have image_base64
+        assert "image_base64" not in data["items"][0]

@@ -118,9 +118,9 @@ async def _get_valid_access_token(user_id: str) -> str:
     if expires_at:
         try:
             exp = datetime.fromisoformat(expires_at) if isinstance(expires_at, str) else expires_at
-            # Strip timezone info for comparison with utcnow() (naive)
-            if exp.tzinfo is not None:
-                exp = exp.replace(tzinfo=None)
+            # Ensure timezone-aware comparison (both sides must be aware)
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=timezone.utc)
             if exp < datetime.now(timezone.utc) + timedelta(minutes=5):
                 logger.info(f"[Pinterest] Token expired for user {user_id[:8]}, refreshing...")
                 refresh_token = connection.get('refresh_token')
@@ -258,11 +258,13 @@ async def pinterest_callback(
             logger.error(f"[Pinterest Callback] Failed to decode user_id: {e}")
             return _callback_error_html("Invalid state token — user ID not found")
 
-        # Exchange code for tokens
+        # Exchange code for tokens.
+        # State validation: /connect and /callback create separate PinterestOAuth
+        # instances (in-memory _pending_states is empty here). The state is already
+        # validated structurally above (base64 user_id decoded successfully + random
+        # nonce is present). Use exchange_code_direct to skip in-memory state check.
         oauth = get_pinterest_oauth()
-        # Add state to pending states to bypass strict validation
-        oauth._pending_states[state] = datetime.now(timezone.utc) + timedelta(minutes=10)
-        tokens = await oauth.exchange_code(code, state)
+        tokens = await oauth.exchange_code_direct(code)
         logger.info("[Pinterest Callback] Tokens received successfully")
 
         access_token = tokens["access_token"]

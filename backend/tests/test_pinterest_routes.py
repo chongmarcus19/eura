@@ -1,0 +1,268 @@
+"""Integration tests for Pinterest OAuth routes.
+
+Covers:
+- Token-expiry timezone-aware vs naive comparison
+- Callback state handling (no force-insert into _pending_states)
+- Disconnect already-disconnected returns envelope
+- Status endpoint with/without connection
+"""
+
+import sys
+from pathlib import Path
+from unittest.mock import patch, MagicMock, AsyncMock
+from datetime import datetime, timedelta, timezone
+import uuid
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+_USER_ID = str(uuid.uuid4())
+_FAKE_USER = {"user_id": _USER_ID, "email": "test@eura.style"}
+
+
+def _make_connection(**overrides):
+    base = {
+        "user_id": _USER_ID,
+        "access_token": "valid_token",
+        "refresh_token": "refresh_tok",
+        "token_expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+        "pinterest_user_id": "pin123",
+        "pinterest_username": "tester",
+        "onboarding_status": "complete",
+        "onboarding_completed": True,
+        "pins_scanned_count": 42,
+        "mira_board_id": "board123",
+        "last_synced_at": datetime.now(timezone.utc).isoformat(),
+        "last_sync_error": None,
+    }
+    base.update(overrides)
+    return base
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def client():
+    from api.auth import get_current_user
+    from api.routes.pinterest import router as pinterest_router
+
+    app = FastAPI()
+    app.include_router(pinterest_router)
+    app.dependency_overrides[get_current_user] = lambda: _FAKE_USER
+
+    with TestClient(app) as c:
+        yield c
+
+    app.dependency_overrides.clear()
+
+
+# ---------------------------------------------------------------------------
+# Token expiry timezone handling
+# ---------------------------------------------------------------------------
+
+class TestTokenExpiryTimezone:
+    """Verify _get_valid_access_token handles naive and aware datetimes."""
+
+    def test_aware_datetime_no_crash(self, client):
+        """Token with timezone-aware expiry should not crash."""
+        from api.routes.pinterest import _get_valid_access_token
+        import asyncio
+
+        # Aware datetime (UTC) — far future, should NOT trigger refresh
+        conn = _make_connection(
+            token_expires_at=(datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+        )
+        mock_conn_model = MagicMock()
+        mock_conn_model.get_connection.return_value = conn
+
+        with patch("api.routes.pinterest.PinterestConnectionModel", return_value=mock_conn_model), \
+             patch("services.storage.closet_db.ClosetDatabase", return_value=MagicMock()):
+            token = asyncio.get_event_loop().run_until_complete(
+                _get_valid_access_token(_USER_ID)
+            )
+        assert token == "valid_token"
+
+    def test_naive_datetime_no_crash(self, client):
+        """Token with naive (no timezone) expiry should not crash."""
+        from api.routes.pinterest import _get_valid_access_token
+        import asyncio
+
+        # Naive datetime (no tzinfo) — far future
+        naive_future = (datetime.now() + timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S")
+        conn = _make_connection(token_expires_at=naive_future)
+        mock_conn_model = MagicMock()
+        mock_conn_model.get_connection.return_value = conn
+
+        with patch("api.routes.pinterest.PinterestConnectionModel", return_value=mock_conn_model), \
+             patch("services.storage.closet_db.ClosetDatabase", return_value=MagicMock()):
+            token = asyncio.get_event_loop().run_until_complete(
+                _get_valid_access_token(_USER_ID)
+            )
+        assert token == "valid_token"
+
+    def test_expired_token_triggers_refresh(self, client):
+        """Expired token should trigger refresh flow."""
+        from api.routes.pinterest import _get_valid_access_token
+        import asyncio
+
+        # Expired 1 hour ago
+        expired = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        conn = _make_connection(token_expires_at=expired, refresh_token="refresh_tok")
+        mock_conn_model = MagicMock()
+        mock_conn_model.get_connection.return_value = conn
+
+        mock_oauth = MagicMock()
+        mock_oauth.refresh_access_token = AsyncMock(return_value={
+            "access_token": "new_token",
+            "refresh_token": "new_refresh",
+            "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+        })
+
+        with patch("api.routes.pinterest.PinterestConnectionModel", return_value=mock_conn_model), \
+             patch("services.storage.closet_db.ClosetDatabase", return_value=MagicMock()), \
+             patch("api.routes.pinterest.get_pinterest_oauth", return_value=mock_oauth):
+            token = asyncio.get_event_loop().run_until_complete(
+                _get_valid_access_token(_USER_ID)
+            )
+        assert token == "new_token"
+        mock_conn_model.update_token.assert_called_once()
+
+    def test_no_connection_raises_404(self, client):
+        """No Pinterest connection → 404."""
+        from api.routes.pinterest import _get_valid_access_token
+        from fastapi import HTTPException
+        import asyncio
+
+        mock_conn_model = MagicMock()
+        mock_conn_model.get_connection.return_value = None
+
+        with patch("api.routes.pinterest.PinterestConnectionModel", return_value=mock_conn_model), \
+             patch("services.storage.closet_db.ClosetDatabase", return_value=MagicMock()):
+            with pytest.raises(HTTPException) as exc:
+                asyncio.get_event_loop().run_until_complete(
+                    _get_valid_access_token(_USER_ID)
+                )
+            assert exc.value.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Callback state handling
+# ---------------------------------------------------------------------------
+
+class TestCallbackState:
+    """Verify callback does NOT force-inject state into _pending_states."""
+
+    def test_callback_no_pending_state_injection(self, client):
+        """Callback should use exchange_code_direct, not inject state."""
+        import base64
+        user_encoded = base64.urlsafe_b64encode(_USER_ID.encode()).decode()
+        state = f"{user_encoded}:random_nonce"
+
+        mock_oauth = MagicMock()
+        mock_oauth.exchange_code_direct = AsyncMock(return_value={
+            "access_token": "tok",
+            "refresh_token": "ref",
+            "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+        })
+        mock_oauth._pending_states = {}
+
+        mock_client = MagicMock()
+        mock_client.get_user_account = AsyncMock(return_value={"id": "pin1", "username": "test"})
+
+        mock_conn_model = MagicMock()
+
+        with patch("api.routes.pinterest.get_pinterest_oauth", return_value=mock_oauth), \
+             patch("api.routes.pinterest.PinterestClient", return_value=mock_client), \
+             patch("api.routes.pinterest.PinterestConnectionModel", return_value=mock_conn_model), \
+             patch("services.storage.closet_db.ClosetDatabase", return_value=MagicMock()) as mock_db_cls:
+            mock_db = MagicMock()
+            mock_conn = MagicMock()
+            mock_conn.__enter__ = MagicMock(return_value=mock_conn)
+            mock_conn.__exit__ = MagicMock(return_value=False)
+            mock_conn.cursor.return_value = MagicMock()
+            mock_db.get_connection.return_value = mock_conn
+            mock_db_cls.return_value = mock_db
+
+            resp = client.get("/pinterest/callback", params={
+                "code": "auth_code_123",
+                "state": state,
+            })
+
+        # Should have called exchange_code_direct (no state validation)
+        mock_oauth.exchange_code_direct.assert_called_once_with("auth_code_123")
+        # Should NOT have injected into _pending_states
+        assert len(mock_oauth._pending_states) == 0
+        # Should return HTML (success redirect)
+        assert resp.status_code == 200
+        assert "Pinterest Connected" in resp.text
+
+    def test_callback_bad_state_returns_error(self, client):
+        """State with invalid base64 user_id should return error HTML."""
+        resp = client.get("/pinterest/callback", params={
+            "code": "auth_code_123",
+            "state": "not-valid-base64!!!:nonce",
+        })
+        assert resp.status_code == 200
+        assert "Failed" in resp.text or "Invalid" in resp.text
+
+
+# ---------------------------------------------------------------------------
+# Disconnect
+# ---------------------------------------------------------------------------
+
+class TestDisconnect:
+    def test_disconnect_no_connection(self, client):
+        """Disconnect with no connection returns envelope."""
+        mock_conn_model = MagicMock()
+        mock_conn_model.get_connection.return_value = None
+
+        with patch("api.routes.pinterest.PinterestConnectionModel", return_value=mock_conn_model), \
+             patch("api.routes.pinterest.PinterestBoardScanModel"), \
+             patch("api.routes.pinterest.StyleSignalModel"), \
+             patch("services.storage.closet_db.ClosetDatabase", return_value=MagicMock()):
+            resp = client.delete("/pinterest/disconnect")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["success"] is True
+        assert "No Pinterest connection" in body["data"]["message"]
+
+
+# ---------------------------------------------------------------------------
+# Status
+# ---------------------------------------------------------------------------
+
+class TestStatus:
+    def test_status_no_connection(self, client):
+        mock_conn_model = MagicMock()
+        mock_conn_model.get_connection.return_value = None
+
+        with patch("api.routes.pinterest.PinterestConnectionModel", return_value=mock_conn_model), \
+             patch("services.storage.closet_db.ClosetDatabase", return_value=MagicMock()):
+            resp = client.get("/pinterest/status")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["has_pinterest_data"] is False
+
+    def test_status_with_connection(self, client):
+        mock_conn_model = MagicMock()
+        mock_conn_model.get_connection.return_value = _make_connection()
+
+        with patch("api.routes.pinterest.PinterestConnectionModel", return_value=mock_conn_model), \
+             patch("services.storage.closet_db.ClosetDatabase", return_value=MagicMock()):
+            resp = client.get("/pinterest/status")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["has_pinterest_data"] is True
+        assert body["onboarding_completed"] is True

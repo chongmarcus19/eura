@@ -142,7 +142,7 @@ def _extract_outfit_payload(data: Any) -> Optional[Dict[str, Any]]:
     return None
 
 
-def _backfill_outfit_images(data: Any) -> None:
+def _backfill_outfit_images(data: Any, user_id: str = None) -> None:
     """
     Backfill missing image_base64 on outfit items by fetching from DB.
     The controller fetches display_image_data but some items may lack it.
@@ -179,7 +179,7 @@ def _backfill_outfit_images(data: Any) -> None:
         db = ClosetDatabase()
         # Convert all IDs to strings for consistent lookup
         item_ids = [str(item["item_id"]) for item in needs_image]
-        items_batch = db.get_items_batch(item_ids)
+        items_batch = db.get_items_batch(item_ids, include_images=True, user_id=user_id)
         logger.info(f"[TextMode] DB batch returned {len(items_batch)} items for {len(item_ids)} IDs")
 
         backfilled = 0
@@ -412,7 +412,7 @@ async def send_message(
         actions = None
         attachments = None
 
-        _backfill_outfit_images(response_data)
+        _backfill_outfit_images(response_data, user_id=current_user["user_id"])
         outfit_payload = _extract_outfit_payload(response_data)
         if response_data is not None:
             data_type = type(response_data).__name__
