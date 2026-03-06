@@ -418,6 +418,10 @@ class SessionState:
         logger.info(f"Added reference image (type={image_type}, confidence={confidence:.2f})")
         self.touch()
     
+    def has_references(self) -> bool:
+        """Check if any reference images are stored"""
+        return len(self.reference_images) > 0
+
     def get_references_by_type(self, image_type: str) -> List[Dict]:
         """Get all reference images of a specific type"""
         return [ref for ref in self.reference_images if ref['type'] == image_type]

@@ -554,8 +554,8 @@ export function LiveScreen() {
 
   const handleActionPress = useCallback(async (action: { type: string; label: string; payload: any }) => {
     if (isChatSending) return;
-    // Skip outfit_preview — handled inline via onOutfitAction
-    if (action.type === 'outfit_preview') return;
+    // Skip actions handled inline or with no meaningful handler
+    if (action.type === 'outfit_preview' || action.type === 'show_outfit') return;
     await sendChatMessage(action.label);
   }, [sendChatMessage, isChatSending]);
 
