@@ -29,7 +29,7 @@ export function TextModeScreen() {
 
   const [inputText, setInputText] = useState('');
   const [attachment, setAttachment] = useState<{ uri: string; base64: string } | null>(null);
-  const [outfitSaveState, setOutfitSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [outfitSaveStates, setOutfitSaveStates] = useState<Record<string, 'idle' | 'saving' | 'saved'>>({});
   const flatListRef = useRef<FlatList>(null);
   const scrollToBottom = useCallback((animated = true) => {
     requestAnimationFrame(() => {
@@ -99,20 +99,20 @@ export function TextModeScreen() {
     await sendMessage(action.label);
   }, [sendMessage, isSending]);
 
-  const handleOutfitAction = useCallback(async (action: 'save' | 'visualize', items: any[]) => {
+  const handleOutfitAction = useCallback(async (messageId: string, action: 'save' | 'visualize', items: any[]) => {
     if (!items || items.length === 0) return;
     if (action === 'save') {
-      setOutfitSaveState('saving');
+      setOutfitSaveStates(prev => ({ ...prev, [messageId]: 'saving' }));
       try {
         const itemIds = items.map((item: any) => item.item_id);
         await outfitService.createOutfit({
           name: `Eura's ${items[0]?.display_name || 'Outfit'}`,
           itemIds,
         });
-        setOutfitSaveState('saved');
+        setOutfitSaveStates(prev => ({ ...prev, [messageId]: 'saved' }));
       } catch {
         Alert.alert('Error', 'Failed to save outfit');
-        setOutfitSaveState('idle');
+        setOutfitSaveStates(prev => ({ ...prev, [messageId]: 'idle' }));
       }
     } else if (action === 'visualize') {
       Alert.alert('Coming Soon', 'Outfit visualization is available in Live mode.');
@@ -124,10 +124,10 @@ export function TextModeScreen() {
       message={item}
       onSuggestionPress={handleSuggestionPress}
       onActionPress={handleActionPress}
-      onOutfitAction={handleOutfitAction}
-      outfitSaveState={outfitSaveState}
+      onOutfitAction={(action, items) => handleOutfitAction(item.id, action, items)}
+      outfitSaveState={outfitSaveStates[item.id] || 'idle'}
     />
-  ), [handleSuggestionPress, handleActionPress, handleOutfitAction, outfitSaveState]);
+  ), [handleSuggestionPress, handleActionPress, handleOutfitAction, outfitSaveStates]);
 
   const keyExtractor = useCallback((item: Message) => item.id, []);
 

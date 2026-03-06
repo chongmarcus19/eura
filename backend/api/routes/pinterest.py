@@ -105,6 +105,8 @@ _STATE_MAX_AGE_SECONDS = 600  # 10 minutes
 def _get_signing_key() -> bytes:
     """Return the signing key for OAuth state tokens."""
     from api.auth import JWT_SECRET_KEY
+    if not JWT_SECRET_KEY:
+        raise RuntimeError("JWT_SECRET_KEY is not set — cannot sign OAuth state tokens")
     return JWT_SECRET_KEY.encode()
 
 
