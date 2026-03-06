@@ -116,9 +116,8 @@ export async function startOnboarding(boardIds: string[]): Promise<void> {
  * Disconnect Pinterest — removes connection, board scans, pinterest signals.
  * Preserves upload signals.
  */
-export async function disconnectPinterest(): Promise<{ success: boolean; message: string }> {
-  const response = await http.delete<{ success: boolean; message: string }>('/pinterest/disconnect');
-  return response;
+export async function disconnectPinterest(): Promise<{ message: string }> {
+  return http.delete<{ message: string }>('/pinterest/disconnect');
 }
 
 // =============================================================================
