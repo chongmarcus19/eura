@@ -1,5 +1,9 @@
 """Tests for favorite brands — UUID validation, FK handling, limit behavior."""
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
 import uuid
 import pytest
 from unittest.mock import patch, MagicMock

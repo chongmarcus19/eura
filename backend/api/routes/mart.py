@@ -633,7 +633,7 @@ async def log_mart_events(
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
 MAX_CACHE_FILES = 5000
-ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/svg+xml"}
+ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 
 
 def _url_to_cache_key(url: str) -> str:
