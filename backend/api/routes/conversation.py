@@ -88,58 +88,80 @@ def get_or_create_controller(user_id: str, session_id: Optional[str] = None) -> 
     return _controllers[key]
 
 
+def _normalize_outfit_items(candidate: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Normalize items from a single outfit candidate."""
+    items = candidate.get("items") or candidate.get("suggestions") or []
+    if not isinstance(items, list):
+        return []
+    normalized: List[Dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        item_id = item.get("item_id")
+        if not item_id:
+            continue
+        image_b64 = item.get("image_base64") or item.get("image") or None
+        semantic = item.get("semantic_data")
+        semantic = semantic if isinstance(semantic, dict) else {}
+        display_name = (
+            semantic.get("display_name")
+            or item.get("display_name")
+            or f"{item.get('color', '')} {item.get('category', 'item')}".strip()
+        )
+        description = semantic.get("description") or item.get("description") or display_name
+        normalized.append({
+            "item_id": item_id,
+            "category": item.get("category", "item"),
+            "color": item.get("color", "unknown"),
+            "display_name": display_name,
+            "description": description,
+            "image": image_b64,
+        })
+    return normalized
+
+
 def _extract_outfit_payload(data: Any) -> Optional[Dict[str, Any]]:
     """
     Normalize controller result data into a frontend-friendly outfit payload.
     Returns None when no outfit/suggestion items are present.
-    """
-    candidates: List[Dict[str, Any]] = []
 
+    Multi-outfit: returns {"outfits": [{"label": ..., "items": [...], "score": ..., "reasoning": ...}, ...]}
+    Single outfit: returns {"items": [...], "score": ..., "reasoning": ...}
+    """
+    # Multi-outfit response: {'outfits': [outfit1, outfit2, ...], 'count': N}
+    if isinstance(data, dict) and "outfits" in data and isinstance(data["outfits"], list):
+        labels = ['Option A', 'Option B', 'Option C', 'Option D', 'Option E']
+        outfit_groups = []
+        for i, outfit in enumerate(data["outfits"]):
+            if not isinstance(outfit, dict):
+                continue
+            items = _normalize_outfit_items(outfit)
+            if items:
+                outfit_groups.append({
+                    "label": labels[i] if i < len(labels) else f"Option {i+1}",
+                    "items": items,
+                    "score": outfit.get("score", 0),
+                    "reasoning": outfit.get("reasoning", ""),
+                })
+        if len(outfit_groups) > 1:
+            return {"outfits": outfit_groups}
+        elif len(outfit_groups) == 1:
+            # Only one valid outfit — return as single
+            return outfit_groups[0]
+        return None
+
+    # Single outfit or list of responses
+    candidates: List[Dict[str, Any]] = []
     if isinstance(data, dict):
-        # Multi-outfit response: {'outfits': [outfit1, outfit2, ...], 'count': N}
-        # Expand each outfit into its own candidate so the first one gets displayed.
-        if "outfits" in data and isinstance(data["outfits"], list):
-            candidates.extend([o for o in data["outfits"] if isinstance(o, dict)])
-        else:
-            candidates.append(data)
+        candidates.append(data)
     elif isinstance(data, list):
         candidates.extend([d for d in data if isinstance(d, dict)])
 
     for candidate in candidates:
-        items = candidate.get("items") or candidate.get("suggestions") or []
-        if not isinstance(items, list) or len(items) == 0:
-            continue
-
-        normalized_items: List[Dict[str, Any]] = []
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            item_id = item.get("item_id")
-            if not item_id:
-                continue
-            image_b64 = item.get("image_base64") or item.get("image") or None
-
-            semantic = item.get("semantic_data")
-            semantic = semantic if isinstance(semantic, dict) else {}
-            display_name = (
-                semantic.get("display_name")
-                or item.get("display_name")
-                or f"{item.get('color', '')} {item.get('category', 'item')}".strip()
-            )
-            description = semantic.get("description") or item.get("description") or display_name
-
-            normalized_items.append({
-                "item_id": item_id,
-                "category": item.get("category", "item"),
-                "color": item.get("color", "unknown"),
-                "display_name": display_name,
-                "description": description,
-                "image": image_b64,
-            })
-
-        if normalized_items:
+        normalized = _normalize_outfit_items(candidate)
+        if normalized:
             return {
-                "items": normalized_items,
+                "items": normalized,
                 "score": candidate.get("score", 0),
                 "reasoning": candidate.get("reasoning", ""),
             }

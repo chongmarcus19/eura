@@ -446,145 +446,131 @@ async def entrypoint(ctx: JobContext):
                                                     break
                                     elif isinstance(outfit_data, dict) and 'outfits' in outfit_data:
                                         # Multi-outfit response: {'outfits': [...], 'count': N}
-                                        # Display the first outfit for now
-                                        first_outfit = outfit_data['outfits'][0] if outfit_data['outfits'] else {}
-                                        outfit_items = first_outfit.get('items', []) or first_outfit.get('suggestions', [])
-                                        outfit_data = first_outfit
+                                        all_outfits = outfit_data.get('outfits', [])
+                                        if all_outfits:
+                                            # Use first outfit for outfit_items/outfit_data (backward compat for TTS)
+                                            first_outfit = all_outfits[0]
+                                            outfit_items = first_outfit.get('items', []) or first_outfit.get('suggestions', [])
+                                            outfit_data = first_outfit
+                                        else:
+                                            outfit_items = []
                                     else:
                                         # Single response - handle both 'items' (outfit generation) and 'suggestions' (complementary)
+                                        all_outfits = None
                                         outfit_items = outfit_data.get('items', []) or outfit_data.get('suggestions', [])
-                                    
-                                    # Send outfit images to HTML via data channel
-                                    if outfit_items:
-                                        logger.info(f"🎨 Sending outfit images to client ({len(outfit_items)} items)")
-                                        
-                                        outfit_payload = {
-                                            'type': 'outfit_images',
-                                            'items': [],
-                                            'score': outfit_data.get('score', 0) if isinstance(outfit_data, dict) else 0,
-                                            'reasoning': outfit_data.get('reasoning', '') if isinstance(outfit_data, dict) else ''
-                                        }
-                                        
-                                        # Compress images for data channel (reduce size)
+
+                                    # Send outfit images via data channel
+                                    if outfit_items and ctx.room.local_participant:
                                         import io
                                         from PIL import Image
                                         import base64
-                                        
-                                        for item in outfit_items:
-                                            if 'image_base64' in item:
+
+                                        def _compress_items(items):
+                                            """Compress outfit item images for data channel."""
+                                            compressed = []
+                                            for item in items:
+                                                if 'image_base64' not in item:
+                                                    continue
+                                                semantic_data = item.get('semantic_data', {})
+                                                display_name = semantic_data.get('display_name', f"{item.get('color', '')} {item.get('category', 'item')}").strip()
+                                                description = semantic_data.get('description', display_name).strip()
                                                 try:
-                                                    # Decompress and recompress at lower quality
                                                     img_data = base64.b64decode(item['image_base64'])
                                                     img = Image.open(io.BytesIO(img_data))
-                                                    
-                                                    # Resize to max 500px width while maintaining aspect ratio
                                                     max_width = 500
                                                     if img.width > max_width:
                                                         ratio = max_width / img.width
-                                                        new_size = (max_width, int(img.height * ratio))
-                                                        img = img.resize(new_size, Image.Resampling.LANCZOS)
-                                                    
-                                                    # Save with good quality (optimized for data channel)
-                                                    buffer = io.BytesIO()
-                                                    img.save(buffer, format='JPEG', quality=80, optimize=True, subsampling=0)
-                                                    compressed_b64 = base64.b64encode(buffer.getvalue()).decode('utf-8')
-                                                    
-                                                    # Get human-readable names from semantic_data
-                                                    semantic_data = item.get('semantic_data', {})
-                                                    display_name = semantic_data.get('display_name', f"{item.get('color', '')} {item.get('category', 'item')}").strip()
-                                                    description = semantic_data.get('description', display_name).strip()
-                                                    
+                                                        img = img.resize((max_width, int(img.height * ratio)), Image.Resampling.LANCZOS)
+                                                    buf = io.BytesIO()
+                                                    img.save(buf, format='JPEG', quality=80, optimize=True, subsampling=0)
+                                                    compressed_b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
                                                     logger.info(f"   Compressed {display_name}: {len(item['image_base64'])/1024:.1f}KB → {len(compressed_b64)/1024:.1f}KB")
-                                                    
-                                                    outfit_payload['items'].append({
-                                                        'item_id': item.get('item_id'),  # Include item_id for visualization
-                                                        'category': item.get('category', 'item'),
-                                                        'color': item.get('color', 'unknown'),
-                                                        'display_name': display_name,
-                                                        'description': description,
-                                                        'image': compressed_b64
-                                                    })
                                                 except Exception as e:
-                                                    semantic_data = item.get('semantic_data', {})
-                                                    display_name = semantic_data.get('display_name', f"{item.get('color', '')} {item.get('category', 'item')}").strip()
-                                                    description = semantic_data.get('description', display_name).strip()
-                                                    logger.warning(f"   Failed to compress image for {display_name}: {e}")
-                                                    # Fallback to original
-                                                    outfit_payload['items'].append({
-                                                        'item_id': item.get('item_id'),  # Include item_id for visualization
-                                                        'category': item.get('category', 'item'),
-                                                        'color': item.get('color', 'unknown'),
-                                                        'display_name': display_name,
-                                                        'description': description,
-                                                        'image': item['image_base64']
-                                                    })
-                                        
-                                        try:
-                                            # Check if we can send data
-                                            if not ctx.room.local_participant:
-                                                logger.warning("⚠️ No local participant - skipping image send")
-                                                continue
-                                            
-                                            # Send via data channel
-                                            payload_json = json.dumps(outfit_payload)
-                                            payload_size = len(payload_json.encode('utf-8'))
-                                            logger.info(f"📤 Sending payload with {len(outfit_payload['items'])} items, size: {payload_size / 1024:.1f} KB")
-                                            
-                                            # Always split into individual items to avoid size limits
-                                            logger.info(f"📦 Splitting into individual item messages...")
-                                            
-                                            # Send header first
+                                                    logger.warning(f"   Failed to compress {display_name}: {e}")
+                                                    compressed_b64 = item['image_base64']
+                                                compressed.append({
+                                                    'item_id': item.get('item_id'),
+                                                    'category': item.get('category', 'item'),
+                                                    'color': item.get('color', 'unknown'),
+                                                    'display_name': display_name,
+                                                    'description': description,
+                                                    'image': compressed_b64,
+                                                })
+                                            return compressed
+
+                                        async def _send_outfit(compressed_items, outfit_dict, outfit_index=0, total_outfits=1, label=None):
+                                            """Send one outfit (header + items) via data channel."""
+                                            header = {
+                                                'type': 'outfit_header',
+                                                'total_items': len(compressed_items),
+                                                'score': outfit_dict.get('score', 0) if isinstance(outfit_dict, dict) else 0,
+                                                'outfit_index': outfit_index,
+                                                'total_outfits': total_outfits,
+                                            }
+                                            if label:
+                                                header['label'] = label
+                                                header['reasoning'] = outfit_dict.get('reasoning', '') if isinstance(outfit_dict, dict) else ''
                                             try:
-                                                header = {
-                                                    'type': 'outfit_header',
-                                                    'total_items': len(outfit_payload['items']),
-                                                    'score': outfit_data.get('score', 0)
-                                                }
                                                 await ctx.room.local_participant.publish_data(
-                                                    json.dumps(header).encode('utf-8'),
-                                                    reliable=True,
-                                                    topic="outfit_images"
-                                                )
-                                                logger.info(f"   ✓ Sent header")
+                                                    json.dumps(header).encode('utf-8'), reliable=True, topic="outfit_images")
+                                                logger.info(f"   ✓ Sent header (outfit {outfit_index+1}/{total_outfits})")
                                             except Exception as e:
                                                 logger.warning(f"   ⚠️ Failed to send header: {e}")
-                                            
-                                            await asyncio.sleep(0.05)  # Brief pause after header
-                                            
-                                            # Send items one at a time
-                                            sent_count = 0
-                                            for idx, item in enumerate(outfit_payload['items']):
+                                            await asyncio.sleep(0.05)
+                                            sent = 0
+                                            for idx, item in enumerate(compressed_items):
                                                 item_payload = {
                                                     'type': 'outfit_item',
                                                     'index': idx,
-                                                    'total': len(outfit_payload['items']),
-                                                    'item_id': item.get('item_id'),  # Include item_id for visualization
+                                                    'total': len(compressed_items),
+                                                    'item_id': item.get('item_id'),
                                                     'category': item.get('category', 'unknown'),
                                                     'color': item.get('color', 'unknown'),
-                                                    'display_name': item.get('display_name', f"{item.get('color', 'unknown')} {item.get('category', 'item')}"),
+                                                    'display_name': item.get('display_name', ''),
                                                     'description': item.get('description', ''),
                                                     'image': item['image'],
-                                                    'score': outfit_data.get('score', 0),
-                                                    'reasoning': outfit_data.get('reasoning', '')
+                                                    'score': outfit_dict.get('score', 0) if isinstance(outfit_dict, dict) else 0,
+                                                    'reasoning': outfit_dict.get('reasoning', '') if isinstance(outfit_dict, dict) else '',
+                                                    'outfit_index': outfit_index,
                                                 }
                                                 try:
-                                                    # Use reliable=True for critical outfit data
                                                     await ctx.room.local_participant.publish_data(
-                                                        json.dumps(item_payload).encode('utf-8'),
-                                                        reliable=True,
-                                                        topic="outfit_images"
-                                                    )
-                                                    sent_count += 1
-                                                    logger.info(f"   ✓ Sent item {idx+1}/{len(outfit_payload['items'])}")
-                                                    await asyncio.sleep(0.01)  # Small delay between items
+                                                        json.dumps(item_payload).encode('utf-8'), reliable=True, topic="outfit_images")
+                                                    sent += 1
+                                                    await asyncio.sleep(0.01)
                                                 except Exception as e:
                                                     logger.warning(f"   ⚠️ Error sending item {idx+1}: {e}")
-                                            
-                                            logger.info(f"✅ Sent {sent_count}/{len(outfit_payload['items'])} items to client")
+                                            logger.info(f"   ✅ Sent {sent}/{len(compressed_items)} items for outfit {outfit_index+1}")
+                                            return sent
+
+                                        try:
+                                            if all_outfits and len(all_outfits) > 1:
+                                                # Multi-outfit: send each outfit sequentially
+                                                labels = ['Option A', 'Option B', 'Option C', 'Option D', 'Option E']
+                                                total = len(all_outfits)
+                                                logger.info(f"🎨 Sending {total} outfits to client")
+                                                total_sent = 0
+                                                for oi, outfit in enumerate(all_outfits):
+                                                    items = outfit.get('items', []) or outfit.get('suggestions', [])
+                                                    compressed = _compress_items(items)
+                                                    if compressed:
+                                                        sent = await _send_outfit(
+                                                            compressed, outfit,
+                                                            outfit_index=oi, total_outfits=total,
+                                                            label=labels[oi] if oi < len(labels) else f"Option {oi+1}")
+                                                        total_sent += sent
+                                                    if oi < total - 1:
+                                                        await asyncio.sleep(0.05)
+                                                logger.info(f"✅ Sent {total} outfits ({total_sent} total items) to client")
+                                            else:
+                                                # Single outfit
+                                                compressed = _compress_items(outfit_items)
+                                                logger.info(f"🎨 Sending outfit images to client ({len(compressed)} items)")
+                                                await _send_outfit(compressed, outfit_data)
+                                                logger.info(f"✅ Sent {len(compressed)} items to client")
                                         except Exception as e:
                                             logger.warning(f"⚠️ Could not send outfit images via data channel: {e}")
                                             logger.info(f"💡 Images will be available in the response data structure")
-                                            # Don't fail - the response text will still be spoken
                             else:
                                 response = str(full_result)
                             

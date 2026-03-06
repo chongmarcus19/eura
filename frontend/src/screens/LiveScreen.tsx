@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Animated as RNAnimated, FlatList, KeyboardAvoidingView, Platform, Keyboard } from 'react-native';
+import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Animated as RNAnimated, FlatList, KeyboardAvoidingView, Platform, Keyboard, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CameraView } from 'expo-camera';
@@ -16,7 +16,7 @@ import { Button } from '../components/ui/Button';
 import { useTheme } from '../theme/ThemeContext';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSidebar } from '../navigation/RootNavigator';
-import { useLiveKit, ConnectionStatus, AgentState, OutfitItem } from '../hooks/useLiveKit';
+import { useLiveKit, ConnectionStatus, AgentState, OutfitItem, OutfitGroup } from '../hooks/useLiveKit';
 import { VideoView } from '@livekit/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { outfitService } from '../services/api/outfit.service';
@@ -37,6 +37,7 @@ interface Message {
 
 export function LiveScreen() {
   const { colors, colorScheme } = useTheme();
+  const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const sidebarContext = useSidebar();
   const { setSidebarVisible, setActiveScreen } = sidebarContext;
@@ -56,6 +57,17 @@ export function LiveScreen() {
   const [datePickerMonth, setDatePickerMonth] = useState<Date>(new Date());
   const [isScheduling, setIsScheduling] = useState(false);
   const autoDismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [outcomeRecorded, setOutcomeRecorded] = useState<string | null>(null);
+
+  // Per-outfit save state for multi-outfit mode
+  const [perOutfitState, setPerOutfitState] = useState<Map<number, {
+    saveState: 'idle' | 'saved' | 'scheduled';
+    savedOutfitId: string | null;
+    visualizedImage: string | null;
+    scheduledDate: string | null;
+    scheduleEntryId: string | null;
+    outcomeRecorded: string | null;
+  }>>(new Map());
 
   // Interaction mode: voice (camera + LiveKit) or text (chat)
   const [interactionMode, setInteractionMode] = useState<'voice' | 'text'>('voice');
@@ -115,6 +127,10 @@ export function LiveScreen() {
     currentOutfit,
     isOutfitLoading,
     dismissOutfit,
+    outfitGroups,
+    activeOutfitIndex,
+    setActiveOutfitIndex,
+    isMultiOutfit,
     fitPreferencePrompt,
     dismissFitPreference,
   } = useLiveKit();
@@ -152,6 +168,32 @@ export function LiveScreen() {
     conversation.push({ role: 'mira', text: agentTranscript });
   }
   const displayedOutfit = interactionMode === 'voice' ? currentOutfit : textModeOutfit;
+
+  // For multi-outfit: items from the active outfit page; for single: displayedOutfit as-is
+  const activeDisplayedOutfit = isMultiOutfit && outfitGroups
+    ? outfitGroups[activeOutfitIndex]?.items ?? null
+    : displayedOutfit;
+
+  // Per-outfit state helpers for multi-outfit mode
+  const activePerOutfitState = isMultiOutfit
+    ? perOutfitState.get(activeOutfitIndex) ?? { saveState: 'idle' as const, savedOutfitId: null, visualizedImage: null, scheduledDate: null, scheduleEntryId: null, outcomeRecorded: null }
+    : null;
+
+  // The effective save state: per-outfit if multi, shared if single
+  const effectiveSaveState = isMultiOutfit ? (activePerOutfitState?.saveState ?? 'idle') : saveState;
+  const effectiveSavedOutfitId = isMultiOutfit ? (activePerOutfitState?.savedOutfitId ?? null) : savedOutfitId;
+  const effectiveVisualizedImage = isMultiOutfit ? (activePerOutfitState?.visualizedImage ?? null) : visualizedImage;
+  const effectiveScheduledDate = isMultiOutfit ? (activePerOutfitState?.scheduledDate ?? null) : scheduledDate;
+  const effectiveOutcomeRecorded = isMultiOutfit ? (activePerOutfitState?.outcomeRecorded ?? null) : outcomeRecorded;
+
+  const updatePerOutfitState = useCallback((index: number, update: Partial<{ saveState: 'idle' | 'saved' | 'scheduled'; savedOutfitId: string | null; visualizedImage: string | null; scheduledDate: string | null; scheduleEntryId: string | null; outcomeRecorded: string | null }>) => {
+    setPerOutfitState(prev => {
+      const next = new Map(prev);
+      const current = next.get(index) ?? { saveState: 'idle' as const, savedOutfitId: null, visualizedImage: null, scheduledDate: null, scheduleEntryId: null, outcomeRecorded: null };
+      next.set(index, { ...current, ...update });
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     setActiveScreen('Live');
@@ -225,15 +267,20 @@ export function LiveScreen() {
   };
 
   const handleVisualizeOutfit = async () => {
-    if (!displayedOutfit || displayedOutfit.length === 0) return;
-    
+    const items = activeDisplayedOutfit;
+    if (!items || items.length === 0) return;
+
     setIsVisualizingOutfit(true);
     try {
-      const itemIds = displayedOutfit.map(item => item.item_id);
+      const itemIds = items.map(item => item.item_id);
       const result = await outfitService.visualizeOutfit({ itemIds });
-      
+
       if (result.success && result.image) {
-        setVisualizedImage(result.image);
+        if (isMultiOutfit) {
+          updatePerOutfitState(activeOutfitIndex, { visualizedImage: result.image });
+        } else {
+          setVisualizedImage(result.image);
+        }
       } else {
         Alert.alert('Error', result.error || 'Failed to visualize outfit');
       }
@@ -264,6 +311,7 @@ export function LiveScreen() {
     dismissOutfit();
     setTextModeOutfit(null);
     setVisualizedImage(null);
+    setPerOutfitState(new Map());
     resetSaveState();
   }, [dismissOutfit, resetSaveState]);
 
@@ -277,18 +325,22 @@ export function LiveScreen() {
   }, []);
 
   const handleSaveOutfit = async () => {
-    if (!displayedOutfit || displayedOutfit.length === 0) return;
+    const items = activeDisplayedOutfit;
+    if (!items || items.length === 0) return;
 
     setIsSavingOutfit(true);
     try {
-      const itemIds = displayedOutfit.map(item => item.item_id);
+      const itemIds = items.map(item => item.item_id);
       const outfit = await outfitService.createOutfit({
-        name: `Eura's ${displayedOutfit[0]?.display_name || 'Outfit'}`,
+        name: `Eura's ${items[0]?.display_name || 'Outfit'}`,
         itemIds: itemIds,
       });
-      setSavedOutfitId(outfit.id);
-      setSaveState('saved');
-      // No auto-dismiss — sheet stays until user taps Done or swipes
+      if (isMultiOutfit) {
+        updatePerOutfitState(activeOutfitIndex, { saveState: 'saved', savedOutfitId: outfit.id });
+      } else {
+        setSavedOutfitId(outfit.id);
+        setSaveState('saved');
+      }
     } catch (error: any) {
       console.error('Error saving outfit:', error);
       Alert.alert('Error', 'Failed to save outfit');
@@ -298,19 +350,22 @@ export function LiveScreen() {
   };
 
   const handleScheduleToday = async () => {
-    if (!savedOutfitId || isScheduling) return;
+    const outfitId = isMultiOutfit ? effectiveSavedOutfitId : savedOutfitId;
+    if (!outfitId || isScheduling) return;
     setIsScheduling(true);
     const today = format(new Date(), 'yyyy-MM-dd');
     try {
-      const scheduled = await outfitService.scheduleOutfit(savedOutfitId, today);
-      setScheduledDate(today);
-      setScheduleEntryId(scheduled.id);
-      setSaveState('scheduled');
-      // Auto-dismiss after 5 seconds — gives user time to read confirmation
-      // and reach "Change Date" if needed. Timer is cancelled on "Change Date" tap.
-      autoDismissTimer.current = setTimeout(() => {
-        dismissDisplayedOutfit();
-      }, 5000);
+      const scheduled = await outfitService.scheduleOutfit(outfitId, today);
+      if (isMultiOutfit) {
+        updatePerOutfitState(activeOutfitIndex, { saveState: 'scheduled', scheduledDate: today, scheduleEntryId: scheduled.id });
+      } else {
+        setScheduledDate(today);
+        setScheduleEntryId(scheduled.id);
+        setSaveState('scheduled');
+        autoDismissTimer.current = setTimeout(() => {
+          dismissDisplayedOutfit();
+        }, 5000);
+      }
     } catch (err: any) {
       if (err?.statusCode === 409) {
         Alert.alert('Already Scheduled', 'This outfit is already scheduled for today.');
@@ -323,25 +378,27 @@ export function LiveScreen() {
   };
 
   const handleScheduleDate = async (date: Date) => {
-    if (!savedOutfitId || isScheduling) return;
+    const outfitId = isMultiOutfit ? effectiveSavedOutfitId : savedOutfitId;
+    if (!outfitId || isScheduling) return;
     setIsScheduling(true);
     const dateKey = format(date, 'yyyy-MM-dd');
-    const previousEntryId = scheduleEntryId;
+    const previousEntryId = isMultiOutfit ? (activePerOutfitState?.scheduleEntryId ?? null) : scheduleEntryId;
     try {
-      // Create the new schedule first, then clean up the old one.
-      // This way if the create fails the original schedule is preserved.
-      const scheduled = await outfitService.scheduleOutfit(savedOutfitId, dateKey);
-      setScheduledDate(dateKey);
-      setScheduleEntryId(scheduled.id);
-      setSaveState('scheduled');
+      const scheduled = await outfitService.scheduleOutfit(outfitId, dateKey);
+      if (isMultiOutfit) {
+        updatePerOutfitState(activeOutfitIndex, { saveState: 'scheduled', scheduledDate: dateKey, scheduleEntryId: scheduled.id });
+      } else {
+        setScheduledDate(dateKey);
+        setScheduleEntryId(scheduled.id);
+        setSaveState('scheduled');
+        autoDismissTimer.current = setTimeout(() => {
+          dismissDisplayedOutfit();
+        }, 5000);
+      }
       setShowDatePicker(false);
-      // Best-effort delete of the previous entry (harmless if it fails)
       if (previousEntryId) {
         outfitService.removeScheduledOutfit(previousEntryId).catch(() => {});
       }
-      autoDismissTimer.current = setTimeout(() => {
-        dismissDisplayedOutfit();
-      }, 5000);
     } catch (err: any) {
       if (err?.statusCode === 409) {
         Alert.alert('Already Scheduled', 'This outfit is already scheduled for this date.');
@@ -353,14 +410,17 @@ export function LiveScreen() {
     }
   };
 
-  // Outcome logging
-  const [outcomeRecorded, setOutcomeRecorded] = useState<string | null>(null);
-
   const handleOutcome = async (outcome: 'wore' | 'tweaked' | 'rejected') => {
-    if (!savedOutfitId || outcomeRecorded) return;
+    const outfitId = isMultiOutfit ? effectiveSavedOutfitId : savedOutfitId;
+    const alreadyRecorded = isMultiOutfit ? effectiveOutcomeRecorded : outcomeRecorded;
+    if (!outfitId || alreadyRecorded) return;
     try {
-      await outfitService.recordOutcome(savedOutfitId, outcome);
-      setOutcomeRecorded(outcome);
+      await outfitService.recordOutcome(outfitId, outcome);
+      if (isMultiOutfit) {
+        updatePerOutfitState(activeOutfitIndex, { outcomeRecorded: outcome });
+      } else {
+        setOutcomeRecorded(outcome);
+      }
     } catch (e) {
       console.error('Outcome logging failed:', e);
       Alert.alert('Couldn\u2019t save', 'Tap again to retry.');
@@ -1257,8 +1317,7 @@ export function LiveScreen() {
         )}
 
         {/* Outfit Preview Section */}
-        {displayedOutfit && displayedOutfit.length > 0 && (
-          <GestureDetector gesture={swipeDown}>
+        {((displayedOutfit && displayedOutfit.length > 0) || (isMultiOutfit && outfitGroups && outfitGroups.length > 0)) && (
             <Animated.View
               entering={SlideInDown.duration(400)}
               exiting={SlideOutDown.duration(300)}
@@ -1270,9 +1329,8 @@ export function LiveScreen() {
                 backgroundColor: colors.card,
                 borderTopLeftRadius: 24,
                 borderTopRightRadius: 24,
-                paddingTop: 20,
+                paddingTop: 0,
                 paddingBottom: 40,
-                paddingHorizontal: 20,
                 zIndex: 30,
                 shadowColor: '#000',
                 shadowOffset: { width: 0, height: -4 },
@@ -1281,6 +1339,13 @@ export function LiveScreen() {
                 elevation: 10,
               }}
             >
+            {/* Drag Handle — swipe-to-dismiss scoped here only */}
+            <GestureDetector gesture={swipeDown}>
+              <View style={{ alignItems: 'center', paddingVertical: 12 }}>
+                <View style={{ width: 40, height: 5, borderRadius: 3, backgroundColor: colors.muted }} />
+              </View>
+            </GestureDetector>
+
             {/* Close Button */}
             <TouchableOpacity
               onPress={dismissDisplayedOutfit}
@@ -1300,76 +1365,154 @@ export function LiveScreen() {
               <X size={18} color={colors.foreground} />
             </TouchableOpacity>
 
-            <Text 
-              style={{ 
-                color: colors.foreground, 
-                fontSize: 18, 
+            <Text
+              style={{
+                color: colors.foreground,
+                fontSize: 18,
                 fontWeight: '600',
-                marginBottom: 16,
+                marginBottom: isMultiOutfit ? 8 : 16,
+                paddingHorizontal: 20,
               }}
             >
-              Your Outfit
+              {isMultiOutfit && outfitGroups
+                ? outfitGroups[activeOutfitIndex]?.label || 'Your Outfit'
+                : 'Your Outfit'}
             </Text>
 
-            <ScrollView 
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 10 }}
-            >
-            {/* Outfit Items */}
-            <View style={{ flexDirection: 'row', gap: 12, marginBottom: 20 }}>
-              {displayedOutfit.map((item, index) => (
-                <View 
-                  key={`${item.item_id}-${index}`}
-                  style={{ flex: 1, alignItems: 'center' }}
-                >
+            {/* Dot indicators for multi-outfit */}
+            {isMultiOutfit && outfitGroups && (
+              <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 6, marginBottom: 12 }}>
+                {outfitGroups.map((group, i) => (
                   <View
+                    key={i}
                     style={{
-                      width: '100%',
-                      aspectRatio: 3/4,
-                      borderRadius: 16,
-                      backgroundColor: colors.secondary,
-                      overflow: 'hidden',
-                      marginBottom: 8,
+                      width: 8,
+                      height: 8,
+                      borderRadius: 4,
+                      backgroundColor: i === activeOutfitIndex ? colors.primary : colors.muted,
+                      opacity: group.isComplete ? 1 : 0.4,
                     }}
-                  >
-                    {item.image ? (
-                      <Image
-                        source={{ uri: `data:image/jpeg;base64,${item.image}` }}
-                        style={{
-                          width: '100%',
-                          height: '100%',
-                        }}
-                        contentFit="cover"
-                      />
+                  />
+                ))}
+              </View>
+            )}
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingBottom: 10, paddingHorizontal: 20 }}
+            >
+            {/* Outfit Items — horizontal pager for multi, flex row for single */}
+            {isMultiOutfit && outfitGroups ? (
+              <FlatList
+                horizontal
+                pagingEnabled
+                decelerationRate="fast"
+                showsHorizontalScrollIndicator={false}
+                nestedScrollEnabled
+                data={outfitGroups}
+                keyExtractor={(_, i) => `outfit-page-${i}`}
+                style={{ marginBottom: 20, marginHorizontal: -20 }}
+                onMomentumScrollEnd={(e) => {
+                  const pageWidth = screenWidth - 40;
+                  const index = Math.round(e.nativeEvent.contentOffset.x / pageWidth);
+                  setActiveOutfitIndex(Math.max(0, Math.min(index, outfitGroups.length - 1)));
+                }}
+                getItemLayout={(_, index) => ({
+                  length: screenWidth - 40,
+                  offset: (screenWidth - 40) * index,
+                  index,
+                })}
+                renderItem={({ item: group }) => (
+                  <View style={{ width: screenWidth - 40, paddingHorizontal: 20 }}>
+                    {group.isComplete ? (
+                      <View style={{ flexDirection: 'row', gap: 12 }}>
+                        {group.items.map((item, idx) => (
+                          <View key={`${item.item_id}-${idx}`} style={{ flex: 1, alignItems: 'center' }}>
+                            <View style={{ width: '100%', aspectRatio: 3/4, borderRadius: 16, backgroundColor: colors.secondary, overflow: 'hidden', marginBottom: 8 }}>
+                              {item.image ? (
+                                <Image source={{ uri: `data:image/jpeg;base64,${item.image}` }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                              ) : (
+                                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 8 }}>
+                                  <Text style={{ color: colors.mutedForeground, fontSize: 12, textAlign: 'center' }} numberOfLines={3}>{item.display_name}</Text>
+                                </View>
+                              )}
+                            </View>
+                            <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: '500', textAlign: 'center' }} numberOfLines={2}>{item.display_name}</Text>
+                          </View>
+                        ))}
+                      </View>
                     ) : (
-                      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 8 }}>
-                        <Text style={{ color: colors.mutedForeground, fontSize: 12, textAlign: 'center' }} numberOfLines={3}>
-                          {item.display_name}
-                        </Text>
+                      <View style={{ flexDirection: 'row', gap: 12 }}>
+                        {Array.from({ length: group.items.length || 3 }).map((_, idx) => {
+                          const loadedItem = group.items[idx];
+                          return (
+                            <View key={idx} style={{ flex: 1, alignItems: 'center' }}>
+                              <View style={{ width: '100%', aspectRatio: 3/4, borderRadius: 16, backgroundColor: colors.secondary, overflow: 'hidden', marginBottom: 8 }}>
+                                {loadedItem?.image ? (
+                                  <Image source={{ uri: `data:image/jpeg;base64,${loadedItem.image}` }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                                ) : (
+                                  <ActivityIndicator color={colors.mutedForeground} style={{ flex: 1 }} />
+                                )}
+                              </View>
+                              <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: '500', textAlign: 'center' }} numberOfLines={2}>
+                                {loadedItem?.display_name || ''}
+                              </Text>
+                            </View>
+                          );
+                        })}
                       </View>
                     )}
                   </View>
-                  <Text
-                    style={{
-                      color: colors.foreground,
-                      fontSize: 13,
-                      fontWeight: '500',
-                      textAlign: 'center',
-                    }}
-                    numberOfLines={2}
+                )}
+              />
+            ) : (
+              <View style={{ flexDirection: 'row', gap: 12, marginBottom: 20 }}>
+                {(activeDisplayedOutfit || []).map((item, index) => (
+                  <View
+                    key={`${item.item_id}-${index}`}
+                    style={{ flex: 1, alignItems: 'center' }}
                   >
-                    {item.display_name}
-                  </Text>
-                </View>
-              ))}
-            </View>
+                    <View
+                      style={{
+                        width: '100%',
+                        aspectRatio: 3/4,
+                        borderRadius: 16,
+                        backgroundColor: colors.secondary,
+                        overflow: 'hidden',
+                        marginBottom: 8,
+                      }}
+                    >
+                      {item.image ? (
+                        <Image
+                          source={{ uri: `data:image/jpeg;base64,${item.image}` }}
+                          style={{ width: '100%', height: '100%' }}
+                          contentFit="cover"
+                        />
+                      ) : (
+                        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 8 }}>
+                          <Text style={{ color: colors.mutedForeground, fontSize: 12, textAlign: 'center' }} numberOfLines={3}>
+                            {item.display_name}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text
+                      style={{ color: colors.foreground, fontSize: 13, fontWeight: '500', textAlign: 'center' }}
+                      numberOfLines={2}
+                    >
+                      {item.display_name}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
             {/* Visualization Display */}
-            {visualizedImage && (
+            {effectiveVisualizedImage && (
               <View style={{ marginBottom: 20 }}>
-                <Text 
-                  style={{ 
-                    color: colors.foreground, 
-                    fontSize: 16, 
+                <Text
+                  style={{
+                    color: colors.foreground,
+                    fontSize: 16,
                     fontWeight: '600',
                     marginBottom: 12,
                   }}
@@ -1386,20 +1529,17 @@ export function LiveScreen() {
                   }}
                 >
                   <Image
-                    source={{ uri: `data:image/png;base64,${visualizedImage}` }}
-                    style={{
-                      width: '100%',
-                      height: '100%',
-                    }}
+                    source={{ uri: `data:image/png;base64,${effectiveVisualizedImage}` }}
+                    style={{ width: '100%', height: '100%' }}
                     contentFit="contain"
                   />
                 </View>
               </View>
             )}
             {/* Action Buttons — state machine: idle → saved → scheduled */}
-            {saveState === 'idle' && (
+            {effectiveSaveState === 'idle' && (
               <View style={{ flexDirection: 'row', gap: 10 }}>
-                {!visualizedImage && (
+                {!effectiveVisualizedImage && (
                   <TouchableOpacity
                     onPress={handleVisualizeOutfit}
                     disabled={isVisualizingOutfit}
@@ -1455,7 +1595,7 @@ export function LiveScreen() {
               </View>
             )}
 
-            {saveState === 'saved' && (
+            {effectiveSaveState === 'saved' && (
               <View style={{ gap: 12 }}>
                 <Text style={{ color: colors.foreground, fontWeight: '600', fontSize: 16, textAlign: 'center' }}>
                   ✓ Saved
@@ -1505,9 +1645,9 @@ export function LiveScreen() {
                 </View>
 
                 {/* Outcome buttons */}
-                {outcomeRecorded ? (
+                {effectiveOutcomeRecorded ? (
                   <Text style={{ color: colors.mutedForeground, fontSize: 13, textAlign: 'center' }}>
-                    {outcomeRecorded === 'wore' ? 'Marked as worn' : outcomeRecorded === 'tweaked' ? 'Marked as tweaked' : 'Passed'}
+                    {effectiveOutcomeRecorded === 'wore' ? 'Marked as worn' : effectiveOutcomeRecorded === 'tweaked' ? 'Marked as tweaked' : 'Passed'}
                   </Text>
                 ) : (
                   <View style={{ flexDirection: 'row', gap: 8, justifyContent: 'center' }}>
@@ -1552,16 +1692,16 @@ export function LiveScreen() {
               </View>
             )}
 
-            {saveState === 'scheduled' && (
+            {effectiveSaveState === 'scheduled' && (
               <View style={{ gap: 8, alignItems: 'center' }}>
                 <Text style={{ color: colors.foreground, fontWeight: '600', fontSize: 16 }}>
                   ✓ Scheduled for
                 </Text>
                 <Text style={{ color: colors.primary, fontWeight: '600', fontSize: 16 }}>
-                  {scheduledDate === format(new Date(), 'yyyy-MM-dd')
+                  {effectiveScheduledDate === format(new Date(), 'yyyy-MM-dd')
                     ? `Today, ${format(new Date(), 'MMM d')}`
-                    : scheduledDate
-                      ? format(new Date(scheduledDate + 'T12:00:00'), 'EEE, MMM d')
+                    : effectiveScheduledDate
+                      ? format(new Date(effectiveScheduledDate + 'T12:00:00'), 'EEE, MMM d')
                       : ''}
                 </Text>
                 <TouchableOpacity
@@ -1602,7 +1742,6 @@ export function LiveScreen() {
             )}
             </ScrollView>
             </Animated.View>
-          </GestureDetector>
         )}
 
         {/* Fit Preference Prompt Cards */}

@@ -192,6 +192,7 @@ IMPORTANT (general):
 - "something different", "try again", "another one", "more casual" -> refine_outfit (user wants a NEW outfit)
 - "the first one", "go back to option 2" -> select_previous with selection_index
 - suggest_improvements is for feedback on user's OWN photo/outfit, NOT for changing Eura's suggestions
+- "schedule this for Saturday", "save this outfit for tomorrow", "put this on my calendar" → schedule_outfit (NOT add_to_closet). add_to_closet is for adding NEW clothing items to the wardrobe. schedule_outfit is for booking an EXISTING generated outfit to a date.
 - If multiple intents, order by logical execution priority (1 = first)
 - Extract all parameters mentioned in the request
 - For vague references like "that one", "it", note in params
