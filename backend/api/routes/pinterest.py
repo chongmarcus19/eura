@@ -23,6 +23,9 @@ import logging
 import os
 import secrets
 import base64
+import hashlib
+import hmac
+import time
 
 from api.auth import get_current_user
 from api.models import (
@@ -93,6 +96,68 @@ def get_pinterest_oauth() -> PinterestOAuth:
     )
 
 
+# ---------------------------------------------------------------------------
+# HMAC-signed OAuth state (stateless CSRF protection)
+# ---------------------------------------------------------------------------
+_STATE_MAX_AGE_SECONDS = 600  # 10 minutes
+
+
+def _get_signing_key() -> bytes:
+    """Return the signing key for OAuth state tokens."""
+    from api.auth import JWT_SECRET_KEY
+    return JWT_SECRET_KEY.encode()
+
+
+def _sign_oauth_state(user_id: str) -> str:
+    """Build a signed, tamper-proof OAuth state token.
+
+    Format: base64(user_id):nonce:timestamp:signature
+    The signature = HMAC-SHA256(key, "base64(user_id):nonce:timestamp").
+    """
+    user_id_encoded = base64.urlsafe_b64encode(user_id.encode()).decode()
+    nonce = secrets.token_urlsafe(24)
+    ts = str(int(time.time()))
+    payload = f"{user_id_encoded}:{nonce}:{ts}"
+    sig = hmac.new(_get_signing_key(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"{payload}:{sig}"
+
+
+def _verify_oauth_state(state: str) -> Optional[str]:
+    """Verify the HMAC signature and expiry of an OAuth state token.
+
+    Returns the user_id on success, or None on failure.
+    """
+    parts = state.split(":")
+    if len(parts) != 4:
+        return None
+
+    user_id_encoded, nonce, ts_str, sig = parts
+
+    # Verify signature
+    payload = f"{user_id_encoded}:{nonce}:{ts_str}"
+    expected_sig = hmac.new(_get_signing_key(), payload.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        logger.warning("[Pinterest State] HMAC signature mismatch — possible forgery")
+        return None
+
+    # Check expiry
+    try:
+        ts = int(ts_str)
+    except ValueError:
+        return None
+    if time.time() - ts > _STATE_MAX_AGE_SECONDS:
+        logger.warning("[Pinterest State] State token expired")
+        return None
+
+    # Decode user_id
+    try:
+        user_id = base64.urlsafe_b64decode(user_id_encoded).decode()
+    except Exception:
+        return None
+
+    return user_id
+
+
 async def _get_valid_access_token(user_id: str) -> str:
     """
     Get a valid Pinterest access token for the user.
@@ -117,11 +182,16 @@ async def _get_valid_access_token(user_id: str) -> str:
     # Check if token is expired (or will expire in the next 5 minutes)
     if expires_at:
         try:
-            exp = datetime.fromisoformat(expires_at) if isinstance(expires_at, str) else expires_at
-            # Ensure timezone-aware comparison (both sides must be aware)
-            if exp.tzinfo is None:
-                exp = exp.replace(tzinfo=timezone.utc)
-            if exp < datetime.now(timezone.utc) + timedelta(minutes=5):
+            try:
+                exp = datetime.fromisoformat(expires_at) if isinstance(expires_at, str) else expires_at
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=timezone.utc)
+                needs_refresh = exp < datetime.now(timezone.utc) + timedelta(minutes=5)
+            except (ValueError, TypeError, AttributeError) as e:
+                logger.warning(f"[Pinterest] Malformed token_expires_at={expires_at!r}, forcing refresh: {e}")
+                needs_refresh = True
+
+            if needs_refresh:
                 logger.info(f"[Pinterest] Token expired for user {user_id[:8]}, refreshing...")
                 refresh_token = connection.get('refresh_token')
                 if not refresh_token:
@@ -209,11 +279,9 @@ async def connect_pinterest(
 
         oauth = get_pinterest_oauth()
 
-        # Encode user_id in state for callback identification
-        user_id_encoded = base64.urlsafe_b64encode(user_id.encode()).decode()
-        state_with_user = f"{user_id_encoded}:{secrets.token_urlsafe(24)}"
-
-        auth_url, state = oauth.get_authorization_url(state=state_with_user)
+        # Build HMAC-signed state token (stateless CSRF protection)
+        signed_state = _sign_oauth_state(user_id)
+        auth_url, state = oauth.get_authorization_url(state=signed_state)
 
         logger.info(f"[Pinterest Connect] Auth URL generated for user {user_id}")
         return {"success": True, "data": {"auth_url": auth_url, "state": state}, "error": None}
@@ -249,20 +317,15 @@ async def pinterest_callback(
         return _callback_error_html(f"Pinterest authorization failed: {error_description or error}")
 
     try:
-        # Extract user_id from state
-        try:
-            user_id_encoded = state.split(':')[0]
-            user_id = base64.urlsafe_b64decode(user_id_encoded).decode()
-            logger.info(f"[Pinterest Callback] Decoded user_id: {user_id}")
-        except Exception as e:
-            logger.error(f"[Pinterest Callback] Failed to decode user_id: {e}")
-            return _callback_error_html("Invalid state token — user ID not found")
+        # Verify HMAC-signed state token (CSRF protection)
+        user_id = _verify_oauth_state(state)
+        if not user_id:
+            logger.error(f"[Pinterest Callback] State verification failed")
+            return _callback_error_html("Invalid or expired state token — please try connecting again")
 
-        # Exchange code for tokens.
-        # State validation: /connect and /callback create separate PinterestOAuth
-        # instances (in-memory _pending_states is empty here). The state is already
-        # validated structurally above (base64 user_id decoded successfully + random
-        # nonce is present). Use exchange_code_direct to skip in-memory state check.
+        logger.info(f"[Pinterest Callback] Verified user_id: {user_id}")
+
+        # Exchange code for tokens
         oauth = get_pinterest_oauth()
         tokens = await oauth.exchange_code_direct(code)
         logger.info("[Pinterest Callback] Tokens received successfully")

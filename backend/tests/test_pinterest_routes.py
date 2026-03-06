@@ -136,6 +136,31 @@ class TestTokenExpiryTimezone:
         assert token == "new_token"
         mock_conn_model.update_token.assert_called_once()
 
+    def test_malformed_expires_at_forces_refresh(self, client):
+        """Malformed token_expires_at should force refresh, not 500."""
+        from api.routes.pinterest import _get_valid_access_token
+        import asyncio
+
+        conn = _make_connection(token_expires_at="not-a-date", refresh_token="refresh_tok")
+        mock_conn_model = MagicMock()
+        mock_conn_model.get_connection.return_value = conn
+
+        mock_oauth = MagicMock()
+        mock_oauth.refresh_access_token = AsyncMock(return_value={
+            "access_token": "refreshed_token",
+            "refresh_token": "new_refresh",
+            "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+        })
+
+        with patch("api.routes.pinterest.PinterestConnectionModel", return_value=mock_conn_model), \
+             patch("services.storage.closet_db.ClosetDatabase", return_value=MagicMock()), \
+             patch("api.routes.pinterest.get_pinterest_oauth", return_value=mock_oauth):
+            token = asyncio.get_event_loop().run_until_complete(
+                _get_valid_access_token(_USER_ID)
+            )
+        assert token == "refreshed_token"
+        mock_conn_model.update_token.assert_called_once()
+
     def test_no_connection_raises_404(self, client):
         """No Pinterest connection → 404."""
         from api.routes.pinterest import _get_valid_access_token
@@ -159,13 +184,13 @@ class TestTokenExpiryTimezone:
 # ---------------------------------------------------------------------------
 
 class TestCallbackState:
-    """Verify callback does NOT force-inject state into _pending_states."""
+    """Verify callback validates HMAC-signed state and exchanges code."""
 
-    def test_callback_no_pending_state_injection(self, client):
-        """Callback should use exchange_code_direct, not inject state."""
-        import base64
-        user_encoded = base64.urlsafe_b64encode(_USER_ID.encode()).decode()
-        state = f"{user_encoded}:random_nonce"
+    def test_callback_valid_signed_state(self, client):
+        """Callback with valid HMAC-signed state should exchange code."""
+        from api.routes.pinterest import _sign_oauth_state
+
+        state = _sign_oauth_state(_USER_ID)
 
         mock_oauth = MagicMock()
         mock_oauth.exchange_code_direct = AsyncMock(return_value={
@@ -173,7 +198,6 @@ class TestCallbackState:
             "refresh_token": "ref",
             "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
         })
-        mock_oauth._pending_states = {}
 
         mock_client = MagicMock()
         mock_client.get_user_account = AsyncMock(return_value={"id": "pin1", "username": "test"})
@@ -197,22 +221,31 @@ class TestCallbackState:
                 "state": state,
             })
 
-        # Should have called exchange_code_direct (no state validation)
         mock_oauth.exchange_code_direct.assert_called_once_with("auth_code_123")
-        # Should NOT have injected into _pending_states
-        assert len(mock_oauth._pending_states) == 0
-        # Should return HTML (success redirect)
         assert resp.status_code == 200
         assert "Pinterest Connected" in resp.text
 
+    def test_callback_forged_state_rejected(self, client):
+        """State with tampered signature should be rejected."""
+        import base64 as b64
+        user_encoded = b64.urlsafe_b64encode(_USER_ID.encode()).decode()
+        # Forge a state with a fake signature
+        forged_state = f"{user_encoded}:fakenonce:9999999999:deadbeef"
+        resp = client.get("/pinterest/callback", params={
+            "code": "auth_code_123",
+            "state": forged_state,
+        })
+        assert resp.status_code == 200
+        assert "Invalid" in resp.text or "expired" in resp.text
+
     def test_callback_bad_state_returns_error(self, client):
-        """State with invalid base64 user_id should return error HTML."""
+        """State with wrong format should return error HTML."""
         resp = client.get("/pinterest/callback", params={
             "code": "auth_code_123",
             "state": "not-valid-base64!!!:nonce",
         })
         assert resp.status_code == 200
-        assert "Failed" in resp.text or "Invalid" in resp.text
+        assert "Invalid" in resp.text or "expired" in resp.text
 
 
 # ---------------------------------------------------------------------------
