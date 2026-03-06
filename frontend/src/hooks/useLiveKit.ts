@@ -4,7 +4,7 @@
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { registerGlobals, AudioSession } from '@livekit/react-native';
+import { registerGlobals, AudioSession, AndroidAudioTypePresets } from '@livekit/react-native';
 import { Room, RoomEvent, Track, ConnectionState, VideoPresets } from 'livekit-client';
 import type { RemoteParticipant, LocalParticipant, RemoteTrackPublication, Participant } from 'livekit-client';
 import { getLiveKitToken } from '../services/livekit';
@@ -138,6 +138,7 @@ export function useLiveKit(): UseLiveKitReturn {
       await AudioSession.configureAudio({
         android: {
           preferredOutputList: ['speaker'],
+          audioTypeOptions: AndroidAudioTypePresets.communication,
         },
         ios: {
           defaultOutput: 'speaker',
