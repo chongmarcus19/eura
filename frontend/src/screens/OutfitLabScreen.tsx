@@ -178,12 +178,39 @@ export function OutfitLabScreen() {
     if (activeTab === 'calendar') fetchScheduledOutfits(currentMonth);
   }, [activeTab, currentMonth]);
 
+  const [isShuffling, setIsShuffling] = useState(false);
   const handleRandomOutfit = async () => {
     if (availableItems.length === 0) {
       Alert.alert('No Items', 'Add items to your closet first to generate outfits.');
       return;
     }
-    // Generate a random outfit with 3-5 items from available items
+    if (isShuffling) return;
+    setIsShuffling(true);
+    try {
+      const outfit = await outfitService.randomizeOutfit();
+      const items = (outfit.items || []).map((item: any) => ({
+        id: item.id,
+        name: item.name,
+        category: item.category,
+        layerPosition: item.layerPosition as LayerPosition | undefined,
+      }));
+      if (items.length > 0) {
+        generationTriggerRef.current = 'random';
+        setCurrentOutfit(items);
+        setIsBuilding(true);
+        return;
+      }
+    } catch (err: any) {
+      // Surface validation errors (4xx); fallback only for network/server failures
+      const status = err?.response?.status || err?.statusCode;
+      if (status && status >= 400 && status < 500) {
+        Alert.alert('Shuffle Error', err?.response?.data?.detail || err?.message || 'Could not generate outfit.');
+        return;
+      }
+    } finally {
+      setIsShuffling(false);
+    }
+    // Client-side fallback
     const numItems = Math.floor(Math.random() * 3) + 3;
     const shuffled = [...availableItems].sort(() => 0.5 - Math.random());
     const randomOutfit = shuffled.slice(0, Math.min(numItems, shuffled.length)).map(item => ({

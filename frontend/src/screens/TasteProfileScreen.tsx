@@ -15,14 +15,12 @@ import { ArrowLeft, RefreshCw, Unplug, Info } from 'lucide-react-native';
 import { useTheme } from '../theme/ThemeContext';
 import * as pinterestService from '../services/api/pinterest.service';
 import { withAlpha } from '../utils/withAlpha';
+import { FeatureFlags } from '../config/featureFlags';
 import type {
   PinterestStatus,
   TasteProfile,
   StyleSignal,
 } from '../services/api/pinterest.service';
-
-// Feature flag: disable Eura Style Board until Pinterest grants standard access
-const ENABLE_STYLE_BOARD = false;
 
 export function TasteProfileScreen() {
   const { colors } = useTheme();
@@ -91,7 +89,7 @@ export function TasteProfileScreen() {
   // Auto-create Mira board if connected but no board exists
   useEffect(() => {
     if (
-      ENABLE_STYLE_BOARD &&
+      FeatureFlags.ENABLE_STYLE_BOARD &&
       pinterestStatus &&
       pinterestStatus.has_pinterest_data &&
       pinterestStatus.onboarding_completed &&
@@ -481,7 +479,7 @@ export function TasteProfileScreen() {
             </View>
 
             {/* ── Mira Style Board Info ────────────────────────────── */}
-            {ENABLE_STYLE_BOARD && isConnected && (
+            {FeatureFlags.ENABLE_STYLE_BOARD && isConnected && (
               <View
                 style={{
                   backgroundColor: withAlpha(colors.primary, 0.03137254901960784),

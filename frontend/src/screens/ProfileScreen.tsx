@@ -16,6 +16,7 @@ import { getStyleSummary, type StyleSummary } from '../services/api/user.service
 import { onboardingService } from '../services/api/onboarding.service';
 import type { OnboardingStatus } from '../services/api/types';
 import { withAlpha } from '../utils/withAlpha';
+import { FeatureFlags } from '../config/featureFlags';
 
 export function ProfileScreen() {
   const { toggleTheme, colorScheme, colors } = useTheme();
@@ -481,41 +482,44 @@ export function ProfileScreen() {
                   <Text style={{ color: colors.foreground }} className="font-medium">Dark Mode</Text>
                   <Switch value={darkMode} onValueChange={handleDarkModeToggle} />
                 </View>
-                <View
-                  style={{ backgroundColor: colors.secondary }}
-                  className="flex-row items-center justify-between p-4 rounded-xl"
-                >
-                  <Text style={{ color: colors.foreground }} className="font-medium">Notifications</Text>
-                  <Switch value={notifications} onValueChange={setNotifications} />
-                </View>
+                {FeatureFlags.ENABLE_NOTIFICATIONS && (
+                  <View
+                    style={{ backgroundColor: colors.secondary }}
+                    className="flex-row items-center justify-between p-4 rounded-xl"
+                  >
+                    <Text style={{ color: colors.foreground }} className="font-medium">Notifications</Text>
+                    <Switch value={notifications} onValueChange={setNotifications} />
+                  </View>
+                )}
               </View>
             </View>
 
-            {/* AI Features */}
-            <View className="mb-6">
-              <Text style={{ color: colors.foreground }} className="font-semibold mb-3">AI Features</Text>
-              <View className="gap-2">
-                <View
-                  style={{
-                    backgroundColor: withAlpha(colors.primary, 0.13),
-                    borderWidth: 1,
-                    borderColor: withAlpha(colors.primary, 0.25),
-                  }}
-                  className="p-4 rounded-xl"
-                >
-                  <View className="flex-row items-center justify-between">
-                    <View className="flex-row items-center gap-3 flex-1">
-                      <Mic size={20} color={colors.primary} />
-                      <View className="flex-1">
-                        <Text style={{ color: colors.foreground }} className="font-medium">Voice Activation</Text>
-                        <Text style={{ color: colors.mutedForeground }} className="text-sm">Say "Hey Eura" to activate</Text>
+            {FeatureFlags.ENABLE_VOICE_ACTIVATION && (
+              <View className="mb-6">
+                <Text style={{ color: colors.foreground }} className="font-semibold mb-3">AI Features</Text>
+                <View className="gap-2">
+                  <View
+                    style={{
+                      backgroundColor: withAlpha(colors.primary, 0.13),
+                      borderWidth: 1,
+                      borderColor: withAlpha(colors.primary, 0.25),
+                    }}
+                    className="p-4 rounded-xl"
+                  >
+                    <View className="flex-row items-center justify-between">
+                      <View className="flex-row items-center gap-3 flex-1">
+                        <Mic size={20} color={colors.primary} />
+                        <View className="flex-1">
+                          <Text style={{ color: colors.foreground }} className="font-medium">Voice Activation</Text>
+                          <Text style={{ color: colors.mutedForeground }} className="text-sm">Say "Hey Eura" to activate</Text>
+                        </View>
                       </View>
+                      <Switch value={voiceActivation} onValueChange={setVoiceActivation} />
                     </View>
-                    <Switch value={voiceActivation} onValueChange={setVoiceActivation} />
                   </View>
                 </View>
               </View>
-            </View>
+            )}
 
             {/* Pinterest Integration */}
             <View className="mb-6">

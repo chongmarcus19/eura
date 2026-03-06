@@ -560,32 +560,38 @@ def get_top_partners(
         if layer:
             cursor.execute("""
                 SELECT
-                    CASE WHEN item_a_id = %s::uuid THEN item_b_id ELSE item_a_id END AS partner_id,
-                    CASE WHEN item_a_id = %s::uuid THEN layer_b   ELSE layer_a   END AS partner_layer,
-                    composite_score
-                FROM item_compatibility
-                WHERE (item_a_id = %s::uuid OR item_b_id = %s::uuid)
-                  AND user_id = %s::uuid
+                    CASE WHEN ic.item_a_id = %s::uuid THEN ic.item_b_id ELSE ic.item_a_id END AS partner_id,
+                    CASE WHEN ic.item_a_id = %s::uuid THEN ic.layer_b   ELSE ic.layer_a   END AS partner_layer,
+                    ic.composite_score
+                FROM item_compatibility ic
+                JOIN closet_items ci
+                  ON ci.item_id = CASE WHEN ic.item_a_id = %s::uuid THEN ic.item_b_id ELSE ic.item_a_id END
+                WHERE (ic.item_a_id = %s::uuid OR ic.item_b_id = %s::uuid)
+                  AND ic.user_id = %s::uuid
+                  AND ci.lifecycle_state = 'ACTIVE'
                   AND (
-                    (item_a_id = %s::uuid AND layer_b = %s)
-                    OR (item_b_id = %s::uuid AND layer_a = %s)
+                    (ic.item_a_id = %s::uuid AND ic.layer_b = %s)
+                    OR (ic.item_b_id = %s::uuid AND ic.layer_a = %s)
                   )
-                ORDER BY composite_score DESC
+                ORDER BY ic.composite_score DESC
                 LIMIT %s
-            """, (item_id, item_id, item_id, item_id, user_id,
+            """, (item_id, item_id, item_id, item_id, item_id, user_id,
                   item_id, layer, item_id, layer, k))
         else:
             cursor.execute("""
                 SELECT
-                    CASE WHEN item_a_id = %s::uuid THEN item_b_id ELSE item_a_id END AS partner_id,
-                    CASE WHEN item_a_id = %s::uuid THEN layer_b   ELSE layer_a   END AS partner_layer,
-                    composite_score
-                FROM item_compatibility
-                WHERE (item_a_id = %s::uuid OR item_b_id = %s::uuid)
-                  AND user_id = %s::uuid
-                ORDER BY composite_score DESC
+                    CASE WHEN ic.item_a_id = %s::uuid THEN ic.item_b_id ELSE ic.item_a_id END AS partner_id,
+                    CASE WHEN ic.item_a_id = %s::uuid THEN ic.layer_b   ELSE ic.layer_a   END AS partner_layer,
+                    ic.composite_score
+                FROM item_compatibility ic
+                JOIN closet_items ci
+                  ON ci.item_id = CASE WHEN ic.item_a_id = %s::uuid THEN ic.item_b_id ELSE ic.item_a_id END
+                WHERE (ic.item_a_id = %s::uuid OR ic.item_b_id = %s::uuid)
+                  AND ic.user_id = %s::uuid
+                  AND ci.lifecycle_state = 'ACTIVE'
+                ORDER BY ic.composite_score DESC
                 LIMIT %s
-            """, (item_id, item_id, item_id, item_id, user_id, k))
+            """, (item_id, item_id, item_id, item_id, item_id, user_id, k))
 
         rows = cursor.fetchall()
 
@@ -624,18 +630,26 @@ def get_compatible_items(
         cursor = conn.cursor()
         cursor.execute("""
             SELECT
-                CASE WHEN item_a_id = ANY(%s::uuid[]) THEN item_b_id ELSE item_a_id END AS candidate_id,
-                AVG(composite_score) AS avg_score,
-                COUNT(*) AS pair_count
-            FROM item_compatibility
-            WHERE (item_a_id = ANY(%s::uuid[]) OR item_b_id = ANY(%s::uuid[]))
-              AND user_id = %s::uuid
-              AND (
-                (item_a_id = ANY(%s::uuid[]) AND layer_b = %s)
-                OR (item_b_id = ANY(%s::uuid[]) AND layer_a = %s)
-              )
-            GROUP BY candidate_id
-            ORDER BY avg_score DESC
+                sub.candidate_id,
+                sub.avg_score,
+                sub.pair_count
+            FROM (
+                SELECT
+                    CASE WHEN ic.item_a_id = ANY(%s::uuid[]) THEN ic.item_b_id ELSE ic.item_a_id END AS candidate_id,
+                    AVG(ic.composite_score) AS avg_score,
+                    COUNT(*) AS pair_count
+                FROM item_compatibility ic
+                WHERE (ic.item_a_id = ANY(%s::uuid[]) OR ic.item_b_id = ANY(%s::uuid[]))
+                  AND ic.user_id = %s::uuid
+                  AND (
+                    (ic.item_a_id = ANY(%s::uuid[]) AND ic.layer_b = %s)
+                    OR (ic.item_b_id = ANY(%s::uuid[]) AND ic.layer_a = %s)
+                  )
+                GROUP BY candidate_id
+            ) sub
+            JOIN closet_items ci ON ci.item_id = sub.candidate_id
+            WHERE ci.lifecycle_state = 'ACTIVE'
+            ORDER BY sub.avg_score DESC
             LIMIT %s
         """, (item_ids, item_ids, item_ids, user_id,
               item_ids, target_layer, item_ids, target_layer, k))

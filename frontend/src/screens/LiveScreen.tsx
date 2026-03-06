@@ -8,6 +8,7 @@ import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, RotateCcw, 
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS } from 'react-native-reanimated';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import { format } from 'date-fns';
+import { FeatureFlags } from '../config/featureFlags';
 import * as ImagePicker from 'expo-image-picker';
 import { MiraOrb } from '../components/MiraOrb';
 import { CalendarGrid } from '../components/CalendarGrid';
@@ -90,7 +91,7 @@ export function LiveScreen() {
   // Camera facing derived from LiveKit's isFrontCamera (single source of truth)
 
   // Feature flag: disable VideoView if it causes issues
-  const USE_LIVEKIT_VIDEO = true; // Set to false to disable VideoView completely
+  const USE_LIVEKIT_VIDEO = FeatureFlags.USE_LIVEKIT_VIDEO;
 
   // LiveKit integration
   const {

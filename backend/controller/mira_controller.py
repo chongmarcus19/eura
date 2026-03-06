@@ -26,6 +26,7 @@ from controller.response_formatter import (
     format_outfit_generation_response,
     format_complementary_response,
     format_closet_action_response,
+    format_item_info_response,
     format_error_response,
     format_general_chat_response,
     select_reasoning_tier,
@@ -3085,14 +3086,65 @@ Respond in JSON format:
         context: Dict
     ) -> Dict:
         """Handle: "Remove that item from my closet" """
-        
-        # TODO: Implement closet removal
-        response_text = format_closet_action_response('remove', True, None)
-        
-        return {
-            'response': response_text,
-            'data': {'success': True}
-        }
+        import re
+        try:
+            item_desc = params.get('seed_item')
+            if not isinstance(item_desc, str) or not item_desc:
+                item_desc = re.sub(
+                    r'^(remove|delete|get rid of|throw away|toss)\s+(my\s+|the\s+|that\s+)?',
+                    '', user_input, flags=re.IGNORECASE
+                ).strip() or user_input
+
+            resolved = await self._resolve_items_by_name([item_desc])
+            item = resolved[0] if resolved else None
+
+            if not item:
+                return {
+                    'response': format_error_response('item_not_found'),
+                    'data': {'success': False, 'reason': 'not_found'}
+                }
+
+            item_id = str(item['item_id'])
+            current_state = item.get('lifecycle_state', 'ACTIVE')
+
+            if current_state == 'REMOVED':
+                return {
+                    'response': "That item has already been removed from your closet.",
+                    'data': {'success': True, 'item_id': item_id, 'already_removed': True}
+                }
+
+            try:
+                # Both transitions in a single transaction to avoid OFFBOARDING limbo
+                # if the second call fails. State machine: ACTIVE/ARCHIVED -> OFFBOARDING -> REMOVED.
+                with self.db.get_connection() as conn:
+                    cursor = conn.cursor()
+                    if current_state in ('ACTIVE', 'ARCHIVED'):
+                        cursor.execute(
+                            "UPDATE closet_items SET lifecycle_state = 'OFFBOARDING' WHERE item_id = %s",
+                            (item_id,)
+                        )
+                    cursor.execute(
+                        "UPDATE closet_items SET lifecycle_state = 'REMOVED' WHERE item_id = %s",
+                        (item_id,)
+                    )
+            except Exception as e:
+                logger.warning(f"Lifecycle transition failed for {item_id[:8]}: {e}")
+                return {
+                    'response': format_closet_action_response('remove', False, None),
+                    'data': {'success': False, 'reason': 'transition_error'}
+                }
+
+            response_text = format_closet_action_response('remove', True, item)
+            return {
+                'response': response_text,
+                'data': {'success': True, 'item_id': item_id}
+            }
+        except Exception as e:
+            logger.error(f"Closet removal failed: {e}", exc_info=True)
+            return {
+                'response': format_closet_action_response('remove', False, None),
+                'data': {'success': False, 'reason': 'error'}
+            }
     
     async def _handle_item_info_request(
         self,
@@ -3101,12 +3153,43 @@ Respond in JSON format:
         context: Dict
     ) -> Dict:
         """Handle: "Tell me more about that hoodie" """
-        
-        # TODO: Implement item info retrieval
-        return {
-            'response': "I can provide more details about items! This feature is coming soon.",
-            'data': None
-        }
+        import re
+        try:
+            item_desc = params.get('seed_item')
+            if not isinstance(item_desc, str) or not item_desc:
+                item_desc = re.sub(
+                    r'^(tell me about|what about|info on|details on|describe)\s+(my\s+|the\s+)?',
+                    '', user_input, flags=re.IGNORECASE
+                ).strip() or user_input
+
+            resolved = await self._resolve_items_by_name([item_desc])
+            item = resolved[0] if resolved else None
+
+            if not item:
+                return {
+                    'response': format_error_response('item_not_found'),
+                    'data': None
+                }
+
+            response_text = format_item_info_response(item)
+            return {
+                'response': response_text,
+                'data': {
+                    'item_id': str(item['item_id']),
+                    'item': {
+                        'name': item.get('name'),
+                        'category': item.get('category'),
+                        'color': item.get('color'),
+                        'semantic_data': item.get('semantic_data', {}),
+                    }
+                }
+            }
+        except Exception as e:
+            logger.error(f"Item info request failed: {e}", exc_info=True)
+            return {
+                'response': format_error_response('api_error'),
+                'data': None
+            }
     
     async def _handle_show_closet(
         self,

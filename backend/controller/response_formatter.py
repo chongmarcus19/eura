@@ -474,6 +474,47 @@ def format_closet_action_response(action: str, success: bool, item_data: Optiona
     return "Done!"
 
 
+def format_item_info_response(item_data: Dict) -> str:
+    """Convert item data to a natural-language info summary."""
+    semantic = item_data.get('semantic_data', {}) or {}
+    display_name = semantic.get('display_name') or item_data.get('name', 'item')
+
+    parts = [f"Here's what I know about your {display_name}:"]
+    details = []
+
+    category = item_data.get('category', '').replace('_', ' ')
+    if category:
+        details.append(f"Category: {category}")
+
+    color = item_data.get('color', '') or semantic.get('color', '')
+    if color:
+        details.append(f"Color: {color}")
+
+    style = item_data.get('style', '')
+    if style:
+        details.append(f"Style: {style}")
+
+    material = semantic.get('material', '')
+    if material:
+        details.append(f"Material: {material}")
+
+    brand = item_data.get('brand', '')
+    if brand:
+        details.append(f"Brand: {brand}")
+
+    wear_count = item_data.get('wear_count') or 0
+    if wear_count > 0:
+        details.append(f"Worn {wear_count} time{'s' if wear_count != 1 else ''}")
+
+    if item_data.get('is_favorite'):
+        details.append("Marked as favorite")
+
+    if details:
+        parts.append('\n'.join(f"  \u2022 {d}" for d in details))
+
+    return '\n'.join(parts)
+
+
 def format_error_response(error_type: str, context: Optional[Dict] = None) -> str:
     """
     Convert error types to friendly user messages with actionable guidance.

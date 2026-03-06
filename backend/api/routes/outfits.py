@@ -1102,27 +1102,39 @@ async def randomize_outfit(
             if not i.get('last_worn_date') or i['last_worn_date'] < cutoff_date
         ]
     
-    # Group by category
-    tops = [i for i in filtered_items if i.get('category', '').lower() in ['top', 'top', 'shirt']]
-    bottoms = [i for i in filtered_items if i.get('category', '').lower() in ['pants', 'bottoms', 'jeans', 'skirt']]
-    
-    if not tops or not bottoms:
+    # Group by canonical category (clothing_taxonomy.py: top, pants, skirt, dress, shoes, bag, accessories)
+    tops = [i for i in filtered_items if i.get('category') == 'top']
+    bottoms = [i for i in filtered_items if i.get('category') in ('pants', 'skirt')]
+    dresses = [i for i in filtered_items if i.get('category') == 'dress']
+    shoes = [i for i in filtered_items if i.get('category') == 'shoes']
+    accessories = [i for i in filtered_items if i.get('category') == 'accessories']
+
+    # Required slots: top + bottom, OR dress
+    outfit_items = []
+    if dresses and (not tops or not bottoms or random.random() < 0.3):
+        outfit_items.append(random.choice(dresses))
+    elif tops and bottoms:
+        outfit_items.append(random.choice(tops))
+        outfit_items.append(random.choice(bottoms))
+    else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Not enough items for a random outfit"
         )
-    
-    # Pick random items
-    top = random.choice(tops)
-    bottom = random.choice(bottoms)
-    
+
+    # Optional slots: shoes and accessories when available
+    if shoes:
+        outfit_items.append(random.choice(shoes))
+    if accessories:
+        outfit_items.append(random.choice(accessories))
+
     # Create response
     outfit_response = {
         "id": str(uuid.uuid4()),
         "userId": current_user["user_id"],
         "name": "Random Outfit",
-        "items": [item_to_response(top), item_to_response(bottom)],
-        "itemIds": [str(top['item_id']), str(bottom['item_id'])],
+        "items": [item_to_response(i) for i in outfit_items],
+        "itemIds": [str(i['item_id']) for i in outfit_items],
         "occasion": occasion,
         "season": season,
         "isGenerated": True,
