@@ -288,6 +288,12 @@ async def connect_pinterest(
         logger.info(f"[Pinterest Connect] Auth URL generated for user {user_id}")
         return {"success": True, "data": {"auth_url": auth_url, "state": state}, "error": None}
 
+    except RuntimeError as e:
+        logger.error(f"[Pinterest Connect] Config error: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Pinterest integration is misconfigured. Please contact support.",
+        )
     except PinterestOAuthError as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
