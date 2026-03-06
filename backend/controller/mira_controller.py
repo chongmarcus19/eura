@@ -451,9 +451,9 @@ class MiraController:
                 '- "fact": Personal facts relevant to styling ("I\'m 5\'8", "I work in finance", "I live in NYC")\n'
                 '- "feedback": Reaction to Eura\'s suggestions ("I liked that outfit", "Too formal for me")\n\n'
                 f"CONVERSATION:\n{conversation_text}\n\n"
-                "Return a JSON array of memories found (empty array if none):\n"
-                '[{"type": "preference|event|fact|feedback", "content": "...", '
-                '"metadata": {"event_date": "YYYY-MM-DD"}}]\n\n'
+                'Return a JSON object with a "memories" array (empty array if none):\n'
+                '{"memories": [{"type": "preference|event|fact|feedback", "content": "...", '
+                '"metadata": {"event_date": "YYYY-MM-DD"}}]}\n\n'
                 "metadata.event_date is ONLY for event type when a specific date is mentioned. "
                 "Omit metadata otherwise. Keep content concise (one sentence max)."
             )
@@ -3782,12 +3782,12 @@ Respond in JSON format:
                     cursor = conn.cursor()
                     if current_state in ('ACTIVE', 'ARCHIVED'):
                         cursor.execute(
-                            "UPDATE closet_items SET lifecycle_state = 'OFFBOARDING' WHERE item_id = %s",
-                            (item_id,)
+                            "UPDATE closet_items SET lifecycle_state = 'OFFBOARDING' WHERE item_id = %s AND user_id = %s",
+                            (item_id, self.user_id)
                         )
                     cursor.execute(
-                        "UPDATE closet_items SET lifecycle_state = 'REMOVED' WHERE item_id = %s",
-                        (item_id,)
+                        "UPDATE closet_items SET lifecycle_state = 'REMOVED' WHERE item_id = %s AND user_id = %s",
+                        (item_id, self.user_id)
                     )
             except Exception as e:
                 logger.warning(f"Lifecycle transition failed for {item_id[:8]}: {e}")

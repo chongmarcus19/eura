@@ -955,3 +955,92 @@ class TestCompatibilityDeletedItemFilter:
         source = inspect.getsource(get_top_partners)
         assert "JOIN closet_items" in source, "get_top_partners must JOIN closet_items to filter deleted items"
         assert "lifecycle_state" in source, "get_top_partners must filter by lifecycle_state"
+
+
+# ===================================================================
+# 16. CLOSET REMOVAL — user_id scoping
+# ===================================================================
+
+class TestClosetRemovalUserScoping:
+    """Validates that lifecycle transitions scope by user_id."""
+
+    def test_removal_sql_includes_user_id(self):
+        """Verify _handle_closet_removal scopes UPDATEs by user_id."""
+        import inspect
+        from controller.mira_controller import MiraController
+        source = inspect.getsource(MiraController._handle_closet_removal)
+        # Both the OFFBOARDING and REMOVED updates must include user_id
+        assert source.count("AND user_id = %s") >= 2, (
+            "Both lifecycle UPDATE statements must include AND user_id = %s"
+        )
+
+
+# ===================================================================
+# 17. ADD MEMORY — None guard
+# ===================================================================
+
+class TestAddMemoryNoneGuard:
+    """Tests that add_memory route returns 500 when model returns None."""
+
+    def _build_app(self, mock_memory_model):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from api.routes.memories import router
+
+        app = FastAPI()
+        app.include_router(router)
+
+        async def fake_user():
+            return {"user_id": _USER_ID, "email": "test@eura.style"}
+
+        from api.auth import get_current_user
+        app.dependency_overrides[get_current_user] = fake_user
+
+        with patch("api.routes.memories.memory_model", mock_memory_model):
+            yield TestClient(app)
+
+    def test_add_memory_none_returns_500(self):
+        mm = MagicMock()
+        mm.add_memory.return_value = None  # Simulates unexpected DB failure
+        for client in self._build_app(mm):
+            resp = client.post("/memories", json={
+                "memory_type": "preference",
+                "content": "Test memory",
+                "source": "conversation",
+            })
+            assert resp.status_code == 500
+
+
+# ===================================================================
+# 18. ITEM INFO HANDLER — basic structure
+# ===================================================================
+
+class TestItemInfoHandler:
+    """Tests that _handle_item_info_request exists and handles missing items."""
+
+    def test_handler_exists(self):
+        from controller.mira_controller import MiraController
+        assert hasattr(MiraController, '_handle_item_info_request')
+
+    def test_handler_checks_seed_item(self):
+        """Handler should handle missing seed_item gracefully."""
+        import inspect
+        from controller.mira_controller import MiraController
+        source = inspect.getsource(MiraController._handle_item_info_request)
+        assert "seed_item" in source, "Handler should check for seed_item param"
+
+
+# ===================================================================
+# 19. MART MUTABLE DEFAULT
+# ===================================================================
+
+class TestMartEventModel:
+    """Tests that MartEvent model handles metadata correctly."""
+
+    def test_metadata_default_not_shared(self):
+        """Two instances should not share the same default dict."""
+        from api.routes.mart import MartEvent
+        a = MartEvent(event_type="view", product_id="p1")
+        b = MartEvent(event_type="click", product_id="p2")
+        a.metadata["key"] = "value"
+        assert "key" not in b.metadata, "Mutable default must not be shared"

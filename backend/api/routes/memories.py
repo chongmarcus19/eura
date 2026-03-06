@@ -58,6 +58,12 @@ async def add_memory(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
+    if not memory:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to save memory",
+        )
+
     return {"success": True, "data": memory, "error": None}
 
 

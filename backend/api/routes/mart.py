@@ -17,7 +17,7 @@ from typing import Dict, Any, List
 
 from fastapi import APIRouter, HTTPException, status, Depends, Query, Body
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pathlib import Path
 import requests as http_requests
 import sys
@@ -595,7 +595,7 @@ class MartEvent(BaseModel):
     event_type: str
     product_id: str
     gap_id: str | None = None
-    metadata: Dict[str, Any] = {}
+    metadata: Dict[str, Any] = Field(default_factory=dict)
     timestamp: str | None = None
 
 
