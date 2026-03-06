@@ -891,7 +891,7 @@ export function LiveScreen() {
                 data={chatMessages}
                 renderItem={renderChatMessage}
                 keyExtractor={chatKeyExtractor}
-                contentContainerStyle={{ paddingTop: 12, paddingBottom: 128 }}
+                contentContainerStyle={{ paddingTop: 12, paddingBottom: 16 }}
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
                 ListEmptyComponent={
