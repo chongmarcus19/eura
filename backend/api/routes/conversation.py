@@ -96,7 +96,12 @@ def _extract_outfit_payload(data: Any) -> Optional[Dict[str, Any]]:
     candidates: List[Dict[str, Any]] = []
 
     if isinstance(data, dict):
-        candidates.append(data)
+        # Multi-outfit response: {'outfits': [outfit1, outfit2, ...], 'count': N}
+        # Expand each outfit into its own candidate so the first one gets displayed.
+        if "outfits" in data and isinstance(data["outfits"], list):
+            candidates.extend([o for o in data["outfits"] if isinstance(o, dict)])
+        else:
+            candidates.append(data)
     elif isinstance(data, list):
         candidates.extend([d for d in data if isinstance(d, dict)])
 

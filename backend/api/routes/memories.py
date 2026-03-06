@@ -37,7 +37,7 @@ async def get_memories(
         limit=limit,
     )
 
-    return {"success": True, "data": {"memories": memories, "count": len(memories)}}
+    return {"success": True, "data": {"memories": memories, "count": len(memories)}, "error": None}
 
 
 @router.post("", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
@@ -58,7 +58,7 @@ async def add_memory(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
-    return {"success": True, "data": memory}
+    return {"success": True, "data": memory, "error": None}
 
 
 @router.put("/{memory_id}", response_model=ApiResponse)
@@ -88,7 +88,7 @@ async def update_memory(
             detail="Memory not found or nothing to update",
         )
 
-    return {"success": True, "data": updated}
+    return {"success": True, "data": updated, "error": None}
 
 
 @router.delete("/{memory_id}", response_model=ApiResponse)
@@ -122,4 +122,4 @@ async def delete_memories_by_type(
 
     count = memory_model.delete_memories_by_type(current_user["user_id"], memory_type)
 
-    return {"success": True, "data": {"deleted_count": count}}
+    return {"success": True, "data": {"deleted_count": count}, "error": None}

@@ -1413,8 +1413,15 @@ class MiraController:
         # Detect item locking: "keep the pants", "keep those shoes"
         input_lower = user_input.lower()
         lock_patterns = ['keep the ', 'keep those ', 'keep my ', 'love the ', "don't change the "]
+        negated = any(neg in input_lower for neg in ["don't ", "do not ", "don\u2019t ", "not really ", "never "])
         current_outfit = self.state.last_suggested_outfit
-        if current_outfit and any(p in input_lower for p in lock_patterns):
+        # When negation is present, only "don't change the" is a valid lock (it's already negative).
+        # "I don't love the pants" should NOT lock the pants.
+        has_lock = (
+            (not negated and any(p in input_lower for p in lock_patterns))
+            or ("don't change the " in input_lower or "do not change the " in input_lower)
+        )
+        if current_outfit and has_lock:
             category_keywords = {
                 'top': ['shirt', 'top', 'hoodie', 'sweater', 'blouse', 'tee'],
                 'pants': ['pants', 'jeans', 'trousers', 'shorts', 'bottoms'],
@@ -2103,8 +2110,9 @@ class MiraController:
             return today + timedelta(days=1)
 
         # "next [day]" or just "[day]" — find next occurrence
+        # Use word boundaries to avoid "wed" matching "wedding", "fri" matching "friend", etc.
         for name, dow in day_names.items():
-            if name in text_lower:
+            if re.search(r'\b' + re.escape(name) + r'\b', text_lower):
                 days_ahead = dow - today.weekday()
                 if days_ahead <= 0:
                     days_ahead += 7

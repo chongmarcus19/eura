@@ -444,6 +444,12 @@ async def entrypoint(ctx: JobContext):
                                                     outfit_items = items
                                                     outfit_data = data_item  # Use this for score/reasoning
                                                     break
+                                    elif isinstance(outfit_data, dict) and 'outfits' in outfit_data:
+                                        # Multi-outfit response: {'outfits': [...], 'count': N}
+                                        # Display the first outfit for now
+                                        first_outfit = outfit_data['outfits'][0] if outfit_data['outfits'] else {}
+                                        outfit_items = first_outfit.get('items', []) or first_outfit.get('suggestions', [])
+                                        outfit_data = first_outfit
                                     else:
                                         # Single response - handle both 'items' (outfit generation) and 'suggestions' (complementary)
                                         outfit_items = outfit_data.get('items', []) or outfit_data.get('suggestions', [])

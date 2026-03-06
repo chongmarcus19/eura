@@ -364,8 +364,7 @@ export function useLiveKit(): UseLiveKitReturn {
     setIsFrontCamera(newFacing);
 
     if (!room) {
-      // No LiveKit session — just toggle local state so CameraView facing updates
-      setIsFrontCamera(prev => !prev);
+      // No LiveKit session — local state already toggled above, just return
       return;
     }
 
