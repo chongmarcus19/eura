@@ -516,13 +516,58 @@ export function LiveScreen() {
 
   const handleActionPress = useCallback(async (action: { type: string; label: string; payload: any }) => {
     if (isChatSending) return;
-    // Send the action label as a message so Eura can process the intent
+    // Skip outfit_preview — handled inline via onOutfitAction
+    if (action.type === 'outfit_preview') return;
     await sendChatMessage(action.label);
   }, [sendChatMessage, isChatSending]);
 
+  const handleOutfitAction = useCallback(async (action: 'save' | 'visualize', items: any[]) => {
+    if (!items || items.length === 0) return;
+    if (action === 'save') {
+      setIsSavingOutfit(true);
+      try {
+        const itemIds = items.map((item: any) => item.item_id);
+        const outfit = await outfitService.createOutfit({
+          name: `Eura's ${items[0]?.display_name || 'Outfit'}`,
+          itemIds,
+        });
+        setSavedOutfitId(outfit.id);
+        setSaveState('saved');
+      } catch (error: any) {
+        Alert.alert('Error', 'Failed to save outfit');
+      } finally {
+        setIsSavingOutfit(false);
+      }
+    } else if (action === 'visualize') {
+      setIsVisualizingOutfit(true);
+      try {
+        const itemIds = items.map((item: any) => item.item_id);
+        const result = await outfitService.visualizeOutfit({ itemIds });
+        if (result.success && result.image) {
+          setVisualizedImage(result.image);
+          // Show bottom sheet with the visualized image
+          setTextModeOutfit(items as OutfitItem[]);
+        } else {
+          Alert.alert('Error', result.error || 'Failed to visualize outfit');
+        }
+      } catch (error: any) {
+        Alert.alert('Error', error.message || 'Failed to visualize outfit');
+      } finally {
+        setIsVisualizingOutfit(false);
+      }
+    }
+  }, []);
+
   const renderChatMessage = useCallback(({ item }: { item: ChatMessage }) => (
-    <MessageBubble message={item} onSuggestionPress={handleSuggestionPress} onActionPress={handleActionPress} />
-  ), [handleSuggestionPress, handleActionPress]);
+    <MessageBubble
+      message={item}
+      onSuggestionPress={handleSuggestionPress}
+      onActionPress={handleActionPress}
+      onOutfitAction={handleOutfitAction}
+      outfitSaveState={saveState === 'idle' ? (isSavingOutfit ? 'saving' : 'idle') : saveState === 'saved' || saveState === 'scheduled' ? 'saved' : 'idle'}
+      isVisualizingOutfit={isVisualizingOutfit}
+    />
+  ), [handleSuggestionPress, handleActionPress, handleOutfitAction, saveState, isSavingOutfit, isVisualizingOutfit]);
 
   const chatKeyExtractor = useCallback((item: ChatMessage) => item.id, []);
 
@@ -541,8 +586,8 @@ export function LiveScreen() {
     return () => showSub.remove();
   }, [interactionMode, scrollChatToBottom]);
 
-  // Parse structured outfit attachments from text mode assistant responses.
-  // Shows outfit from the most recent assistant message, clears if none found.
+  // Clear stale text-mode outfit when new messages arrive without outfit data.
+  // Outfit items are rendered inline in MessageBubble — no bottom sheet auto-show.
   useEffect(() => {
     if (chatMessages.length === 0) return;
 
@@ -551,32 +596,13 @@ export function LiveScreen() {
       const msg = chatMessages[i];
       if (msg.role !== 'assistant') continue;
 
-      // If the latest assistant message has no attachments, clear stale outfit
-      if (!msg.attachments?.length) {
-        setTextModeOutfit(null);
-        return;
-      }
-
-      const outfitAttachment = msg.attachments.find(
+      // If the latest assistant message has no outfit attachment, clear stale state
+      const hasOutfit = msg.attachments?.some(
         (a: MessageAttachment) => a.type === 'outfit' && typeof a.data === 'string',
       );
-      if (!outfitAttachment?.data) {
+      if (!hasOutfit) {
         setTextModeOutfit(null);
-        return;
-      }
-
-      try {
-        const payload = JSON.parse(outfitAttachment.data);
-        const items = Array.isArray(payload?.items) ? payload.items : [];
-        if (items.length > 0) {
-          const valid = items.filter((it: any) => it.item_id);
-          setTextModeOutfit(valid.length > 0 ? (valid as OutfitItem[]) : null);
-        } else {
-          setTextModeOutfit(null);
-        }
-      } catch (e) {
-        console.warn('Failed to parse text-mode outfit attachment', e);
-        setTextModeOutfit(null);
+        resetSaveState();
       }
       return;
     }

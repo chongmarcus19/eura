@@ -374,11 +374,6 @@ async def send_message(
                 "type": "outfit",
                 "data": json.dumps(outfit_payload),
             }]
-            actions = [{
-                "type": "outfit_preview",
-                "label": "Open Outfit",
-                "payload": {"kind": "outfit_preview"},
-            }]
         
         # Handle fit preference prompt — surface options as tappable suggestions
         if not outfit_payload and isinstance(response_data, dict) and response_data.get('type') == 'fit_preference_prompt':
@@ -389,8 +384,8 @@ async def send_message(
                     for opt in options
                 ]
 
-        # Simple heuristic: if response contains outfit recommendations
-        if not actions and ("outfit" in response_text.lower() or "suggest" in response_text.lower()):
+        # Simple heuristic: if response contains outfit recommendations (text-only, no structured data)
+        if not actions and not outfit_payload and ("outfit" in response_text.lower() or "suggest" in response_text.lower()):
             actions = [{
                 "type": "show_outfit",
                 "label": "View Suggestions",

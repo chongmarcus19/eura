@@ -93,6 +93,7 @@ export function TextModeScreen() {
 
   const handleActionPress = useCallback(async (action: { type: string; label: string; payload: any }) => {
     if (isSending) return;
+    if (action.type === 'outfit_preview') return; // Handled inline
     await sendMessage(action.label);
   }, [sendMessage, isSending]);
 
