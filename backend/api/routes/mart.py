@@ -717,18 +717,24 @@ async def image_proxy(
     cache_path = IMAGE_CACHE_DIR / cache_key
     meta_path = IMAGE_CACHE_DIR / f"{cache_key}.meta"
 
-    # Serve from cache if fresh
-    if cache_path.exists() and meta_path.exists():
-        age = time.time() - cache_path.stat().st_mtime
-        if age < IMAGE_CACHE_TTL:
-            content_type = meta_path.read_text().strip() or "image/jpeg"
-            return Response(
-                content=cache_path.read_bytes(),
-                media_type=content_type,
-                headers={"Cache-Control": "public, max-age=86400"},
-            )
+    # Serve from cache if fresh (file IO off event loop)
+    def _read_cache():
+        if cache_path.exists() and meta_path.exists():
+            age = time.time() - cache_path.stat().st_mtime
+            if age < IMAGE_CACHE_TTL:
+                ct = meta_path.read_text().strip() or "image/jpeg"
+                return cache_path.read_bytes(), ct
+        return None, None
 
-    # Download with streaming size limit
+    cached_bytes, cached_ct = await asyncio.to_thread(_read_cache)
+    if cached_bytes is not None:
+        return Response(
+            content=cached_bytes,
+            media_type=cached_ct,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    # Download with streaming size limit (already off event loop)
     try:
         def _download():
             with http_requests.get(url, timeout=8, stream=True, headers={
@@ -759,11 +765,14 @@ async def image_proxy(
         if image_bytes is None:
             raise HTTPException(status_code=502, detail="Upstream image unavailable")
 
-        # Atomic cache write (tmp → rename to avoid partial reads)
-        tmp_path = cache_path.with_suffix(".tmp")
-        tmp_path.write_bytes(image_bytes)
-        tmp_path.rename(cache_path)
-        meta_path.write_text(content_type)
+        # Atomic cache write off event loop (tmp → rename to avoid partial reads)
+        def _write_cache():
+            tmp = cache_path.with_suffix(".tmp")
+            tmp.write_bytes(image_bytes)
+            tmp.rename(cache_path)
+            meta_path.write_text(content_type)
+
+        await asyncio.to_thread(_write_cache)
 
         # Periodic cache eviction (~1% of requests, non-blocking)
         import random

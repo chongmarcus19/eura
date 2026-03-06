@@ -298,10 +298,19 @@ class RateLimiter:
     def _db_check(self, db, key: str, limit: int, window_seconds: int) -> Tuple[bool, int, int]:
         now = datetime.now(timezone.utc)
         window_start = now - timedelta(seconds=window_seconds)
+        bucket_ts = now.replace(microsecond=0)
 
         with db.get_connection() as conn:
             cursor = conn.cursor()
-            # Clean old buckets for this key
+
+            # Advisory lock on key hash prevents concurrent requests from
+            # racing between the count check and the upsert. Released
+            # automatically when the transaction commits.
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtext(%s))", (key,)
+            )
+
+            # Clean old buckets
             cursor.execute(
                 "DELETE FROM rate_limit_buckets WHERE key = %s AND bucket_ts < %s",
                 (key, window_start),
@@ -324,8 +333,7 @@ class RateLimiter:
                 reset_time = int((oldest + timedelta(seconds=window_seconds) - now).total_seconds()) if oldest else window_seconds
                 return True, 0, max(reset_time, 1)
 
-            # Upsert into current-second bucket
-            bucket_ts = now.replace(microsecond=0)
+            # Upsert into current-second bucket (still under advisory lock)
             cursor.execute(
                 "INSERT INTO rate_limit_buckets (key, bucket_ts, hit_count) "
                 "VALUES (%s, %s, 1) "

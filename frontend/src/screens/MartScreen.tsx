@@ -48,7 +48,8 @@ function MartImage({
   style?: any;
   [key: string]: any;
 }) {
-  const [useProxy, setUseProxy] = useState(isProxyAvailable);
+  const token = getAccessToken();
+  const [useProxy, setUseProxy] = useState(isProxyAvailable() && token != null);
   const src = useProxy
     ? `${API_BASE_URL}/mart/image-proxy?url=${encodeURIComponent(url)}`
     : url;
@@ -57,7 +58,7 @@ function MartImage({
     <Image
       source={{
         uri: src,
-        headers: useProxy ? { Authorization: `Bearer ${getAccessToken()}` } : undefined,
+        headers: useProxy ? { Authorization: `Bearer ${token}` } : undefined,
       }}
       style={style}
       contentFit="cover"
