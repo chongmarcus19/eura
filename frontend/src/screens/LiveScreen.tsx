@@ -865,7 +865,7 @@ export function LiveScreen() {
 
         {/* ===== TEXT MODE UI ===== */}
         {interactionMode === 'text' && (
-          <View style={{ flex: 1, backgroundColor: '#000000', marginTop: 120 }}>
+          <View style={{ flex: 1, backgroundColor: '#000000' }}>
             {/* Error banner */}
             {conversationError && (
               <TouchableOpacity
@@ -884,14 +884,14 @@ export function LiveScreen() {
             <KeyboardAvoidingView
               style={{ flex: 1, backgroundColor: '#000000' }}
               behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-              keyboardVerticalOffset={Platform.OS === 'ios' ? 130 : 0}
+              keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
             >
               <FlatList
                 ref={chatListRef}
                 data={chatMessages}
                 renderItem={renderChatMessage}
                 keyExtractor={chatKeyExtractor}
-                contentContainerStyle={{ paddingTop: 12, paddingBottom: 16 }}
+                contentContainerStyle={{ paddingTop: 80, paddingBottom: 16 }}
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
                 ListEmptyComponent={
