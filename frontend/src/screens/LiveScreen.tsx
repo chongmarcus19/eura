@@ -866,6 +866,8 @@ export function LiveScreen() {
         {/* ===== TEXT MODE UI ===== */}
         {interactionMode === 'text' && (
           <View style={{ flex: 1, backgroundColor: '#000000' }}>
+            {/* Header spacer — solid background behind the absolutely-positioned buttons */}
+            <View style={{ height: 110, backgroundColor: '#000000' }} />
             {/* Error banner */}
             {conversationError && (
               <TouchableOpacity
@@ -891,7 +893,7 @@ export function LiveScreen() {
                 data={chatMessages}
                 renderItem={renderChatMessage}
                 keyExtractor={chatKeyExtractor}
-                contentContainerStyle={{ paddingTop: 80, paddingBottom: 16 }}
+                contentContainerStyle={{ paddingTop: 8, paddingBottom: 16 }}
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
                 ListEmptyComponent={
