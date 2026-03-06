@@ -68,6 +68,12 @@ async def update_memory(
     current_user: dict = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Update an existing memory's content, confidence, or metadata."""
+    if request.content is None and request.confidence is None and request.metadata is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one of content, confidence, or metadata must be provided",
+        )
+
     updated = memory_model.update_memory(
         memory_id=memory_id,
         user_id=current_user["user_id"],

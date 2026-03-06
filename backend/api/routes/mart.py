@@ -731,26 +731,24 @@ async def image_proxy(
     # Download with streaming size limit
     try:
         def _download():
-            resp = http_requests.get(url, timeout=8, stream=True, headers={
+            with http_requests.get(url, timeout=8, stream=True, headers={
                 "User-Agent": "Mozilla/5.0 (compatible; MiraBot/1.0)",
-            })
-            if resp.status_code != 200:
-                return None, None, "upstream_error"
+            }) as resp:
+                if resp.status_code != 200:
+                    return None, None, "upstream_error"
 
-            ct = resp.headers.get("Content-Type", "image/jpeg").split(";")[0].strip()
-            if ct not in ALLOWED_CONTENT_TYPES:
-                resp.close()
-                return None, None, "bad_type"
+                ct = resp.headers.get("Content-Type", "image/jpeg").split(";")[0].strip()
+                if ct not in ALLOWED_CONTENT_TYPES:
+                    return None, None, "bad_type"
 
-            chunks = []
-            total = 0
-            for chunk in resp.iter_content(chunk_size=65536):
-                total += len(chunk)
-                if total > MAX_IMAGE_BYTES:
-                    resp.close()
-                    return None, None, "too_large"
-                chunks.append(chunk)
-            return b"".join(chunks), ct, "ok"
+                chunks = []
+                total = 0
+                for chunk in resp.iter_content(chunk_size=65536):
+                    total += len(chunk)
+                    if total > MAX_IMAGE_BYTES:
+                        return None, None, "too_large"
+                    chunks.append(chunk)
+                return b"".join(chunks), ct, "ok"
 
         image_bytes, content_type, dl_status = await asyncio.to_thread(_download)
 
