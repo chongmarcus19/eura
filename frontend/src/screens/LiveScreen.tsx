@@ -6,7 +6,7 @@ import { Camera, CameraView } from 'expo-camera';
 import { Track } from 'livekit-client';
 import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, RotateCcw, Calendar, MessageCircle, ImagePlus } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS } from 'react-native-reanimated';
-import { GestureDetector, Gesture } from 'react-native-gesture-handler';
+import { GestureDetector, Gesture, Directions } from 'react-native-gesture-handler';
 import { format } from 'date-fns';
 import * as ImagePicker from 'expo-image-picker';
 import { MiraOrb } from '../components/MiraOrb';
@@ -484,6 +484,19 @@ export function LiveScreen() {
     }
   }, [connectionStatus, room]);
 
+  // Swipe left/right to switch between voice and text mode
+  const swipeToText = Gesture.Fling()
+    .direction(Directions.LEFT)
+    .onEnd(() => {
+      runOnJS(switchToTextMode)();
+    });
+  const swipeToVoice = Gesture.Fling()
+    .direction(Directions.RIGHT)
+    .onEnd(() => {
+      runOnJS(switchToVoiceMode)();
+    });
+  const modeSwipeGesture = Gesture.Race(swipeToText, swipeToVoice);
+
   // --- Text mode chat handlers ---
   const handleChatSend = useCallback(async () => {
     const text = chatInputText.trim();
@@ -771,6 +784,7 @@ export function LiveScreen() {
           </View>
         </GestureDetector>}
 
+      <GestureDetector gesture={modeSwipeGesture}>
       <SafeAreaView
         className="flex-1"
         pointerEvents="box-none"
@@ -1667,6 +1681,7 @@ export function LiveScreen() {
           </Animated.View>
         )}
       </SafeAreaView>
+      </GestureDetector>
     </View>
     </View>
   );
