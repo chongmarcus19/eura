@@ -1659,6 +1659,19 @@ class MiraController:
 
         input_lower = user_input.lower()
 
+        # --- Check for REDO request: "redo", "actually put it back", "nevermind" ---
+        redo_keywords = ['redo', 'actually put it back', 'actually i liked', 'nevermind undo']
+        is_redo = any(kw in input_lower for kw in redo_keywords)
+
+        if is_redo:
+            redo_swap = self.state.pop_redo()
+            if redo_swap:
+                return await self._apply_item_swap(
+                    current_outfit, redo_swap['category'],
+                    redo_swap['new_item_id'], redo_swap['new_item_name'],
+                    is_undo=False,  # This is a forward action, not another undo
+                )
+
         # --- Check for UNDO request: "bring back the blue", "undo", "go back" ---
         undo_keywords = ['bring back', 'undo', 'revert', 'go back to the', 'put back the', 'restore']
         is_undo = any(kw in input_lower for kw in undo_keywords)
@@ -1818,14 +1831,15 @@ class MiraController:
 
         updated_outfit = {**current_outfit, 'items': updated_items}
 
-        # Record swap for undo (skip if this IS an undo)
-        if not is_undo and old_item:
+        # Record swap (undo pushes to redo stack, normal swap clears it)
+        if old_item:
             self.state.record_item_swap(
                 category=category,
                 old_item_id=old_item.get('item_id', ''),
                 new_item_id=new_item_id,
                 old_item_name=old_item.get('name', ''),
                 new_item_name=new_item_name,
+                is_undo=is_undo,
             )
 
         # Update session state

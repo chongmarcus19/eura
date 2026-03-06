@@ -267,6 +267,13 @@ class SessionState:
     MAX_SWAP_HISTORY: int = field(default=10, init=False)
     """Maximum item swaps to keep for undo"""
 
+    redo_stack: List[Dict] = field(default_factory=list)
+    """
+    Stack of undone swaps available for redo.
+    Pushed when an undo occurs, popped on redo.
+    Cleared when a new (non-undo) swap is recorded.
+    """
+
     # ============================================
     # OUTCOME TRACKING STATE
     # ============================================
@@ -497,6 +504,7 @@ class SessionState:
             self.last_suggested_outfit = None  # Clear synced outfit too
             self.locked_items = []
             self.item_swap_history = []
+            self.redo_stack = []
         
         logger.info(f"Flow transition: {previous_flow.value} -> {flow.value}")
         self.touch()
@@ -631,19 +639,40 @@ class SessionState:
         new_item_id: str,
         old_item_name: str = "",
         new_item_name: str = "",
+        is_undo: bool = False,
     ):
-        """Record an individual item swap for undo capability."""
+        """Record an individual item swap for undo capability.
+
+        When is_undo=True the swap is pushed onto the redo stack instead of
+        clearing it, so the user can say "redo" to reverse the undo.
+        """
         from datetime import datetime
-        if len(self.item_swap_history) >= self.MAX_SWAP_HISTORY:
-            self.item_swap_history.pop(0)
-        self.item_swap_history.append({
+        swap = {
             'category': category,
             'old_item_id': old_item_id,
             'new_item_id': new_item_id,
             'old_item_name': old_item_name,
             'new_item_name': new_item_name,
             'timestamp': datetime.now(),
-        })
+        }
+        if len(self.item_swap_history) >= self.MAX_SWAP_HISTORY:
+            self.item_swap_history.pop(0)
+        self.item_swap_history.append(swap)
+
+        if is_undo:
+            # Push the *reverse* onto redo so redo re-applies the original swap
+            self.redo_stack.append({
+                'category': category,
+                'old_item_id': new_item_id,   # after undo, "old" is the restored item
+                'new_item_id': old_item_id,    # "new" is the item we undid away from
+                'old_item_name': new_item_name,
+                'new_item_name': old_item_name,
+                'timestamp': datetime.now(),
+            })
+        else:
+            # Any new manual swap invalidates the redo stack
+            self.redo_stack.clear()
+
         logger.debug(f"Recorded swap: {old_item_name or old_item_id} -> {new_item_name or new_item_id}")
 
     def get_last_swap_for_category(self, category: str) -> Optional[Dict]:
@@ -652,6 +681,10 @@ class SessionState:
             if swap['category'] == category:
                 return swap
         return None
+
+    def pop_redo(self) -> Optional[Dict]:
+        """Pop the most recent undone swap for redo. Returns None if empty."""
+        return self.redo_stack.pop() if self.redo_stack else None
 
     def has_active_generation(self) -> bool:
         """
