@@ -71,6 +71,7 @@ export function LiveScreen() {
     clearError: clearConversationError,
   } = useConversation();
   const [chatInputText, setChatInputText] = useState('');
+  const [chatAttachment, setChatAttachment] = useState<{ uri: string; base64: string } | null>(null);
   const chatListRef = useRef<FlatList>(null);
   const hasStartedConversation = useRef(false);
   const [textModeOutfit, setTextModeOutfit] = useState<OutfitItem[] | null>(null);
@@ -486,13 +487,18 @@ export function LiveScreen() {
   // --- Text mode chat handlers ---
   const handleChatSend = useCallback(async () => {
     const text = chatInputText.trim();
-    if (!text) return;
+    if (!text && !chatAttachment) return;
+
+    const attachments = chatAttachment
+      ? [{ type: 'image' as const, data: chatAttachment.base64 }]
+      : undefined;
 
     setChatInputText('');
-    await sendChatMessage(text);
-  }, [chatInputText, sendChatMessage]);
+    setChatAttachment(null);
+    await sendChatMessage(text || 'What do you think of this?', attachments);
+  }, [chatInputText, chatAttachment, sendChatMessage]);
 
-  // Shared gallery picker — adds to filmstrip (works in both modes)
+  // Gallery picker for voice mode — adds to filmstrip
   const handlePickFromGallery = useCallback(async () => {
     if (!addMode.canCapture) return;
     try {
@@ -508,6 +514,26 @@ export function LiveScreen() {
       setChatError('Could not open photo library — check permissions');
     }
   }, [addMode.canCapture, addMode.addPhoto, setChatError]);
+
+  // Gallery picker for text mode — attaches to message (ChatGPT-style)
+  const handleChatAttach = useCallback(async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        base64: true,
+        quality: 0.8,
+      });
+      if (result.canceled) return;
+      const asset = result.assets?.[0];
+      if (!asset?.base64) {
+        setChatError('Selected image could not be processed. Try another photo.');
+        return;
+      }
+      setChatAttachment({ uri: asset.uri, base64: asset.base64 });
+    } catch {
+      setChatError('Could not open photo library — check permissions');
+    }
+  }, [setChatError]);
 
   const handleSuggestionPress = useCallback(async (label: string) => {
     if (isChatSending) return;
@@ -886,9 +912,9 @@ export function LiveScreen() {
                 value={chatInputText}
                 onChangeText={setChatInputText}
                 onSend={handleChatSend}
-                onAttach={handlePickFromGallery}
-                attachment={null}
-                onRemoveAttachment={() => {}}
+                onAttach={handleChatAttach}
+                attachment={chatAttachment}
+                onRemoveAttachment={() => setChatAttachment(null)}
                 isSending={isChatSending}
                 bottomInset={insets.bottom}
                 onFocusInput={() => scrollChatToBottom(false)}
