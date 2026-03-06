@@ -88,12 +88,8 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
 
         {/* Inline outfit card */}
         {outfitItems.length > 0 && (
-          <View style={{ marginTop: message.content ? 12 : 0 }}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 8 }}
-            >
+          <View style={{ marginTop: message.content ? 12 : 0, flexShrink: 1 }}>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
               {outfitItems.map((item, index) => (
                 <View
                   key={`${item.item_id}-${index}`}
@@ -134,7 +130,7 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
                   </Text>
                 </View>
               ))}
-            </ScrollView>
+            </View>
 
             {/* Inline action buttons */}
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
