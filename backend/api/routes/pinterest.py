@@ -375,7 +375,6 @@ async def pinterest_callback(
                     UPDATE users SET pinterest_connected_at = NOW()
                     WHERE user_id = %s AND pinterest_connected_at IS NULL
                 """, (user_id,))
-                conn.commit()
         except Exception as e:
             logger.warning(f"[Pinterest Callback] Could not stamp pinterest_connected_at: {e}")
 
@@ -384,10 +383,10 @@ async def pinterest_callback(
 
     except PinterestOAuthError as e:
         logger.error(f"[Pinterest Callback] OAuth exchange failed: {e.message}")
-        return _callback_error_html(f"OAuth failed: {e.message}")
+        return _callback_error_html("Connection failed — please try again.")
     except Exception as e:
         logger.exception("[Pinterest Callback] Unexpected error")
-        return _callback_error_html(str(e))
+        return _callback_error_html("Something went wrong. Please try again.")
 
 
 @router.get("/boards")
