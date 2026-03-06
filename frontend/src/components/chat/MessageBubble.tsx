@@ -77,8 +77,8 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
               key={idx}
               source={{ uri: attachment.data.startsWith('data:') ? attachment.data : `data:image/jpeg;base64,${attachment.data}` }}
               style={{
-                width: 200,
-                height: 200,
+                width: 180,
+                height: 220,
                 borderRadius: 12,
                 marginTop: message.content ? 8 : 0,
               }}

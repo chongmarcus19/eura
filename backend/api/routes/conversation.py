@@ -38,12 +38,53 @@ _controllers: TTLCache = TTLCache(maxsize=100, ttl=900)
 
 
 def get_or_create_controller(user_id: str, session_id: Optional[str] = None) -> MiraController:
-    """Get or create a MiraController for a user session."""
+    """Get or create a MiraController for a user session.
+
+    When creating a fresh controller for an existing conversation,
+    hydrate conversation_history from DB so Eura has full context.
+    """
     key = f"{user_id}:{session_id}" if session_id else user_id
-    
+
     if key not in _controllers:
-        _controllers[key] = MiraController(user_id=user_id, session_id=session_id)
-    
+        controller = MiraController(user_id=user_id, session_id=session_id)
+
+        # Hydrate conversation history from DB if this is an existing conversation
+        if session_id:
+            try:
+                db_messages = conversation_model.get_messages(session_id)
+                # Build exchanges from user/assistant message pairs
+                pairs = []
+                i = 0
+                while i < len(db_messages):
+                    msg = db_messages[i]
+                    if msg.get("role") == "user":
+                        # Look for the next assistant message
+                        assistant_msg = None
+                        if i + 1 < len(db_messages) and db_messages[i + 1].get("role") == "assistant":
+                            assistant_msg = db_messages[i + 1]
+                            i += 2
+                        else:
+                            i += 1
+                            continue
+                        pairs.append({
+                            'user': msg.get("content", ""),
+                            'mira': assistant_msg.get("content", ""),
+                            'timestamp': msg.get("timestamp", datetime.now()),
+                            'intents': []
+                        })
+                    else:
+                        i += 1
+
+                # Load all pairs (session_state.add_to_history trims to 5, but
+                # we set directly to keep the most recent exchanges)
+                if pairs:
+                    controller.state.conversation_history = pairs[-10:]  # Keep last 10 for richer context
+                    logger.info(f"[TextMode] Hydrated {len(controller.state.conversation_history)} exchanges from DB for conversation {session_id[:8]}")
+            except Exception as e:
+                logger.warning(f"[TextMode] Failed to hydrate history: {e}")
+
+        _controllers[key] = controller
+
     return _controllers[key]
 
 
@@ -374,6 +415,19 @@ async def send_message(
                 "type": "outfit",
                 "data": json.dumps(outfit_payload),
             }]
+            # Shorten text when outfit images are shown inline — strip item listing
+            # Only remove the "colon + item list" pattern (e.g., ": X, Y, and Z")
+            # to avoid breaking mid-sentence mentions
+            import re
+            item_names = [item.get("display_name", "") for item in outfit_payload.get("items", []) if item.get("display_name")]
+            if item_names and len(item_names) >= 2:
+                escaped = [re.escape(name) for name in item_names]
+                # Match ": item1, item2, and item3" (colon-prefixed listing only)
+                listing_pattern = r':\s*' + r',?\s*(?:and\s+)?'.join(escaped) + r'\.?'
+                shortened = re.sub(listing_pattern, '.', response_text, flags=re.IGNORECASE).strip()
+                shortened = re.sub(r'\.{2,}', '.', shortened).strip()
+                if len(shortened) > 10:
+                    response_text = shortened
         
         # Handle fit preference prompt — surface options as tappable suggestions
         if not outfit_payload and isinstance(response_data, dict) and response_data.get('type') == 'fit_preference_prompt':
@@ -384,13 +438,18 @@ async def send_message(
                     for opt in options
                 ]
 
-        # Simple heuristic: if response contains outfit recommendations (text-only, no structured data)
-        if not actions and not outfit_payload and ("outfit" in response_text.lower() or "suggest" in response_text.lower()):
-            actions = [{
-                "type": "show_outfit",
-                "label": "View Suggestions",
-                "payload": {"intent": "get_suggestions"}
-            }]
+        # Add helpful suggestion chips when Eura gives style/fashion advice without generating an outfit
+        if not outfit_payload and not suggestions:
+            lower_text = response_text.lower()
+            is_fashion_response = any(kw in lower_text for kw in [
+                "outfit", "style", "wear", "wardrobe", "dress", "pair", "silhouette",
+                "color palette", "look", "fashion", "layer", "accessori",
+            ])
+            if is_fashion_response:
+                suggestions = [
+                    {"type": "action", "label": "Make me an outfit", "data": "make_outfit"},
+                    {"type": "action", "label": "Try a different style", "data": "different_style"},
+                ]
         
         # Add assistant message
         assistant_message = conversation_model.add_message(
