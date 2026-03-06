@@ -1217,32 +1217,6 @@ export function LiveScreen() {
           />
         )}
 
-{/* Flip Camera Button - Bottom Right (iPhone style), hidden when outfit preview is showing */}
-                {!(currentOutfit && currentOutfit.length > 0) && <View
-          style={{
-            position: 'absolute',
-            bottom: 32,
-            right: 24,
-            zIndex: 55,
-          }}
-        >
-          <TouchableOpacity
-            onPress={() => { flipCamera(); }}
-            style={{
-              width: 48,
-              height: 48,
-              borderRadius: 24,
-              backgroundColor: 'rgba(13, 13, 15, 0.6)',
-              alignItems: 'center',
-              justifyContent: 'center',
-              borderWidth: 1,
-              borderColor: 'rgba(230, 229, 225, 0.1)',
-            }}
-          >
-            <SwitchCamera color="#F7F6F3" size={24} />
-          </TouchableOpacity>
-        </View>}
-
         {/* Outfit Loading State */}
         {interactionMode === 'voice' && isOutfitLoading && !currentOutfit && (
           <Animated.View
