@@ -1979,7 +1979,7 @@ class MiraController:
         occasion = params.get('occasion', context.get('occasion', ''))
 
         try:
-            model = ScheduledOutfitModel()
+            model = ScheduledOutfitModel(db=self.db)
             result = model.schedule_outfit(
                 user_id=self.user_id,
                 outfit_id=outfit_id,
@@ -2013,7 +2013,7 @@ class MiraController:
         schedule_date_str = params.get('schedule_date', '')
         target_date = self._parse_natural_date(schedule_date_str or user_input)
 
-        model = ScheduledOutfitModel()
+        model = ScheduledOutfitModel(db=self.db)
 
         if target_date:
             # Single day query

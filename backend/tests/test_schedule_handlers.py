@@ -170,6 +170,7 @@ def _make_controller_with_state(**overrides):
     """Build a controller with mocked state for handler tests."""
     ctrl = _make_controller()
     ctrl.user_id = "test-user-123"
+    ctrl.db = MagicMock()
 
     # Mock state
     state = MagicMock()
