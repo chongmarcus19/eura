@@ -6,7 +6,7 @@ import { Camera, CameraView } from 'expo-camera';
 import { Track } from 'livekit-client';
 import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, RotateCcw, Calendar, MessageCircle, ImagePlus } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS } from 'react-native-reanimated';
-import { GestureDetector, Gesture, Directions } from 'react-native-gesture-handler';
+import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import { format } from 'date-fns';
 import * as ImagePicker from 'expo-image-picker';
 import { MiraOrb } from '../components/MiraOrb';
@@ -485,17 +485,16 @@ export function LiveScreen() {
   }, [connectionStatus, room]);
 
   // Swipe left/right to switch between voice and text mode
-  const swipeToText = Gesture.Fling()
-    .direction(Directions.LEFT)
-    .onEnd(() => {
-      runOnJS(switchToTextMode)();
+  const modeSwipeGesture = Gesture.Pan()
+    .activeOffsetX([-40, 40])
+    .failOffsetY([-20, 20])
+    .onEnd((event) => {
+      if (event.translationX < -80 && Math.abs(event.translationX) > Math.abs(event.translationY) * 2) {
+        runOnJS(switchToTextMode)();
+      } else if (event.translationX > 80 && Math.abs(event.translationX) > Math.abs(event.translationY) * 2) {
+        runOnJS(switchToVoiceMode)();
+      }
     });
-  const swipeToVoice = Gesture.Fling()
-    .direction(Directions.RIGHT)
-    .onEnd(() => {
-      runOnJS(switchToVoiceMode)();
-    });
-  const modeSwipeGesture = Gesture.Race(swipeToText, swipeToVoice);
 
   // --- Text mode chat handlers ---
   const handleChatSend = useCallback(async () => {
@@ -787,7 +786,7 @@ export function LiveScreen() {
       <GestureDetector gesture={modeSwipeGesture}>
       <SafeAreaView
         className="flex-1"
-        pointerEvents="box-none"
+        pointerEvents={interactionMode === 'text' ? 'auto' : 'box-none'}
         style={{ backgroundColor: interactionMode === 'text' ? colors.background : 'transparent' }}
       >
         {/* Menu Button */}

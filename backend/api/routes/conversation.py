@@ -372,6 +372,10 @@ async def send_message(
         session_id=conversation_id
     )
     
+    # Touch activity so session doesn't appear expired (prevents
+    # clear_temporary_state from wiping the frame we're about to set)
+    controller.state.touch()
+
     # Process attachments if any
     if request.attachments:
         for attachment in request.attachments:
@@ -387,10 +391,16 @@ async def send_message(
                         detail="Invalid image attachment: could not decode base64 data"
                     )
     
+    # Build content with image context hint for intent classifier
+    has_image = request.attachments and any(a.type == "image" for a in request.attachments)
+    content_for_controller = request.content
+    if has_image:
+        content_for_controller = f"[User attached a photo] {request.content}"
+
     # Get AI response
     try:
         result = await controller.process_user_request(
-            request.content,
+            content_for_controller,
             return_full_result=True,
         )
         response_text = result.get("response") if isinstance(result, dict) else str(result)
