@@ -1341,17 +1341,96 @@ class MiraController:
         references: Optional[List[Dict]] = None,
     ) -> List[Dict]:
         """
-        Generate multiple distinct outfits by progressively excluding used items.
-        Each subsequent outfit avoids reusing items from previous outfits.
+        Generate multiple distinct outfits in parallel using anchor diversity.
 
-        Returns list of outfit dicts (may be shorter than count if closet is small).
+        Pre-selects N different hero items in the anchor category (top/pants),
+        then runs N create_outfit calls concurrently, each forced to build around
+        a different anchor. Non-anchor slots use the full closet freely.
+
+        This guarantees perceptual distinctness: different tops with the same jeans
+        reads as 3 different looks; same top with different jeans doesn't.
+
+        Wall time: ~same as single outfit (~28-30s). LLM calls: 2×N.
+        Returns list of outfit dicts (may be shorter than count).
         """
         import base64
-        excluded = set()
-        outfits = []
+        from methods.generation import (
+            determine_anchor,
+            infer_outfit_targets,
+            score_item_against_targets,
+            get_openai_client,
+        )
+        from services.computer_vision import load_fashionclip_model, generate_text_embedding
 
-        for i in range(count):
-            try:
+        try:
+            # Step 1: Infer targets (1 LLM call — shared across all outfits)
+            llm_client = get_openai_client()
+            context = {}
+            if references:
+                context['reference_images'] = [
+                    {'type': ref.get('type'), 'description': ref.get('description')}
+                    for ref in references
+                ]
+            targets = infer_outfit_targets(
+                user_profile=user_profile or {},
+                request_text=prompt,
+                context=context,
+                llm_client=llm_client,
+            )
+
+            # Step 2: Determine anchor category
+            anchor_result = determine_anchor(prompt, targets, user_profile)
+            anchor_category = anchor_result['category'] if anchor_result else 'top'
+            logger.info(f"[MULTI-GEN] Anchor category: {anchor_category}")
+
+            # Step 3: Get reference embedding for anchor retrieval
+            if seed_items:
+                from methods.retrieval import get_item_by_id
+                seed_item = get_item_by_id(seed_items[0], include_embedding=True)
+                reference_embedding = seed_item['image_embedding'] if seed_item else None
+            else:
+                model, processor = load_fashionclip_model()
+                weather = targets.get('weather', 'Mild')
+                weather_terms = {
+                    'Cold': 'warm layered jacket sweater coat',
+                    'Cool': 'layered jacket sweater',
+                    'Warm': 'lightweight breathable',
+                    'Hot': 'light breathable summer',
+                }
+                weather_mod = weather_terms.get(weather, '')
+                context_text = f"{weather_mod} {' '.join(targets['target_vibes'])} {targets['occasion']} outfit"
+                if targets['target_palette']:
+                    context_text += f" in {', '.join(targets['target_palette'][:2])} colors"
+                reference_embedding = generate_text_embedding(context_text, model, processor)
+                if hasattr(reference_embedding, 'tolist'):
+                    reference_embedding = reference_embedding.tolist()
+
+            # Step 4: Retrieve and score anchor candidates
+            if reference_embedding is not None:
+                anchor_candidates = get_matching_items(
+                    user_id=self.user_id,
+                    target_embedding=reference_embedding,
+                    top_k=count * 3,
+                    category=anchor_category,
+                )
+                # Score each candidate against targets
+                for item in anchor_candidates:
+                    ts = score_item_against_targets(item, targets, user_profile)
+                    item['anchor_score'] = ts['composite_score']
+                anchor_candidates.sort(key=lambda x: x.get('anchor_score', 0), reverse=True)
+            else:
+                anchor_candidates = []
+
+            # Step 5: Select top N distinct anchors
+            selected_anchors = anchor_candidates[:count]
+            logger.info(
+                f"[MULTI-GEN] Selected {len(selected_anchors)} anchors in '{anchor_category}': "
+                + ", ".join(f"{a['item_id'][:8]}({a.get('anchor_score', 0):.2f})" for a in selected_anchors)
+            )
+
+            if not selected_anchors:
+                # Fallback: no viable anchors, run single generation
+                logger.warning("[MULTI-GEN] No anchor candidates found, falling back to single outfit")
                 outfit = await asyncio.to_thread(
                     create_outfit,
                     user_id=self.user_id,
@@ -1360,14 +1439,56 @@ class MiraController:
                     top_n_candidates=3,
                     reference_images=references,
                     user_profile=user_profile,
-                    excluded_item_ids=list(excluded),
                 )
-
                 if 'error' in outfit:
-                    logger.warning(f"Multi-gen outfit {i+1} failed: {outfit['error']}")
-                    break
+                    return []
+                return [outfit]
 
-                # Add display images
+            # Step 6: Dispatch parallel create_outfit calls, each with a forced anchor
+            tasks = [
+                asyncio.to_thread(
+                    create_outfit,
+                    user_id=self.user_id,
+                    user_prompt=prompt,
+                    seed_items=seed_items or [],
+                    anchor={"type": "item", "item_id": selected_anchors[i]['item_id']},
+                    top_n_candidates=3,
+                    reference_images=references,
+                    user_profile=user_profile,
+                )
+                for i in range(len(selected_anchors))
+            ]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+
+            # Collect successful outfits, log overlap for monitoring
+            outfits = []
+            seen_item_ids: set = set()
+            total_items = 0
+            overlap_count = 0
+            for i, result in enumerate(results):
+                if isinstance(result, Exception):
+                    logger.warning(f"[MULTI-GEN] Outfit {i+1} failed: {result}")
+                    continue
+                if isinstance(result, dict) and 'error' in result:
+                    logger.warning(f"[MULTI-GEN] Outfit {i+1} error: {result['error']}")
+                    continue
+                outfit_item_ids = {item['item_id'] for item in result.get('items', []) if item.get('item_id')}
+                overlap = outfit_item_ids & seen_item_ids
+                if overlap:
+                    overlap_count += len(overlap)
+                total_items += len(outfit_item_ids)
+                seen_item_ids.update(outfit_item_ids)
+                outfits.append(result)
+
+            if total_items > 0:
+                overlap_pct = overlap_count / total_items * 100
+                logger.info(f"[MULTI-GEN] Item overlap: {overlap_count}/{total_items} ({overlap_pct:.0f}%)")
+
+            if not outfits:
+                return []
+
+            # Add display images to each outfit
+            for outfit in outfits:
                 for item in outfit.get('items', []):
                     try:
                         image_data = self.db.get_item_display_image(item['item_id'])
@@ -1376,18 +1497,13 @@ class MiraController:
                     except Exception as e:
                         logger.warning(f"Image load failed for {item['item_id'][:8]}: {e}")
 
-                outfits.append(outfit)
+            return outfits
 
-                # Exclude these items from next generation
-                for item in outfit.get('items', []):
-                    if item.get('item_id'):
-                        excluded.add(item['item_id'])
-
-            except Exception as e:
-                logger.warning(f"Multi-gen outfit {i+1} error: {e}")
-                break
-
-        return outfits
+        except Exception as e:
+            logger.warning(f"[MULTI-GEN] Error: {e}")
+            import traceback
+            logger.warning(traceback.format_exc())
+            return []
 
     # ============================================
     # REFINEMENT HANDLERS (Phase 2)
