@@ -1472,6 +1472,10 @@ class MiraController:
                 if isinstance(result, dict) and 'error' in result:
                     logger.warning(f"[MULTI-GEN] Outfit {i+1} error: {result['error']}")
                     continue
+                # Skip incomplete outfits (< 3 items = missing key pieces)
+                if len(result.get('items', [])) < 3:
+                    logger.warning(f"[MULTI-GEN] Outfit {i+1} incomplete ({len(result.get('items', []))} items), skipping")
+                    continue
                 outfit_item_ids = {item['item_id'] for item in result.get('items', []) if item.get('item_id')}
                 overlap = outfit_item_ids & seen_item_ids
                 if overlap:
@@ -2207,6 +2211,10 @@ class MiraController:
         if any(w in text_lower for w in ['some options', 'some outfits', 'some looks', 'several']):
             return 3
         if 'multiple' in text_lower:
+            return 3
+
+        # Bare plural: "make me outfits", "show me looks", "give me options"
+        if re.search(r'\b(?:outfits|looks|options)\b', text_lower):
             return 3
 
         return None

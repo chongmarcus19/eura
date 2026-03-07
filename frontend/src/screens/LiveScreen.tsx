@@ -1381,16 +1381,16 @@ export function LiveScreen() {
 
             {/* Dot indicators for multi-outfit */}
             {isMultiOutfit && outfitGroups && (
-              <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 6, marginBottom: 12 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 8, marginBottom: 12 }}>
                 {outfitGroups.map((group, i) => (
                   <View
                     key={i}
                     style={{
-                      width: 8,
+                      width: i === activeOutfitIndex ? 20 : 8,
                       height: 8,
                       borderRadius: 4,
-                      backgroundColor: i === activeOutfitIndex ? colors.primary : colors.muted,
-                      opacity: group.isComplete ? 1 : 0.4,
+                      backgroundColor: i === activeOutfitIndex ? colors.primary : colors.mutedForeground,
+                      opacity: group.isComplete ? (i === activeOutfitIndex ? 1 : 0.4) : 0.2,
                     }}
                   />
                 ))}
@@ -1399,31 +1399,31 @@ export function LiveScreen() {
 
             <ScrollView
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 10, paddingHorizontal: 20 }}
+              contentContainerStyle={{ paddingBottom: 10, paddingHorizontal: isMultiOutfit ? 0 : 20 }}
             >
             {/* Outfit Items — horizontal pager for multi, flex row for single */}
             {isMultiOutfit && outfitGroups ? (
               <FlatList
                 horizontal
-                pagingEnabled
+                snapToInterval={screenWidth}
+                snapToAlignment="start"
                 decelerationRate="fast"
                 showsHorizontalScrollIndicator={false}
                 nestedScrollEnabled
                 data={outfitGroups}
                 keyExtractor={(_, i) => `outfit-page-${i}`}
-                style={{ marginBottom: 20, marginHorizontal: -20 }}
+                style={{ marginBottom: 20 }}
                 onMomentumScrollEnd={(e) => {
-                  const pageWidth = screenWidth - 40;
-                  const index = Math.round(e.nativeEvent.contentOffset.x / pageWidth);
+                  const index = Math.round(e.nativeEvent.contentOffset.x / screenWidth);
                   setActiveOutfitIndex(Math.max(0, Math.min(index, outfitGroups.length - 1)));
                 }}
                 getItemLayout={(_, index) => ({
-                  length: screenWidth - 40,
-                  offset: (screenWidth - 40) * index,
+                  length: screenWidth,
+                  offset: screenWidth * index,
                   index,
                 })}
                 renderItem={({ item: group }) => (
-                  <View style={{ width: screenWidth - 40, paddingHorizontal: 20 }}>
+                  <View style={{ width: screenWidth, paddingHorizontal: 20 }}>
                     {group.isComplete ? (
                       <View style={{ flexDirection: 'row', gap: 12 }}>
                         {group.items.map((item, idx) => (
@@ -1506,6 +1506,8 @@ export function LiveScreen() {
                 ))}
               </View>
             )}
+            {/* Wrap remaining content with padding when multi-outfit (ScrollView has no horizontal padding) */}
+            <View style={{ paddingHorizontal: isMultiOutfit ? 20 : 0 }}>
             {/* Visualization Display */}
             {effectiveVisualizedImage && (
               <View style={{ marginBottom: 20 }}>
@@ -1740,6 +1742,7 @@ export function LiveScreen() {
                 />
               </View>
             )}
+            </View>
             </ScrollView>
             </Animated.View>
         )}
