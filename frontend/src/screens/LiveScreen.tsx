@@ -1413,10 +1413,14 @@ export function LiveScreen() {
                 data={outfitGroups}
                 keyExtractor={(_, i) => `outfit-page-${i}`}
                 style={{ marginBottom: 20 }}
-                onMomentumScrollEnd={(e) => {
+                onScroll={(e) => {
                   const index = Math.round(e.nativeEvent.contentOffset.x / screenWidth);
-                  setActiveOutfitIndex(Math.max(0, Math.min(index, outfitGroups.length - 1)));
+                  const clamped = Math.max(0, Math.min(index, outfitGroups.length - 1));
+                  if (clamped !== activeOutfitIndex) {
+                    setActiveOutfitIndex(clamped);
+                  }
                 }}
+                scrollEventThrottle={16}
                 getItemLayout={(_, index) => ({
                   length: screenWidth,
                   offset: screenWidth * index,
