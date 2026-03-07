@@ -358,7 +358,7 @@ async def create_outfit_endpoint(
     # Verify all items belong to user and collect for preview generation
     items = []
     for item_id in request.item_ids:
-        item = db.get_item(item_id)
+        item = db.get_item(item_id, include_image=True)
         if not item:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
