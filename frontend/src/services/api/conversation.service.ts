@@ -6,6 +6,7 @@
 import { http } from './client';
 import type {
   Conversation,
+  PaginatedResponse,
   StartConversationRequest,
   StartConversationResponse,
   SendMessageRequest,
@@ -35,8 +36,8 @@ export async function getConversation(conversationId: string): Promise<Conversat
 export async function getConversationHistory(
   page: number = 1,
   limit: number = 20,
-): Promise<Conversation[]> {
-  return http.get<Conversation[]>('/conversation/history', { page, limit });
+): Promise<{ data: Conversation[]; pagination: PaginatedResponse<Conversation>['pagination'] }> {
+  return http.get<{ data: Conversation[]; pagination: PaginatedResponse<Conversation>['pagination'] }>('/conversation/history', { page, limit });
 }
 
 export async function deleteConversation(conversationId: string): Promise<void> {

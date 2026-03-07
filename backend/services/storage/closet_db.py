@@ -507,45 +507,87 @@ class ClosetDatabase:
                   subcategory, formality, item_type, layer_position))
             return str(cursor.fetchone()['item_id'])
     
-    def get_item(self, item_id: str, user_id: str = None) -> Optional[Dict]:
-        """Get single item by ID. When user_id is provided, also scope to that user (defense-in-depth)."""
+    # Lightweight column set: excludes heavy BYTEA (images) and vector (embeddings) columns.
+    # Use SELECT * only when you explicitly need image_data/display_image_data/embeddings.
+    _LIGHT_COLS = (
+        "item_id, user_id, name, category, subcategory, item_type, formality, "
+        "color, style, season, material, brand, size, semantic_data, "
+        "purchase_date, purchase_price, wear_count, last_worn_date, is_favorite, "
+        "layer_position, lifecycle_state, is_signature_candidate, signature_confidence, "
+        "signature_source, notes, created_at, updated_at"
+    )
+    # Light cols + embeddings, without heavy image BYTEA columns.
+    _EMB_COLS = _LIGHT_COLS + ", image_embedding, text_embedding"
+
+    def get_item(self, item_id: str, user_id: str = None, include_image: bool = False, include_embedding: bool = False) -> Optional[Dict]:
+        """Get single item by ID. When user_id is provided, also scope to that user (defense-in-depth).
+        Use include_image/include_embedding=True to fetch heavy BYTEA/vector columns."""
+        cols = "*" if include_image else (self._EMB_COLS if include_embedding else self._LIGHT_COLS)
         with self.get_connection() as conn:
             cursor = conn.cursor()
             if user_id:
-                cursor.execute("SELECT * FROM closet_items WHERE item_id = %s AND user_id = %s", (item_id, user_id))
+                cursor.execute(f"SELECT {cols} FROM closet_items WHERE item_id = %s AND user_id = %s", (item_id, user_id))
             else:
-                cursor.execute("SELECT * FROM closet_items WHERE item_id = %s", (item_id,))
+                cursor.execute(f"SELECT {cols} FROM closet_items WHERE item_id = %s", (item_id,))
             result = cursor.fetchone()
             return dict(result) if result else None
 
-    def get_items_batch(self, item_ids: List[str]) -> Dict[str, Dict]:
-        """Fetch multiple items in a single query. Returns {item_id_str: item_dict}."""
+    def get_items_batch(self, item_ids: List[str], include_embeddings: bool = False,
+                        include_images: bool = False, user_id: str = None) -> Dict[str, Dict]:
+        """Fetch multiple items in a single query. Returns {item_id_str: item_dict}.
+
+        Args:
+            include_images: If True, selects all columns including BYTEA image data.
+            user_id: If provided, scopes query to this user (defense-in-depth).
+        """
         if not item_ids:
             return {}
+        if include_images:
+            cols = "*"
+        elif include_embeddings:
+            cols = self._EMB_COLS
+        else:
+            cols = self._LIGHT_COLS
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                "SELECT * FROM closet_items WHERE item_id = ANY(%s::uuid[])",
-                (item_ids,)
-            )
+            if user_id:
+                cursor.execute(
+                    f"SELECT {cols} FROM closet_items WHERE item_id = ANY(%s::uuid[]) AND user_id = %s",
+                    (item_ids, user_id)
+                )
+            else:
+                cursor.execute(
+                    f"SELECT {cols} FROM closet_items WHERE item_id = ANY(%s::uuid[])",
+                    (item_ids,)
+                )
             return {str(row["item_id"]): dict(row) for row in cursor.fetchall()}
     
-    def get_user_items(self, user_id: str, 
-                      lifecycle_states: List[str] = None,
-                      category: str = None, 
-                      color: str = None, style: str = None, 
-                      season: str = None, material: str = None, 
-                      limit: int = None) -> List[Dict]:
+    def get_user_items(self, user_id: str,
+                          lifecycle_states: List[str] = None,
+                          category: str = None,
+                          color: str = None, style: str = None,
+                          season: str = None, material: str = None,
+                          limit: int = None,
+                          include_images: bool = False,
+                          include_embeddings: bool = False) -> List[Dict]:
         """
         Get user's closet items with optional filters.
-        
+
         Args:
             lifecycle_states: List of states to include.
                              None = ['ACTIVE', 'ARCHIVED', 'OFFBOARDING'] (excludes REMOVED)
-                             ['ACTIVE'] = only active items
+                                          ['ACTIVE'] = only active items
                              Pass all states explicitly to include REMOVED items
+            include_images: If True, selects all columns (includes BYTEA image data).
+            include_embeddings: If True, selects metadata + embedding columns.
         """
-        query = "SELECT * FROM closet_items WHERE user_id = %s"
+        if include_images:
+            cols = "*"
+        elif include_embeddings:
+            cols = self._EMB_COLS
+        else:
+            cols = self._LIGHT_COLS
+        query = f"SELECT {cols} FROM closet_items WHERE user_id = %s"
         params = [user_id]
         
         # Filter by lifecycle state (default excludes REMOVED)

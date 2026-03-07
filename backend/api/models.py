@@ -1753,3 +1753,221 @@ class StyleSignalModel:
             )
             conn.commit()
             return cursor.rowcount
+
+
+class UserMemoryModel:
+    """
+    Persistent cross-session memory for Eura.
+    Stores preferences, events, feedback patterns, and facts learned from conversations.
+    """
+
+    VALID_TYPES = ('preference', 'event', 'feedback', 'fact')
+    VALID_SOURCES = ('conversation', 'fit_prompt', 'rejection_pattern', 'explicit', 'onboarding')
+
+    def __init__(self, db: Optional[ClosetDatabase] = None):
+        self.db = db or ClosetDatabase()
+
+    def add_memory(
+        self,
+        user_id: str,
+        memory_type: str,
+        content: str,
+        source: str,
+        confidence: float = 1.0,
+        metadata: Optional[Dict] = None,
+    ) -> Optional[Dict]:
+        """
+        Add a memory for a user. Upserts on (user_id, memory_type, content hash)
+        to avoid duplicates — updates confidence and metadata if the memory exists.
+        """
+        if memory_type not in self.VALID_TYPES:
+            raise ValueError(f"Invalid memory_type '{memory_type}'. Must be one of: {self.VALID_TYPES}")
+        if source not in self.VALID_SOURCES:
+            raise ValueError(f"Invalid source '{source}'. Must be one of: {self.VALID_SOURCES}")
+
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO user_memories (user_id, memory_type, content, source, confidence, metadata)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (user_id, memory_type, md5(content))
+                DO UPDATE SET
+                    confidence = GREATEST(user_memories.confidence, EXCLUDED.confidence),
+                    metadata = COALESCE(EXCLUDED.metadata, user_memories.metadata),
+                    updated_at = NOW()
+                RETURNING id, user_id, memory_type, content, source, confidence, metadata, created_at, updated_at
+            """, (
+                user_id, memory_type, content, source, confidence,
+                json.dumps(metadata) if metadata else None,
+            ))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            return self._row_to_dict(row)
+
+    def get_memories(
+        self,
+        user_id: str,
+        memory_type: Optional[str] = None,
+        limit: int = 50,
+    ) -> List[Dict]:
+        """Get user memories, optionally filtered by type. Ordered by confidence desc, then recency."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            if memory_type:
+                cursor.execute("""
+                    SELECT id, user_id, memory_type, content, source, confidence, metadata, created_at, updated_at
+                    FROM user_memories
+                    WHERE user_id = %s AND memory_type = %s
+                    ORDER BY confidence DESC, updated_at DESC
+                    LIMIT %s
+                """, (user_id, memory_type, limit))
+            else:
+                cursor.execute("""
+                    SELECT id, user_id, memory_type, content, source, confidence, metadata, created_at, updated_at
+                    FROM user_memories
+                    WHERE user_id = %s
+                    ORDER BY confidence DESC, updated_at DESC
+                    LIMIT %s
+                """, (user_id, limit))
+            return [self._row_to_dict(row) for row in cursor.fetchall()]
+
+    def get_memory_context_block(self, user_id: str, limit: int = 20) -> str:
+        """
+        Format user memories as a context block for LLM system prompt injection.
+        Automatically prunes expired events (event_date in the past).
+        Returns empty string if no memories exist.
+        """
+        memories = self.get_memories(user_id, limit=limit)
+        if not memories:
+            return ""
+
+        today = datetime.now(timezone.utc).date()
+        expired_ids = []
+        active_memories = []
+
+        for m in memories:
+            # Auto-expire events whose date has passed
+            if m["memory_type"] == "event" and m.get("metadata"):
+                event_date_str = m["metadata"].get("event_date") if isinstance(m["metadata"], dict) else None
+                if event_date_str:
+                    try:
+                        event_date = datetime.strptime(event_date_str, "%Y-%m-%d").date()
+                        if event_date < today:
+                            expired_ids.append(m["id"])
+                            continue
+                    except (ValueError, TypeError):
+                        pass
+            active_memories.append(m)
+
+        # Clean up expired events
+        if expired_ids:
+            try:
+                with self.db.get_connection() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute(
+                        "DELETE FROM user_memories WHERE id = ANY(%s)",
+                        (expired_ids,),
+                    )
+            except Exception:
+                pass  # Non-critical — will be cleaned next time
+
+        if not active_memories:
+            return ""
+
+        lines = []
+        by_type: Dict[str, List[str]] = {}
+        for m in active_memories:
+            by_type.setdefault(m["memory_type"], []).append(m["content"])
+
+        if by_type.get("fact"):
+            lines.append("About this user:")
+            for fact in by_type["fact"][:5]:
+                lines.append(f"  - {fact}")
+
+        if by_type.get("preference"):
+            lines.append("Style preferences:")
+            for pref in by_type["preference"][:8]:
+                lines.append(f"  - {pref}")
+
+        if by_type.get("event"):
+            lines.append("Upcoming events:")
+            for event in by_type["event"][:5]:
+                lines.append(f"  - {event}")
+
+        if by_type.get("feedback"):
+            lines.append("Past feedback:")
+            for fb in by_type["feedback"][:5]:
+                lines.append(f"  - {fb}")
+
+        return "\n".join(lines)
+
+    def update_memory(
+        self,
+        memory_id: str,
+        user_id: str,
+        content: Optional[str] = None,
+        confidence: Optional[float] = None,
+        metadata: Optional[Dict] = None,
+    ) -> Optional[Dict]:
+        """Update an existing memory's content, confidence, or metadata."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            sets = ["updated_at = NOW()"]
+            params: list = []
+            if content is not None:
+                sets.append("content = %s")
+                params.append(content)
+            if confidence is not None:
+                sets.append("confidence = %s")
+                params.append(confidence)
+            if metadata is not None:
+                sets.append("metadata = %s")
+                params.append(json.dumps(metadata))
+
+            if len(sets) == 1:
+                return None  # Nothing to update
+
+            params.extend([memory_id, user_id])
+            cursor.execute(f"""
+                UPDATE user_memories
+                SET {', '.join(sets)}
+                WHERE id = %s AND user_id = %s
+                RETURNING id, user_id, memory_type, content, source, confidence, metadata, created_at, updated_at
+            """, params)
+            row = cursor.fetchone()
+            return self._row_to_dict(row) if row else None
+
+    def delete_memory(self, memory_id: str, user_id: str) -> bool:
+        """Delete a specific memory. Returns True if deleted."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM user_memories WHERE id = %s AND user_id = %s",
+                (memory_id, user_id),
+            )
+            return cursor.rowcount > 0
+
+    def delete_memories_by_type(self, user_id: str, memory_type: str) -> int:
+        """Delete all memories of a given type for a user. Returns count deleted."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM user_memories WHERE user_id = %s AND memory_type = %s",
+                (user_id, memory_type),
+            )
+            return cursor.rowcount
+
+    @staticmethod
+    def _row_to_dict(row) -> Dict:
+        return {
+            "id": str(row["id"]),
+            "user_id": str(row["user_id"]),
+            "memory_type": row["memory_type"],
+            "content": row["content"],
+            "source": row["source"],
+            "confidence": row["confidence"],
+            "metadata": row["metadata"],
+            "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+            "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
+        }

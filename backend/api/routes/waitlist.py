@@ -83,4 +83,4 @@ async def join_waitlist(request: WaitlistRequest, req: Request):
         )
 
     logger.info(f"New waitlist signup: {email}")
-    return {"success": True, "message": "You're on the list!"}
+    return {"success": True, "data": None, "error": None, "message": "You're on the list!"}

@@ -107,7 +107,7 @@ def decode_base64_image(base64_str: str) -> np.ndarray:
         
         return image_bgr
     except Exception as e:
-        raise ValueError(f"Failed to decode image: {str(e)}")
+        raise ValueError("Failed to decode image")
 
 
 def encode_image_to_base64(image: np.ndarray, max_size: tuple = (200, 200)) -> str:

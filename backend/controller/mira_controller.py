@@ -51,12 +51,16 @@ from services.computer_vision import (
     generate_text_embedding
 )
 from utils.config import get_cv_config
+from utils.prompt_guard import sanitize_for_prompt
 
 # Import database
 from services.storage import ClosetDatabase
 
 # Import LLM services
 from services.llm import OpenAIClient
+
+# Import memory model
+from api.models import UserMemoryModel
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +113,10 @@ class MiraController:
         self._taste_context_cache: Optional[str] = None
         self._taste_context_loaded_at: Optional[datetime] = None
         self._extraction_turn_counter: int = 0
+
+        # User memory (persistent cross-session)
+        self._memory_model = UserMemoryModel(db=self.db)
+        self._memory_turn_counter: int = 0
 
         session_preview = self.state.session_id[:8] if self.state.session_id else "unknown"
         logger.info(f"Initialized MiraController for user {user_id[:8]}... session {session_preview}...")
@@ -266,11 +274,15 @@ class MiraController:
             intent_names = [i['intent'] for i in intents]
             self.state.add_to_history(user_input, final_response, intent_names)
 
-            # 5. Extract taste signals (non-blocking, fire-and-forget)
+            # 5. Extract taste signals and memories (non-blocking, fire-and-forget)
             asyncio.create_task(self._extract_taste_signals(
                 user_input=user_input,
                 response=final_response,
                 intents=intent_names,
+            ))
+            asyncio.create_task(self._extract_memories(
+                user_input=user_input,
+                response=final_response,
             ))
 
             logger.info(f"Response: {final_response[:100]}...")
@@ -308,10 +320,20 @@ class MiraController:
             return self._taste_context_cache
 
         try:
-            self._taste_context_cache = self.db.get_taste_context(self.user_id) or ""
+            taste = self.db.get_taste_context(self.user_id) or ""
         except Exception as e:
             logger.warning(f"Taste context load failed (falling back to empty): {e}")
-            self._taste_context_cache = ""
+            taste = ""
+
+        try:
+            raw = self._memory_model.get_memory_context_block(self.user_id)
+            memory_block = raw if isinstance(raw, str) else ""
+        except Exception as e:
+            logger.warning(f"Memory context load failed (falling back to empty): {e}")
+            memory_block = ""
+
+        parts = [p for p in (taste, memory_block) if p]
+        self._taste_context_cache = "\n\n".join(parts)
         self._taste_context_loaded_at = now
         return self._taste_context_cache
 
@@ -337,10 +359,10 @@ class MiraController:
                 return
 
             recent_history = self.state.conversation_history[-3:]
-            conversation_text = "\n".join([
+            conversation_text = sanitize_for_prompt("\n".join([
                 f"User: {ex['user']}\nEura: {ex['mira']}"
                 for ex in recent_history
-            ])
+            ]), max_len=4000)
 
             extraction_prompt = (
                 "Given this conversation between a user and their fashion stylist, "
@@ -397,6 +419,94 @@ class MiraController:
 
         except Exception as e:
             logger.warning(f"Taste extraction failed (non-blocking): {e}")
+
+    async def _extract_memories(self, user_input: str, response: str):
+        """Extract persistent memories (preferences, events, facts) from conversation.
+
+        Runs every 2 style-relevant turns. Uses GPT-4o-mini for lightweight extraction.
+        Non-blocking — failure doesn't affect user response.
+        """
+        try:
+            if len(self.state.conversation_history) < 2:
+                return
+
+            # Debounce: only extract every 2 turns
+            self._memory_turn_counter += 1
+            if self._memory_turn_counter % 2 != 0:
+                return
+
+            recent_history = self.state.conversation_history[-3:]
+            conversation_text = sanitize_for_prompt("\n".join([
+                f"User: {ex['user']}\nEura: {ex['mira']}"
+                for ex in recent_history
+            ]), max_len=4000)
+
+            extraction_prompt = (
+                "Given this conversation between a user and their fashion stylist Eura, "
+                "extract MEMORIES worth remembering across sessions.\n\n"
+                "Extract ONLY things the USER explicitly stated. Do NOT infer.\n\n"
+                "Memory types:\n"
+                '- "preference": Style preferences ("I love oversized fits", "I never wear yellow")\n'
+                '- "event": Upcoming events with dates ("My wedding is June 15th", "Job interview next Monday")\n'
+                '- "fact": Personal facts relevant to styling ("I\'m 5\'8", "I work in finance", "I live in NYC")\n'
+                '- "feedback": Reaction to Eura\'s suggestions ("I liked that outfit", "Too formal for me")\n\n'
+                f"CONVERSATION:\n{conversation_text}\n\n"
+                'Return a JSON object with a "memories" array (empty array if none):\n'
+                '{"memories": [{"type": "preference|event|fact|feedback", "content": "...", '
+                '"metadata": {"event_date": "YYYY-MM-DD"}}]}\n\n'
+                "metadata.event_date is ONLY for event type when a specific date is mentioned. "
+                "Omit metadata otherwise. Keep content concise (one sentence max)."
+            )
+
+            result = await asyncio.to_thread(
+                self.llm_client.analyze_with_text,
+                prompt=extraction_prompt,
+                max_tokens=400,
+                temperature=0.1,
+                model="gpt-4o-mini",
+                response_format={"type": "json_object"},
+            )
+
+            # Handle both {"memories": [...]} and [...] shapes
+            if isinstance(result, dict):
+                memories = result.get("memories", result.get("items", []))
+                if isinstance(memories, dict):
+                    memories = []
+            elif isinstance(result, list):
+                memories = result
+            else:
+                memories = []
+
+            for mem in memories:
+                if not isinstance(mem, dict):
+                    continue
+                mem_type = mem.get("type", "")
+                content = mem.get("content", "").strip()
+                if not content or mem_type not in UserMemoryModel.VALID_TYPES:
+                    continue
+
+                metadata = mem.get("metadata") if isinstance(mem.get("metadata"), dict) else None
+                try:
+                    self._memory_model.add_memory(
+                        user_id=self.user_id,
+                        memory_type=mem_type,
+                        content=content,
+                        source="conversation",
+                        confidence=0.8,
+                        metadata=metadata,
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to save memory: {e}")
+
+            if memories:
+                # Invalidate cache so next prompt picks up new memories
+                self._taste_context_cache = None
+                logger.info(
+                    f"Extracted {len(memories)} memories for user {self.user_id[:8]}"
+                )
+
+        except Exception as e:
+            logger.warning(f"Memory extraction failed (non-blocking): {e}")
 
     def _check_outcome_signal(self, user_input: str) -> Optional[str]:
         """Check if user input is an outcome signal (wore/pass/save).
@@ -732,6 +842,8 @@ class MiraController:
             'general_chat': self._handle_general_chat,
             'small_talk': self._handle_small_talk,
             'fashion_question': self._handle_fashion_question,
+            'schedule_outfit': self._handle_schedule_outfit,
+            'check_schedule': self._handle_check_schedule,
         }
         
         handler = handlers.get(intent, self._handle_unclear_request)
@@ -1018,10 +1130,29 @@ class MiraController:
             
             # Get seed items if specified
             seed_items = []
-            if 'seed_item' in params:
-                # TODO: Search closet for mentioned item
-                # For now, use empty seed_items
-                pass
+            if params.get('seed_item'):
+                seed_name = params['seed_item'].lower()
+                seed_cat = params.get('seed_category')
+                seed_color = params.get('color')
+                # Search closet by category + color, then fuzzy match name
+                candidates = get_closet_items(
+                    user_id=self.user_id,
+                    category=seed_cat,
+                    color=seed_color,
+                    limit=20,
+                )
+                # Pick best name match
+                for item in candidates:
+                    item_name = (item.get('name') or '').lower()
+                    item_cat = (item.get('category') or '').lower()
+                    item_color = (item.get('color') or '').lower()
+                    # Match if seed name appears in item name, or color+category match
+                    if (seed_name in item_name
+                            or item_name in seed_name
+                            or (item_color and item_color in seed_name and item_cat and item_cat in seed_name)):
+                        seed_items.append(item['item_id'])
+                        logger.info(f"Seed item matched: {item.get('name')} ({item['item_id'][:8]})")
+                        break
             
             # NEW: Check for comparison/inspiration intent
             comparison_keywords = ['like this', 'similar to', 'match this', 'inspired by', 'like the', 'from this', 'based on', 'matching']
@@ -1078,7 +1209,50 @@ class MiraController:
                     }
                 }
 
-            # Call generation method (YOUR code)
+            # Detect multi-outfit request: "give me 3 options", "a few looks", "some outfits"
+            multi_count = self._detect_multi_outfit_count(user_input)
+
+            if multi_count and multi_count > 1:
+                outfits = await self._generate_multiple_outfits(
+                    prompt=prompt,
+                    count=min(multi_count, 5),
+                    user_profile=user_profile,
+                    seed_items=seed_items,
+                    references=references,
+                )
+                if not outfits:
+                    return {
+                        'response': "I couldn't generate any outfits right now. Want to try a different request?",
+                        'data': None
+                    }
+                # Use the first outfit as the "active" one, store all
+                outfit_result = outfits[0]
+                labels = ['Option A', 'Option B', 'Option C', 'Option D', 'Option E']
+                parts = []
+                for i, o in enumerate(outfits):
+                    label = labels[i] if i < len(labels) else f"Option {i+1}"
+                    parts.append(f"**{label}**: {format_outfit_generation_response(o)}")
+                response_text = f"Here are {len(outfits)} options for you.\n\n" + "\n\n".join(parts)
+
+                # Store all in generation history
+                if self.state.current_flow != ConversationFlow.GENERATION:
+                    self.state.set_flow(ConversationFlow.GENERATION, clear_history=True)
+                generation_params = {
+                    'occasion': params.get('occasion'),
+                    'formality': params.get('formality'),
+                    'prompt': prompt,
+                }
+                for o in outfits:
+                    self.state.add_to_generation_history(o, generation_params)
+
+                response_text += "\n\nWhich one speaks to you? You can say 'the first one' or 'option B' to pick, or I can tweak any of them."
+
+                return {
+                    'response': response_text,
+                    'data': {'outfits': outfits, 'count': len(outfits)}
+                }
+
+            # Single outfit generation
             outfit_result = await asyncio.to_thread(
                 create_outfit,
                 user_id=self.user_id,
@@ -1088,14 +1262,14 @@ class MiraController:
                 reference_images=references,
                 user_profile=user_profile,
             )
-            
+
             # Check for errors
             if 'error' in outfit_result:
                 return {
                     'response': outfit_result['error'],
                     'data': None
                 }
-            
+
             # Add images to outfit items
             import base64
             outfit_items = outfit_result.get('items', [])
@@ -1109,7 +1283,7 @@ class MiraController:
                         logger.warning(f"No display image found for outfit item {item['item_id'][:8]}")
                 except Exception as e:
                     logger.warning(f"Could not load image for outfit item {item['item_id'][:8]}: {e}")
-            
+
             # Format response
             response_text = format_outfit_generation_response(outfit_result)
             
@@ -1158,6 +1332,183 @@ class MiraController:
                 'data': None
             }
     
+    async def _generate_multiple_outfits(
+        self,
+        prompt: str,
+        count: int = 3,
+        user_profile: Optional[Dict] = None,
+        seed_items: Optional[List[str]] = None,
+        references: Optional[List[Dict]] = None,
+    ) -> List[Dict]:
+        """
+        Generate multiple distinct outfits in parallel using anchor diversity.
+
+        Pre-selects N different hero items in the anchor category (top/pants),
+        then runs N create_outfit calls concurrently, each forced to build around
+        a different anchor. Non-anchor slots use the full closet freely.
+
+        This guarantees perceptual distinctness: different tops with the same jeans
+        reads as 3 different looks; same top with different jeans doesn't.
+
+        Wall time: ~same as single outfit (~28-30s). LLM calls: 2×N.
+        Returns list of outfit dicts (may be shorter than count).
+        """
+        import base64
+        from methods.generation import (
+            determine_anchor,
+            infer_outfit_targets,
+            score_item_against_targets,
+            get_openai_client,
+        )
+        from services.computer_vision import load_fashionclip_model, generate_text_embedding
+
+        try:
+            # Step 1: Infer targets (1 LLM call — shared across all outfits)
+            llm_client = get_openai_client()
+            context = {}
+            if references:
+                context['reference_images'] = [
+                    {'type': ref.get('type'), 'description': ref.get('description')}
+                    for ref in references
+                ]
+            targets = infer_outfit_targets(
+                user_profile=user_profile or {},
+                request_text=prompt,
+                context=context,
+                llm_client=llm_client,
+            )
+
+            # Step 2: Determine anchor category
+            anchor_result = determine_anchor(prompt, targets, user_profile)
+            anchor_category = anchor_result['category'] if anchor_result else 'top'
+            logger.info(f"[MULTI-GEN] Anchor category: {anchor_category}")
+
+            # Step 3: Get reference embedding for anchor retrieval
+            if seed_items:
+                from methods.retrieval import get_item_by_id
+                seed_item = get_item_by_id(seed_items[0], include_embedding=True)
+                reference_embedding = seed_item['image_embedding'] if seed_item else None
+            else:
+                model, processor = load_fashionclip_model()
+                weather = targets.get('weather', 'Mild')
+                weather_terms = {
+                    'Cold': 'warm layered jacket sweater coat',
+                    'Cool': 'layered jacket sweater',
+                    'Warm': 'lightweight breathable',
+                    'Hot': 'light breathable summer',
+                }
+                weather_mod = weather_terms.get(weather, '')
+                context_text = f"{weather_mod} {' '.join(targets['target_vibes'])} {targets['occasion']} outfit"
+                if targets['target_palette']:
+                    context_text += f" in {', '.join(targets['target_palette'][:2])} colors"
+                reference_embedding = generate_text_embedding(context_text, model, processor)
+                if hasattr(reference_embedding, 'tolist'):
+                    reference_embedding = reference_embedding.tolist()
+
+            # Step 4: Retrieve and score anchor candidates
+            if reference_embedding is not None:
+                anchor_candidates = get_matching_items(
+                    user_id=self.user_id,
+                    target_embedding=reference_embedding,
+                    top_k=count * 3,
+                    category=anchor_category,
+                )
+                # Score each candidate against targets
+                for item in anchor_candidates:
+                    ts = score_item_against_targets(item, targets, user_profile)
+                    item['anchor_score'] = ts['composite_score']
+                anchor_candidates.sort(key=lambda x: x.get('anchor_score', 0), reverse=True)
+            else:
+                anchor_candidates = []
+
+            # Step 5: Select top N distinct anchors
+            selected_anchors = anchor_candidates[:count]
+            logger.info(
+                f"[MULTI-GEN] Selected {len(selected_anchors)} anchors in '{anchor_category}': "
+                + ", ".join(f"{a['item_id'][:8]}({a.get('anchor_score', 0):.2f})" for a in selected_anchors)
+            )
+
+            if not selected_anchors:
+                # Fallback: no viable anchors, run single generation
+                logger.warning("[MULTI-GEN] No anchor candidates found, falling back to single outfit")
+                outfit = await asyncio.to_thread(
+                    create_outfit,
+                    user_id=self.user_id,
+                    user_prompt=prompt,
+                    seed_items=seed_items or [],
+                    top_n_candidates=3,
+                    reference_images=references,
+                    user_profile=user_profile,
+                )
+                if 'error' in outfit:
+                    return []
+                return [outfit]
+
+            # Step 6: Dispatch parallel create_outfit calls, each with a forced anchor
+            tasks = [
+                asyncio.to_thread(
+                    create_outfit,
+                    user_id=self.user_id,
+                    user_prompt=prompt,
+                    seed_items=seed_items or [],
+                    anchor={"type": "item", "item_id": selected_anchors[i]['item_id']},
+                    top_n_candidates=3,
+                    reference_images=references,
+                    user_profile=user_profile,
+                )
+                for i in range(len(selected_anchors))
+            ]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+
+            # Collect successful outfits, log overlap for monitoring
+            outfits = []
+            seen_item_ids: set = set()
+            total_items = 0
+            overlap_count = 0
+            for i, result in enumerate(results):
+                if isinstance(result, Exception):
+                    logger.warning(f"[MULTI-GEN] Outfit {i+1} failed: {result}")
+                    continue
+                if isinstance(result, dict) and 'error' in result:
+                    logger.warning(f"[MULTI-GEN] Outfit {i+1} error: {result['error']}")
+                    continue
+                # Skip incomplete outfits (< 3 items = missing key pieces)
+                if len(result.get('items', [])) < 3:
+                    logger.warning(f"[MULTI-GEN] Outfit {i+1} incomplete ({len(result.get('items', []))} items), skipping")
+                    continue
+                outfit_item_ids = {item['item_id'] for item in result.get('items', []) if item.get('item_id')}
+                overlap = outfit_item_ids & seen_item_ids
+                if overlap:
+                    overlap_count += len(overlap)
+                total_items += len(outfit_item_ids)
+                seen_item_ids.update(outfit_item_ids)
+                outfits.append(result)
+
+            if total_items > 0:
+                overlap_pct = overlap_count / total_items * 100
+                logger.info(f"[MULTI-GEN] Item overlap: {overlap_count}/{total_items} ({overlap_pct:.0f}%)")
+
+            if not outfits:
+                return []
+
+            # Add display images to each outfit
+            for outfit in outfits:
+                for item in outfit.get('items', []):
+                    try:
+                        image_data = self.db.get_item_display_image(item['item_id'])
+                        if image_data:
+                            item['image_base64'] = base64.b64encode(image_data).decode('utf-8')
+                    except Exception as e:
+                        logger.warning(f"Image load failed for {item['item_id'][:8]}: {e}")
+
+            return outfits
+
+        except Exception as e:
+            logger.warning(f"[MULTI-GEN] Error: {e}")
+            import traceback
+            logger.warning(traceback.format_exc())
+            return []
+
     # ============================================
     # REFINEMENT HANDLERS (Phase 2)
     # ============================================
@@ -1169,14 +1520,43 @@ class MiraController:
         context: Dict
     ) -> Dict:
         """
-        Handle: "Something different", "more casual", "try again"
-        
+        Handle: "Something different", "more casual", "try again",
+                "keep the pants, change everything else"
+
         Uses conversation state to:
-        1. Mark current outfit as rejected
-        2. Adjust formality if requested
-        3. Regenerate excluding rejected items
+        1. Detect item locks ("keep the pants")
+        2. Mark current outfit as rejected
+        3. Adjust formality if requested
+        4. Regenerate excluding rejected items, keeping locked items
         """
-        
+
+        # Detect item locking: "keep the pants", "keep those shoes"
+        input_lower = user_input.lower()
+        lock_patterns = ['keep the ', 'keep those ', 'keep my ', 'love the ', "don't change the "]
+        negated = any(neg in input_lower for neg in ["don't ", "do not ", "don\u2019t ", "not really ", "never "])
+        current_outfit = self.state.last_suggested_outfit
+        # When negation is present, only "don't change the" is a valid lock (it's already negative).
+        # "I don't love the pants" should NOT lock the pants.
+        has_lock = (
+            (not negated and any(p in input_lower for p in lock_patterns))
+            or ("don't change the " in input_lower or "do not change the " in input_lower)
+        )
+        if current_outfit and has_lock:
+            category_keywords = {
+                'top': ['shirt', 'top', 'hoodie', 'sweater', 'blouse', 'tee'],
+                'pants': ['pants', 'jeans', 'trousers', 'shorts', 'bottoms'],
+                'shoes': ['shoes', 'sneakers', 'boots', 'heels', 'sandals', 'loafers'],
+                'outerwear': ['coat', 'jacket', 'blazer', 'cardigan'],
+                'accessories': ['hat', 'scarf', 'belt', 'bag', 'watch'],
+            }
+            for cat, keywords in category_keywords.items():
+                if any(kw in input_lower for kw in keywords):
+                    for item in current_outfit.get('items', []):
+                        if item.get('category') == cat:
+                            self.state.lock_items([item.get('item_id')])
+                            logger.info(f"Locked {cat}: {item.get('name', item.get('item_id'))}")
+                            break
+
         # Check if we're in an active generation flow
         if not self.state.has_active_generation():
             # No active generation - treat as new request
@@ -1233,12 +1613,15 @@ class MiraController:
                     user_profile['style_preferences'] = {}
                     user_profile['color_preferences'] = {}
             
+            # Use locked items as seeds so they're kept in the new outfit
+            seed_items = list(self.state.locked_items) if self.state.locked_items else []
+
             # Regenerate with exclusions
             outfit_result = await asyncio.to_thread(
                 create_outfit,
                 user_id=self.user_id,
                 user_prompt=prompt,
-                seed_items=[],
+                seed_items=seed_items,
                 top_n_candidates=3,
                 reference_images=None,
                 user_profile=user_profile,
@@ -1367,73 +1750,240 @@ class MiraController:
         context: Dict
     ) -> Dict:
         """
-        Handle: "Not that shirt", "different pants", "change the top"
-        
-        Rejects a specific item and regenerates with a replacement.
-        Works in both GENERATION and RATING flows.
+        Handle: "Not that shirt", "replace the blue shirt with a red one",
+                "bring back the blue shirt", "try another shade of blue"
+
+        Enhanced flow:
+        1. Color/attribute-specific swap: search closet for matching replacement
+        2. Undo support: "bring back the X" restores from swap history
+        3. Records each swap for future undo
         """
-        
+
         # Check if we have an outfit to modify (from generation OR rating)
         current_outfit = self.state.last_suggested_outfit
-        
+
         # If no last_suggested_outfit, check if we're in generation flow with history
         if not current_outfit and self.state.generation_history:
             current_outfit = self.state.generation_history[-1].get('outfit')
-        
+
         if not current_outfit:
             return {
                 'response': "I don't have an active outfit to modify. Would you like me to create one?",
                 'data': None
             }
-        
+
         # If we were in RATING flow, switch back to GENERATION
         if self.state.current_flow != ConversationFlow.GENERATION:
             self.state.set_flow(ConversationFlow.GENERATION, clear_history=False)
             logger.info("Switched from RATING to GENERATION flow for item rejection")
-        
-        # Get the rejected category
-        rejected_category = params.get('rejected_category')
-        
-        if not rejected_category:
-            # Try to infer from user input
-            category_keywords = {
-                'top': ['shirt', 'top', 'jacket', 'hoodie', 'sweater', 'blouse', 'tee', 't-shirt'],
-                'pants': ['pants', 'jeans', 'trousers', 'shorts', 'bottoms'],
-                'shoes': ['shoes', 'sneakers', 'boots', 'footwear', 'heels', 'sandals'],
-                'dress': ['dress', 'gown'],
-                'outerwear': ['coat', 'jacket', 'blazer', 'cardigan'],
-                'accessories': ['hat', 'scarf', 'belt', 'bag', 'watch', 'jewelry']
-            }
-            
-            input_lower = user_input.lower()
-            for category, keywords in category_keywords.items():
-                if any(kw in input_lower for kw in keywords):
-                    rejected_category = category
-                    break
-        
+
+        input_lower = user_input.lower()
+
+        # --- Check for REDO request: "redo", "actually put it back", "nevermind" ---
+        redo_keywords = ['redo', 'actually put it back', 'actually i liked', 'nevermind undo']
+        is_redo = any(kw in input_lower for kw in redo_keywords)
+
+        if is_redo:
+            redo_swap = self.state.pop_redo()
+            if redo_swap:
+                return await self._apply_item_swap(
+                    current_outfit, redo_swap['category'],
+                    redo_swap['new_item_id'], redo_swap['new_item_name'],
+                    is_undo=False,  # This is a forward action, not another undo
+                )
+
+        # --- Check for UNDO request: "bring back the blue", "undo", "go back" ---
+        undo_keywords = ['bring back', 'undo', 'revert', 'go back to the', 'put back the', 'restore']
+        is_undo = any(kw in input_lower for kw in undo_keywords)
+
+        if is_undo and self.state.item_swap_history:
+            # Try to find which category to undo
+            undo_category = self._infer_rejected_category(params, input_lower)
+            if undo_category:
+                swap = self.state.get_last_swap_for_category(undo_category)
+            else:
+                # Undo most recent swap
+                swap = self.state.item_swap_history[-1] if self.state.item_swap_history else None
+
+            if swap:
+                return await self._apply_item_swap(
+                    current_outfit, swap['category'],
+                    swap['old_item_id'], swap['old_item_name'],
+                    is_undo=True
+                )
+
+        # --- Normal reject/swap flow ---
+        rejected_category = self._infer_rejected_category(params, input_lower)
+
         if not rejected_category:
             return {
                 'response': "Which item would you like me to change? The top, pants, or shoes?",
                 'data': {'awaiting': 'rejected_category'}
             }
-        
-        # Find the item ID for the rejected category in current outfit
-        current_outfit = self.state.last_suggested_outfit
-        if not current_outfit:
-            return await self._handle_refine_outfit(params, user_input, context)
-        
-        rejected_item_ids = []
+
+        # Find the rejected item in current outfit
+        rejected_item = None
         for item in current_outfit.get('items', []):
             if item.get('category') == rejected_category:
-                rejected_item_ids.append(item.get('item_id'))
-        
-        # Mark specific items as rejected
-        if rejected_item_ids:
-            self.state.reject_current_outfit(rejected_item_ids)
-            logger.info(f"Rejected {len(rejected_item_ids)} {rejected_category} item(s)")
-        
-        # Regenerate with the rejection
+                rejected_item = item
+                break
+
+        if not rejected_item:
+            return {
+                'response': f"I don't see a {rejected_category} in the current outfit to swap.",
+                'data': None
+            }
+
+        # Extract color/attribute hint for targeted search
+        desired_color = params.get('color')
+
+        # If user specified a color, try to find a matching item in closet
+        if desired_color:
+            candidates = get_closet_items(
+                user_id=self.user_id,
+                category=rejected_category,
+                color=desired_color,
+                limit=5,
+            )
+            # Exclude the rejected item and any previously rejected items
+            excluded = set(self.state.get_rejected_item_ids())
+            excluded.add(rejected_item.get('item_id'))
+            candidates = [c for c in candidates if c.get('item_id') not in excluded]
+
+            if candidates:
+                replacement = candidates[0]
+                return await self._apply_item_swap(
+                    current_outfit, rejected_category,
+                    replacement['item_id'],
+                    replacement.get('name', f"{desired_color} {rejected_category}"),
+                    old_item=rejected_item,
+                )
+
+            # No exact match — fall through to regeneration with hint
+            logger.info(f"No {desired_color} {rejected_category} found, falling back to regeneration")
+
+        # Mark the item as rejected and regenerate
+        if rejected_item:
+            self.state.reject_current_outfit([rejected_item.get('item_id')])
+            logger.info(f"Rejected {rejected_category}: {rejected_item.get('name', rejected_item.get('item_id'))}")
+
+        # Pass color hint through to regeneration
+        if desired_color and 'color' not in params:
+            params['color'] = desired_color
+
         return await self._handle_refine_outfit(params, user_input, context)
+
+    def _infer_rejected_category(self, params: Dict, input_lower: str) -> Optional[str]:
+        """Infer which item category the user is referring to."""
+        rejected_category = params.get('rejected_category')
+        if rejected_category:
+            return rejected_category
+
+        category_keywords = {
+            'top': ['shirt', 'top', 'hoodie', 'sweater', 'blouse', 'tee', 't-shirt', 'polo'],
+            'pants': ['pants', 'jeans', 'trousers', 'shorts', 'bottoms', 'chinos', 'slacks'],
+            'shoes': ['shoes', 'sneakers', 'boots', 'footwear', 'heels', 'sandals', 'loafers'],
+            'dress': ['dress', 'gown', 'romper', 'jumpsuit'],
+            'outerwear': ['coat', 'jacket', 'blazer', 'cardigan', 'parka', 'vest'],
+            'accessories': ['hat', 'scarf', 'belt', 'bag', 'watch', 'jewelry', 'tie', 'glasses']
+        }
+
+        for category, keywords in category_keywords.items():
+            if any(kw in input_lower for kw in keywords):
+                return category
+        return None
+
+    async def _apply_item_swap(
+        self,
+        current_outfit: Dict,
+        category: str,
+        new_item_id: str,
+        new_item_name: str,
+        old_item: Optional[Dict] = None,
+        is_undo: bool = False,
+    ) -> Dict:
+        """
+        Swap a single item in the current outfit and return the updated outfit.
+        Records the swap for undo capability.
+        """
+        # Find the old item if not provided
+        if not old_item:
+            for item in current_outfit.get('items', []):
+                if item.get('category') == category:
+                    old_item = item
+                    break
+
+        # Fetch the replacement item by ID
+        try:
+            replacement = get_item_by_id(new_item_id, include_image=True)
+        except Exception as e:
+            logger.warning(f"[swap_item] get_item_by_id({new_item_id}) raised unexpectedly: {e}")
+            replacement = None
+
+        if not replacement:
+            return {
+                'response': f"I couldn't find that item in your closet. Want me to try a different {category}?",
+                'data': None
+            }
+
+        # Build updated outfit
+        updated_items = []
+        import base64
+        for item in current_outfit.get('items', []):
+            if item.get('category') == category and item.get('item_id') == (old_item.get('item_id') if old_item else None):
+                # Swap this item
+                new_entry = {
+                    'item_id': replacement.get('item_id'),
+                    'category': replacement.get('category', category),
+                    'name': replacement.get('name', new_item_name),
+                    'color': replacement.get('color'),
+                    'style': replacement.get('style'),
+                    'role': 'suggested',
+                }
+                # Add display image if available
+                if replacement.get('display_image_data'):
+                    img_data = replacement['display_image_data']
+                    if isinstance(img_data, (bytes, memoryview)):
+                        new_entry['display_image'] = base64.b64encode(bytes(img_data)).decode('utf-8')
+                updated_items.append(new_entry)
+            else:
+                updated_items.append(item)
+
+        updated_outfit = {**current_outfit, 'items': updated_items}
+
+        # Record swap (undo pushes to redo stack, normal swap clears it)
+        if old_item:
+            self.state.record_item_swap(
+                category=category,
+                old_item_id=old_item.get('item_id', ''),
+                new_item_id=new_item_id,
+                old_item_name=old_item.get('name', ''),
+                new_item_name=new_item_name,
+                is_undo=is_undo,
+            )
+
+        # Update session state
+        self.state.last_suggested_outfit = updated_outfit
+        self.state.add_to_generation_history(updated_outfit, {'swap': True, 'category': category})
+
+        old_name = old_item.get('name', category) if old_item else category
+        new_name = replacement.get('name', new_item_name)
+        if is_undo:
+            response_text = f"Done — I brought back the {old_name}. How's this version?"
+        else:
+            response_text = f"Swapped the {old_name} for your {new_name}. What do you think?"
+
+        return {
+            'response': response_text,
+            'data': {
+                'outfit': updated_outfit,
+                'swapped_item': {
+                    'category': category,
+                    'old': old_name,
+                    'new': new_name,
+                },
+            }
+        }
     
     # ============================================
     # PROACTIVE HINTS & SMART TRANSITIONS (Phase 3)
@@ -1520,9 +2070,245 @@ class MiraController:
         return response
     
     # ============================================
+    # CALENDAR / SCHEDULING HANDLERS
+    # ============================================
+
+    async def _handle_schedule_outfit(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """
+        Handle: "Save this for Saturday", "Schedule this for my interview Tuesday"
+
+        Schedules the current outfit to a date using the existing scheduled_outfits table.
+        """
+        from api.models import ScheduledOutfitModel
+
+        current_outfit = self.state.last_suggested_outfit
+        if not current_outfit:
+            return {
+                'response': "I don't have an outfit to schedule. Want me to create one first?",
+                'data': None
+            }
+
+        outfit_id = current_outfit.get('outfit_id')
+        if not outfit_id:
+            return {
+                'response': "This outfit hasn't been saved yet. Want me to save it first?",
+                'data': None
+            }
+
+        # Parse the date from params or user input
+        schedule_date_str = params.get('schedule_date', '')
+        parsed_date = self._parse_natural_date(schedule_date_str or user_input)
+
+        if not parsed_date:
+            return {
+                'response': "What date should I schedule this for?",
+                'data': {'awaiting': 'schedule_date'}
+            }
+
+        occasion = params.get('occasion', context.get('occasion', ''))
+
+        try:
+            model = ScheduledOutfitModel(db=self.db)
+            result = model.schedule_outfit(
+                user_id=self.user_id,
+                outfit_id=outfit_id,
+                date=parsed_date.isoformat(),
+                occasion=occasion,
+                notes="Scheduled via conversation",
+            )
+            day_name = parsed_date.strftime('%A, %B %d')
+            return {
+                'response': f"Done — I've saved this outfit for {day_name}. You'll see it in your calendar.",
+                'data': {'scheduled': result, 'date': parsed_date.isoformat()}
+            }
+        except Exception as e:
+            logger.error(f"Failed to schedule outfit: {e}")
+            return {
+                'response': "I couldn't schedule that outfit. Want to try again?",
+                'data': None
+            }
+
+    async def _handle_check_schedule(
+        self,
+        params: Dict,
+        user_input: str,
+        context: Dict
+    ) -> Dict:
+        """
+        Handle: "What am I wearing Friday?", "Show me my week"
+        """
+        from api.models import ScheduledOutfitModel
+
+        schedule_date_str = params.get('schedule_date', '')
+        target_date = self._parse_natural_date(schedule_date_str or user_input)
+
+        model = ScheduledOutfitModel(db=self.db)
+
+        if target_date:
+            # Single day query
+            from datetime import timedelta
+            outfits = model.get_scheduled_outfits(
+                user_id=self.user_id,
+                start_date=target_date.isoformat(),
+                end_date=target_date.isoformat(),
+            )
+            day_name = target_date.strftime('%A, %B %d')
+            if not outfits:
+                return {
+                    'response': f"Nothing scheduled for {day_name} yet. Want me to put something together?",
+                    'data': None
+                }
+            outfit = outfits[0]
+            occasion_text = f" for {outfit.get('occasion')}" if outfit.get('occasion') else ""
+            return {
+                'response': f"For {day_name}{occasion_text}, you have an outfit planned. Here it is.",
+                'data': {'scheduled_outfits': outfits}
+            }
+        else:
+            # Week view
+            from datetime import date, timedelta
+            today = date.today()
+            end = today + timedelta(days=7)
+            outfits = model.get_scheduled_outfits(
+                user_id=self.user_id,
+                start_date=today.isoformat(),
+                end_date=end.isoformat(),
+            )
+            if not outfits:
+                return {
+                    'response': "You don't have any outfits scheduled this week. Want me to help plan some?",
+                    'data': None
+                }
+            days = [o.get('date', o.get('scheduled_date', '')) for o in outfits]
+            return {
+                'response': f"You have {len(outfits)} outfit{'s' if len(outfits) > 1 else ''} planned this week. Here's what's coming up.",
+                'data': {'scheduled_outfits': outfits}
+            }
+
+    def _detect_multi_outfit_count(self, text: str) -> Optional[int]:
+        """
+        Detect if user is requesting multiple outfits and how many.
+        Returns count (2-5) or None for single outfit.
+        """
+        import re
+        text_lower = text.lower()
+
+        # Explicit number: "give me 3 options", "make 2 outfits"
+        num_match = re.search(r'(\d+)\s*(?:options?|outfits?|looks?|choices?|suggestions?)', text_lower)
+        if num_match:
+            return min(max(int(num_match.group(1)), 1), 5)
+
+        # Word numbers: "a couple", "a few", "some", "several"
+        if any(w in text_lower for w in ['a couple', 'couple of']):
+            return 2
+        if any(w in text_lower for w in ['a few', 'few options', 'few outfits', 'few looks']):
+            return 3
+        if any(w in text_lower for w in ['some options', 'some outfits', 'some looks', 'several']):
+            return 3
+        if 'multiple' in text_lower:
+            return 3
+
+        # Bare plural: "make me outfits", "show me looks", "give me options"
+        if re.search(r'\b(?:outfits|looks|options)\b', text_lower):
+            return 3
+
+        return None
+
+    def _parse_natural_date(self, text: str):
+        """
+        Parse natural language dates like 'Saturday', 'next Tuesday', 'March 15', 'the 15th'.
+        Returns a date object or None.
+        """
+        from datetime import date, timedelta
+        import re
+
+        if not text:
+            return None
+
+        text_lower = text.lower().strip()
+        today = date.today()
+
+        # Day of week names
+        day_names = {
+            'monday': 0, 'tuesday': 1, 'wednesday': 2, 'thursday': 3,
+            'friday': 4, 'saturday': 5, 'sunday': 6,
+            'mon': 0, 'tue': 1, 'tues': 1, 'wed': 2, 'thu': 3, 'thur': 3,
+            'fri': 4, 'sat': 5, 'sun': 6,
+        }
+
+        # "today" / "tomorrow"
+        if 'today' in text_lower:
+            return today
+        if 'tomorrow' in text_lower:
+            return today + timedelta(days=1)
+
+        # "next [day]" or just "[day]" — find next occurrence
+        # Use word boundaries to avoid "wed" matching "wedding", "fri" matching "friend", etc.
+        for name, dow in day_names.items():
+            if re.search(r'\b' + re.escape(name) + r'\b', text_lower):
+                days_ahead = dow - today.weekday()
+                if days_ahead <= 0:
+                    days_ahead += 7
+                return today + timedelta(days=days_ahead)
+
+        # "March 15", "march 15th", "3/15"
+        month_names = {
+            'january': 1, 'february': 2, 'march': 3, 'april': 4,
+            'may': 5, 'june': 6, 'july': 7, 'august': 8,
+            'september': 9, 'october': 10, 'november': 11, 'december': 12,
+            'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4,
+            'jun': 6, 'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12,
+        }
+        for mname, mnum in month_names.items():
+            match = re.search(rf'{mname}\s+(\d{{1,2}})', text_lower)
+            if match:
+                day = int(match.group(1))
+                year = today.year
+                try:
+                    d = date(year, mnum, day)
+                    if d < today:
+                        d = date(year + 1, mnum, day)
+                    return d
+                except ValueError:
+                    pass
+
+        # "the 15th", "on the 20th"
+        ordinal_match = re.search(r'(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)', text_lower)
+        if ordinal_match:
+            day = int(ordinal_match.group(1))
+            try:
+                d = date(today.year, today.month, day)
+                if d < today:
+                    # Next month
+                    month = today.month + 1
+                    year = today.year
+                    if month > 12:
+                        month = 1
+                        year += 1
+                    d = date(year, month, day)
+                return d
+            except ValueError:
+                pass
+
+        # YYYY-MM-DD format
+        iso_match = re.search(r'(\d{4})-(\d{2})-(\d{2})', text_lower)
+        if iso_match:
+            try:
+                return date(int(iso_match.group(1)), int(iso_match.group(2)), int(iso_match.group(3)))
+            except ValueError:
+                pass
+
+        return None
+
+    # ============================================
     # SMART CLARIFYING QUESTIONS
     # ============================================
-    
+
     # Fields that can be clarified with their questions (multiple variants for variety)
     CLARIFIABLE_FIELDS = {
         'occasion': {
@@ -3120,12 +3906,12 @@ Respond in JSON format:
                     cursor = conn.cursor()
                     if current_state in ('ACTIVE', 'ARCHIVED'):
                         cursor.execute(
-                            "UPDATE closet_items SET lifecycle_state = 'OFFBOARDING' WHERE item_id = %s",
-                            (item_id,)
+                            "UPDATE closet_items SET lifecycle_state = 'OFFBOARDING' WHERE item_id = %s AND user_id = %s",
+                            (item_id, self.user_id)
                         )
                     cursor.execute(
-                        "UPDATE closet_items SET lifecycle_state = 'REMOVED' WHERE item_id = %s",
-                        (item_id,)
+                        "UPDATE closet_items SET lifecycle_state = 'REMOVED' WHERE item_id = %s AND user_id = %s",
+                        (item_id, self.user_id)
                     )
             except Exception as e:
                 logger.warning(f"Lifecycle transition failed for {item_id[:8]}: {e}")
@@ -3145,7 +3931,7 @@ Respond in JSON format:
                 'response': format_closet_action_response('remove', False, None),
                 'data': {'success': False, 'reason': 'error'}
             }
-    
+
     async def _handle_item_info_request(
         self,
         params: Dict,

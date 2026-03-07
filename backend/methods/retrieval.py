@@ -44,7 +44,7 @@ def get_item_by_id(
         Dictionary with item data, or None if not found
     """
     db = _get_db()
-    item = db.get_item(item_id)
+    item = db.get_item(item_id, include_image=include_image, include_embedding=include_embedding)
     
     if item is None:
         logger.warning(f"Item not found: {item_id}")
@@ -103,7 +103,9 @@ def get_closet_items(
         style=style,
         season=season,
         material=material,
-        limit=limit
+        limit=limit,
+        include_images=include_images,
+        include_embeddings=include_embeddings,
     )
     
     # Strip heavy data if not requested

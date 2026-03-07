@@ -56,9 +56,13 @@ async def list_signals(
     count = signal_model.count_signals_for_user(user_id)
 
     return {
-        "signals": signals,
-        "count": count,
-        "cap": SIGNAL_CAP_PER_USER,
+        "success": True,
+        "data": {
+            "signals": signals,
+            "count": count,
+            "cap": SIGNAL_CAP_PER_USER,
+        },
+        "error": None,
     }
 
 
@@ -163,7 +167,7 @@ async def delete_signal(
         )
 
     logger.info(f"[Style Signal] Deleted {signal_id} for user {user_id[:8]}")
-    return {"success": True, "signal_id": signal_id}
+    return {"success": True, "data": {"signal_id": signal_id}, "error": None}
 
 
 @router.get("/profile")

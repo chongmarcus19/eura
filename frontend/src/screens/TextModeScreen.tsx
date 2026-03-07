@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, FlatList, KeyboardAvoidingView, Platform, Text, TouchableOpacity, Keyboard } from 'react-native';
+import { View, FlatList, KeyboardAvoidingView, Platform, Text, TouchableOpacity, Keyboard, Alert } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeContext';
 import { useSidebar } from '../navigation/RootNavigator';
 import { useConversation } from '../hooks/useConversation';
+import { outfitService } from '../services/api/outfit.service';
 import { ChatHeader } from '../components/chat/ChatHeader';
 import { MessageBubble } from '../components/chat/MessageBubble';
 import { MessageInput } from '../components/chat/MessageInput';
@@ -28,6 +29,7 @@ export function TextModeScreen() {
 
   const [inputText, setInputText] = useState('');
   const [attachment, setAttachment] = useState<{ uri: string; base64: string } | null>(null);
+  const [outfitSaveStates, setOutfitSaveStates] = useState<Record<string, 'idle' | 'saving' | 'saved'>>({});
   const flatListRef = useRef<FlatList>(null);
   const scrollToBottom = useCallback((animated = true) => {
     requestAnimationFrame(() => {
@@ -97,13 +99,35 @@ export function TextModeScreen() {
     await sendMessage(action.label);
   }, [sendMessage, isSending]);
 
+  const handleOutfitAction = useCallback(async (messageId: string, action: 'save' | 'visualize', items: any[]) => {
+    if (!items || items.length === 0) return;
+    if (action === 'save') {
+      setOutfitSaveStates(prev => ({ ...prev, [messageId]: 'saving' }));
+      try {
+        const itemIds = items.map((item: any) => item.item_id);
+        await outfitService.createOutfit({
+          name: `Eura's ${items[0]?.display_name || 'Outfit'}`,
+          itemIds,
+        });
+        setOutfitSaveStates(prev => ({ ...prev, [messageId]: 'saved' }));
+      } catch {
+        Alert.alert('Error', 'Failed to save outfit');
+        setOutfitSaveStates(prev => ({ ...prev, [messageId]: 'idle' }));
+      }
+    } else if (action === 'visualize') {
+      Alert.alert('Coming Soon', 'Outfit visualization is available in Live mode.');
+    }
+  }, []);
+
   const renderMessage = useCallback(({ item }: { item: Message }) => (
     <MessageBubble
       message={item}
       onSuggestionPress={handleSuggestionPress}
       onActionPress={handleActionPress}
+      onOutfitAction={(action, items) => handleOutfitAction(item.id, action, items)}
+      outfitSaveState={outfitSaveStates[item.id] || 'idle'}
     />
-  ), [handleSuggestionPress, handleActionPress]);
+  ), [handleSuggestionPress, handleActionPress, handleOutfitAction, outfitSaveStates]);
 
   const keyExtractor = useCallback((item: Message) => item.id, []);
 

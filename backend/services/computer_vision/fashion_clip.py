@@ -23,6 +23,18 @@ FASHIONCLIP_MODEL_NAME = "hf-hub:Marqo/marqo-fashionCLIP"
 # Module-level cache for preprocessor (set during model load)
 _preprocess_val = None
 
+# Lazy-loaded singleton model/tokenizer for convenience wrappers
+_singleton_model = None
+_singleton_tokenizer = None
+
+
+def _get_model_and_tokenizer():
+    """Lazy-load and cache the FashionCLIP model singleton."""
+    global _singleton_model, _singleton_tokenizer
+    if _singleton_model is None:
+        _singleton_model, _singleton_tokenizer = load_fashionclip_model()
+    return _singleton_model, _singleton_tokenizer
+
 def load_fashionclip_model():
     """
     Load Marqo-FashionCLIP model and tokenizer from Hugging Face via OpenCLIP.
@@ -81,53 +93,80 @@ def load_and_preprocess_image(image_path: str):
     except Exception as e:
         raise Exception(f"Failed to load image {image_path}: {e}")
 
-def generate_image_embedding(model, processor, image):
+def generate_image_embedding(model_or_image, processor=None, image=None):
     """
-    Generate image embedding using Marqo-FashionCLIP
-    
-    Args:
-        model: Marqo-FashionCLIP OpenCLIP model
-        processor: Tokenizer (unused for images, uses cached preprocess_val)
-        image: PIL Image
-        
+    Generate image embedding using Marqo-FashionCLIP.
+
+    Supports two calling conventions:
+      1. generate_image_embedding(model, processor, image)  — explicit model
+      2. generate_image_embedding(image_data)               — lazy-loads singleton model
+         where image_data is PIL Image or raw bytes
+
     Returns:
         embedding: Numpy array of image features (512-dimensional)
     """
     global _preprocess_val
-    
+
+    # Detect calling convention
+    if processor is not None and image is not None:
+        # Convention 1: (model, processor, image)
+        model = model_or_image
+        pil_image = image
+    else:
+        # Convention 2: (image_data) — lazy-load model
+        model, _ = _get_model_and_tokenizer()
+        pil_image = model_or_image
+
+    # Convert bytes to PIL Image if needed
+    if isinstance(pil_image, (bytes, memoryview, bytearray)):
+        import io
+        pil_image = Image.open(io.BytesIO(bytes(pil_image))).convert('RGB')
+
     # If preprocess_val not cached, reload model to get it
     if _preprocess_val is None:
         _, preprocess_train, preprocess_val = open_clip.create_model_and_transforms(FASHIONCLIP_MODEL_NAME)
         _preprocess_val = preprocess_val
-    
+
     with torch.no_grad():
         # Preprocess image using OpenCLIP transforms
-        image_tensor = _preprocess_val(image).unsqueeze(0)
+        image_tensor = _preprocess_val(pil_image).unsqueeze(0)
         # Generate normalized embedding
         image_features = model.encode_image(image_tensor, normalize=True)
-    
+
     # Convert to numpy for easier handling
     embedding = image_features.squeeze().numpy()
     return embedding
 
-def generate_text_embedding(text, model, processor):
+
+def generate_text_embedding(text_or_model, model=None, processor=None):
     """
-    Generate text embedding using Marqo-FashionCLIP
-    
-    Args:
-        text: Text description (e.g., semantic description, search query)
-        model: Marqo-FashionCLIP OpenCLIP model
-        processor: OpenCLIP tokenizer
-        
+    Generate text embedding using Marqo-FashionCLIP.
+
+    Supports two calling conventions:
+      1. generate_text_embedding(text, model, processor)  — explicit model
+      2. generate_text_embedding(text)                    — lazy-loads singleton model
+
     Returns:
         embedding: Numpy array of text features (512-dimensional)
     """
+    # Detect calling convention
+    if model is not None and processor is not None:
+        # Convention 1: (text, model, processor)
+        text = text_or_model
+        tokenizer = processor
+    elif isinstance(text_or_model, str):
+        # Convention 2: (text) — lazy-load model
+        text = text_or_model
+        model, tokenizer = _get_model_and_tokenizer()
+    else:
+        raise TypeError(f"Expected str for text, got {type(text_or_model)}")
+
     with torch.no_grad():
         # Tokenize text using OpenCLIP tokenizer
-        text_tokens = processor([text])
+        text_tokens = tokenizer([text])
         # Generate normalized embedding
         text_features = model.encode_text(text_tokens, normalize=True)
-    
+
     # Convert to numpy
     embedding = text_features.squeeze().numpy()
     return embedding

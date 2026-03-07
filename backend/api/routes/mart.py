@@ -17,7 +17,7 @@ from typing import Dict, Any, List
 
 from fastapi import APIRouter, HTTPException, status, Depends, Query, Body
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pathlib import Path
 import requests as http_requests
 import sys
@@ -222,7 +222,7 @@ def build_starter_feed(
             product["integration_score"] = None
             product["outfit_unlock_count"] = None
             product["best_pairings"] = []
-            product["is_favorite_brand"] = product.get("brand", "").lower() in fav_lower
+            product["is_favorite_brand"] = (product.get("brand") or "").lower() in fav_lower
         items.extend(products)
 
     return {
@@ -281,6 +281,14 @@ def build_gap_feed(
         products = search_results.get(idx, [])
         hypothetical = gap_to_hypothetical(gap)
 
+        # Compute integration score once per gap — inputs are identical for all products in this gap
+        gap_score_result = None
+        if products and score_top_n > 0:
+            try:
+                gap_score_result = _score_integration(hypothetical, user_id, user_profile)
+            except Exception as e:
+                logger.warning(f"[Mart] Integration scoring failed for gap {gap.get('type')}: {e}")
+
         for i, product in enumerate(products):
             product["gap_id"] = gap.get("type", "unknown")
             product["gap_title"] = gap.get("description", "")[:60]
@@ -288,19 +296,13 @@ def build_gap_feed(
             product["gap_severity"] = gap.get("severity", "medium")
             product["outfit_unlock_count"] = gap.get("outfitUnlockCount", 0)
             product["mode"] = "gap"
-            product["is_favorite_brand"] = product.get("brand", "").lower() in fav_lower
+            product["is_favorite_brand"] = (product.get("brand") or "").lower() in fav_lower
 
-            if i < score_top_n:
-                try:
-                    score_result = _score_integration(hypothetical, user_id, user_profile)
-                    product["integration_score"] = score_result.get("integrationScore")
-                    product["viable_outfits"] = score_result.get("viableOutfitCount")
-                    product["verdict"] = score_result.get("verdict")
-                    product["best_pairings"] = score_result.get("viableOutfits", [])[:3]
-                except Exception as e:
-                    logger.warning(f"[Mart] Integration scoring failed for gap {gap.get('type')}: {e}")
-                    product["integration_score"] = None
-                    product["best_pairings"] = []
+            if i < score_top_n and gap_score_result is not None:
+                product["integration_score"] = gap_score_result.get("integrationScore")
+                product["viable_outfits"] = gap_score_result.get("viableOutfitCount")
+                product["verdict"] = gap_score_result.get("verdict")
+                product["best_pairings"] = gap_score_result.get("viableOutfits", [])[:3]
             else:
                 product["integration_score"] = None
                 product["best_pairings"] = []
@@ -454,7 +456,7 @@ async def add_bookmark(
             detail="Bookmark limit reached (200)",
             headers={"X-Error-Code": "BOOKMARK_LIMIT"},
         )
-    return {"success": True}
+    return {"success": True, "data": None, "error": None}
 
 
 @router.delete("/bookmarks/{product_id}")
@@ -465,7 +467,7 @@ async def remove_bookmark(
     """Remove a bookmark."""
     user_id = current_user["user_id"]
     db.remove_mart_bookmark(user_id, product_id)
-    return {"success": True}
+    return {"success": True, "data": None, "error": None}
 
 
 @router.get("/bookmarks")
@@ -593,7 +595,7 @@ class MartEvent(BaseModel):
     event_type: str
     product_id: str
     gap_id: str | None = None
-    metadata: Dict[str, Any] = {}
+    metadata: Dict[str, Any] = Field(default_factory=dict)
     timestamp: str | None = None
 
 
@@ -631,7 +633,7 @@ async def log_mart_events(
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
 MAX_CACHE_FILES = 5000
-ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/svg+xml"}
+ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 
 
 def _url_to_cache_key(url: str) -> str:
@@ -715,40 +717,44 @@ async def image_proxy(
     cache_path = IMAGE_CACHE_DIR / cache_key
     meta_path = IMAGE_CACHE_DIR / f"{cache_key}.meta"
 
-    # Serve from cache if fresh
-    if cache_path.exists() and meta_path.exists():
-        age = time.time() - cache_path.stat().st_mtime
-        if age < IMAGE_CACHE_TTL:
-            content_type = meta_path.read_text().strip() or "image/jpeg"
-            return Response(
-                content=cache_path.read_bytes(),
-                media_type=content_type,
-                headers={"Cache-Control": "public, max-age=86400"},
-            )
+    # Serve from cache if fresh (file IO off event loop)
+    def _read_cache():
+        if cache_path.exists() and meta_path.exists():
+            age = time.time() - cache_path.stat().st_mtime
+            if age < IMAGE_CACHE_TTL:
+                ct = meta_path.read_text().strip() or "image/jpeg"
+                return cache_path.read_bytes(), ct
+        return None, None
 
-    # Download with streaming size limit
+    cached_bytes, cached_ct = await asyncio.to_thread(_read_cache)
+    if cached_bytes is not None:
+        return Response(
+            content=cached_bytes,
+            media_type=cached_ct,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    # Download with streaming size limit (already off event loop)
     try:
         def _download():
-            resp = http_requests.get(url, timeout=8, stream=True, headers={
+            with http_requests.get(url, timeout=8, stream=True, headers={
                 "User-Agent": "Mozilla/5.0 (compatible; MiraBot/1.0)",
-            })
-            if resp.status_code != 200:
-                return None, None, "upstream_error"
+            }) as resp:
+                if resp.status_code != 200:
+                    return None, None, "upstream_error"
 
-            ct = resp.headers.get("Content-Type", "image/jpeg").split(";")[0].strip()
-            if ct not in ALLOWED_CONTENT_TYPES:
-                resp.close()
-                return None, None, "bad_type"
+                ct = resp.headers.get("Content-Type", "image/jpeg").split(";")[0].strip()
+                if ct not in ALLOWED_CONTENT_TYPES:
+                    return None, None, "bad_type"
 
-            chunks = []
-            total = 0
-            for chunk in resp.iter_content(chunk_size=65536):
-                total += len(chunk)
-                if total > MAX_IMAGE_BYTES:
-                    resp.close()
-                    return None, None, "too_large"
-                chunks.append(chunk)
-            return b"".join(chunks), ct, "ok"
+                chunks = []
+                total = 0
+                for chunk in resp.iter_content(chunk_size=65536):
+                    total += len(chunk)
+                    if total > MAX_IMAGE_BYTES:
+                        return None, None, "too_large"
+                    chunks.append(chunk)
+                return b"".join(chunks), ct, "ok"
 
         image_bytes, content_type, dl_status = await asyncio.to_thread(_download)
 
@@ -759,11 +765,14 @@ async def image_proxy(
         if image_bytes is None:
             raise HTTPException(status_code=502, detail="Upstream image unavailable")
 
-        # Atomic cache write (tmp → rename to avoid partial reads)
-        tmp_path = cache_path.with_suffix(".tmp")
-        tmp_path.write_bytes(image_bytes)
-        tmp_path.rename(cache_path)
-        meta_path.write_text(content_type)
+        # Atomic cache write off event loop (tmp → rename to avoid partial reads)
+        def _write_cache():
+            tmp = cache_path.with_suffix(".tmp")
+            tmp.write_bytes(image_bytes)
+            tmp.rename(cache_path)
+            meta_path.write_text(content_type)
+
+        await asyncio.to_thread(_write_cache)
 
         # Periodic cache eviction (~1% of requests, non-blocking)
         import random

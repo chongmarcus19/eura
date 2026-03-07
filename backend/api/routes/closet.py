@@ -505,12 +505,12 @@ async def create_item(
     bump_closet_version(current_user["user_id"])
     gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
     
-    # Get created item
-    item = db.get_item(item_id)
-    
+    # Get created item (with embeddings for edge computation)
+    item = db.get_item(item_id, include_embedding=True)
+
     # Get base URL from request
     base_url = _PUBLIC_BASE_URL or f"{req.url.scheme}://{req.url.netloc}"
-    
+
     logger.info(f"Item created: {item_id} for user {current_user['email']}")
 
     # Compute compatibility edges with existing closet items (non-blocking).
@@ -521,6 +521,7 @@ async def create_item(
         existing_items = db.get_user_items(
             user_id=current_user["user_id"],
             lifecycle_states=["ACTIVE"],
+            include_embeddings=True,
         )
         existing_items = [i for i in existing_items if str(i["item_id"]) != str(item_id)]
         if existing_items and item:
@@ -646,12 +647,12 @@ async def upload_item(
                     (subcategory, item_id)
                 )
     
-    # Get created item
-    item = db.get_item(item_id)
-    
+    # Get created item (with embeddings for edge computation)
+    item = db.get_item(item_id, include_embedding=True)
+
     # Get base URL from request
     base_url = _PUBLIC_BASE_URL or f"{req.url.scheme}://{req.url.netloc}"
-    
+
     logger.info(f"Item uploaded: {item_id} for user {current_user['email']}")
 
     # Compute compatibility edges with existing closet items (non-blocking)
@@ -660,6 +661,7 @@ async def upload_item(
         existing_items = db.get_user_items(
             user_id=current_user["user_id"],
             lifecycle_states=["ACTIVE"],
+            include_embeddings=True,
         )
         existing_items = [i for i in existing_items if str(i["item_id"]) != str(item_id)]
         if existing_items and item:

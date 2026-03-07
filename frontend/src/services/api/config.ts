@@ -9,13 +9,11 @@ const getApiBaseUrl = (): string => {
   // Check for environment variable (from .env or EAS build)
   const envUrl = process.env.EXPO_PUBLIC_API_URL;
   if (envUrl) {
-    console.log('[API] Using configured API URL:', envUrl);
     return envUrl;
   }
 
   // Default to Railway production backend
   const defaultUrl = 'https://api.eura.style';
-  console.log('[API] Using default API URL:', defaultUrl);
   return defaultUrl;
 };
 

@@ -23,6 +23,9 @@ import logging
 import os
 import secrets
 import base64
+import hashlib
+import hmac
+import time
 
 from api.auth import get_current_user
 from api.models import (
@@ -93,6 +96,70 @@ def get_pinterest_oauth() -> PinterestOAuth:
     )
 
 
+# ---------------------------------------------------------------------------
+# HMAC-signed OAuth state (stateless CSRF protection)
+# ---------------------------------------------------------------------------
+_STATE_MAX_AGE_SECONDS = 600  # 10 minutes
+
+
+def _get_signing_key() -> bytes:
+    """Return the signing key for OAuth state tokens."""
+    from api.auth import JWT_SECRET_KEY
+    if not JWT_SECRET_KEY:
+        raise RuntimeError("JWT_SECRET_KEY is not set — cannot sign OAuth state tokens")
+    return JWT_SECRET_KEY.encode()
+
+
+def _sign_oauth_state(user_id: str) -> str:
+    """Build a signed, tamper-proof OAuth state token.
+
+    Format: base64(user_id):nonce:timestamp:signature
+    The signature = HMAC-SHA256(key, "base64(user_id):nonce:timestamp").
+    """
+    user_id_encoded = base64.urlsafe_b64encode(user_id.encode()).decode()
+    nonce = secrets.token_urlsafe(24)
+    ts = str(int(time.time()))
+    payload = f"{user_id_encoded}:{nonce}:{ts}"
+    sig = hmac.new(_get_signing_key(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"{payload}:{sig}"
+
+
+def _verify_oauth_state(state: str) -> Optional[str]:
+    """Verify the HMAC signature and expiry of an OAuth state token.
+
+    Returns the user_id on success, or None on failure.
+    """
+    parts = state.split(":")
+    if len(parts) != 4:
+        return None
+
+    user_id_encoded, nonce, ts_str, sig = parts
+
+    # Verify signature
+    payload = f"{user_id_encoded}:{nonce}:{ts_str}"
+    expected_sig = hmac.new(_get_signing_key(), payload.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        logger.warning("[Pinterest State] HMAC signature mismatch — possible forgery")
+        return None
+
+    # Check expiry
+    try:
+        ts = int(ts_str)
+    except ValueError:
+        return None
+    if time.time() - ts > _STATE_MAX_AGE_SECONDS:
+        logger.warning("[Pinterest State] State token expired")
+        return None
+
+    # Decode user_id
+    try:
+        user_id = base64.urlsafe_b64decode(user_id_encoded).decode()
+    except Exception:
+        return None
+
+    return user_id
+
+
 async def _get_valid_access_token(user_id: str) -> str:
     """
     Get a valid Pinterest access token for the user.
@@ -117,11 +184,16 @@ async def _get_valid_access_token(user_id: str) -> str:
     # Check if token is expired (or will expire in the next 5 minutes)
     if expires_at:
         try:
-            exp = datetime.fromisoformat(expires_at) if isinstance(expires_at, str) else expires_at
-            # Strip timezone info for comparison with utcnow() (naive)
-            if exp.tzinfo is not None:
-                exp = exp.replace(tzinfo=None)
-            if exp < datetime.now(timezone.utc) + timedelta(minutes=5):
+            try:
+                exp = datetime.fromisoformat(expires_at) if isinstance(expires_at, str) else expires_at
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=timezone.utc)
+                needs_refresh = exp < datetime.now(timezone.utc) + timedelta(minutes=5)
+            except (ValueError, TypeError, AttributeError) as e:
+                logger.warning(f"[Pinterest] Malformed token_expires_at={expires_at!r}, forcing refresh: {e}")
+                needs_refresh = True
+
+            if needs_refresh:
                 logger.info(f"[Pinterest] Token expired for user {user_id[:8]}, refreshing...")
                 refresh_token = connection.get('refresh_token')
                 if not refresh_token:
@@ -192,7 +264,7 @@ async def get_pinterest_status(
     }
 
 
-@router.post("/connect", response_model=ConnectResponse)
+@router.post("/connect")
 async def connect_pinterest(
     current_user: dict = Depends(get_current_user),
     _: None = Depends(require_pinterest_configured),
@@ -209,15 +281,19 @@ async def connect_pinterest(
 
         oauth = get_pinterest_oauth()
 
-        # Encode user_id in state for callback identification
-        user_id_encoded = base64.urlsafe_b64encode(user_id.encode()).decode()
-        state_with_user = f"{user_id_encoded}:{secrets.token_urlsafe(24)}"
-
-        auth_url, state = oauth.get_authorization_url(state=state_with_user)
+        # Build HMAC-signed state token (stateless CSRF protection)
+        signed_state = _sign_oauth_state(user_id)
+        auth_url, state = oauth.get_authorization_url(state=signed_state)
 
         logger.info(f"[Pinterest Connect] Auth URL generated for user {user_id}")
-        return {"auth_url": auth_url, "state": state}
+        return {"success": True, "data": {"auth_url": auth_url, "state": state}, "error": None}
 
+    except RuntimeError as e:
+        logger.error(f"[Pinterest Connect] Config error: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Pinterest integration is misconfigured. Please contact support.",
+        )
     except PinterestOAuthError as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -249,20 +325,17 @@ async def pinterest_callback(
         return _callback_error_html(f"Pinterest authorization failed: {error_description or error}")
 
     try:
-        # Extract user_id from state
-        try:
-            user_id_encoded = state.split(':')[0]
-            user_id = base64.urlsafe_b64decode(user_id_encoded).decode()
-            logger.info(f"[Pinterest Callback] Decoded user_id: {user_id}")
-        except Exception as e:
-            logger.error(f"[Pinterest Callback] Failed to decode user_id: {e}")
-            return _callback_error_html("Invalid state token — user ID not found")
+        # Verify HMAC-signed state token (CSRF protection)
+        user_id = _verify_oauth_state(state)
+        if not user_id:
+            logger.error(f"[Pinterest Callback] State verification failed")
+            return _callback_error_html("Invalid or expired state token — please try connecting again")
+
+        logger.info(f"[Pinterest Callback] Verified user_id: {user_id}")
 
         # Exchange code for tokens
         oauth = get_pinterest_oauth()
-        # Add state to pending states to bypass strict validation
-        oauth._pending_states[state] = datetime.now(timezone.utc) + timedelta(minutes=10)
-        tokens = await oauth.exchange_code(code, state)
+        tokens = await oauth.exchange_code_direct(code)
         logger.info("[Pinterest Callback] Tokens received successfully")
 
         access_token = tokens["access_token"]
@@ -302,7 +375,6 @@ async def pinterest_callback(
                     UPDATE users SET pinterest_connected_at = NOW()
                     WHERE user_id = %s AND pinterest_connected_at IS NULL
                 """, (user_id,))
-                conn.commit()
         except Exception as e:
             logger.warning(f"[Pinterest Callback] Could not stamp pinterest_connected_at: {e}")
 
@@ -311,10 +383,10 @@ async def pinterest_callback(
 
     except PinterestOAuthError as e:
         logger.error(f"[Pinterest Callback] OAuth exchange failed: {e.message}")
-        return _callback_error_html(f"OAuth failed: {e.message}")
+        return _callback_error_html("Connection failed — please try again.")
     except Exception as e:
         logger.exception("[Pinterest Callback] Unexpected error")
-        return _callback_error_html(str(e))
+        return _callback_error_html("Something went wrong. Please try again.")
 
 
 @router.get("/boards")
@@ -355,7 +427,7 @@ async def get_boards(
         boards.sort(key=lambda b: b["fashion_confidence"], reverse=True)
 
         logger.info(f"[Pinterest Boards] Returned {len(boards)} boards for user {user_id[:8]}")
-        return {"boards": boards}
+        return {"success": True, "data": {"boards": boards}, "error": None}
 
     except PinterestAPIError as e:
         logger.error(f"Pinterest API error: {e}")
@@ -409,7 +481,7 @@ async def start_onboarding(
         f"boards={board_ids}"
     )
 
-    return {"message": "Onboarding scan started", "boards": len(board_ids)}
+    return {"success": True, "data": {"message": "Onboarding scan started", "boards": len(board_ids)}, "error": None}
 
 
 @router.post("/create-board", status_code=status.HTTP_202_ACCEPTED)
@@ -438,7 +510,7 @@ async def create_mira_board(
         )
 
     if connection.get("mira_board_id"):
-        return {"message": "Board already exists", "mira_board_id": connection["mira_board_id"]}
+        return {"success": True, "data": {"message": "Board already exists", "mira_board_id": connection["mira_board_id"]}, "error": None}
 
     access_token = await _get_valid_access_token(user_id)
 
@@ -452,7 +524,7 @@ async def create_mira_board(
     )
     logger.info(f"[Pinterest] Queued Mira board creation for user {user_id[:8]}")
 
-    return {"message": "Board creation started"}
+    return {"success": True, "data": {"message": "Board creation started"}, "error": None}
 
 
 @router.post("/sync", status_code=status.HTTP_202_ACCEPTED)
@@ -506,7 +578,7 @@ async def trigger_sync(
     )
     logger.info(f"[Pinterest Sync] Queued manual sync for user {user_id[:8]}")
 
-    return {"message": "Sync started"}
+    return {"success": True, "data": {"message": "Sync started"}, "error": None}
 
 
 @router.delete("/disconnect")
@@ -537,7 +609,7 @@ async def disconnect_pinterest(
 
     connection = conn_model.get_connection(user_id)
     if not connection:
-        return {"success": True, "message": "No Pinterest connection to remove"}
+        return {"success": True, "data": {"message": "No Pinterest connection to remove"}, "error": None}
 
     # Delete in order: signals → board scans → connection
     signals_deleted = signal_model.delete_signals_by_source(user_id, 'pinterest')
@@ -551,9 +623,12 @@ async def disconnect_pinterest(
 
     return {
         "success": True,
-        "message": "Pinterest disconnected",
-        "signals_deleted": signals_deleted,
-        "scans_deleted": scans_deleted,
+        "data": {
+            "message": "Pinterest disconnected",
+            "signals_deleted": signals_deleted,
+            "scans_deleted": scans_deleted,
+        },
+        "error": None,
     }
 
 
@@ -579,17 +654,21 @@ async def get_style_dna(
         )
 
     return {
-        "userId": style_dna["userId"],
-        "hasEmbedding": style_dna.get("embedding") is not None,
-        "stylePreferences": style_dna["stylePreferences"],
-        "colorPreferences": style_dna["colorPreferences"],
-        "source": style_dna["source"],
-        "itemCount": style_dna["itemCount"],
-        "clusterCount": style_dna["clusterCount"],
-        "confidence": style_dna["confidence"],
-        "lastSyncedAt": style_dna["lastSyncedAt"],
-        "createdAt": style_dna["createdAt"],
-        "updatedAt": style_dna["updatedAt"],
+        "success": True,
+        "data": {
+            "userId": style_dna["userId"],
+            "hasEmbedding": style_dna.get("embedding") is not None,
+            "stylePreferences": style_dna["stylePreferences"],
+            "colorPreferences": style_dna["colorPreferences"],
+            "source": style_dna["source"],
+            "itemCount": style_dna["itemCount"],
+            "clusterCount": style_dna["clusterCount"],
+            "confidence": style_dna["confidence"],
+            "lastSyncedAt": style_dna["lastSyncedAt"],
+            "createdAt": style_dna["createdAt"],
+            "updatedAt": style_dna["updatedAt"],
+        },
+        "error": None,
     }
 
 

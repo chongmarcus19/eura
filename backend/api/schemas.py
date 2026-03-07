@@ -1154,6 +1154,42 @@ class EnrichedGapResponse(BaseModel):
     gaps: List[EnrichedGap] = Field(default_factory=list)
     total_gaps: int = Field(alias="totalGaps")
     confidence: str  # "low", "medium", "high"
-    
+
     class Config:
         populate_by_name = True
+
+
+# ============================================
+# USER MEMORY
+# ============================================
+
+class AddMemoryRequest(BaseModel):
+    """Request to add a memory"""
+    memory_type: str = Field(..., description="One of: preference, event, feedback, fact")
+    content: str = Field(..., min_length=1, max_length=500)
+    source: str = Field(default="explicit", description="One of: conversation, fit_prompt, rejection_pattern, explicit, onboarding")
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    metadata: Optional[Dict[str, Any]] = None
+
+    @field_validator("memory_type")
+    @classmethod
+    def validate_memory_type(cls, v: str) -> str:
+        valid = ("preference", "event", "feedback", "fact")
+        if v not in valid:
+            raise ValueError(f"memory_type must be one of {valid}")
+        return v
+
+    @field_validator("source")
+    @classmethod
+    def validate_source(cls, v: str) -> str:
+        valid = ("conversation", "fit_prompt", "rejection_pattern", "explicit", "onboarding")
+        if v not in valid:
+            raise ValueError(f"source must be one of {valid}")
+        return v
+
+
+class UpdateMemoryRequest(BaseModel):
+    """Request to update a memory"""
+    content: Optional[str] = Field(None, min_length=1, max_length=500)
+    confidence: Optional[float] = Field(None, ge=0.0, le=1.0)
+    metadata: Optional[Dict[str, Any]] = None

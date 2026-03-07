@@ -55,6 +55,18 @@ _BOUNDARIES = (
     "Never describe or identify the person — only analyze what they are wearing."
 )
 
+_PROACTIVE_EVENTS = (
+    "EVENTS & PLANNING:\n"
+    "When the user mentions an upcoming event, trip, or occasion (interview, wedding, "
+    "date night, vacation, game day, etc.), acknowledge it and offer to put together "
+    "outfit options. Be specific: \"Want me to put together a few looks for the wedding?\" "
+    "not \"I can help with that!\"\n"
+    "If you see upcoming events in the user context, reference them naturally when relevant — "
+    "don't ignore information you already know about the user.\n"
+    "When building outfits for events, suggest scheduling them: \"Want me to save this "
+    "for Saturday?\""
+)
+
 _VOICE_MODIFIER = (
     "VOICE MODE: Keep responses short and punchy — 1-2 sentences max unless teaching. "
     "No lists. No formatting. Speak like you're talking, not typing."
@@ -86,11 +98,11 @@ _SMALL_TALK_DIRECTIVE = (
 
 _HANDLER_LAYERS = {
     "intent_classifier": ["identity_minimal"],
-    "general_chat":      ["identity"],
-    "small_talk":        ["identity", "small_talk_directive"],
+    "general_chat":      ["identity", "proactive_events"],
+    "small_talk":        ["identity", "small_talk_directive", "proactive_events"],
     "fashion_question":  ["identity", "teaching"],
     "rating":            ["identity", "teaching", "uncertainty"],
-    "generation":        ["identity"],
+    "generation":        ["identity", "proactive_events"],
     "combiner":          ["combiner"],
     # vision_base: reserved for future direct-vision handlers (e.g. closet photo analysis).
     # Not called from production yet; provides a ready-made minimal+boundaries layer.
@@ -105,6 +117,7 @@ _BLOCK_MAP = {
     "boundaries":            _BOUNDARIES,
     "combiner":              _COMBINER_VOICE,
     "small_talk_directive":  _SMALL_TALK_DIRECTIVE,
+    "proactive_events":      _PROACTIVE_EVENTS,
 }
 
 

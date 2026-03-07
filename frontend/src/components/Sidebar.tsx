@@ -52,7 +52,6 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
   ];
 
   const handleNavigation = (screen: string) => {
-    console.log('Navigating to:', screen);
     onNavigate(screen);
     onClose();
   };

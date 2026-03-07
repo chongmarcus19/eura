@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView } from 'react-native';
 import { Image } from 'expo-image';
 import { Bookmark, Sparkles } from 'lucide-react-native';
@@ -11,6 +11,13 @@ interface OutfitItemData {
   category?: string;
   color?: string;
   image?: string; // base64
+}
+
+interface OutfitGroupData {
+  label: string;
+  items: OutfitItemData[];
+  score?: number;
+  reasoning?: string;
 }
 
 interface MessageBubbleProps {
@@ -26,21 +33,38 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
   const { colors } = useTheme();
   const isUser = message.role === 'user';
 
-  // Parse outfit attachment for inline display
-  const outfitItems: OutfitItemData[] = useMemo(() => {
-    if (isUser || !message.attachments) return [];
+  // Parse outfit attachment for inline display (single or multi-outfit)
+  const { outfitItems, outfitGroups } = useMemo(() => {
+    if (isUser || !message.attachments) return { outfitItems: [] as OutfitItemData[], outfitGroups: null as OutfitGroupData[] | null };
     const outfitAttachment = message.attachments.find(
       a => a.type === 'outfit' && typeof a.data === 'string',
     );
-    if (!outfitAttachment?.data) return [];
+    if (!outfitAttachment?.data) return { outfitItems: [], outfitGroups: null };
     try {
       const payload = JSON.parse(outfitAttachment.data);
+      // Multi-outfit shape: { outfits: [{label, items, score, reasoning}, ...] }
+      if (Array.isArray(payload?.outfits) && payload.outfits.length > 1) {
+        const groups: OutfitGroupData[] = payload.outfits
+          .filter((g: any) => Array.isArray(g.items) && g.items.length > 0)
+          .map((g: any) => ({
+            label: g.label || 'Option',
+            items: g.items.filter((it: any) => it.item_id),
+            score: g.score,
+            reasoning: g.reasoning,
+          }));
+        if (groups.length > 1) {
+          return { outfitItems: [], outfitGroups: groups };
+        }
+      }
+      // Single outfit shape: { items: [...] }
       const items = Array.isArray(payload?.items) ? payload.items : [];
-      return items.filter((it: any) => it.item_id);
+      return { outfitItems: items.filter((it: any) => it.item_id), outfitGroups: null };
     } catch {
-      return [];
+      return { outfitItems: [], outfitGroups: null };
     }
   }, [isUser, message.attachments]);
+
+  const [activeTab, setActiveTab] = useState(0);
 
   return (
     <View style={{
@@ -86,99 +110,127 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
             />
           ))}
 
-        {/* Inline outfit card */}
-        {outfitItems.length > 0 && (
-          <View style={{ marginTop: message.content ? 12 : 0, flexShrink: 1 }}>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              {outfitItems.map((item, index) => (
-                <View
-                  key={`${item.item_id}-${index}`}
+        {/* Inline outfit card — multi-outfit with pill tabs or single */}
+        {(outfitItems.length > 0 || outfitGroups) && (() => {
+          const displayItems = outfitGroups ? outfitGroups[activeTab]?.items || [] : outfitItems;
+          const cardSize = outfitGroups ? { w: 64, h: 80 } : { w: 80, h: 100 };
+          return (
+            <View style={{ marginTop: message.content ? 12 : 0, flexShrink: 1 }}>
+              {/* Pill tabs for multi-outfit */}
+              {outfitGroups && (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+                  {outfitGroups.map((group, i) => (
+                    <TouchableOpacity
+                      key={i}
+                      onPress={() => setActiveTab(i)}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 5,
+                        borderRadius: 14,
+                        backgroundColor: i === activeTab ? colors.primary : colors.muted,
+                        marginRight: 6,
+                      }}
+                    >
+                      <Text style={{
+                        color: i === activeTab ? colors.primaryForeground : colors.foreground,
+                        fontSize: 12,
+                        fontWeight: '600',
+                      }}>
+                        {group.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
+
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {displayItems.map((item: OutfitItemData, index: number) => (
+                  <View
+                    key={`${item.item_id}-${index}`}
+                    style={{ width: cardSize.w, alignItems: 'center' }}
+                  >
+                    <View
+                      style={{
+                        width: cardSize.w,
+                        height: cardSize.h,
+                        borderRadius: 10,
+                        backgroundColor: colors.muted,
+                        overflow: 'hidden',
+                        marginBottom: 4,
+                      }}
+                    >
+                      {item.image ? (
+                        <Image
+                          source={{ uri: `data:image/jpeg;base64,${item.image}` }}
+                          style={{ width: '100%', height: '100%' }}
+                          contentFit="cover"
+                        />
+                      ) : (
+                        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 4 }}>
+                          <Text style={{ color: colors.mutedForeground, fontSize: 10, textAlign: 'center' }} numberOfLines={2}>
+                            {item.display_name}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text
+                      style={{ color: colors.foreground, fontSize: 10, textAlign: 'center' }}
+                      numberOfLines={1}
+                    >
+                      {item.display_name}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+
+              {/* Inline action buttons */}
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                <TouchableOpacity
+                  onPress={() => onOutfitAction?.('visualize', displayItems)}
+                  disabled={isVisualizingOutfit}
                   style={{
-                    width: 80,
+                    flex: 1,
+                    flexDirection: 'row',
                     alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 4,
+                    backgroundColor: colors.primary,
+                    borderRadius: 12,
+                    paddingVertical: 8,
+                    opacity: isVisualizingOutfit ? 0.6 : 1,
                   }}
                 >
-                  <View
-                    style={{
-                      width: 80,
-                      height: 100,
-                      borderRadius: 10,
-                      backgroundColor: colors.muted,
-                      overflow: 'hidden',
-                      marginBottom: 4,
-                    }}
-                  >
-                    {item.image ? (
-                      <Image
-                        source={{ uri: `data:image/jpeg;base64,${item.image}` }}
-                        style={{ width: '100%', height: '100%' }}
-                        contentFit="cover"
-                      />
-                    ) : (
-                      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 4 }}>
-                        <Text style={{ color: colors.mutedForeground, fontSize: 10, textAlign: 'center' }} numberOfLines={2}>
-                          {item.display_name}
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-                  <Text
-                    style={{ color: colors.foreground, fontSize: 10, textAlign: 'center' }}
-                    numberOfLines={1}
-                  >
-                    {item.display_name}
+                  <Sparkles size={14} color={colors.primaryForeground} />
+                  <Text style={{ color: colors.primaryForeground, fontSize: 12, fontWeight: '600' }}>
+                    {isVisualizingOutfit ? 'Visualizing...' : 'Visualize'}
                   </Text>
-                </View>
-              ))}
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => onOutfitAction?.('save', displayItems)}
+                  disabled={outfitSaveState !== 'idle'}
+                  style={{
+                    flex: 1,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 4,
+                    backgroundColor: outfitSaveState === 'saved' ? colors.muted : colors.card,
+                    borderRadius: 12,
+                    paddingVertical: 8,
+                    borderWidth: outfitSaveState === 'saved' ? 0 : 1,
+                    borderColor: colors.border,
+                    opacity: outfitSaveState === 'saving' ? 0.6 : 1,
+                  }}
+                >
+                  <Bookmark size={14} color={outfitSaveState === 'saved' ? colors.primary : colors.foreground} />
+                  <Text style={{ color: outfitSaveState === 'saved' ? colors.primary : colors.foreground, fontSize: 12, fontWeight: '600' }}>
+                    {outfitSaveState === 'saving' ? 'Saving...' : outfitSaveState === 'saved' ? 'Saved' : 'Save'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
-
-            {/* Inline action buttons */}
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-              <TouchableOpacity
-                onPress={() => onOutfitAction?.('visualize', outfitItems)}
-                disabled={isVisualizingOutfit}
-                style={{
-                  flex: 1,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 4,
-                  backgroundColor: colors.primary,
-                  borderRadius: 12,
-                  paddingVertical: 8,
-                  opacity: isVisualizingOutfit ? 0.6 : 1,
-                }}
-              >
-                <Sparkles size={14} color={colors.primaryForeground} />
-                <Text style={{ color: colors.primaryForeground, fontSize: 12, fontWeight: '600' }}>
-                  {isVisualizingOutfit ? 'Visualizing...' : 'Visualize'}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => onOutfitAction?.('save', outfitItems)}
-                disabled={outfitSaveState !== 'idle'}
-                style={{
-                  flex: 1,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 4,
-                  backgroundColor: outfitSaveState === 'saved' ? colors.muted : colors.card,
-                  borderRadius: 12,
-                  paddingVertical: 8,
-                  borderWidth: outfitSaveState === 'saved' ? 0 : 1,
-                  borderColor: colors.border,
-                  opacity: outfitSaveState === 'saving' ? 0.6 : 1,
-                }}
-              >
-                <Bookmark size={14} color={outfitSaveState === 'saved' ? colors.primary : colors.foreground} />
-                <Text style={{ color: outfitSaveState === 'saved' ? colors.primary : colors.foreground, fontSize: 12, fontWeight: '600' }}>
-                  {outfitSaveState === 'saving' ? 'Saving...' : outfitSaveState === 'saved' ? 'Saved' : 'Save'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
+          );
+        })()}
       </View>
 
       {/* Suggestion chips (assistant only) */}

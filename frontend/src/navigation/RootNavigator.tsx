@@ -75,7 +75,6 @@ function MainNavigator() {
   const [martGap, setMartGap] = useState<{ label: string; examples: string } | null>(null);
 
   const handleNavigate = (view: string, params?: any) => {
-    console.log('Navigating to:', view, params);
     setActiveScreen(view);
     if (navigationRef) {
       navigationRef.navigate(view, params);
@@ -83,7 +82,6 @@ function MainNavigator() {
   };
 
   useEffect(() => {
-    console.log('Sidebar visible state:', sidebarVisible);
   }, [sidebarVisible]);
 
   // Track if gesture started from edge
@@ -98,13 +96,11 @@ function MainNavigator() {
       // Capture the START position when gesture begins
       swipeStartX.current = event.x;
       if (event.x < 30) {
-        console.log('[EdgeSwipe] Started from left edge at x:', Math.round(event.x));
       }
     })
     .onUpdate((event) => {
       // Only process if started from edge and swiping right
       if (swipeStartX.current < 30 && event.translationX > 15 && event.translationX < 300) {
-        console.log('[EdgeSwipe] Swiping right:', Math.round(event.translationX), 'px');
       }
     })
     .onEnd((event) => {
@@ -116,19 +112,7 @@ function MainNavigator() {
       const sufficientVelocity = event.velocityX >= 500;
       
       if (startedFromEdge && (sufficientDistance || sufficientVelocity)) {
-        console.log('[EdgeSwipe] Opening sidebar', {
-          startX: Math.round(swipeStartX.current),
-          distance: Math.round(event.translationX),
-          velocity: Math.round(event.velocityX)
-        });
         runOnJS(setSidebarVisible)(true);
-      } else {
-        console.log('[EdgeSwipe] Not opening - insufficient swipe', {
-          startedFromEdge,
-          startX: Math.round(swipeStartX.current),
-          distance: Math.round(event.translationX),
-          velocity: Math.round(event.velocityX)
-        });
       }
     });
 

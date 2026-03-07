@@ -16,6 +16,7 @@ from .color_analysis import router as color_analysis_router
 from .style_signals import router as style_signals_router
 from .tracking import router as tracking_router
 from .waitlist import router as waitlist_router
+from .memories import router as memories_router
 
 __all__ = [
     'auth_router',
@@ -32,4 +33,5 @@ __all__ = [
     'style_signals_router',
     'tracking_router',
     'waitlist_router',
+    'memories_router',
 ]

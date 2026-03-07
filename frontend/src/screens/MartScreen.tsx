@@ -49,7 +49,10 @@ function MartImage({
   [key: string]: any;
 }) {
   const [useProxy, setUseProxy] = useState(isProxyAvailable);
-  const src = useProxy
+  const token = getAccessToken();
+  // Only use proxy if token is available — avoids sending Bearer null
+  const canProxy = useProxy && token != null;
+  const src = canProxy
     ? `${API_BASE_URL}/mart/image-proxy?url=${encodeURIComponent(url)}`
     : url;
 
@@ -57,7 +60,7 @@ function MartImage({
     <Image
       source={{
         uri: src,
-        headers: useProxy ? { Authorization: `Bearer ${getAccessToken()}` } : undefined,
+        headers: canProxy ? { Authorization: `Bearer ${token}` } : undefined,
       }}
       style={style}
       contentFit="cover"
@@ -472,7 +475,7 @@ export function MartScreen() {
     // Active brand chip filter — show only items from selected brand
     if (activeBrandFilter) {
       filtered = filtered.filter(item =>
-        item.brand.toLowerCase() === activeBrandFilter.toLowerCase()
+        (item.brand || '').toLowerCase() === activeBrandFilter.toLowerCase()
       );
     }
 

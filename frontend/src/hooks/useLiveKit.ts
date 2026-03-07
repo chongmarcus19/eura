@@ -4,7 +4,7 @@
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { registerGlobals, AudioSession } from '@livekit/react-native';
+import { registerGlobals, AudioSession, AndroidAudioTypePresets } from '@livekit/react-native';
 import { Room, RoomEvent, Track, ConnectionState, VideoPresets } from 'livekit-client';
 import type { RemoteParticipant, LocalParticipant, RemoteTrackPublication, Participant } from 'livekit-client';
 import { getLiveKitToken } from '../services/livekit';
@@ -32,6 +32,14 @@ export interface FitPreferenceOption {
 
 export interface FitPreferencePrompt {
   options: FitPreferenceOption[];
+}
+
+export interface OutfitGroup {
+  label: string;
+  items: OutfitItem[];
+  score: number;
+  reasoning: string;
+  isComplete: boolean;
 }
 
 interface UseLiveKitReturn {
@@ -69,6 +77,12 @@ interface UseLiveKitReturn {
   isOutfitLoading: boolean;
   dismissOutfit: () => void;
 
+  // Multi-outfit support
+  outfitGroups: OutfitGroup[] | null;
+  activeOutfitIndex: number;
+  setActiveOutfitIndex: (index: number) => void;
+  isMultiOutfit: boolean;
+
   // Fit preference prompt
   fitPreferencePrompt: FitPreferencePrompt | null;
   dismissFitPreference: () => void;
@@ -97,6 +111,15 @@ export function useLiveKit(): UseLiveKitReturn {
   const [expectedItemCount, setExpectedItemCount] = useState(0);
   const [isOutfitLoading, setIsOutfitLoading] = useState(false);
   const outfitLoadingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Multi-outfit state
+  const [outfitGroups, setOutfitGroups] = useState<OutfitGroup[] | null>(null);
+  const [activeOutfitIndex, setActiveOutfitIndex] = useState(0);
+  const totalOutfitsRef = useRef(1);
+  const outfitBuffersRef = useRef<Map<number, OutfitItem[]>>(new Map());
+  const outfitMetaRef = useRef<Map<number, { label: string; expectedCount: number; score: number; reasoning: string }>>(new Map());
+
+  const isMultiOutfit = (outfitGroups?.length ?? 0) > 1;
 
   // Fit preference prompt state
   const [fitPreferencePrompt, setFitPreferencePrompt] = useState<FitPreferencePrompt | null>(null);
@@ -138,6 +161,7 @@ export function useLiveKit(): UseLiveKitReturn {
       await AudioSession.configureAudio({
         android: {
           preferredOutputList: ['speaker'],
+          audioTypeOptions: AndroidAudioTypePresets.communication,
         },
         ios: {
           defaultOutput: 'speaker',
@@ -167,13 +191,11 @@ export function useLiveKit(): UseLiveKitReturn {
 
       // Set up event listeners
       newRoom.on(RoomEvent.Connected, () => {
-        console.log('Connected to LiveKit room');
         setConnectionStatus('connected');
         setLocalParticipant(newRoom.localParticipant);
       });
 
       newRoom.on(RoomEvent.Disconnected, () => {
-        console.log('Disconnected from LiveKit room');
         setConnectionStatus('disconnected');
         setLocalParticipant(null);
         setRemoteParticipants([]);
@@ -181,7 +203,6 @@ export function useLiveKit(): UseLiveKitReturn {
       });
 
       newRoom.on(RoomEvent.ParticipantConnected, (participant: RemoteParticipant) => {
-        console.log('Participant connected:', participant.identity);
         setRemoteParticipants((prev) => [...prev, participant]);
         
         // Check if this is the AI agent
@@ -191,14 +212,12 @@ export function useLiveKit(): UseLiveKitReturn {
       });
 
       newRoom.on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
-        console.log('Participant disconnected:', participant.identity);
         setRemoteParticipants((prev) => 
           prev.filter((p) => p.identity !== participant.identity)
         );
       });
 
       newRoom.on(RoomEvent.TrackSubscribed, (track: Track, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
-        console.log('Track subscribed:', track.kind, 'from', participant.identity);
         
         // Handle agent audio track for speaking state
         if (participant.identity.startsWith('agent-') && track.kind === Track.Kind.Audio) {
@@ -207,7 +226,6 @@ export function useLiveKit(): UseLiveKitReturn {
       });
 
       newRoom.on(RoomEvent.TrackUnsubscribed, (track: Track, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
-        console.log('Track unsubscribed:', track.kind, 'from', participant.identity);
         
         if (participant.identity.startsWith('agent-') && track.kind === Track.Kind.Audio) {
           setAgentState('idle');
@@ -238,17 +256,48 @@ export function useLiveKit(): UseLiveKitReturn {
           } else if (data.type === 'agent_state') {
             setAgentState(data.state as AgentState);
           } else if (data.type === 'outfit_header') {
-            console.log(`[Outfit] Receiving ${data.total_items} items...`);
-            setExpectedItemCount(data.total_items);
-            setOutfitBuffer([]);
-            setIsOutfitLoading(true);
-            setCurrentOutfit(null); // Clear previous outfit — loading indicator shown separately
+            const outfitIndex = data.outfit_index ?? 0;
+            const outfitTotal = data.total_outfits ?? 1;
 
-            // Auto-dismiss loading panel after 20s if no items arrive (prevents stuck state)
-            if (outfitLoadingTimeoutRef.current) clearTimeout(outfitLoadingTimeoutRef.current);
-            outfitLoadingTimeoutRef.current = setTimeout(() => {
-              setIsOutfitLoading(false);
-            }, 20000);
+            if (outfitTotal > 1) {
+              // Multi-outfit mode
+              if (outfitIndex === 0) {
+                // First outfit header — reset all multi-outfit state
+                totalOutfitsRef.current = outfitTotal;
+                setOutfitGroups(null);
+                setActiveOutfitIndex(0);
+                setCurrentOutfit(null);
+                outfitBuffersRef.current = new Map();
+                outfitMetaRef.current = new Map();
+                setIsOutfitLoading(true);
+
+                if (outfitLoadingTimeoutRef.current) clearTimeout(outfitLoadingTimeoutRef.current);
+                outfitLoadingTimeoutRef.current = setTimeout(() => {
+                  setIsOutfitLoading(false);
+                }, 30000); // Longer timeout for multi-outfit
+              }
+              // Store metadata for this outfit
+              outfitMetaRef.current.set(outfitIndex, {
+                label: data.label || `Option ${String.fromCharCode(65 + outfitIndex)}`,
+                expectedCount: data.total_items,
+                score: data.score ?? 0,
+                reasoning: data.reasoning || '',
+              });
+              outfitBuffersRef.current.set(outfitIndex, []);
+            } else {
+              // Single outfit — existing behavior
+              totalOutfitsRef.current = 1;
+              setOutfitGroups(null);
+              setExpectedItemCount(data.total_items);
+              setOutfitBuffer([]);
+              setIsOutfitLoading(true);
+              setCurrentOutfit(null);
+
+              if (outfitLoadingTimeoutRef.current) clearTimeout(outfitLoadingTimeoutRef.current);
+              outfitLoadingTimeoutRef.current = setTimeout(() => {
+                setIsOutfitLoading(false);
+              }, 20000);
+            }
           } else if (data.type === 'fit_preference_prompt') {
             // Deferred fit preference collection — show tappable cards
             setFitPreferencePrompt({ options: data.options || [] });
@@ -262,7 +311,6 @@ export function useLiveKit(): UseLiveKitReturn {
               });
               return;
             }
-            // Add item to buffer
             const item: OutfitItem = {
               item_id: data.item_id,
               category: data.category || 'item',
@@ -272,25 +320,65 @@ export function useLiveKit(): UseLiveKitReturn {
               image: data.image,
             };
 
-            setOutfitBuffer(prev => {
-              const newBuffer = [...prev, item];
-              console.log(`[Outfit] Received item ${data.index + 1}/${data.total}: ${item.display_name}`);
-              
-              // Check if we have all items
-              if (newBuffer.length === data.total) {
-                console.log('[Outfit] All items received, displaying outfit');
-                setCurrentOutfit(newBuffer);
-                setOutfitBuffer([]); // Clear buffer
-                setExpectedItemCount(0);
+            const outfitIndex = data.outfit_index ?? 0;
+
+            if (totalOutfitsRef.current > 1 && outfitBuffersRef.current.has(outfitIndex)) {
+              // Multi-outfit mode — add to correct buffer
+              const buffer = outfitBuffersRef.current.get(outfitIndex)!;
+              buffer.push(item);
+              const meta = outfitMetaRef.current.get(outfitIndex);
+
+              // Check if this outfit is complete
+              const isThisComplete = meta ? buffer.length >= meta.expectedCount : buffer.length === data.total;
+
+              // Build updated groups from all buffers
+              const groups: OutfitGroup[] = [];
+              for (let i = 0; i < totalOutfitsRef.current; i++) {
+                const m = outfitMetaRef.current.get(i);
+                const b = outfitBuffersRef.current.get(i) || [];
+                if (m) {
+                  groups.push({
+                    label: m.label,
+                    items: [...b],
+                    score: m.score,
+                    reasoning: m.reasoning,
+                    isComplete: b.length >= m.expectedCount,
+                  });
+                }
+              }
+              setOutfitGroups(groups);
+
+              // Set currentOutfit to first complete outfit for backward compat
+              if (outfitIndex === 0 && isThisComplete) {
+                setCurrentOutfit([...buffer]);
+              }
+
+              // Check if ALL outfits are complete
+              const allComplete = groups.length === totalOutfitsRef.current && groups.every(g => g.isComplete);
+              if (allComplete) {
                 setIsOutfitLoading(false);
                 if (outfitLoadingTimeoutRef.current) {
                   clearTimeout(outfitLoadingTimeoutRef.current);
                   outfitLoadingTimeoutRef.current = null;
                 }
               }
-              
-              return newBuffer;
-            });
+            } else {
+              // Single outfit — existing behavior
+              setOutfitBuffer(prev => {
+                const newBuffer = [...prev, item];
+                if (newBuffer.length === data.total) {
+                  setCurrentOutfit(newBuffer);
+                  setOutfitBuffer([]);
+                  setExpectedItemCount(0);
+                  setIsOutfitLoading(false);
+                  if (outfitLoadingTimeoutRef.current) {
+                    clearTimeout(outfitLoadingTimeoutRef.current);
+                    outfitLoadingTimeoutRef.current = null;
+                  }
+                }
+                return newBuffer;
+              });
+            }
           }
         } catch (e) {
           console.error('Error parsing data:', e);
@@ -298,7 +386,6 @@ export function useLiveKit(): UseLiveKitReturn {
       });
 
       newRoom.on(RoomEvent.ConnectionStateChanged, (state: ConnectionState) => {
-        console.log('Connection state changed:', state);
         if (state === ConnectionState.Reconnecting) {
           setConnectionStatus('connecting');
         }
@@ -373,12 +460,11 @@ export function useLiveKit(): UseLiveKitReturn {
     setIsFrontCamera(newFacing);
 
     if (!room) {
+      // No LiveKit session — local state already toggled above, just return
       return;
     }
 
     try {
-      console.log('Starting camera flip...');
-
       // Query local devices and switch to the opposite camera.
       const devices = await Room.getLocalDevices('videoinput');
       const targetFacing = newFacing ? 'front' : 'back';
@@ -408,7 +494,6 @@ export function useLiveKit(): UseLiveKitReturn {
       }
 
       await room.switchActiveDevice('videoinput', targetDevice.deviceId);
-      console.log('Camera flipped successfully');
     } catch (err) {
       console.error('Error flipping camera:', err);
       // Revert local state if switch fails while connected.
@@ -417,11 +502,16 @@ export function useLiveKit(): UseLiveKitReturn {
   }, [room, isFrontCamera]);
 
   const dismissOutfit = useCallback(() => {
-    console.log('[Outfit] Dismissing outfit preview');
     setCurrentOutfit(null);
     setOutfitBuffer([]);
     setExpectedItemCount(0);
     setIsOutfitLoading(false);
+    // Clear multi-outfit state
+    setOutfitGroups(null);
+    setActiveOutfitIndex(0);
+    totalOutfitsRef.current = 1;
+    outfitBuffersRef.current = new Map();
+    outfitMetaRef.current = new Map();
     if (outfitLoadingTimeoutRef.current) {
       clearTimeout(outfitLoadingTimeoutRef.current);
       outfitLoadingTimeoutRef.current = null;
@@ -453,6 +543,10 @@ export function useLiveKit(): UseLiveKitReturn {
     currentOutfit,
     isOutfitLoading,
     dismissOutfit,
+    outfitGroups,
+    activeOutfitIndex,
+    setActiveOutfitIndex,
+    isMultiOutfit,
     fitPreferencePrompt,
     dismissFitPreference,
   };

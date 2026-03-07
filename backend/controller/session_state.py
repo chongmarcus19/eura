@@ -241,6 +241,39 @@ class SessionState:
     MAX_GENERATION_HISTORY: int = field(default=5, init=False)
     """Maximum outfit suggestions to keep in history"""
 
+    locked_items: List[str] = field(default_factory=list)
+    """
+    Item IDs the user wants to keep in the outfit during regeneration.
+    Set by "keep the pants, change everything else" type requests.
+    Cleared when flow resets to IDLE.
+    """
+
+    item_swap_history: List[Dict] = field(default_factory=list)
+    """
+    Per-item change log enabling undo of individual swaps.
+    Structure: [
+        {
+            'category': str,         # e.g. 'top'
+            'old_item_id': str,      # Item that was replaced
+            'new_item_id': str,      # Item that replaced it
+            'old_item_name': str,    # For natural language ("the blue Oxford")
+            'new_item_name': str,
+            'timestamp': datetime,
+        },
+        ...
+    ]
+    """
+
+    MAX_SWAP_HISTORY: int = field(default=10, init=False)
+    """Maximum item swaps to keep for undo"""
+
+    redo_stack: List[Dict] = field(default_factory=list)
+    """
+    Stack of undone swaps available for redo.
+    Pushed when an undo occurs, popped on redo.
+    Cleared when a new (non-undo) swap is recorded.
+    """
+
     # ============================================
     # OUTCOME TRACKING STATE
     # ============================================
@@ -469,6 +502,9 @@ class SessionState:
         if clear_history and previous_flow == ConversationFlow.GENERATION and flow != ConversationFlow.GENERATION:
             self.generation_history = []
             self.last_suggested_outfit = None  # Clear synced outfit too
+            self.locked_items = []
+            self.item_swap_history = []
+            self.redo_stack = []
         
         logger.info(f"Flow transition: {previous_flow.value} -> {flow.value}")
         self.touch()
@@ -587,6 +623,69 @@ class SessionState:
             return self.generation_history[index].get('outfit')
         return None
     
+    def lock_items(self, item_ids: List[str]):
+        """Lock specific items so they're kept during regeneration."""
+        self.locked_items = list(set(self.locked_items + item_ids))
+        logger.info(f"Locked items: {self.locked_items}")
+
+    def unlock_all_items(self):
+        """Clear all item locks."""
+        self.locked_items = []
+
+    def record_item_swap(
+        self,
+        category: str,
+        old_item_id: str,
+        new_item_id: str,
+        old_item_name: str = "",
+        new_item_name: str = "",
+        is_undo: bool = False,
+    ):
+        """Record an individual item swap for undo capability.
+
+        When is_undo=True the swap is pushed onto the redo stack instead of
+        clearing it, so the user can say "redo" to reverse the undo.
+        """
+        from datetime import datetime
+        swap = {
+            'category': category,
+            'old_item_id': old_item_id,
+            'new_item_id': new_item_id,
+            'old_item_name': old_item_name,
+            'new_item_name': new_item_name,
+            'timestamp': datetime.now(),
+        }
+        if len(self.item_swap_history) >= self.MAX_SWAP_HISTORY:
+            self.item_swap_history.pop(0)
+        self.item_swap_history.append(swap)
+
+        if is_undo:
+            # Push the *reverse* onto redo so redo re-applies the original swap
+            self.redo_stack.append({
+                'category': category,
+                'old_item_id': new_item_id,   # after undo, "old" is the restored item
+                'new_item_id': old_item_id,    # "new" is the item we undid away from
+                'old_item_name': new_item_name,
+                'new_item_name': old_item_name,
+                'timestamp': datetime.now(),
+            })
+        else:
+            # Any new manual swap invalidates the redo stack
+            self.redo_stack.clear()
+
+        logger.debug(f"Recorded swap: {old_item_name or old_item_id} -> {new_item_name or new_item_id}")
+
+    def get_last_swap_for_category(self, category: str) -> Optional[Dict]:
+        """Get the most recent swap for a category (for undo)."""
+        for swap in reversed(self.item_swap_history):
+            if swap['category'] == category:
+                return swap
+        return None
+
+    def pop_redo(self) -> Optional[Dict]:
+        """Pop the most recent undone swap for redo. Returns None if empty."""
+        return self.redo_stack.pop() if self.redo_stack else None
+
     def has_active_generation(self) -> bool:
         """
         Check if we have an active outfit that can be refined/rejected.
