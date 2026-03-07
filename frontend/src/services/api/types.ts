@@ -380,6 +380,7 @@ export interface SendMessageRequest {
 export interface SendMessageResponse {
   userMessage: Message;
   assistantMessage: Message;
+  extraMessages?: Message[];
 }
 
 // ============================================

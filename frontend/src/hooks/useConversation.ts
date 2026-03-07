@@ -110,10 +110,14 @@ export function useConversation(): UseConversationReturn {
         content,
         attachments,
       });
-      // Replace temp user message with real one, add assistant message
+      // Replace temp user message with real one, add assistant message(s)
       setMessages(prev => {
         const withoutTemp = prev.filter(m => m.id !== tempId);
-        return [...withoutTemp, result.userMessage, result.assistantMessage];
+        const msgs = [result.userMessage, result.assistantMessage];
+        if (result.extraMessages) {
+          msgs.push(...result.extraMessages);
+        }
+        return [...withoutTemp, ...msgs];
       });
     } catch (e: any) {
       setError(e.message || 'Failed to send message');

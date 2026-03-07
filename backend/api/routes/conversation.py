@@ -447,25 +447,60 @@ async def send_message(
             logger.info(f"[TextMode] response_data type={data_type}, keys={data_keys}, outfit_payload={'found' if outfit_payload else 'None'}")
         else:
             logger.info("[TextMode] response_data is None — no outfit data returned")
+
+        # Multi-outfit: send each outfit as a separate message
+        if outfit_payload and "outfits" in outfit_payload and len(outfit_payload["outfits"]) > 1:
+            # Brief intro message
+            assistant_message = conversation_model.add_message(
+                conversation_id=conversation_id,
+                role="assistant",
+                content=response_text,
+            )
+            extra_messages = []
+            for group in outfit_payload["outfits"]:
+                single_payload = {
+                    "items": group["items"],
+                    "score": group.get("score", 0),
+                    "reasoning": group.get("reasoning", ""),
+                }
+                outfit_attachment = [{
+                    "type": "outfit",
+                    "data": json.dumps(single_payload),
+                }]
+                msg = conversation_model.add_message(
+                    conversation_id=conversation_id,
+                    role="assistant",
+                    content=group.get("label", ""),
+                    attachments=outfit_attachment,
+                )
+                extra_messages.append(msg)
+
+            return {
+                "success": True,
+                "data": {
+                    "userMessage": user_message,
+                    "assistantMessage": assistant_message,
+                    "extraMessages": extra_messages,
+                }
+            }
+
+        # Single outfit
         if outfit_payload:
             attachments = [{
                 "type": "outfit",
                 "data": json.dumps(outfit_payload),
             }]
             # Shorten text when outfit images are shown inline — strip item listing
-            # Only remove the "colon + item list" pattern (e.g., ": X, Y, and Z")
-            # to avoid breaking mid-sentence mentions
             import re
             item_names = [item.get("display_name", "") for item in outfit_payload.get("items", []) if item.get("display_name")]
             if item_names and len(item_names) >= 2:
                 escaped = [re.escape(name) for name in item_names]
-                # Match ": item1, item2, and item3" (colon-prefixed listing only)
                 listing_pattern = r':\s*' + r',?\s*(?:and\s+)?'.join(escaped) + r'\.?'
                 shortened = re.sub(listing_pattern, '.', response_text, flags=re.IGNORECASE).strip()
                 shortened = re.sub(r'\.{2,}', '.', shortened).strip()
                 if len(shortened) > 10:
                     response_text = shortened
-        
+
         # Handle fit preference prompt — surface options as tappable suggestions
         if not outfit_payload and isinstance(response_data, dict) and response_data.get('type') == 'fit_preference_prompt':
             options = response_data.get('options', [])
@@ -487,7 +522,7 @@ async def send_message(
                     {"type": "action", "label": "Make me an outfit", "data": "make_outfit"},
                     {"type": "action", "label": "Try a different style", "data": "different_style"},
                 ]
-        
+
         # Add assistant message
         assistant_message = conversation_model.add_message(
             conversation_id=conversation_id,
@@ -497,7 +532,7 @@ async def send_message(
             suggestions=suggestions,
             actions=actions
         )
-        
+
         return {
             "success": True,
             "data": {

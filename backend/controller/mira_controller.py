@@ -1227,12 +1227,9 @@ class MiraController:
                     }
                 # Use the first outfit as the "active" one, store all
                 outfit_result = outfits[0]
-                labels = ['Option A', 'Option B', 'Option C', 'Option D', 'Option E']
-                parts = []
-                for i, o in enumerate(outfits):
-                    label = labels[i] if i < len(labels) else f"Option {i+1}"
-                    parts.append(f"**{label}**: {format_outfit_generation_response(o)}")
-                response_text = f"Here are {len(outfits)} options for you.\n\n" + "\n\n".join(parts)
+
+                # Keep TTS response brief — the visuals show the details
+                response_text = f"Here are {len(outfits)} outfit options for you. Take a look and let me know which one you like, or I can tweak any of them."
 
                 # Store all in generation history
                 if self.state.current_flow != ConversationFlow.GENERATION:
@@ -1244,8 +1241,6 @@ class MiraController:
                 }
                 for o in outfits:
                     self.state.add_to_generation_history(o, generation_params)
-
-                response_text += "\n\nWhich one speaks to you? You can say 'the first one' or 'option B' to pick, or I can tweak any of them."
 
                 return {
                     'response': response_text,
@@ -2213,9 +2208,12 @@ class MiraController:
         if 'multiple' in text_lower:
             return 3
 
-        # Bare plural: "make me outfits", "show me looks", "give me options"
-        if re.search(r'\b(?:outfits|looks|options)\b', text_lower):
-            return 3
+        # Bare plural: "make me outfits", "show me looks", "give me options",
+        # "lets make outfits", "let's create some looks"
+        if re.search(r'\b(?:outfits|looks|options|alternatives)\b', text_lower):
+            # Exclude false positives: "I like option B", "which options", "save the outfit options"
+            if not re.search(r'\b(?:which|like|save|pick|choose|select)\b.*\b(?:option|options)\b', text_lower):
+                return 3
 
         return None
 
