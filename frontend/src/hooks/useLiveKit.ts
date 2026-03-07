@@ -101,6 +101,7 @@ export function useLiveKit(): UseLiveKitReturn {
   const [userTranscript, setUserTranscript] = useState('');
   
   const [isVideoEnabled, setIsVideoEnabled] = useState(true);
+  const isVideoEnabledRef = useRef(true);
   const [isAudioEnabled, setIsAudioEnabled] = useState(true);
   const [audioLevel, setAudioLevel] = useState(0);
   const [isFrontCamera, setIsFrontCamera] = useState(true);
@@ -395,8 +396,8 @@ export function useLiveKit(): UseLiveKitReturn {
       await newRoom.connect(url, token);
       setRoom(newRoom);
 
-      // Enable camera and microphone based on pre-set state
-      await newRoom.localParticipant.setCameraEnabled(isVideoEnabled);
+      // Enable camera and microphone based on current state (use ref for latest value)
+      await newRoom.localParticipant.setCameraEnabled(isVideoEnabledRef.current);
       await newRoom.localParticipant.setMicrophoneEnabled(isAudioEnabled);
 
     } catch (err: any) {
@@ -404,7 +405,7 @@ export function useLiveKit(): UseLiveKitReturn {
       setError(err.message || 'Failed to connect to Eura');
       setConnectionStatus('error');
     }
-  }, [isVideoEnabled, isAudioEnabled]);
+  }, [isAudioEnabled]);
 
   const disconnect = useCallback(async () => {
     const currentRoom = roomRef.current;
@@ -426,10 +427,11 @@ export function useLiveKit(): UseLiveKitReturn {
   }, []);
 
   const toggleVideo = useCallback(async () => {
-    const previous = isVideoEnabled;
+    const previous = isVideoEnabledRef.current;
     const newEnabled = !previous;
-    // Optimistic update for smoother UX; rollback on failure.
+    // Update both state and ref for immediate reads
     setIsVideoEnabled(newEnabled);
+    isVideoEnabledRef.current = newEnabled;
 
     if (!room?.localParticipant) {
       return;
@@ -440,8 +442,9 @@ export function useLiveKit(): UseLiveKitReturn {
     } catch (err) {
       console.error('Error toggling camera:', err);
       setIsVideoEnabled(previous);
+      isVideoEnabledRef.current = previous;
     }
-  }, [room, isVideoEnabled]);
+  }, [room]);
 
   const toggleAudio = useCallback(async () => {
     if (room?.localParticipant) {
