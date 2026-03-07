@@ -6,7 +6,7 @@ Handles outfit CRUD operations, AI-powered generation, and scheduling.
 from fastapi import APIRouter, HTTPException, status, Depends, Query
 from fastapi.responses import Response
 from typing import Dict, Any, Optional, List
-from datetime import datetime, date, timezone
+from datetime import datetime, date, timedelta, timezone
 import logging
 import uuid
 import os
