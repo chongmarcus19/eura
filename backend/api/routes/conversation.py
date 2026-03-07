@@ -510,19 +510,6 @@ async def send_message(
                     for opt in options
                 ]
 
-        # Add helpful suggestion chips when Eura gives style/fashion advice without generating an outfit
-        if not outfit_payload and not suggestions:
-            lower_text = response_text.lower()
-            is_fashion_response = any(kw in lower_text for kw in [
-                "outfit", "style", "wear", "wardrobe", "dress", "pair", "silhouette",
-                "color palette", "look", "fashion", "layer", "accessori",
-            ])
-            if is_fashion_response:
-                suggestions = [
-                    {"type": "action", "label": "Make me an outfit", "data": "make_outfit"},
-                    {"type": "action", "label": "Try a different style", "data": "different_style"},
-                ]
-
         # Add assistant message
         assistant_message = conversation_model.add_message(
             conversation_id=conversation_id,

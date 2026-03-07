@@ -21,6 +21,13 @@ router = APIRouter(prefix="/user", tags=["User Management"])
 user_model = UserModel()
 
 
+@router.get("/stats", response_model=ApiResponse)
+async def get_stats(current_user: dict = Depends(get_current_user)) -> Dict[str, Any]:
+    """Get lightweight user statistics (item count, outfit count)."""
+    stats = user_model.get_user_stats(current_user["user_id"])
+    return {"success": True, "data": stats}
+
+
 @router.get("/profile", response_model=ApiResponse)
 async def get_profile(current_user: dict = Depends(get_current_user)) -> Dict[str, Any]:
     """

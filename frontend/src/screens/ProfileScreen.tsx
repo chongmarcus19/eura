@@ -8,11 +8,9 @@ import { Switch } from '../components/ui/Switch';
 import { useTheme } from '../theme/ThemeContext';
 import { useSidebar } from '../navigation/RootNavigator';
 import { useAuth } from '../contexts/AuthContext';
-import { closetService } from '../services/api/closet.service';
-import { outfitService } from '../services/api/outfit.service';
 import * as pinterestService from '../services/api/pinterest.service';
 import type { PinterestStatus } from '../services/api/pinterest.service';
-import { getStyleSummary, type StyleSummary } from '../services/api/user.service';
+import { getStyleSummary, getUserStats, type StyleSummary } from '../services/api/user.service';
 import { onboardingService } from '../services/api/onboarding.service';
 import type { OnboardingStatus } from '../services/api/types';
 import { withAlpha } from '../utils/withAlpha';
@@ -78,27 +76,24 @@ export function ProfileScreen() {
     }
   }, [pinterestStatus?.onboarding_status]);
 
-  // Refresh status when screen comes into focus (e.g., returning from OAuth or ColorPalette)
+  // Refresh stats and status when screen comes into focus (e.g., returning from closet/outfits)
   useFocusEffect(
     React.useCallback(() => {
+      fetchStats();
       fetchPinterestStatus();
       fetchOnboardingStatus();
-      fetchStyleSummary();
+      // Style summary is expensive — only refetch on pull-to-refresh
+      if (!styleSummary) fetchStyleSummary();
     }, [])
   );
 
   const fetchStats = async () => {
     try {
       setStatsLoading(true);
-      // Fetch closet items count and outfits count in parallel
-      const [closetResponse, outfitsResponse] = await Promise.all([
-        closetService.getItems({ limit: 1 }),
-        outfitService.getOutfits({ limit: 1 }),
-      ]);
-      
+      const userStats = await getUserStats();
       setStats({
-        items: closetResponse.pagination.total,
-        outfits: outfitsResponse.pagination.total,
+        items: userStats.totalItems,
+        outfits: userStats.totalOutfits,
       });
     } catch (error) {
       console.error('Error fetching stats:', error);
