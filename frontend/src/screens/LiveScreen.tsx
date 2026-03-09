@@ -122,8 +122,27 @@ export function LiveScreen() {
     currentOutfit, isOutfitLoading, outfitLoadingTimedOut, dismissOutfit,
     outfitGroups, activeOutfitIndex, setActiveOutfitIndex, isMultiOutfit,
     fitPreferencePrompt, dismissFitPreference,
-    isAutoMode, toggleAutoMode, autoCapturedItems, dismissAutoCaptured, removeAutoCapturedItem,
+    isAutoMode, toggleAutoMode, autoCapturedItems,
   } = useLiveKit();
+
+  // Bridge auto-captured items from useLiveKit into the filmstrip (addMode)
+  const autoBridgedCountRef = useRef(0);
+  useEffect(() => {
+    if (autoCapturedItems.length > autoBridgedCountRef.current) {
+      const newItems = autoCapturedItems.slice(autoBridgedCountRef.current);
+      for (const item of newItems) {
+        addMode.addAutoPhoto(item.item_id, item.image, item.display_name);
+      }
+      autoBridgedCountRef.current = autoCapturedItems.length;
+    }
+  }, [autoCapturedItems, addMode.addAutoPhoto]);
+
+  // Reset bridge counter when auto mode starts fresh
+  useEffect(() => {
+    if (isAutoMode && autoCapturedItems.length === 0) {
+      autoBridgedCountRef.current = 0;
+    }
+  }, [isAutoMode, autoCapturedItems.length]);
 
   // Derived state
   const getOrbState = (): 'idle' | 'listening' | 'thinking' => {
@@ -907,97 +926,19 @@ export function LiveScreen() {
           </View>
         </View>}
 
-        {/* Photo Filmstrip */}
+        {/* Photo Filmstrip - shows captured thumbnails (both modes, including auto-capture) */}
         {addMode.photos.length > 0 && (
-          <PhotoFilmstrip photos={addMode.photos} onRemovePhoto={addMode.removePhoto} onCommit={handleCommitPhotos} onShowEura={handleShowEura} onClear={addMode.clearPhotos} />
+          <PhotoFilmstrip
+            photos={addMode.photos}
+            onRemovePhoto={addMode.removePhoto}
+            onCommit={handleCommitPhotos}
+            onShowEura={handleShowEura}
+            onClear={addMode.clearPhotos}
+            onDismiss={addMode.dismissAutoPhotos}
+            hasAutoItems={addMode.hasAutoItems}
+          />
         )}
 
-        {/* Auto-Capture Carousel — shows items added during auto mode */}
-        {interactionMode === 'voice' && autoCapturedItems.length > 0 && (
-          <Animated.View
-            entering={SlideInDown.duration(300)}
-            style={{
-              position: 'absolute',
-              bottom: 200,
-              left: 0,
-              right: 0,
-              zIndex: 25,
-              paddingHorizontal: 12,
-            }}
-          >
-            {/* Header row */}
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, paddingHorizontal: 4 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Zap size={14} color="#A2A7F2" fill="#A2A7F2" />
-                <Text style={{ color: '#F7F6F3', fontSize: 13, fontWeight: '600' }}>
-                  {autoCapturedItems.length} {autoCapturedItems.length === 1 ? 'item' : 'items'} added
-                </Text>
-              </View>
-              {!isAutoMode && (
-                <TouchableOpacity onPress={dismissAutoCaptured} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  <X size={16} color="#F7F6F3" />
-                </TouchableOpacity>
-              )}
-            </View>
-            {/* Horizontal scroll of captured item thumbnails */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 8, paddingHorizontal: 4 }}
-            >
-              {autoCapturedItems.map((item) => (
-                <View
-                  key={item.item_id}
-                  style={{
-                    width: 72,
-                    alignItems: 'center',
-                  }}
-                >
-                  <View style={{
-                    width: 64,
-                    height: 64,
-                    borderRadius: 12,
-                    backgroundColor: 'rgba(255,255,255,0.1)',
-                    overflow: 'hidden',
-                  }}>
-                    {item.image ? (
-                      <Image
-                        source={{ uri: `data:image/jpeg;base64,${item.image}` }}
-                        style={{ width: 64, height: 64 }}
-                        contentFit="cover"
-                      />
-                    ) : (
-                      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                        <Text style={{ color: '#F7F6F3', fontSize: 10 }}>{item.category}</Text>
-                      </View>
-                    )}
-                    {/* Remove button */}
-                    <TouchableOpacity
-                      onPress={() => removeAutoCapturedItem(item.item_id)}
-                      style={{
-                        position: 'absolute',
-                        top: 2,
-                        right: 2,
-                        width: 18,
-                        height: 18,
-                        borderRadius: 9,
-                        backgroundColor: 'rgba(0,0,0,0.6)',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-                    >
-                      <X size={10} color="#F7F6F3" />
-                    </TouchableOpacity>
-                  </View>
-                  <Text style={{ color: '#F7F6F3', fontSize: 10, marginTop: 4, textAlign: 'center' }} numberOfLines={1}>
-                    {item.display_name}
-                  </Text>
-                </View>
-              ))}
-            </ScrollView>
-          </Animated.View>
-        )}
 
         {/* Outfit Carousel (loading + preview + save/schedule) */}
         <OutfitCarousel

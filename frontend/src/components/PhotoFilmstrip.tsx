@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { View, FlatList, TouchableOpacity, Text, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
-import { X, ShoppingBag, ChevronUp, MessageCircle } from 'lucide-react-native';
+import { X, ShoppingBag, ChevronUp, MessageCircle, Check } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from 'react-native-reanimated';
 import { GradeBadge } from './GradeBadge';
 import type { CapturedPhoto } from '../hooks/useAddMode';
@@ -14,9 +14,11 @@ interface PhotoFilmstripProps {
   onCommit: () => void;
   onShowEura: () => void;
   onClear: () => void;
+  onDismiss?: () => void; // Dismiss without deleting (for auto items)
+  hasAutoItems?: boolean;
 }
 
-export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, onClear }: PhotoFilmstripProps) {
+export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, onClear, onDismiss, hasAutoItems }: PhotoFilmstripProps) {
   const [expanded, setExpanded] = useState(false);
 
   // Auto-collapse when all photos are removed
@@ -83,11 +85,13 @@ export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, on
           <View style={styles.thumbnailWrapper}>
             <View style={styles.thumbnailContainer}>
               <Image source={{ uri: item.uri }} style={styles.thumbnail} />
-              <GradeBadge
-                tier={item.gradeTier}
-                label={item.gradeLabel}
-                isGrading={item.isGrading}
-              />
+              {!item.closetItemId && (
+                <GradeBadge
+                  tier={item.gradeTier}
+                  label={item.gradeLabel}
+                  isGrading={item.isGrading}
+                />
+              )}
               <TouchableOpacity
                 onPress={() => onRemovePhoto(item.id)}
                 style={styles.removeButton}
@@ -101,14 +105,23 @@ export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, on
 
       {/* Destination buttons */}
       <View style={styles.destinationRow}>
-        <TouchableOpacity onPress={onCommit} style={styles.commitButton}>
-          <ShoppingBag color="#F7F6F3" size={16} />
-          <Text style={styles.commitText}>Add to Closet</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={onShowEura} style={styles.showEuraButton}>
-          <MessageCircle color="#F7F6F3" size={16} />
-          <Text style={styles.commitText}>Show Eura</Text>
-        </TouchableOpacity>
+        {hasAutoItems ? (
+          <TouchableOpacity onPress={onDismiss ?? onClear} style={styles.commitButton}>
+            <Check color="#F7F6F3" size={16} />
+            <Text style={styles.commitText}>Done</Text>
+          </TouchableOpacity>
+        ) : (
+          <>
+            <TouchableOpacity onPress={onCommit} style={styles.commitButton}>
+              <ShoppingBag color="#F7F6F3" size={16} />
+              <Text style={styles.commitText}>Add to Closet</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={onShowEura} style={styles.showEuraButton}>
+              <MessageCircle color="#F7F6F3" size={16} />
+              <Text style={styles.commitText}>Show Eura</Text>
+            </TouchableOpacity>
+          </>
+        )}
       </View>
     </Animated.View>
   );
