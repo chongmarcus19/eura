@@ -197,50 +197,76 @@ async def entrypoint(ctx: JobContext):
     SEMANTIC_DEDUP_THRESHOLD = 0.85  # Cosine similarity above this = duplicate
     _fashionclip_model = None  # Lazy-loaded FashionCLIP model
 
-    # Minimum Laplacian variance to consider a frame "sharp enough"
-    # Below this threshold, the frame is too blurry (motion blur, out of focus)
-    MIN_SHARPNESS_SCORE = 50.0
+    # Minimum grade score (0-100) to consider a frame usable for auto-capture.
+    # Uses the same blur + lighting metrics as the photo grading service.
+    # Grade score 30 = "passes" in the grading service (blur variance ~15, acceptable lighting)
+    MIN_FRAME_GRADE = 30.0
+
+    def _grade_frame(jpeg_bytes: bytes) -> float:
+        """Grade a single frame using the photo grading service's blur + lighting metrics.
+        Returns a combined score 0-100 (same scale as PhotoGrader)."""
+        import cv2
+        img_array = np.frombuffer(jpeg_bytes, dtype=np.uint8)
+        bgr = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
+        if bgr is None:
+            return 0.0
+
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+
+        # Blur score (from services/photo_grading/metrics/blur.py)
+        laplacian_var = cv2.Laplacian(gray, cv2.CV_64F).var()
+        if laplacian_var < 10:
+            blur_score = 0.0
+        elif laplacian_var < 20:
+            blur_score = 20 + (laplacian_var - 10) * 2  # 20-40
+        else:
+            blur_score = min(100, 40 + (laplacian_var / 300) * 60)
+
+        # Lighting score (from services/photo_grading/metrics/lighting.py)
+        mean_brightness = float(np.mean(gray))
+        std_dev = float(np.std(gray))
+
+        if mean_brightness < 15 or mean_brightness > 250:
+            brightness_score = 0.0
+        else:
+            distance = abs(mean_brightness - 120)  # optimal = 120
+            brightness_score = max(0, 100 - (distance / 1.3))
+
+        contrast_score = min(100, (std_dev / 60) * 100) if std_dev >= 10 else 0.0
+        lighting_score = brightness_score * 0.7 + contrast_score * 0.3
+
+        # Combined score using same weights as GradingConfig (blur 50%, lighting 30%, skip resolution 20%)
+        # Renormalize to blur 62.5%, lighting 37.5% since we skip resolution
+        combined = blur_score * 0.625 + lighting_score * 0.375
+        return max(0, min(100, combined))
 
     def _select_best_frame_sync() -> bytes | None:
-        """Pick the sharpest frame from the video buffer.
-        Returns JPEG bytes of the best frame, or None if all frames are too blurry.
-        NOTE: This is CPU-bound (PIL + numpy). Call via asyncio.to_thread()."""
+        """Pick the highest-quality frame from the video buffer using PhotoGrader metrics.
+        Returns JPEG bytes of the best frame, or None if all frames fail quality gate.
+        NOTE: This is CPU-bound. Call via asyncio.to_thread()."""
         if not video_frame_buffer:
             return latest_frame  # Fallback to single latest frame
 
         # Snapshot the buffer to avoid mutation during iteration
         frames = list(video_frame_buffer)
         best_frame = None
-        best_score = -1
+        best_score = -1.0
 
         for jpeg_bytes, _ts in frames:
             try:
-                img = Image.open(io.BytesIO(jpeg_bytes))
-                # Convert to grayscale for quality analysis
-                gray = np.array(img.convert('L'), dtype=np.float64)
-                # Laplacian variance — higher = sharper (less blurry)
-                # Simple 3x3 Laplacian kernel convolution approximation
-                laplacian_var = np.var(
-                    gray[1:-1, 1:-1] * 4
-                    - gray[:-2, 1:-1] - gray[2:, 1:-1]
-                    - gray[1:-1, :-2] - gray[1:-1, 2:]
-                )
-                # Brightness penalty — penalise very dark or very bright frames
-                mean_brightness = np.mean(gray)
-                brightness_score = 1.0 - abs(mean_brightness - 128) / 128
-                score = laplacian_var * brightness_score
+                score = _grade_frame(jpeg_bytes)
                 if score > best_score:
                     best_score = score
                     best_frame = jpeg_bytes
             except Exception:
                 continue
 
-        # Reject if best frame is still too blurry
-        if best_score < MIN_SHARPNESS_SCORE:
-            logger.info(f"⏭️ Best frame too blurry (score={best_score:.1f}, min={MIN_SHARPNESS_SCORE}), waiting...")
+        # Reject if best frame doesn't pass the quality gate
+        if best_score < MIN_FRAME_GRADE:
+            logger.info(f"⏭️ Best frame too low quality (grade={best_score:.1f}/100, min={MIN_FRAME_GRADE}), waiting...")
             return None
 
-        logger.info(f"📷 Selected best frame (sharpness={best_score:.1f})")
+        logger.info(f"📷 Selected best frame (grade={best_score:.1f}/100)")
         return best_frame
 
     async def _select_best_frame() -> bytes | None:
