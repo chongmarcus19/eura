@@ -894,8 +894,8 @@ async def entrypoint(ctx: JobContext):
                     logger.info("⏭️ Auto-capture: duplicate frame, skipping")
                     continue
 
-                # Launch background add-item task
-                task = asyncio.create_task(_auto_add_item(frame))
+                # Launch background capture task
+                task = asyncio.create_task(_auto_capture_frame(frame))
                 _pending.append(task)
 
         except asyncio.CancelledError:
@@ -926,79 +926,52 @@ async def entrypoint(ctx: JobContext):
             # Voice summary
             count = len(auto_captured_items)
             if count > 0:
-                await say(f"I added {count} {'item' if count == 1 else 'items'} to your closet. You can review them on screen.")
+                await say(f"I captured {count} {'photo' if count == 1 else 'photos'}. You can review them on screen and add them to your closet.")
             else:
                 await say("I didn't catch any items that time. Try holding items up a bit longer next time.")
 
-    async def _auto_add_item(frame_bytes: bytes):
-        """Process a single auto-captured frame: add to closet and notify frontend."""
+    async def _auto_capture_frame(frame_bytes: bytes):
+        """Capture a frame and send it to the frontend filmstrip (no closet addition).
+        The user decides what to do with it via Add to Closet / Show Eura."""
         try:
-            result = await mira_controller.add_item_from_upload(frame_bytes)
+            # Create a JPEG thumbnail from the raw frame
+            def _make_thumbnail(raw: bytes) -> str:
+                img = Image.open(io.BytesIO(raw))
+                img.thumbnail((600, 600), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                img.save(buf, format='JPEG', quality=80)
+                return base64.b64encode(buf.getvalue()).decode('utf-8')
 
-            if not result or 'error' in result:
-                logger.info(f"⚠️ Auto-capture: item not detected or error")
-                return
-
-            item_name = result.get('display_name', 'item')
-            item_color = result.get('color', '')
-            item_id = result.get('item_id', '')
-            item_category = result.get('base_type', 'item')
-
-            logger.info(f"✅ Auto-capture added: {item_color} {item_name} ({item_id[:8]})")
+            thumb_b64 = await asyncio.to_thread(_make_thumbnail, frame_bytes)
 
             # Record frame hash so we skip near-identical frames going forward
             frame_hash = _compute_frame_hash(frame_bytes)
             if frame_hash != 0:
                 _recent_frame_hashes.append(frame_hash)
 
-            # Fetch segmented image from DB for thumbnail (sync DB call → thread)
-            thumb_b64 = ''
-            try:
-                db_item = await asyncio.to_thread(
-                    mira_controller.db.get_item, item_id,
-                    user_id=mira_controller.user_id, include_image=True
-                )
-                if db_item and db_item.get('display_image_data'):
-                    def _make_thumbnail(raw: bytes) -> str:
-                        img = Image.open(io.BytesIO(raw))
-                        img.thumbnail((300, 300), Image.Resampling.LANCZOS)
-                        buf = io.BytesIO()
-                        img.save(buf, format='JPEG', quality=75)
-                        return base64.b64encode(buf.getvalue()).decode('utf-8')
-                    thumb_b64 = await asyncio.to_thread(
-                        _make_thumbnail, bytes(db_item['display_image_data'])
-                    )
-            except Exception as e:
-                logger.warning(f"⚠️ Could not fetch thumbnail for {item_id}: {e}")
+            capture_id = f"auto-{int(asyncio.get_event_loop().time() * 1000)}"
 
-            # Use display_name as-is — it already includes color (e.g. "orange Harley-Davidson t-shirt")
-            item_payload = {
-                'type': 'auto_capture_item',
-                'item_id': item_id,
-                'category': item_category,
-                'color': item_color,
-                'display_name': item_name,
+            photo_payload = {
+                'type': 'auto_capture_photo',
+                'capture_id': capture_id,
                 'image': thumb_b64,
             }
 
-            auto_captured_items.append(item_payload)
+            auto_captured_items.append(photo_payload)
 
             # Notify frontend in real-time
             try:
-                payload_json = json.dumps(item_payload)
-                logger.info(f"📤 Sending auto-capture item to frontend: {item_name} ({len(payload_json)} bytes)")
+                payload_json = json.dumps(photo_payload)
+                logger.info(f"📤 Sending auto-capture photo to frontend ({len(payload_json)} bytes)")
                 await ctx.room.local_participant.publish_data(
                     payload_json.encode('utf-8'),
                     reliable=True)
-                logger.info(f"✅ Auto-capture item sent to frontend")
+                logger.info(f"✅ Auto-capture photo sent to frontend")
             except Exception as e:
-                logger.warning(f"⚠️ Failed to send auto-capture item: {e}")
+                logger.warning(f"⚠️ Failed to send auto-capture photo: {e}")
 
-        except ValueError:
-            # No clothing detected in this frame — expected during auto-capture
-            logger.info(f"⚠️ Auto-capture: no clothing detected in frame, skipping")
         except Exception as e:
-            logger.error(f"❌ Auto-add item failed: {e}")
+            logger.error(f"❌ Auto-capture frame failed: {e}")
 
     async def _warmup_cv_models():
         """Pre-load FASHN segmentor + FashionCLIP so first auto-capture is fast."""
@@ -1036,8 +1009,6 @@ async def entrypoint(ctx: JobContext):
                 pass
         auto_captured_items.clear()
         _recent_frame_hashes.clear()
-        # Warm up CV models in background so first capture is fast
-        asyncio.create_task(_warmup_cv_models())
         _auto_capture_task = asyncio.create_task(_auto_capture_loop())
 
     def _stop_auto_capture():
@@ -1293,7 +1264,7 @@ async def entrypoint(ctx: JobContext):
                     if enabled and not auto_mode_enabled:
                         auto_mode_enabled = True
                         await _start_auto_capture()
-                        await say("Auto mode is on. Show me your items and I'll add them to your closet.")
+                        await say("Auto mode is on. Show me your items and I'll capture them for you.")
                     elif not enabled and auto_mode_enabled:
                         _stop_auto_capture()
                         # Summary is spoken by _auto_capture_loop's finally block

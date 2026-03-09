@@ -125,17 +125,19 @@ export function LiveScreen() {
     isAutoMode, toggleAutoMode, autoCapturedItems,
   } = useLiveKit();
 
-  // Bridge auto-captured items from useLiveKit into the filmstrip (addMode)
+  // Bridge auto-captured photos from useLiveKit into the filmstrip (addMode)
   const autoBridgedCountRef = useRef(0);
   useEffect(() => {
     if (autoCapturedItems.length > autoBridgedCountRef.current) {
       const newItems = autoCapturedItems.slice(autoBridgedCountRef.current);
       for (const item of newItems) {
-        addMode.addAutoPhoto(item.item_id, item.image, item.display_name);
+        if (item.image) {
+          addMode.addPhotoFromBase64(item.image);
+        }
       }
       autoBridgedCountRef.current = autoCapturedItems.length;
     }
-  }, [autoCapturedItems, addMode.addAutoPhoto]);
+  }, [autoCapturedItems, addMode.addPhotoFromBase64]);
 
   // Reset bridge counter when auto mode starts fresh
   useEffect(() => {
@@ -934,8 +936,6 @@ export function LiveScreen() {
             onCommit={handleCommitPhotos}
             onShowEura={handleShowEura}
             onClear={addMode.clearPhotos}
-            onDismiss={addMode.dismissAutoPhotos}
-            hasAutoItems={addMode.hasAutoItems}
           />
         )}
 

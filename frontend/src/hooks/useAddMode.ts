@@ -3,7 +3,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { gradePhoto, PhotoGradeMetric } from '../services/api/photoGrading.service';
 import { analyzeAndAddItems } from '../services/api/closet.service';
 import { logDailySnap } from '../services/api/dailySnap.service';
-import http, { ApiError } from '../services/api/client';
+import { ApiError } from '../services/api/client';
 import type { BackgroundProcessing } from '../components/AddModePill';
 
 /** Resize image to max 1500px on longest side before upload (downscale only). */
@@ -49,7 +49,6 @@ export interface CapturedPhoto {
   gradeLabel: string | null;
   gradeTier: 'good' | 'okay' | 'poor' | null;
   isGrading: boolean;
-  closetItemId?: string; // Set for auto-captured items already saved to closet
 }
 
 function getGradeLabel(metrics: Record<string, PhotoGradeMetric>): string | null {
@@ -80,13 +79,11 @@ export interface UseAddModeReturn {
   photos: CapturedPhoto[];
   canCapture: boolean;
   addPhoto: (uri: string) => void;
-  addAutoPhoto: (closetItemId: string, base64Image: string, displayName: string) => void;
+  addPhotoFromBase64: (base64Image: string) => void;
   removePhoto: (id: string) => void;
   commitPhotos: () => void;
   getPhotosBase64: () => Promise<{ photos: { uri: string; base64: string }[]; skipped: number }>;
   clearPhotos: () => void;
-  dismissAutoPhotos: () => void;
-  hasAutoItems: boolean;
   backgroundProcessing: BackgroundProcessing;
   dismissPill: () => void;
 }
@@ -154,35 +151,38 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     })();
   }, []);
 
-  const addAutoPhoto = useCallback((closetItemId: string, base64Image: string, displayName: string) => {
-    const photoId = `auto-${closetItemId}`;
-    const uri = base64Image ? `data:image/jpeg;base64,${base64Image}` : '';
+  const addPhotoFromBase64 = useCallback((base64Image: string) => {
+    // Save base64 to a temp file, then add as a normal photo
+    const photoId = `auto-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const tempUri = `${FileSystem.cacheDirectory}${photoId}.jpg`;
 
-    const newPhoto: CapturedPhoto = {
-      id: photoId,
-      uri,
-      gradeScore: null,
-      gradeLabel: null,
-      gradeTier: null,
-      isGrading: false,
-      closetItemId,
-    };
+    (async () => {
+      try {
+        await FileSystem.writeAsStringAsync(tempUri, base64Image, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
 
-    setPhotos((prev) => [...prev, newPhoto]);
+        const newPhoto: CapturedPhoto = {
+          id: photoId,
+          uri: tempUri,
+          gradeScore: null,
+          gradeLabel: null,
+          gradeTier: null,
+          isGrading: false, // Skip grading for auto-captured (already quality-selected by backend)
+        };
+
+        setPhotos((prev) => [...prev, newPhoto]);
+      } catch (err) {
+        console.warn('Failed to save auto-captured photo:', err);
+      }
+    })();
   }, []);
 
   const removePhoto = useCallback((id: string) => {
     setPhotos((prev) => {
       const photo = prev.find((p) => p.id === id);
       if (photo) {
-        if (photo.closetItemId) {
-          // Auto-captured item — delete from backend closet
-          http.delete(`/items/${photo.closetItemId}`).catch(err => {
-            console.warn('Failed to delete auto-captured item from closet:', err);
-          });
-        } else {
-          FileSystem.deleteAsync(photo.uri, { idempotent: true }).catch(() => {});
-        }
+        FileSystem.deleteAsync(photo.uri, { idempotent: true }).catch(() => {});
       }
       return prev.filter((p) => p.id !== id);
     });
@@ -191,30 +191,16 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
   const clearPhotos = useCallback(() => {
     setPhotos((prev) => {
       prev.forEach((photo) => {
-        if (photo.closetItemId) {
-          // Auto-captured — delete from backend
-          http.delete(`/items/${photo.closetItemId}`).catch(() => {});
-        } else {
-          FileSystem.deleteAsync(photo.uri, { idempotent: true }).catch(() => {});
-        }
+        FileSystem.deleteAsync(photo.uri, { idempotent: true }).catch(() => {});
       });
       return [];
-    });
-  }, []);
-
-  // Dismiss auto items from filmstrip without deleting from closet
-  const dismissAutoPhotos = useCallback(() => {
-    setPhotos((prev) => {
-      const manual = prev.filter(p => !p.closetItemId);
-      return manual;
     });
   }, []);
 
   const getPhotosBase64 = useCallback(async (): Promise<{ photos: { uri: string; base64: string }[]; skipped: number }> => {
     if (photos.length === 0) return { photos: [], skipped: 0 };
 
-    // Only process manual photos (auto items are already in closet)
-    const photosToRead = photos.filter(p => !p.closetItemId);
+    const photosToRead = [...photos];
     setPhotos([]);
 
     // ~4 MB base64 ≈ ~3 MB raw image — reasonable limit per photo
@@ -248,12 +234,8 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
   const commitPhotos = useCallback(() => {
     if (photos.length === 0) return;
 
-    // Auto-captured items are already in closet — only process manual photos
-    const photosToProcess = photos.filter(p => !p.closetItemId);
-    // Clear all photos from filmstrip (auto items stay in closet, manual ones get processed)
+    const photosToProcess = [...photos];
     setPhotos([]);
-
-    if (photosToProcess.length === 0) return;
     setBackgroundProcessing({
       isActive: true,
       totalPhotos: photosToProcess.length,
@@ -333,19 +315,15 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     });
   }, []);
 
-  const hasAutoItems = photos.some(p => !!p.closetItemId);
-
   return {
     photos,
     canCapture,
     addPhoto,
-    addAutoPhoto,
+    addPhotoFromBase64,
     removePhoto,
     commitPhotos,
     getPhotosBase64,
     clearPhotos,
-    dismissAutoPhotos,
-    hasAutoItems,
     backgroundProcessing,
     dismissPill,
   };

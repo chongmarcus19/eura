@@ -122,6 +122,7 @@ export function useLiveKit(): UseLiveKitReturn {
   const [isAudioEnabled, setIsAudioEnabled] = useState(true);
   const [audioLevel, setAudioLevel] = useState(0);
   const [isFrontCamera, setIsFrontCamera] = useState(true);
+  const isFrontCameraRef = useRef(true);
   
   // Outfit preview state
   const [currentOutfit, setCurrentOutfit] = useState<OutfitItem[] | null>(null);
@@ -448,15 +449,15 @@ export function useLiveKit(): UseLiveKitReturn {
                 return newBuffer;
               });
             }
-          } else if (data.type === 'auto_capture_item') {
-            // Real-time auto-captured item from agent
-            if (data.item_id && data.display_name) {
+          } else if (data.type === 'auto_capture_photo') {
+            // Real-time auto-captured photo from agent — just a photo, not yet in closet
+            if (data.image) {
               const capturedItem: AutoCaptureItem = {
-                item_id: data.item_id,
-                category: data.category || 'item',
-                color: data.color || '',
-                display_name: data.display_name,
-                image: data.image || '',
+                item_id: data.capture_id || `auto-${Date.now()}`,
+                category: '',
+                color: '',
+                display_name: '',
+                image: data.image,
               };
               setAutoCapturedItems(prev => [...prev, capturedItem]);
             }
@@ -483,6 +484,29 @@ export function useLiveKit(): UseLiveKitReturn {
       // Enable camera and microphone based on current state (use ref for latest value)
       await newRoom.localParticipant.setCameraEnabled(isVideoEnabledRef.current);
       await newRoom.localParticipant.setMicrophoneEnabled(isAudioEnabled);
+
+      // If user had back camera selected before connecting, switch to it
+      if (!isFrontCameraRef.current && isVideoEnabledRef.current) {
+        try {
+          const devices = await Room.getLocalDevices('videoinput');
+          let backDevice = devices.find(d =>
+            d.label.toLowerCase().includes('back') ||
+            d.label.toLowerCase().includes('rear') ||
+            d.label.toLowerCase().includes('environment')
+          );
+          if (!backDevice && devices.length >= 2) {
+            const currentDevice = await newRoom.localParticipant
+              .getTrackPublication(Track.Source.Camera)
+              ?.videoTrack?.getDeviceId();
+            backDevice = devices.find(d => d.deviceId !== currentDevice);
+          }
+          if (backDevice) {
+            await newRoom.switchActiveDevice('videoinput', backDevice.deviceId);
+          }
+        } catch (err) {
+          console.warn('Could not switch to back camera on connect:', err);
+        }
+      }
 
     } catch (err: any) {
       console.error('Error connecting to LiveKit:', err);
@@ -547,6 +571,7 @@ export function useLiveKit(): UseLiveKitReturn {
     // Always update local facing state so CameraView can flip even without LiveKit room.
     const newFacing = !isFrontCamera;
     setIsFrontCamera(newFacing);
+    isFrontCameraRef.current = newFacing;
 
     if (!room) {
       // No LiveKit session — local state already toggled above, just return
@@ -579,6 +604,7 @@ export function useLiveKit(): UseLiveKitReturn {
       if (!targetDevice) {
         console.warn('No alternate camera device found');
         setIsFrontCamera(!newFacing);
+        isFrontCameraRef.current = !newFacing;
         return;
       }
 
@@ -587,6 +613,7 @@ export function useLiveKit(): UseLiveKitReturn {
       console.error('Error flipping camera:', err);
       // Revert local state if switch fails while connected.
       setIsFrontCamera(!newFacing);
+      isFrontCameraRef.current = !newFacing;
     }
   }, [room, isFrontCamera]);
 
