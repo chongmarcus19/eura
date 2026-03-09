@@ -180,6 +180,49 @@ async def entrypoint(ctx: JobContext):
     # Store latest camera frame
     latest_frame = None
 
+    # ── Auto-capture (Laundry Mode) state ──────────────────────────────
+    auto_mode_enabled = False          # Toggled by frontend via data channel
+    auto_capture_running = False       # True while the auto-capture loop is active
+    # Rolling buffer of recent video frames for best-frame selection.
+    # Each entry: (jpeg_bytes, timestamp)
+    VIDEO_BUFFER_MAX = 5               # Keep last ~5 seconds (1 fps capture)
+    video_frame_buffer: deque = deque(maxlen=5)
+    auto_captured_items: list = []     # Items added during this auto-capture session
+    _auto_capture_task: asyncio.Task | None = None
+
+    def _select_best_frame() -> bytes | None:
+        """Pick the best frame from the video buffer using simple quality heuristics.
+        Returns JPEG bytes of the best frame, or None if buffer is empty."""
+        if not video_frame_buffer:
+            return latest_frame  # Fallback to single latest frame
+
+        best_frame = None
+        best_score = -1
+
+        for jpeg_bytes, _ts in video_frame_buffer:
+            try:
+                img = Image.open(io.BytesIO(jpeg_bytes))
+                # Convert to grayscale for quality analysis
+                gray = np.array(img.convert('L'), dtype=np.float64)
+                # Laplacian variance — higher = sharper (less blurry)
+                # Simple 3x3 Laplacian kernel convolution approximation
+                laplacian_var = np.var(
+                    gray[1:-1, 1:-1] * 4
+                    - gray[:-2, 1:-1] - gray[2:, 1:-1]
+                    - gray[1:-1, :-2] - gray[1:-1, 2:]
+                )
+                # Brightness penalty — penalise very dark or very bright frames
+                mean_brightness = np.mean(gray)
+                brightness_score = 1.0 - abs(mean_brightness - 128) / 128
+                score = laplacian_var * brightness_score
+                if score > best_score:
+                    best_score = score
+                    best_frame = jpeg_bytes
+            except Exception:
+                continue
+
+        return best_frame or latest_frame
+
     async def say(text: str):
         """Speak text using TTS"""
         nonlocal is_speaking, last_speech_end_time
@@ -438,12 +481,13 @@ async def entrypoint(ctx: JobContext):
                             print(f"🎤 USER SAID: {user_text}")
                             print(f"{'='*60}")
                             
-                            # Process with MIRA - include latest frame if available
-                            if latest_frame:
-                                logger.info(f"📷 Including image context ({len(latest_frame) / 1024:.1f} KB)")
-                                print(f"📷 Including image ({len(latest_frame) / 1024:.1f} KB)")
+                            # Process with MIRA - include best available frame
+                            best_frame = _select_best_frame() if video_frame_buffer else latest_frame
+                            if best_frame:
+                                logger.info(f"📷 Including image context ({len(best_frame) / 1024:.1f} KB, buffer={len(video_frame_buffer)} frames)")
+                                print(f"📷 Including image ({len(best_frame) / 1024:.1f} KB)")
                                 # Store frame in session state so methods can access it
-                                mira_controller.set_frame(latest_frame)
+                                mira_controller.set_frame(best_frame)
                             
                             print("🔄 Processing with MiraController...")
                             # Process request with latency-masking progress messages
@@ -694,9 +738,10 @@ async def entrypoint(ctx: JobContext):
                     img.save(buffer, format='JPEG', quality=92)
                     frame_bytes = buffer.getvalue()
                     
-                    # Update latest frame
+                    # Update latest frame and rolling buffer
                     latest_frame = frame_bytes
-                    
+                    video_frame_buffer.append((frame_bytes, asyncio.get_event_loop().time()))
+
                     # Log every 10th capture (every ~10 seconds) to avoid spam
                     if (frame_count // 30) % 10 == 0:
                         logger.info(f"📸 Video frame captured ({len(frame_bytes) / 1024:.1f} KB)")
@@ -772,17 +817,153 @@ async def entrypoint(ctx: JobContext):
                     task = asyncio.create_task(process_video(track))
                     _participant_tasks.setdefault(remote_participant.identity, []).append(task)
     
+    # ── Auto-capture loop ─────────────────────────────────────────────
+    async def _auto_capture_loop():
+        """Runs while auto_mode_enabled is True.
+        Periodically picks the best frame, sends it through the add-item
+        pipeline, and publishes results to the frontend."""
+        nonlocal auto_capture_running
+        auto_capture_running = True
+        logger.info("🔄 Auto-capture loop started")
+
+        CAPTURE_INTERVAL = 4.0  # seconds between capture attempts
+        MAX_CONCURRENT = 3      # max items processing at once
+        _pending: list[asyncio.Task] = []
+
+        try:
+            while auto_mode_enabled:
+                await asyncio.sleep(CAPTURE_INTERVAL)
+
+                if not auto_mode_enabled:
+                    break
+
+                # Clean up finished tasks
+                _pending = [t for t in _pending if not t.done()]
+
+                if len(_pending) >= MAX_CONCURRENT:
+                    logger.info("⏭️ Auto-capture: max concurrent reached, skipping")
+                    continue
+
+                frame = _select_best_frame()
+                if not frame:
+                    continue
+
+                # Launch background add-item task
+                task = asyncio.create_task(_auto_add_item(frame))
+                _pending.append(task)
+
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            logger.error(f"❌ Auto-capture loop error: {e}")
+        finally:
+            # Wait for pending tasks to finish
+            if _pending:
+                logger.info(f"⏳ Waiting for {len(_pending)} pending auto-capture tasks...")
+                await asyncio.gather(*_pending, return_exceptions=True)
+            auto_capture_running = False
+            logger.info("🛑 Auto-capture loop stopped")
+
+            # Send summary to frontend
+            summary = {
+                'type': 'auto_capture_summary',
+                'total_added': len(auto_captured_items),
+                'items': auto_captured_items,
+            }
+            try:
+                await ctx.room.local_participant.publish_data(
+                    json.dumps(summary).encode('utf-8'),
+                    reliable=True, topic="auto_capture")
+            except Exception:
+                pass
+
+            # Voice summary
+            count = len(auto_captured_items)
+            if count > 0:
+                await say(f"I added {count} {'item' if count == 1 else 'items'} to your closet. You can review them on screen.")
+            else:
+                await say("I didn't catch any items that time. Try holding items up a bit longer next time.")
+
+    async def _auto_add_item(frame_bytes: bytes):
+        """Process a single auto-captured frame: add to closet and notify frontend."""
+        try:
+            result = await mira_controller.add_item_from_upload(frame_bytes)
+
+            if not result or 'error' in result:
+                logger.info(f"⚠️ Auto-capture: item not detected or error")
+                return
+
+            item_name = result.get('display_name', 'item')
+            item_color = result.get('color', '')
+            item_id = result.get('item_id', '')
+            item_category = result.get('base_type', 'item')
+
+            logger.info(f"✅ Auto-capture added: {item_color} {item_name} ({item_id[:8]})")
+
+            # Fetch segmented image from DB for thumbnail
+            thumb_b64 = ''
+            try:
+                db_item = mira_controller.db.get_item(item_id, user_id=mira_controller.user_id, include_image=True)
+                if db_item and db_item.get('display_image_data'):
+                    img = Image.open(io.BytesIO(bytes(db_item['display_image_data'])))
+                    img.thumbnail((300, 300), Image.Resampling.LANCZOS)
+                    buf = io.BytesIO()
+                    img.save(buf, format='JPEG', quality=75)
+                    thumb_b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
+            except Exception as e:
+                logger.warning(f"⚠️ Could not fetch thumbnail for {item_id}: {e}")
+
+            item_payload = {
+                'type': 'auto_capture_item',
+                'item_id': item_id,
+                'category': item_category,
+                'color': item_color,
+                'display_name': f"{item_color} {item_name}".strip(),
+                'image': thumb_b64,
+            }
+
+            auto_captured_items.append(item_payload)
+
+            # Notify frontend in real-time
+            try:
+                await ctx.room.local_participant.publish_data(
+                    json.dumps(item_payload).encode('utf-8'),
+                    reliable=True, topic="auto_capture")
+            except Exception as e:
+                logger.warning(f"⚠️ Failed to send auto-capture item: {e}")
+
+        except ValueError:
+            # No clothing detected in this frame — expected during auto-capture
+            logger.info(f"⚠️ Auto-capture: no clothing detected in frame, skipping")
+        except Exception as e:
+            logger.error(f"❌ Auto-add item failed: {e}")
+
+    def _start_auto_capture():
+        """Start the auto-capture loop if not already running."""
+        nonlocal _auto_capture_task
+        if _auto_capture_task and not _auto_capture_task.done():
+            return  # Already running
+        auto_captured_items.clear()
+        _auto_capture_task = asyncio.create_task(_auto_capture_loop())
+
+    def _stop_auto_capture():
+        """Stop the auto-capture loop."""
+        nonlocal auto_mode_enabled
+        auto_mode_enabled = False
+        if _auto_capture_task and not _auto_capture_task.done():
+            _auto_capture_task.cancel()
+
     # Handle data channel messages (camera frames)
     @ctx.room.on("data_received")
     def on_data_received(data: rtc.DataPacket):
         asyncio.create_task(handle_data(data))
-    
+
     async def handle_data(data: rtc.DataPacket):
-        """Process incoming data (camera frames and uploads)"""
+        """Process incoming data (camera frames, uploads, auto-mode toggle)"""
         try:
             # Check if it's a camera frame
             topic = data.topic if hasattr(data, 'topic') else None
-            
+
             if topic == 'camera_frame':
                 nonlocal latest_frame
                 latest_frame = bytes(data.data)
@@ -1007,11 +1188,29 @@ async def entrypoint(ctx: JobContext):
                         topic="visualization_result"
                     )
                 
+            elif topic == 'auto_mode':
+                # Toggle auto-capture mode from frontend
+                nonlocal auto_mode_enabled
+                try:
+                    payload = json.loads(data.data.decode('utf-8'))
+                    enabled = payload.get('enabled', False)
+                    logger.info(f"{'🟢' if enabled else '🔴'} Auto-capture mode: {'ON' if enabled else 'OFF'}")
+
+                    if enabled and not auto_mode_enabled:
+                        auto_mode_enabled = True
+                        _start_auto_capture()
+                        await say("Auto mode is on. Show me your items and I'll add them to your closet.")
+                    elif not enabled and auto_mode_enabled:
+                        _stop_auto_capture()
+                        # Summary is spoken by _auto_capture_loop's finally block
+                except Exception as e:
+                    logger.error(f"❌ Auto-mode toggle error: {e}")
+
             else:
                 # Regular text message
                 message = data.data.decode('utf-8')
                 logger.info(f"💬 Received text: {message}")
-                
+
         except Exception as e:
             logger.error(f"❌ Data processing error: {e}")
             import traceback

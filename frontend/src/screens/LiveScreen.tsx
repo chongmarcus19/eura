@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CameraView } from 'expo-camera';
 import { Track } from 'livekit-client';
-import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, RotateCcw, Calendar, MessageCircle, ImagePlus, Aperture } from 'lucide-react-native';
+import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, RotateCcw, Calendar, MessageCircle, ImagePlus, Aperture, Zap } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS } from 'react-native-reanimated';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import { useRoute } from '@react-navigation/native';
@@ -122,6 +122,7 @@ export function LiveScreen() {
     currentOutfit, isOutfitLoading, outfitLoadingTimedOut, dismissOutfit,
     outfitGroups, activeOutfitIndex, setActiveOutfitIndex, isMultiOutfit,
     fitPreferencePrompt, dismissFitPreference,
+    isAutoMode, toggleAutoMode, autoCapturedItems, dismissAutoCaptured, removeAutoCapturedItem,
   } = useLiveKit();
 
   // Derived state
@@ -601,6 +602,30 @@ export function LiveScreen() {
           </View>
         )}
 
+        {/* Auto Mode toggle (top right, next to mode toggle) — only in voice mode when connected */}
+        {interactionMode === 'voice' && connectionStatus === 'connected' && (
+          <View style={{ position: 'absolute', top: 60, right: 80, zIndex: 9999 }} pointerEvents="box-none">
+            <TouchableOpacity
+              onPress={toggleAutoMode}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+                borderRadius: 18,
+                backgroundColor: isAutoMode ? 'rgba(162, 167, 242, 0.4)' : 'rgba(13, 13, 15, 0.4)',
+                borderWidth: isAutoMode ? 1 : 0,
+                borderColor: isAutoMode ? 'rgba(162, 167, 242, 0.6)' : 'transparent',
+              }}
+            >
+              <Zap size={14} color={isAutoMode ? '#A2A7F2' : '#F7F6F3'} fill={isAutoMode ? '#A2A7F2' : 'none'} />
+              <Text style={{ color: isAutoMode ? '#A2A7F2' : '#F7F6F3', fontSize: 12, fontWeight: '600', marginLeft: 4 }}>
+                Auto
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* Mode Toggle */}
         {!isBridgeActive && (
         <View style={{ position: 'absolute', top: 60, right: 16, zIndex: 9999, flexDirection: 'row', gap: 8 }} pointerEvents="box-none">
@@ -888,6 +913,93 @@ export function LiveScreen() {
         {/* Photo Filmstrip */}
         {addMode.photos.length > 0 && (
           <PhotoFilmstrip photos={addMode.photos} onRemovePhoto={addMode.removePhoto} onCommit={handleCommitPhotos} onShowEura={handleShowEura} onClear={addMode.clearPhotos} />
+        )}
+
+        {/* Auto-Capture Carousel — shows items added during auto mode */}
+        {interactionMode === 'voice' && autoCapturedItems.length > 0 && (
+          <Animated.View
+            entering={SlideInDown.duration(300)}
+            style={{
+              position: 'absolute',
+              bottom: 200,
+              left: 0,
+              right: 0,
+              zIndex: 25,
+              paddingHorizontal: 12,
+            }}
+          >
+            {/* Header row */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, paddingHorizontal: 4 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Zap size={14} color="#A2A7F2" fill="#A2A7F2" />
+                <Text style={{ color: '#F7F6F3', fontSize: 13, fontWeight: '600' }}>
+                  {autoCapturedItems.length} {autoCapturedItems.length === 1 ? 'item' : 'items'} added
+                </Text>
+              </View>
+              {!isAutoMode && (
+                <TouchableOpacity onPress={dismissAutoCaptured} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <X size={16} color="#F7F6F3" />
+                </TouchableOpacity>
+              )}
+            </View>
+            {/* Horizontal scroll of captured item thumbnails */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 8, paddingHorizontal: 4 }}
+            >
+              {autoCapturedItems.map((item) => (
+                <View
+                  key={item.item_id}
+                  style={{
+                    width: 72,
+                    alignItems: 'center',
+                  }}
+                >
+                  <View style={{
+                    width: 64,
+                    height: 64,
+                    borderRadius: 12,
+                    backgroundColor: 'rgba(255,255,255,0.1)',
+                    overflow: 'hidden',
+                  }}>
+                    {item.image ? (
+                      <Image
+                        source={{ uri: `data:image/jpeg;base64,${item.image}` }}
+                        style={{ width: 64, height: 64 }}
+                        contentFit="cover"
+                      />
+                    ) : (
+                      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+                        <Text style={{ color: '#F7F6F3', fontSize: 10 }}>{item.category}</Text>
+                      </View>
+                    )}
+                    {/* Remove button */}
+                    <TouchableOpacity
+                      onPress={() => removeAutoCapturedItem(item.item_id)}
+                      style={{
+                        position: 'absolute',
+                        top: 2,
+                        right: 2,
+                        width: 18,
+                        height: 18,
+                        borderRadius: 9,
+                        backgroundColor: 'rgba(0,0,0,0.6)',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                    >
+                      <X size={10} color="#F7F6F3" />
+                    </TouchableOpacity>
+                  </View>
+                  <Text style={{ color: '#F7F6F3', fontSize: 10, marginTop: 4, textAlign: 'center' }} numberOfLines={1}>
+                    {item.display_name}
+                  </Text>
+                </View>
+              ))}
+            </ScrollView>
+          </Animated.View>
         )}
 
         {/* Outfit Carousel (loading + preview + save/schedule) */}

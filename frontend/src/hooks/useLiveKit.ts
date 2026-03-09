@@ -8,6 +8,7 @@ import { registerGlobals, AudioSession, AndroidAudioTypePresets } from '@livekit
 import { Room, RoomEvent, Track, ConnectionState, VideoPresets } from 'livekit-client';
 import type { RemoteParticipant, LocalParticipant, RemoteTrackPublication, Participant } from 'livekit-client';
 import { getLiveKitToken } from '../services/livekit';
+import http from '../services/api/client';
 
 // Register LiveKit globals for React Native
 registerGlobals();
@@ -40,6 +41,14 @@ export interface OutfitGroup {
   score: number;
   reasoning: string;
   isComplete: boolean;
+}
+
+export interface AutoCaptureItem {
+  item_id: string;
+  category: string;
+  color: string;
+  display_name: string;
+  image: string; // base64 jpeg thumbnail
 }
 
 interface UseLiveKitReturn {
@@ -87,6 +96,13 @@ interface UseLiveKitReturn {
   // Fit preference prompt
   fitPreferencePrompt: FitPreferencePrompt | null;
   dismissFitPreference: () => void;
+
+  // Auto-capture (Laundry Mode)
+  isAutoMode: boolean;
+  toggleAutoMode: () => void;
+  autoCapturedItems: AutoCaptureItem[];
+  dismissAutoCaptured: () => void;
+  removeAutoCapturedItem: (itemId: string) => void;
 }
 
 export function useLiveKit(): UseLiveKitReturn {
@@ -128,6 +144,10 @@ export function useLiveKit(): UseLiveKitReturn {
 
   // Fit preference prompt state
   const [fitPreferencePrompt, setFitPreferencePrompt] = useState<FitPreferencePrompt | null>(null);
+
+  // Auto-capture state
+  const [isAutoMode, setIsAutoMode] = useState(false);
+  const [autoCapturedItems, setAutoCapturedItems] = useState<AutoCaptureItem[]>([]);
 
   // Keep roomRef in sync with room state
   useEffect(() => {
@@ -428,6 +448,22 @@ export function useLiveKit(): UseLiveKitReturn {
                 return newBuffer;
               });
             }
+          } else if (data.type === 'auto_capture_item') {
+            // Real-time auto-captured item from agent
+            if (data.item_id && data.display_name) {
+              const capturedItem: AutoCaptureItem = {
+                item_id: data.item_id,
+                category: data.category || 'item',
+                color: data.color || '',
+                display_name: data.display_name,
+                image: data.image || '',
+              };
+              setAutoCapturedItems(prev => [...prev, capturedItem]);
+            }
+          } else if (data.type === 'auto_capture_summary') {
+            // Final summary — auto mode session ended
+            // Items are already added incrementally, but we could update count here
+            setIsAutoMode(false);
           }
         } catch (e) {
           console.error('Error parsing data:', e);
@@ -574,6 +610,38 @@ export function useLiveKit(): UseLiveKitReturn {
     setFitPreferencePrompt(null);
   }, []);
 
+  const toggleAutoMode = useCallback(() => {
+    const newEnabled = !isAutoMode;
+    setIsAutoMode(newEnabled);
+    if (!newEnabled) {
+      // Don't clear items on toggle-off — user reviews the carousel
+    } else {
+      // Starting fresh session
+      setAutoCapturedItems([]);
+    }
+    // Send toggle to agent via data channel
+    const currentRoom = roomRef.current;
+    if (currentRoom?.localParticipant) {
+      const payload = JSON.stringify({ enabled: newEnabled });
+      currentRoom.localParticipant.publishData(
+        new TextEncoder().encode(payload),
+        { reliable: true, topic: 'auto_mode' }
+      );
+    }
+  }, [isAutoMode]);
+
+  const dismissAutoCaptured = useCallback(() => {
+    setAutoCapturedItems([]);
+  }, []);
+
+  const removeAutoCapturedItem = useCallback((itemId: string) => {
+    setAutoCapturedItems(prev => prev.filter(item => item.item_id !== itemId));
+    // Delete from backend closet — fire and forget, user already saw it removed
+    http.delete(`/items/${itemId}`).catch(err => {
+      console.warn('Failed to delete auto-captured item from closet:', err);
+    });
+  }, []);
+
   return {
     connectionStatus,
     error,
@@ -602,5 +670,10 @@ export function useLiveKit(): UseLiveKitReturn {
     isMultiOutfit,
     fitPreferencePrompt,
     dismissFitPreference,
+    isAutoMode,
+    toggleAutoMode,
+    autoCapturedItems,
+    dismissAutoCaptured,
+    removeAutoCapturedItem,
   };
 }
