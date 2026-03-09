@@ -115,9 +115,10 @@ export function DailySnapScreen({ visible, onClose, streak }: DailySnapScreenPro
 
         <SafeAreaView style={{ flex: 1 }} pointerEvents="box-none">
           {/* Top bar */}
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: 8 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: 16 }}>
             <TouchableOpacity
               onPress={handleClose}
+              hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
               style={{
                 width: 40,
                 height: 40,

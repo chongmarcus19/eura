@@ -750,12 +750,18 @@ export function LiveScreen() {
   // Pinch gesture to zoom camera
   const pinchToZoom = Gesture.Pinch()
     .onStart(() => {
-      runOnJS((val: number) => { zoomBaseRef.current = val; })(cameraZoom);
+      zoomBaseRef.current = cameraZoom;
     })
     .onUpdate((event) => {
+      if (!event || typeof event.scale !== 'number' || !isFinite(event.scale)) return;
       // Scale maps roughly: 0.5x-3x pinch → 0-1 zoom range
       const newZoom = Math.min(1, Math.max(0, zoomBaseRef.current + (event.scale - 1) * 0.5));
-      runOnJS(setCameraZoom)(newZoom);
+      if (isFinite(newZoom)) {
+        runOnJS(setCameraZoom)(newZoom);
+      }
+    })
+    .onFinalize(() => {
+      zoomBaseRef.current = cameraZoom;
     });
 
   // Compose double-tap and pinch so both work on the camera view
