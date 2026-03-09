@@ -126,24 +126,22 @@ export function LiveScreen() {
   } = useLiveKit();
 
   // Bridge auto-captured photos from useLiveKit into the filmstrip (addMode)
-  const autoBridgedCountRef = useRef(0);
+  // Only bridge once BOTH cutout and original_image have arrived for a capture_id
+  const autoBridgedIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (autoCapturedItems.length > autoBridgedCountRef.current) {
-      const newItems = autoCapturedItems.slice(autoBridgedCountRef.current);
-      for (const item of newItems) {
-        if (item.image) {
-          console.log(`[AutoBridge] Adding to filmstrip: ${item.item_id} (image: ${item.image.length} chars, hasOriginal: ${!!item.original_image})`);
-          addMode.addPhotoFromBase64(item.image, item.original_image);
-        }
+    for (const item of autoCapturedItems) {
+      if (item.image && item.original_image && !autoBridgedIdsRef.current.has(item.item_id)) {
+        console.log(`[AutoBridge] Adding to filmstrip: ${item.item_id} (hasOriginal: true)`);
+        addMode.addPhotoFromBase64(item.image, item.original_image);
+        autoBridgedIdsRef.current.add(item.item_id);
       }
-      autoBridgedCountRef.current = autoCapturedItems.length;
     }
   }, [autoCapturedItems, addMode.addPhotoFromBase64]);
 
-  // Reset bridge counter when auto mode starts fresh
+  // Reset bridge tracking when auto mode starts fresh
   useEffect(() => {
     if (isAutoMode && autoCapturedItems.length === 0) {
-      autoBridgedCountRef.current = 0;
+      autoBridgedIdsRef.current.clear();
     }
   }, [isAutoMode, autoCapturedItems.length]);
 

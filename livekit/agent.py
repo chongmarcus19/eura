@@ -947,8 +947,8 @@ async def entrypoint(ctx: JobContext):
             # Step 1: Segment the frame to find clothing items
             def _segment_frame(raw: bytes):
                 img = Image.open(io.BytesIO(raw)).convert('RGB')
-                # Resize for faster segmentation
-                img.thumbnail((640, 640), Image.Resampling.LANCZOS)
+                # Resize for segmentation (higher res = better masks)
+                img.thumbnail((800, 800), Image.Resampling.LANCZOS)
                 segmentor = mira_controller.clothing_segmentor
                 fallback = mira_controller.fallback_segmentor
                 if segmentor is None:
