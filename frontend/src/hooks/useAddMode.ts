@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import * as FileSystem from 'expo-file-system/legacy';
 import { gradePhoto, PhotoGradeMetric } from '../services/api/photoGrading.service';
 import { analyzeAndAddItems } from '../services/api/closet.service';
@@ -44,6 +44,7 @@ const MAX_PHOTOS = 10;
 
 export interface CapturedPhoto {
   id: string;
+  captureId?: string; // Agent's capture_id for matching late-arriving original frames
   uri: string;
   originalUri?: string; // Original full frame (for closet pipeline when preview is a cutout)
   gradeScore: number | null;
@@ -80,7 +81,8 @@ export interface UseAddModeReturn {
   photos: CapturedPhoto[];
   canCapture: boolean;
   addPhoto: (uri: string) => void;
-  addPhotoFromBase64: (base64Image: string, originalBase64?: string) => void;
+  addPhotoFromBase64: (base64Image: string, originalBase64?: string, captureId?: string) => void;
+  updateOriginal: (captureId: string, originalBase64: string) => void;
   removePhoto: (id: string) => void;
   commitPhotos: () => void;
   getPhotosBase64: () => Promise<{ photos: { uri: string; base64: string }[]; skipped: number }>;
@@ -152,7 +154,7 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     })();
   }, []);
 
-  const addPhotoFromBase64 = useCallback((base64Image: string, originalBase64?: string) => {
+  const addPhotoFromBase64 = useCallback((base64Image: string, originalBase64?: string, captureId?: string) => {
     // Save base64 to a temp file, then add as a normal photo with grading
     // Detect PNG (starts with iVBOR) vs JPEG for correct extension
     const isPng = base64Image.startsWith('iVBOR');
@@ -177,6 +179,7 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
 
         const newPhoto: CapturedPhoto = {
           id: photoId,
+          captureId,
           uri: tempUri,
           originalUri,
           gradeScore: null,
@@ -215,6 +218,30 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
         }
       } catch (err) {
         console.warn('Failed to save auto-captured photo:', err);
+      }
+    })();
+  }, []);
+
+  // Update a photo's originalUri when the original frame arrives later
+  const updatedOriginalsRef = useRef<Set<string>>(new Set());
+  const updateOriginal = useCallback((captureId: string, originalBase64: string) => {
+    if (updatedOriginalsRef.current.has(captureId)) return;
+    updatedOriginalsRef.current.add(captureId);
+
+    (async () => {
+      try {
+        const originalUri = `${FileSystem.cacheDirectory}${captureId}-original.jpg`;
+        await FileSystem.writeAsStringAsync(originalUri, originalBase64, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        setPhotos((prev) =>
+          prev.map((p) =>
+            p.captureId === captureId ? { ...p, originalUri } : p
+          )
+        );
+        console.log(`[AddMode] Saved original for ${captureId}`);
+      } catch (err) {
+        console.warn('Failed to save original frame:', err);
       }
     })();
   }, []);
@@ -365,6 +392,7 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     canCapture,
     addPhoto,
     addPhotoFromBase64,
+    updateOriginal,
     removePhoto,
     commitPhotos,
     getPhotosBase64,

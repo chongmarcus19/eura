@@ -126,17 +126,27 @@ export function LiveScreen() {
   } = useLiveKit();
 
   // Bridge auto-captured photos from useLiveKit into the filmstrip (addMode)
-  // Only bridge once BOTH cutout and original_image have arrived for a capture_id
+  // Show filmstrip immediately when cutout arrives; original saved later if available
   const autoBridgedIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     for (const item of autoCapturedItems) {
-      if (item.image && item.original_image && !autoBridgedIdsRef.current.has(item.item_id)) {
-        console.log(`[AutoBridge] Adding to filmstrip: ${item.item_id} (hasOriginal: true)`);
-        addMode.addPhotoFromBase64(item.image, item.original_image);
+      if (item.image && !autoBridgedIdsRef.current.has(item.item_id)) {
+        console.log(`[AutoBridge] Adding to filmstrip: ${item.item_id} (hasOriginal: ${!!item.original_image})`);
+        addMode.addPhotoFromBase64(item.image, item.original_image, item.item_id);
         autoBridgedIdsRef.current.add(item.item_id);
       }
     }
   }, [autoCapturedItems, addMode.addPhotoFromBase64]);
+
+  // When original_image arrives later, update the stored photo's originalUri
+  useEffect(() => {
+    for (const item of autoCapturedItems) {
+      if (item.original_image && autoBridgedIdsRef.current.has(item.item_id)) {
+        // Photo already in filmstrip — update its original file if not done yet
+        addMode.updateOriginal(item.item_id, item.original_image);
+      }
+    }
+  }, [autoCapturedItems, addMode.updateOriginal]);
 
   // Reset bridge tracking when auto mode starts fresh
   useEffect(() => {
