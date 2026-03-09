@@ -185,8 +185,8 @@ async def entrypoint(ctx: JobContext):
     auto_capture_running = False       # True while the auto-capture loop is active
     # Rolling buffer of recent video frames for best-frame selection.
     # Each entry: (jpeg_bytes, timestamp)
-    VIDEO_BUFFER_MAX = 5               # Keep last ~5 seconds (1 fps capture)
-    video_frame_buffer: deque = deque(maxlen=5)
+    VIDEO_BUFFER_MAX = 15              # Keep last ~15 seconds (1 fps capture)
+    video_frame_buffer: deque = deque(maxlen=15)
     auto_captured_items: list = []     # Items added during this auto-capture session
     _auto_capture_task: asyncio.Task | None = None
     # Perceptual hashes of recently captured frames for dedup
@@ -197,9 +197,13 @@ async def entrypoint(ctx: JobContext):
     SEMANTIC_DEDUP_THRESHOLD = 0.85  # Cosine similarity above this = duplicate
     _fashionclip_model = None  # Lazy-loaded FashionCLIP model
 
+    # Minimum Laplacian variance to consider a frame "sharp enough"
+    # Below this threshold, the frame is too blurry (motion blur, out of focus)
+    MIN_SHARPNESS_SCORE = 50.0
+
     def _select_best_frame_sync() -> bytes | None:
-        """Pick the best frame from the video buffer using simple quality heuristics.
-        Returns JPEG bytes of the best frame, or None if buffer is empty.
+        """Pick the sharpest frame from the video buffer.
+        Returns JPEG bytes of the best frame, or None if all frames are too blurry.
         NOTE: This is CPU-bound (PIL + numpy). Call via asyncio.to_thread()."""
         if not video_frame_buffer:
             return latest_frame  # Fallback to single latest frame
@@ -231,7 +235,13 @@ async def entrypoint(ctx: JobContext):
             except Exception:
                 continue
 
-        return best_frame or latest_frame
+        # Reject if best frame is still too blurry
+        if best_score < MIN_SHARPNESS_SCORE:
+            logger.info(f"⏭️ Best frame too blurry (score={best_score:.1f}, min={MIN_SHARPNESS_SCORE}), waiting...")
+            return None
+
+        logger.info(f"📷 Selected best frame (sharpness={best_score:.1f})")
+        return best_frame
 
     async def _select_best_frame() -> bytes | None:
         """Async wrapper — runs frame scoring off the event loop."""
