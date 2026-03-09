@@ -9,6 +9,7 @@ import os
 from typing import List, Dict, Optional
 from pathlib import Path
 import sys
+from utils.toon_encoder import format_items_toon
 
 # Feature flag for scorecard rating integration
 # ENABLED: Testing scorecard integration with real scenarios (Feb 4, 2026)
@@ -598,11 +599,8 @@ def score_outfit_from_items(
             **_default_structured_fields(),
         }
     
-    # Format item details for prompt
-    items_text = ""
-    for i, item in enumerate(items, 1):
-        items_text += f"\nItem {i}:\n"
-        items_text += _format_item_details(item).replace('\n', '\n  ') + "\n"
+    # Format item details for prompt using TOON (token-efficient encoding)
+    items_text = format_items_toon(items)
     
     # Compute structural scores if targets provided
     structural_scores = None
@@ -803,8 +801,8 @@ def rate_item_for_occasion(
             'suggestions': ""
         }
     
-    # Format item details
-    item_text = _format_item_details(item, include_fit=True, include_occasion=True)
+    # Format item details using TOON (token-efficient encoding)
+    item_text = format_items_toon([item])
     
     # Load and format prompt
     prompt_template = _load_prompt("rate_item_occasion")
@@ -914,9 +912,9 @@ def check_compatibility_visual(
             'styling_tips': ""
         }
     
-    # Format item details using helper function
-    item1_text = _format_item_details(item1)
-    item2_text = _format_item_details(item2)
+    # Format item details using TOON (token-efficient encoding)
+    item1_text = format_items_toon([item1])
+    item2_text = format_items_toon([item2])
     
     # Load and format prompt
     prompt_template = _load_prompt("check_compatibility")

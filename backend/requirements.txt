@@ -24,6 +24,9 @@ mediapipe>=0.10.0  # For face detection in skin tone analysis
 # OpenAI Integration
 openai>=1.0.0
 
+# Token-efficient LLM prompt encoding
+python-toon>=0.1.3
+
 # Google Generative AI (Gemini)
 google-generativeai>=0.8.0
 

@@ -10,6 +10,7 @@ from typing import List, Dict, Optional, Any, Tuple
 import itertools
 from pathlib import Path
 import sys
+from utils.toon_encoder import toon_encode, format_outfit_candidates_toon
 
 # Add backend to path
 backend_path = Path(__file__).parent.parent
@@ -596,10 +597,10 @@ CRITICAL RULES:
 
     # TEMPORARILY: Don't pass user_profile to avoid it overriding explicit requests
     # TODO: Re-enable once preference learning is properly implemented
-    user_content = json.dumps({
+    user_content = toon_encode({
         "request": request_text,
         "context": context or {}
-    }, indent=2, default=json_serializer)
+    })
     
     response_schema = """{
   "target_formality": <int 1-10, where 1=very casual/loungewear, 5=smart casual, 10=black tie>,
@@ -1472,20 +1473,10 @@ def score_outfits_batch(
     
     logger.info(f"Batch scoring {len(candidates)} outfits in single OpenAI call")
     
-    # Build batch prompt
-    prompt = f"You are a professional fashion stylist. Score these {len(candidates)} outfit combinations for '{occasion}' in {season} with {weather} weather.\n\n"
-    
-    for i, candidate in enumerate(candidates, 1):
-        items = candidate['item_details']
-        prompt += f"**Outfit {i}:**\n"
-        for item in items:
-            semantic = item.get('semantic_data', {})
-            prompt += f"- {item['category']}: {item.get('color', 'unknown color')}, {semantic.get('style', 'casual style')}, {semantic.get('tone', 'neutral')} tone"
-            if semantic.get('pattern') and semantic['pattern'].lower() not in ['plain', 'solid', 'none']:
-                prompt += f", {semantic['pattern']} pattern"
-            prompt += "\n"
-        prompt += f"Embedding score: {candidate.get('composite_score', 0):.2f}\n\n"
-    
+    # Build batch prompt using TOON for token-efficient item encoding
+    candidates_toon = format_outfit_candidates_toon(candidates, occasion, season, weather)
+    prompt = f"You are a professional fashion stylist. Score these {len(candidates)} outfit combinations.\n\n{candidates_toon}\n\n"
+
     prompt += """
 For EACH outfit (1, 2, 3, etc.), provide:
 - score: 0-10 rating (consider occasion appropriateness, color harmony, style coherence)
