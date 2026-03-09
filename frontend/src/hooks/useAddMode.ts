@@ -83,6 +83,7 @@ export interface UseAddModeReturn {
   addPhoto: (uri: string) => void;
   addPhotoFromBase64: (base64Image: string, originalBase64?: string, captureId?: string) => void;
   updateOriginal: (captureId: string, originalBase64: string) => void;
+  updateOriginalFromUri: (captureId: string, originalUri: string) => void;
   removePhoto: (id: string) => void;
   commitPhotos: () => void;
   getPhotosBase64: () => Promise<{ photos: { uri: string; base64: string }[]; skipped: number }>;
@@ -246,6 +247,18 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     })();
   }, []);
 
+  // Update a photo's originalUri directly from a file URI (no base64 conversion needed)
+  const updateOriginalFromUri = useCallback((captureId: string, originalUri: string) => {
+    if (updatedOriginalsRef.current.has(captureId)) return;
+    updatedOriginalsRef.current.add(captureId);
+    setPhotos((prev) =>
+      prev.map((p) =>
+        p.captureId === captureId ? { ...p, originalUri } : p
+      )
+    );
+    console.log(`[AddMode] Set native snapshot original for ${captureId}`);
+  }, []);
+
   const removePhoto = useCallback((id: string) => {
     setPhotos((prev) => {
       const photo = prev.find((p) => p.id === id);
@@ -393,6 +406,7 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     addPhoto,
     addPhotoFromBase64,
     updateOriginal,
+    updateOriginalFromUri,
     removePhoto,
     commitPhotos,
     getPhotosBase64,

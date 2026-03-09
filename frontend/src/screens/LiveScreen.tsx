@@ -125,24 +125,59 @@ export function LiveScreen() {
     isAutoMode, isAgentReady, toggleAutoMode, autoCapturedItems,
   } = useLiveKit();
 
+  // Take a native camera snapshot for auto-capture (no flash, minimal pause)
+  const autoSnapshotQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const takeAutoSnapshot = useCallback(async (): Promise<string | null> => {
+    if (!cameraRef.current) return null;
+    let needsResume = false;
+    try {
+      // Pause LiveKit video to release camera for CameraView
+      if (connectionStatus === 'connected' && room?.localParticipant) {
+        await room.localParticipant.setCameraEnabled(false);
+        needsResume = true;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      const result = await cameraRef.current!.takePictureAsync({ quality: 0.85 });
+      if (needsResume && room?.localParticipant) {
+        await room.localParticipant.setCameraEnabled(true);
+      }
+      return result?.uri ?? null;
+    } catch (err) {
+      console.error('[AutoSnapshot] Failed:', err);
+      if (needsResume && room?.localParticipant) {
+        room.localParticipant.setCameraEnabled(true).catch(() => {});
+      }
+      return null;
+    }
+  }, [connectionStatus, room]);
+
   // Bridge auto-captured photos from useLiveKit into the filmstrip (addMode)
-  // Show filmstrip immediately when cutout arrives; original saved later if available
+  // Show filmstrip immediately with cutout; take native snapshot for high-res original
   const autoBridgedIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     for (const item of autoCapturedItems) {
       if (item.image && !autoBridgedIdsRef.current.has(item.item_id)) {
-        console.log(`[AutoBridge] Adding to filmstrip: ${item.item_id} (hasOriginal: ${!!item.original_image})`);
-        addMode.addPhotoFromBase64(item.image, item.original_image, item.item_id);
+        console.log(`[AutoBridge] Adding to filmstrip: ${item.item_id}`);
         autoBridgedIdsRef.current.add(item.item_id);
+        // Add cutout to filmstrip immediately (no original yet)
+        addMode.addPhotoFromBase64(item.image, undefined, item.item_id);
+        // Queue a native camera snapshot for high-res original
+        const captureId = item.item_id;
+        autoSnapshotQueueRef.current = autoSnapshotQueueRef.current.then(async () => {
+          const uri = await takeAutoSnapshot();
+          if (uri) {
+            addMode.updateOriginalFromUri(captureId, uri);
+            console.log(`[AutoBridge] Native snapshot saved for ${captureId}`);
+          }
+        });
       }
     }
-  }, [autoCapturedItems, addMode.addPhotoFromBase64]);
+  }, [autoCapturedItems, addMode.addPhotoFromBase64, addMode.updateOriginalFromUri, takeAutoSnapshot]);
 
-  // When original_image arrives later, update the stored photo's originalUri
+  // Fallback: if native snapshot failed, use agent's original when it arrives
   useEffect(() => {
     for (const item of autoCapturedItems) {
       if (item.original_image && autoBridgedIdsRef.current.has(item.item_id)) {
-        // Photo already in filmstrip — update its original file if not done yet
         addMode.updateOriginal(item.item_id, item.original_image);
       }
     }
