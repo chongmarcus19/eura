@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react';
 import * as FileSystem from 'expo-file-system/legacy';
 import { gradePhoto, PhotoGradeMetric } from '../services/api/photoGrading.service';
 import { analyzeAndAddItems } from '../services/api/closet.service';
+import { logDailySnap } from '../services/api/dailySnap.service';
 import type { BackgroundProcessing } from '../components/AddModePill';
 
 const MAX_PHOTOS = 10;
@@ -210,6 +211,11 @@ export function useAddMode(): UseAddModeReturn {
       // Clean up temp files
       for (const photo of photosToProcess) {
         FileSystem.deleteAsync(photo.uri, { idempotent: true }).catch(() => {});
+      }
+
+      // Log daily snap (fire-and-forget — don't block on failure)
+      if (totalItemsAdded > 0) {
+        logDailySnap().catch(() => {});
       }
 
       setBackgroundProcessing((prev) => ({

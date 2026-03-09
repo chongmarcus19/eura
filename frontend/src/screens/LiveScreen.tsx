@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CameraView } from 'expo-camera';
 import { Track } from 'livekit-client';
-import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, RotateCcw, Calendar, MessageCircle, ImagePlus } from 'lucide-react-native';
+import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, RotateCcw, Calendar, MessageCircle, ImagePlus, Aperture } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS } from 'react-native-reanimated';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import { format } from 'date-fns';
@@ -29,6 +29,8 @@ import { MessageBubble } from '../components/chat/MessageBubble';
 import { MessageInput } from '../components/chat/MessageInput';
 import { TypingIndicator } from '../components/chat/TypingIndicator';
 import type { Message as ChatMessage, MessageAttachment } from '../services/api/types';
+import { DailySnapPill } from '../components/DailySnapPrompt';
+import { DailySnapScreen } from './DailySnapScreen';
 
 interface Message {
   role: 'user' | 'mira';
@@ -44,6 +46,11 @@ export function LiveScreen() {
   const [showGreeting, setShowGreeting] = useState(false);
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [videoError, setVideoError] = useState<string | null>(null);
+  const [cameraZoom, setCameraZoom] = useState(0);
+  const zoomBaseRef = useRef(0);
+  const [dailySnapVisible, setDailySnapVisible] = useState(false);
+  const [dailySnapCanSnap, setDailySnapCanSnap] = useState(false);
+  const [dailySnapStreak, setDailySnapStreak] = useState(0);
   const [isVisualizingOutfit, setIsVisualizingOutfit] = useState(false);
   const [isSavingOutfit, setIsSavingOutfit] = useState(false);
   const [visualizedImage, setVisualizedImage] = useState<string | null>(null);
@@ -740,6 +747,20 @@ export function LiveScreen() {
     .onFinalize(() => {
     });
 
+  // Pinch gesture to zoom camera
+  const pinchToZoom = Gesture.Pinch()
+    .onStart(() => {
+      runOnJS((val: number) => { zoomBaseRef.current = val; })(cameraZoom);
+    })
+    .onUpdate((event) => {
+      // Scale maps roughly: 0.5x-3x pinch → 0-1 zoom range
+      const newZoom = Math.min(1, Math.max(0, zoomBaseRef.current + (event.scale - 1) * 0.5));
+      runOnJS(setCameraZoom)(newZoom);
+    });
+
+  // Compose double-tap and pinch so both work on the camera view
+  const cameraGestures = Gesture.Simultaneous(doubleTap, pinchToZoom);
+
   // Swipe down gesture to dismiss outfit
   const swipeDown = Gesture.Pan()
     .activeOffsetY(10)  // Start recognizing after 10px vertical movement
@@ -782,7 +803,7 @@ export function LiveScreen() {
     <View style={{ flex: 1 }}>
       <View style={{ flex: 1, backgroundColor: interactionMode === 'text' ? colors.background : '#1C1C20' }}>
         {/* Camera Background - only shown in voice mode */}
-        {interactionMode === 'voice' && <GestureDetector gesture={doubleTap}>
+        {interactionMode === 'voice' && <GestureDetector gesture={cameraGestures}>
           <View
             style={{
               position: 'absolute',
@@ -800,6 +821,7 @@ export function LiveScreen() {
                 ref={cameraRef}
                 style={StyleSheet.absoluteFill}
                 facing={isFrontCamera ? 'front' : 'back'}
+                zoom={cameraZoom}
               />
             )}
             {/* VideoView overlay when connected to LiveKit */}
@@ -857,6 +879,25 @@ export function LiveScreen() {
             <Menu color={interactionMode === 'text' ? colors.foreground : '#F7F6F3'} size={24} />
           </TouchableOpacity>
         </View>
+
+        {/* Daily Snap button (persistent access) */}
+        {dailySnapCanSnap && (
+          <View style={{ position: 'absolute', top: 60, left: 76, zIndex: 9999 }} pointerEvents="box-none">
+            <TouchableOpacity
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 20,
+                backgroundColor: interactionMode === 'text' ? colors.secondary : 'rgba(13, 13, 15, 0.4)',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+              onPress={() => setDailySnapVisible(true)}
+            >
+              <Aperture color={interactionMode === 'text' ? colors.foreground : '#F7F6F3'} size={20} />
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Mode Toggle — Voice / Text (top right) */}
         <View style={{ position: 'absolute', top: 60, right: 16, zIndex: 9999, flexDirection: 'row', gap: 8 }} pointerEvents="box-none">
@@ -1815,6 +1856,18 @@ export function LiveScreen() {
       </SafeAreaView>
       </GestureDetector>
     </View>
+    <DailySnapPill
+      onPress={() => setDailySnapVisible(true)}
+      onStatusLoaded={(canSnap, streak) => {
+        setDailySnapCanSnap(canSnap);
+        setDailySnapStreak(streak);
+      }}
+    />
+    <DailySnapScreen
+      visible={dailySnapVisible}
+      onClose={() => setDailySnapVisible(false)}
+      streak={dailySnapStreak}
+    />
     </View>
   );
 }
