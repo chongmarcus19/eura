@@ -730,9 +730,9 @@ class MiraController:
                 raise ValueError("Could not extract clothing item from image. Please try a clearer photo.")
             
             # Step 3: Save ALL items (for worn items, this includes top + pants)
-            # Filter: Only allow tops, pants/bottoms, and shoes
-            ALLOWED_CATEGORIES = {'top', 'pants', 'shoes'}
-            EXCLUDED_BASE_TYPES = {'bag', 'tights', 'clothing item', 'accessory', 'hat', 'scarf', 'belt', 'jewelry'}
+            # Filter: Only allow tops, pants/bottoms, shoes, and accessories (hats, jewelry)
+            ALLOWED_CATEGORIES = {'top', 'pants', 'shoes', 'accessories'}
+            EXCLUDED_BASE_TYPES = {'bag', 'tights', 'clothing item', 'accessory', 'scarf', 'belt'}
 
             from PIL import Image
             import io
@@ -743,6 +743,13 @@ class MiraController:
             for item in processed_items:
                 category = item['semantics'].get('base_category', 'unknown')
                 base_type = item['semantics'].get('base_type', 'unknown').lower()
+
+                # Derive base_category from base_type via taxonomy if missing
+                if category == 'unknown' and base_type != 'unknown':
+                    derived_cat, _ = classify_clothing_item(base_type)
+                    if derived_cat:
+                        category = derived_cat
+                        item['semantics']['base_category'] = category
 
                 # Skip items not in allowed categories
                 if category not in ALLOWED_CATEGORIES:
@@ -3280,55 +3287,85 @@ Respond in JSON format:
     
     async def _process_handheld_item(self, frame_bytes: bytes) -> List[Dict]:
         """
-        Process handheld clothing item using CLIPSeg pipeline.
-        
+        Process handheld clothing item using FASHN segmentation.
+        Falls back to CLIPSeg if FASHN finds no items.
+
         Returns:
             List of dicts with cutout, semantics, embeddings
         """
         try:
-            # Decode frame from bytes
             frame = self._decode_frame(frame_bytes)
-            
-            # 1. Generate CLIPSeg prompt
-            logger.info("Generating CLIPSeg prompt...")
-            clipseg_prompt = await self._generate_clipseg_prompt(frame_bytes)
-            logger.info(f"CLIPSeg prompt: {clipseg_prompt}")
-            
-            # 2. Initialize CLIPSeg if needed
-            if self.clipseg is None:
-                logger.info("Loading CLIPSeg model...")
-                self.clipseg = CLIPSegClothingSegmentor()
-            
-            # 3. Save frame temporarily
-            temp_path = "/tmp/mira_temp_frame.jpg"
-            cv2.imwrite(temp_path, frame)
-            
-            # 4. Segment with CLIPSeg
-            logger.info("Running CLIPSeg segmentation...")
-            image_array, mask = self.clipseg.segment_with_prompt(
-                image_path=temp_path,
-                text_prompt=clipseg_prompt,
-                threshold=0.4
-            )
-            
-            # 5. Crop clothing item
-            cutout = self.clipseg.crop_clothing_item(image_array, mask)
-            
-            if cutout is None:
-                logger.warning("CLIPSeg failed to extract item")
-                return []
 
-            # CLIPSeg returns RGBA numpy array — convert to RGB (white bg) for downstream
-            cutout_pil = Image.fromarray(cutout, mode='RGBA')
+            # Initialize FASHN segmentor if needed
+            if self.clothing_segmentor is None:
+                cv_config = get_cv_config()
+                model_name = cv_config['segmentation_model']
+                logger.info(f"Loading {model_name} segmentation model for handheld...")
+
+                if model_name == 'fashn':
+                    self.clothing_segmentor = FashnSegmentor()
+                    self.fallback_segmentor = SegFormerB2Segmentor()
+                else:
+                    self.clothing_segmentor = SegFormerB2Segmentor()
+                    self.fallback_segmentor = None
+
+            # Convert frame to RGB for FASHN
+            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
+            # Run FASHN segmentation
+            logger.info("Running FASHN segmentation for handheld item...")
+            items, frame_metadata = segment_with_fallback(
+                frame_rgb,
+                primary_segmentor=self.clothing_segmentor,
+                fallback_segmentor=self.fallback_segmentor,
+                validation_config=None
+            )
+
+            if not items:
+                # FASHN found nothing — fall back to CLIPSeg with text prompt
+                logger.warning("FASHN found no items, falling back to CLIPSeg...")
+                clipseg_prompt = await self._generate_clipseg_prompt(frame_bytes)
+                logger.info(f"CLIPSeg fallback prompt: {clipseg_prompt}")
+
+                if self.clipseg is None:
+                    self.clipseg = CLIPSegClothingSegmentor()
+
+                temp_path = "/tmp/mira_temp_frame.jpg"
+                cv2.imwrite(temp_path, frame)
+
+                image_array, mask = self.clipseg.segment_with_prompt(
+                    image_path=temp_path,
+                    text_prompt=clipseg_prompt,
+                    threshold=0.4
+                )
+                cutout = self.clipseg.crop_clothing_item(image_array, mask)
+
+                if cutout is None:
+                    logger.warning("CLIPSeg fallback also failed")
+                    return []
+
+                cutout_pil = Image.fromarray(cutout, mode='RGBA')
+                seg_category = None
+            else:
+                item = items[0]
+                logger.info(f"FASHN segmented handheld item: category={item.category}")
+                cutout_pil = Image.fromarray(item.cutout_png, mode='RGBA')
+                seg_category = item.category
+
+            # Convert RGBA to RGB (white bg) for downstream
             bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
             bg.paste(cutout_pil, mask=cutout_pil.split()[3])
             cutout_rgb = np.array(bg)
 
-            # 6. Extract semantics
+            # Extract semantics
             logger.info("Extracting semantic attributes...")
             semantics = await self._extract_item_semantics(cutout_rgb)
 
-            # 7. Generate embeddings
+            # Use FASHN's category if semantics didn't provide one
+            if seg_category and not semantics.get('base_category'):
+                semantics['base_category'] = seg_category
+
+            # Generate embeddings
             self._ensure_cv_models_loaded()
             logger.info("Generating FashionCLIP embeddings...")
 
@@ -3337,20 +3374,20 @@ Respond in JSON format:
                 self.fashionclip_processor,
                 bg
             )
-            
+
             text_embedding = generate_text_embedding(
                 semantics.get('description', 'clothing item'),
                 self.fashionclip_model,
                 self.fashionclip_processor
             )
-            
+
             return [{
-                'cutout': cutout,
+                'cutout': np.array(cutout_pil),
                 'semantics': semantics,
                 'image_embedding': image_embedding.tolist(),
                 'text_embedding': text_embedding.tolist()
             }]
-        
+
         except Exception as e:
             logger.error(f"Handheld processing failed: {e}", exc_info=True)
             return []
@@ -3463,54 +3500,86 @@ Respond in JSON format:
             return []
     
     async def _process_handheld_item_batched(
-        self, 
-        frame_bytes: bytes, 
+        self,
+        frame_bytes: bytes,
         batched_analysis: Dict
     ) -> List[Dict]:
         """
-        Process handheld item using PRE-COMPUTED batched analysis.
-        Uses CLIPSeg prompt and semantics from single API call.
-        
+        Process handheld item using FASHN segmentation + PRE-COMPUTED batched semantics.
+
+        Uses FASHN (SegFormer B2) for segmentation — produces cleaner cutouts than CLIPSeg
+        and provides category for free. Falls back to CLIPSeg if FASHN finds no items.
+
         Args:
             frame_bytes: Raw image bytes
             batched_analysis: Result from _analyze_frame_batched()
-        
+
         Returns:
             List of dicts with backend_path, display_path, semantics, embeddings
         """
         try:
             frame = self._decode_frame(frame_bytes)
-            
-            # Use CLIPSeg prompt from batched analysis (NO EXTRA API CALL)
-            clipseg_prompt = batched_analysis.get('clipseg_prompt', 'clothing item being held')
-            logger.info(f"Using batched CLIPSeg prompt: {clipseg_prompt}")
-            
-            # Initialize CLIPSeg if needed
-            if self.clipseg is None:
-                logger.info("Loading CLIPSeg model...")
-                self.clipseg = CLIPSegClothingSegmentor()
-            
-            # Save frame temporarily
-            temp_path = "/tmp/mira_temp_frame.jpg"
-            cv2.imwrite(temp_path, frame)
-            
-            # Segment with CLIPSeg
-            logger.info("Running CLIPSeg segmentation...")
-            image_array, mask = self.clipseg.segment_with_prompt(
-                image_path=temp_path,
-                text_prompt=clipseg_prompt,
-                threshold=0.4
-            )
-            
-            # Crop clothing item
-            cutout = self.clipseg.crop_clothing_item(image_array, mask)
-            
-            if cutout is None:
-                logger.warning("CLIPSeg failed to extract item")
-                return []
 
-            # CLIPSeg returns RGBA numpy array — convert to RGB (white bg) for downstream
-            cutout_pil = Image.fromarray(cutout, mode='RGBA')
+            # Initialize FASHN segmentor if needed (same as worn path)
+            if self.clothing_segmentor is None:
+                cv_config = get_cv_config()
+                model_name = cv_config['segmentation_model']
+                logger.info(f"Loading {model_name} segmentation model for handheld...")
+
+                if model_name == 'fashn':
+                    self.clothing_segmentor = FashnSegmentor()
+                    self.fallback_segmentor = SegFormerB2Segmentor()
+                else:
+                    self.clothing_segmentor = SegFormerB2Segmentor()
+                    self.fallback_segmentor = None
+
+            # Convert frame to RGB for FASHN
+            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
+            # Run FASHN segmentation with fallback
+            logger.info("Running FASHN segmentation for handheld item...")
+            items, frame_metadata = segment_with_fallback(
+                frame_rgb,
+                primary_segmentor=self.clothing_segmentor,
+                fallback_segmentor=self.fallback_segmentor,
+                validation_config=None
+            )
+
+            if not items:
+                # FASHN found nothing — fall back to CLIPSeg with text prompt
+                clipseg_prompt = batched_analysis.get('clipseg_prompt', 'clothing item being held')
+                logger.warning(f"FASHN found no items, falling back to CLIPSeg with prompt: {clipseg_prompt}")
+
+                if self.clipseg is None:
+                    self.clipseg = CLIPSegClothingSegmentor()
+
+                temp_path = "/tmp/mira_temp_frame.jpg"
+                cv2.imwrite(temp_path, frame)
+
+                image_array, mask = self.clipseg.segment_with_prompt(
+                    image_path=temp_path,
+                    text_prompt=clipseg_prompt,
+                    threshold=0.4
+                )
+                cutout = self.clipseg.crop_clothing_item(image_array, mask)
+
+                if cutout is None:
+                    logger.warning("CLIPSeg fallback also failed to extract item")
+                    return []
+
+                # CLIPSeg returns RGBA numpy array
+                cutout_pil = Image.fromarray(cutout, mode='RGBA')
+                seg_category = None
+                logger.info("CLIPSeg fallback succeeded")
+            else:
+                # FASHN succeeded — use first item (handheld = single item)
+                item = items[0]
+                logger.info(f"FASHN segmented handheld item: category={item.category}, "
+                           f"cutout={item.cutout_png.shape}")
+                cutout_pil = Image.fromarray(item.cutout_png, mode='RGBA')
+                seg_category = item.category
+
+            # Convert RGBA to RGB (white bg) for embeddings
             bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
             bg.paste(cutout_pil, mask=cutout_pil.split()[3])
             cutout_rgb = np.array(bg)
@@ -3520,11 +3589,15 @@ Respond in JSON format:
                 semantics = batched_analysis['items_detected'][0]
                 logger.info(f"Using batched semantics: {semantics.get('display_name')}")
             else:
-                # Fallback to separate call if batched analysis failed
                 logger.warning("Batched semantics missing, falling back to separate call")
                 semantics = await self._extract_item_semantics(cutout_rgb)
 
-            # Generate embeddings (still needed - local model)
+            # Use FASHN's category if batched analysis didn't provide one
+            if seg_category and not semantics.get('base_category'):
+                semantics['base_category'] = seg_category
+                logger.info(f"Using FASHN category: {seg_category}")
+
+            # Generate embeddings (local model - no API call)
             self._ensure_cv_models_loaded()
             logger.info("Generating FashionCLIP embeddings...")
             image_embedding = generate_image_embedding(
@@ -3550,20 +3623,20 @@ Respond in JSON format:
 
             # Display: Normalized JPEG on dark background
             display_path = output_dir / f"handheld_item_display.jpg"
-            category = semantics.get('base_category', None)
+            category = semantics.get('base_category', seg_category)
             display_bytes = create_display_image(cutout_pil, category=category)
             with open(str(display_path), 'wb') as f:
                 f.write(display_bytes)
-            
+
             return [{
                 'backend_path': str(backend_path),
                 'display_path': str(display_path),
-                'cutout': cutout,
+                'cutout': np.array(cutout_pil),
                 'semantics': semantics,
                 'image_embedding': image_embedding.tolist(),
                 'text_embedding': text_embedding.tolist()
             }]
-        
+
         except Exception as e:
             logger.error(f"Batched handheld processing failed: {e}", exc_info=True)
             return []
@@ -3777,9 +3850,9 @@ Respond in JSON format:
                 }
             
             # 3. Save each item to database
-            # Filter: Only allow tops, pants/bottoms, and shoes
-            ALLOWED_CATEGORIES = {'top', 'pants', 'shoes'}
-            EXCLUDED_BASE_TYPES = {'bag', 'tights', 'clothing item', 'accessory', 'hat', 'scarf', 'belt', 'jewelry'}
+            # Filter: Only allow tops, pants/bottoms, shoes, and accessories (hats, jewelry)
+            ALLOWED_CATEGORIES = {'top', 'pants', 'shoes', 'accessories'}
+            EXCLUDED_BASE_TYPES = {'bag', 'tights', 'clothing item', 'accessory', 'scarf', 'belt'}
 
             saved_items = []
             for i, item in enumerate(processed_items, 1):
@@ -3787,7 +3860,15 @@ Respond in JSON format:
                     semantics = item['semantics']
                     category = semantics.get('base_category', 'unknown')
                     base_type = semantics.get('base_type', 'unknown').lower()
-                    logger.info(f"   Item {i}: category={category}, color={semantics.get('color')}")
+
+                    # Batched analysis omits base_category — derive from base_type via taxonomy
+                    if category == 'unknown' and base_type != 'unknown':
+                        derived_cat, _ = classify_clothing_item(base_type)
+                        if derived_cat:
+                            category = derived_cat
+                            semantics['base_category'] = category
+
+                    logger.info(f"   Item {i}: category={category}, base_type={base_type}, color={semantics.get('color')}")
 
                     # Skip items not in allowed categories
                     if category not in ALLOWED_CATEGORIES:

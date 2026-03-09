@@ -89,7 +89,7 @@ def _make_db():
     db.count_user_outfits.return_value = 1
     db.get_outfit.return_value = _make_db_outfit()
     db.get_outfit_items.return_value = [_ITEM_ID_1, _ITEM_ID_2]
-    db.get_item.side_effect = lambda item_id: _make_db_item(item_id)
+    db.get_item.side_effect = lambda item_id, **kwargs: _make_db_item(item_id)
     db.get_items_batch.return_value = {
         _ITEM_ID_1: _make_db_item(_ITEM_ID_1),
         _ITEM_ID_2: _make_db_item(_ITEM_ID_2, category="pants"),
@@ -228,7 +228,7 @@ class TestCreateOutfit:
 
     def test_create_outfit_item_not_found(self, client):
         c, db = client
-        db.get_item.side_effect = lambda item_id: None
+        db.get_item.side_effect = lambda item_id, **kwargs: None
         resp = c.post("/outfits", json={
             "item_ids": [str(uuid.uuid4())],
             "name": "Bad Outfit",
@@ -237,7 +237,7 @@ class TestCreateOutfit:
 
     def test_create_outfit_item_wrong_user(self, client):
         c, db = client
-        db.get_item.side_effect = lambda item_id: _make_db_item(item_id, user_id=_OTHER_USER_ID)
+        db.get_item.side_effect = lambda item_id, **kwargs: _make_db_item(item_id, user_id=_OTHER_USER_ID)
         resp = c.post("/outfits", json={
             "item_ids": [_ITEM_ID_1],
             "name": "Stolen Outfit",
