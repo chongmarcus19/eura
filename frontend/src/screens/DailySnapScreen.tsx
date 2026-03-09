@@ -1,6 +1,6 @@
 import React, { useRef, useState, useCallback } from 'react';
-import { View, Text, TouchableOpacity, Modal, Animated as RNAnimated, StyleSheet } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, TouchableOpacity, Modal, Animated as RNAnimated, StyleSheet, Platform, StatusBar } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CameraView } from 'expo-camera';
 import { X, SwitchCamera, Flame } from 'lucide-react-native';
 import { useTheme } from '../theme/ThemeContext';
@@ -17,6 +17,7 @@ interface DailySnapScreenProps {
 
 export function DailySnapScreen({ visible, onClose, streak }: DailySnapScreenProps) {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const cameraRef = useRef<CameraView>(null);
   const [facing, setFacing] = useState<'front' | 'back'>('front');
   const [isCapturing, setIsCapturing] = useState(false);
@@ -113,9 +114,9 @@ export function DailySnapScreen({ visible, onClose, streak }: DailySnapScreenPro
           pointerEvents="none"
         />
 
-        <SafeAreaView style={{ flex: 1 }} pointerEvents="box-none">
+        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }} pointerEvents="box-none">
           {/* Top bar */}
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: 16 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: 12 }}>
             <TouchableOpacity
               onPress={handleClose}
               hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
@@ -205,7 +206,7 @@ export function DailySnapScreen({ visible, onClose, streak }: DailySnapScreenPro
               <CaptureShutter onPress={handleCapture} disabled={isCapturing} />
             </View>
           )}
-        </SafeAreaView>
+        </View>
       </View>
     </Modal>
   );
