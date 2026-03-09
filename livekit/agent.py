@@ -1013,14 +1013,13 @@ async def entrypoint(ctx: JobContext):
 
                     capture_id = f"auto-{seg_item.category}-{int(asyncio.get_event_loop().time() * 1000)}"
 
+                    # Send cutout preview first (smaller, for filmstrip)
                     photo_payload = {
                         'type': 'auto_capture_photo',
                         'capture_id': capture_id,
                         'image': cutout_b64,
-                        'original_image': orig_b64,
                         'category': seg_item.category,
                     }
-
                     auto_captured_items.append(photo_payload)
 
                     payload_json = json.dumps(photo_payload)
@@ -1031,8 +1030,24 @@ async def entrypoint(ctx: JobContext):
                     await ctx.room.local_participant.publish_data(
                         payload_json.encode('utf-8'), reliable=True
                     )
+
+                    # Send original frame separately (for closet pipeline)
+                    orig_payload = {
+                        'type': 'auto_capture_original',
+                        'capture_id': capture_id,
+                        'original_image': orig_b64,
+                    }
+                    orig_json = json.dumps(orig_payload)
+                    logger.info(
+                        f"📤 Sending original frame for {capture_id} "
+                        f"({len(orig_json) // 1024} KB)"
+                    )
+                    await ctx.room.local_participant.publish_data(
+                        orig_json.encode('utf-8'), reliable=True
+                    )
+
                     new_items_sent += 1
-                    logger.info(f"✅ Sent {seg_item.category} cutout to frontend")
+                    logger.info(f"✅ Sent {seg_item.category} cutout + original to frontend")
 
                 except Exception as e:
                     logger.error(f"❌ Failed to process segmented item {seg_item.category}: {e}")

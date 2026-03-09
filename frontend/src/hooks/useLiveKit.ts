@@ -456,7 +456,7 @@ export function useLiveKit(): UseLiveKitReturn {
             // Agent has finished initialization and is listening for data messages
             setIsAgentReady(true);
           } else if (data.type === 'auto_capture_photo') {
-            // Real-time auto-captured photo from agent — just a photo, not yet in closet
+            // Real-time auto-captured photo from agent — segmented cutout for filmstrip
             if (data.image) {
               const capturedItem: AutoCaptureItem = {
                 item_id: data.capture_id || `auto-${Date.now()}`,
@@ -464,9 +464,21 @@ export function useLiveKit(): UseLiveKitReturn {
                 color: '',
                 display_name: '',
                 image: data.image,
-                original_image: data.original_image || undefined,
               };
+              console.log(`[AutoCapture] Received cutout: ${data.capture_id} (${data.image.length} chars)`);
               setAutoCapturedItems(prev => [...prev, capturedItem]);
+            }
+          } else if (data.type === 'auto_capture_original') {
+            // Original frame for closet pipeline — match by capture_id
+            if (data.original_image && data.capture_id) {
+              console.log(`[AutoCapture] Received original for: ${data.capture_id}`);
+              setAutoCapturedItems(prev =>
+                prev.map(item =>
+                  item.item_id === data.capture_id
+                    ? { ...item, original_image: data.original_image }
+                    : item
+                )
+              );
             }
           } else if (data.type === 'auto_capture_summary') {
             // Final summary — auto mode session ended

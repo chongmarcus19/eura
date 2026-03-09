@@ -132,6 +132,7 @@ export function LiveScreen() {
       const newItems = autoCapturedItems.slice(autoBridgedCountRef.current);
       for (const item of newItems) {
         if (item.image) {
+          console.log(`[AutoBridge] Adding to filmstrip: ${item.item_id} (image: ${item.image.length} chars, hasOriginal: ${!!item.original_image})`);
           addMode.addPhotoFromBase64(item.image, item.original_image);
         }
       }
