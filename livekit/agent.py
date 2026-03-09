@@ -894,10 +894,8 @@ async def entrypoint(ctx: JobContext):
                 if not frame:
                     continue
 
-                # Skip if this frame looks like something we already captured
-                if _is_duplicate_frame(frame):
-                    logger.info("⏭️ Auto-capture: duplicate frame, skipping")
-                    continue
+                # Semantic dedup via FashionCLIP handles item-level dedup inside
+                # _auto_capture_frame, so no frame-level hash check needed here.
 
                 # Launch background capture task
                 task = asyncio.create_task(_auto_capture_frame(frame))
@@ -1012,11 +1010,6 @@ async def entrypoint(ctx: JobContext):
 
                     # Step 4: New item — store embedding and send to frontend
                     _captured_embeddings.append((embedding, seg_item.category))
-
-                    # Record perceptual hash too (frame-level dedup still useful)
-                    frame_hash = _compute_frame_hash(frame_bytes)
-                    if frame_hash != 0:
-                        _recent_frame_hashes.append(frame_hash)
 
                     capture_id = f"auto-{seg_item.category}-{int(asyncio.get_event_loop().time() * 1000)}"
 
