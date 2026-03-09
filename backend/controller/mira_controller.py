@@ -719,30 +719,27 @@ class MiraController:
             logger.info(f"Batched analysis: type={image_type}, items={batched_analysis.get('item_count', 0)}")
             
             # Step 2: Route to appropriate pipeline (using pre-computed data)
-            # Accessories routing: hats/jewelry use CLIPSeg; jewelry is handheld-only
+            # Jewelry: handheld/laid_flat only (CLIPSeg). Worn jewelry silently ignored.
+            # Hats: FASHN handles both worn and handheld (dedicated FASHN_HAT class).
             JEWELRY_TYPES = {'necklace', 'rings', 'bracelet', 'watch', 'jewelry', 'earrings', 'ring', 'chain'}
-            HAT_TYPES = {'hat', 'cap', 'beanie', 'fedora', 'baseball_cap', 'beret', 'bucket_hat'}
             detected_types = {item.get('base_type', '').lower() for item in batched_analysis.get('items_detected', [])}
-            is_jewelry = bool(detected_types & JEWELRY_TYPES)
-            is_hat = bool(detected_types & HAT_TYPES)
+            is_jewelry_only = detected_types and detected_types.issubset(JEWELRY_TYPES)
 
-            if is_jewelry and image_type == "worn":
-                # Silently skip worn jewelry — FASHN will just extract clothing items (top, pants, etc.)
-                logger.info("⏭️ Worn jewelry detected — will be ignored, extracting clothing only")
+            if is_jewelry_only and image_type == "worn":
+                # Worn photo with only jewelry visible — silently process clothing via FASHN
+                logger.info("⏭️ Worn jewelry detected — extracting clothing only via FASHN")
 
-            if (is_hat or is_jewelry) and (image_type == "handheld" or image_type == "laid_flat"):
-                # Force CLIPSeg for accessory items (better text-guided segmentation)
-                logger.info(f"Using CLIPSeg pipeline for {image_type} accessory (hat/jewelry)")
-                processed_items = await self._process_handheld_item_batched(image_bytes, batched_analysis)
-            elif is_hat and image_type == "worn":
-                # Worn hats: use CLIPSeg with text prompt for better isolation
-                logger.info("Using CLIPSeg pipeline for worn hat")
+            if is_jewelry_only and (image_type == "handheld" or image_type == "laid_flat"):
+                # Handheld jewelry → CLIPSeg (text-guided, good for small items)
+                logger.info(f"Using CLIPSeg pipeline for {image_type} jewelry")
                 processed_items = await self._process_handheld_item_batched(image_bytes, batched_analysis)
             elif image_type == "handheld" or image_type == "laid_flat":
-                logger.info(f"Using CLIPSeg pipeline for {image_type} item (batched)")
+                # Handheld clothing/hats → FASHN (with CLIPSeg fallback)
+                logger.info(f"Using FASHN pipeline for {image_type} item (batched)")
                 processed_items = await self._process_handheld_item_batched(image_bytes, batched_analysis)
             else:
-                logger.info("Using SegFormer pipeline for worn items (batched)")
+                # Worn → FASHN extracts clothing + hats (jewelry silently skipped)
+                logger.info("Using FASHN pipeline for worn items (batched)")
                 processed_items = await self._process_worn_items_batched(image_bytes, batched_analysis)
             
             if not processed_items:
@@ -3842,29 +3839,23 @@ Respond in JSON format:
             logger.info(f"Batched analysis: type={image_type}, items={batched_analysis.get('item_count', 0)}")
             
             # 2. Process based on type (using pre-computed data)
-            # Accessories routing: hats/jewelry use CLIPSeg; jewelry is handheld-only
+            # Jewelry: handheld/laid_flat only (CLIPSeg). Worn jewelry silently ignored.
+            # Hats: FASHN handles both worn and handheld (dedicated FASHN_HAT class).
             JEWELRY_TYPES = {'necklace', 'rings', 'bracelet', 'watch', 'jewelry', 'earrings', 'ring', 'chain'}
-            HAT_TYPES = {'hat', 'cap', 'beanie', 'fedora', 'baseball_cap', 'beret', 'bucket_hat'}
             detected_types = {item.get('base_type', '').lower() for item in batched_analysis.get('items_detected', [])}
-            is_jewelry = bool(detected_types & JEWELRY_TYPES)
-            is_hat = bool(detected_types & HAT_TYPES)
+            is_jewelry_only = detected_types and detected_types.issubset(JEWELRY_TYPES)
 
-            if is_jewelry and image_type == "worn":
-                # Silently skip worn jewelry — FASHN will just extract clothing items
-                logger.info("⏭️ Worn jewelry detected — will be ignored, extracting clothing only")
+            if is_jewelry_only and image_type == "worn":
+                logger.info("⏭️ Worn jewelry detected — extracting clothing only via FASHN")
 
-            if (is_hat or is_jewelry) and (image_type == "handheld" or image_type == "laid_flat"):
-                logger.info(f"Using CLIPSeg pipeline for {image_type} accessory (hat/jewelry)")
-                processed_items = await self._process_handheld_item_batched(
-                    self.state.current_frame, batched_analysis
-                )
-            elif is_hat and image_type == "worn":
-                logger.info("Using CLIPSeg pipeline for worn hat")
+            if is_jewelry_only and (image_type == "handheld" or image_type == "laid_flat"):
+                # Handheld jewelry → CLIPSeg
+                logger.info(f"Using CLIPSeg pipeline for {image_type} jewelry")
                 processed_items = await self._process_handheld_item_batched(
                     self.state.current_frame, batched_analysis
                 )
             elif image_type == "handheld" or image_type == "laid_flat":
-                # Use batched handheld processing (no extra API calls)
+                # Handheld clothing/hats → FASHN (with CLIPSeg fallback)
                 processed_items = await self._process_handheld_item_batched(
                     self.state.current_frame,
                     batched_analysis
@@ -3877,7 +3868,7 @@ Respond in JSON format:
                         self.state.current_frame,
                         batched_analysis
                     )
-            else:  # worn
+            else:  # worn — FASHN extracts clothing + hats (jewelry silently skipped)
                 processed_items = await self._process_worn_items_batched(
                     self.state.current_frame,
                     batched_analysis

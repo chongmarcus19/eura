@@ -87,10 +87,11 @@ FASHN_TO_CATEGORY = {
     FASHN_JEWELRY: "accessories",
 }
 
-# Classes to extract (Phase 2: Now includes shoes)
+# Classes to extract (Phase 3: Now includes hats)
 EXTRACT_FASHN_CLASSES = [
     FASHN_TOP, FASHN_DRESS, FASHN_SKIRT, FASHN_PANTS,
-    FASHN_LEFT_SHOE, FASHN_RIGHT_SHOE, FASHN_SHOES  # Added in Phase 2
+    FASHN_LEFT_SHOE, FASHN_RIGHT_SHOE, FASHN_SHOES,
+    FASHN_HAT,
 ]
 
 # Validate mapping at import time
