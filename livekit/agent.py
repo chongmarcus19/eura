@@ -190,8 +190,8 @@ async def entrypoint(ctx: JobContext):
     auto_captured_items: list = []     # Items added during this auto-capture session
     _auto_capture_task: asyncio.Task | None = None
     # Perceptual hashes of recently captured frames for dedup
-    _recent_frame_hashes: deque = deque(maxlen=10)
-    DEDUP_HASH_THRESHOLD = 5  # Max Hamming distance to consider frames "same item"
+    _recent_frame_hashes: deque = deque(maxlen=20)
+    DEDUP_HASH_THRESHOLD = 12  # Max Hamming distance to consider frames "same item"
 
     def _select_best_frame_sync() -> bytes | None:
         """Pick the best frame from the video buffer using simple quality heuristics.
@@ -867,8 +867,9 @@ async def entrypoint(ctx: JobContext):
         auto_capture_running = True
         logger.info("🔄 Auto-capture loop started")
 
-        CAPTURE_INTERVAL = 4.0  # seconds between capture attempts
-        MAX_CONCURRENT = 3      # max items processing at once
+        CAPTURE_INTERVAL = 6.0  # seconds between capture attempts
+        POST_CAPTURE_COOLDOWN = 4.0  # extra wait after a successful capture
+        MAX_CONCURRENT = 2      # max items processing at once
         _pending: list[asyncio.Task] = []
 
         try:
@@ -897,6 +898,9 @@ async def entrypoint(ctx: JobContext):
                 # Launch background capture task
                 task = asyncio.create_task(_auto_capture_frame(frame))
                 _pending.append(task)
+
+                # Extra cooldown after capture to avoid rapid-fire of similar frames
+                await asyncio.sleep(POST_CAPTURE_COOLDOWN)
 
         except asyncio.CancelledError:
             pass
@@ -1282,7 +1286,17 @@ async def entrypoint(ctx: JobContext):
             traceback.print_exc()
     
     logger.info("✅ Voice agent ready!")
-    
+
+    # Notify frontend that the agent is fully initialized and ready for data messages
+    try:
+        ready_signal = json.dumps({'type': 'agent_ready'})
+        await ctx.room.local_participant.publish_data(
+            ready_signal.encode('utf-8'),
+            reliable=True)
+        logger.info("📤 Sent agent_ready signal to frontend")
+    except Exception as e:
+        logger.warning(f"Failed to send agent_ready signal: {e}")
+
     # Keep agent running until shutdown signal
     shutdown_event = asyncio.Event()
 

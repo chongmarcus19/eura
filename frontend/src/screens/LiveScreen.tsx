@@ -122,7 +122,7 @@ export function LiveScreen() {
     currentOutfit, isOutfitLoading, outfitLoadingTimedOut, dismissOutfit,
     outfitGroups, activeOutfitIndex, setActiveOutfitIndex, isMultiOutfit,
     fitPreferencePrompt, dismissFitPreference,
-    isAutoMode, toggleAutoMode, autoCapturedItems,
+    isAutoMode, isAgentReady, toggleAutoMode, autoCapturedItems,
   } = useLiveKit();
 
   // Bridge auto-captured photos from useLiveKit into the filmstrip (addMode)
@@ -674,8 +674,8 @@ export function LiveScreen() {
             >
               <MessageCircle size={18} color={interactionMode === 'text' ? colors.foreground : '#F7F6F3'} />
             </TouchableOpacity>
-            {/* Auto Mode lightning — inside capsule, only when connected in voice mode */}
-            {interactionMode === 'voice' && connectionStatus === 'connected' && (
+            {/* Auto Mode lightning — inside capsule, only when agent is ready */}
+            {interactionMode === 'voice' && isAgentReady && (
               <>
                 <View style={{ width: 1, height: 20, backgroundColor: 'rgba(255, 255, 255, 0.15)', marginHorizontal: 2 }} />
                 <TouchableOpacity

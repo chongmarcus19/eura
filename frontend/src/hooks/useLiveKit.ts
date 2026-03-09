@@ -99,6 +99,7 @@ interface UseLiveKitReturn {
 
   // Auto-capture (Laundry Mode)
   isAutoMode: boolean;
+  isAgentReady: boolean;
   toggleAutoMode: () => void;
   autoCapturedItems: AutoCaptureItem[];
   dismissAutoCaptured: () => void;
@@ -149,6 +150,7 @@ export function useLiveKit(): UseLiveKitReturn {
   // Auto-capture state
   const [isAutoMode, setIsAutoMode] = useState(false);
   const [autoCapturedItems, setAutoCapturedItems] = useState<AutoCaptureItem[]>([]);
+  const [isAgentReady, setIsAgentReady] = useState(false);
 
   // Keep roomRef in sync with room state
   useEffect(() => {
@@ -449,6 +451,9 @@ export function useLiveKit(): UseLiveKitReturn {
                 return newBuffer;
               });
             }
+          } else if (data.type === 'agent_ready') {
+            // Agent has finished initialization and is listening for data messages
+            setIsAgentReady(true);
           } else if (data.type === 'auto_capture_photo') {
             // Real-time auto-captured photo from agent — just a photo, not yet in closet
             if (data.image) {
@@ -534,6 +539,7 @@ export function useLiveKit(): UseLiveKitReturn {
     setIsOutfitLoading(false);
     setIsAutoMode(false);
     setAutoCapturedItems([]);
+    setIsAgentReady(false);
   }, []);
 
   const toggleVideo = useCallback(async () => {
@@ -641,16 +647,13 @@ export function useLiveKit(): UseLiveKitReturn {
 
   const toggleAutoMode = useCallback(() => {
     const currentRoom = roomRef.current;
-    // Guard: room must be connected and agent must be present
+    // Guard: room must be connected and agent must have sent ready signal
     if (!currentRoom || currentRoom.state !== ConnectionState.Connected) {
       console.warn('Cannot toggle auto mode: room not connected');
       return;
     }
-    const hasAgent = Array.from(currentRoom.remoteParticipants.values()).some(
-      (p) => p.identity.startsWith('agent-')
-    );
-    if (!hasAgent) {
-      console.warn('Cannot toggle auto mode: agent not yet connected');
+    if (!isAgentReady) {
+      console.warn('Cannot toggle auto mode: agent not yet ready');
       return;
     }
 
@@ -666,7 +669,7 @@ export function useLiveKit(): UseLiveKitReturn {
       new TextEncoder().encode(payload),
       { reliable: true, topic: 'auto_mode' }
     );
-  }, [isAutoMode]);
+  }, [isAutoMode, isAgentReady]);
 
   const dismissAutoCaptured = useCallback(() => {
     setAutoCapturedItems([]);
@@ -709,6 +712,7 @@ export function useLiveKit(): UseLiveKitReturn {
     fitPreferencePrompt,
     dismissFitPreference,
     isAutoMode,
+    isAgentReady,
     toggleAutoMode,
     autoCapturedItems,
     dismissAutoCaptured,
