@@ -185,8 +185,8 @@ async def entrypoint(ctx: JobContext):
     auto_capture_running = False       # True while the auto-capture loop is active
     # Rolling buffer of recent video frames for best-frame selection.
     # Each entry: (jpeg_bytes, timestamp)
-    VIDEO_BUFFER_MAX = 15              # Keep last ~15 seconds (1 fps capture)
-    video_frame_buffer: deque = deque(maxlen=15)
+    VIDEO_BUFFER_MAX = 10              # Keep last ~10 seconds (1 fps capture)
+    video_frame_buffer: deque = deque(maxlen=10)
     auto_captured_items: list = []     # Items added during this auto-capture session
     _auto_capture_task: asyncio.Task | None = None
     # Perceptual hashes of recently captured frames for dedup
