@@ -152,6 +152,7 @@ export function useLiveKit(): UseLiveKitReturn {
   const [isAutoMode, setIsAutoMode] = useState(false);
   const [autoCapturedItems, setAutoCapturedItems] = useState<AutoCaptureItem[]>([]);
   const [isAgentReady, setIsAgentReady] = useState(false);
+  const isAgentReadyRef = useRef(false);
 
   // Keep roomRef in sync with room state
   useEffect(() => {
@@ -303,6 +304,11 @@ export function useLiveKit(): UseLiveKitReturn {
             }
           } else if (data.type === 'agent_state') {
             setAgentState(data.state as AgentState);
+            // Any agent_state message proves the agent is ready (fallback for missed agent_ready signal)
+            if (!isAgentReadyRef.current) {
+              isAgentReadyRef.current = true;
+              setIsAgentReady(true);
+            }
           } else if (data.type === 'outfit_header') {
             const outfitIndex = data.outfit_index ?? 0;
             const outfitTotal = data.total_outfits ?? 1;
@@ -454,6 +460,7 @@ export function useLiveKit(): UseLiveKitReturn {
             }
           } else if (data.type === 'agent_ready') {
             // Agent has finished initialization and is listening for data messages
+            isAgentReadyRef.current = true;
             setIsAgentReady(true);
           } else if (data.type === 'auto_capture_photo') {
             // Real-time auto-captured photo from agent — segmented cutout for filmstrip
@@ -553,6 +560,7 @@ export function useLiveKit(): UseLiveKitReturn {
     setIsOutfitLoading(false);
     setIsAutoMode(false);
     setAutoCapturedItems([]);
+    isAgentReadyRef.current = false;
     setIsAgentReady(false);
   }, []);
 

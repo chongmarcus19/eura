@@ -613,24 +613,23 @@ export function LiveScreen() {
         </View>
         )}
 
-        {/* Daily Snap button */}
-        {!isBridgeInProgress && dailySnapCanSnap && (
-          <View style={{ position: 'absolute', top: 60, left: 76, zIndex: 9999 }} pointerEvents="box-none">
-            <TouchableOpacity
-              style={{
-                width: 40, height: 40, borderRadius: 20,
-                backgroundColor: interactionMode === 'text' ? colors.secondary : 'rgba(13, 13, 15, 0.4)',
-                alignItems: 'center', justifyContent: 'center',
-              }}
-              onPress={() => setDailySnapVisible(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Daily snap"
-              accessibilityHint="Take a photo of today's outfit"
-            >
-              <Aperture color={interactionMode === 'text' ? colors.foreground : '#F7F6F3'} size={20} />
-            </TouchableOpacity>
-          </View>
-        )}
+        {/* Daily Snap button (always visible — DailySnapScreen handles cooldown messaging) */}
+        <View style={{ position: 'absolute', top: 60, left: 76, zIndex: 9999 }} pointerEvents="box-none">
+          <TouchableOpacity
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 20,
+              backgroundColor: interactionMode === 'text' ? colors.secondary : 'rgba(13, 13, 15, 0.4)',
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: dailySnapCanSnap ? 1 : 0.5,
+            }}
+            onPress={() => setDailySnapVisible(true)}
+          >
+            <Aperture color={interactionMode === 'text' ? colors.foreground : '#F7F6F3'} size={20} />
+          </TouchableOpacity>
+        </View>
 
         {/* Mode Toggle — Voice / Text + Auto lightning (top right) */}
         {!isBridgeActive && (
@@ -683,8 +682,8 @@ export function LiveScreen() {
             >
               <MessageCircle size={18} color={interactionMode === 'text' ? colors.foreground : '#F7F6F3'} />
             </TouchableOpacity>
-            {/* Auto Mode lightning — inside capsule, only when agent is ready */}
-            {interactionMode === 'voice' && isAgentReady && (
+            {/* Auto Mode lightning — inside capsule, shown when connected or agent ready */}
+            {interactionMode === 'voice' && (connectionStatus === 'connected' || isAgentReady) && (
               <>
                 <View style={{ width: 1, height: 20, backgroundColor: 'rgba(255, 255, 255, 0.15)', marginHorizontal: 2 }} />
                 <TouchableOpacity
