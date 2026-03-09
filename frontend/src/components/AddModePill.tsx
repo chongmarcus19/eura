@@ -57,7 +57,7 @@ export function AddModePill({ processing, onViewPress, onDismiss }: AddModePillP
       exiting={SlideOutUp.duration(200)}
       style={{
         position: 'absolute',
-        top: 60,
+        top: 110,
         alignSelf: 'center',
         zIndex: 9998,
         borderRadius: 20,

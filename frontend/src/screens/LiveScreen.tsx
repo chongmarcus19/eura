@@ -132,7 +132,7 @@ export function LiveScreen() {
       const newItems = autoCapturedItems.slice(autoBridgedCountRef.current);
       for (const item of newItems) {
         if (item.image) {
-          addMode.addPhotoFromBase64(item.image);
+          addMode.addPhotoFromBase64(item.image, item.original_image);
         }
       }
       autoBridgedCountRef.current = autoCapturedItems.length;

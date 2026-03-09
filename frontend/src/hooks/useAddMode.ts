@@ -45,6 +45,7 @@ const MAX_PHOTOS = 10;
 export interface CapturedPhoto {
   id: string;
   uri: string;
+  originalUri?: string; // Original full frame (for closet pipeline when preview is a cutout)
   gradeScore: number | null;
   gradeLabel: string | null;
   gradeTier: 'good' | 'okay' | 'poor' | null;
@@ -79,7 +80,7 @@ export interface UseAddModeReturn {
   photos: CapturedPhoto[];
   canCapture: boolean;
   addPhoto: (uri: string) => void;
-  addPhotoFromBase64: (base64Image: string) => void;
+  addPhotoFromBase64: (base64Image: string, originalBase64?: string) => void;
   removePhoto: (id: string) => void;
   commitPhotos: () => void;
   getPhotosBase64: () => Promise<{ photos: { uri: string; base64: string }[]; skipped: number }>;
@@ -151,7 +152,7 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     })();
   }, []);
 
-  const addPhotoFromBase64 = useCallback((base64Image: string) => {
+  const addPhotoFromBase64 = useCallback((base64Image: string, originalBase64?: string) => {
     // Save base64 to a temp file, then add as a normal photo with grading
     // Detect PNG (starts with iVBOR) vs JPEG for correct extension
     const isPng = base64Image.startsWith('iVBOR');
@@ -165,9 +166,19 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
           encoding: FileSystem.EncodingType.Base64,
         });
 
+        // If original frame provided (auto-mode), save it separately for closet pipeline
+        let originalUri: string | undefined;
+        if (originalBase64) {
+          originalUri = `${FileSystem.cacheDirectory}${photoId}-original.jpg`;
+          await FileSystem.writeAsStringAsync(originalUri, originalBase64, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+        }
+
         const newPhoto: CapturedPhoto = {
           id: photoId,
           uri: tempUri,
+          originalUri,
           gradeScore: null,
           gradeLabel: null,
           gradeTier: null,
@@ -283,8 +294,9 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
       for (let i = 0; i < photosToProcess.length; i++) {
         const photo = photosToProcess[i];
 
-        // Resize once before retry loop (resizeForUpload handles its own errors)
-        const resizedUri = await resizeForUpload(photo.uri);
+        // Use original frame if available (better quality), then resize
+        const sourceUri = photo.originalUri || photo.uri;
+        const resizedUri = await resizeForUpload(sourceUri);
 
         const MAX_RETRIES = 3;
         let succeeded = false;
@@ -320,6 +332,9 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
       // Clean up temp files
       for (const photo of photosToProcess) {
         FileSystem.deleteAsync(photo.uri, { idempotent: true }).catch(() => {});
+        if (photo.originalUri) {
+          FileSystem.deleteAsync(photo.originalUri, { idempotent: true }).catch(() => {});
+        }
       }
 
       // Log daily snap (fire-and-forget — don't block on failure)

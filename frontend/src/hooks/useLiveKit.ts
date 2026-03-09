@@ -48,7 +48,8 @@ export interface AutoCaptureItem {
   category: string;
   color: string;
   display_name: string;
-  image: string; // base64 jpeg thumbnail
+  image: string; // base64 cutout PNG (for filmstrip preview)
+  original_image?: string; // base64 original frame JPEG (for closet pipeline)
 }
 
 interface UseLiveKitReturn {
@@ -459,10 +460,11 @@ export function useLiveKit(): UseLiveKitReturn {
             if (data.image) {
               const capturedItem: AutoCaptureItem = {
                 item_id: data.capture_id || `auto-${Date.now()}`,
-                category: '',
+                category: data.category || '',
                 color: '',
                 display_name: '',
                 image: data.image,
+                original_image: data.original_image || undefined,
               };
               setAutoCapturedItems(prev => [...prev, capturedItem]);
             }
