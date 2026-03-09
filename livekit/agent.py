@@ -1033,10 +1033,10 @@ async def entrypoint(ctx: JobContext):
 
             if topic == 'camera_frame':
                 nonlocal latest_frame
-                latest_frame = bytes(data.data)
-                
-                # Silent update - frame logs suppressed
-                # logger.debug(f"📸 Frame updated ({len(latest_frame) / 1024:.1f} KB)")
+                frame_bytes = bytes(data.data)
+                latest_frame = frame_bytes
+                # Also feed the rolling buffer used by best-frame selection + auto-capture
+                video_frame_buffer.append((frame_bytes, asyncio.get_event_loop().time()))
             
             elif topic == 'add_to_closet':
                 # User uploaded image to add to closet
