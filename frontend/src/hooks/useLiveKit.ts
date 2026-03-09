@@ -640,23 +640,32 @@ export function useLiveKit(): UseLiveKitReturn {
   }, []);
 
   const toggleAutoMode = useCallback(() => {
+    const currentRoom = roomRef.current;
+    // Guard: room must be connected and agent must be present
+    if (!currentRoom || currentRoom.state !== ConnectionState.Connected) {
+      console.warn('Cannot toggle auto mode: room not connected');
+      return;
+    }
+    const hasAgent = Array.from(currentRoom.remoteParticipants.values()).some(
+      (p) => p.identity.startsWith('agent-')
+    );
+    if (!hasAgent) {
+      console.warn('Cannot toggle auto mode: agent not yet connected');
+      return;
+    }
+
     const newEnabled = !isAutoMode;
     setIsAutoMode(newEnabled);
-    if (!newEnabled) {
-      // Don't clear items on toggle-off — user reviews the carousel
-    } else {
+    if (newEnabled) {
       // Starting fresh session
       setAutoCapturedItems([]);
     }
     // Send toggle to agent via data channel
-    const currentRoom = roomRef.current;
-    if (currentRoom?.localParticipant) {
-      const payload = JSON.stringify({ enabled: newEnabled });
-      currentRoom.localParticipant.publishData(
-        new TextEncoder().encode(payload),
-        { reliable: true, topic: 'auto_mode' }
-      );
-    }
+    const payload = JSON.stringify({ enabled: newEnabled });
+    currentRoom.localParticipant.publishData(
+      new TextEncoder().encode(payload),
+      { reliable: true, topic: 'auto_mode' }
+    );
   }, [isAutoMode]);
 
   const dismissAutoCaptured = useCallback(() => {
