@@ -971,12 +971,13 @@ async def entrypoint(ctx: JobContext):
             except Exception as e:
                 logger.warning(f"⚠️ Could not fetch thumbnail for {item_id}: {e}")
 
+            # Use display_name as-is — it already includes color (e.g. "orange Harley-Davidson t-shirt")
             item_payload = {
                 'type': 'auto_capture_item',
                 'item_id': item_id,
                 'category': item_category,
                 'color': item_color,
-                'display_name': f"{item_color} {item_name}".strip(),
+                'display_name': item_name,
                 'image': thumb_b64,
             }
 
@@ -996,6 +997,27 @@ async def entrypoint(ctx: JobContext):
         except Exception as e:
             logger.error(f"❌ Auto-add item failed: {e}")
 
+    async def _warmup_cv_models():
+        """Pre-load FASHN segmentor + FashionCLIP so first auto-capture is fast."""
+        try:
+            def _load():
+                from services.computer_vision.clothing_segmentor_fashn import FashnSegmentor, SegFormerB2Segmentor
+                from utils.config import get_cv_config
+                if mira_controller.clothing_segmentor is None:
+                    cv_config = get_cv_config()
+                    model_name = cv_config['segmentation_model']
+                    logger.info(f"🔥 Warming up {model_name} segmentor for auto mode...")
+                    if model_name == 'fashn':
+                        mira_controller.clothing_segmentor = FashnSegmentor()
+                        mira_controller.fallback_segmentor = SegFormerB2Segmentor()
+                    else:
+                        mira_controller.clothing_segmentor = SegFormerB2Segmentor()
+                        mira_controller.fallback_segmentor = None
+            await asyncio.to_thread(_load)
+            logger.info("✅ CV models warmed up for auto mode")
+        except Exception as e:
+            logger.warning(f"⚠️ CV model warmup failed (will load on first capture): {e}")
+
     async def _start_auto_capture():
         """Start the auto-capture loop if not already running."""
         nonlocal _auto_capture_task
@@ -1011,6 +1033,8 @@ async def entrypoint(ctx: JobContext):
                 pass
         auto_captured_items.clear()
         _recent_frame_hashes.clear()
+        # Warm up CV models in background so first capture is fast
+        asyncio.create_task(_warmup_cv_models())
         _auto_capture_task = asyncio.create_task(_auto_capture_loop())
 
     def _stop_auto_capture():
