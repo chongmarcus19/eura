@@ -919,7 +919,7 @@ async def entrypoint(ctx: JobContext):
             try:
                 await ctx.room.local_participant.publish_data(
                     json.dumps(summary).encode('utf-8'),
-                    reliable=True, topic="auto_capture")
+                    reliable=True)
             except Exception:
                 pass
 
@@ -985,9 +985,12 @@ async def entrypoint(ctx: JobContext):
 
             # Notify frontend in real-time
             try:
+                payload_json = json.dumps(item_payload)
+                logger.info(f"📤 Sending auto-capture item to frontend: {item_name} ({len(payload_json)} bytes)")
                 await ctx.room.local_participant.publish_data(
-                    json.dumps(item_payload).encode('utf-8'),
-                    reliable=True, topic="auto_capture")
+                    payload_json.encode('utf-8'),
+                    reliable=True)
+                logger.info(f"✅ Auto-capture item sent to frontend")
             except Exception as e:
                 logger.warning(f"⚠️ Failed to send auto-capture item: {e}")
 
