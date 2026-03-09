@@ -157,24 +157,28 @@ export function LiveScreen() {
   useEffect(() => {
     for (const item of autoCapturedItems) {
       if (item.image && !autoBridgedIdsRef.current.has(item.item_id)) {
-        console.log(`[AutoBridge] Adding to filmstrip: ${item.item_id}`);
+        console.log(`[AutoBridge] Adding to filmstrip: ${item.item_id} (hasOriginal: ${!!item.original_image})`);
         autoBridgedIdsRef.current.add(item.item_id);
-        // Add cutout to filmstrip immediately (no original yet)
-        addMode.addPhotoFromBase64(item.image, undefined, item.item_id);
-        // Queue a native camera snapshot for high-res original
+        // Add cutout to filmstrip immediately with agent's original if available
+        addMode.addPhotoFromBase64(item.image, item.original_image, item.item_id);
+        // Also queue a native camera snapshot to upgrade the original to full resolution
         const captureId = item.item_id;
         autoSnapshotQueueRef.current = autoSnapshotQueueRef.current.then(async () => {
-          const uri = await takeAutoSnapshot();
-          if (uri) {
-            addMode.updateOriginalFromUri(captureId, uri);
-            console.log(`[AutoBridge] Native snapshot saved for ${captureId}`);
+          try {
+            const uri = await takeAutoSnapshot();
+            if (uri) {
+              addMode.updateOriginalFromUri(captureId, uri);
+              console.log(`[AutoBridge] Native snapshot upgraded original for ${captureId}`);
+            }
+          } catch (err) {
+            console.warn(`[AutoBridge] Native snapshot failed for ${captureId}:`, err);
           }
         });
       }
     }
   }, [autoCapturedItems, addMode.addPhotoFromBase64, addMode.updateOriginalFromUri, takeAutoSnapshot]);
 
-  // Fallback: if native snapshot failed, use agent's original when it arrives
+  // When original_image arrives later, update the stored photo's originalUri (fallback)
   useEffect(() => {
     for (const item of autoCapturedItems) {
       if (item.original_image && autoBridgedIdsRef.current.has(item.item_id)) {

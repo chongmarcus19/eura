@@ -247,9 +247,8 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     })();
   }, []);
 
-  // Update a photo's originalUri directly from a file URI (no base64 conversion needed)
+  // Update a photo's originalUri directly from a file URI (native snapshot — always overrides)
   const updateOriginalFromUri = useCallback((captureId: string, originalUri: string) => {
-    if (updatedOriginalsRef.current.has(captureId)) return;
     updatedOriginalsRef.current.add(captureId);
     setPhotos((prev) =>
       prev.map((p) =>
