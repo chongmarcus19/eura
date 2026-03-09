@@ -719,7 +719,26 @@ class MiraController:
             logger.info(f"Batched analysis: type={image_type}, items={batched_analysis.get('item_count', 0)}")
             
             # Step 2: Route to appropriate pipeline (using pre-computed data)
-            if image_type == "handheld" or image_type == "laid_flat":
+            # Accessories routing: hats/jewelry use CLIPSeg; jewelry is handheld-only
+            JEWELRY_TYPES = {'necklace', 'rings', 'bracelet', 'watch', 'jewelry', 'earrings', 'ring', 'chain'}
+            HAT_TYPES = {'hat', 'cap', 'beanie', 'fedora', 'baseball_cap', 'beret', 'bucket_hat'}
+            detected_types = {item.get('base_type', '').lower() for item in batched_analysis.get('items_detected', [])}
+            is_jewelry = bool(detected_types & JEWELRY_TYPES)
+            is_hat = bool(detected_types & HAT_TYPES)
+
+            if is_jewelry and image_type == "worn":
+                logger.info("⏭️ Skipping worn jewelry — please photograph jewelry handheld or laid flat")
+                raise ValueError("Jewelry is best photographed laid flat or held up. Please try again with the item not being worn.")
+
+            if (is_hat or is_jewelry) and (image_type == "handheld" or image_type == "laid_flat"):
+                # Force CLIPSeg for accessory items (better text-guided segmentation)
+                logger.info(f"Using CLIPSeg pipeline for {image_type} accessory (hat/jewelry)")
+                processed_items = await self._process_handheld_item_batched(image_bytes, batched_analysis)
+            elif is_hat and image_type == "worn":
+                # Worn hats: use CLIPSeg with text prompt for better isolation
+                logger.info("Using CLIPSeg pipeline for worn hat")
+                processed_items = await self._process_handheld_item_batched(image_bytes, batched_analysis)
+            elif image_type == "handheld" or image_type == "laid_flat":
                 logger.info(f"Using CLIPSeg pipeline for {image_type} item (batched)")
                 processed_items = await self._process_handheld_item_batched(image_bytes, batched_analysis)
             else:
@@ -3823,13 +3842,36 @@ Respond in JSON format:
             logger.info(f"Batched analysis: type={image_type}, items={batched_analysis.get('item_count', 0)}")
             
             # 2. Process based on type (using pre-computed data)
-            if image_type == "handheld" or image_type == "laid_flat":
+            # Accessories routing: hats/jewelry use CLIPSeg; jewelry is handheld-only
+            JEWELRY_TYPES = {'necklace', 'rings', 'bracelet', 'watch', 'jewelry', 'earrings', 'ring', 'chain'}
+            HAT_TYPES = {'hat', 'cap', 'beanie', 'fedora', 'baseball_cap', 'beret', 'bucket_hat'}
+            detected_types = {item.get('base_type', '').lower() for item in batched_analysis.get('items_detected', [])}
+            is_jewelry = bool(detected_types & JEWELRY_TYPES)
+            is_hat = bool(detected_types & HAT_TYPES)
+
+            if is_jewelry and image_type == "worn":
+                return {
+                    'response': "Jewelry is best photographed laid flat or held up — I'll get a much cleaner cutout that way. Could you try again?",
+                    'data': {'success': False, 'reason': 'worn_jewelry_unsupported'}
+                }
+
+            if (is_hat or is_jewelry) and (image_type == "handheld" or image_type == "laid_flat"):
+                logger.info(f"Using CLIPSeg pipeline for {image_type} accessory (hat/jewelry)")
+                processed_items = await self._process_handheld_item_batched(
+                    self.state.current_frame, batched_analysis
+                )
+            elif is_hat and image_type == "worn":
+                logger.info("Using CLIPSeg pipeline for worn hat")
+                processed_items = await self._process_handheld_item_batched(
+                    self.state.current_frame, batched_analysis
+                )
+            elif image_type == "handheld" or image_type == "laid_flat":
                 # Use batched handheld processing (no extra API calls)
                 processed_items = await self._process_handheld_item_batched(
-                    self.state.current_frame, 
+                    self.state.current_frame,
                     batched_analysis
                 )
-                
+
                 # FALLBACK: If handheld detection fails, try worn pipeline
                 if not processed_items:
                     logger.warning("Handheld detection failed, falling back to worn pipeline...")
