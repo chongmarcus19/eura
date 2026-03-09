@@ -126,7 +126,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: 'rgba(13, 13, 15, 0.6)',
+    backgroundColor: '#F5F5F5',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1.5,
@@ -216,6 +216,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1.5,
     borderColor: 'rgba(255, 255, 255, 0.2)',
+    backgroundColor: '#F5F5F5',
   },
   thumbnail: {
     width: '100%',

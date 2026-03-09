@@ -192,6 +192,10 @@ async def entrypoint(ctx: JobContext):
     # Perceptual hashes of recently captured frames for dedup
     _recent_frame_hashes: deque = deque(maxlen=20)
     DEDUP_HASH_THRESHOLD = 12  # Max Hamming distance to consider frames "same item"
+    # Semantic dedup: FashionCLIP embeddings of items already captured in this session
+    _captured_embeddings: list = []  # List of (np.ndarray, str) — (embedding, category)
+    SEMANTIC_DEDUP_THRESHOLD = 0.85  # Cosine similarity above this = duplicate
+    _fashionclip_model = None  # Lazy-loaded FashionCLIP model
 
     def _select_best_frame_sync() -> bytes | None:
         """Pick the best frame from the video buffer using simple quality heuristics.
@@ -867,8 +871,8 @@ async def entrypoint(ctx: JobContext):
         auto_capture_running = True
         logger.info("🔄 Auto-capture loop started")
 
-        CAPTURE_INTERVAL = 6.0  # seconds between capture attempts
-        POST_CAPTURE_COOLDOWN = 4.0  # extra wait after a successful capture
+        CAPTURE_INTERVAL = 4.0  # seconds between capture attempts
+        POST_CAPTURE_COOLDOWN = 3.0  # extra wait after a successful capture
         MAX_CONCURRENT = 2      # max items processing at once
         _pending: list[asyncio.Task] = []
 
@@ -935,44 +939,106 @@ async def entrypoint(ctx: JobContext):
                 await say("I didn't catch any items that time. Try holding items up a bit longer next time.")
 
     async def _auto_capture_frame(frame_bytes: bytes):
-        """Capture a frame and send it to the frontend filmstrip (no closet addition).
-        The user decides what to do with it via Add to Closet / Show Eura."""
+        """Segment frame, extract item cutouts, dedup via FashionCLIP, send new items to frontend."""
+        from services.computer_vision.clothing_segmentor_fashn import (
+            segment_with_fallback, extract_cutout_from_mask
+        )
+        from services.computer_vision.fashion_clip import generate_image_embedding
+
         try:
-            # Create a JPEG thumbnail from the raw frame
-            def _make_thumbnail(raw: bytes) -> str:
-                img = Image.open(io.BytesIO(raw))
-                img.thumbnail((600, 600), Image.Resampling.LANCZOS)
-                buf = io.BytesIO()
-                img.save(buf, format='JPEG', quality=80)
-                return base64.b64encode(buf.getvalue()).decode('utf-8')
+            # Step 1: Segment the frame to find clothing items
+            def _segment_frame(raw: bytes):
+                img = Image.open(io.BytesIO(raw)).convert('RGB')
+                # Resize for faster segmentation
+                img.thumbnail((640, 640), Image.Resampling.LANCZOS)
+                segmentor = mira_controller.clothing_segmentor
+                fallback = mira_controller.fallback_segmentor
+                if segmentor is None:
+                    logger.warning("Segmentor not loaded, skipping frame")
+                    return None, None
+                items, metadata = segment_with_fallback(img, segmentor, fallback)
+                return items, np.array(img)
 
-            thumb_b64 = await asyncio.to_thread(_make_thumbnail, frame_bytes)
+            seg_items, img_array = await asyncio.to_thread(_segment_frame, frame_bytes)
+            if not seg_items:
+                logger.info("⏭️ Auto-capture: no clothing items segmented in frame")
+                return
 
-            # Record frame hash so we skip near-identical frames going forward
-            frame_hash = _compute_frame_hash(frame_bytes)
-            if frame_hash != 0:
-                _recent_frame_hashes.append(frame_hash)
+            logger.info(f"🔍 Auto-capture: segmented {len(seg_items)} items: {[i.category for i in seg_items]}")
 
-            capture_id = f"auto-{int(asyncio.get_event_loop().time() * 1000)}"
+            # Step 2: For each item, extract cutout → embed → dedup → send
+            new_items_sent = 0
+            for seg_item in seg_items:
+                try:
+                    # Extract RGBA cutout
+                    def _extract_and_encode(item, img_arr):
+                        cutout_rgba = extract_cutout_from_mask(img_arr, item.mask, item.bbox)
+                        cutout_pil = Image.fromarray(cutout_rgba, 'RGBA')
+                        # Create a white-background version for CLIP embedding
+                        rgb_bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
+                        rgb_bg.paste(cutout_pil, mask=cutout_pil.split()[3])
+                        # Generate embedding
+                        embedding = generate_image_embedding(rgb_bg)
+                        # Encode cutout as PNG for frontend
+                        buf = io.BytesIO()
+                        cutout_pil.save(buf, format='PNG', optimize=True)
+                        cutout_b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
+                        return embedding, cutout_b64
 
-            photo_payload = {
-                'type': 'auto_capture_photo',
-                'capture_id': capture_id,
-                'image': thumb_b64,
-            }
+                    embedding, cutout_b64 = await asyncio.to_thread(
+                        _extract_and_encode, seg_item, img_array
+                    )
 
-            auto_captured_items.append(photo_payload)
+                    # Step 3: Semantic dedup — check against captured embeddings
+                    is_dup = False
+                    for prev_emb, prev_cat in _captured_embeddings:
+                        cos_sim = float(np.dot(embedding, prev_emb))  # Both L2-normalized
+                        if cos_sim >= SEMANTIC_DEDUP_THRESHOLD:
+                            logger.info(
+                                f"⏭️ Skipping duplicate {seg_item.category} "
+                                f"(cosine={cos_sim:.3f} vs {prev_cat})"
+                            )
+                            is_dup = True
+                            break
 
-            # Notify frontend in real-time
-            try:
-                payload_json = json.dumps(photo_payload)
-                logger.info(f"📤 Sending auto-capture photo to frontend ({len(payload_json)} bytes)")
-                await ctx.room.local_participant.publish_data(
-                    payload_json.encode('utf-8'),
-                    reliable=True)
-                logger.info(f"✅ Auto-capture photo sent to frontend")
-            except Exception as e:
-                logger.warning(f"⚠️ Failed to send auto-capture photo: {e}")
+                    if is_dup:
+                        continue
+
+                    # Step 4: New item — store embedding and send to frontend
+                    _captured_embeddings.append((embedding, seg_item.category))
+
+                    # Record perceptual hash too (frame-level dedup still useful)
+                    frame_hash = _compute_frame_hash(frame_bytes)
+                    if frame_hash != 0:
+                        _recent_frame_hashes.append(frame_hash)
+
+                    capture_id = f"auto-{seg_item.category}-{int(asyncio.get_event_loop().time() * 1000)}"
+
+                    photo_payload = {
+                        'type': 'auto_capture_photo',
+                        'capture_id': capture_id,
+                        'image': cutout_b64,
+                        'category': seg_item.category,
+                    }
+
+                    auto_captured_items.append(photo_payload)
+
+                    payload_json = json.dumps(photo_payload)
+                    logger.info(
+                        f"📤 Sending segmented {seg_item.category} cutout to frontend "
+                        f"({len(payload_json) // 1024} KB)"
+                    )
+                    await ctx.room.local_participant.publish_data(
+                        payload_json.encode('utf-8'), reliable=True
+                    )
+                    new_items_sent += 1
+                    logger.info(f"✅ Sent {seg_item.category} cutout to frontend")
+
+                except Exception as e:
+                    logger.error(f"❌ Failed to process segmented item {seg_item.category}: {e}")
+
+            if new_items_sent > 0:
+                logger.info(f"📸 Auto-capture: sent {new_items_sent} new items from this frame")
 
         except Exception as e:
             logger.error(f"❌ Auto-capture frame failed: {e}")
@@ -982,7 +1048,9 @@ async def entrypoint(ctx: JobContext):
         try:
             def _load():
                 from services.computer_vision.clothing_segmentor_fashn import FashnSegmentor, SegFormerB2Segmentor
+                from services.computer_vision.fashion_clip import load_fashionclip_model
                 from utils.config import get_cv_config
+                # Load segmentation models
                 if mira_controller.clothing_segmentor is None:
                     cv_config = get_cv_config()
                     model_name = cv_config['segmentation_model']
@@ -993,8 +1061,12 @@ async def entrypoint(ctx: JobContext):
                     else:
                         mira_controller.clothing_segmentor = SegFormerB2Segmentor()
                         mira_controller.fallback_segmentor = None
+                # Load FashionCLIP for semantic dedup
+                if _fashionclip_model is None:
+                    logger.info("🔥 Warming up FashionCLIP for semantic dedup...")
+                    load_fashionclip_model()  # Initializes global singleton
             await asyncio.to_thread(_load)
-            logger.info("✅ CV models warmed up for auto mode")
+            logger.info("✅ CV models + FashionCLIP warmed up for auto mode")
         except Exception as e:
             logger.warning(f"⚠️ CV model warmup failed (will load on first capture): {e}")
 
@@ -1013,6 +1085,9 @@ async def entrypoint(ctx: JobContext):
                 pass
         auto_captured_items.clear()
         _recent_frame_hashes.clear()
+        _captured_embeddings.clear()
+        # Warm up segmentation + FashionCLIP models before starting the loop
+        await _warmup_cv_models()
         _auto_capture_task = asyncio.create_task(_auto_capture_loop())
 
     def _stop_auto_capture():

@@ -153,8 +153,11 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
 
   const addPhotoFromBase64 = useCallback((base64Image: string) => {
     // Save base64 to a temp file, then add as a normal photo with grading
+    // Detect PNG (starts with iVBOR) vs JPEG for correct extension
+    const isPng = base64Image.startsWith('iVBOR');
+    const ext = isPng ? 'png' : 'jpg';
     const photoId = `auto-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const tempUri = `${FileSystem.cacheDirectory}${photoId}.jpg`;
+    const tempUri = `${FileSystem.cacheDirectory}${photoId}.${ext}`;
 
     (async () => {
       try {
@@ -168,34 +171,36 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
           gradeScore: null,
           gradeLabel: null,
           gradeTier: null,
-          isGrading: true,
+          isGrading: !isPng,  // Skip grading for segmented cutouts (PNG with alpha)
         };
 
         setPhotos((prev) => [...prev, newPhoto]);
 
-        // Grade the photo (same flow as manual captures)
-        try {
-          const gradeResult = await gradePhoto(base64Image);
-          const label = getGradeLabel(gradeResult.metrics);
-          const tier = getGradeTier(gradeResult.score);
+        // Grade raw photos only — segmented cutouts don't need quality grading
+        if (!isPng) {
+          try {
+            const gradeResult = await gradePhoto(base64Image);
+            const label = getGradeLabel(gradeResult.metrics);
+            const tier = getGradeTier(gradeResult.score);
 
-          setPhotos((prev) =>
-            prev.map((p) =>
-              p.id === photoId
-                ? {
-                    ...p,
-                    gradeScore: gradeResult.score,
-                    gradeLabel: label,
-                    gradeTier: tier,
-                    isGrading: false,
-                  }
-                : p
-            )
-          );
-        } catch {
-          setPhotos((prev) =>
-            prev.map((p) => (p.id === photoId ? { ...p, isGrading: false } : p))
-          );
+            setPhotos((prev) =>
+              prev.map((p) =>
+                p.id === photoId
+                  ? {
+                      ...p,
+                      gradeScore: gradeResult.score,
+                      gradeLabel: label,
+                      gradeTier: tier,
+                      isGrading: false,
+                    }
+                  : p
+              )
+            );
+          } catch {
+            setPhotos((prev) =>
+              prev.map((p) => (p.id === photoId ? { ...p, isGrading: false } : p))
+            );
+          }
         }
       } catch (err) {
         console.warn('Failed to save auto-captured photo:', err);
