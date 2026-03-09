@@ -727,8 +727,8 @@ class MiraController:
             is_hat = bool(detected_types & HAT_TYPES)
 
             if is_jewelry and image_type == "worn":
-                logger.info("⏭️ Skipping worn jewelry — please photograph jewelry handheld or laid flat")
-                raise ValueError("Jewelry is best photographed laid flat or held up. Please try again with the item not being worn.")
+                # Silently skip worn jewelry — FASHN will just extract clothing items (top, pants, etc.)
+                logger.info("⏭️ Worn jewelry detected — will be ignored, extracting clothing only")
 
             if (is_hat or is_jewelry) and (image_type == "handheld" or image_type == "laid_flat"):
                 # Force CLIPSeg for accessory items (better text-guided segmentation)
@@ -3850,10 +3850,8 @@ Respond in JSON format:
             is_hat = bool(detected_types & HAT_TYPES)
 
             if is_jewelry and image_type == "worn":
-                return {
-                    'response': "Jewelry is best photographed laid flat or held up — I'll get a much cleaner cutout that way. Could you try again?",
-                    'data': {'success': False, 'reason': 'worn_jewelry_unsupported'}
-                }
+                # Silently skip worn jewelry — FASHN will just extract clothing items
+                logger.info("⏭️ Worn jewelry detected — will be ignored, extracting clothing only")
 
             if (is_hat or is_jewelry) and (image_type == "handheld" or image_type == "laid_flat"):
                 logger.info(f"Using CLIPSeg pipeline for {image_type} accessory (hat/jewelry)")
