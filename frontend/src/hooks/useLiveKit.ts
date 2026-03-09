@@ -508,6 +508,8 @@ export function useLiveKit(): UseLiveKitReturn {
     setAgentTranscript('');
     setUserTranscript('');
     setIsOutfitLoading(false);
+    setIsAutoMode(false);
+    setAutoCapturedItems([]);
   }, []);
 
   const toggleVideo = useCallback(async () => {

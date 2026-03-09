@@ -189,17 +189,23 @@ async def entrypoint(ctx: JobContext):
     video_frame_buffer: deque = deque(maxlen=5)
     auto_captured_items: list = []     # Items added during this auto-capture session
     _auto_capture_task: asyncio.Task | None = None
+    # Perceptual hashes of recently captured frames for dedup
+    _recent_frame_hashes: deque = deque(maxlen=10)
+    DEDUP_HASH_THRESHOLD = 5  # Max Hamming distance to consider frames "same item"
 
-    def _select_best_frame() -> bytes | None:
+    def _select_best_frame_sync() -> bytes | None:
         """Pick the best frame from the video buffer using simple quality heuristics.
-        Returns JPEG bytes of the best frame, or None if buffer is empty."""
+        Returns JPEG bytes of the best frame, or None if buffer is empty.
+        NOTE: This is CPU-bound (PIL + numpy). Call via asyncio.to_thread()."""
         if not video_frame_buffer:
             return latest_frame  # Fallback to single latest frame
 
+        # Snapshot the buffer to avoid mutation during iteration
+        frames = list(video_frame_buffer)
         best_frame = None
         best_score = -1
 
-        for jpeg_bytes, _ts in video_frame_buffer:
+        for jpeg_bytes, _ts in frames:
             try:
                 img = Image.open(io.BytesIO(jpeg_bytes))
                 # Convert to grayscale for quality analysis
@@ -222,6 +228,41 @@ async def entrypoint(ctx: JobContext):
                 continue
 
         return best_frame or latest_frame
+
+    async def _select_best_frame() -> bytes | None:
+        """Async wrapper — runs frame scoring off the event loop."""
+        if not video_frame_buffer:
+            return latest_frame
+        return await asyncio.to_thread(_select_best_frame_sync)
+
+    def _compute_frame_hash(jpeg_bytes: bytes) -> int:
+        """Compute a 64-bit average perceptual hash for dedup.
+        Fast (~1ms) and good enough to detect the same item held still."""
+        try:
+            img = Image.open(io.BytesIO(jpeg_bytes)).convert('L').resize((8, 8), Image.Resampling.LANCZOS)
+            pixels = np.array(img, dtype=np.float64)
+            avg = pixels.mean()
+            # Each bit: 1 if pixel > average, 0 otherwise
+            bits = (pixels.flatten() > avg).astype(np.uint64)
+            hash_val = int(0)
+            for bit in bits:
+                hash_val = (hash_val << 1) | int(bit)
+            return hash_val
+        except Exception:
+            return 0  # 0 = won't match anything meaningful
+
+    def _is_duplicate_frame(jpeg_bytes: bytes) -> bool:
+        """Check if this frame is perceptually similar to a recently captured one."""
+        new_hash = _compute_frame_hash(jpeg_bytes)
+        if new_hash == 0:
+            return False  # Couldn't hash, let it through
+        for prev_hash in _recent_frame_hashes:
+            # Hamming distance: count differing bits
+            xor = new_hash ^ prev_hash
+            dist = bin(xor).count('1')
+            if dist <= DEDUP_HASH_THRESHOLD:
+                return True
+        return False
 
     async def say(text: str):
         """Speak text using TTS"""
@@ -482,7 +523,7 @@ async def entrypoint(ctx: JobContext):
                             print(f"{'='*60}")
                             
                             # Process with MIRA - include best available frame
-                            best_frame = _select_best_frame() if video_frame_buffer else latest_frame
+                            best_frame = await _select_best_frame() if video_frame_buffer else latest_frame
                             if best_frame:
                                 logger.info(f"📷 Including image context ({len(best_frame) / 1024:.1f} KB, buffer={len(video_frame_buffer)} frames)")
                                 print(f"📷 Including image ({len(best_frame) / 1024:.1f} KB)")
@@ -844,8 +885,13 @@ async def entrypoint(ctx: JobContext):
                     logger.info("⏭️ Auto-capture: max concurrent reached, skipping")
                     continue
 
-                frame = _select_best_frame()
+                frame = await _select_best_frame()
                 if not frame:
+                    continue
+
+                # Skip if this frame looks like something we already captured
+                if _is_duplicate_frame(frame):
+                    logger.info("⏭️ Auto-capture: duplicate frame, skipping")
                     continue
 
                 # Launch background add-item task
@@ -900,16 +946,28 @@ async def entrypoint(ctx: JobContext):
 
             logger.info(f"✅ Auto-capture added: {item_color} {item_name} ({item_id[:8]})")
 
-            # Fetch segmented image from DB for thumbnail
+            # Record frame hash so we skip near-identical frames going forward
+            frame_hash = _compute_frame_hash(frame_bytes)
+            if frame_hash != 0:
+                _recent_frame_hashes.append(frame_hash)
+
+            # Fetch segmented image from DB for thumbnail (sync DB call → thread)
             thumb_b64 = ''
             try:
-                db_item = mira_controller.db.get_item(item_id, user_id=mira_controller.user_id, include_image=True)
+                db_item = await asyncio.to_thread(
+                    mira_controller.db.get_item, item_id,
+                    user_id=mira_controller.user_id, include_image=True
+                )
                 if db_item and db_item.get('display_image_data'):
-                    img = Image.open(io.BytesIO(bytes(db_item['display_image_data'])))
-                    img.thumbnail((300, 300), Image.Resampling.LANCZOS)
-                    buf = io.BytesIO()
-                    img.save(buf, format='JPEG', quality=75)
-                    thumb_b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
+                    def _make_thumbnail(raw: bytes) -> str:
+                        img = Image.open(io.BytesIO(raw))
+                        img.thumbnail((300, 300), Image.Resampling.LANCZOS)
+                        buf = io.BytesIO()
+                        img.save(buf, format='JPEG', quality=75)
+                        return base64.b64encode(buf.getvalue()).decode('utf-8')
+                    thumb_b64 = await asyncio.to_thread(
+                        _make_thumbnail, bytes(db_item['display_image_data'])
+                    )
             except Exception as e:
                 logger.warning(f"⚠️ Could not fetch thumbnail for {item_id}: {e}")
 
@@ -938,12 +996,21 @@ async def entrypoint(ctx: JobContext):
         except Exception as e:
             logger.error(f"❌ Auto-add item failed: {e}")
 
-    def _start_auto_capture():
+    async def _start_auto_capture():
         """Start the auto-capture loop if not already running."""
         nonlocal _auto_capture_task
+        # If a previous task is still winding down (cancelled but not done),
+        # wait for it to finish before starting a new one.
         if _auto_capture_task and not _auto_capture_task.done():
-            return  # Already running
+            if auto_mode_enabled:
+                return  # Already running normally
+            # Previous task is being cancelled — wait for cleanup
+            try:
+                await asyncio.wait_for(_auto_capture_task, timeout=5.0)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
+                pass
         auto_captured_items.clear()
+        _recent_frame_hashes.clear()
         _auto_capture_task = asyncio.create_task(_auto_capture_loop())
 
     def _stop_auto_capture():
@@ -1198,7 +1265,7 @@ async def entrypoint(ctx: JobContext):
 
                     if enabled and not auto_mode_enabled:
                         auto_mode_enabled = True
-                        _start_auto_capture()
+                        await _start_auto_capture()
                         await say("Auto mode is on. Show me your items and I'll add them to your closet.")
                     elif not enabled and auto_mode_enabled:
                         _stop_auto_capture()
