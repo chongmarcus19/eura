@@ -660,18 +660,6 @@ export function OutfitLabScreen() {
                       <Shuffle size={24} color={colors.foreground} style={{ alignSelf: 'center', marginBottom: 8 }} />
                       <Text style={{ color: colors.foreground }} className="text-center font-medium">Random</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={handleVisualizeOutfit}
-                      style={{
-                        backgroundColor: colors.secondary,
-                        borderWidth: 2,
-                        borderColor: colors.border,
-                      }}
-                      className="flex-1 p-4 rounded-2xl"
-                    >
-                      <Scan size={24} color={colors.foreground} style={{ alignSelf: 'center', marginBottom: 8 }} />
-                      <Text style={{ color: colors.foreground }} className="text-center font-medium">Visualize</Text>
-                    </TouchableOpacity>
                   </View>
 
                   {/* Build Area */}
@@ -808,30 +796,6 @@ export function OutfitLabScreen() {
                             >
                               <Calendar size={20} color={colors.foreground} />
                               <Text style={{ color: colors.foreground }} className="font-semibold">Save & Schedule</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                              onPress={handleVisualizeOutfit}
-                              disabled={isVisualizing}
-                              style={{
-                                backgroundColor: isVisualizing ? colors.primary : colors.secondary,
-                                borderWidth: 2,
-                                borderColor: colors.border,
-                                opacity: isVisualizing ? 0.9 : 1,
-                              }}
-                              className="flex-1 flex-row items-center justify-center gap-2 p-3 rounded-xl"
-                            >
-                              {isVisualizing ? (
-                                <ActivityIndicator size="small" color={colors.primaryForeground} />
-                              ) : (
-                                <Sparkles size={20} color={colors.foreground} />
-                              )}
-                              <Text 
-                                style={{ color: isVisualizing ? colors.primaryForeground : colors.foreground }} 
-                                className="font-semibold text-xs"
-                                numberOfLines={1}
-                              >
-                                {isVisualizing ? visualizationProgress || 'Visualizing...' : 'Visualize'}
-                              </Text>
                             </TouchableOpacity>
                           </View>
                         </View>

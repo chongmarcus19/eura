@@ -726,10 +726,11 @@ class MiraController:
             is_jewelry_only = detected_types and detected_types.issubset(JEWELRY_TYPES)
 
             if is_jewelry_only and image_type == "worn":
-                # Worn photo with only jewelry visible — silently process clothing via FASHN
-                logger.info("⏭️ Worn jewelry detected — extracting clothing only via FASHN")
-
-            if is_jewelry_only and (image_type == "handheld" or image_type == "laid_flat"):
+                # Worn photo with ONLY jewelry visible (e.g. close-up wrist watch shot)
+                # Route to CLIPSeg since FASHN can't segment small accessories
+                logger.info("🔄 Worn jewelry-only detected — routing to CLIPSeg pipeline for extraction")
+                processed_items = await self._process_handheld_item_batched(image_bytes, batched_analysis)
+            elif is_jewelry_only and (image_type == "handheld" or image_type == "laid_flat"):
                 # Handheld jewelry → CLIPSeg (text-guided, good for small items)
                 logger.info(f"Using CLIPSeg pipeline for {image_type} jewelry")
                 processed_items = await self._process_handheld_item_batched(image_bytes, batched_analysis)
@@ -3846,9 +3847,12 @@ Respond in JSON format:
             is_jewelry_only = detected_types and detected_types.issubset(JEWELRY_TYPES)
 
             if is_jewelry_only and image_type == "worn":
-                logger.info("⏭️ Worn jewelry detected — extracting clothing only via FASHN")
-
-            if is_jewelry_only and (image_type == "handheld" or image_type == "laid_flat"):
+                # Worn photo with ONLY jewelry visible (e.g. close-up wrist watch shot)
+                logger.info("🔄 Worn jewelry-only detected — routing to CLIPSeg pipeline for extraction")
+                processed_items = await self._process_handheld_item_batched(
+                    self.state.current_frame, batched_analysis
+                )
+            elif is_jewelry_only and (image_type == "handheld" or image_type == "laid_flat"):
                 # Handheld jewelry → CLIPSeg
                 logger.info(f"Using CLIPSeg pipeline for {image_type} jewelry")
                 processed_items = await self._process_handheld_item_batched(

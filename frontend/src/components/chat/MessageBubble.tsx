@@ -186,26 +186,6 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
               {/* Inline action buttons */}
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
                 <TouchableOpacity
-                  onPress={() => onOutfitAction?.('visualize', displayItems)}
-                  disabled={isVisualizingOutfit}
-                  style={{
-                    flex: 1,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 4,
-                    backgroundColor: colors.primary,
-                    borderRadius: 12,
-                    paddingVertical: 8,
-                    opacity: isVisualizingOutfit ? 0.6 : 1,
-                  }}
-                >
-                  <Sparkles size={14} color={colors.primaryForeground} />
-                  <Text style={{ color: colors.primaryForeground, fontSize: 12, fontWeight: '600' }}>
-                    {isVisualizingOutfit ? 'Visualizing...' : 'Visualize'}
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
                   onPress={() => onOutfitAction?.('save', displayItems)}
                   disabled={outfitSaveState !== 'idle'}
                   style={{

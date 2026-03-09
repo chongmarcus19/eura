@@ -1592,33 +1592,6 @@ export function LiveScreen() {
             {/* Action Buttons — state machine: idle → saved → scheduled */}
             {effectiveSaveState === 'idle' && (
               <View style={{ flexDirection: 'row', gap: 10 }}>
-                {!effectiveVisualizedImage && (
-                  <TouchableOpacity
-                    onPress={handleVisualizeOutfit}
-                    disabled={isVisualizingOutfit}
-                    style={{
-                      flex: 1,
-                      backgroundColor: colors.primary,
-                      paddingVertical: 14,
-                      borderRadius: 12,
-                      alignItems: 'center',
-                      opacity: isVisualizingOutfit ? 0.6 : 1,
-                      flexDirection: 'row',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {isVisualizingOutfit && (
-                      <ActivityIndicator
-                        size="small"
-                        color={colors.primaryForeground}
-                        style={{ marginRight: 8 }}
-                      />
-                    )}
-                    <Text style={{ color: colors.primaryForeground, fontWeight: '600', fontSize: 15 }}>
-                      {isVisualizingOutfit ? 'Visualizing...' : 'Visualize'}
-                    </Text>
-                  </TouchableOpacity>
-                )}
 
                 <TouchableOpacity
                   onPress={handleSaveOutfit}
