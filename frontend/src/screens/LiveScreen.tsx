@@ -602,9 +602,30 @@ export function LiveScreen() {
           </View>
         )}
 
-        {/* Mode Toggle — Voice / Text + Auto (top right) */}
+        {/* Mode Toggle — Auto + Voice / Text (top right) */}
         {!isBridgeActive && (
-        <View style={{ position: 'absolute', top: 60, right: 16, zIndex: 9999, flexDirection: 'row', gap: 8 }} pointerEvents="box-none">
+        <View style={{ position: 'absolute', top: 60, right: 16, zIndex: 9999, flexDirection: 'row', gap: 8, alignItems: 'center' }} pointerEvents="box-none">
+          {/* Auto Mode — left of voice/text, only in voice mode when connected */}
+          {interactionMode === 'voice' && connectionStatus === 'connected' && (
+            <TouchableOpacity
+              onPress={toggleAutoMode}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+                borderRadius: 18,
+                backgroundColor: isAutoMode ? 'rgba(162, 167, 242, 0.4)' : 'rgba(13, 13, 15, 0.4)',
+                borderWidth: isAutoMode ? 1 : 0,
+                borderColor: isAutoMode ? 'rgba(162, 167, 242, 0.6)' : 'transparent',
+              }}
+            >
+              <Zap size={14} color={isAutoMode ? '#A2A7F2' : '#F7F6F3'} fill={isAutoMode ? '#A2A7F2' : 'none'} />
+              <Text style={{ color: isAutoMode ? '#A2A7F2' : '#F7F6F3', fontSize: 12, fontWeight: '600', marginLeft: 4 }}>
+                Auto
+              </Text>
+            </TouchableOpacity>
+          )}
           {interactionMode === 'text' && (
             <TouchableOpacity
               accessibilityRole="button"
@@ -654,27 +675,6 @@ export function LiveScreen() {
               <MessageCircle size={18} color={interactionMode === 'text' ? colors.foreground : '#F7F6F3'} />
             </TouchableOpacity>
           </View>
-          {/* Auto Mode — only in voice mode when connected */}
-          {interactionMode === 'voice' && connectionStatus === 'connected' && (
-            <TouchableOpacity
-              onPress={toggleAutoMode}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                paddingHorizontal: 10,
-                paddingVertical: 8,
-                borderRadius: 18,
-                backgroundColor: isAutoMode ? 'rgba(162, 167, 242, 0.4)' : 'rgba(13, 13, 15, 0.4)',
-                borderWidth: isAutoMode ? 1 : 0,
-                borderColor: isAutoMode ? 'rgba(162, 167, 242, 0.6)' : 'transparent',
-              }}
-            >
-              <Zap size={14} color={isAutoMode ? '#A2A7F2' : '#F7F6F3'} fill={isAutoMode ? '#A2A7F2' : 'none'} />
-              <Text style={{ color: isAutoMode ? '#A2A7F2' : '#F7F6F3', fontSize: 12, fontWeight: '600', marginLeft: 4 }}>
-                Auto
-              </Text>
-            </TouchableOpacity>
-          )}
         </View>
         )}
 
