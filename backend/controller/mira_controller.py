@@ -3317,20 +3317,25 @@ Respond in JSON format:
             if cutout is None:
                 logger.warning("CLIPSeg failed to extract item")
                 return []
-            
+
+            # CLIPSeg returns RGBA numpy array — convert to RGB (white bg) for downstream
+            cutout_pil = Image.fromarray(cutout, mode='RGBA')
+            bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
+            bg.paste(cutout_pil, mask=cutout_pil.split()[3])
+            cutout_rgb = np.array(bg)
+
             # 6. Extract semantics
             logger.info("Extracting semantic attributes...")
-            semantics = await self._extract_item_semantics(cutout)
-            
+            semantics = await self._extract_item_semantics(cutout_rgb)
+
             # 7. Generate embeddings
             self._ensure_cv_models_loaded()
             logger.info("Generating FashionCLIP embeddings...")
-            
-            cutout_pil = Image.fromarray(cutout)
+
             image_embedding = generate_image_embedding(
                 self.fashionclip_model,
                 self.fashionclip_processor,
-                cutout_pil
+                bg
             )
             
             text_embedding = generate_text_embedding(
@@ -3503,7 +3508,13 @@ Respond in JSON format:
             if cutout is None:
                 logger.warning("CLIPSeg failed to extract item")
                 return []
-            
+
+            # CLIPSeg returns RGBA numpy array — convert to RGB (white bg) for downstream
+            cutout_pil = Image.fromarray(cutout, mode='RGBA')
+            bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
+            bg.paste(cutout_pil, mask=cutout_pil.split()[3])
+            cutout_rgb = np.array(bg)
+
             # Use semantics from batched analysis (NO EXTRA API CALL)
             if batched_analysis.get('items_detected'):
                 semantics = batched_analysis['items_detected'][0]
@@ -3511,19 +3522,15 @@ Respond in JSON format:
             else:
                 # Fallback to separate call if batched analysis failed
                 logger.warning("Batched semantics missing, falling back to separate call")
-                semantics = await self._extract_item_semantics(cutout)
-            
+                semantics = await self._extract_item_semantics(cutout_rgb)
+
             # Generate embeddings (still needed - local model)
             self._ensure_cv_models_loaded()
             logger.info("Generating FashionCLIP embeddings...")
-
-            # cutout is now RGBA numpy from CLIPSeg - convert to RGB PIL for embeddings
-            cutout_pil = Image.fromarray(cutout, mode='RGBA')
-            cutout_rgb = cutout_pil.convert('RGB')
             image_embedding = generate_image_embedding(
                 self.fashionclip_model,
                 self.fashionclip_processor,
-                cutout_rgb
+                bg
             )
 
             text_embedding = generate_text_embedding(
