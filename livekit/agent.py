@@ -1019,9 +1019,9 @@ async def entrypoint(ctx: JobContext):
                         cutout_b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
                         # Encode original frame as JPEG for closet pipeline
                         orig_img = Image.open(io.BytesIO(raw_bytes)).convert('RGB')
-                        orig_img.thumbnail((800, 800), Image.Resampling.LANCZOS)
+                        orig_img.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
                         orig_buf = io.BytesIO()
-                        orig_img.save(orig_buf, format='JPEG', quality=85)
+                        orig_img.save(orig_buf, format='JPEG', quality=92)
                         orig_b64 = base64.b64encode(orig_buf.getvalue()).decode('utf-8')
                         return embedding, cutout_b64, orig_b64
 
