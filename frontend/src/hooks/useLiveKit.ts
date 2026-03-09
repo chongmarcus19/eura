@@ -252,6 +252,12 @@ export function useLiveKit(): UseLiveKitReturn {
         // Handle agent audio track for speaking state
         if (participant.identity.startsWith('agent-') && track.kind === Track.Kind.Audio) {
           setAgentState('speaking');
+          // Mark agent as ready when we receive its audio track
+          // (data channel agent_ready message may not arrive reliably)
+          if (!isAgentReadyRef.current) {
+            isAgentReadyRef.current = true;
+            setIsAgentReady(true);
+          }
         }
       });
 
