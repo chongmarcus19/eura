@@ -1033,8 +1033,8 @@ async def entrypoint(ctx: JobContext):
             new_items_sent = 0
             for seg_item in seg_items:
                 try:
-                    # Extract RGBA cutout + original frame JPEG
-                    def _extract_and_encode(item, img_arr, raw_bytes):
+                    # Extract RGBA cutout for filmstrip preview + CLIP embedding
+                    def _extract_and_encode(item, img_arr):
                         cutout_rgba = extract_cutout_from_mask(img_arr, item.mask, item.bbox)
                         cutout_pil = Image.fromarray(cutout_rgba, 'RGBA')
                         # Create a white-background version for CLIP embedding
@@ -1046,16 +1046,10 @@ async def entrypoint(ctx: JobContext):
                         buf = io.BytesIO()
                         cutout_pil.save(buf, format='PNG', optimize=True)
                         cutout_b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
-                        # Encode original frame as JPEG for closet pipeline
-                        orig_img = Image.open(io.BytesIO(raw_bytes)).convert('RGB')
-                        orig_img.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
-                        orig_buf = io.BytesIO()
-                        orig_img.save(orig_buf, format='JPEG', quality=92)
-                        orig_b64 = base64.b64encode(orig_buf.getvalue()).decode('utf-8')
-                        return embedding, cutout_b64, orig_b64
+                        return embedding, cutout_b64
 
-                    embedding, cutout_b64, orig_b64 = await asyncio.to_thread(
-                        _extract_and_encode, seg_item, img_array, frame_bytes
+                    embedding, cutout_b64 = await asyncio.to_thread(
+                        _extract_and_encode, seg_item, img_array
                     )
 
                     # Step 3: Semantic dedup — check against captured embeddings
@@ -1098,25 +1092,8 @@ async def entrypoint(ctx: JobContext):
                         timeout=5.0
                     )
 
-                    # Send original frame separately (for closet pipeline)
-                    orig_payload = {
-                        'type': 'auto_capture_original',
-                        'capture_id': capture_id,
-                        'original_image': orig_b64,
-                    }
-                    orig_json = json.dumps(orig_payload)
-                    logger.info(
-                        f"📤 Sending original frame for {capture_id} "
-                        f"({len(orig_json) // 1024} KB)"
-                    )
-                    await asyncio.wait_for(
-                        ctx.room.local_participant.publish_data(
-                            orig_json.encode('utf-8'), reliable=True),
-                        timeout=5.0
-                    )
-
                     new_items_sent += 1
-                    logger.info(f"✅ Sent {seg_item.category} cutout + original to frontend")
+                    logger.info(f"✅ Sent {seg_item.category} cutout to frontend")
 
                 except Exception as e:
                     logger.error(f"❌ Failed to process segmented item {seg_item.category}: {e}")
