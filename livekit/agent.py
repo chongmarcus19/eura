@@ -1002,17 +1002,14 @@ async def entrypoint(ctx: JobContext):
                 await say("I didn't catch any items that time. Try holding items up a bit longer next time.")
 
     async def _auto_capture_frame(frame_bytes: bytes):
-        """Segment frame, extract item cutouts, dedup via FashionCLIP, send new items to frontend."""
-        from services.computer_vision.clothing_segmentor_fashn import (
-            segment_with_fallback, extract_cutout_from_mask
-        )
+        """Segment frame to detect clothing, bbox crop for preview, dedup via FashionCLIP."""
+        from services.computer_vision.clothing_segmentor_fashn import segment_with_fallback
         from services.computer_vision.fashion_clip import generate_image_embedding
 
         try:
-            # Step 1: Segment the frame to find clothing items
+            # Step 1: Segment the frame to detect clothing items + bounding boxes
             def _segment_frame(raw: bytes):
                 img = Image.open(io.BytesIO(raw)).convert('RGB')
-                # Resize for segmentation (higher res = better masks)
                 img.thumbnail((800, 800), Image.Resampling.LANCZOS)
                 segmentor = mira_controller.clothing_segmentor
                 fallback = mira_controller.fallback_segmentor
@@ -1020,39 +1017,42 @@ async def entrypoint(ctx: JobContext):
                     logger.warning("Segmentor not loaded, skipping frame")
                     return None, None
                 items, metadata = segment_with_fallback(img, segmentor, fallback)
-                return items, np.array(img)
+                return items, img
 
-            seg_items, img_array = await asyncio.to_thread(_segment_frame, frame_bytes)
+            seg_items, pil_img = await asyncio.to_thread(_segment_frame, frame_bytes)
             if not seg_items:
                 logger.info("⏭️ Auto-capture: no clothing items segmented in frame")
                 return
 
             logger.info(f"🔍 Auto-capture: segmented {len(seg_items)} items: {[i.category for i in seg_items]}")
 
-            # Step 2: For each item, extract cutout → embed → dedup → send
+            # Step 2: For each item, bbox crop → embed → dedup → send
             new_items_sent = 0
             for seg_item in seg_items:
                 try:
-                    # Extract cutout for filmstrip preview + CLIP embedding
-                    def _extract_and_encode(item, img_arr):
-                        cutout_rgba = extract_cutout_from_mask(img_arr, item.mask, item.bbox)
-                        cutout_pil = Image.fromarray(cutout_rgba, 'RGBA')
-                        # Create a white-background version for CLIP embedding + frontend preview
-                        rgb_bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
-                        rgb_bg.paste(cutout_pil, mask=cutout_pil.split()[3])
-                        # Generate embedding
-                        embedding = generate_image_embedding(rgb_bg)
-                        # Encode cutout as JPEG for frontend (much smaller than PNG)
-                        # Resize to max 512px for filmstrip — keeps payloads under 50KB
-                        preview = rgb_bg.copy()
+                    # Crop bbox region from original frame (no mask — clean rectangle)
+                    def _crop_and_encode(item, img):
+                        x1, y1, x2, y2 = item.bbox
+                        # Add 10% padding around bbox for context
+                        w, h = x2 - x1, y2 - y1
+                        pad_x, pad_y = int(w * 0.1), int(h * 0.1)
+                        x1 = max(0, x1 - pad_x)
+                        y1 = max(0, y1 - pad_y)
+                        x2 = min(img.width, x2 + pad_x)
+                        y2 = min(img.height, y2 + pad_y)
+                        crop = img.crop((x1, y1, x2, y2))
+                        # Generate CLIP embedding from bbox crop
+                        embedding = generate_image_embedding(crop)
+                        # Encode crop as JPEG for frontend preview
+                        preview = crop.copy()
                         preview.thumbnail((512, 512), Image.Resampling.LANCZOS)
                         buf = io.BytesIO()
                         preview.save(buf, format='JPEG', quality=80)
-                        cutout_b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
-                        return embedding, cutout_b64
+                        crop_b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
+                        return embedding, crop_b64
 
                     embedding, cutout_b64 = await asyncio.to_thread(
-                        _extract_and_encode, seg_item, img_array
+                        _crop_and_encode, seg_item, pil_img
                     )
 
                     # Step 3: Semantic dedup — check against captured embeddings
