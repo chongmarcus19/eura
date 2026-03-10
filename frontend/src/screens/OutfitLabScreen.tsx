@@ -1182,8 +1182,23 @@ export function OutfitLabScreen() {
                 {selectedOutfit.name || 'Outfit'}
               </Text>
 
-              {/* Item thumbnails grid */}
-              {(selectedOutfit.items || []).length > 0 ? (
+              {/* Outfit collage preview (falls back to item grid) */}
+              {selectedOutfit.previewImageUrl ? (
+                <View
+                  style={{ backgroundColor: colors.secondary }}
+                  className="w-full aspect-[3/4] rounded-xl overflow-hidden"
+                >
+                  <Image
+                    source={{
+                      uri: selectedOutfit.previewImageUrl,
+                      headers: { Authorization: `Bearer ${getAccessToken()}` },
+                    }}
+                    style={{ width: '100%', height: '100%' }}
+                    contentFit="contain"
+                    cachePolicy="memory-disk"
+                  />
+                </View>
+              ) : (selectedOutfit.items || []).length > 0 ? (
                 <View className="flex-row flex-wrap gap-2">
                   {(selectedOutfit.items || []).map((item, idx) => (
                     <View
