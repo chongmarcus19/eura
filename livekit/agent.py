@@ -9,6 +9,7 @@ import sys
 import asyncio
 import logging
 import signal
+import time
 import warnings
 from collections import deque
 from pathlib import Path
@@ -249,7 +250,7 @@ async def entrypoint(ctx: JobContext):
         if not video_frame_buffer:
             return latest_frame  # Fallback to single latest frame
 
-        now = asyncio.get_event_loop().time()
+        now = time.monotonic()
         MAX_FRAME_AGE = 2.0  # Reject frames older than 2s — they're stale
 
         # Snapshot the buffer to avoid mutation during iteration
@@ -834,7 +835,7 @@ async def entrypoint(ctx: JobContext):
                     
                     # Update latest frame and rolling buffer
                     latest_frame = frame_bytes
-                    video_frame_buffer.append((frame_bytes, asyncio.get_event_loop().time()))
+                    video_frame_buffer.append((frame_bytes, time.monotonic()))
 
                     # Log every 10th capture (every ~10 seconds) to avoid spam
                     if (frame_count // 30) % 10 == 0:
@@ -1075,7 +1076,7 @@ async def entrypoint(ctx: JobContext):
                     # Step 4: New item — store embedding and send to frontend
                     _captured_embeddings.append((embedding, seg_item.category))
 
-                    capture_id = f"auto-{seg_item.category}-{int(asyncio.get_event_loop().time() * 1000)}"
+                    capture_id = f"auto-{seg_item.category}-{int(time.monotonic() * 1000)}"
 
                     # Send cutout preview first (smaller, for filmstrip)
                     photo_payload = {
@@ -1205,8 +1206,8 @@ async def entrypoint(ctx: JobContext):
                 frame_bytes = bytes(data.data)
                 latest_frame = frame_bytes
                 # Also feed the rolling buffer used by best-frame selection + auto-capture
-                video_frame_buffer.append((frame_bytes, asyncio.get_event_loop().time()))
-            
+                video_frame_buffer.append((frame_bytes, time.monotonic()))
+
             elif topic == 'add_to_closet':
                 # User uploaded image to add to closet
                 image_bytes = bytes(data.data)
