@@ -681,12 +681,19 @@ export function LiveScreen() {
             >
               <MessageCircle size={18} color={interactionMode === 'text' ? colors.foreground : '#F7F6F3'} />
             </TouchableOpacity>
-            {/* Auto Mode lightning — inside capsule, shown when connected or agent ready */}
+            {/* Auto Mode lightning — inside capsule, shown when connected */}
             {interactionMode === 'voice' && (connectionStatus === 'connected' || isAgentReady) && (
               <>
                 <View style={{ width: 1, height: 20, backgroundColor: 'rgba(255, 255, 255, 0.15)', marginHorizontal: 2 }} />
                 <TouchableOpacity
-                  onPress={toggleAutoMode}
+                  onPress={() => {
+                    const result = toggleAutoMode();
+                    if (result === 'not_connected') {
+                      Alert.alert('Not Connected', 'Connect to Eura first before enabling auto mode.');
+                    } else if (result === 'not_ready') {
+                      Alert.alert('Hold On', 'Eura is still loading. Try again in a moment.');
+                    }
+                  }}
                   style={{
                     paddingHorizontal: 10,
                     paddingVertical: 8,

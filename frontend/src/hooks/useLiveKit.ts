@@ -101,7 +101,7 @@ interface UseLiveKitReturn {
   // Auto-capture (Laundry Mode)
   isAutoMode: boolean;
   isAgentReady: boolean;
-  toggleAutoMode: () => void;
+  toggleAutoMode: () => 'not_connected' | 'not_ready' | 'toggled';
   autoCapturedItems: AutoCaptureItem[];
   dismissAutoCaptured: () => void;
   removeAutoCapturedItem: (itemId: string) => void;
@@ -235,8 +235,8 @@ export function useLiveKit(): UseLiveKitReturn {
       newRoom.on(RoomEvent.ParticipantConnected, (participant: RemoteParticipant) => {
         setRemoteParticipants((prev) => [...prev, participant]);
         
-        // Check if this is the AI agent
-        if (participant.identity.startsWith('agent-')) {
+        // Check if this is the AI agent (production: 'agent-xxx', dev: 'simulated-agent-xxx')
+        if (participant.identity.includes('agent-')) {
           setAgentState('idle');
         }
       });
@@ -250,7 +250,7 @@ export function useLiveKit(): UseLiveKitReturn {
       newRoom.on(RoomEvent.TrackSubscribed, (track: Track, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
         
         // Handle agent audio track for speaking state
-        if (participant.identity.startsWith('agent-') && track.kind === Track.Kind.Audio) {
+        if (participant.identity.includes('agent-') && track.kind === Track.Kind.Audio) {
           setAgentState('speaking');
           // Mark agent as ready when we receive its audio track
           // (data channel agent_ready message may not arrive reliably)
@@ -673,31 +673,33 @@ export function useLiveKit(): UseLiveKitReturn {
     setFitPreferencePrompt(null);
   }, []);
 
-  const toggleAutoMode = useCallback(() => {
+  const isAutoModeRef = useRef(false);
+  useEffect(() => { isAutoModeRef.current = isAutoMode; }, [isAutoMode]);
+
+  const toggleAutoMode = useCallback((): 'not_connected' | 'not_ready' | 'toggled' => {
     const currentRoom = roomRef.current;
-    // Guard: room must be connected and agent must have sent ready signal
     if (!currentRoom || currentRoom.state !== ConnectionState.Connected) {
       console.warn('Cannot toggle auto mode: room not connected');
-      return;
+      return 'not_connected';
     }
-    if (!isAgentReady) {
+    if (!isAgentReadyRef.current) {
       console.warn('Cannot toggle auto mode: agent not yet ready');
-      return;
+      return 'not_ready';
     }
 
-    const newEnabled = !isAutoMode;
+    const newEnabled = !isAutoModeRef.current;
     setIsAutoMode(newEnabled);
     if (newEnabled) {
-      // Starting fresh session
       setAutoCapturedItems([]);
     }
-    // Send toggle to agent via data channel
     const payload = JSON.stringify({ enabled: newEnabled });
     currentRoom.localParticipant.publishData(
       new TextEncoder().encode(payload),
       { reliable: true, topic: 'auto_mode' }
     );
-  }, [isAutoMode, isAgentReady]);
+    console.log(`[AutoMode] Toggled: ${newEnabled ? 'ON' : 'OFF'}`);
+    return 'toggled';
+  }, []);
 
   const dismissAutoCaptured = useCallback(() => {
     setAutoCapturedItems([]);
