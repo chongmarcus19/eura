@@ -1033,18 +1033,21 @@ async def entrypoint(ctx: JobContext):
             new_items_sent = 0
             for seg_item in seg_items:
                 try:
-                    # Extract RGBA cutout for filmstrip preview + CLIP embedding
+                    # Extract cutout for filmstrip preview + CLIP embedding
                     def _extract_and_encode(item, img_arr):
                         cutout_rgba = extract_cutout_from_mask(img_arr, item.mask, item.bbox)
                         cutout_pil = Image.fromarray(cutout_rgba, 'RGBA')
-                        # Create a white-background version for CLIP embedding
+                        # Create a white-background version for CLIP embedding + frontend preview
                         rgb_bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
                         rgb_bg.paste(cutout_pil, mask=cutout_pil.split()[3])
                         # Generate embedding
                         embedding = generate_image_embedding(rgb_bg)
-                        # Encode cutout as PNG for frontend preview
+                        # Encode cutout as JPEG for frontend (much smaller than PNG)
+                        # Resize to max 512px for filmstrip — keeps payloads under 50KB
+                        preview = rgb_bg.copy()
+                        preview.thumbnail((512, 512), Image.Resampling.LANCZOS)
                         buf = io.BytesIO()
-                        cutout_pil.save(buf, format='PNG', optimize=True)
+                        preview.save(buf, format='JPEG', quality=80)
                         cutout_b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
                         return embedding, cutout_b64
 
