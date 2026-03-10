@@ -1107,6 +1107,7 @@ class ClosetDatabase:
                      score: float = None, event: str = None,
                      reasoning: str = None, context: dict = None,
                      preview_image: bytes = None,
+                     detail_image: bytes = None,
                      layer_roles: dict = None) -> str:
         """Create outfit with associated items and optional preview image.
 
@@ -1120,10 +1121,10 @@ class ClosetDatabase:
             
             # Insert outfit
             cursor.execute("""
-                INSERT INTO outfits (user_id, score, event, reasoning, context, preview_image)
-                VALUES (%s, %s, %s, %s, %s, %s)
+                INSERT INTO outfits (user_id, score, event, reasoning, context, preview_image, detail_image)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
                 RETURNING outfit_id
-            """, (user_id, score, event, reasoning, Json(context or {}), preview_image))
+            """, (user_id, score, event, reasoning, Json(context or {}), preview_image, detail_image))
             outfit_id = str(cursor.fetchone()['outfit_id'])
             
             # Insert outfit items (junction table)
@@ -1321,6 +1322,19 @@ class ClosetDatabase:
             result = cursor.fetchone()
             if result and result['preview_image']:
                 return bytes(result['preview_image'])
+            return None
+
+    def get_outfit_detail_image(self, outfit_id: str, user_id: str = None) -> Optional[bytes]:
+        """Get outfit high-res detail image."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            if user_id:
+                cursor.execute("SELECT detail_image FROM outfits WHERE outfit_id = %s AND user_id = %s", (outfit_id, user_id))
+            else:
+                cursor.execute("SELECT detail_image FROM outfits WHERE outfit_id = %s", (outfit_id,))
+            result = cursor.fetchone()
+            if result and result['detail_image']:
+                return bytes(result['detail_image'])
             return None
 
     def update_outfit_preview_image(self, outfit_id: str, preview_image: bytes, user_id: str = None) -> bool:

@@ -1183,14 +1183,14 @@ export function OutfitLabScreen() {
               </Text>
 
               {/* Outfit collage preview (falls back to item grid) */}
-              {selectedOutfit.previewImageUrl ? (
+              {(selectedOutfit.detailImageUrl || selectedOutfit.previewImageUrl) ? (
                 <View
                   style={{ backgroundColor: colors.secondary }}
                   className="w-full aspect-[3/4] rounded-xl overflow-hidden"
                 >
                   <Image
                     source={{
-                      uri: selectedOutfit.previewImageUrl,
+                      uri: selectedOutfit.detailImageUrl || selectedOutfit.previewImageUrl,
                       headers: { Authorization: `Bearer ${getAccessToken()}` },
                     }}
                     style={{ width: '100%', height: '100%' }}

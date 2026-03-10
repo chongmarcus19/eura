@@ -68,6 +68,7 @@ from api.routes import (
     waitlist_router,
     memories_router,
     daily_snaps_router,
+    bridge_router,
 )
 
 
@@ -109,6 +110,7 @@ async def lifespan(app: FastAPI):
                 '013_add_user_memories.sql',
                 '014_add_rate_limit_buckets.sql',
                 '015_add_daily_snaps.sql',
+                '016_add_outfit_detail_image.sql',
             ]
             
             with db.get_connection() as conn:
@@ -321,6 +323,7 @@ app.include_router(tracking_router)
 app.include_router(waitlist_router)
 app.include_router(memories_router)
 app.include_router(daily_snaps_router)
+app.include_router(bridge_router)
 
 
 # Health check endpoint

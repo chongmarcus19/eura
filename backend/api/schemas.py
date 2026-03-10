@@ -404,6 +404,7 @@ class OutfitResponse(BaseModel):
     is_generated: bool = Field(False, alias="isGenerated")
     tags: List[str] = Field(default_factory=list)
     preview_image_url: Optional[str] = Field(None, alias="previewImageUrl")
+    detail_image_url: Optional[str] = Field(None, alias="detailImageUrl")
     created_at: datetime = Field(alias="createdAt")
     updated_at: datetime = Field(alias="updatedAt")
     

@@ -226,6 +226,7 @@ export interface Outfit {
   isGenerated: boolean;
   tags: string[];
   previewImageUrl?: string;
+  detailImageUrl?: string;
   createdAt: string;
   updatedAt: string;
 }

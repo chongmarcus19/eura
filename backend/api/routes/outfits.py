@@ -110,9 +110,13 @@ def outfit_to_response(outfit: Dict, items: List[Dict], base_url: str = "") -> D
     
     # Generate preview image URL if preview exists
     preview_url = None
+    detail_url = None
     if outfit.get('preview_image'):
         outfit_id = str(outfit['outfit_id'])
         preview_url = f"{base_url}/outfits/{outfit_id}/preview-image"
+    if outfit.get('detail_image'):
+        outfit_id = str(outfit['outfit_id'])
+        detail_url = f"{base_url}/outfits/{outfit_id}/detail-image"
     
     return {
         "id": str(outfit['outfit_id']),
@@ -131,6 +135,7 @@ def outfit_to_response(outfit: Dict, items: List[Dict], base_url: str = "") -> D
         "isGenerated": outfit.get('is_generated', False) or False,
         "tags": outfit.get('tags', []) or [],
         "previewImageUrl": preview_url,
+        "detailImageUrl": detail_url,
         "createdAt": outfit['created_at'].isoformat() if outfit.get('created_at') else datetime.now(timezone.utc).isoformat(),
         "updatedAt": outfit['updated_at'].isoformat() if outfit.get('updated_at') else datetime.now(timezone.utc).isoformat()
     }
@@ -271,6 +276,31 @@ async def get_outfit_preview_image(
     )
 
 
+@router.get("/{outfit_id}/detail-image")
+async def get_outfit_detail_image(
+    outfit_id: str,
+    current_user: dict = Depends(get_current_user)
+) -> Response:
+    """Get outfit high-res detail image (900x1200)."""
+    outfit = db.get_outfit(outfit_id)
+
+    if not outfit:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Outfit not found")
+    if str(outfit['user_id']) != current_user["user_id"]:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    detail_image = db.get_outfit_detail_image(outfit_id)
+
+    if not detail_image:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Detail image not found")
+
+    return Response(
+        content=detail_image,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400"}
+    )
+
+
 @router.get("/scheduled", response_model=ApiResponse)
 async def get_scheduled_outfits(
     start_date: str = Query(..., alias="startDate"),
@@ -372,15 +402,18 @@ async def create_outfit_endpoint(
             )
         items.append(item)
     
-    # Generate preview image
-    from methods.outfit_preview import generate_outfit_preview
+    # Generate preview images (thumbnail + detail)
+    from methods.outfit_preview import generate_outfit_previews
     preview_image = None
+    detail_image = None
     try:
-        preview_image = generate_outfit_preview(items)
+        previews = generate_outfit_previews(items)
+        preview_image = previews.get('thumbnail')
+        detail_image = previews.get('detail')
         if preview_image:
-            logger.info(f"Generated preview image: {len(preview_image)} bytes")
+            logger.info(f"Generated preview images: thumb={len(preview_image)}B, detail={len(detail_image) if detail_image else 0}B")
     except Exception as e:
-        logger.error(f"Failed to generate preview image: {e}")
+        logger.error(f"Failed to generate preview images: {e}")
     
     # Derive layer_roles from each item's stored layer_position
     # (item_id → layer_position; fall back to category-based mapping)
@@ -413,6 +446,7 @@ async def create_outfit_endpoint(
             "tags": request.tags
         },
         preview_image=preview_image,
+        detail_image=detail_image,
         layer_roles=layer_roles,
     )
     
