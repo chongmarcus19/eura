@@ -263,7 +263,7 @@ export function useLiveKit(): UseLiveKitReturn {
 
       newRoom.on(RoomEvent.TrackUnsubscribed, (track: Track, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
         
-        if (participant.identity.startsWith('agent-') && track.kind === Track.Kind.Audio) {
+        if (participant.identity.includes('agent-') && track.kind === Track.Kind.Audio) {
           setAgentState('idle');
         }
       });
@@ -297,10 +297,12 @@ export function useLiveKit(): UseLiveKitReturn {
         return groups;
       }
 
-      newRoom.on(RoomEvent.DataReceived, (payload: Uint8Array, participant?: RemoteParticipant) => {
+      newRoom.on(RoomEvent.DataReceived, (payload: Uint8Array, participant?: RemoteParticipant, kind?: any, topic?: string) => {
+        console.log(`[DataReceived] Got ${payload.length} bytes from ${participant?.identity ?? 'unknown'} topic=${topic ?? 'none'}`);
         try {
           const data = JSON.parse(new TextDecoder().decode(payload));
-          
+          console.log(`[DataReceived] Parsed type=${data.type}`);
+
           // Handle different data types from the agent
           if (data.type === 'transcript') {
             if (data.role === 'agent') {
