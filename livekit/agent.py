@@ -196,6 +196,7 @@ async def entrypoint(ctx: JobContext):
     _captured_embeddings: list = []  # List of (np.ndarray, str) — (embedding, category)
     SEMANTIC_DEDUP_THRESHOLD = 0.85  # Cosine similarity above this = duplicate
     _fashionclip_model = None  # Lazy-loaded FashionCLIP model
+    _cv_warmup_in_progress = False  # Guard against concurrent warmup calls
 
     # Minimum grade score (0-100) to consider a frame usable for auto-capture.
     # Uses the same blur + lighting metrics as the photo grading service.
@@ -1104,6 +1105,11 @@ async def entrypoint(ctx: JobContext):
 
     async def _warmup_cv_models():
         """Pre-load FASHN segmentor + FashionCLIP so first auto-capture is fast."""
+        nonlocal _cv_warmup_in_progress
+        if _cv_warmup_in_progress:
+            logger.info("⏭️ CV warmup already in progress, skipping")
+            return
+        _cv_warmup_in_progress = True
         try:
             def _load():
                 from services.computer_vision.clothing_segmentor_fashn import FashnSegmentor, SegFormerB2Segmentor
@@ -1128,6 +1134,8 @@ async def entrypoint(ctx: JobContext):
             logger.info("✅ CV models + FashionCLIP warmed up for auto mode")
         except Exception as e:
             logger.warning(f"⚠️ CV model warmup failed (will load on first capture): {e}")
+        finally:
+            _cv_warmup_in_progress = False
 
     async def _start_auto_capture():
         """Start the auto-capture loop if not already running."""
@@ -1146,8 +1154,12 @@ async def entrypoint(ctx: JobContext):
         _recent_frame_hashes.clear()
         _captured_embeddings.clear()
         # Models should already be pre-warmed at agent startup.
-        # Only warm up if they weren't loaded yet (e.g., startup warmup failed).
-        if mira_controller.clothing_segmentor is None:
+        # Wait for in-progress warmup, or trigger if it never started.
+        if _cv_warmup_in_progress:
+            logger.info("⏳ Waiting for CV warmup to finish...")
+            while _cv_warmup_in_progress:
+                await asyncio.sleep(0.2)
+        elif mira_controller.clothing_segmentor is None:
             await _warmup_cv_models()
         _auto_capture_task = asyncio.create_task(_auto_capture_loop())
 
