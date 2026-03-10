@@ -1092,8 +1092,10 @@ async def entrypoint(ctx: JobContext):
                         f"📤 Sending segmented {seg_item.category} cutout to frontend "
                         f"({len(payload_json) // 1024} KB)"
                     )
-                    await ctx.room.local_participant.publish_data(
-                        payload_json.encode('utf-8'), reliable=True
+                    await asyncio.wait_for(
+                        ctx.room.local_participant.publish_data(
+                            payload_json.encode('utf-8'), reliable=True),
+                        timeout=5.0
                     )
 
                     # Send original frame separately (for closet pipeline)
@@ -1107,8 +1109,10 @@ async def entrypoint(ctx: JobContext):
                         f"📤 Sending original frame for {capture_id} "
                         f"({len(orig_json) // 1024} KB)"
                     )
-                    await ctx.room.local_participant.publish_data(
-                        orig_json.encode('utf-8'), reliable=True
+                    await asyncio.wait_for(
+                        ctx.room.local_participant.publish_data(
+                            orig_json.encode('utf-8'), reliable=True),
+                        timeout=5.0
                     )
 
                     new_items_sent += 1
@@ -1133,7 +1137,7 @@ async def entrypoint(ctx: JobContext):
         try:
             def _load():
                 from services.computer_vision.clothing_segmentor_fashn import FashnSegmentor, SegFormerB2Segmentor
-                from services.computer_vision.fashion_clip import load_fashionclip_model
+                from services.computer_vision.fashion_clip import _get_model_and_tokenizer
                 from utils.config import get_cv_config
                 # Load segmentation models
                 if mira_controller.clothing_segmentor is None:
@@ -1146,10 +1150,12 @@ async def entrypoint(ctx: JobContext):
                     else:
                         mira_controller.clothing_segmentor = SegFormerB2Segmentor()
                         mira_controller.fallback_segmentor = None
-                # Load FashionCLIP for semantic dedup
+                # Load FashionCLIP for semantic dedup — use _get_model_and_tokenizer
+                # to properly set the module-level singleton, not just load_fashionclip_model
+                # which returns but doesn't cache.
                 if _fashionclip_model is None:
                     logger.info("🔥 Warming up FashionCLIP for semantic dedup...")
-                    load_fashionclip_model()  # Initializes global singleton
+                    _get_model_and_tokenizer()  # Sets _singleton_model so generate_image_embedding reuses it
             await asyncio.to_thread(_load)
             logger.info("✅ CV models + FashionCLIP warmed up for auto mode")
         except Exception as e:
