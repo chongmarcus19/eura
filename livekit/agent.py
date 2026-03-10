@@ -194,7 +194,7 @@ async def entrypoint(ctx: JobContext):
     DEDUP_HASH_THRESHOLD = 12  # Max Hamming distance to consider frames "same item"
     # Semantic dedup: FashionCLIP embeddings of items already captured in this session
     _captured_embeddings: list = []  # List of (np.ndarray, str) — (embedding, category)
-    SEMANTIC_DEDUP_THRESHOLD = 0.85  # Cosine similarity above this = duplicate
+    SEMANTIC_DEDUP_THRESHOLD = 0.93  # Cosine similarity above this = duplicate (raised from 0.85 — FashionCLIP image embeddings have high baseline similarity for same-camera clothing)
     _fashionclip_model = None  # Lazy-loaded FashionCLIP model
     _cv_warmup_in_progress = False  # Guard against concurrent warmup calls
 
@@ -249,12 +249,19 @@ async def entrypoint(ctx: JobContext):
         if not video_frame_buffer:
             return latest_frame  # Fallback to single latest frame
 
+        now = asyncio.get_event_loop().time()
+        MAX_FRAME_AGE = 2.0  # Reject frames older than 2s — they're stale
+
         # Snapshot the buffer to avoid mutation during iteration
         frames = list(video_frame_buffer)
         best_frame = None
         best_score = -1.0
+        fresh_count = 0
 
-        for jpeg_bytes, _ts in frames:
+        for jpeg_bytes, ts in frames:
+            if now - ts > MAX_FRAME_AGE:
+                continue  # Skip stale frames
+            fresh_count += 1
             try:
                 score = _grade_frame(jpeg_bytes)
                 if score > best_score:
@@ -262,6 +269,10 @@ async def entrypoint(ctx: JobContext):
                     best_frame = jpeg_bytes
             except Exception:
                 continue
+
+        if fresh_count == 0:
+            logger.info("⏭️ No fresh frames in buffer (all older than 2s), waiting...")
+            return None
 
         # Reject if best frame doesn't pass the quality gate
         if best_score < MIN_FRAME_GRADE:
@@ -851,6 +862,14 @@ async def entrypoint(ctx: JobContext):
             task.cancel()
         if tasks:
             logger.info(f"🧹 Cancelled {len(tasks)} stream task(s) for {participant.identity}")
+        # Stop auto-capture if running — no point processing stale frames
+        if auto_mode_enabled:
+            logger.info("🛑 Stopping auto-capture due to participant disconnect")
+            _stop_auto_capture()
+        # Clear video buffer so no stale frames linger
+        video_frame_buffer.clear()
+        nonlocal latest_frame
+        latest_frame = None
 
     @ctx.room.on("track_unsubscribed")
     def on_track_unsubscribed(track: rtc.Track, publication: rtc.RemoteTrackPublication, participant: rtc.RemoteParticipant):
