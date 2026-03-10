@@ -68,7 +68,6 @@ from api.routes import (
     waitlist_router,
     memories_router,
     daily_snaps_router,
-    bridge_router,
 )
 
 
@@ -323,7 +322,6 @@ app.include_router(tracking_router)
 app.include_router(waitlist_router)
 app.include_router(memories_router)
 app.include_router(daily_snaps_router)
-app.include_router(bridge_router)
 
 
 # Health check endpoint
