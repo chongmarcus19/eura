@@ -199,8 +199,9 @@ async def entrypoint(ctx: JobContext):
 
     # Minimum grade score (0-100) to consider a frame usable for auto-capture.
     # Uses the same blur + lighting metrics as the photo grading service.
-    # Grade score 30 = "passes" in the grading service (blur variance ~15, acceptable lighting)
-    MIN_FRAME_GRADE = 30.0
+    # Lowered from 30 to 20: let segmentation be the primary quality gate.
+    # A blurry frame that segments cleanly is better than no capture at all.
+    MIN_FRAME_GRADE = 20.0
 
     def _grade_frame(jpeg_bytes: bytes) -> float:
         """Grade a single frame using the photo grading service's blur + lighting metrics.
@@ -907,14 +908,21 @@ async def entrypoint(ctx: JobContext):
         auto_capture_running = True
         logger.info("🔄 Auto-capture loop started")
 
-        CAPTURE_INTERVAL = 4.0  # seconds between capture attempts
-        POST_CAPTURE_COOLDOWN = 3.0  # extra wait after a successful capture
+        CAPTURE_INTERVAL = 3.0  # seconds between capture attempts
+        POST_CAPTURE_COOLDOWN = 1.0  # brief cooldown after a successful capture (dedup handles duplicates)
         MAX_CONCURRENT = 2      # max items processing at once
         _pending: list[asyncio.Task] = []
+        first_attempt = True    # Skip initial sleep for instant first capture
 
         try:
             while auto_mode_enabled:
-                await asyncio.sleep(CAPTURE_INTERVAL)
+                if first_attempt:
+                    # Don't sleep before first capture — respond immediately
+                    first_attempt = False
+                    # Brief wait for video buffer to have at least one frame
+                    await asyncio.sleep(0.5)
+                else:
+                    await asyncio.sleep(CAPTURE_INTERVAL)
 
                 if not auto_mode_enabled:
                     break
@@ -937,7 +945,7 @@ async def entrypoint(ctx: JobContext):
                 task = asyncio.create_task(_auto_capture_frame(frame))
                 _pending.append(task)
 
-                # Extra cooldown after capture to avoid rapid-fire of similar frames
+                # Brief cooldown after capture (semantic dedup handles true duplicates)
                 await asyncio.sleep(POST_CAPTURE_COOLDOWN)
 
         except asyncio.CancelledError:
@@ -1137,8 +1145,10 @@ async def entrypoint(ctx: JobContext):
         auto_captured_items.clear()
         _recent_frame_hashes.clear()
         _captured_embeddings.clear()
-        # Warm up segmentation + FashionCLIP models before starting the loop
-        await _warmup_cv_models()
+        # Models should already be pre-warmed at agent startup.
+        # Only warm up if they weren't loaded yet (e.g., startup warmup failed).
+        if mira_controller.clothing_segmentor is None:
+            await _warmup_cv_models()
         _auto_capture_task = asyncio.create_task(_auto_capture_loop())
 
     def _stop_auto_capture():
@@ -1393,8 +1403,10 @@ async def entrypoint(ctx: JobContext):
 
                     if enabled and not auto_mode_enabled:
                         auto_mode_enabled = True
+                        # Start capture loop BEFORE TTS — don't waste time talking
                         await _start_auto_capture()
-                        await say("Auto mode is on. Show me your items and I'll capture them for you.")
+                        # Fire-and-forget TTS so it doesn't block the capture loop
+                        asyncio.create_task(say("Auto mode is on. Show me your items and I'll capture them for you."))
                     elif not enabled and auto_mode_enabled:
                         _stop_auto_capture()
                         # Summary is spoken by _auto_capture_loop's finally block
@@ -1422,6 +1434,9 @@ async def entrypoint(ctx: JobContext):
         logger.info("📤 Sent agent_ready signal to frontend")
     except Exception as e:
         logger.warning(f"Failed to send agent_ready signal: {e}")
+
+    # Pre-warm CV models in background so auto mode toggle is instant
+    asyncio.create_task(_warmup_cv_models())
 
     # Keep agent running until shutdown signal
     shutdown_event = asyncio.Event()
