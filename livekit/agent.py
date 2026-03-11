@@ -196,7 +196,7 @@ async def entrypoint(ctx: JobContext):
     DEDUP_HASH_THRESHOLD = 12  # Max Hamming distance to consider frames "same item"
     # Semantic dedup: FashionCLIP embeddings of items already captured in this session
     _captured_embeddings: list = []  # List of (np.ndarray, str) — (embedding, category)
-    SEMANTIC_DEDUP_THRESHOLD = 0.93  # Cosine similarity above this = duplicate (raised from 0.85 — FashionCLIP image embeddings have high baseline similarity for same-camera clothing)
+    SEMANTIC_DEDUP_THRESHOLD = 0.82  # Cosine sim above this = duplicate (lowered from 0.93 — bbox crops vary significantly across angles/distances; same-item range is 0.70-0.87 in testing)
     _fashionclip_model = None  # Lazy-loaded FashionCLIP model
     _cv_warmup_in_progress = False  # Guard against concurrent warmup calls
 
@@ -221,6 +221,7 @@ async def entrypoint(ctx: JobContext):
     # ── Stability timeout (Phase 2E) ─────────────────────────────────
     _idle_cycles = 0
     STABILITY_THRESHOLD = 5  # 5 cycles × 3s = 15 seconds of no new items
+    MIN_ITEM_QUALITY = 0.45  # Reject items below this quality (filters truncated crops, legs, dark blobs)
     _stability_prompted = False
 
     # Minimum grade score (0-100) to consider a frame usable for auto-capture.
@@ -1210,11 +1211,34 @@ async def entrypoint(ctx: JobContext):
                         _crop_embed_score, seg_item, pil_img, frame_gray, frame_shape
                     )
 
+                    # Quality gate — reject garbage crops (truncated, dark, blurry)
+                    if quality < MIN_ITEM_QUALITY:
+                        _debug_item_results.append({
+                            'category': seg_item.category, 'quality': quality,
+                            'action': 'rejected_quality', 'capture_id': None,
+                            'bbox': list(seg_item.bbox), 'cosine': 0.0,
+                        })
+                        logger.info(
+                            f"⏭️ Rejecting {seg_item.category} — quality {quality:.2f} < {MIN_ITEM_QUALITY}"
+                        )
+                        continue
+
+                    # Aspect-ratio heuristic: flat items called "dress" are likely tops
+                    # (dresses are tall, tops laid flat are ~square or wider)
+                    x1, y1, x2, y2 = seg_item.bbox
+                    item_w, item_h = x2 - x1, y2 - y1
+                    if seg_item.category == 'dress' and item_h > 0 and item_w / item_h >= 0.75:
+                        logger.info(f"🔄 Reclassifying 'dress' → 'top' (aspect ratio {item_w/item_h:.2f})")
+                        seg_item.category = 'top'
+
                     # Step 3: Dedup against ledger with replace-if-better
                     matched_idx = None
                     best_cos_sim = 0.0
+                    best_cos_any = 0.0  # Track highest cosine regardless of threshold (for debug)
                     for idx, ledger_item in enumerate(_item_ledger):
                         cos_sim = float(np.dot(embedding, ledger_item.embedding))
+                        if cos_sim > best_cos_any:
+                            best_cos_any = cos_sim
                         if cos_sim >= SEMANTIC_DEDUP_THRESHOLD and cos_sim > best_cos_sim:
                             best_cos_sim = cos_sim
                             matched_idx = idx
@@ -1313,6 +1337,7 @@ async def entrypoint(ctx: JobContext):
                         'category': seg_item.category, 'quality': quality,
                         'action': 'new', 'capture_id': capture_id,
                         'bbox': list(seg_item.bbox), 'cosine': 0.0,
+                        'best_cos_any': round(best_cos_any, 4),
                     })
                     logger.info(f"✅ Sent {seg_item.category} cutout to frontend (ledger: {len(_item_ledger)} items)")
 
