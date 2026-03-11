@@ -181,6 +181,11 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
           });
         }
 
+        // Auto-captured items (have a captureId) skip grading — the agent
+        // already quality-scored them and rapid gradePhoto calls overwhelm the API.
+        const isAutoCaptured = !!captureId;
+        const shouldGrade = !isPng && !isAutoCaptured;
+
         const newPhoto: CapturedPhoto = {
           id: photoId,
           captureId,
@@ -189,13 +194,13 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
           gradeScore: null,
           gradeLabel: null,
           gradeTier: null,
-          isGrading: !isPng,  // Skip grading for segmented cutouts (PNG with alpha)
+          isGrading: shouldGrade,
         };
 
         setPhotos((prev) => [...prev, newPhoto]);
 
-        // Grade raw photos only — segmented cutouts don't need quality grading
-        if (!isPng) {
+        // Grade raw photos only — segmented cutouts and auto-captures skip grading
+        if (shouldGrade) {
           try {
             const gradeResult = await gradePhoto(base64Image);
             const label = getGradeLabel(gradeResult.metrics);

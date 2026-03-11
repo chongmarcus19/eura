@@ -1064,13 +1064,87 @@ async def entrypoint(ctx: JobContext):
             await say(f"I see {ledger_count} {'item' if ledger_count == 1 else 'items'} so far. Want to add them to your closet?")
         logger.info(f"🔔 Stability timeout: {ledger_count} items, prompted user")
 
+    # ── Debug image logging ─────────────────────────────────────────
+    AUTO_CAPTURE_DEBUG_DIR = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        'images', 'auto_captures'
+    )
+    os.makedirs(AUTO_CAPTURE_DEBUG_DIR, exist_ok=True)
+    _debug_cycle_counter = 0
+
+    def _save_debug_images(cycle_id: int, pil_img, seg_items, item_results, cv2_mod):
+        """Save annotated frame + individual crops to disk for debugging.
+        item_results: list of dicts with keys: category, quality, action, bbox, capture_id"""
+        import datetime as _dt
+        ts = _dt.datetime.now().strftime('%H%M%S')
+        prefix = f"{AUTO_CAPTURE_DEBUG_DIR}/cycle{cycle_id:04d}_{ts}"
+
+        # 1) Save raw input frame
+        pil_img.save(f"{prefix}_frame.jpg", quality=90)
+
+        # 2) Save annotated frame with bboxes + labels
+        frame_np = np.array(pil_img).copy()
+        colors = {
+            'new': (0, 200, 0),       # green
+            'replaced': (0, 140, 255), # orange
+            'skipped': (180, 180, 180),# gray
+            'duplicate': (255, 80, 80),# red
+        }
+        for i, seg_item in enumerate(seg_items):
+            x1, y1, x2, y2 = seg_item.bbox
+            result = item_results[i] if i < len(item_results) else {}
+            action = result.get('action', 'unknown')
+            quality = result.get('quality', 0.0)
+            color = colors.get(action, (255, 255, 255))
+
+            cv2_mod.rectangle(frame_np, (x1, y1), (x2, y2), color, 2)
+            label = f"{seg_item.category} q={quality:.2f} [{action}]"
+            cv2_mod.putText(frame_np, label, (x1, max(y1 - 6, 12)),
+                            cv2_mod.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
+
+        annotated = Image.fromarray(frame_np)
+        annotated.save(f"{prefix}_annotated.jpg", quality=90)
+
+        # 3) Save individual item crops
+        for i, seg_item in enumerate(seg_items):
+            x1, y1, x2, y2 = seg_item.bbox
+            w, h = x2 - x1, y2 - y1
+            pad_x, pad_y = int(w * 0.1), int(h * 0.1)
+            x1p = max(0, x1 - pad_x)
+            y1p = max(0, y1 - pad_y)
+            x2p = min(pil_img.width, x2 + pad_x)
+            y2p = min(pil_img.height, y2 + pad_y)
+            crop = pil_img.crop((x1p, y1p, x2p, y2p))
+
+            result = item_results[i] if i < len(item_results) else {}
+            action = result.get('action', 'unknown')
+            cat = seg_item.category
+            crop.save(f"{prefix}_item{i}_{cat}_{action}.jpg", quality=90)
+
+        # 4) Save manifest JSON
+        manifest = {
+            'cycle': cycle_id,
+            'timestamp': ts,
+            'frame_size': [pil_img.width, pil_img.height],
+            'num_segmented': len(seg_items),
+            'items': item_results,
+            'ledger_size': len(_item_ledger),
+        }
+        with open(f"{prefix}_manifest.json", 'w') as f:
+            json.dump(manifest, f, indent=2, default=str)
+
+        logger.info(f"📷 Debug images saved: {prefix}_*.jpg ({len(seg_items)} items)")
+
     async def _auto_capture_frame(frame_bytes: bytes, frame_embedding: np.ndarray | None = None):
         """Segment frame to detect clothing, bbox crop for preview, dedup via FashionCLIP.
         Uses persistent item ledger with replace-if-better logic."""
-        nonlocal _last_segmented_frame_embedding, _idle_cycles, _stability_prompted
+        nonlocal _last_segmented_frame_embedding, _idle_cycles, _stability_prompted, _debug_cycle_counter
         from services.computer_vision.clothing_segmentor_fashn import segment_with_fallback, score_item_quality
         from services.computer_vision.fashion_clip import generate_image_embedding
         import cv2 as _cv2
+
+        _debug_cycle_counter += 1
+        _current_cycle = _debug_cycle_counter
 
         try:
             # Step 1: Segment the frame
@@ -1106,6 +1180,7 @@ async def entrypoint(ctx: JobContext):
             new_items_sent = 0
             replacements = 0
             QUALITY_REPLACE_DELTA = 0.1  # Minimum improvement to replace existing item
+            _debug_item_results = []  # Collect per-item results for debug logging
 
             for seg_item in seg_items:
                 try:
@@ -1180,11 +1255,21 @@ async def entrypoint(ctx: JobContext):
                                 timeout=5.0
                             )
                             replacements += 1
+                            _debug_item_results.append({
+                                'category': seg_item.category, 'quality': quality,
+                                'action': 'replaced', 'capture_id': new_id,
+                                'bbox': list(seg_item.bbox), 'cosine': best_cos_sim,
+                            })
                             logger.info(
                                 f"🔄 Replaced {seg_item.category} in ledger "
                                 f"(quality {old_item.quality_score:.2f} → {quality:.2f})"
                             )
                         else:
+                            _debug_item_results.append({
+                                'category': seg_item.category, 'quality': quality,
+                                'action': 'duplicate', 'capture_id': None,
+                                'bbox': list(seg_item.bbox), 'cosine': best_cos_sim,
+                            })
                             logger.info(
                                 f"⏭️ Skipping duplicate {seg_item.category} "
                                 f"(cosine={best_cos_sim:.3f}, quality delta={quality - old_item.quality_score:.2f})"
@@ -1224,10 +1309,28 @@ async def entrypoint(ctx: JobContext):
                     )
 
                     new_items_sent += 1
+                    _debug_item_results.append({
+                        'category': seg_item.category, 'quality': quality,
+                        'action': 'new', 'capture_id': capture_id,
+                        'bbox': list(seg_item.bbox), 'cosine': 0.0,
+                    })
                     logger.info(f"✅ Sent {seg_item.category} cutout to frontend (ledger: {len(_item_ledger)} items)")
 
                 except Exception as e:
+                    _debug_item_results.append({
+                        'category': seg_item.category, 'quality': 0.0,
+                        'action': 'error', 'error': str(e),
+                        'bbox': list(seg_item.bbox), 'cosine': 0.0,
+                    })
                     logger.error(f"❌ Failed to process segmented item {seg_item.category}: {e}")
+
+            # Save debug images to disk
+            try:
+                await asyncio.to_thread(
+                    _save_debug_images, _current_cycle, pil_img, seg_items, _debug_item_results, _cv2
+                )
+            except Exception as de:
+                logger.warning(f"⚠️ Debug image save failed: {de}")
 
             # Update stability tracking
             if new_items_sent > 0 or replacements > 0:

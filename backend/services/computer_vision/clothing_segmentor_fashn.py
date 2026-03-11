@@ -377,6 +377,12 @@ def _split_mask_into_instances(
     # Merge components whose bboxes overlap > 20% (prevents over-splitting belted dresses etc.)
     merged = _merge_overlapping_components(components, overlap_threshold=0.20)
 
+    # Second pass: merge vertically adjacent components with similar horizontal span.
+    # Catches gradient/striped garments where color bands produce separate connected
+    # components stacked on top of each other (e.g., ombré sweater).
+    if len(merged) > 1:
+        merged = _merge_vertically_adjacent(merged, frame_shape)
+
     # Create SegmentedItems
     items = []
     for i, comp in enumerate(merged):
@@ -474,6 +480,74 @@ def _bbox_overlap_ratio(
         return 0.0
 
     return intersection / min_area
+
+
+def _merge_vertically_adjacent(
+    components: List[Dict],
+    frame_shape: Tuple[int, int],
+    x_overlap_ratio: float = 0.50,
+    max_gap_ratio: float = 0.08,
+) -> List[Dict]:
+    """
+    Merge components that are vertically stacked with similar horizontal span.
+
+    Catches single garments (gradient sweaters, striped shirts) whose mask has
+    internal gaps that connectedComponents treats as separate regions.  Two
+    components are merged when:
+      1. Their horizontal extents overlap by >= x_overlap_ratio (default 50%)
+      2. The vertical gap between them is <= max_gap_ratio * frame_height
+
+    Args:
+        components: list of dicts with 'mask', 'bbox' (x1,y1,x2,y2), 'area', 'label_id'
+        frame_shape: (H, W)
+        x_overlap_ratio: min horizontal overlap to consider "same column"
+        max_gap_ratio: max vertical gap as fraction of frame height
+    """
+    if len(components) <= 1:
+        return components
+
+    frame_h, _ = frame_shape
+    max_gap = int(max_gap_ratio * frame_h)
+
+    # Sort top-to-bottom by y_min
+    components = sorted(components, key=lambda c: c['bbox'][1])
+
+    merged = [components[0]]
+    for comp in components[1:]:
+        did_merge = False
+        for j, existing in enumerate(merged):
+            ex1, ey1, ex2, ey2 = existing['bbox']
+            cx1, cy1, cx2, cy2 = comp['bbox']
+
+            # Horizontal overlap
+            x_inter = max(0, min(ex2, cx2) - max(ex1, cx1))
+            min_width = min(ex2 - ex1, cx2 - cx1)
+            if min_width == 0:
+                continue
+            h_overlap = x_inter / min_width
+
+            # Vertical gap (bottom of existing to top of new)
+            v_gap = max(0, cy1 - ey2)
+
+            if h_overlap >= x_overlap_ratio and v_gap <= max_gap:
+                # Merge
+                combined_mask = np.maximum(existing['mask'], comp['mask'])
+                coords = np.where(combined_mask > 0)
+                y_min, y_max = coords[0].min(), coords[0].max()
+                x_min, x_max = coords[1].min(), coords[1].max()
+                merged[j] = {
+                    'mask': combined_mask,
+                    'bbox': (x_min, y_min, x_max, y_max),
+                    'area': int(combined_mask.sum() / 255),
+                    'label_id': existing['label_id'],
+                }
+                did_merge = True
+                break
+
+        if not did_merge:
+            merged.append(comp)
+
+    return merged
 
 
 def score_item_quality(
