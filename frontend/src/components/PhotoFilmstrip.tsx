@@ -14,9 +14,10 @@ interface PhotoFilmstripProps {
   onCommit: () => void;
   onShowEura: () => void;
   onClear: () => void;
+  isAutoStable?: boolean;
 }
 
-export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, onClear }: PhotoFilmstripProps) {
+export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, onClear, isAutoStable }: PhotoFilmstripProps) {
   const [expanded, setExpanded] = useState(false);
 
   // Auto-collapse when all photos are removed
@@ -99,9 +100,16 @@ export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, on
         )}
       />
 
+      {/* Done scanning prompt */}
+      {isAutoStable && (
+        <View style={styles.stablePrompt}>
+          <Text style={styles.stableText}>Done scanning?</Text>
+        </View>
+      )}
+
       {/* Destination buttons */}
       <View style={styles.destinationRow}>
-        <TouchableOpacity onPress={onCommit} style={styles.commitButton}>
+        <TouchableOpacity onPress={onCommit} style={[styles.commitButton, isAutoStable && styles.commitButtonHighlight]}>
           <ShoppingBag color="#F7F6F3" size={16} />
           <Text style={styles.commitText}>Add to Closet</Text>
         </TouchableOpacity>
@@ -264,5 +272,17 @@ const styles = StyleSheet.create({
     color: '#F7F6F3',
     fontSize: 14,
     fontWeight: '600',
+  },
+  stablePrompt: {
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  stableText: {
+    color: 'rgba(162, 167, 242, 0.9)',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  commitButtonHighlight: {
+    backgroundColor: 'rgba(162, 167, 242, 1)',
   },
 });

@@ -105,6 +105,8 @@ interface UseLiveKitReturn {
   autoCapturedItems: AutoCaptureItem[];
   dismissAutoCaptured: () => void;
   removeAutoCapturedItem: (itemId: string) => void;
+  isAutoStable: boolean;
+  autoStableCount: number;
 }
 
 export function useLiveKit(): UseLiveKitReturn {
@@ -153,6 +155,8 @@ export function useLiveKit(): UseLiveKitReturn {
   const [autoCapturedItems, setAutoCapturedItems] = useState<AutoCaptureItem[]>([]);
   const [isAgentReady, setIsAgentReady] = useState(false);
   const isAgentReadyRef = useRef(false);
+  const [isAutoStable, setIsAutoStable] = useState(false);
+  const [autoStableCount, setAutoStableCount] = useState(0);
 
   // Keep roomRef in sync with room state
   useEffect(() => {
@@ -482,6 +486,8 @@ export function useLiveKit(): UseLiveKitReturn {
               };
               console.log(`[AutoCapture] Received cutout: ${data.capture_id} (${data.image.length} chars)`);
               setAutoCapturedItems(prev => [...prev, capturedItem]);
+              // Reset stability when new items arrive
+              setIsAutoStable(false);
             }
           } else if (data.type === 'auto_capture_original') {
             // Original frame for closet pipeline — match by capture_id
@@ -495,10 +501,29 @@ export function useLiveKit(): UseLiveKitReturn {
                 )
               );
             }
+          } else if (data.type === 'auto_capture_replace') {
+            // Replace an existing item with a better quality version
+            if (data.image && data.old_item_id && data.capture_id) {
+              console.log(`[AutoCapture] Replacing ${data.old_item_id} → ${data.capture_id}`);
+              setAutoCapturedItems(prev =>
+                prev.map(item =>
+                  item.item_id === data.old_item_id
+                    ? { ...item, item_id: data.capture_id, image: data.image, category: data.category || item.category }
+                    : item
+                )
+              );
+              // Reset stability when items are being replaced (scene is still active)
+              setIsAutoStable(false);
+            }
+          } else if (data.type === 'auto_capture_stable') {
+            // No new items for a while — prompt user
+            setIsAutoStable(true);
+            setAutoStableCount(data.item_count || 0);
+            console.log(`[AutoCapture] Stable: ${data.item_count} items`);
           } else if (data.type === 'auto_capture_summary') {
             // Final summary — auto mode session ended
-            // Items are already added incrementally, but we could update count here
             setIsAutoMode(false);
+            setIsAutoStable(false);
           }
         } catch (e) {
           console.error('Error parsing data:', e);
@@ -749,5 +774,7 @@ export function useLiveKit(): UseLiveKitReturn {
     autoCapturedItems,
     dismissAutoCaptured,
     removeAutoCapturedItem,
+    isAutoStable,
+    autoStableCount,
   };
 }

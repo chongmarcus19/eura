@@ -12,7 +12,8 @@ from .clothing_segmentor_fashn import (
     FashnSegmentor,
     SegFormerB2Segmentor,
     segment_with_fallback,
-    ExtractedItem
+    ExtractedItem,
+    score_item_quality,
 )
 
 # Alternative segmentation (CLIPSeg)

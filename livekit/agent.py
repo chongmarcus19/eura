@@ -12,6 +12,7 @@ import signal
 import time
 import warnings
 from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 from dotenv import load_dotenv
 import base64
@@ -188,7 +189,7 @@ async def entrypoint(ctx: JobContext):
     # Each entry: (jpeg_bytes, timestamp)
     VIDEO_BUFFER_MAX = 10              # Keep last ~10 seconds (1 fps capture)
     video_frame_buffer: deque = deque(maxlen=10)
-    auto_captured_items: list = []     # Items added during this auto-capture session
+    auto_captured_items: list = []     # Items added during this auto-capture session (legacy, kept for summary payloads)
     _auto_capture_task: asyncio.Task | None = None
     # Perceptual hashes of recently captured frames for dedup
     _recent_frame_hashes: deque = deque(maxlen=20)
@@ -198,6 +199,29 @@ async def entrypoint(ctx: JobContext):
     SEMANTIC_DEDUP_THRESHOLD = 0.93  # Cosine similarity above this = duplicate (raised from 0.85 — FashionCLIP image embeddings have high baseline similarity for same-camera clothing)
     _fashionclip_model = None  # Lazy-loaded FashionCLIP model
     _cv_warmup_in_progress = False  # Guard against concurrent warmup calls
+
+    # ── Persistent Item Ledger (Phase 2A) ────────────────────────────
+    # Source of truth for captured items. Survives scene changes within a session.
+    # Cleared only when auto-mode is toggled off.
+    @dataclass
+    class LedgerItem:
+        item_id: str              # capture_id (e.g., "auto-top-1234567890")
+        category: str             # "top", "pants", "shoes", etc.
+        embedding: np.ndarray     # FashionCLIP embedding (512-dim, L2-normalized)
+        quality_score: float      # from score_item_quality (0.0-1.0)
+        cutout_b64: str           # base64 JPEG of bbox crop
+        timestamp: float          # time.monotonic()
+
+    _item_ledger: list = []  # List[LedgerItem]
+
+    # ── Frame embedding pre-filter (Phase 2C) ────────────────────────
+    _last_segmented_frame_embedding: np.ndarray | None = None
+    FRAME_SKIP_THRESHOLD = 0.96  # Cosine sim above this = scene unchanged, skip segmentation
+
+    # ── Stability timeout (Phase 2E) ─────────────────────────────────
+    _idle_cycles = 0
+    STABILITY_THRESHOLD = 5  # 5 cycles × 3s = 15 seconds of no new items
+    _stability_prompted = False
 
     # Minimum grade score (0-100) to consider a frame usable for auto-capture.
     # Uses the same blur + lighting metrics as the photo grading service.
@@ -923,24 +947,31 @@ async def entrypoint(ctx: JobContext):
     # ── Auto-capture loop ─────────────────────────────────────────────
     async def _auto_capture_loop():
         """Runs while auto_mode_enabled is True.
-        Periodically picks the best frame, sends it through the add-item
-        pipeline, and publishes results to the frontend."""
-        nonlocal auto_capture_running
+        Segments the latest frame each cycle (with quality floor + frame embedding pre-filter),
+        accumulates items in the persistent ledger, and publishes results to the frontend."""
+        nonlocal auto_capture_running, _idle_cycles, _stability_prompted, _last_segmented_frame_embedding
         auto_capture_running = True
+        _idle_cycles = 0
+        _stability_prompted = False
+        _last_segmented_frame_embedding = None
         logger.info("🔄 Auto-capture loop started")
 
         CAPTURE_INTERVAL = 3.0  # seconds between capture attempts
-        POST_CAPTURE_COOLDOWN = 1.0  # brief cooldown after a successful capture (dedup handles duplicates)
+        POST_CAPTURE_COOLDOWN = 1.0  # brief cooldown after a successful capture
         MAX_CONCURRENT = 2      # max items processing at once
         _pending: list[asyncio.Task] = []
         first_attempt = True    # Skip initial sleep for instant first capture
 
+        from services.computer_vision.fashion_clip import generate_image_embedding as _clip_embed
+        def _embed_frame(raw: bytes):
+            img = Image.open(io.BytesIO(raw)).convert('RGB')
+            img.thumbnail((512, 512), Image.Resampling.LANCZOS)
+            return _clip_embed(img)
+
         try:
             while auto_mode_enabled:
                 if first_attempt:
-                    # Don't sleep before first capture — respond immediately
                     first_attempt = False
-                    # Brief wait for video buffer to have at least one frame
                     await asyncio.sleep(0.5)
                 else:
                     await asyncio.sleep(CAPTURE_INTERVAL)
@@ -955,18 +986,33 @@ async def entrypoint(ctx: JobContext):
                     logger.info("⏭️ Auto-capture: max concurrent reached, skipping")
                     continue
 
-                frame = await _select_best_frame()
-                if not frame:
+                # 2B: Grab latest frame directly instead of best-of-buffer
+                if not video_frame_buffer:
+                    continue
+                frame_bytes, _ = video_frame_buffer[-1]
+
+                # Quality floor (~25ms) — reject garbage frames
+                grade = _grade_frame(frame_bytes)
+                if grade < MIN_FRAME_GRADE:
+                    logger.info(f"⏭️ Auto-capture: frame below quality floor ({grade:.1f} < {MIN_FRAME_GRADE})")
                     continue
 
-                # Semantic dedup via FashionCLIP handles item-level dedup inside
-                # _auto_capture_frame, so no frame-level hash check needed here.
+                # 2C: Frame embedding pre-filter — skip if scene unchanged
+                frame_embedding = await asyncio.to_thread(_embed_frame, frame_bytes)
+                if frame_embedding is not None and _last_segmented_frame_embedding is not None:
+                    cos_sim = float(np.dot(frame_embedding, _last_segmented_frame_embedding))
+                    if cos_sim > FRAME_SKIP_THRESHOLD:
+                        logger.info(f"⏭️ Auto-capture: scene unchanged (cosine={cos_sim:.3f}), skipping segmentation")
+                        # Still count as idle for stability timeout
+                        _idle_cycles += 1
+                        if _idle_cycles >= STABILITY_THRESHOLD and not _stability_prompted:
+                            await _notify_stability()
+                        continue
 
                 # Launch background capture task
-                task = asyncio.create_task(_auto_capture_frame(frame))
+                task = asyncio.create_task(_auto_capture_frame(frame_bytes, frame_embedding))
                 _pending.append(task)
 
-                # Brief cooldown after capture (semantic dedup handles true duplicates)
                 await asyncio.sleep(POST_CAPTURE_COOLDOWN)
 
         except asyncio.CancelledError:
@@ -974,18 +1020,18 @@ async def entrypoint(ctx: JobContext):
         except Exception as e:
             logger.error(f"❌ Auto-capture loop error: {e}")
         finally:
-            # Wait for pending tasks to finish
             if _pending:
                 logger.info(f"⏳ Waiting for {len(_pending)} pending auto-capture tasks...")
                 await asyncio.gather(*_pending, return_exceptions=True)
             auto_capture_running = False
             logger.info("🛑 Auto-capture loop stopped")
 
-            # Send summary to frontend
+            # Send summary from ledger
+            ledger_count = len(_item_ledger)
             summary = {
                 'type': 'auto_capture_summary',
-                'total_added': len(auto_captured_items),
-                'items': auto_captured_items,
+                'total_added': ledger_count,
+                'items': [{'capture_id': li.item_id, 'category': li.category} for li in _item_ledger],
             }
             try:
                 await ctx.room.local_participant.publish_data(
@@ -994,20 +1040,40 @@ async def entrypoint(ctx: JobContext):
             except Exception:
                 pass
 
-            # Voice summary
-            count = len(auto_captured_items)
-            if count > 0:
-                await say(f"I captured {count} {'photo' if count == 1 else 'photos'}. You can review them on screen and add them to your closet.")
+            if ledger_count > 0:
+                await say(f"I captured {ledger_count} {'item' if ledger_count == 1 else 'items'}. You can review them on screen and add them to your closet.")
             else:
                 await say("I didn't catch any items that time. Try holding items up a bit longer next time.")
 
-    async def _auto_capture_frame(frame_bytes: bytes):
-        """Segment frame to detect clothing, bbox crop for preview, dedup via FashionCLIP."""
-        from services.computer_vision.clothing_segmentor_fashn import segment_with_fallback
+    async def _notify_stability():
+        """Send stability signal when no new items detected for STABILITY_THRESHOLD cycles."""
+        nonlocal _stability_prompted
+        _stability_prompted = True
+        ledger_count = len(_item_ledger)
+        stable_payload = {
+            'type': 'auto_capture_stable',
+            'item_count': ledger_count,
+        }
+        try:
+            await ctx.room.local_participant.publish_data(
+                json.dumps(stable_payload).encode('utf-8'),
+                reliable=True)
+        except Exception:
+            pass
+        if ledger_count > 0:
+            await say(f"I see {ledger_count} {'item' if ledger_count == 1 else 'items'} so far. Want to add them to your closet?")
+        logger.info(f"🔔 Stability timeout: {ledger_count} items, prompted user")
+
+    async def _auto_capture_frame(frame_bytes: bytes, frame_embedding: np.ndarray | None = None):
+        """Segment frame to detect clothing, bbox crop for preview, dedup via FashionCLIP.
+        Uses persistent item ledger with replace-if-better logic."""
+        nonlocal _last_segmented_frame_embedding, _idle_cycles, _stability_prompted
+        from services.computer_vision.clothing_segmentor_fashn import segment_with_fallback, score_item_quality
         from services.computer_vision.fashion_clip import generate_image_embedding
+        import cv2 as _cv2
 
         try:
-            # Step 1: Segment the frame to detect clothing items + bounding boxes
+            # Step 1: Segment the frame
             def _segment_frame(raw: bytes):
                 img = Image.open(io.BytesIO(raw)).convert('RGB')
                 img.thumbnail((800, 800), Image.Resampling.LANCZOS)
@@ -1015,67 +1081,129 @@ async def entrypoint(ctx: JobContext):
                 fallback = mira_controller.fallback_segmentor
                 if segmentor is None:
                     logger.warning("Segmentor not loaded, skipping frame")
-                    return None, None
+                    return None, None, None
                 items, metadata = segment_with_fallback(img, segmentor, fallback)
-                return items, img
+                # Also compute grayscale for quality scoring
+                frame_gray = _cv2.cvtColor(np.array(img), _cv2.COLOR_RGB2GRAY)
+                return items, img, frame_gray
 
-            seg_items, pil_img = await asyncio.to_thread(_segment_frame, frame_bytes)
+            seg_items, pil_img, frame_gray = await asyncio.to_thread(_segment_frame, frame_bytes)
             if not seg_items:
                 logger.info("⏭️ Auto-capture: no clothing items segmented in frame")
+                _idle_cycles += 1
+                if _idle_cycles >= STABILITY_THRESHOLD and not _stability_prompted:
+                    await _notify_stability()
                 return
 
-            logger.info(f"🔍 Auto-capture: segmented {len(seg_items)} items: {[i.category for i in seg_items]}")
+            # Update frame embedding after successful segmentation
+            if frame_embedding is not None:
+                _last_segmented_frame_embedding = frame_embedding
 
-            # Step 2: For each item, bbox crop → embed → dedup → send
+            logger.info(f"🔍 Auto-capture: segmented {len(seg_items)} items: {[i.category for i in seg_items]}")
+            frame_shape = frame_gray.shape[:2]
+
+            # Step 2: For each item, bbox crop → quality score → embed → dedup/replace → send
             new_items_sent = 0
+            replacements = 0
+            QUALITY_REPLACE_DELTA = 0.1  # Minimum improvement to replace existing item
+
             for seg_item in seg_items:
                 try:
-                    # Crop bbox region from original frame (no mask — clean rectangle)
-                    def _crop_and_encode(item, img):
+                    def _crop_embed_score(item, img, gray, shape):
                         x1, y1, x2, y2 = item.bbox
                         # Add 10% padding around bbox for context
                         w, h = x2 - x1, y2 - y1
                         pad_x, pad_y = int(w * 0.1), int(h * 0.1)
-                        x1 = max(0, x1 - pad_x)
-                        y1 = max(0, y1 - pad_y)
-                        x2 = min(img.width, x2 + pad_x)
-                        y2 = min(img.height, y2 + pad_y)
-                        crop = img.crop((x1, y1, x2, y2))
+                        x1p = max(0, x1 - pad_x)
+                        y1p = max(0, y1 - pad_y)
+                        x2p = min(img.width, x2 + pad_x)
+                        y2p = min(img.height, y2 + pad_y)
+                        crop = img.crop((x1p, y1p, x2p, y2p))
                         # Generate CLIP embedding from bbox crop
                         embedding = generate_image_embedding(crop)
+                        # Quality score
+                        quality = score_item_quality(item.mask, gray, item.bbox, shape)
                         # Encode crop as JPEG for frontend preview
                         preview = crop.copy()
                         preview.thumbnail((512, 512), Image.Resampling.LANCZOS)
                         buf = io.BytesIO()
                         preview.save(buf, format='JPEG', quality=80)
                         crop_b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
-                        return embedding, crop_b64
+                        return embedding, crop_b64, quality
 
-                    embedding, cutout_b64 = await asyncio.to_thread(
-                        _crop_and_encode, seg_item, pil_img
+                    embedding, cutout_b64, quality = await asyncio.to_thread(
+                        _crop_embed_score, seg_item, pil_img, frame_gray, frame_shape
                     )
 
-                    # Step 3: Semantic dedup — check against captured embeddings
-                    is_dup = False
-                    for prev_emb, prev_cat in _captured_embeddings:
-                        cos_sim = float(np.dot(embedding, prev_emb))  # Both L2-normalized
-                        if cos_sim >= SEMANTIC_DEDUP_THRESHOLD:
+                    # Step 3: Dedup against ledger with replace-if-better
+                    matched_idx = None
+                    best_cos_sim = 0.0
+                    for idx, ledger_item in enumerate(_item_ledger):
+                        cos_sim = float(np.dot(embedding, ledger_item.embedding))
+                        if cos_sim >= SEMANTIC_DEDUP_THRESHOLD and cos_sim > best_cos_sim:
+                            best_cos_sim = cos_sim
+                            matched_idx = idx
+
+                    if matched_idx is not None:
+                        # Existing item — check if this version is meaningfully better
+                        old_item = _item_ledger[matched_idx]
+                        if quality - old_item.quality_score > QUALITY_REPLACE_DELTA:
+                            # Replace with better version
+                            new_id = f"auto-{seg_item.category}-{int(time.monotonic() * 1000)}"
+                            old_id = old_item.item_id
+
+                            _item_ledger[matched_idx] = LedgerItem(
+                                item_id=new_id,
+                                category=seg_item.category,
+                                embedding=embedding,
+                                quality_score=quality,
+                                cutout_b64=cutout_b64,
+                                timestamp=time.monotonic(),
+                            )
+                            # Also update legacy embeddings list
+                            for ei, (prev_emb, prev_cat) in enumerate(_captured_embeddings):
+                                if float(np.dot(embedding, prev_emb)) >= SEMANTIC_DEDUP_THRESHOLD:
+                                    _captured_embeddings[ei] = (embedding, seg_item.category)
+                                    break
+
+                            # Notify frontend to replace
+                            replace_payload = {
+                                'type': 'auto_capture_replace',
+                                'old_item_id': old_id,
+                                'capture_id': new_id,
+                                'image': cutout_b64,
+                                'category': seg_item.category,
+                            }
+                            await asyncio.wait_for(
+                                ctx.room.local_participant.publish_data(
+                                    json.dumps(replace_payload).encode('utf-8'), reliable=True),
+                                timeout=5.0
+                            )
+                            replacements += 1
+                            logger.info(
+                                f"🔄 Replaced {seg_item.category} in ledger "
+                                f"(quality {old_item.quality_score:.2f} → {quality:.2f})"
+                            )
+                        else:
                             logger.info(
                                 f"⏭️ Skipping duplicate {seg_item.category} "
-                                f"(cosine={cos_sim:.3f} vs {prev_cat})"
+                                f"(cosine={best_cos_sim:.3f}, quality delta={quality - old_item.quality_score:.2f})"
                             )
-                            is_dup = True
-                            break
-
-                    if is_dup:
                         continue
 
-                    # Step 4: New item — store embedding and send to frontend
-                    _captured_embeddings.append((embedding, seg_item.category))
-
+                    # Step 4: New item — add to ledger and send to frontend
                     capture_id = f"auto-{seg_item.category}-{int(time.monotonic() * 1000)}"
 
-                    # Send cutout preview first (smaller, for filmstrip)
+                    _item_ledger.append(LedgerItem(
+                        item_id=capture_id,
+                        category=seg_item.category,
+                        embedding=embedding,
+                        quality_score=quality,
+                        cutout_b64=cutout_b64,
+                        timestamp=time.monotonic(),
+                    ))
+                    _captured_embeddings.append((embedding, seg_item.category))
+
                     photo_payload = {
                         'type': 'auto_capture_photo',
                         'capture_id': capture_id,
@@ -1087,7 +1215,7 @@ async def entrypoint(ctx: JobContext):
                     payload_json = json.dumps(photo_payload)
                     logger.info(
                         f"📤 Sending segmented {seg_item.category} cutout to frontend "
-                        f"({len(payload_json) // 1024} KB)"
+                        f"({len(payload_json) // 1024} KB, quality={quality:.2f})"
                     )
                     await asyncio.wait_for(
                         ctx.room.local_participant.publish_data(
@@ -1096,13 +1224,20 @@ async def entrypoint(ctx: JobContext):
                     )
 
                     new_items_sent += 1
-                    logger.info(f"✅ Sent {seg_item.category} cutout to frontend")
+                    logger.info(f"✅ Sent {seg_item.category} cutout to frontend (ledger: {len(_item_ledger)} items)")
 
                 except Exception as e:
                     logger.error(f"❌ Failed to process segmented item {seg_item.category}: {e}")
 
-            if new_items_sent > 0:
-                logger.info(f"📸 Auto-capture: sent {new_items_sent} new items from this frame")
+            # Update stability tracking
+            if new_items_sent > 0 or replacements > 0:
+                _idle_cycles = 0
+                _stability_prompted = False
+                logger.info(f"📸 Auto-capture: {new_items_sent} new, {replacements} replaced from this frame")
+            else:
+                _idle_cycles += 1
+                if _idle_cycles >= STABILITY_THRESHOLD and not _stability_prompted:
+                    await _notify_stability()
 
         except Exception as e:
             logger.error(f"❌ Auto-capture frame failed: {e}")
@@ -1145,7 +1280,7 @@ async def entrypoint(ctx: JobContext):
 
     async def _start_auto_capture():
         """Start the auto-capture loop if not already running."""
-        nonlocal _auto_capture_task
+        nonlocal _auto_capture_task, _idle_cycles, _stability_prompted
         # If a previous task is still winding down (cancelled but not done),
         # wait for it to finish before starting a new one.
         if _auto_capture_task and not _auto_capture_task.done():
@@ -1159,6 +1294,9 @@ async def entrypoint(ctx: JobContext):
         auto_captured_items.clear()
         _recent_frame_hashes.clear()
         _captured_embeddings.clear()
+        _item_ledger.clear()
+        _idle_cycles = 0
+        _stability_prompted = False
         # Models should already be pre-warmed at agent startup.
         # Wait for in-progress warmup, or trigger if it never started.
         if _cv_warmup_in_progress:

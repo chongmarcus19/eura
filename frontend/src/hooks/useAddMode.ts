@@ -84,6 +84,7 @@ export interface UseAddModeReturn {
   addPhotoFromBase64: (base64Image: string, originalBase64?: string, captureId?: string) => void;
   updateOriginal: (captureId: string, originalBase64: string) => void;
   updateOriginalFromUri: (captureId: string, originalUri: string) => void;
+  replacePhoto: (oldCaptureId: string, newBase64: string, newCaptureId: string) => void;
   removePhoto: (id: string) => void;
   commitPhotos: () => void;
   getPhotosBase64: () => Promise<{ photos: { uri: string; base64: string }[]; skipped: number }>;
@@ -108,7 +109,9 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     status: 'processing',
   });
 
-  const canCapture = photos.length < MAX_PHOTOS && !backgroundProcessing.isActive;
+  // Only count manual photos (no captureId) against the limit — auto-captured items are unlimited
+  const manualPhotoCount = photos.filter((p) => !p.captureId).length;
+  const canCapture = manualPhotoCount < MAX_PHOTOS && !backgroundProcessing.isActive;
 
   const addPhoto = useCallback((uri: string) => {
     const photoId = `photo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -256,6 +259,45 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
       )
     );
     console.log(`[AddMode] Set native snapshot original for ${captureId}`);
+  }, []);
+
+  const replacePhoto = useCallback((oldCaptureId: string, newBase64: string, newCaptureId: string) => {
+    const isPng = newBase64.startsWith('iVBOR');
+    const ext = isPng ? 'png' : 'jpg';
+    const newPhotoId = `auto-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const tempUri = `${FileSystem.cacheDirectory}${newPhotoId}.${ext}`;
+
+    (async () => {
+      try {
+        await FileSystem.writeAsStringAsync(tempUri, newBase64, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+
+        setPhotos((prev) => {
+          const idx = prev.findIndex((p) => p.captureId === oldCaptureId);
+          if (idx === -1) {
+            console.warn(`[AddMode] replacePhoto: could not find captureId=${oldCaptureId}`);
+            return prev;
+          }
+          const oldPhoto = prev[idx];
+          // Delete old temp file
+          FileSystem.deleteAsync(oldPhoto.uri, { idempotent: true }).catch(() => {});
+
+          const updated = [...prev];
+          updated[idx] = {
+            ...oldPhoto,
+            id: newPhotoId,
+            captureId: newCaptureId,
+            uri: tempUri,
+            isGrading: false,
+          };
+          return updated;
+        });
+        console.log(`[AddMode] Replaced ${oldCaptureId} → ${newCaptureId}`);
+      } catch (err) {
+        console.warn('Failed to replace photo:', err);
+      }
+    })();
   }, []);
 
   const removePhoto = useCallback((id: string) => {
@@ -406,6 +448,7 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     addPhotoFromBase64,
     updateOriginal,
     updateOriginalFromUri,
+    replacePhoto,
     removePhoto,
     commitPhotos,
     getPhotosBase64,
