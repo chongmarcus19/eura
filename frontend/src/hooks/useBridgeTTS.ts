@@ -49,22 +49,25 @@ export function useBridgeTTS() {
       // Fetch TTS audio from backend
       const audioDataUri = await synthesizeBridgeTTS(text);
 
-      // Create and play sound
+      // Create sound without status callback first, then attach it
+      // This avoids a race where the callback fires before soundRef is set
       const { sound } = await Audio.Sound.createAsync(
         { uri: audioDataUri },
         { shouldPlay: true, volume: 1.0 },
-        (status) => {
-          if (status.isLoaded && status.didJustFinish) {
-            setIsSpeaking(false);
-            sound.unloadAsync().catch(() => {});
-            if (soundRef.current === sound) {
-              soundRef.current = null;
-            }
-          }
-        }
       );
 
       soundRef.current = sound;
+
+      // Now attach the playback status callback (soundRef is set)
+      sound.setOnPlaybackStatusUpdate((status) => {
+        if (status.isLoaded && status.didJustFinish) {
+          setIsSpeaking(false);
+          sound.unloadAsync().catch(() => {});
+          if (soundRef.current === sound) {
+            soundRef.current = null;
+          }
+        }
+      });
     } catch (error) {
       // Graceful degradation — bridge works without voice
       console.warn('[BridgeTTS] Failed to play TTS:', error);

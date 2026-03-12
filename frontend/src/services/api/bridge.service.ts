@@ -107,11 +107,16 @@ export async function getColorPalette(): Promise<ColorPalette> {
  * FileReader is not available in React Native — we use base64 encoding instead.
  */
 export async function synthesizeBridgeTTS(text: string): Promise<string> {
+  const token = getAccessToken();
+  if (!token) {
+    throw new Error('TTS request failed: not authenticated');
+  }
+
   const response = await fetch(`${API_BASE_URL}${BRIDGE_API}/tts`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${getAccessToken()}`,
+      Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({ text }),
   });
@@ -121,13 +126,16 @@ export async function synthesizeBridgeTTS(text: string): Promise<string> {
   }
 
   // Convert response to base64 via arraybuffer (RN-compatible, no FileReader)
+  // Process in chunks to avoid O(n²) string concatenation
   const arrayBuffer = await response.arrayBuffer();
   const bytes = new Uint8Array(arrayBuffer);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  const CHUNK_SIZE = 8192;
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
+    const slice = bytes.subarray(i, Math.min(i + CHUNK_SIZE, bytes.length));
+    chunks.push(String.fromCharCode(...slice));
   }
-  const base64 = btoa(binary);
+  const base64 = btoa(chunks.join(''));
 
   // Write to cache file for expo-av playback
   const filename = `bridge_tts_${Date.now()}.mp3`;

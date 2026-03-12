@@ -39,8 +39,10 @@ const SMALL_LAYERS = new Set(['feet', 'accent']);
 
 function sortByLayer(items: BridgeOutfitItem[]): BridgeOutfitItem[] {
   return [...items].sort((a, b) => {
-    const aIdx = LAYER_ORDER.indexOf(a.layer_position) ?? 99;
-    const bIdx = LAYER_ORDER.indexOf(b.layer_position) ?? 99;
+    const aRaw = LAYER_ORDER.indexOf(a.layer_position);
+    const bRaw = LAYER_ORDER.indexOf(b.layer_position);
+    const aIdx = aRaw === -1 ? 99 : aRaw;
+    const bIdx = bRaw === -1 ? 99 : bRaw;
     return aIdx - bIdx;
   });
 }
@@ -128,7 +130,7 @@ function ItemTile({
             source={{
               uri: imageUrl,
               headers: {
-                Authorization: `Bearer ${getAccessToken()}`,
+                Authorization: `Bearer ${getAccessToken() ?? ''}`,
               },
             }}
             style={{ width: tileSize.width, height: tileSize.height }}

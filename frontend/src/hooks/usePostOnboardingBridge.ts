@@ -253,6 +253,7 @@ export function usePostOnboardingBridge(
 
   // Collage
   const [showCollage, setShowCollage] = useState(false);
+  const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Return visit
   const [closetCount, setClosetCount] = useState(0);
@@ -356,7 +357,10 @@ export function usePostOnboardingBridge(
     }
 
     init();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Mount-only
 
@@ -540,8 +544,11 @@ export function usePostOnboardingBridge(
     const msg = "Love it — let me put this together for you.";
     setEuraComment(msg);
     ttsSpeak(msg);
+    // Clear any previous commit timer
+    if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
     // Auto-advance to handoff after collage has time to render (~5s)
-    setTimeout(() => {
+    commitTimerRef.current = setTimeout(() => {
+      commitTimerRef.current = null;
       const handoffMsg = HANDOFF_LINE;
       setEuraComment(handoffMsg);
       ttsSpeak(handoffMsg);

@@ -494,7 +494,7 @@ async def get_bridge_item_image(
 # ---------------------------------------------------------------------------
 
 class BridgeTTSRequest(BaseModel):
-    text: str = Field(..., max_length=1000)
+    text: str = Field(..., min_length=1, max_length=1000)
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -521,16 +521,30 @@ async def bridge_tts(
             detail="Too many TTS requests",
         )
 
+    # Strip whitespace — min_length=1 catches empty strings but not " "
+    clean_text = request.text.strip()
+    if not clean_text:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Text must not be empty or whitespace-only",
+        )
+
     try:
         from openai import OpenAI
 
         client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-        response = client.audio.speech.create(
-            model="tts-1",
-            voice="nova",
-            input=request.text,
-            response_format="mp3",
-            speed=0.95,
+
+        # OpenAI TTS is synchronous — run in executor to avoid blocking the event loop
+        loop = asyncio.get_event_loop()
+        response = await loop.run_in_executor(
+            None,
+            lambda: client.audio.speech.create(
+                model="tts-1",
+                voice="nova",
+                input=clean_text,
+                response_format="mp3",
+                speed=0.95,
+            ),
         )
 
         audio_bytes = response.content
