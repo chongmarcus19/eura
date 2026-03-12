@@ -161,30 +161,16 @@ async function request<T>(
 
       // Handle 401 Unauthorized - token might be expired
       if (error.response.status === 401 && requireAuth) {
-        // If no refresh in flight, start one; otherwise piggyback on it.
-        // refreshPromise is shared: all concurrent 401s await the same
-        // promise, which resolves with the new token or rejects on failure.
+        // Single refresh attempt — uses the shared mutex in refreshAccessToken()
+        // to prevent races between concurrent 401s and proactive refreshes.
         if (!refreshPromise) {
           refreshPromise = (async () => {
-            const refreshTokenValue = await getSecureItem(STORAGE_KEYS.REFRESH_TOKEN);
-            if (!refreshTokenValue) {
-              await clearTokens();
-              throw new ApiError('Authentication required', 401, 'AUTH_REQUIRED');
+            const { refreshAccessToken } = await import('./auth.service');
+            const ok = await refreshAccessToken();
+            if (!ok) {
+              throw new ApiError('Session expired. Please log in again.', 401, 'AUTH_SESSION_EXPIRED');
             }
-
-            const refreshResponse = await axiosClient.post('/auth/refresh', {
-              refreshToken: refreshTokenValue,
-            });
-
-            const tokens = refreshResponse.data?.data || refreshResponse.data;
-
-            if (!tokens.accessToken || !tokens.refreshToken) {
-              await clearTokens();
-              throw new ApiError('Token refresh failed', 401, 'AUTH_REFRESH_FAILED');
-            }
-
-            await setTokens(tokens.accessToken, tokens.refreshToken);
-            return tokens.accessToken as string;
+            return getAccessToken()!;
           })().finally(() => {
             refreshPromise = null;
           });
@@ -247,6 +233,10 @@ export const http = {
       headers: { 'Content-Type': 'multipart/form-data' },
       requireAuth,
     }),
+
+  /** POST with explicit headers (e.g. manual Authorization). */
+  postWithHeaders: <T>(endpoint: string, body: any, headers: Record<string, string>, requireAuth = true) =>
+    request<T>('POST', endpoint, { body, headers, requireAuth }),
 
   put: <T>(endpoint: string, body?: any, requireAuth = true) =>
     request<T>('PUT', endpoint, { body, requireAuth }),

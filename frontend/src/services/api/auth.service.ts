@@ -80,9 +80,18 @@ export async function login(data: LoginRequest): Promise<AuthResponse> {
  */
 export async function logout(): Promise<void> {
   try {
-    await http.post('/auth/logout', {});
-  } catch (error) {
-    // Ignore errors on logout
+    // Send the token manually via postWithHeaders, with requireAuth=false
+    // so a 401 does NOT trigger the refresh interceptor. If the token is
+    // already expired the server call simply fails — that's fine.
+    // Without this, an expired-token logout triggers refresh → revokes the
+    // freshly-issued token → next login's refresh token is dead on arrival.
+    const token = getAccessToken();
+    if (token) {
+      await http.postWithHeaders('/auth/logout', {},
+        { Authorization: `Bearer ${token}` }, false);
+    }
+  } catch {
+    // Best-effort — clearing local tokens is what matters
   } finally {
     await clearTokens();
   }
@@ -116,31 +125,46 @@ export async function updateStyleProfile(styleProfile: StyleProfile): Promise<St
 /**
  * Refresh access token using refresh token
  */
+// Single in-flight refresh promise — shared between proactive refresh
+// (ensureValidToken) and reactive refresh (client.ts 401 handler) to
+// prevent double-refresh races that revoke the just-issued token.
+let _proactiveRefreshPromise: Promise<boolean> | null = null;
+
 export async function refreshAccessToken(): Promise<boolean> {
-  try {
-    const refreshTokenValue = await getSecureItem(STORAGE_KEYS.REFRESH_TOKEN);
-    if (!refreshTokenValue) {
+  // Deduplicate: if a refresh is already in flight, piggyback on it.
+  if (_proactiveRefreshPromise) return _proactiveRefreshPromise;
+
+  _proactiveRefreshPromise = (async () => {
+    try {
+      const refreshTokenValue = await getSecureItem(STORAGE_KEYS.REFRESH_TOKEN);
+      if (!refreshTokenValue) {
+        return false;
+      }
+
+      const response = await http.post<AuthResponse>(
+        '/auth/refresh',
+        { refreshToken: refreshTokenValue },
+        false
+      );
+
+      // Save new tokens
+      await setTokens(response.accessToken, response.refreshToken);
+      if (response.user) {
+        await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(response.user));
+      }
+
+      return true;
+    } catch (error) {
+      console.error('Failed to refresh token:', error);
+      await clearTokens();
       return false;
     }
+  })();
 
-    const response = await http.post<AuthResponse>(
-      '/auth/refresh',
-      { refreshToken: refreshTokenValue },
-      false
-    );
-
-    // Save new tokens
-    await setTokens(response.accessToken, response.refreshToken);
-    if (response.user) {
-      await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(response.user));
-    }
-
-    return true;
-  } catch (error) {
-    console.error('Failed to refresh token:', error);
-    // Clear invalid tokens
-    await clearTokens();
-    return false;
+  try {
+    return await _proactiveRefreshPromise;
+  } finally {
+    _proactiveRefreshPromise = null;
   }
 }
 

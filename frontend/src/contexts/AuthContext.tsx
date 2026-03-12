@@ -144,6 +144,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     try {
       await authService.logout();
+      await AsyncStorage.removeItem('hasCompletedOnboarding');
+      setHasCompletedOnboardingState(false);
       resetPrefetch();
       setUser(null);
     } catch (err: any) {
