@@ -435,12 +435,16 @@ async def swap_bridge_item(
 async def get_bridge_item_image(
     item_id: str,
     token: str = Query(None),
+    transparent: bool = Query(False),
     request: Request = None,
 ):
     """
     Get the display image for a mock closet item.
     Only serves items belonging to the mock closet user — prevents
     bypassing ownership checks on real user items.
+
+    ?transparent=true → returns original PNG with transparent background
+    (for editorial outfit card rendering on dark backgrounds).
     """
     # Authenticate
     current_user = None
@@ -466,8 +470,190 @@ async def get_bridge_item_image(
     if str(item["user_id"]) != MOCK_CLOSET_USER_ID:
         raise HTTPException(status_code=403, detail="Access denied")
 
-    image_data = db.get_item_display_image(item_id) or db.get_item_image(item_id)
+    if transparent:
+        # Serve original segmented PNG (transparent background from rembg)
+        image_data = db.get_item_image(item_id)
+        media_type = "image/png"
+    else:
+        # Serve display image (JPEG with dark blurred background) or fallback
+        image_data = db.get_item_display_image(item_id) or db.get_item_image(item_id)
+        media_type = "image/jpeg"
+
     if not image_data:
         raise HTTPException(status_code=404, detail="Image not found")
 
-    return Response(content=bytes(image_data), media_type="image/jpeg")
+    return Response(content=bytes(image_data), media_type=media_type)
+
+
+# ---------------------------------------------------------------------------
+# TTS endpoint — synthesize Eura's voice for bridge text
+# ---------------------------------------------------------------------------
+
+class BridgeTTSRequest(BaseModel):
+    text: str = Field(..., max_length=1000)
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+@router.post("/tts")
+async def bridge_tts(
+    request: BridgeTTSRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Synthesize speech for bridge text using OpenAI TTS (nova voice).
+    Returns MP3 audio bytes. Used for style read and Eura comments
+    during the post-onboarding bridge.
+    """
+    user_id = current_user["user_id"]
+
+    # Rate limit: 30 per minute
+    is_limited, _, _ = rate_limiter.is_rate_limited(
+        f"bridge_tts:{user_id}", limit=30, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many TTS requests",
+        )
+
+    try:
+        from openai import OpenAI
+
+        client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+        response = client.audio.speech.create(
+            model="tts-1",
+            voice="nova",
+            input=request.text,
+            response_format="mp3",
+            speed=0.95,
+        )
+
+        audio_bytes = response.content
+        logger.info(
+            f"[BRIDGE:{user_id[:8]}] TTS generated {len(audio_bytes)} bytes "
+            f"for {len(request.text)} chars"
+        )
+
+        return Response(content=audio_bytes, media_type="audio/mpeg")
+
+    except Exception as e:
+        logger.error(f"[BRIDGE:{user_id[:8]}] TTS error: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="TTS generation failed",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Collage / visualization endpoint — dress a mannequin with bridge outfit
+# ---------------------------------------------------------------------------
+
+class BridgeVisualizeRequest(BaseModel):
+    item_ids: List[str] = Field(alias="itemIds")
+    gender: str = "menswear"
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+@router.post("/visualize")
+async def visualize_bridge_outfit(
+    request: BridgeVisualizeRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Generate a mannequin visualization of a bridge outfit.
+    Uses mock closet item images + Gemini to composite garments onto a mannequin.
+    Returns base64 image data.
+    """
+    import base64
+
+    user_id = current_user["user_id"]
+
+    # Rate limit: 5 per minute (Gemini is expensive)
+    is_limited, _, _ = rate_limiter.is_rate_limited(
+        f"bridge_viz:{user_id}", limit=5, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many visualization requests",
+        )
+
+    try:
+        items_data = []
+        category_mapping = {
+            "top": "top", "pants": "pants", "dress": "dress",
+            "outerwear": "outerwear", "shoes": "shoes",
+            "accessories": "accessories", "skirt": "skirt", "shorts": "pants",
+        }
+
+        for item_id in request.item_ids:
+            item = db.get_item(item_id)
+            if not item:
+                continue
+
+            # Only mock closet items
+            if str(item["user_id"]) != MOCK_CLOSET_USER_ID:
+                continue
+
+            # Use raw segmented image (PNG with transparency) for best compositing
+            image_bytes = db.get_item_image(item_id)
+            if not image_bytes:
+                image_bytes = db.get_item_display_image(item_id)
+            if not image_bytes:
+                continue
+
+            image_base64 = base64.b64encode(bytes(image_bytes)).decode("utf-8")
+            category = item.get("category", "top")
+            mapped = category_mapping.get(category.lower(), "top")
+            items_data.append({"image": image_base64, "category": mapped})
+
+        if not items_data:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No valid items found for visualization",
+            )
+
+        # Determine mannequin gender
+        mannequin_gender = "female" if request.gender == "womenswear" else "male"
+
+        logger.info(
+            f"[BRIDGE:{user_id[:8]}] Visualizing {len(items_data)} items, "
+            f"mannequin={mannequin_gender}"
+        )
+
+        from methods.visualization import visualize_outfit
+
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(
+            None,
+            lambda: visualize_outfit(
+                garment_images=items_data,
+                mannequin_gender=mannequin_gender,
+            ),
+        )
+
+        if not result.get("success"):
+            logger.error(f"[BRIDGE:{user_id[:8]}] Visualization failed: {result.get('error')}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=result.get("error", "Visualization failed"),
+            )
+
+        logger.info(f"[BRIDGE:{user_id[:8]}] Visualization complete")
+        return {
+            "success": True,
+            "data": {
+                "image": result["image"],  # base64 string
+            },
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[BRIDGE:{user_id[:8]}] Visualization error: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Bridge visualization failed",
+        )

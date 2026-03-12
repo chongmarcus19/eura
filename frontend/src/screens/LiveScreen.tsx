@@ -39,6 +39,7 @@ import { BridgeOutfitCard } from '../components/BridgeOutfitCard';
 import { BridgeHandoff } from '../components/BridgeHandoff';
 import { BridgeItemComment } from '../components/BridgeItemComment';
 import { BridgeOutcomePrompt } from '../components/BridgeOutcomePrompt';
+import { BridgeCollage } from '../components/BridgeCollage';
 // import { BridgeGentlePrompt } from '../components/BridgeGentlePrompt'; // disabled until UI polish
 
 interface Message {
@@ -1091,16 +1092,24 @@ export function LiveScreen() {
               {/* Beat 1-2: Outfit Card (first_outfit + iterating) */}
               {(bridge.phase === 'first_outfit' || bridge.phase === 'iterating') && bridge.currentOutfit && (
                 <View className="flex-1 justify-center">
-                  <BridgeOutfitCard
-                    items={bridge.currentOutfit.items}
-                    euraComment={bridge.euraComment}
-                    swappingItemId={bridge.swappingItemId}
-                    isRegenerating={bridge.isRegenerating}
-                    currentOccasion={bridge.currentOccasion}
-                    interactionCount={bridge.interactionCount}
-                    onSwapItem={bridge.handleSwapItem}
-                    onChangeScenario={bridge.handleChangeScenario}
-                  />
+                  {bridge.showCollage ? (
+                    <BridgeCollage
+                      itemIds={bridge.currentOutfit.items.map(i => i.id)}
+                      gender={bridgeParams.gender || 'menswear'}
+                    />
+                  ) : (
+                    <BridgeOutfitCard
+                      items={bridge.currentOutfit.items}
+                      euraComment={bridge.euraComment}
+                      swappingItemId={bridge.swappingItemId}
+                      isRegenerating={bridge.isRegenerating}
+                      currentOccasion={bridge.currentOccasion}
+                      interactionCount={bridge.interactionCount}
+                      onSwapItem={bridge.handleSwapItem}
+                      onChangeScenario={bridge.handleChangeScenario}
+                      onCommitLook={bridge.handleCommitLook}
+                    />
+                  )}
                 </View>
               )}
 

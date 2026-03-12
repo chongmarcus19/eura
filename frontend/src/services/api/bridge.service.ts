@@ -98,10 +98,54 @@ export async function getColorPalette(): Promise<ColorPalette> {
   return http.get<ColorPalette>('/profile/color-palette');
 }
 
+/**
+ * Synthesize TTS audio for bridge text using Eura's voice (OpenAI nova).
+ * Returns an audio URL that can be played via expo-av.
+ */
+export async function synthesizeBridgeTTS(text: string): Promise<string> {
+  const { API_BASE_URL } = require('./config');
+  const { getAccessToken } = require('./client');
+
+  const response = await fetch(`${API_BASE_URL}${BRIDGE_API}/tts`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${getAccessToken()}`,
+    },
+    body: JSON.stringify({ text }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`TTS request failed: ${response.status}`);
+  }
+
+  // Convert response to blob URL for expo-av playback
+  const blob = await response.blob();
+  const reader = new FileReader();
+  return new Promise((resolve, reject) => {
+    reader.onloadend = () => resolve(reader.result as string);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * Generate a mannequin visualization (collage) of the current bridge outfit.
+ * Returns base64 image string.
+ */
+export async function visualizeBridgeOutfit(params: {
+  itemIds: string[];
+  gender: string;
+}): Promise<{ image: string }> {
+  return http.post<{ image: string }>(`${BRIDGE_API}/visualize`, params);
+}
+
 export const bridgeService = {
   generateBridgeOutfit,
   swapBridgeItem,
   getColorPalette,
+  synthesizeBridgeTTS,
+  visualizeBridgeOutfit,
   setPreGeneratedOutfit,
   consumePreGeneratedOutfit,
 };

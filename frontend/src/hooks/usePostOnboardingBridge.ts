@@ -23,6 +23,7 @@ import {
 import { getClosetCount } from '../services/api/closet.service';
 import { generateOutfit, recordOutcome } from '../services/api/outfit.service';
 import type { ClothingItem } from '../services/api/types';
+import { useBridgeTTS } from './useBridgeTTS';
 
 // --- Phase types ---
 
@@ -63,10 +64,12 @@ export interface UsePostOnboardingBridgeReturn {
   realOutfit: any | null;
   realOutfitScore: number | null;
   currentOccasion: string;
+  showCollage: boolean;
 
   // Actions
   handleSwapItem: (itemId: string) => Promise<void>;
   handleChangeScenario: (occasion: string) => Promise<void>;
+  handleCommitLook: () => void;
   advance: () => void;
   enterAddMode: () => void;
   skipToLater: () => void;
@@ -247,9 +250,15 @@ export function usePostOnboardingBridge(
   const [realOutfit, setRealOutfit] = useState<any>(null);
   const [realOutfitScore, setRealOutfitScore] = useState<number | null>(null);
 
+  // Collage
+  const [showCollage, setShowCollage] = useState(false);
+
   // Return visit
   const [closetCount, setClosetCount] = useState(0);
   const [gentlePrompt, setGentlePrompt] = useState<string | null>(null);
+
+  // TTS — Eura's voice during bridge
+  const { speak: ttsSpeak, stop: ttsStop } = useBridgeTTS();
 
   // --- Initialization ---
   useEffect(() => {
@@ -350,6 +359,17 @@ export function usePostOnboardingBridge(
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Mount-only
 
+  // --- TTS: speak style read when phase enters style_read ---
+  useEffect(() => {
+    if (phase === 'style_read' && styleRead) {
+      ttsSpeak(styleRead);
+    }
+    // Stop TTS if user leaves bridge early
+    if (phase === 'dormant' || phase === 'inactive' || phase === 'complete') {
+      ttsStop();
+    }
+  }, [phase, styleRead]);
+
   // --- Style read → first outfit transition ---
   useEffect(() => {
     if (phase !== 'style_read' || !isOutfitReady) return;
@@ -358,7 +378,9 @@ export function usePostOnboardingBridge(
     const remaining = Math.max(0, STYLE_READ_MIN_DURATION_MS - elapsed);
 
     const timer = setTimeout(() => {
-      setEuraComment(OPENING_LINES[Math.floor(Math.random() * OPENING_LINES.length)]);
+      const opening = OPENING_LINES[Math.floor(Math.random() * OPENING_LINES.length)];
+      setEuraComment(opening);
+      ttsSpeak(opening);
       setPhase('first_outfit');
     }, remaining);
 
@@ -404,7 +426,9 @@ export function usePostOnboardingBridge(
   useEffect(() => {
     if (interactionCount >= PROACTIVE_TRANSITION_THRESHOLD && !shouldTransition) {
       setShouldTransition(true);
-      setEuraComment("I could do this all day — but it gets way better with your actual clothes. Want to add some pieces?");
+      const proactiveMsg = "I could do this all day — but it gets way better with your actual clothes. Want to add some pieces?";
+      setEuraComment(proactiveMsg);
+      ttsSpeak(proactiveMsg);
       const t = setTimeout(() => setPhase('handoff'), 4000);
       return () => clearTimeout(t);
     } else if (interactionCount >= TRANSITION_INTERACTION_THRESHOLD && !shouldTransition) {
@@ -437,6 +461,7 @@ export function usePostOnboardingBridge(
         items: result.updatedOutfit.items,
       } : prev);
       setEuraComment(result.comment);
+      ttsSpeak(result.comment);
       setInteractionCount(prev => prev + 1);
       // TODO: logBridgeInteraction({ interaction_type: 'swap_item', item_id: itemId })
     } catch (err) {
@@ -476,7 +501,9 @@ export function usePostOnboardingBridge(
         'work': "Professional but still you. No costume vibes.",
         'dress it up': "Stepped it up — this could go to dinner or an event.",
       };
-      setEuraComment(scenarioComments[occasion] || `Restyled for ${occasion}.`);
+      const comment = scenarioComments[occasion] || `Restyled for ${occasion}.`;
+      setEuraComment(comment);
+      ttsSpeak(comment);
       // TODO: logBridgeInteraction({ interaction_type: 'change_scenario', occasion })
     } catch (err) {
       console.warn('Bridge scenario change failed:', err);
@@ -506,8 +533,16 @@ export function usePostOnboardingBridge(
     }
   }, [phase]);
 
+  const handleCommitLook = useCallback(() => {
+    setShowCollage(true);
+    const msg = "Love it — let me put this together for you.";
+    setEuraComment(msg);
+    ttsSpeak(msg);
+  }, []);
+
   const enterAddMode = useCallback(() => {
     setPhase('adding');
+    setShowCollage(false);
     setEuraComment("Point your camera at your clothes and tap to capture — I'll take it from there.");
   }, []);
 
@@ -595,9 +630,11 @@ export function usePostOnboardingBridge(
     realOutfit,
     realOutfitScore,
     currentOccasion,
+    showCollage,
 
     handleSwapItem,
     handleChangeScenario,
+    handleCommitLook,
     advance,
     enterAddMode,
     skipToLater,

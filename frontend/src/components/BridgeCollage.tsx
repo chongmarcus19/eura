@@ -1,0 +1,98 @@
+/**
+ * BridgeCollage — Shows the mannequin visualization of the bridge outfit.
+ * Displayed after user taps "This is the look" to commit the outfit.
+ */
+
+import React, { useState, useEffect } from 'react';
+import { View, Text, Image, ActivityIndicator, Dimensions } from 'react-native';
+import Animated, { FadeIn, FadeInUp } from 'react-native-reanimated';
+import { useTheme } from '../theme/ThemeContext';
+import { visualizeBridgeOutfit } from '../services/api/bridge.service';
+
+interface BridgeCollageProps {
+  itemIds: string[];
+  gender: string;
+}
+
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const COLLAGE_SIZE = SCREEN_WIDTH - 64;
+
+export function BridgeCollage({ itemIds, gender }: BridgeCollageProps) {
+  const { colors } = useTheme();
+  const [imageBase64, setImageBase64] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function fetchCollage() {
+      try {
+        const result = await visualizeBridgeOutfit({ itemIds, gender });
+        if (!cancelled) {
+          setImageBase64(result.image);
+          setIsLoading(false);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError('Could not generate the look');
+          setIsLoading(false);
+        }
+      }
+    }
+
+    fetchCollage();
+    return () => { cancelled = true; };
+  }, [itemIds, gender]);
+
+  if (isLoading) {
+    return (
+      <Animated.View entering={FadeIn.duration(300)} className="items-center py-6">
+        <View
+          className="rounded-2xl items-center justify-center"
+          style={{
+            width: COLLAGE_SIZE,
+            height: COLLAGE_SIZE * 1.2,
+            backgroundColor: colors.secondary,
+          }}
+        >
+          <ActivityIndicator size="large" color={colors.primary} />
+          <Text
+            className="text-sm mt-3"
+            style={{ color: colors.mutedForeground }}
+          >
+            Putting the look together...
+          </Text>
+        </View>
+      </Animated.View>
+    );
+  }
+
+  if (error || !imageBase64) {
+    return (
+      <Animated.View entering={FadeIn.duration(300)} className="items-center py-4">
+        <Text className="text-sm" style={{ color: colors.mutedForeground }}>
+          {error || 'Something went wrong'}
+        </Text>
+      </Animated.View>
+    );
+  }
+
+  return (
+    <Animated.View entering={FadeInUp.duration(500)} className="items-center py-4">
+      <View
+        className="rounded-2xl overflow-hidden"
+        style={{ backgroundColor: colors.secondary }}
+      >
+        <Image
+          source={{ uri: `data:image/png;base64,${imageBase64}` }}
+          style={{
+            width: COLLAGE_SIZE,
+            height: COLLAGE_SIZE * 1.5,
+          }}
+          resizeMode="contain"
+        />
+      </View>
+    </Animated.View>
+  );
+}
