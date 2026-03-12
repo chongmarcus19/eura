@@ -4,6 +4,9 @@
  */
 
 import { http } from './client';
+import * as FileSystem from 'expo-file-system/legacy';
+import { API_BASE_URL } from './config';
+import { getAccessToken } from './client';
 
 const BRIDGE_API = '/bridge';
 
@@ -100,12 +103,10 @@ export async function getColorPalette(): Promise<ColorPalette> {
 
 /**
  * Synthesize TTS audio for bridge text using Eura's voice (OpenAI nova).
- * Returns an audio URL that can be played via expo-av.
+ * Fetches MP3 audio, writes to temp file via expo-file-system, returns file URI.
+ * FileReader is not available in React Native — we use base64 encoding instead.
  */
 export async function synthesizeBridgeTTS(text: string): Promise<string> {
-  const { API_BASE_URL } = require('./config');
-  const { getAccessToken } = require('./client');
-
   const response = await fetch(`${API_BASE_URL}${BRIDGE_API}/tts`, {
     method: 'POST',
     headers: {
@@ -119,14 +120,23 @@ export async function synthesizeBridgeTTS(text: string): Promise<string> {
     throw new Error(`TTS request failed: ${response.status}`);
   }
 
-  // Convert response to blob URL for expo-av playback
-  const blob = await response.blob();
-  const reader = new FileReader();
-  return new Promise((resolve, reject) => {
-    reader.onloadend = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
+  // Convert response to base64 via arraybuffer (RN-compatible, no FileReader)
+  const arrayBuffer = await response.arrayBuffer();
+  const bytes = new Uint8Array(arrayBuffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  const base64 = btoa(binary);
+
+  // Write to cache file for expo-av playback
+  const filename = `bridge_tts_${Date.now()}.mp3`;
+  const fileUri = `${FileSystem.cacheDirectory}${filename}`;
+  await FileSystem.writeAsStringAsync(fileUri, base64, {
+    encoding: FileSystem.EncodingType.Base64,
   });
+
+  return fileUri;
 }
 
 /**

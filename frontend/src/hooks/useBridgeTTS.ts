@@ -4,13 +4,13 @@
  * Gracefully degrades: if TTS fails, bridge continues silently.
  */
 
-import { useRef, useCallback, useEffect } from 'react';
+import { useRef, useCallback, useEffect, useState } from 'react';
 import { Audio } from 'expo-av';
 import { synthesizeBridgeTTS } from '../services/api/bridge.service';
 
 export function useBridgeTTS() {
   const soundRef = useRef<Audio.Sound | null>(null);
-  const isSpeakingRef = useRef(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -37,7 +37,7 @@ export function useBridgeTTS() {
         soundRef.current = null;
       }
 
-      isSpeakingRef.current = true;
+      setIsSpeaking(true);
 
       // Configure audio session for playback
       await Audio.setAudioModeAsync({
@@ -55,7 +55,7 @@ export function useBridgeTTS() {
         { shouldPlay: true, volume: 1.0 },
         (status) => {
           if (status.isLoaded && status.didJustFinish) {
-            isSpeakingRef.current = false;
+            setIsSpeaking(false);
             sound.unloadAsync().catch(() => {});
             if (soundRef.current === sound) {
               soundRef.current = null;
@@ -68,7 +68,7 @@ export function useBridgeTTS() {
     } catch (error) {
       // Graceful degradation — bridge works without voice
       console.warn('[BridgeTTS] Failed to play TTS:', error);
-      isSpeakingRef.current = false;
+      setIsSpeaking(false);
     }
   }, []);
 
@@ -78,8 +78,8 @@ export function useBridgeTTS() {
       await soundRef.current.unloadAsync().catch(() => {});
       soundRef.current = null;
     }
-    isSpeakingRef.current = false;
+    setIsSpeaking(false);
   }, []);
 
-  return { speak, stop };
+  return { speak, stop, isSpeaking };
 }

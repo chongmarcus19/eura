@@ -241,8 +241,7 @@ async def generate_bridge_outfit(
                 if not item.get("layer_position") and item_id in layer_roles:
                     item = dict(item)
                     item["layer_position"] = layer_roles[item_id]
-                role = "seed" if item_id in ([] or []) else "suggested"
-                items_response.append(_item_to_bridge_response(item, role))
+                items_response.append(_item_to_bridge_response(item, "suggested"))
 
         data = {
             "outfit_id": str(uuid.uuid4()),
@@ -475,9 +474,14 @@ async def get_bridge_item_image(
         image_data = db.get_item_image(item_id)
         media_type = "image/png"
     else:
-        # Serve display image (JPEG with dark blurred background) or fallback
-        image_data = db.get_item_display_image(item_id) or db.get_item_image(item_id)
-        media_type = "image/jpeg"
+        # Serve display image (JPEG with dark blurred background) or fallback to raw PNG
+        display = db.get_item_display_image(item_id)
+        if display:
+            image_data = display
+            media_type = "image/jpeg"
+        else:
+            image_data = db.get_item_image(item_id)
+            media_type = "image/png"  # Raw segmented image is PNG
 
     if not image_data:
         raise HTTPException(status_code=404, detail="Image not found")

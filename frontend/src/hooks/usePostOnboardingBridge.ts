@@ -65,6 +65,7 @@ export interface UsePostOnboardingBridgeReturn {
   realOutfitScore: number | null;
   currentOccasion: string;
   showCollage: boolean;
+  isTTSSpeaking: boolean;
 
   // Actions
   handleSwapItem: (itemId: string) => Promise<void>;
@@ -208,7 +209,7 @@ function getGentlePrompt(closetCount: number): string | null {
 // --- Hook ---
 
 const STYLE_READ_MIN_DURATION_MS = 4000;
-const IDLE_TIMEOUT_MS = 15000;
+const IDLE_TIMEOUT_MS = 30000;              // 30s — fallback only, "This is the look" is primary
 const TRANSITION_INTERACTION_THRESHOLD = 2;  // idle after 2+ → advance
 const PROACTIVE_TRANSITION_THRESHOLD = 5;    // Eura transitions after 5 regardless of idle
 
@@ -258,7 +259,7 @@ export function usePostOnboardingBridge(
   const [gentlePrompt, setGentlePrompt] = useState<string | null>(null);
 
   // TTS — Eura's voice during bridge
-  const { speak: ttsSpeak, stop: ttsStop } = useBridgeTTS();
+  const { speak: ttsSpeak, stop: ttsStop, isSpeaking: isTTSSpeaking } = useBridgeTTS();
 
   // --- Initialization ---
   useEffect(() => {
@@ -412,6 +413,7 @@ export function usePostOnboardingBridge(
         // Tier 1: first idle with no interactions → show nudge, start second timer
         nudgeShownRef.current = true;
         setEuraComment(IDLE_NUDGE);
+        ttsSpeak(IDLE_NUDGE);
       }
     }, IDLE_TIMEOUT_MS);
 
@@ -538,6 +540,13 @@ export function usePostOnboardingBridge(
     const msg = "Love it — let me put this together for you.";
     setEuraComment(msg);
     ttsSpeak(msg);
+    // Auto-advance to handoff after collage has time to render (~5s)
+    setTimeout(() => {
+      const handoffMsg = HANDOFF_LINE;
+      setEuraComment(handoffMsg);
+      ttsSpeak(handoffMsg);
+      setPhase('handoff');
+    }, 5000);
   }, []);
 
   const enterAddMode = useCallback(() => {
@@ -631,6 +640,7 @@ export function usePostOnboardingBridge(
     realOutfitScore,
     currentOccasion,
     showCollage,
+    isTTSSpeaking,
 
     handleSwapItem,
     handleChangeScenario,
