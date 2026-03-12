@@ -206,7 +206,8 @@ function getGentlePrompt(closetCount: number): string | null {
 
 const STYLE_READ_MIN_DURATION_MS = 4000;
 const IDLE_TIMEOUT_MS = 15000;
-const TRANSITION_INTERACTION_THRESHOLD = 2;
+const TRANSITION_INTERACTION_THRESHOLD = 2;  // idle after 2+ → advance
+const PROACTIVE_TRANSITION_THRESHOLD = 5;    // Eura transitions after 5 regardless of idle
 
 export function usePostOnboardingBridge(
   params: UsePostOnboardingBridgeParams,
@@ -236,6 +237,7 @@ export function usePostOnboardingBridge(
   const [interactionCount, setInteractionCount] = useState(0);
   const [shouldTransition, setShouldTransition] = useState(false);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nudgeShownRef = useRef(false);
 
   // Add phase
   const [latestItemComment, setLatestItemComment] = useState<string | null>(null);
@@ -363,23 +365,30 @@ export function usePostOnboardingBridge(
     return () => clearTimeout(timer);
   }, [phase, isOutfitReady]);
 
-  // --- Idle timer for Beat 2 ---
+  // --- Idle timer for Beat 2 (three-tier logic) ---
+  // Tier 1: 15s idle with 0 interactions → nudge text
+  // Tier 2: 15s more still 0 interactions → advance to handoff anyway
+  // Tier 3: 2+ interactions then 15s idle → advance to handoff
   useEffect(() => {
     if (phase !== 'first_outfit' && phase !== 'iterating') {
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
       return;
     }
 
-    // Reset idle timer on each interaction
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
 
     idleTimerRef.current = setTimeout(() => {
       if (interactionCount >= TRANSITION_INTERACTION_THRESHOLD) {
-        // Enough interactions — auto-advance to handoff
+        // Tier 3: engaged user went idle → advance
+        setShouldTransition(true);
+        setPhase('handoff');
+      } else if (nudgeShownRef.current) {
+        // Tier 2: nudge already shown, still no interaction → advance anyway
         setShouldTransition(true);
         setPhase('handoff');
       } else {
-        // Not enough interactions — show nudge instead
+        // Tier 1: first idle with no interactions → show nudge, start second timer
+        nudgeShownRef.current = true;
         setEuraComment(IDLE_NUDGE);
       }
     }, IDLE_TIMEOUT_MS);
@@ -389,9 +398,16 @@ export function usePostOnboardingBridge(
     };
   }, [phase, interactionCount]);
 
-  // --- Transition threshold check ---
+  // --- Proactive transition for highly engaged users ---
+  // After 5 interactions, Eura weaves the handoff into her next comment on the
+  // outfit card, then auto-advances to handoff after a 4s reading delay.
   useEffect(() => {
-    if (interactionCount >= TRANSITION_INTERACTION_THRESHOLD && !shouldTransition) {
+    if (interactionCount >= PROACTIVE_TRANSITION_THRESHOLD && !shouldTransition) {
+      setShouldTransition(true);
+      setEuraComment("I could do this all day — but it gets way better with your actual clothes. Want to add some pieces?");
+      const t = setTimeout(() => setPhase('handoff'), 4000);
+      return () => clearTimeout(t);
+    } else if (interactionCount >= TRANSITION_INTERACTION_THRESHOLD && !shouldTransition) {
       setShouldTransition(true);
     }
   }, [interactionCount, shouldTransition]);
