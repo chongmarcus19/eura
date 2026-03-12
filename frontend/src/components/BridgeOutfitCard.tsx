@@ -12,6 +12,7 @@ import { SkeletonBox } from './Skeleton';
 import type { BridgeOutfitItem } from '../services/api/bridge.service';
 import { SCENARIO_OPTIONS } from '../hooks/usePostOnboardingBridge';
 import { API_BASE_URL } from '../services/api/config';
+import { getAccessToken } from '../services/api/client';
 
 interface BridgeOutfitCardProps {
   items: BridgeOutfitItem[];
@@ -121,7 +122,12 @@ export function BridgeOutfitCard({
                     </View>
                   ) : imageUrl ? (
                     <Image
-                      source={{ uri: imageUrl }}
+                      source={{
+                        uri: imageUrl,
+                        headers: {
+                          Authorization: `Bearer ${getAccessToken()}`,
+                        },
+                      }}
                       className="w-full h-full"
                       resizeMode="cover"
                     />

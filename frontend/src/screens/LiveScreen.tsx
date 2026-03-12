@@ -122,8 +122,9 @@ export function LiveScreen() {
     aestheticPicks: bridgeParams.aestheticPicks,
   });
 
-  // Bridge is active when phase is not inactive/complete/dormant
-  const isBridgeActive = !['inactive', 'complete', 'dormant', 'loading'].includes(bridge.phase);
+  // Bridge overlay is active for style_read, outfit display, and handoff phases.
+  // 'adding' dismisses the overlay so the real LiveScreen camera/add mode is usable.
+  const isBridgeActive = !['inactive', 'complete', 'dormant', 'loading', 'adding'].includes(bridge.phase);
 
   // Add Mode — wire bridge onItemsAdded callback
   const addMode = useAddMode({ onItemsAdded: bridge.onItemsAdded });
@@ -1106,23 +1107,7 @@ export function LiveScreen() {
                 />
               )}
 
-              {/* Adding phase: normal LiveScreen takes over, bridge shows item comments */}
-              {bridge.phase === 'adding' && (
-                <View className="flex-1 items-center justify-center px-6">
-                  <Text
-                    className="text-lg text-center mb-4"
-                    style={{ color: colors.foreground }}
-                  >
-                    Point your camera at your clothes and tap to capture
-                  </Text>
-                  <Text
-                    className="text-sm text-center"
-                    style={{ color: colors.mutedForeground }}
-                  >
-                    Add at least 5 pieces and I'll style your first real outfit
-                  </Text>
-                </View>
-              )}
+              {/* Adding phase: bridge overlay dismissed — normal LiveScreen takes over */}
 
               {/* Real outfit display */}
               {bridge.phase === 'real_outfit' && bridge.realOutfit && (

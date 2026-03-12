@@ -10,10 +10,11 @@ import random
 import uuid
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from api.auth import get_current_user, rate_limiter
+from api.auth import get_current_user, decode_token, rate_limiter
 from services.storage.closet_db import ClosetDatabase
 from methods.generation import create_outfit, suggest_complementary_items
 
@@ -79,7 +80,7 @@ def _item_to_bridge_response(item: Dict, role: str = "suggested") -> Dict:
         "color": item.get("color") or sd.get("primary_color", ""),
         "name": item.get("name") or sd.get("display_name") or sd.get("description", ""),
         "style": item.get("style", ""),
-        "imageUrl": f"/closet/items/{item['item_id']}/image",
+        "imageUrl": f"/bridge/items/{item['item_id']}/image",
         "role": role,
         "layer_position": item.get("layer_position", ""),
     }
@@ -383,7 +384,7 @@ async def swap_bridge_item(
                 "category": new_item.get("category", ""),
                 "color": new_item.get("color", ""),
                 "name": new_name,
-                "imageUrl": f"/closet/items/{new_item['item_id']}/image",
+                "imageUrl": f"/bridge/items/{new_item['item_id']}/image",
             },
             "updatedOutfit": {
                 "items": updated_items,
@@ -406,3 +407,49 @@ async def swap_bridge_item(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Bridge item swap failed",
         )
+
+
+# ---------------------------------------------------------------------------
+# Image endpoint — serves mock closet item images without ownership check
+# ---------------------------------------------------------------------------
+
+@router.get("/items/{item_id}/image")
+async def get_bridge_item_image(
+    item_id: str,
+    token: str = Query(None),
+    request: Request = None,
+):
+    """
+    Get the display image for a mock closet item.
+    Only serves items belonging to the mock closet user — prevents
+    bypassing ownership checks on real user items.
+    """
+    # Authenticate
+    current_user = None
+    tok = token
+    if not tok:
+        auth_header = request.headers.get("Authorization") if request else None
+        if auth_header and auth_header.startswith("Bearer "):
+            tok = auth_header.replace("Bearer ", "")
+    if tok:
+        try:
+            payload = decode_token(tok)
+            current_user = {"user_id": payload.get("sub")}
+        except Exception:
+            raise HTTPException(status_code=401, detail="Invalid token")
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    item = db.get_item(item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    # Only serve mock closet items — never bypass ownership for real items
+    if str(item["user_id"]) != MOCK_CLOSET_USER_ID:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    image_data = db.get_item_display_image(item_id) or db.get_item_image(item_id)
+    if not image_data:
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    return Response(content=bytes(image_data), media_type="image/jpeg")
