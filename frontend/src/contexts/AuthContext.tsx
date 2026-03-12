@@ -129,6 +129,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     try {
       const response = await authService.register(data);
+      // New account — always reset onboarding flag so stale AsyncStorage
+      // from a previous account on this device doesn't skip onboarding.
+      await AsyncStorage.removeItem('hasCompletedOnboarding');
+      setHasCompletedOnboardingState(false);
       setUser(response.user);
     } catch (err: any) {
       const message = err.message || 'Registration failed';
