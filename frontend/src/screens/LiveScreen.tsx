@@ -1097,6 +1097,7 @@ export function LiveScreen() {
                     swappingItemId={bridge.swappingItemId}
                     isRegenerating={bridge.isRegenerating}
                     currentOccasion={bridge.currentOccasion}
+                    interactionCount={bridge.interactionCount}
                     onSwapItem={bridge.handleSwapItem}
                     onChangeScenario={bridge.handleChangeScenario}
                   />

@@ -74,11 +74,29 @@ def _get_base_url() -> str:
 def _item_to_bridge_response(item: Dict, role: str = "suggested") -> Dict:
     """Slim item dict tailored to the bridge frontend contract."""
     sd = item.get("semantic_data", {}) or {}
+    # Prefer display_name for the label (concise) but use description for
+    # the detailed stylist-quality name shown on the outfit card.
+    display = sd.get("display_name") or ""
+    desc = sd.get("description") or ""
+    # Use description if available (richer), truncated to first sentence.
+    if desc:
+        name = desc.split(".")[0].strip()
+        # Remove leading "A " / "An " for cleaner labels
+        for prefix in ("A pair of ", "A ", "An "):
+            if name.startswith(prefix):
+                name = name[len(prefix):]
+                break
+        # Capitalize first letter and cap length
+        name = name[0].upper() + name[1:] if name else display
+        if len(name) > 50:
+            name = name[:47].rsplit(" ", 1)[0] + "..."
+    else:
+        name = display
     return {
         "id": str(item["item_id"]),
         "category": item.get("category", ""),
         "color": item.get("color") or sd.get("primary_color", ""),
-        "name": item.get("name") or sd.get("display_name") or sd.get("description", ""),
+        "name": name or item.get("name", ""),
         "style": item.get("style", ""),
         "imageUrl": f"/bridge/items/{item['item_id']}/image",
         "role": role,

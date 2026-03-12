@@ -180,7 +180,7 @@ const OPENING_LINES = [
 
 export const SCENARIO_OPTIONS = [
   { label: 'Dress it up', occasion: 'dress it up' },
-  { label: 'More casual', occasion: 'casual' },
+  { label: 'More casual', occasion: 'more casual' },
   { label: 'Date night', occasion: 'date night' },
   { label: 'Work', occasion: 'work' },
 ];
@@ -471,6 +471,7 @@ export function usePostOnboardingBridge(
       // Scenario-specific comment
       const scenarioComments: Record<string, string> = {
         'casual': "Dialed it down — this feels easy but still intentional.",
+        'more casual': "Stripped it back — comfort first, but still put together.",
         'date night': "Date-ready. Just enough effort to look like you didn't try too hard.",
         'work': "Professional but still you. No costume vibes.",
         'dress it up': "Stepped it up — this could go to dinner or an event.",

@@ -6,7 +6,7 @@
 
 import React from 'react';
 import { View, Text, TouchableOpacity, Image, ActivityIndicator } from 'react-native';
-import Animated, { FadeIn, FadeInUp, Layout } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInUp, FadeOut, Layout } from 'react-native-reanimated';
 import { useTheme } from '../theme/ThemeContext';
 import { SkeletonBox } from './Skeleton';
 import type { BridgeOutfitItem } from '../services/api/bridge.service';
@@ -20,6 +20,7 @@ interface BridgeOutfitCardProps {
   swappingItemId: string | null;
   isRegenerating: boolean;
   currentOccasion: string;
+  interactionCount: number;
   onSwapItem: (itemId: string) => void;
   onChangeScenario: (occasion: string) => void;
 }
@@ -47,6 +48,7 @@ export function BridgeOutfitCard({
   swappingItemId,
   isRegenerating,
   currentOccasion,
+  interactionCount,
   onSwapItem,
   onChangeScenario,
 }: BridgeOutfitCardProps) {
@@ -147,7 +149,7 @@ export function BridgeOutfitCard({
                   style={{ color: colors.mutedForeground }}
                   numberOfLines={1}
                 >
-                  {item.color} {item.category}
+                  {item.name || `${item.color} ${item.category}`}
                 </Text>
               </TouchableOpacity>
             );
@@ -166,13 +168,16 @@ export function BridgeOutfitCard({
           </Animated.View>
         )}
 
-        {/* Tap hint */}
-        <Text
-          className="text-xs text-center mb-3"
-          style={{ color: colors.mutedForeground, opacity: 0.6 }}
-        >
-          Tap any item to swap it
-        </Text>
+        {/* Tap hint — disappears after first interaction */}
+        {interactionCount === 0 && (
+          <Animated.Text
+            exiting={FadeOut.duration(400)}
+            className="text-xs text-center mb-3"
+            style={{ color: colors.mutedForeground, opacity: 0.6 }}
+          >
+            Tap any item to swap it
+          </Animated.Text>
+        )}
       </View>
 
       {/* Scenario chips */}
