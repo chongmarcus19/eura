@@ -39,7 +39,7 @@ import { BridgeOutfitCard } from '../components/BridgeOutfitCard';
 import { BridgeHandoff } from '../components/BridgeHandoff';
 import { BridgeItemComment } from '../components/BridgeItemComment';
 import { BridgeOutcomePrompt } from '../components/BridgeOutcomePrompt';
-import { BridgeGentlePrompt } from '../components/BridgeGentlePrompt';
+// import { BridgeGentlePrompt } from '../components/BridgeGentlePrompt'; // disabled until UI polish
 
 interface Message {
   role: 'user' | 'mira';
@@ -1176,17 +1176,7 @@ export function LiveScreen() {
           </Animated.View>
         )}
 
-        {/* Gentle prompt for return visits (dormant phase) */}
-        {bridge.phase === 'dormant' && bridge.gentlePrompt && (
-          <View className="absolute top-0 left-0 right-0 z-30" style={{ paddingTop: insets.top }}>
-            <BridgeGentlePrompt
-              message={bridge.gentlePrompt}
-              onAddItems={() => {
-                bridge.enterAddMode();
-              }}
-            />
-          </View>
-        )}
+        {/* Gentle prompt for return visits — disabled until UI polish pass */}
 
         {/* Greeting Overlay */}
         {interactionMode === 'voice' && showGreeting && !isBridgeActive && (
