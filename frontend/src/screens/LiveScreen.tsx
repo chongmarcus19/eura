@@ -894,7 +894,8 @@ export function LiveScreen() {
         pointerEvents={interactionMode === 'text' ? 'auto' : 'box-none'}
         style={{ backgroundColor: interactionMode === 'text' ? colors.background : 'transparent' }}
       >
-        {/* Menu Button */}
+        {/* Nav buttons — hidden during bridge to keep user focused */}
+        {!isBridgeActive && (
         <View style={{ position: 'absolute', top: 60, left: 16, zIndex: 9999 }} pointerEvents="box-none">
           <TouchableOpacity
             style={{
@@ -912,9 +913,10 @@ export function LiveScreen() {
             <Menu color={interactionMode === 'text' ? colors.foreground : '#F7F6F3'} size={24} />
           </TouchableOpacity>
         </View>
+        )}
 
         {/* Daily Snap button (persistent access) */}
-        {dailySnapCanSnap && (
+        {!isBridgeActive && dailySnapCanSnap && (
           <View style={{ position: 'absolute', top: 60, left: 76, zIndex: 9999 }} pointerEvents="box-none">
             <TouchableOpacity
               style={{
@@ -933,6 +935,7 @@ export function LiveScreen() {
         )}
 
         {/* Mode Toggle — Voice / Text (top right) */}
+        {!isBridgeActive && (
         <View style={{ position: 'absolute', top: 60, right: 16, zIndex: 9999, flexDirection: 'row', gap: 8 }} pointerEvents="box-none">
           {interactionMode === 'text' && (
             <TouchableOpacity
@@ -998,6 +1001,7 @@ export function LiveScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        )}
 
         {/* ===== TEXT MODE UI ===== */}
         {interactionMode === 'text' && (
@@ -1152,13 +1156,14 @@ export function LiveScreen() {
               )}
             </SafeAreaView>
 
-            {/* Item comment toast (during add phase) */}
-            {bridge.latestItemComment && bridge.phase === 'adding' && (
-              <BridgeItemComment
-                comment={bridge.latestItemComment}
-              />
-            )}
           </Animated.View>
+        )}
+
+        {/* Bridge toast — outside overlay so it shows during adding phase (overlay dismissed) */}
+        {bridge.phase === 'adding' && (bridge.euraComment || bridge.latestItemComment) && (
+          <BridgeItemComment
+            comment={bridge.latestItemComment || bridge.euraComment || ''}
+          />
         )}
 
         {/* Gentle prompt for return visits — disabled until UI polish pass */}

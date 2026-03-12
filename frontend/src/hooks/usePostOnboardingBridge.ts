@@ -507,6 +507,7 @@ export function usePostOnboardingBridge(
 
   const enterAddMode = useCallback(() => {
     setPhase('adding');
+    setEuraComment("Point your camera at your clothes and tap to capture — I'll take it from there.");
   }, []);
 
   const skipToLater = useCallback(() => {
