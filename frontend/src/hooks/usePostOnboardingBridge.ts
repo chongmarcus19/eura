@@ -1,0 +1,589 @@
+/**
+ * Post-Onboarding Bridge Hook
+ *
+ * Manages the three-beat bridge flow after onboarding:
+ *   Beat 1: Style read + first outfit from mock closet
+ *   Beat 2: User iterates (item swaps, scenario changes)
+ *   Beat 3: Handoff to closet building
+ *
+ * All bridge copy lives here. References eura_persona.py for tone consistency
+ * but does NOT import from it — single source of truth for bridge text.
+ */
+
+import { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  consumePreGeneratedOutfit,
+  generateBridgeOutfit,
+  swapBridgeItem,
+  getColorPalette,
+  type ColorPalette,
+  type BridgeOutfitResponse,
+  type BridgeSwapResponse,
+} from '../services/api/bridge.service';
+import { getClosetCount } from '../services/api/closet.service';
+import { generateOutfit, recordOutcome } from '../services/api/outfit.service';
+import type { ClothingItem } from '../services/api/types';
+
+// --- Phase types ---
+
+export type BridgePhase =
+  | 'loading'
+  | 'style_read'
+  | 'first_outfit'
+  | 'iterating'
+  | 'handoff'
+  | 'adding'
+  | 'real_outfit'
+  | 'outfit_outcome'
+  | 'complete'
+  | 'dormant'
+  | 'inactive';
+
+export interface UsePostOnboardingBridgeParams {
+  fromOnboarding?: boolean;
+  colorPalette?: ColorPalette;
+  gender?: string;
+  aestheticPicks?: string[];
+}
+
+export interface UsePostOnboardingBridgeReturn {
+  phase: BridgePhase;
+  styleRead: string | null;
+  currentOutfit: BridgeOutfitResponse | null;
+  isOutfitReady: boolean;
+  isSwapping: boolean;
+  swappingItemId: string | null;
+  isRegenerating: boolean;
+  euraComment: string | null;
+  interactionCount: number;
+  shouldTransition: boolean;
+  latestItemComment: string | null;
+  gentlePrompt: string | null;
+  closetCount: number;
+  realOutfit: any | null;
+  realOutfitScore: number | null;
+  currentOccasion: string;
+
+  // Actions
+  handleSwapItem: (itemId: string) => Promise<void>;
+  handleChangeScenario: (occasion: string) => Promise<void>;
+  advance: () => void;
+  enterAddMode: () => void;
+  skipToLater: () => void;
+  onItemsAdded: (items: ClothingItem[]) => void;
+  recordOutfitOutcome: (outcome: 'wore' | 'saved' | 'rejected' | 'tweaked') => Promise<void>;
+}
+
+// --- Style read templates ---
+// Built from palette attributes. ~8 variants. No LLM call.
+
+function buildStyleRead(
+  palette: ColorPalette,
+  aesthetics: string[],
+  gender: string,
+): string {
+  const { season, undertone, best_colors, depth, chroma } = palette;
+  const topColors = (best_colors || []).slice(0, 3);
+  const colorList = topColors.join(', ');
+  const aesthetic = aesthetics.length > 0 ? aesthetics[0] : 'clean';
+
+  // Season-based opening
+  const seasonOpeners: Record<string, string> = {
+    'Warm Autumn': `You have Warm Autumn coloring — rich, earthy, and grounded.`,
+    'Cool Winter': `You have Cool Winter coloring — sharp, high-contrast, and striking.`,
+    'Warm Spring': `You have Warm Spring coloring — fresh, bright, and energizing.`,
+    'Cool Summer': `You have Cool Summer coloring — soft, muted, and effortlessly elegant.`,
+    'Deep Autumn': `Deep Autumn coloring — intense warmth with real depth.`,
+    'Deep Winter': `Deep Winter coloring — bold contrast with cool undertones.`,
+    'Light Spring': `Light Spring coloring — delicate warmth with a fresh glow.`,
+    'Light Summer': `Light Summer coloring — gentle cool tones, soft and refined.`,
+    'Soft Autumn': `Soft Autumn coloring — warm and understated, nothing too loud.`,
+    'Soft Summer': `Soft Summer coloring — muted cool tones, quietly sophisticated.`,
+    'Bright Spring': `Bright Spring coloring — clear, warm, and full of energy.`,
+    'Bright Winter': `Bright Winter coloring — vivid contrast that commands attention.`,
+  };
+
+  const opener = seasonOpeners[season]
+    || (season ? `Your ${season} coloring gives you a distinctive palette to work with.`
+      : `I can already see you have a strong natural palette to work with.`);
+
+  // Color insight — graceful fallback when best_colors is sparse or empty
+  let colorLine = '';
+  if (topColors.length >= 2) {
+    colorLine = `Colors like ${colorList} are where you'll look most intentional.`;
+  } else if (topColors.length === 1) {
+    colorLine = `${topColors[0]} is going to be a signature color for you.`;
+  } else if (undertone) {
+    colorLine = `Your ${undertone} undertone means you can go ${ undertone === 'warm' ? 'warmer and richer' : 'cooler and crisper' } than you probably think.`;
+  }
+
+  // Aesthetic direction
+  const aestheticLines: Record<string, string> = {
+    minimalist: `You gravitate toward clean lines — that's smart, because with your coloring the clothes don't need to do the talking.`,
+    streetwear: `Your streetwear instinct works here — the key is using your palette to keep it elevated, not costume-y.`,
+    classic: `Classic sensibility, strong palette — you're the type where people notice you're well-dressed but can't pinpoint why.`,
+    bohemian: `That bohemian pull makes sense — your coloring handles layered, textured looks without getting lost.`,
+    edgy: `Edgy with ${undertone || 'your'} undertones is a power move — lean into contrast.`,
+    preppy: `Preppy and ${season?.toLowerCase() || 'your coloring'} is a natural fit — it'll feel effortless, not try-hard.`,
+    romantic: `Romantic styling with your depth works beautifully — soft structure, not fussy.`,
+    athletic: `Athletic-leaning style with purpose — your palette keeps it from reading lazy.`,
+  };
+
+  const aestheticLine = aestheticLines[aesthetic] ||
+    `Your ${aesthetic} lean gives me a clear direction to work with.`;
+
+  // Closing
+  const closing = `Let me show you what I mean.`;
+
+  return [opener, colorLine, aestheticLine, closing].filter(Boolean).join(' ');
+}
+
+// --- Item comment templates (during add phase) ---
+
+function buildItemComment(item: ClothingItem, palette: ColorPalette): string {
+  const color = item.color || '';
+  const category = item.category || '';
+  const bestColors = palette.best_colors || [];
+
+  const isInPalette = bestColors.some(
+    bc => bc.toLowerCase() === color.toLowerCase()
+  );
+
+  if (isInPalette) {
+    const templates = [
+      `${color} ${category} — right in your wheelhouse.`,
+      `This is a core piece. ${color} is one of your power colors.`,
+      `Nice. ${color} ${category} is exactly what your closet needs.`,
+    ];
+    return templates[Math.floor(Math.random() * templates.length)];
+  }
+
+  const neutrals = ['black', 'white', 'gray', 'grey', 'navy', 'cream', 'beige', 'khaki'];
+  const isNeutral = neutrals.some(n => color.toLowerCase().includes(n));
+
+  if (isNeutral) {
+    return `Good foundation piece. Every closet needs solid ${color} ${category}.`;
+  }
+
+  return `Got it — ${color} ${category}. I'll factor this into your outfits.`;
+}
+
+// --- Eura opening lines ---
+
+const OPENING_LINES = [
+  "I styled this pretty casual — want me to dress it up, or should we swap something out?",
+  "Here's where I'd start. Tap anything you'd change, or tell me where you're going.",
+  "First instinct based on your palette. Anything feel off? Tap it.",
+];
+
+// --- Scenario chips context ---
+
+export const SCENARIO_OPTIONS = [
+  { label: 'Dress it up', occasion: 'dress it up' },
+  { label: 'More casual', occasion: 'casual' },
+  { label: 'Date night', occasion: 'date night' },
+  { label: 'Work', occasion: 'work' },
+];
+
+// --- Idle nudge ---
+const IDLE_NUDGE = "You could also tell me where you're going — a date, work, weekend — and I'll restyle the whole thing.";
+
+// --- Transition / handoff lines ---
+const HANDOFF_LINE = "I'm getting a feel for your taste already. But I'm working with my closet right now, not yours — it gets way better when I can see what you actually own. Want to add some pieces?";
+
+// --- Gentle prompts for return visits ---
+function getGentlePrompt(closetCount: number): string | null {
+  if (closetCount === 0) {
+    return "Ready to add some clothes? I've got ideas.";
+  }
+  if (closetCount < 5) {
+    return `You've got ${closetCount} piece${closetCount === 1 ? '' : 's'} — add a couple more and I can style your first real outfit.`;
+  }
+  return null;
+}
+
+// --- Hook ---
+
+const STYLE_READ_MIN_DURATION_MS = 4000;
+const IDLE_TIMEOUT_MS = 15000;
+const TRANSITION_INTERACTION_THRESHOLD = 2;
+
+export function usePostOnboardingBridge(
+  params: UsePostOnboardingBridgeParams,
+): UsePostOnboardingBridgeReturn {
+  const { fromOnboarding, colorPalette: navPalette, gender: navGender, aestheticPicks: navAesthetics } = params;
+
+  // Core state
+  const [phase, setPhase] = useState<BridgePhase>('loading');
+  const [palette, setPalette] = useState<ColorPalette | null>(navPalette || null);
+  const [gender, setGender] = useState(navGender || 'menswear'); // TODO: from style screen
+  const [aestheticPicks, setAestheticPicks] = useState(navAesthetics || ['minimalist']); // TODO: from style screen
+
+  // Style read
+  const [styleRead, setStyleRead] = useState<string | null>(null);
+  const styleReadStartRef = useRef<number>(0);
+
+  // Outfit state
+  const [currentOutfit, setCurrentOutfit] = useState<BridgeOutfitResponse | null>(null);
+  const [isOutfitReady, setIsOutfitReady] = useState(false);
+  const [isSwapping, setIsSwapping] = useState(false);
+  const [swappingItemId, setSwappingItemId] = useState<string | null>(null);
+  const [isRegenerating, setIsRegenerating] = useState(false);
+  const [currentOccasion, setCurrentOccasion] = useState('casual');
+
+  // Interaction tracking
+  const [euraComment, setEuraComment] = useState<string | null>(null);
+  const [interactionCount, setInteractionCount] = useState(0);
+  const [shouldTransition, setShouldTransition] = useState(false);
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Add phase
+  const [latestItemComment, setLatestItemComment] = useState<string | null>(null);
+  const [addedItemCount, setAddedItemCount] = useState(0);
+
+  // Real outfit (after adding items)
+  const [realOutfit, setRealOutfit] = useState<any>(null);
+  const [realOutfitScore, setRealOutfitScore] = useState<number | null>(null);
+
+  // Return visit
+  const [closetCount, setClosetCount] = useState(0);
+  const [gentlePrompt, setGentlePrompt] = useState<string | null>(null);
+
+  // --- Initialization ---
+  useEffect(() => {
+    let cancelled = false;
+
+    async function init() {
+      // Not from onboarding? Check if return visit with few items.
+      if (!fromOnboarding) {
+        try {
+          const count = await getClosetCount();
+          if (!cancelled) {
+            setClosetCount(count);
+            if (count >= 5) {
+              setPhase('inactive');
+            } else {
+              setGentlePrompt(getGentlePrompt(count));
+              setPhase('dormant');
+            }
+          }
+        } catch {
+          if (!cancelled) setPhase('inactive');
+        }
+        return;
+      }
+
+      // From onboarding — full bridge flow
+      // Fetch palette if not passed via nav params
+      let effectivePalette = navPalette || null;
+      if (!effectivePalette) {
+        try {
+          effectivePalette = await getColorPalette();
+          if (!cancelled) setPalette(effectivePalette);
+        } catch {
+          // No palette — can't do style read, skip to gentle invite
+          if (!cancelled) {
+            setGentlePrompt("Let's get you styled. Add some clothes and I'll show you what I can do.");
+            setPhase('dormant');
+          }
+          return;
+        }
+      }
+
+      // Build style read
+      const sr = buildStyleRead(effectivePalette, aestheticPicks, gender);
+      if (!cancelled) {
+        setStyleRead(sr);
+        styleReadStartRef.current = Date.now();
+        setPhase('style_read');
+      }
+
+      // Consume pre-generated outfit or generate on-demand
+      const preGen = consumePreGeneratedOutfit();
+      const outfitPromise = preGen ?? generateBridgeOutfit({
+        color_palette: effectivePalette,
+        gender,
+        aesthetic_picks: aestheticPicks,
+        occasion: 'casual',
+      });
+
+      try {
+        const outfit = await outfitPromise;
+        if (!cancelled) {
+          setCurrentOutfit(outfit);
+          setIsOutfitReady(true);
+        }
+      } catch (err) {
+        console.warn('Bridge outfit generation failed:', err);
+        // Fallback: try once more on-demand
+        if (!preGen) {
+          if (!cancelled) {
+            setPhase('dormant');
+            setGentlePrompt("I had trouble styling an outfit — let's try again after you add some clothes.");
+          }
+          return;
+        }
+        try {
+          const fallback = await generateBridgeOutfit({
+            color_palette: effectivePalette,
+            gender,
+            aesthetic_picks: aestheticPicks,
+            occasion: 'casual',
+          });
+          if (!cancelled) {
+            setCurrentOutfit(fallback);
+            setIsOutfitReady(true);
+          }
+        } catch {
+          if (!cancelled) {
+            setPhase('dormant');
+            setGentlePrompt("I had trouble styling an outfit — let's try again after you add some clothes.");
+          }
+        }
+      }
+    }
+
+    init();
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // Mount-only
+
+  // --- Style read → first outfit transition ---
+  useEffect(() => {
+    if (phase !== 'style_read' || !isOutfitReady) return;
+
+    const elapsed = Date.now() - styleReadStartRef.current;
+    const remaining = Math.max(0, STYLE_READ_MIN_DURATION_MS - elapsed);
+
+    const timer = setTimeout(() => {
+      setEuraComment(OPENING_LINES[Math.floor(Math.random() * OPENING_LINES.length)]);
+      setPhase('first_outfit');
+    }, remaining);
+
+    return () => clearTimeout(timer);
+  }, [phase, isOutfitReady]);
+
+  // --- Idle timer for Beat 2 ---
+  useEffect(() => {
+    if (phase !== 'first_outfit' && phase !== 'iterating') {
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+      return;
+    }
+
+    // Reset idle timer on each interaction
+    if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+
+    idleTimerRef.current = setTimeout(() => {
+      if (interactionCount >= TRANSITION_INTERACTION_THRESHOLD) {
+        // Enough interactions — auto-advance to handoff
+        setShouldTransition(true);
+        setPhase('handoff');
+      } else {
+        // Not enough interactions — show nudge instead
+        setEuraComment(IDLE_NUDGE);
+      }
+    }, IDLE_TIMEOUT_MS);
+
+    return () => {
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+    };
+  }, [phase, interactionCount]);
+
+  // --- Transition threshold check ---
+  useEffect(() => {
+    if (interactionCount >= TRANSITION_INTERACTION_THRESHOLD && !shouldTransition) {
+      setShouldTransition(true);
+    }
+  }, [interactionCount, shouldTransition]);
+
+  // --- Actions ---
+
+  const handleSwapItem = useCallback(async (itemId: string) => {
+    if (swappingItemId || isRegenerating || !currentOutfit || !palette) return;
+
+    setSwappingItemId(itemId);
+    setIsSwapping(true);
+
+    // Move to iterating phase if still on first_outfit
+    if (phase === 'first_outfit') setPhase('iterating');
+
+    try {
+      const result: BridgeSwapResponse = await swapBridgeItem({
+        current_outfit_item_ids: currentOutfit.items.map(i => i.id),
+        swap_out_item_id: itemId,
+        color_palette: palette,
+        gender,
+        aesthetic_picks: aestheticPicks,
+      });
+
+      setCurrentOutfit(prev => prev ? {
+        ...prev,
+        items: result.updatedOutfit.items,
+      } : prev);
+      setEuraComment(result.comment);
+      setInteractionCount(prev => prev + 1);
+      // TODO: logBridgeInteraction({ interaction_type: 'swap_item', item_id: itemId })
+    } catch (err) {
+      console.warn('Bridge swap failed:', err);
+      setEuraComment("Hmm, couldn't find a good swap. Try a different piece.");
+    } finally {
+      setSwappingItemId(null);
+      setIsSwapping(false);
+    }
+  }, [swappingItemId, isRegenerating, currentOutfit, palette, gender, aestheticPicks, phase]);
+
+  const handleChangeScenario = useCallback(async (occasion: string) => {
+    if (isRegenerating || swappingItemId || !palette) return;
+
+    setIsRegenerating(true);
+    setCurrentOccasion(occasion);
+
+    // Move to iterating phase if still on first_outfit
+    if (phase === 'first_outfit') setPhase('iterating');
+
+    try {
+      const result = await generateBridgeOutfit({
+        color_palette: palette,
+        gender,
+        aesthetic_picks: aestheticPicks,
+        occasion,
+      });
+
+      setCurrentOutfit(result);
+      setInteractionCount(prev => prev + 1);
+
+      // Scenario-specific comment
+      const scenarioComments: Record<string, string> = {
+        'casual': "Dialed it down — this feels easy but still intentional.",
+        'date night': "Date-ready. Just enough effort to look like you didn't try too hard.",
+        'work': "Professional but still you. No costume vibes.",
+        'dress it up': "Stepped it up — this could go to dinner or an event.",
+      };
+      setEuraComment(scenarioComments[occasion] || `Restyled for ${occasion}.`);
+      // TODO: logBridgeInteraction({ interaction_type: 'change_scenario', occasion })
+    } catch (err) {
+      console.warn('Bridge scenario change failed:', err);
+      setEuraComment("That didn't work — try another option.");
+    } finally {
+      setIsRegenerating(false);
+    }
+  }, [isRegenerating, swappingItemId, palette, gender, aestheticPicks, phase]);
+
+  const advance = useCallback(() => {
+    switch (phase) {
+      case 'first_outfit':
+      case 'iterating':
+        setPhase('handoff');
+        break;
+      case 'handoff':
+        setPhase('adding');
+        break;
+      case 'real_outfit':
+        setPhase('outfit_outcome');
+        break;
+      case 'outfit_outcome':
+        setPhase('complete');
+        break;
+      default:
+        break;
+    }
+  }, [phase]);
+
+  const enterAddMode = useCallback(() => {
+    setPhase('adding');
+  }, []);
+
+  const skipToLater = useCallback(() => {
+    setPhase('dormant');
+    setGentlePrompt(getGentlePrompt(0));
+  }, []);
+
+  const generateRealOutfit = useCallback(async () => {
+    try {
+      const result = await generateOutfit({
+        occasion: 'casual',
+        preferences: {
+          style: aestheticPicks[0],
+        },
+      });
+
+      if (result.suggestions && result.suggestions.length > 0) {
+        const topSuggestion = result.suggestions[0];
+        setRealOutfit(topSuggestion);
+        setRealOutfitScore(topSuggestion.matchScore ?? null);
+        setPhase('real_outfit');
+      } else {
+        setPhase('complete');
+      }
+    } catch (err) {
+      console.warn('Real outfit generation failed:', err);
+      setPhase('complete');
+    }
+  }, [aestheticPicks]);
+
+  // Ref to always hold the latest generateRealOutfit — avoids stale closure
+  // in onItemsAdded which is passed to useAddMode (doesn't re-init on every render)
+  const generateRealOutfitRef = useRef(generateRealOutfit);
+  generateRealOutfitRef.current = generateRealOutfit;
+
+  const onItemsAdded = useCallback((items: ClothingItem[]) => {
+    if (!palette) return;
+
+    // Show comment for most recent item
+    if (items.length > 0) {
+      const latestItem = items[items.length - 1];
+      setLatestItemComment(buildItemComment(latestItem, palette));
+    }
+
+    setAddedItemCount(prev => {
+      const newCount = prev + items.length;
+      setClosetCount(c => c + items.length);
+
+      // Auto-generate real outfit at 5+ items (phase-independent — count is source of truth)
+      // Only trigger if we haven't already generated one
+      if (newCount >= 5 && !realOutfit) {
+        generateRealOutfitRef.current();
+      }
+
+      return newCount;
+    });
+  }, [palette, realOutfit]);
+
+  const handleRecordOutcome = useCallback(async (outcome: 'wore' | 'saved' | 'rejected' | 'tweaked') => {
+    if (!realOutfit?.outfit?.id) return;
+
+    try {
+      await recordOutcome(realOutfit.outfit.id, outcome);
+    } catch (err) {
+      console.warn('Failed to record outcome:', err);
+    }
+    setPhase('complete');
+  }, [realOutfit]);
+
+  return {
+    phase,
+    styleRead,
+    currentOutfit,
+    isOutfitReady,
+    isSwapping,
+    swappingItemId,
+    isRegenerating,
+    euraComment,
+    interactionCount,
+    shouldTransition,
+    latestItemComment,
+    gentlePrompt,
+    closetCount,
+    realOutfit,
+    realOutfitScore,
+    currentOccasion,
+
+    handleSwapItem,
+    handleChangeScenario,
+    advance,
+    enterAddMode,
+    skipToLater,
+    onItemsAdded,
+    recordOutfitOutcome: handleRecordOutcome,
+  };
+}

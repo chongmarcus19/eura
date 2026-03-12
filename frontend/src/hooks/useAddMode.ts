@@ -52,7 +52,12 @@ export interface UseAddModeReturn {
   dismissPill: () => void;
 }
 
-export function useAddMode(): UseAddModeReturn {
+export interface UseAddModeOptions {
+  /** Called after each successful analyzeAndAddItems call with returned items. */
+  onItemsAdded?: (items: import('../services/api/types').ClothingItem[]) => void;
+}
+
+export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
   const [photos, setPhotos] = useState<CapturedPhoto[]>([]);
   const [backgroundProcessing, setBackgroundProcessing] = useState<BackgroundProcessing>({
     isActive: false,
@@ -192,6 +197,7 @@ export function useAddMode(): UseAddModeReturn {
             });
             const result = await analyzeAndAddItems(base64);
             totalItemsAdded += result.count;
+            options?.onItemsAdded?.(result.items);
             break;
           } catch {
             if (attempt === 1) {

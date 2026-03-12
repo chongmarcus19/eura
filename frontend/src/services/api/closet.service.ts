@@ -131,6 +131,17 @@ export async function analyzeAndAddItems(imageBase64: string): Promise<{
   return response;
 }
 
+/**
+ * Get total closet item count (lightweight — fetches 1 item to read pagination.total).
+ * Used for return-visit detection in post-onboarding bridge.
+ */
+export async function getClosetCount(): Promise<number> {
+  const response = await http.get<{ items: any[]; pagination: { total: number } }>(
+    '/closet/items', { page: 1, limit: 1 }
+  );
+  return response.pagination?.total ?? 0;
+}
+
 export const closetService = {
   getItems,
   getItem,
@@ -142,6 +153,7 @@ export const closetService = {
   getCategories,
   analyzeImage,
   analyzeAndAddItems,
+  getClosetCount,
 };
 
 export default closetService;

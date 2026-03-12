@@ -7,6 +7,7 @@ import { Track } from 'livekit-client';
 import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, RotateCcw, Calendar, MessageCircle, ImagePlus, Aperture } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS } from 'react-native-reanimated';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
+import { useRoute } from '@react-navigation/native';
 import { format } from 'date-fns';
 import { FeatureFlags } from '../config/featureFlags';
 import * as ImagePicker from 'expo-image-picker';
@@ -29,8 +30,16 @@ import { MessageBubble } from '../components/chat/MessageBubble';
 import { MessageInput } from '../components/chat/MessageInput';
 import { TypingIndicator } from '../components/chat/TypingIndicator';
 import type { Message as ChatMessage, MessageAttachment } from '../services/api/types';
+import type { BridgeParams } from '../types/navigation';
 import { DailySnapPill } from '../components/DailySnapPrompt';
 import { DailySnapScreen } from './DailySnapScreen';
+import { usePostOnboardingBridge } from '../hooks/usePostOnboardingBridge';
+import { BridgeStyleRead } from '../components/BridgeStyleRead';
+import { BridgeOutfitCard } from '../components/BridgeOutfitCard';
+import { BridgeHandoff } from '../components/BridgeHandoff';
+import { BridgeItemComment } from '../components/BridgeItemComment';
+import { BridgeOutcomePrompt } from '../components/BridgeOutcomePrompt';
+import { BridgeGentlePrompt } from '../components/BridgeGentlePrompt';
 
 interface Message {
   role: 'user' | 'mira';
@@ -44,6 +53,10 @@ export function LiveScreen() {
   const sidebarContext = useSidebar();
   const { setSidebarVisible, setActiveScreen } = sidebarContext;
   const [showGreeting, setShowGreeting] = useState(false);
+
+  // Bridge: extract nav params
+  const route = useRoute();
+  const bridgeParams = (route.params as BridgeParams | undefined) ?? {};
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [videoError, setVideoError] = useState<string | null>(null);
   const [cameraZoom, setCameraZoom] = useState(0);
@@ -101,8 +114,19 @@ export function LiveScreen() {
     });
   }, []);
 
-  // Add Mode
-  const addMode = useAddMode();
+  // Post-onboarding bridge
+  const bridge = usePostOnboardingBridge({
+    fromOnboarding: bridgeParams.fromOnboarding,
+    colorPalette: bridgeParams.colorPalette,
+    gender: bridgeParams.gender,
+    aestheticPicks: bridgeParams.aestheticPicks,
+  });
+
+  // Bridge is active when phase is not inactive/complete/dormant
+  const isBridgeActive = !['inactive', 'complete', 'dormant', 'loading'].includes(bridge.phase);
+
+  // Add Mode — wire bridge onItemsAdded callback
+  const addMode = useAddMode({ onItemsAdded: bridge.onItemsAdded });
   const cameraRef = useRef<CameraView>(null);
   const flashOpacity = useRef(new RNAnimated.Value(0)).current;
   const isCapturingRef = useRef(false);
@@ -205,17 +229,19 @@ export function LiveScreen() {
   useEffect(() => {
     setActiveScreen('Live');
     
-    // Check if user has seen greeting before
-    (async () => {
-      try {
-        const hasSeenGreeting = await AsyncStorage.getItem('hasSeenMiraGreeting');
-        if (!hasSeenGreeting) {
-          setShowGreeting(true);
+    // Check if user has seen greeting before (skip if bridge is active)
+    if (!bridgeParams.fromOnboarding) {
+      (async () => {
+        try {
+          const hasSeenGreeting = await AsyncStorage.getItem('hasSeenMiraGreeting');
+          if (!hasSeenGreeting) {
+            setShowGreeting(true);
+          }
+        } catch (error) {
+          console.error('Error loading greeting status:', error);
         }
-      } catch (error) {
-        console.error('Error loading greeting status:', error);
-      }
-    })();
+      })();
+    }
     
     // Request camera permissions
     (async () => {
@@ -1044,8 +1070,126 @@ export function LiveScreen() {
           />
         )}
 
+        {/* Post-Onboarding Bridge UI */}
+        {isBridgeActive && (
+          <Animated.View
+            entering={FadeIn.duration(400)}
+            className="absolute inset-0 z-50"
+            style={{ backgroundColor: colors.background }}
+          >
+            <SafeAreaView className="flex-1">
+              {/* Beat 1: Style Read */}
+              {bridge.phase === 'style_read' && bridge.styleRead && (
+                <BridgeStyleRead text={bridge.styleRead} />
+              )}
+
+              {/* Beat 1-2: Outfit Card (first_outfit + iterating) */}
+              {(bridge.phase === 'first_outfit' || bridge.phase === 'iterating') && bridge.currentOutfit && (
+                <View className="flex-1 justify-center">
+                  <BridgeOutfitCard
+                    items={bridge.currentOutfit.items}
+                    euraComment={bridge.euraComment}
+                    swappingItemId={bridge.swappingItemId}
+                    isRegenerating={bridge.isRegenerating}
+                    currentOccasion={bridge.currentOccasion}
+                    onSwapItem={bridge.handleSwapItem}
+                    onChangeScenario={bridge.handleChangeScenario}
+                  />
+                </View>
+              )}
+
+              {/* Beat 3: Handoff */}
+              {bridge.phase === 'handoff' && (
+                <BridgeHandoff
+                  onAddClothes={bridge.enterAddMode}
+                  onSkip={bridge.skipToLater}
+                />
+              )}
+
+              {/* Adding phase: normal LiveScreen takes over, bridge shows item comments */}
+              {bridge.phase === 'adding' && (
+                <View className="flex-1 items-center justify-center px-6">
+                  <Text
+                    className="text-lg text-center mb-4"
+                    style={{ color: colors.foreground }}
+                  >
+                    Point your camera at your clothes and tap to capture
+                  </Text>
+                  <Text
+                    className="text-sm text-center"
+                    style={{ color: colors.mutedForeground }}
+                  >
+                    Add at least 5 pieces and I'll style your first real outfit
+                  </Text>
+                </View>
+              )}
+
+              {/* Real outfit display */}
+              {bridge.phase === 'real_outfit' && bridge.realOutfit && (
+                <View className="flex-1 justify-center px-6">
+                  <Text
+                    className="text-lg text-center mb-4"
+                    style={{ color: colors.foreground }}
+                  >
+                    Here's your first outfit from your own closet
+                  </Text>
+                  {bridge.realOutfitScore !== null && bridge.realOutfitScore >= 60 && (
+                    <BridgeOutcomePrompt
+                      matchScore={bridge.realOutfitScore}
+                      onOutcome={bridge.recordOutfitOutcome}
+                    />
+                  )}
+                </View>
+              )}
+
+              {/* Outcome recorded */}
+              {bridge.phase === 'outfit_outcome' && (
+                <View className="flex-1 items-center justify-center px-6">
+                  <Text
+                    className="text-xl text-center mb-4"
+                    style={{ color: colors.foreground }}
+                  >
+                    This is what I do — anytime you need to get dressed, just ask.
+                  </Text>
+                  <TouchableOpacity
+                    onPress={bridge.advance}
+                    className="rounded-full px-6 py-3 mt-4"
+                    style={{ backgroundColor: colors.primary }}
+                  >
+                    <Text
+                      className="text-base font-semibold"
+                      style={{ color: colors.primaryForeground }}
+                    >
+                      Got it
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </SafeAreaView>
+
+            {/* Item comment toast (during add phase) */}
+            {bridge.latestItemComment && bridge.phase === 'adding' && (
+              <BridgeItemComment
+                comment={bridge.latestItemComment}
+              />
+            )}
+          </Animated.View>
+        )}
+
+        {/* Gentle prompt for return visits (dormant phase) */}
+        {bridge.phase === 'dormant' && bridge.gentlePrompt && (
+          <View className="absolute top-0 left-0 right-0 z-30" style={{ paddingTop: insets.top }}>
+            <BridgeGentlePrompt
+              message={bridge.gentlePrompt}
+              onAddItems={() => {
+                bridge.enterAddMode();
+              }}
+            />
+          </View>
+        )}
+
         {/* Greeting Overlay */}
-        {interactionMode === 'voice' && showGreeting && (
+        {interactionMode === 'voice' && showGreeting && !isBridgeActive && (
           <Animated.View
             entering={FadeIn}
             exiting={FadeOut}

@@ -9,8 +9,22 @@ export type RootStackParamList = {
   FilterDialog: undefined;
 };
 
+export interface BridgeParams {
+  fromOnboarding?: boolean;
+  colorPalette?: {
+    season: string;
+    undertone: string;
+    best_colors: string[];
+    avoid_colors: string[];
+    depth?: string;
+    chroma?: string;
+  };
+  gender?: string;
+  aestheticPicks?: string[];
+}
+
 export type MainTabParamList = {
-  Live: undefined;
+  Live: BridgeParams | undefined;
   Closet: { sortBy?: string } | undefined;
   OutfitLab: undefined;
   Mart: undefined;

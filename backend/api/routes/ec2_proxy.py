@@ -35,6 +35,8 @@ _EXACT_ROUTES = {
     "/api/v1/photo-grading/grade",
     "/pinterest/onboard",
     "/style/signals",
+    "/bridge/generate-outfit",
+    "/bridge/swap-item",
 }
 
 # Prefix-based routes (e.g. /conversation/{id}/message)

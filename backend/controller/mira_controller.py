@@ -3589,8 +3589,27 @@ Respond in JSON format:
                 seg_category = None
                 logger.info("CLIPSeg fallback succeeded")
             else:
-                # FASHN succeeded — use first item (handheld = single item)
-                item = items[0]
+                # FASHN succeeded — pick the item matching GPT-4V's detected category.
+                # FASHN is a human parser, so a shoe photo with a model's leg may
+                # return pants + shoes + top.  Use batched_analysis to pick the right one.
+                target_cat = None
+                detected = batched_analysis.get('items_detected', [])
+                if detected:
+                    target_cat = detected[0].get('base_category')
+
+                if target_cat and len(items) > 1:
+                    matching = [it for it in items if it.category == target_cat]
+                    if matching:
+                        item = max(matching, key=lambda it: it.mask.sum())
+                        logger.info(f"FASHN multi-detect: picked '{item.category}' matching "
+                                   f"GPT-4V target '{target_cat}' (from {len(items)} items)")
+                    else:
+                        item = max(items, key=lambda it: it.mask.sum())
+                        logger.warning(f"FASHN multi-detect: no match for target '{target_cat}', "
+                                      f"using largest mask '{item.category}'")
+                else:
+                    item = max(items, key=lambda it: it.mask.sum())
+
                 logger.info(f"FASHN segmented handheld item: category={item.category}, "
                            f"cutout={item.cutout_png.shape}")
                 cutout_pil = Image.fromarray(item.cutout_png, mode='RGBA')

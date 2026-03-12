@@ -16,6 +16,7 @@ import { ColorPaletteStep } from '../components/onboarding/ColorPaletteStep';
 import { PinterestStep } from '../components/onboarding/PinterestStep';
 import type { ColorAnalysisResponse } from '../services/api/types';
 import { useTheme } from '../theme/ThemeContext';
+import { setPreGeneratedOutfit, generateBridgeOutfit } from '../services/api/bridge.service';
 
 type OnboardingNavigationProp = NativeStackNavigationProp<RootStackParamList, 'Onboarding'>;
 
@@ -41,10 +42,28 @@ export function OnboardingScreen() {
   const [currentStep, setCurrentStep] = useState(() => isAuthenticated ? 1 : 0);
   const totalOnboardingSteps = 2; // Steps 1 and 2
 
+  // Bridge: store color palette from analysis for pre-generation + nav params
+  const [colorPaletteResult, setColorPaletteResult] = useState<ColorAnalysisResponse | null>(null);
+
   const finishOnboarding = async () => {
     // Navigate immediately — don't block UX on network
     await setHasCompletedOnboarding(true);
-    navigation.replace('Main', { screen: 'Live' });
+
+    // Pass bridge params (all serializable — no Promises).
+    // Pre-generated outfit Promise lives in module-level cache (bridge.service.ts).
+    const bridgeParams: Record<string, any> = { fromOnboarding: true };
+    if (colorPaletteResult?.season) {
+      bridgeParams.colorPalette = {
+        season: colorPaletteResult.season,
+        undertone: colorPaletteResult.undertone,
+        best_colors: colorPaletteResult.best_colors || [],
+        avoid_colors: colorPaletteResult.avoid_colors || [],
+        depth: colorPaletteResult.depth,
+        chroma: colorPaletteResult.chroma,
+      };
+    }
+    // TODO: Add gender + aestheticPicks when style screen is built
+    navigation.replace('Main', { screen: 'Live', params: bridgeParams });
 
     // Sync server in background with retry (best-effort)
     (async () => {
@@ -117,8 +136,31 @@ export function OnboardingScreen() {
 
   // --- Onboarding step handlers ---
 
-  const handleColorPaletteComplete = (_result: ColorAnalysisResponse) => {
+  const handleColorPaletteComplete = (result: ColorAnalysisResponse) => {
     // Result is already auto-saved by the analyze endpoint
+    setColorPaletteResult(result);
+
+    // Fire speculative bridge outfit pre-generation.
+    // Style screen (gender + aesthetic picks) isn't built yet — use defaults.
+    // When style screen is added, move this trigger there with real values.
+    if (result.season && result.best_colors) {
+      setPreGeneratedOutfit(
+        generateBridgeOutfit({
+          color_palette: {
+            season: result.season,
+            undertone: result.undertone || '',
+            best_colors: result.best_colors || [],
+            avoid_colors: result.avoid_colors || [],
+            depth: result.depth,
+            chroma: result.chroma,
+          },
+          gender: 'menswear', // TODO: Replace with style screen selection
+          aesthetic_picks: ['minimalist'], // TODO: Replace with style screen selection
+          occasion: 'casual',
+        })
+      );
+    }
+
     setCurrentStep(2);
   };
 
