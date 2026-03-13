@@ -1096,10 +1096,26 @@ export function LiveScreen() {
               {(bridge.phase === 'first_outfit' || bridge.phase === 'iterating') && bridge.currentOutfit && (
                 <View className="flex-1 justify-center">
                   {bridge.showCollage ? (
-                    <BridgeCollage
-                      itemIds={bridge.currentOutfit.items.map(i => i.id)}
-                      gender={bridgeParams.gender || 'menswear'}
-                    />
+                    <View className="flex-1 justify-center">
+                      <BridgeCollage
+                        itemIds={bridge.currentOutfit.items.map(i => i.id)}
+                        gender={bridgeParams.gender || 'menswear'}
+                      />
+                      <Animated.View entering={FadeIn.delay(1500).duration(400)} className="items-center mt-4">
+                        <TouchableOpacity
+                          onPress={bridge.dismissCollage}
+                          className="rounded-full px-8 py-3"
+                          style={{ backgroundColor: colors.primary }}
+                        >
+                          <Text
+                            className="text-base font-semibold"
+                            style={{ color: colors.primaryForeground }}
+                          >
+                            Love it
+                          </Text>
+                        </TouchableOpacity>
+                      </Animated.View>
+                    </View>
                   ) : (
                     <BridgeOutfitCard
                       items={bridge.currentOutfit.items}

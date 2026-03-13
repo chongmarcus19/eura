@@ -164,6 +164,91 @@ def _get_excluded_ids_for_gender(gender: str) -> List[str]:
     return excluded
 
 
+def _get_aesthetic_excluded_ids(
+    gender: str, aesthetics: List[str], gender_excluded: List[str]
+) -> List[str]:
+    """
+    Exclude items that don't match ANY of the requested aesthetics.
+
+    Uses the `aesthetics` array in semantic_data (populated by
+    update_mock_closet_aesthetics.py). Only excludes items that have
+    aesthetics tags but none overlap with the request. Items with no
+    aesthetics tags are kept (safe fallback for untagged items).
+
+    Items already excluded by gender are skipped (already excluded).
+    """
+    if not aesthetics:
+        return list(gender_excluded)
+
+    gender_set = set(gender_excluded)
+    requested = {a.lower() for a in aesthetics}
+    all_items = db.get_user_items(MOCK_CLOSET_USER_ID)
+    excluded = list(gender_excluded)
+
+    for item in all_items:
+        item_id = str(item["item_id"])
+        if item_id in gender_set:
+            continue  # Already excluded
+
+        sd = item.get("semantic_data", {}) or {}
+        item_aesthetics = {a.lower() for a in (sd.get("aesthetics") or [])}
+
+        # Only exclude if the item HAS aesthetic tags but none match
+        if item_aesthetics and not (item_aesthetics & requested):
+            excluded.append(item_id)
+
+    return excluded
+
+
+def _deduplicate_outfit_items(items: List[Dict]) -> List[Dict]:
+    """Remove duplicate items from outfit (same item_id appearing twice)."""
+    seen = set()
+    deduped = []
+    for item in items:
+        item_id = str(item.get("item_id", ""))
+        if item_id not in seen:
+            seen.add(item_id)
+            deduped.append(item)
+    return deduped
+
+
+def _ensure_accessory(
+    outfit_items: List[Dict], excluded_ids: List[str], gender: str
+) -> List[Dict]:
+    """
+    If the outfit has no accessory/bag, try to add one from the mock closet.
+    Picks the first available accessory not already excluded or in the outfit.
+    """
+    has_accessory = any(
+        it.get("category") in ("accessories", "bag")
+        or it.get("layer_position") == "accent"
+        for it in outfit_items
+    )
+    if has_accessory:
+        return outfit_items
+
+    excluded_set = set(excluded_ids)
+    outfit_ids = {str(it.get("item_id", "")) for it in outfit_items}
+
+    all_items = db.get_user_items(MOCK_CLOSET_USER_ID)
+    candidates = [
+        it for it in all_items
+        if it.get("category") in ("accessories", "bag")
+        and str(it["item_id"]) not in excluded_set
+        and str(it["item_id"]) not in outfit_ids
+    ]
+
+    if candidates:
+        # Pick a random accessory for variety
+        pick = random.choice(candidates)
+        outfit_items = list(outfit_items) + [pick]
+        logger.info(
+            f"[BRIDGE] Added accessory: {pick.get('semantic_data', {}).get('display_name', '?')}"
+        )
+
+    return outfit_items
+
+
 # ---------------------------------------------------------------------------
 # POST /bridge/generate-outfit
 # ---------------------------------------------------------------------------
@@ -199,27 +284,36 @@ async def generate_bridge_outfit(
             request.pinterest_keywords,
         )
 
-        # Build a lightweight user_profile for the scoring pipeline
+        # Build user_profile for the scoring pipeline.
+        # `preferred_style` is what score_item_against_targets uses for
+        # style alignment scoring — set it to the primary aesthetic pick.
         user_profile = {
             "style_preferences": {
                 "style": request.aesthetic_picks[0] if request.aesthetic_picks else "",
+                "preferred_style": request.aesthetic_picks[0] if request.aesthetic_picks else "",
                 "aesthetics": request.aesthetic_picks,
                 "gender": request.gender,
             },
             "color_preferences": {
                 "palette": request.color_palette.best_colors,
                 "avoid": request.color_palette.avoid_colors,
+                "best_colors": request.color_palette.best_colors,
             },
         }
 
-        # Exclude items that don't match the user's gender
-        excluded_ids = _get_excluded_ids_for_gender(request.gender)
+        # Exclude items: wrong gender + wrong aesthetic
+        gender_excluded = _get_excluded_ids_for_gender(request.gender)
+        excluded_ids = _get_aesthetic_excluded_ids(
+            request.gender, request.aesthetic_picks, gender_excluded
+        )
 
         logger.info(
             f"[BRIDGE:{user_id[:8]}] Generating outfit — "
             f"gender={request.gender}, aesthetics={request.aesthetic_picks}, "
             f"occasion={request.occasion}, prompt='{prompt}', "
-            f"excluded={len(excluded_ids)} wrong-gender items"
+            f"excluded={len(gender_excluded)} gender + "
+            f"{len(excluded_ids) - len(gender_excluded)} aesthetic = "
+            f"{len(excluded_ids)} total excluded"
         )
 
         loop = asyncio.get_event_loop()
@@ -243,8 +337,19 @@ async def generate_bridge_outfit(
                 detail=f"Outfit generation failed: {err}",
             )
 
-        # Build response from generation result
-        outfit_items = result["items"]
+        # Post-process: remove any excluded items that leaked through the pipeline
+        excluded_set = set(excluded_ids)
+        outfit_items = [
+            it for it in result["items"]
+            if str(it.get("item_id", "")) not in excluded_set
+        ]
+
+        # Post-process: deduplicate items
+        outfit_items = _deduplicate_outfit_items(outfit_items)
+
+        # Post-process: ensure at least one accessory
+        outfit_items = _ensure_accessory(outfit_items, excluded_ids, request.gender)
+
         item_ids = [str(it.get("item_id")) for it in outfit_items]
         layer_roles = result.get("layer_roles", {})
 

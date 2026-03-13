@@ -20,9 +20,9 @@ const AESTHETICS_WOMEN: AestheticOption[] = [
   { id: 'streetwear', label: 'Streetwear', description: 'Urban edge, sneakers, oversized fits' },
   { id: 'bohemian', label: 'Bohemian', description: 'Flowy fabrics, earth tones, layered textures' },
   { id: 'preppy', label: 'Preppy', description: 'Collegiate polish, structured fits, clean layers' },
-  { id: 'romantic', label: 'Romantic', description: 'Soft fabrics, florals, feminine silhouettes' },
   { id: 'edgy', label: 'Edgy', description: 'Leather, dark tones, statement pieces' },
   { id: 'athleisure', label: 'Athleisure', description: 'Sporty comfort meets everyday style' },
+  // romantic removed until mock closet has enough items to produce complete outfits
 ];
 
 const AESTHETICS_MEN: AestheticOption[] = [
@@ -42,9 +42,9 @@ const AESTHETICS_FLUID: AestheticOption[] = [
   { id: 'streetwear', label: 'Streetwear', description: 'Urban edge, sneakers, oversized fits' },
   { id: 'bohemian', label: 'Bohemian', description: 'Flowy fabrics, earth tones, layered textures' },
   { id: 'preppy', label: 'Preppy', description: 'Collegiate polish, structured fits, clean layers' },
-  { id: 'avant-garde', label: 'Avant-Garde', description: 'Experimental silhouettes, boundary-pushing' },
   { id: 'edgy', label: 'Edgy', description: 'Leather, dark tones, statement pieces' },
   { id: 'athleisure', label: 'Athleisure', description: 'Sporty comfort meets everyday style' },
+  // avant-garde removed until mock closet has enough items to produce complete outfits
 ];
 
 interface AestheticOption {

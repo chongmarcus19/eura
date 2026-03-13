@@ -70,6 +70,7 @@ export interface UsePostOnboardingBridgeReturn {
   handleSwapItem: (itemId: string) => Promise<void>;
   handleChangeScenario: (occasion: string) => Promise<void>;
   handleCommitLook: () => void;
+  dismissCollage: () => void;
   advance: () => void;
   enterAddMode: () => void;
   skipToLater: () => void;
@@ -110,10 +111,19 @@ function buildStyleRead(
     || (season ? `Your ${season} coloring gives you a distinctive palette to work with.`
       : `I can already see you have a strong natural palette to work with.`);
 
+  // Neutral-heavy aesthetics use black/grey/white as a foundation — don't promise
+  // warm earth tones everywhere. Instead, frame palette colors as accents.
+  const neutralAesthetics = new Set(['minimalist', 'streetwear', 'edgy']);
+  const isNeutralHeavy = neutralAesthetics.has(aesthetic);
+
   // Color insight — graceful fallback when best_colors is sparse or empty
   let colorLine = '';
   if (topColors.length >= 2) {
-    colorLine = `Colors like ${colorList} are where you'll look most intentional.`;
+    if (isNeutralHeavy) {
+      colorLine = `Refined neutrals are your base — and when you want to add warmth, ${colorList} are your power accents.`;
+    } else {
+      colorLine = `Colors like ${colorList} are where you'll look most intentional.`;
+    }
   } else if (topColors.length === 1) {
     colorLine = `${topColors[0]} is going to be a signature color for you.`;
   } else if (undertone) {
@@ -122,14 +132,15 @@ function buildStyleRead(
 
   // Aesthetic direction
   const aestheticLines: Record<string, string> = {
-    minimalist: `You gravitate toward clean lines — that's smart, because with your coloring the clothes don't need to do the talking.`,
-    streetwear: `Your streetwear instinct works here — the key is using your palette to keep it elevated, not costume-y.`,
+    minimalist: `You gravitate toward clean lines — that works with your coloring because the palette shows up in the details, not everywhere.`,
+    streetwear: `Your streetwear instinct works here — neutrals keep it grounded, and your palette punches through in the right pieces.`,
     classic: `Classic sensibility, strong palette — you're the type where people notice you're well-dressed but can't pinpoint why.`,
     bohemian: `That bohemian pull makes sense — your coloring handles layered, textured looks without getting lost.`,
-    edgy: `Edgy with ${undertone || 'your'} undertones is a power move — lean into contrast.`,
+    edgy: `Edgy with ${undertone || 'your'} undertones is a power move — the contrast between dark neutrals and your accent colors hits hard.`,
     preppy: `Preppy and ${season?.toLowerCase() || 'your coloring'} is a natural fit — it'll feel effortless, not try-hard.`,
-    romantic: `Romantic styling with your depth works beautifully — soft structure, not fussy.`,
-    athletic: `Athletic-leaning style with purpose — your palette keeps it from reading lazy.`,
+    athleisure: `Athletic-leaning style with purpose — your palette keeps it from reading lazy.`,
+    rugged: `That rugged instinct works — your coloring handles earth tones and heavy textures naturally.`,
+    'smart-casual': `Smart casual with your palette is effortless — polished without looking like you tried.`,
   };
 
   const aestheticLine = aestheticLines[aesthetic] ||
@@ -513,6 +524,19 @@ export function usePostOnboardingBridge(
     }, 10000);
   }, []);
 
+  const dismissCollage = useCallback(() => {
+    ttsStop();
+    if (commitTimerRef.current) {
+      clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
+    setShowCollage(false);
+    const handoffMsg = HANDOFF_LINE;
+    setEuraComment(handoffMsg);
+    ttsSpeak(handoffMsg);
+    setPhase('handoff');
+  }, []);
+
   const enterAddMode = useCallback(() => {
     setPhase('adding');
     const msg = "Point your camera at your clothes and tap to capture — I'll take it from there.";
@@ -611,6 +635,7 @@ export function usePostOnboardingBridge(
     handleSwapItem,
     handleChangeScenario,
     handleCommitLook,
+    dismissCollage,
     advance,
     enterAddMode,
     skipToLater,

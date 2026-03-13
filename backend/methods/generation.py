@@ -3151,10 +3151,17 @@ def create_outfit(
                 f"{len(anchor_semantic)} semantic ({semantic_new} new) -> {len(candidates)} merged"
             )
 
+            # Filter out excluded items from anchor candidates (e.g., wrong-gender items)
+            if excluded_ids and candidates:
+                pre_filter = len(candidates)
+                candidates = [c for c in candidates if str(c.get('item_id', '')) not in excluded_ids]
+                if len(candidates) < pre_filter:
+                    logger.info(f"[ANCHOR] Filtered {pre_filter - len(candidates)} excluded items from anchor pool")
+
             if candidates:
                 # Get user's outfit history for identity classification
                 user_outfits = get_user_outfits(user_id, limit=20) if user_id else []
-                
+
                 # Classify each candidate's anchor type
                 for item in candidates:
                     item['anchor_type'] = classify_anchor_type(item, user_outfits)
