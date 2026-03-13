@@ -27,13 +27,19 @@ logger = logging.getLogger(__name__)
 PINTEREST_AUTH_URL = "https://www.pinterest.com/oauth/"
 PINTEREST_TOKEN_URL = "https://api.pinterest.com/v5/oauth/token"
 
-# Required scopes for Mira
-# - boards:read: List user's boards
-# - boards:write: Create Mira Style board (Milestone 2)
-# - pins:read: Read pins from boards
-# - pins:write: Seed pins to Mira Style board (Milestone 2)
+# Required scopes for Eura
+# - boards:read: List user's public boards
+# - boards:read_secret: List user's secret boards
+# - boards:write_secret: Create/update Eura Style board (secret)
+# - pins:read: Read pins from public boards
+# - pins:read_secret: Read pins from secret boards
+# - pins:write_secret: Seed pins to Eura Style board (secret)
 # - user_accounts:read: Get user profile info
-DEFAULT_SCOPES = ["boards:read", "boards:write", "pins:read", "pins:write", "user_accounts:read"]
+DEFAULT_SCOPES = [
+    "boards:read", "boards:read_secret", "boards:write_secret",
+    "pins:read", "pins:read_secret", "pins:write_secret",
+    "user_accounts:read",
+]
 
 
 class PinterestOAuthError(Exception):
@@ -189,15 +195,16 @@ class PinterestOAuth:
                 expires_in = tokens.get("expires_in", 3600)
                 tokens["expires_at"] = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
                 
-                logger.info("Successfully exchanged Pinterest auth code for tokens")
+                granted = tokens.get("scope", "")
+                logger.info(f"Successfully exchanged Pinterest auth code for tokens (scopes: {granted})")
                 return tokens
-                
+
             except httpx.RequestError as e:
                 raise PinterestOAuthError(
                     f"Network error during token exchange: {str(e)}",
                     error_code="NETWORK_ERROR"
                 )
-    
+
     async def exchange_code_direct(self, code: str) -> Dict[str, Any]:
         """Exchange authorization code for tokens WITHOUT in-memory state validation.
 
@@ -233,7 +240,8 @@ class PinterestOAuth:
                 tokens = response.json()
                 expires_in = tokens.get("expires_in", 3600)
                 tokens["expires_at"] = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
-                logger.info("Successfully exchanged Pinterest auth code for tokens")
+                granted = tokens.get("scope", "")
+                logger.info(f"Successfully exchanged Pinterest auth code for tokens (scopes: {granted})")
                 return tokens
             except httpx.RequestError as e:
                 raise PinterestOAuthError(

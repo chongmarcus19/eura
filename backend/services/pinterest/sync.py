@@ -1022,7 +1022,7 @@ async def onboarding_scan_background(
         except Exception as e:
             logger.warning(f"[ONBOARD] Profile computation failed (non-fatal): {e}")
 
-        # ── 7b. Create secret Eura Style board and seed top signals (non-fatal) ──
+        # ── 7b. Create private Eura Style board and seed top signals (non-fatal) ──
         try:
             await _create_and_seed_eura_board(user_id, access_token, db)
         except Exception as e:
@@ -1074,9 +1074,9 @@ async def _create_and_seed_eura_board(
     db=None,
 ) -> Optional[str]:
     """
-    Create a secret Eura Style board and seed it with top signals.
+    Create a private Eura Style board and seed it with top signals.
 
-    1. Create secret board via Pinterest API
+    1. Create private board via Pinterest API
     2. Store board ID in pinterest_connections (mira_board_id column)
     3. Get user's Pinterest signals, take top 12 with source_image_url
     4. For each: create_pin using stored source_image_url
@@ -1101,7 +1101,7 @@ async def _create_and_seed_eura_board(
 
     client = PinterestClient(access_token)
 
-    # 1. Create secret board
+    # 1. Create private board (Pinterest API uses "SECRET" for private boards)
     try:
         board = await client.create_board(
             name=EURA_BOARD_NAME,
@@ -1114,6 +1114,8 @@ async def _create_and_seed_eura_board(
             return None
     except PinterestAPIError as e:
         logger.error(f"[EURA_BOARD] Failed to create board: {e}")
+        reason = "insufficient_scopes" if getattr(e, 'status_code', 0) == 403 else "api_error"
+        conn_model.update_onboarding_status(user_id, "failed", failure_reason=reason)
         return None
 
     # 2. Store board ID

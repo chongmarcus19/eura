@@ -294,7 +294,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
                 style={{ backgroundColor: colors.primary, opacity: selectedBoardIds.size > 0 ? 1 : 0.4 }}
               >
                 <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">
-                  Analyze My Style ({selectedBoardIds.size} board{selectedBoardIds.size !== 1 ? 's' : ''})
+                  Continue with {selectedBoardIds.size} board{selectedBoardIds.size !== 1 ? 's' : ''}
                 </Text>
               </TouchableOpacity>
 

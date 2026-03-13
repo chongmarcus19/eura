@@ -139,18 +139,27 @@ export function TasteProfileScreen() {
     try {
       setCreatingBoard(true);
       await pinterestService.createMiraBoard();
-      // Poll for board creation completion
+      // Poll for board creation completion or failure
       let attempts = 0;
       const checkBoard = setInterval(async () => {
         attempts++;
         const status = await fetchStatus();
-        if (status?.mira_board_id || attempts > 20) {
+        if (status?.mira_board_id) {
           clearInterval(checkBoard);
           setCreatingBoard(false);
+        } else if (status?.failure_reason || attempts > 20) {
+          clearInterval(checkBoard);
+          setCreatingBoard(false);
+          if (status?.failure_reason === 'insufficient_scopes') {
+            Alert.alert('Permission Needed', 'Eura needs write access to create boards. Try disconnecting and reconnecting Pinterest.');
+          } else if (status?.failure_reason) {
+            Alert.alert('Error', 'Failed to create the style board. Please try again later.');
+          }
         }
       }, 3000);
-    } catch {
+    } catch (error: any) {
       setCreatingBoard(false);
+      Alert.alert('Error', error?.message || 'Failed to start board creation');
     }
   };
 
@@ -503,19 +512,19 @@ export function TasteProfileScreen() {
                       style={{ marginRight: 8 }}
                     />
                     <Text style={{ color: colors.mutedForeground }} className="text-xs">
-                      Creating your secret Eura Style board on Pinterest...
+                      Creating your private Eura Style board on Pinterest...
                     </Text>
                   </View>
                 ) : hasMiraBoard ? (
                   <Text style={{ color: colors.mutedForeground }} className="text-xs leading-4">
-                    Eura created a secret "Eura Style" board on your Pinterest with your top style
+                    Eura created a private "Eura Style" board on your Pinterest with your top style
                     references. Add or remove pins from that board, then tap Sync Now to update
                     your taste profile.
                   </Text>
                 ) : (
                   <View>
                     <Text style={{ color: colors.mutedForeground }} className="text-xs leading-4 mb-2">
-                      Eura will create a secret "Eura Style" board on your Pinterest seeded with your
+                      Eura will create a private "Eura Style" board on your Pinterest seeded with your
                       top references. You can then add or remove pins to refine your style.
                     </Text>
                     <TouchableOpacity

@@ -154,8 +154,10 @@ class PinterestClient:
                 )
             
             if response.status_code == 403:
+                body = response.text[:500] if response.content else "no body"
+                logger.error(f"Pinterest 403 on {method} {endpoint}: {body}")
                 raise PinterestAPIError(
-                    "Access forbidden. Check OAuth scopes.",
+                    f"Access forbidden ({body}). Check OAuth scopes / app access level.",
                     status_code=403,
                     error_code="FORBIDDEN"
                 )
