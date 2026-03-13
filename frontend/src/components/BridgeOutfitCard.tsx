@@ -186,20 +186,34 @@ export function BridgeOutfitCard({
 
   // No early return for isRegenerating — we render the current outfit dimmed below
 
-  // Split items into tops, bottoms, shoes, and accessories
-  const TOP_LAYERS = new Set(['outer', 'mid', 'base', 'under', 'full']);
+  // Split items: left column = 1 top + bottom + shoes (max 3)
+  // Right column = extra layers (outer/mid when there's already a base) + accessories
+  const TOP_LAYERS = new Set(['base', 'full']);         // primary top
+  const LAYERING_LAYERS = new Set(['outer', 'mid', 'under']); // extra layers → right column
   const BOTTOM_LAYERS = new Set(['bottom']);
   const FEET_LAYERS = new Set(['feet']);
 
-  const topItems = sortedItems.filter(i => TOP_LAYERS.has(i.layer_position));
+  const primaryTopItems = sortedItems.filter(i => TOP_LAYERS.has(i.layer_position));
+  const layeringItems = sortedItems.filter(i => LAYERING_LAYERS.has(i.layer_position));
   const bottomItems = sortedItems.filter(i => BOTTOM_LAYERS.has(i.layer_position));
   const shoeItems = sortedItems.filter(i => FEET_LAYERS.has(i.layer_position));
-  const accessoryItems = sortedItems.filter(i =>
+  const pureAccessories = sortedItems.filter(i =>
     !TOP_LAYERS.has(i.layer_position) &&
+    !LAYERING_LAYERS.has(i.layer_position) &&
     !BOTTOM_LAYERS.has(i.layer_position) &&
     !FEET_LAYERS.has(i.layer_position)
   );
-  const garmentItems = [...topItems, ...bottomItems, ...shoeItems];
+
+  // If no primary top but we have layering, promote the first layering piece to left column
+  let leftTopItems = primaryTopItems;
+  let rightLayeringItems = layeringItems;
+  if (leftTopItems.length === 0 && rightLayeringItems.length > 0) {
+    leftTopItems = [rightLayeringItems[0]];
+    rightLayeringItems = rightLayeringItems.slice(1);
+  }
+
+  const garmentItems = [...leftTopItems, ...bottomItems, ...shoeItems];
+  const accessoryItems = [...rightLayeringItems, ...pureAccessories];
 
   // Proportional sizing mirroring collage layout
   const hasAccessories = accessoryItems.length > 0;
