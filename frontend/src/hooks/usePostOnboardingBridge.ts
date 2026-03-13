@@ -197,8 +197,7 @@ const HANDOFF_LINE = "I'm getting a feel for your taste already. But I'm working
 // --- Hook ---
 
 const STYLE_READ_MIN_DURATION_MS = 4000;
-const TRANSITION_INTERACTION_THRESHOLD = 2;
-const PROACTIVE_TRANSITION_THRESHOLD = 5;    // Eura transitions after 5 regardless of idle
+// "This is the look" button appears after 1 interaction
 
 export function usePostOnboardingBridge(
   params: UsePostOnboardingBridgeParams,
@@ -226,7 +225,8 @@ export function usePostOnboardingBridge(
   // Interaction tracking
   const [euraComment, setEuraComment] = useState<string | null>(null);
   const [interactionCount, setInteractionCount] = useState(0);
-  const [shouldTransition, setShouldTransition] = useState(false);
+  // shouldTransition kept for interface compat but no longer drives auto-advance
+  const shouldTransition = false;
 
   // Add phase
   const [latestItemComment, setLatestItemComment] = useState<string | null>(null);
@@ -394,21 +394,8 @@ export function usePostOnboardingBridge(
 
   // Idle timer removed — user controls pace via "This is the look" button.
 
-  // --- Proactive transition for highly engaged users ---
-  // After 5 interactions, Eura weaves the handoff into her next comment on the
-  // outfit card, then auto-advances to handoff after a 4s reading delay.
-  useEffect(() => {
-    if (interactionCount >= PROACTIVE_TRANSITION_THRESHOLD && !shouldTransition) {
-      setShouldTransition(true);
-      const proactiveMsg = "I could do this all day — but it gets way better with your actual clothes. Want to add some pieces?";
-      setEuraComment(proactiveMsg);
-      ttsSpeak(proactiveMsg);
-      const t = setTimeout(() => setPhase('handoff'), 4000);
-      return () => clearTimeout(t);
-    } else if (interactionCount >= TRANSITION_INTERACTION_THRESHOLD && !shouldTransition) {
-      setShouldTransition(true);
-    }
-  }, [interactionCount, shouldTransition]);
+  // Proactive transition removed — user controls pace via "This is the look" button.
+  // The button appears after interactionCount >= 1.
 
   // --- Actions ---
 
