@@ -1,8 +1,9 @@
 """
-Tests for latency masking (run_with_progress pattern).
+Tests for latency masking (three-tier run_with_progress pattern).
 
 Exercises the actual async machinery: Event, gather, sleep timings,
-grace period, extended messages, error propagation, and message bank.
+grace period, mid-tier (tier 2), extended (tier 3), 1-second guards,
+intent routing, error propagation, and message bank coverage.
 """
 
 import asyncio
@@ -13,18 +14,24 @@ import time
 # Add backend to path for imports
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from controller.eura_persona import get_progress_message, _last_message_index
+from controller.eura_persona import (
+    get_progress_message,
+    _last_message_index,
+    _PROGRESS_MESSAGES,
+    _MID_PROGRESS_MESSAGES,
+    _EXTENDED_PROGRESS_MESSAGES,
+)
 
 
 # ---------------------------------------------------------------------------
-# Standalone run_with_progress (extracted from agent.py entrypoint closure)
+# Standalone run_with_progress (mirrors agent.py 3-tier implementation)
 # Uses a list to capture "spoken" messages instead of real TTS.
 # ---------------------------------------------------------------------------
 
 def make_run_with_progress(spoken_messages: list):
     """
     Build a run_with_progress function that records spoken messages
-    instead of calling TTS.
+    instead of calling TTS. Mirrors the 3-tier implementation in agent.py.
     """
 
     async def say(text: str):
@@ -32,7 +39,7 @@ def make_run_with_progress(spoken_messages: list):
         # Simulate TTS speaking duration (~200ms)
         await asyncio.sleep(0.05)
 
-    async def run_with_progress(coro):
+    async def run_with_progress(coro, intent="default"):
         done = asyncio.Event()
         result_box = {}
 
@@ -45,21 +52,50 @@ def make_run_with_progress(spoken_messages: list):
                 done.set()
 
         async def _progress():
+            # Tier 1: Grace period (400ms)
             await asyncio.sleep(0.4)
 
             if not done.is_set():
-                msg = get_progress_message("default", extended=False)
+                msg = get_progress_message(intent, extended=False)
                 await say(msg)
 
+            # Tier 2: wait 3s after tier 1 completes
             try:
-                await asyncio.wait_for(done.wait(), timeout=5.0)
+                await asyncio.wait_for(done.wait(), timeout=3.0)
                 return
             except asyncio.TimeoutError:
                 pass
 
+            # 1s guard before tier 2
             if not done.is_set():
-                msg2 = get_progress_message("default", extended=True)
+                try:
+                    await asyncio.wait_for(done.wait(), timeout=1.0)
+                    return
+                except asyncio.TimeoutError:
+                    pass
+
+            if not done.is_set():
+                msg2 = get_progress_message(intent, extended="mid")
                 await say(msg2)
+
+            # Tier 3: wait 3s after tier 2 completes
+            try:
+                await asyncio.wait_for(done.wait(), timeout=3.0)
+                return
+            except asyncio.TimeoutError:
+                pass
+
+            # 1s guard before tier 3
+            if not done.is_set():
+                try:
+                    await asyncio.wait_for(done.wait(), timeout=1.0)
+                    return
+                except asyncio.TimeoutError:
+                    pass
+
+            if not done.is_set():
+                msg3 = get_progress_message(intent, extended=True)
+                await say(msg3)
 
             await done.wait()
 
@@ -92,9 +128,15 @@ async def moderate_operation():
 
 
 async def slow_operation():
-    """Simulates a slow operation (~7s) — e.g. outfit generation."""
+    """Simulates a slow operation (~7s) — triggers tiers 1 and 2."""
     await asyncio.sleep(7.0)
     return "slow_result"
+
+
+async def very_slow_operation():
+    """Simulates a very slow operation (~14s) — triggers all 3 tiers."""
+    await asyncio.sleep(14.0)
+    return "very_slow_result"
 
 
 async def failing_operation():
@@ -103,10 +145,23 @@ async def failing_operation():
     raise ValueError("OpenAI API timeout")
 
 
+async def guard_edge_operation():
+    """Completes at ~4.0s — during the 1s guard before tier 2.
+    Timeline: 0.4s tier1 + 0.05s say + 3.0s wait = 3.45s, then guard starts.
+    Operation finishes at 4.0s which is inside the 1s guard window (3.45-4.45s).
+    Should get tier 1 only (tier 2 skipped by guard)."""
+    await asyncio.sleep(4.0)
+    return "guard_edge_result"
+
+
 # ---------------------------------------------------------------------------
-# Tests
+# Tests (pytest-discoverable)
 # ---------------------------------------------------------------------------
 
+import pytest
+
+
+@pytest.mark.asyncio
 async def test_fast_operation_no_filler():
     """Fast operation (<400ms) should complete before grace period — zero messages."""
     spoken = []
@@ -114,76 +169,94 @@ async def test_fast_operation_no_filler():
 
     result = await run_with_progress(fast_operation())
 
-    assert result == "fast_result", f"Expected 'fast_result', got {result}"
-    assert len(spoken) == 0, f"Expected 0 messages for fast op, got {len(spoken)}: {[m['text'] for m in spoken]}"
-    print("  PASS: fast operation — no filler spoken")
+    assert result == "fast_result"
+    assert len(spoken) == 0, f"Expected 0 messages for fast op, got {len(spoken)}"
 
 
+@pytest.mark.asyncio
 async def test_moderate_operation_one_message():
-    """Moderate operation (~2s) should get exactly one progress message."""
+    """Moderate operation (~2s) should get exactly one progress message (tier 1)."""
     spoken = []
     run_with_progress = make_run_with_progress(spoken)
 
     result = await run_with_progress(moderate_operation())
 
-    assert result == "moderate_result", f"Expected 'moderate_result', got {result}"
-    assert len(spoken) == 1, f"Expected 1 message, got {len(spoken)}: {[m['text'] for m in spoken]}"
-
-    # Verify it's from the default bank (not extended)
-    from controller.eura_persona import _PROGRESS_MESSAGES
-    assert spoken[0]["text"] in _PROGRESS_MESSAGES["default"], \
-        f"Message '{spoken[0]['text']}' not in default bank"
-    print(f"  PASS: moderate operation — 1 message: \"{spoken[0]['text']}\"")
+    assert result == "moderate_result"
+    assert len(spoken) == 1, f"Expected 1 message, got {len(spoken)}"
+    assert spoken[0]["text"] in _PROGRESS_MESSAGES["default"]
 
 
+@pytest.mark.asyncio
 async def test_slow_operation_two_messages():
-    """Slow operation (~7s) should get two progress messages (first + extended)."""
+    """Slow operation (~7s) should get tier 1 + tier 2 (mid) messages."""
     spoken = []
     run_with_progress = make_run_with_progress(spoken)
 
     start = time.monotonic()
     result = await run_with_progress(slow_operation())
-    elapsed = time.monotonic() - start
 
-    assert result == "slow_result", f"Expected 'slow_result', got {result}"
+    assert result == "slow_result"
     assert len(spoken) == 2, f"Expected 2 messages, got {len(spoken)}: {[m['text'] for m in spoken]}"
 
-    # First message should be from default bank
-    from controller.eura_persona import _PROGRESS_MESSAGES, _EXTENDED_PROGRESS_MESSAGES
-    assert spoken[0]["text"] in _PROGRESS_MESSAGES["default"], \
-        f"First message '{spoken[0]['text']}' not in default bank"
+    # First message: tier 1 (default bank)
+    assert spoken[0]["text"] in _PROGRESS_MESSAGES["default"]
+    # Second message: tier 2 (mid bank)
+    assert spoken[1]["text"] in _MID_PROGRESS_MESSAGES["default"]
 
-    # Second message should be from extended bank
-    assert spoken[1]["text"] in _EXTENDED_PROGRESS_MESSAGES["default"], \
-        f"Second message '{spoken[1]['text']}' not in extended bank"
-
-    # Timing: first message ~0.4s, second ~5.4s
-    first_offset = spoken[0]["time"] - start
-    second_offset = spoken[1]["time"] - start
-    assert 0.3 < first_offset < 0.6, f"First message at {first_offset:.2f}s, expected ~0.4s"
-    assert 5.0 < second_offset < 6.5, f"Second message at {second_offset:.2f}s, expected ~5.4s"
-
-    print(f"  PASS: slow operation — 2 messages at {first_offset:.2f}s and {second_offset:.2f}s")
+    # Timing: tier 1 ~0.4s, tier 2 ~4.4s (0.4 grace + 0.05 say + 3.0 wait + 1.0 guard)
+    t1_offset = spoken[0]["time"] - start
+    t2_offset = spoken[1]["time"] - start
+    assert 0.3 < t1_offset < 0.6, f"Tier 1 at {t1_offset:.2f}s, expected ~0.4s"
+    assert 4.0 < t2_offset < 5.5, f"Tier 2 at {t2_offset:.2f}s, expected ~4.5s"
 
 
+@pytest.mark.asyncio
+async def test_very_slow_operation_three_messages():
+    """Very slow operation (~14s) should trigger all 3 tiers."""
+    spoken = []
+    run_with_progress = make_run_with_progress(spoken)
+
+    result = await run_with_progress(very_slow_operation())
+
+    assert result == "very_slow_result"
+    assert len(spoken) == 3, f"Expected 3 messages, got {len(spoken)}: {[m['text'] for m in spoken]}"
+
+    # Tier 1: default bank, Tier 2: mid bank, Tier 3: extended bank
+    assert spoken[0]["text"] in _PROGRESS_MESSAGES["default"]
+    assert spoken[1]["text"] in _MID_PROGRESS_MESSAGES["default"]
+    assert spoken[2]["text"] in _EXTENDED_PROGRESS_MESSAGES["default"]
+
+
+@pytest.mark.asyncio
+async def test_guard_skips_tier2():
+    """Operation completing during the 1s guard window should skip tier 2."""
+    spoken = []
+    run_with_progress = make_run_with_progress(spoken)
+
+    result = await run_with_progress(guard_edge_operation())
+
+    assert result == "guard_edge_result"
+    # Should get tier 1 only — result arrives during the 1s guard before tier 2
+    assert len(spoken) == 1, (
+        f"Expected 1 message (tier 2 should be skipped by guard), "
+        f"got {len(spoken)}: {[m['text'] for m in spoken]}"
+    )
+
+
+@pytest.mark.asyncio
 async def test_error_propagation():
     """Errors from the operation should propagate, progress messages still work."""
     spoken = []
     run_with_progress = make_run_with_progress(spoken)
 
-    error_caught = False
-    try:
+    with pytest.raises(ValueError, match="OpenAI API timeout"):
         await run_with_progress(failing_operation())
-    except ValueError as e:
-        error_caught = True
-        assert str(e) == "OpenAI API timeout", f"Wrong error: {e}"
 
-    assert error_caught, "Expected ValueError to propagate"
     # Operation takes 1s (>400ms grace), so should get 1 message
-    assert len(spoken) == 1, f"Expected 1 message before error, got {len(spoken)}"
-    print(f"  PASS: error propagation — caught ValueError, 1 message spoken")
+    assert len(spoken) == 1
 
 
+@pytest.mark.asyncio
 async def test_result_passthrough():
     """Complex return values should pass through unchanged."""
     spoken = []
@@ -196,13 +269,46 @@ async def test_result_passthrough():
     result = await run_with_progress(return_complex())
 
     assert result == {"outfit_items": [{"id": 1, "name": "blazer"}], "score": 8.5}
-    assert len(spoken) == 1  # Past grace period, gets 1 message
-    print(f"  PASS: complex result passthrough — dict returned correctly")
+    assert len(spoken) == 1
 
 
-async def test_anti_repetition():
+@pytest.mark.asyncio
+async def test_intent_routing_generation():
+    """Intent='generation' should pull from generation message banks."""
+    spoken = []
+    run_with_progress = make_run_with_progress(spoken)
+
+    async def gen_operation():
+        await asyncio.sleep(7.0)
+        return "outfit"
+
+    await run_with_progress(gen_operation(), intent="generation")
+
+    assert len(spoken) == 2
+    # Tier 1 from generation bank
+    assert spoken[0]["text"] in _PROGRESS_MESSAGES["generation"]
+    # Tier 2 from generation mid bank
+    assert spoken[1]["text"] in _MID_PROGRESS_MESSAGES["generation"]
+
+
+@pytest.mark.asyncio
+async def test_intent_routing_addition():
+    """Intent='addition' should pull from addition message banks."""
+    spoken = []
+    run_with_progress = make_run_with_progress(spoken)
+
+    async def add_operation():
+        await asyncio.sleep(2.0)
+        return "added"
+
+    await run_with_progress(add_operation(), intent="addition")
+
+    assert len(spoken) == 1
+    assert spoken[0]["text"] in _PROGRESS_MESSAGES["addition"]
+
+
+def test_anti_repetition():
     """Consecutive calls should never repeat the same message back-to-back."""
-    # Clear state
     _last_message_index.clear()
 
     messages = []
@@ -213,38 +319,37 @@ async def test_anti_repetition():
     consecutive_repeats = sum(
         1 for i in range(1, len(messages)) if messages[i] == messages[i - 1]
     )
-    assert consecutive_repeats == 0, \
-        f"Found {consecutive_repeats} consecutive repeats in: {messages}"
+    assert consecutive_repeats == 0, f"Found {consecutive_repeats} consecutive repeats"
 
-    # With 10 messages in the bank, 20 draws should use most of them
     unique = set(messages)
     assert len(unique) >= 4, f"Expected at least 4 unique messages, got {len(unique)}"
-    print(f"  PASS: anti-repetition — 0 consecutive repeats, {len(unique)} unique messages in 20 draws")
 
 
-async def test_message_bank_coverage():
-    """All categories should return valid messages."""
-    from controller.eura_persona import _PROGRESS_MESSAGES, _EXTENDED_PROGRESS_MESSAGES
+def test_message_bank_coverage():
+    """All categories and tiers should return valid messages."""
     _last_message_index.clear()
 
     for category in _PROGRESS_MESSAGES:
         msg = get_progress_message(category, extended=False)
-        assert msg in _PROGRESS_MESSAGES[category], \
-            f"Message '{msg}' not in {category} bank"
+        assert msg in _PROGRESS_MESSAGES[category]
+
+    for category in _MID_PROGRESS_MESSAGES:
+        msg = get_progress_message(category, extended="mid")
+        assert msg in _MID_PROGRESS_MESSAGES[category]
 
     for category in _EXTENDED_PROGRESS_MESSAGES:
         msg = get_progress_message(category, extended=True)
-        assert msg in _EXTENDED_PROGRESS_MESSAGES[category], \
-            f"Extended message '{msg}' not in {category} bank"
+        assert msg in _EXTENDED_PROGRESS_MESSAGES[category]
 
     # Unknown category falls back to default
     msg = get_progress_message("nonexistent_category", extended=False)
-    assert msg in _PROGRESS_MESSAGES["default"], \
-        f"Unknown category should fall back to default, got '{msg}'"
+    assert msg in _PROGRESS_MESSAGES["default"]
 
-    print(f"  PASS: all {len(_PROGRESS_MESSAGES)} categories + {len(_EXTENDED_PROGRESS_MESSAGES)} extended + fallback OK")
+    msg_mid = get_progress_message("nonexistent_category", extended="mid")
+    assert msg_mid in _MID_PROGRESS_MESSAGES["default"]
 
 
+@pytest.mark.asyncio
 async def test_concurrent_safety():
     """Multiple concurrent run_with_progress calls shouldn't interfere."""
     spoken = []
@@ -258,7 +363,6 @@ async def test_concurrent_safety():
         await asyncio.sleep(1.5)
         return "result_b"
 
-    # Run two operations concurrently, each with their own progress
     result_a, result_b = await asyncio.gather(
         run_with_progress(op_a()),
         run_with_progress(op_b()),
@@ -266,30 +370,32 @@ async def test_concurrent_safety():
 
     assert result_a == "result_a"
     assert result_b == "result_b"
-    # Both operations >400ms, so each gets at least 1 message = 2 total
-    assert len(spoken) >= 2, f"Expected >= 2 messages, got {len(spoken)}"
-    print(f"  PASS: concurrent operations — both returned correctly, {len(spoken)} messages total")
+    assert len(spoken) >= 2
 
 
 # ---------------------------------------------------------------------------
-# Runner
+# Standalone runner (for manual execution outside pytest)
 # ---------------------------------------------------------------------------
 
 async def run_all_tests():
     print("=" * 60)
-    print("LATENCY MASKING — ASYNC INTEGRATION TESTS")
+    print("LATENCY MASKING — ASYNC INTEGRATION TESTS (3-tier)")
     print("=" * 60)
     print()
 
     tests = [
         ("Test 1: Fast operation (<400ms) skips filler", test_fast_operation_no_filler),
         ("Test 2: Moderate operation (~2s) gets 1 message", test_moderate_operation_one_message),
-        ("Test 3: Slow operation (~7s) gets 2 messages", test_slow_operation_two_messages),
-        ("Test 4: Error propagation", test_error_propagation),
-        ("Test 5: Complex result passthrough", test_result_passthrough),
-        ("Test 6: Anti-repetition (20 draws)", test_anti_repetition),
-        ("Test 7: All category banks valid", test_message_bank_coverage),
-        ("Test 8: Concurrent operations", test_concurrent_safety),
+        ("Test 3: Slow operation (~7s) gets 2 messages (tier 1+2)", test_slow_operation_two_messages),
+        ("Test 4: Very slow operation (~14s) gets 3 messages", test_very_slow_operation_three_messages),
+        ("Test 5: Guard window skips tier 2", test_guard_skips_tier2),
+        ("Test 6: Error propagation", test_error_propagation),
+        ("Test 7: Complex result passthrough", test_result_passthrough),
+        ("Test 8: Intent routing (generation)", test_intent_routing_generation),
+        ("Test 9: Intent routing (addition)", test_intent_routing_addition),
+        ("Test 10: Anti-repetition (20 draws)", lambda: asyncio.coroutine(lambda: test_anti_repetition())()),
+        ("Test 11: All category/tier banks valid", lambda: asyncio.coroutine(lambda: test_message_bank_coverage())()),
+        ("Test 12: Concurrent operations", test_concurrent_safety),
     ]
 
     passed = 0
@@ -297,8 +403,11 @@ async def run_all_tests():
     for name, test_fn in tests:
         print(f"\n{name}")
         try:
-            await test_fn()
+            result = test_fn()
+            if asyncio.iscoroutine(result):
+                await result
             passed += 1
+            print("  PASS")
         except Exception as e:
             print(f"  FAIL: {e}")
             failed += 1

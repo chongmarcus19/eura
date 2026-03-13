@@ -69,6 +69,7 @@ class OpenAIClient:
         temperature: float = 0.7,
         response_format: Optional[Dict] = None,
         system_message: Optional[str] = None,
+        detail: str = "auto",
     ) -> Dict:
         """
         Call OpenAI Vision API with images and prompt
@@ -90,7 +91,8 @@ class OpenAIClient:
             image_content.append({
                 "type": "image_url",
                 "image_url": {
-                    "url": f"data:image/jpeg;base64,{base64_image}"
+                    "url": f"data:image/jpeg;base64,{base64_image}",
+                    "detail": detail,
                 }
             })
 
@@ -189,14 +191,20 @@ class OpenAIClient:
             if response_format:
                 kwargs["response_format"] = response_format
             response = self.client.chat.completions.create(**kwargs)
-            
+
+            finish_reason = response.choices[0].finish_reason
+            if finish_reason == "length":
+                logger.warning("OpenAI text response truncated (hit max_tokens limit)")
+
             content = response.choices[0].message.content
-            
+
             try:
                 result = json.loads(content)
+                if isinstance(result, dict):
+                    result['_finish_reason'] = finish_reason
                 return result
             except json.JSONDecodeError:
-                return {"response": content}
+                return {"response": content, "_finish_reason": finish_reason}
                 
         except Exception as e:
             logger.error(f"OpenAI API call failed: {e}")
@@ -422,9 +430,10 @@ Respond with ONLY valid JSON:
                 prompt=prompt,
                 images=[image_data],
                 max_tokens=300,
-                temperature=0.5
+                temperature=0.5,
+                detail="low",
             )
-            
+
             # Handle wrapped response
             if not isinstance(result, dict):
                 raise ValueError(f"Unexpected response format: {type(result)}")
@@ -531,7 +540,8 @@ Respond with ONLY valid JSON:
                 prompt=prompt,
                 images=[image_data],
                 max_tokens=300,
-                temperature=0.7
+                temperature=0.7,
+                detail="low",
             )
             
             # Extract semantics from response

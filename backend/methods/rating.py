@@ -660,7 +660,7 @@ Instead of "6-point formality spread", say something like "the t-shirt feels mor
     # Call OpenAI Vision API
     try:
         client = _get_openai_client()
-        result = client.analyze_with_vision(prompt, images)
+        result = client.analyze_with_vision(prompt, images, detail="low")
         raw_score = result.get('score', 0)
         
         # Apply scorecard adjustments (gated by feature flag)

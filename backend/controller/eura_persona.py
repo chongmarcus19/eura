@@ -249,27 +249,49 @@ _PROGRESS_MESSAGES = {
     ],
 }
 
-# Second-wave messages for operations exceeding 5 seconds
-_EXTENDED_PROGRESS_MESSAGES = {
+# Mid-tier messages (tier 2): describe what Eura is doing, not when she'll finish.
+# Avoid "almost" language — users tolerate waiting when they understand the work.
+_MID_PROGRESS_MESSAGES = {
     "generation": [
-        "Still refining \u2014 I want to get the styling right.",
-        "Comparing a few more options to find the best combo.",
-        "Almost done. Tweaking the last piece.",
-        "Narrowing it down between two strong options.",
+        "Looking through your closet for the right pieces.",
+        "Comparing a few combinations.",
+        "Weighing some different styling directions.",
     ],
     "rating": [
-        "Really examining the details here \u2014 almost done.",
+        "Still analyzing the details.",
+    ],
+    "addition": [
+        "Processing the image — one more moment.",
+    ],
+    "complementary": [
+        "Checking a few more options.",
+    ],
+    "default": [
+        "Still working on it.",
+        "Narrowing it down.",
+        "Exploring a few directions.",
+    ],
+}
+
+# Third-tier messages for long operations (>8-9s)
+_EXTENDED_PROGRESS_MESSAGES = {
+    "generation": [
+        "Still refining — I want to get the styling right.",
+        "Comparing a few more options to find the best combo.",
+        "Narrowing it down between two strong options.",
+        "Want to make sure the pieces work together.",
+    ],
+    "rating": [
+        "Really examining the details here — bear with me.",
         "Just finishing up my analysis.",
     ],
     "addition": [
-        "Still working on this one \u2014 the image is taking a moment to process.",
-        "Almost finished adding that.",
+        "Still working on this one — the image is taking a moment to process.",
+        "Getting the last details on that piece.",
     ],
     "default": [
-        "Taking a bit longer than usual \u2014 hang tight.",
-        "Still working on it. Almost there.",
-        "Almost there \u2014 just narrowing it down.",
-        "Bear with me \u2014 want to get this right.",
+        "Taking a bit longer than usual — hang tight.",
+        "Bear with me — want to get this right.",
         "Finishing up. One more sec.",
     ],
 }
@@ -278,7 +300,7 @@ _EXTENDED_PROGRESS_MESSAGES = {
 _last_message_index: dict = {}
 
 
-def get_progress_message(intent_category: str, extended: bool = False) -> str:
+def get_progress_message(intent_category: str, extended=False) -> str:
     """
     Get a latency-masking progress message in Eura's voice.
     Never repeats the same message consecutively for a given category.
@@ -286,13 +308,17 @@ def get_progress_message(intent_category: str, extended: bool = False) -> str:
     Args:
         intent_category: One of 'generation', 'rating', 'addition',
                          'complementary', 'default'
-        extended: If True, returns a second-wave message for long
-                  operations (>5s)
+        extended: False for tier 1, "mid" for tier 2, True for tier 3
     """
-    bank = _EXTENDED_PROGRESS_MESSAGES if extended else _PROGRESS_MESSAGES
+    if extended == "mid":
+        bank = _MID_PROGRESS_MESSAGES
+    elif extended:
+        bank = _EXTENDED_PROGRESS_MESSAGES
+    else:
+        bank = _PROGRESS_MESSAGES
     messages = bank.get(intent_category, bank["default"])
 
-    key = f"{'ext_' if extended else ''}{intent_category}"
+    key = f"{'mid_' if extended == 'mid' else ('ext_' if extended else '')}{intent_category}"
     last_idx = _last_message_index.get(key, -1)
 
     # Pick a random index that isn't the same as last time

@@ -24,15 +24,22 @@ FASHIONCLIP_MODEL_NAME = "hf-hub:Marqo/marqo-fashionCLIP"
 _preprocess_val = None
 
 # Lazy-loaded singleton model/tokenizer for convenience wrappers
+# NOTE: duplicate singleton also exists in methods/generation.py
+#       — consolidate to a single location in future cleanup
+import threading
 _singleton_model = None
 _singleton_tokenizer = None
+_singleton_lock = threading.Lock()
 
 
 def _get_model_and_tokenizer():
-    """Lazy-load and cache the FashionCLIP model singleton."""
+    """Lazy-load and cache the FashionCLIP model singleton. Thread-safe."""
     global _singleton_model, _singleton_tokenizer
-    if _singleton_model is None:
-        _singleton_model, _singleton_tokenizer = load_fashionclip_model()
+    if _singleton_model is not None:
+        return _singleton_model, _singleton_tokenizer  # Fast path — no lock
+    with _singleton_lock:
+        if _singleton_model is None:  # Double-checked locking
+            _singleton_model, _singleton_tokenizer = load_fashionclip_model()
     return _singleton_model, _singleton_tokenizer
 
 def load_fashionclip_model():

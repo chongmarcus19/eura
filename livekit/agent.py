@@ -203,12 +203,14 @@ async def entrypoint(ctx: JobContext):
                 is_speaking = False
                 last_speech_end_time = asyncio.get_event_loop().time()
     
-    async def run_with_progress(coro):
+    async def run_with_progress(coro, intent="default"):
         """
-        Run a coroutine with latency-masking progress messages.
-        Speaks a first message after a 400ms grace period (so fast operations
-        skip the filler entirely). If the operation exceeds 5s, speaks a
-        second message. Uses generic-warm messages from Eura's default bank.
+        Run a coroutine with three-tier latency-masking progress messages.
+        Tier 1: fires at 400ms (grace period).
+        Tier 2: fires ~5.4s (4s wait + 1s guard).
+        Tier 3: fires ~10.4s (4s wait + 1s guard).
+        Each tier has a 1s guard before speaking to prevent the jarring
+        "starts then immediately cuts off" artifact.
         """
         from controller.eura_persona import get_progress_message
 
@@ -224,27 +226,54 @@ async def entrypoint(ctx: JobContext):
                 done.set()
 
         async def _progress():
-            # Grace period: let fast operations finish before speaking
+            # Tier 1: Grace period (400ms) — let fast operations skip filler
             await asyncio.sleep(0.4)
 
-            # First message: speak only if still processing
             if not done.is_set():
-                msg = get_progress_message("default", extended=False)
+                msg = get_progress_message(intent, extended=False)
                 await say(msg)
 
-            # Wait up to 5s for processing to finish
+            # Tier 2: wait 3s after tier 1 completes (say() blocks, so tier 1
+            # speech duration is already accounted for). Shorter than 4s to ensure
+            # tier 2 finishes speaking (~2s) before the ~8s result arrives.
             try:
-                await asyncio.wait_for(done.wait(), timeout=5.0)
-                return  # Finished within 5s — no second message needed
+                await asyncio.wait_for(done.wait(), timeout=3.0)
+                return
             except asyncio.TimeoutError:
                 pass
 
-            # Still processing after 5s — speak second message
+            # 1s guard: if result arrives within 1s, skip tier 2 filler
+            # (prevents jarring "starts speaking then immediately cuts off")
             if not done.is_set():
-                msg2 = get_progress_message("default", extended=True)
+                try:
+                    await asyncio.wait_for(done.wait(), timeout=1.0)
+                    return
+                except asyncio.TimeoutError:
+                    pass
+
+            if not done.is_set():
+                msg2 = get_progress_message(intent, extended="mid")
                 await say(msg2)
 
-            # Wait for processing to complete
+            # Tier 3: wait 3s after tier 2 completes
+            try:
+                await asyncio.wait_for(done.wait(), timeout=3.0)
+                return
+            except asyncio.TimeoutError:
+                pass
+
+            # Same 1s guard before tier 3
+            if not done.is_set():
+                try:
+                    await asyncio.wait_for(done.wait(), timeout=1.0)
+                    return
+                except asyncio.TimeoutError:
+                    pass
+
+            if not done.is_set():
+                msg3 = get_progress_message(intent, extended=True)
+                await say(msg3)
+
             await done.wait()
 
         await asyncio.gather(
@@ -420,6 +449,7 @@ async def entrypoint(ctx: JobContext):
                             # Process request with latency-masking progress messages
                             full_result = await run_with_progress(
                                 mira_controller.process_user_request(user_text, return_full_result=True),
+                                intent="generation",
                             )
                             print(f"✅ MiraController response received")
                             
@@ -768,6 +798,7 @@ async def entrypoint(ctx: JobContext):
                 try:
                     result = await run_with_progress(
                         mira_controller.add_item_from_upload(image_bytes),
+                        intent="addition",
                     )
                     
                     item_name = result.get('display_name', 'item')

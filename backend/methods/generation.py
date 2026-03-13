@@ -67,6 +67,11 @@ if VARIABILITY_SEED:
     random.seed(int(VARIABILITY_SEED))
     logger.info(f"[VARIABILITY] Debug seed set: {VARIABILITY_SEED}")
 
+# SCORING MODEL: Which OpenAI model to use for outfit scoring (Call #1 target inference + Call #2 batch scoring).
+# Default gpt-4o-mini validated via regression harness (100% winner agreement with gpt-4o).
+# Set to "gpt-4o" to revert without a deploy.
+OUTFIT_SCORING_MODEL = os.getenv('OUTFIT_SCORING_MODEL', 'gpt-4o-mini')
+
 # STYLING PROFILE: Use style dials, color palette, and fit preferences in scoring (Phase 2)
 USE_STYLING_PROFILE = os.getenv('USE_STYLING_PROFILE', 'false').lower() == 'true'
 if USE_STYLING_PROFILE:
@@ -647,14 +652,43 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
         "weather": "Mild"
     }
     
+    # Instrumentation: optional tiktoken for token counting
     try:
-        # Call LLM
+        import tiktoken as _tiktoken
+        _enc = _tiktoken.encoding_for_model(OUTFIT_SCORING_MODEL)
+    except Exception:
+        _tiktoken = None
+        _enc = None
+
+    try:
+        # Call LLM with instrumentation
+        import time as _time
+
+        _input_tokens = len(_enc.encode(full_prompt)) if _enc else len(full_prompt) // 4
+
+        _call1_model = OUTFIT_SCORING_MODEL
+        _call1_start = _time.time()
+
         result = llm_client.analyze_with_text(
             prompt=full_prompt,
             max_tokens=300,
-            temperature=0.3  # Low temperature for consistent structured output
+            temperature=0.3,  # Low temperature for consistent structured output
+            model=_call1_model,  # Structured extraction — mini is sufficient
         )
-        
+
+        _call1_elapsed = _time.time() - _call1_start
+        _output_text = str(result)
+        _output_tokens = len(_enc.encode(_output_text)) if _enc else len(_output_text) // 4
+
+        _finish_reason = result.pop('_finish_reason', 'unknown') if isinstance(result, dict) else 'unknown'
+
+        logger.info(
+            f"[CALL1_PERF] model={_call1_model} input_tokens={_input_tokens} "
+            f"output_tokens={_output_tokens} "
+            f"api_time={_call1_elapsed:.2f}s "
+            f"finish_reason={_finish_reason}"
+        )
+
         # Handle response format
         if isinstance(result, dict):
             if 'response' in result:
@@ -1421,29 +1455,36 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
 
 
 # Global cache for FashionCLIP model (loaded once, reused across all calls)
+# NOTE: duplicate singleton also exists in services/computer_vision/fashion_clip.py
+#       — consolidate to a single location in future cleanup
+import threading
 _fashionclip_cache = None
+_fashionclip_lock = threading.Lock()
 
 
 def get_fashionclip_model():
     """
     Get cached FashionCLIP model and processor.
     Loads once on first call, then reuses for all subsequent calls.
-    
+    Thread-safe via double-checked locking.
+
     Returns:
         Tuple of (model, processor)
-    
+
     Performance:
         First call: ~2-3 seconds (loads model)
         Subsequent calls: ~0.001 seconds (returns cached)
     """
     global _fashionclip_cache
-    
-    if _fashionclip_cache is None:
-        logger.info("Loading FashionCLIP model (first call, will be cached)...")
-        _fashionclip_cache = load_fashionclip_model()
-        logger.info("✓ FashionCLIP model cached for future use")
-    
-    return _fashionclip_cache
+
+    if _fashionclip_cache is not None:
+        return _fashionclip_cache  # Fast path — no lock
+    with _fashionclip_lock:
+        if _fashionclip_cache is None:  # Double-checked locking
+            logger.info("Loading FashionCLIP model (first call, will be cached)...")
+            _fashionclip_cache = load_fashionclip_model()
+            logger.info("FashionCLIP model cached for future use")
+        return _fashionclip_cache
 
 
 def score_outfits_batch(
@@ -1452,11 +1493,12 @@ def score_outfits_batch(
     season: str,
     weather: str,
     targets: Optional[Dict] = None,
-    user_profile: Optional[Dict] = None
+    user_profile: Optional[Dict] = None,
+    model: str = "gpt-4o",
 ) -> List[Dict]:
     """
     Score multiple outfit candidates in a single OpenAI API call.
-    
+
     Args:
         candidates: List of candidate outfits with item_details
         occasion: Event/occasion context
@@ -1464,44 +1506,62 @@ def score_outfits_batch(
         weather: Weather context
         targets: Optional target spec for structural context in prompt
         user_profile: Optional user profile for fallback scoring
-        
+        model: OpenAI model to use for scoring
+
     Returns:
         List of scored outfits with OpenAI scores and reasoning
     """
     if not candidates:
         return []
-    
+
     logger.info(f"Batch scoring {len(candidates)} outfits in single OpenAI call")
-    
+
     # Build batch prompt using TOON for token-efficient item encoding
     candidates_toon = format_outfit_candidates_toon(candidates, occasion, season, weather)
     prompt = f"You are a professional fashion stylist. Score these {len(candidates)} outfit combinations.\n\n{candidates_toon}\n\n"
 
-    prompt += """
-For EACH outfit (1, 2, 3, etc.), provide:
-- score: 0-10 rating (consider occasion appropriateness, color harmony, style coherence)
-- reasoning: 2-3 sentence explanation
-- strengths: List of 2-3 positive aspects
-- improvements: List of 1-2 potential improvements
+    prompt += """For EACH outfit, provide:
+- score: 0-10 (occasion fit, color harmony, style coherence)
+- reasoning: 1-2 sentence explanation
+- strengths: 2 positive aspects (brief phrases, not sentences)
 
-Return as valid JSON array with this exact structure:
-[
-  {
-    "outfit_number": 1,
-    "score": 8.5,
-    "reasoning": "...",
-    "strengths": ["...", "..."],
-    "improvements": ["..."]
-  },
-  ...
-]
+Return valid JSON:
+[{"outfit_number": 1, "score": 8.5, "reasoning": "...", "strengths": ["...", "..."]}, ...]
 """
-    
+
+    logger.info(f"[CALL2_PROMPT] toon_len={len(candidates_toon)} full_prompt_len={len(prompt)}")
+
+    # Instrumentation: optional tiktoken for token counting
     try:
+        import tiktoken as _tiktoken
+        _enc = _tiktoken.encoding_for_model(model)
+    except Exception:
+        _enc = None
+
+    try:
+        import time
+
+        _input_tokens = len(_enc.encode(prompt)) if _enc else len(prompt) // 4
+
         # Single OpenAI call for all candidates
         client = get_openai_client()
-        result = client.analyze_with_text(prompt, max_tokens=800, temperature=0.3)
-        
+        _call2_start = time.time()
+        result = client.analyze_with_text(prompt, max_tokens=400, temperature=0.3, model=model)
+        _call2_elapsed = time.time() - _call2_start
+
+        _output_text = str(result)
+        _output_tokens = len(_enc.encode(_output_text)) if _enc else len(_output_text) // 4
+
+        _finish_reason = result.pop('_finish_reason', 'unknown') if isinstance(result, dict) else 'unknown'
+
+        logger.info(
+            f"[CALL2_PERF] model={model} input_tokens={_input_tokens} "
+            f"output_tokens={_output_tokens} "
+            f"api_time={_call2_elapsed:.2f}s "
+            f"finish_reason={_finish_reason} "
+            f"candidates={len(candidates)}"
+        )
+
         # Parse result - could be direct JSON or wrapped in response key
         if isinstance(result, list):
             scores = result
@@ -2995,12 +3055,21 @@ def create_outfit(
             for ref in reference_images
         ]
     
-    targets = infer_outfit_targets(
-        user_profile=user_profile or {},
-        request_text=user_prompt,
-        context=context,
-        llm_client=llm_client
-    )
+    # Run target inference (LLM call) concurrently with user outfit history fetch
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    with ThreadPoolExecutor(max_workers=2) as _pool:
+        _targets_future = _pool.submit(
+            infer_outfit_targets,
+            user_profile=user_profile or {},
+            request_text=user_prompt,
+            context=context,
+            llm_client=llm_client,
+        )
+        _outfits_future = _pool.submit(
+            get_user_outfits, user_id, 20,
+        )
+        targets = _targets_future.result()
+        user_outfits = _outfits_future.result()
     
     # Phase 2: Post-process targets using user's style dials
     if USE_STYLING_PROFILE and user_profile and user_profile.get('style_dials'):
@@ -3084,8 +3153,7 @@ def create_outfit(
             # HARD ANCHOR: Fetch and lock specific item
             anchor_item = get_item_by_id(anchor["item_id"])
             if anchor_item:
-                # Classify the explicitly provided anchor
-                user_outfits = get_user_outfits(user_id, limit=20) if user_id else []
+                # Classify the explicitly provided anchor (user_outfits pre-fetched above)
                 anchor_type = classify_anchor_type(anchor_item, user_outfits)
                 
                 # Determine direction based on anchor type (fashion-informed default)
@@ -3159,8 +3227,7 @@ def create_outfit(
                     logger.info(f"[ANCHOR] Filtered {pre_filter - len(candidates)} excluded items from anchor pool")
 
             if candidates:
-                # Get user's outfit history for identity classification
-                user_outfits = get_user_outfits(user_id, limit=20) if user_id else []
+                # user_outfits already pre-fetched concurrently with infer_outfit_targets()
 
                 # Classify each candidate's anchor type
                 for item in candidates:
@@ -3198,25 +3265,36 @@ def create_outfit(
                         logger.info(f"[ANCHOR] Found {len(preferred_candidates)} {preferred_type} items, prioritizing")
                         candidates = preferred_candidates + [c for c in candidates if c['anchor_type'] != preferred_type]
                 
+                # Before sorting — record original merged retrieval positions
+                # NOTE: position is in the merged CLIP+semantic pool, not raw CLIP ranking.
+                # Semantic-only candidates may appear at positions beyond the CLIP top_k.
+                _original_positions = {c['item_id']: i for i, c in enumerate(candidates)}
+
                 # Sort by score and pick best
                 candidates.sort(key=lambda x: x.get('anchor_score', 0), reverse=True)
                 best_item = candidates[0]
-                
+
                 # Store the classified anchor type
                 anchor_type = best_item.get('anchor_type', 'base')
-                
+
                 # Determine direction based on anchor type (fashion-informed default)
                 anchor_direction = determine_anchor_direction(targets, user_profile, anchor_type)
                 best_item['direction'] = anchor_direction
-                
+
                 # OPTIMIZATION: Reuse this candidate list to avoid duplicate retrieval
                 # Include best item + next best alternates for robustness
                 locked_items[anchor_category] = candidates[:3]  # Top 3 candidates
                 resolved_anchor_item_id = best_item["item_id"]
                 resolved_anchor_category = anchor_category
-                
-                logger.info(f"[ANCHOR] Soft anchor selected {best_item['item_id'][:8]} "
-                           f"from {anchor_category} (type: {anchor_type}, direction: {anchor_direction}, score: {best_item.get('anchor_score', 0):.2f})")
+
+                _orig_pos = _original_positions.get(best_item['item_id'], -1)
+                _retrieval_source = best_item.get('_retrieval_source', 'unknown')
+                logger.info(
+                    f"[ANCHOR] Soft anchor selected {best_item['item_id'][:8]} "
+                    f"from {anchor_category} (type: {anchor_type}, direction: {anchor_direction}, "
+                    f"score: {best_item.get('anchor_score', 0):.2f}, "
+                    f"orig_pos={_orig_pos}/{len(candidates)}, source={_retrieval_source})"
+                )
             else:
                 logger.warning(f"[ANCHOR] No items found in category {anchor_category}, falling back")
                 anchor_type = None
@@ -3241,8 +3319,7 @@ def create_outfit(
     _pick_one_slots  = list(_rules.get('pick_one', []))
     _excluded_slots  = set(_rules.get('excluded', []))
 
-    # Collect user outfit history ONCE (needed for variability + anchor-type scoring)
-    user_outfits = get_user_outfits(user_id, limit=20) if user_id else []
+    # user_outfits already pre-fetched concurrently with infer_outfit_targets() above
 
     # VARIABILITY: Build set of item IDs from recent outfits for recency penalty
     recent_outfit_item_ids: set = set()
@@ -3322,11 +3399,21 @@ def create_outfit(
     # Fetch candidates for each active slot we don't already have locked
     _slots_to_fetch = _all_active_slots - _locked_layer_slots
 
+    # Include 'full' in parallel fetch if not already locked (dresses/jumpsuits)
+    if 'full' not in _locked_layer_slots and 'full' not in layer_candidates:
+        _slots_to_fetch.add('full')
+
     _anchor_for_scoring = _resolved_anchor_item or anchor
     anchor_direction = _anchor_for_scoring.get('direction', 'elevated') if anchor else 'elevated'
     anchor_boldness  = calculate_item_boldness(_anchor_for_scoring) if _resolved_anchor_item else None
 
-    for _slot in sorted(_slots_to_fetch):  # sorted for deterministic ordering
+    def _fetch_and_score_slot(_slot):
+        """Fetch + score candidates for a single layer slot (thread-safe).
+
+        Thread safety: each call gets its own `pool` list from get_candidates_for_layer.
+        Mutations (anchor_type, boldness keys) only touch items within that local pool.
+        Closed-over variables (targets, user_outfits, etc.) are read-only.
+        """
         pool = get_candidates_for_layer(
             user_id=user_id,
             layer_position=_slot,
@@ -3382,15 +3469,27 @@ def create_outfit(
 
         # Variability sampling: top-7 weighted sample → keep 3
         if USE_OUTFIT_VARIABILITY and len(pool) > 3:
-            layer_candidates[_slot] = weighted_sample(pool[:7], k=3, score_key='composite_score')
+            result = weighted_sample(pool[:7], k=3, score_key='composite_score')
         else:
-            layer_candidates[_slot] = pool[:3]
+            result = pool[:3]
 
-        if layer_candidates.get(_slot):
-            logger.info(
-                f"[LAYER:{_slot}] {len(layer_candidates[_slot])} candidates "
-                f"(top score: {layer_candidates[_slot][0].get('composite_score', 0):.3f})"
-            )
+        return _slot, result
+
+    # Fetch all slots concurrently (each makes 2 independent DB round-trips)
+    with ThreadPoolExecutor(max_workers=min(len(_slots_to_fetch), 5)) as _slot_pool:
+        _slot_futures = [_slot_pool.submit(_fetch_and_score_slot, s) for s in sorted(_slots_to_fetch)]
+        for _fut in as_completed(_slot_futures):
+            try:
+                _slot, _candidates = _fut.result()
+            except Exception as _slot_err:
+                logger.error(f"[SLOT_FETCH] Slot fetch failed: {_slot_err}")
+                continue
+            layer_candidates[_slot] = _candidates
+            if _candidates:
+                logger.info(
+                    f"[LAYER:{_slot}] {len(_candidates)} candidates "
+                    f"(top score: {_candidates[0].get('composite_score', 0):.3f})"
+                )
 
     # Handle pick_one slots — select the single best slot, discard others
     if _pick_one_slots:
@@ -3421,22 +3520,8 @@ def create_outfit(
             f"Consider adding {', '.join(_gap_slots)} items to your closet."
         )
 
-    # Full-body probe: dresses/jumpsuits run as a parallel composition track.
-    # 'full' is not part of WEATHER_LAYER_RULES (it replaces base+bottom), so
-    # we fetch it here as a side-channel before the separates composition.
-    if 'full' not in _locked_layer_slots and 'full' not in layer_candidates:
-        _full_pool = get_candidates_for_layer(
-            user_id=user_id,
-            layer_position='full',
-            targets=targets,
-            reference_embedding=reference_embedding,
-            top_k=5,
-            excluded_item_ids=excluded_item_ids,
-            user_profile=user_profile,
-        )
-        if _full_pool:
-            layer_candidates['full'] = _full_pool[:3]
-            logger.info(f"[LAYER:full] {len(layer_candidates['full'])} dress/jumpsuit candidates")
+    # Full-body probe: now included in the parallel slot batch above (added to
+    # _slots_to_fetch before the ThreadPoolExecutor block). No sequential fetch needed.
 
     # Step 5: 2-Phase layer-aware composition
     # -----------------------------------------------------------------------
@@ -3447,6 +3532,9 @@ def create_outfit(
     _all_required_for_cross = _required_slots[:]  # already excludes anchor slot (updated earlier)
 
     # Cross product required slots → outfit cores
+    import time as _comp_time
+    _comp_start = _comp_time.time()
+
     outfit_cores = cross_product_required(
         required_slots=_all_required_for_cross,
         layer_candidates=layer_candidates,
@@ -3454,6 +3542,7 @@ def create_outfit(
         user_profile=user_profile,
         max_per_slot=3,
     )
+    _xprod_elapsed = _comp_time.time() - _comp_start
 
     # Fallback: if no cores (all required slots empty / user closet very sparse)
     # build a degenerate core from whatever slots we have
@@ -3529,6 +3618,14 @@ def create_outfit(
             ),
             '_gap_slots': _gap_slots,
         })
+
+    _total_comp_elapsed = _comp_time.time() - _comp_start
+    _greedy_elapsed = _total_comp_elapsed - _xprod_elapsed
+    logger.info(
+        f"[COMPOSITION] cross_product={len(outfit_cores)} cores in {_xprod_elapsed:.3f}s "
+        f"greedy+gate={_greedy_elapsed:.3f}s total={_total_comp_elapsed:.3f}s "
+        f"slots={len(_all_required_for_cross)} max_per_slot=3"
+    )
 
     # --- Full-body (dress/jumpsuit) composition track ---
     # Builds outfits independently of the separates track and merges into
@@ -3654,9 +3751,19 @@ def create_outfit(
         season=targets.get('season', 'All seasons'),
         weather=targets.get('weather', 'Mild'),
         targets=targets,
-        user_profile=user_profile
+        user_profile=user_profile,
+        model=OUTFIT_SCORING_MODEL,
     )
-    
+
+    # Capture pre-scorecard winners for re-rank analysis
+    _det_winner_idx = None
+    _llm_winner_idx = None
+    if len(scored_outfits) > 1:
+        _det_winner_idx = max(range(len(scored_outfits)),
+                              key=lambda i: scored_outfits[i].get('target_scores', {}).get('composite_score', 0))
+        _llm_winner_idx = max(range(len(scored_outfits)),
+                              key=lambda i: scored_outfits[i].get('openai_score', 0))
+
     # Step 6.5: Apply scorecard adjustments to LLM scores (OPTIONAL - gated by feature flag)
     if USE_SCORECARD_GENERATION:
         for i, outfit in enumerate(scored_outfits):
@@ -3698,6 +3805,24 @@ def create_outfit(
         target_composite = outfit.get('target_scores', {}).get('composite_score', 0.5)
         llm_score = outfit.get('openai_score', 5) / 10.0  # Normalize to 0-1
         outfit['final_score'] = (0.6 * target_composite) + (0.4 * llm_score)
+
+    # Log three-way re-rank comparison (deterministic vs LLM vs final blended)
+    if _det_winner_idx is not None and len(scored_outfits) > 1:
+        _det_scores = sorted(
+            [o.get('target_scores', {}).get('composite_score', 0) for o in scored_outfits], reverse=True)
+        _llm_scores = sorted(
+            [o.get('openai_score', 0) for o in scored_outfits], reverse=True)
+        _final_winner_idx = max(range(len(scored_outfits)),
+                                key=lambda i: scored_outfits[i].get('final_score', 0))
+        logger.info(
+            f"[RERANK] det=#{_det_winner_idx+1} "
+            f"llm=#{_llm_winner_idx+1} "
+            f"final=#{_final_winner_idx+1} "
+            f"llm_changed_det={'Y' if _det_winner_idx != _llm_winner_idx else 'N'} "
+            f"scorecard_changed_llm={'Y' if _llm_winner_idx != _final_winner_idx else 'N'} "
+            f"det_top={_det_scores[0]:.3f} det_spread={_det_scores[0]-_det_scores[-1]:.3f} "
+            f"llm_top={_llm_scores[0]:.1f} llm_spread={_llm_scores[0]-_llm_scores[-1]:.1f}"
+        )
 
     # VARIABILITY: Use weighted sampling for final selection instead of deterministic max
     if USE_OUTFIT_VARIABILITY and len(scored_outfits) > 1:
@@ -3745,27 +3870,6 @@ def create_outfit(
         best_outfit['match_quality'] = 'poor'
         best_outfit['match_notes'] = ['Limited items in closet match this request']
     
-    # Enrich winner with structured reasoning (single additional call)
-    try:
-        from methods.rating import score_outfit_from_items
-        winner_item_ids = [item['item_id'] for item in best_outfit.get('items', []) if item.get('item_id')]
-        if winner_item_ids:
-            structured_result = score_outfit_from_items(
-                item_ids=winner_item_ids,
-                occasion=targets.get('occasion', 'Casual'),
-                season=targets.get('season', 'All seasons'),
-                weather=targets.get('weather', 'Mild'),
-                targets=targets,
-                user_profile=user_profile,
-            )
-            # Merge structured fields into best_outfit (don't overwrite final_score)
-            for key in ('verdict', 'reasons', 'teaching_moment', 'fix'):
-                if structured_result.get(key):
-                    best_outfit[key] = structured_result[key]
-            logger.info(f"[USER:{user_id[:8]}] Enriched winner with structured reasoning")
-    except Exception as e:
-        logger.warning(f"Failed to enrich winner with structured reasoning: {e}")
-
     elapsed = time.time() - start_time
     logger.info(f"[USER:{user_id[:8]}] ✓ Best outfit: target={best_outfit['target_scores']['composite_score']:.2f}, "
                f"llm={best_outfit['openai_score']}/10, final={best_outfit['final_score']:.2f} in {elapsed:.2f}s")
@@ -4064,9 +4168,10 @@ def create_outfit_options(
         season=targets.get('season', 'All seasons'),
         weather=targets.get('weather', 'Mild'),
         targets=targets,
-        user_profile=user_profile
+        user_profile=user_profile,
+        model=OUTFIT_SCORING_MODEL,
     )
-    
+
     # Add metadata and compute final scores
     for i, outfit in enumerate(scored_outfits):
         outfit['outfit_id'] = f"option_{user_id}_{i}"
