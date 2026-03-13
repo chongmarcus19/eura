@@ -6,7 +6,7 @@
 
 import React, { useEffect } from 'react';
 import { Text } from 'react-native';
-import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useTheme } from '../theme/ThemeContext';
 
 interface BridgeItemCommentProps {
@@ -26,9 +26,9 @@ export function BridgeItemComment({ comment, onDismiss }: BridgeItemCommentProps
 
   return (
     <Animated.View
-      entering={FadeInDown.duration(300)}
-      exiting={FadeOutDown.duration(300)}
-      className="absolute bottom-24 left-4 right-4 rounded-xl px-4 py-3"
+      entering={FadeIn.duration(300)}
+      exiting={FadeOut.duration(300)}
+      className="absolute top-20 left-4 right-4 rounded-xl px-4 py-3"
       style={{ backgroundColor: colors.secondary }}
     >
       <Text

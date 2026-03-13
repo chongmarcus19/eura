@@ -564,7 +564,7 @@ async def bridge_tts(
 
 
 # ---------------------------------------------------------------------------
-# Collage / visualization endpoint — dress a mannequin with bridge outfit
+# Collage endpoint — flat-lay collage of bridge outfit items
 # ---------------------------------------------------------------------------
 
 class BridgeVisualizeRequest(BaseModel):
@@ -580,31 +580,16 @@ async def visualize_bridge_outfit(
     current_user: dict = Depends(get_current_user),
 ):
     """
-    Generate a mannequin visualization of a bridge outfit.
-    Uses mock closet item images + Gemini to composite garments onto a mannequin.
-    Returns base64 image data.
+    Generate a flat-lay collage of a bridge outfit.
+    Uses the deterministic collage renderer (no API calls).
+    Returns base64 PNG image data.
     """
     import base64
 
     user_id = current_user["user_id"]
 
-    # Rate limit: 5 per minute (Gemini is expensive)
-    is_limited, _, _ = rate_limiter.is_rate_limited(
-        f"bridge_viz:{user_id}", limit=5, window_seconds=60
-    )
-    if is_limited:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many visualization requests",
-        )
-
     try:
-        items_data = []
-        category_mapping = {
-            "top": "top", "pants": "pants", "dress": "dress",
-            "outerwear": "outerwear", "shoes": "shoes",
-            "accessories": "accessories", "skirt": "skirt", "shorts": "pants",
-        }
+        collage_items = []
 
         for item_id in request.item_ids:
             item = db.get_item(item_id)
@@ -622,56 +607,44 @@ async def visualize_bridge_outfit(
             if not image_bytes:
                 continue
 
-            image_base64 = base64.b64encode(bytes(image_bytes)).decode("utf-8")
-            category = item.get("category", "top")
-            mapped = category_mapping.get(category.lower(), "top")
-            items_data.append({"image": image_base64, "category": mapped})
+            collage_items.append({
+                "image_data": bytes(image_bytes),
+                "category": item.get("category", "top"),
+                "subcategory": item.get("subcategory"),
+                "layer_position": item.get("layer_position"),
+            })
 
-        if not items_data:
+        if not collage_items:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No valid items found for visualization",
+                detail="No valid items found for collage",
             )
 
-        # Determine mannequin gender
-        mannequin_gender = "female" if request.gender == "womenswear" else "male"
+        logger.info(f"[BRIDGE:{user_id[:8]}] Generating collage for {len(collage_items)} items")
 
-        logger.info(
-            f"[BRIDGE:{user_id[:8]}] Visualizing {len(items_data)} items, "
-            f"mannequin={mannequin_gender}"
-        )
-
-        from methods.visualization import visualize_outfit
+        from services.visualization.collage import generate_collage
 
         loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(
+        png_bytes = await loop.run_in_executor(
             None,
-            lambda: visualize_outfit(
-                garment_images=items_data,
-                mannequin_gender=mannequin_gender,
-            ),
+            lambda: generate_collage(collage_items, canvas_size=(900, 1200)),
         )
 
-        if not result.get("success"):
-            logger.error(f"[BRIDGE:{user_id[:8]}] Visualization failed: {result.get('error')}")
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=result.get("error", "Visualization failed"),
-            )
+        image_base64 = base64.b64encode(png_bytes).decode("utf-8")
 
-        logger.info(f"[BRIDGE:{user_id[:8]}] Visualization complete")
+        logger.info(f"[BRIDGE:{user_id[:8]}] Collage complete: {len(png_bytes)} bytes")
         return {
             "success": True,
             "data": {
-                "image": result["image"],  # base64 string
+                "image": image_base64,
             },
         }
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"[BRIDGE:{user_id[:8]}] Visualization error: {e}", exc_info=True)
+        logger.error(f"[BRIDGE:{user_id[:8]}] Collage error: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Bridge visualization failed",
+            detail="Bridge collage generation failed",
         )

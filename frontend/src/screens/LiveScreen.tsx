@@ -40,7 +40,6 @@ import { BridgeHandoff } from '../components/BridgeHandoff';
 import { BridgeItemComment } from '../components/BridgeItemComment';
 import { BridgeOutcomePrompt } from '../components/BridgeOutcomePrompt';
 import { BridgeCollage } from '../components/BridgeCollage';
-import { BridgeGentlePrompt } from '../components/BridgeGentlePrompt';
 
 interface Message {
   role: 'user' | 'mira';
@@ -1084,14 +1083,6 @@ export function LiveScreen() {
             style={{ backgroundColor: colors.background }}
           >
             <SafeAreaView className="flex-1">
-              {/* Eura's voice orb — visible anchor during entire bridge */}
-              <View className="items-center pt-4 pb-2">
-                <MiraOrb
-                  state={bridge.isTTSSpeaking ? 'listening' : 'idle'}
-                  size="sm"
-                />
-              </View>
-
               {/* Beat 1: Style Read */}
               {bridge.phase === 'style_read' && bridge.styleRead && (
                 <BridgeStyleRead text={bridge.styleRead} />
@@ -1178,17 +1169,9 @@ export function LiveScreen() {
         )}
 
         {/* Bridge toast — outside overlay so it shows during adding phase (overlay dismissed) */}
-        {bridge.phase === 'adding' && (bridge.euraComment || bridge.latestItemComment) && (
+        {bridge.phase === 'adding' && bridge.latestItemComment && (
           <BridgeItemComment
-            comment={bridge.latestItemComment || bridge.euraComment || ''}
-          />
-        )}
-
-        {/* Gentle prompt for return visits */}
-        {bridge.phase === 'dormant' && bridge.gentlePrompt && (
-          <BridgeGentlePrompt
-            message={bridge.gentlePrompt}
-            onAddItems={bridge.enterAddMode}
+            comment={bridge.latestItemComment}
           />
         )}
 

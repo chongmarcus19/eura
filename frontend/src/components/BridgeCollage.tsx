@@ -61,7 +61,7 @@ export function BridgeCollage({ itemIds, gender }: BridgeCollageProps) {
             className="text-sm mt-3"
             style={{ color: colors.mutedForeground }}
           >
-            Putting the look together...
+            Putting your look together...
           </Text>
         </View>
       </Animated.View>

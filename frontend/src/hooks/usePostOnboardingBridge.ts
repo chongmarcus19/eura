@@ -59,7 +59,6 @@ export interface UsePostOnboardingBridgeReturn {
   interactionCount: number;
   shouldTransition: boolean;
   latestItemComment: string | null;
-  gentlePrompt: string | null;
   closetCount: number;
   realOutfit: any | null;
   realOutfitScore: number | null;
@@ -195,16 +194,7 @@ const IDLE_NUDGE = "You could also tell me where you're going — a date, work, 
 // --- Transition / handoff lines ---
 const HANDOFF_LINE = "I'm getting a feel for your taste already. But I'm working with my closet right now, not yours — it gets way better when I can see what you actually own. Want to add some pieces?";
 
-// --- Gentle prompts for return visits ---
-function getGentlePrompt(closetCount: number): string | null {
-  if (closetCount === 0) {
-    return "Ready to add some clothes? I've got ideas.";
-  }
-  if (closetCount < 5) {
-    return `You've got ${closetCount} piece${closetCount === 1 ? '' : 's'} — add a couple more and I can style your first real outfit.`;
-  }
-  return null;
-}
+// --- Gentle prompts for return visits (disabled) ---
 
 // --- Hook ---
 
@@ -257,7 +247,6 @@ export function usePostOnboardingBridge(
 
   // Return visit
   const [closetCount, setClosetCount] = useState(0);
-  const [gentlePrompt, setGentlePrompt] = useState<string | null>(null);
 
   // TTS — Eura's voice during bridge
   const { speak: ttsSpeak, stop: ttsStop, isSpeaking: isTTSSpeaking } = useBridgeTTS();
@@ -276,8 +265,7 @@ export function usePostOnboardingBridge(
             if (count >= 5) {
               setPhase('inactive');
             } else {
-              setGentlePrompt(getGentlePrompt(count));
-              setPhase('dormant');
+              setPhase('inactive');
             }
           }
         } catch {
@@ -296,8 +284,8 @@ export function usePostOnboardingBridge(
         } catch {
           // No palette — can't do style read, skip to gentle invite
           if (!cancelled) {
-            setGentlePrompt("Let's get you styled. Add some clothes and I'll show you what I can do.");
-            setPhase('dormant');
+            // Error fallback — skip bridge"Let's get you styled. Add some clothes and I'll show you what I can do.");
+            setPhase('inactive');
           }
           return;
         }
@@ -331,8 +319,8 @@ export function usePostOnboardingBridge(
         // Fallback: try once more on-demand
         if (!preGen) {
           if (!cancelled) {
-            setPhase('dormant');
-            setGentlePrompt("I had trouble styling an outfit — let's try again after you add some clothes.");
+            setPhase('inactive');
+            // Error fallback — skip bridge"I had trouble styling an outfit — let's try again after you add some clothes.");
           }
           return;
         }
@@ -349,8 +337,8 @@ export function usePostOnboardingBridge(
           }
         } catch {
           if (!cancelled) {
-            setPhase('dormant');
-            setGentlePrompt("I had trouble styling an outfit — let's try again after you add some clothes.");
+            setPhase('inactive');
+            // Error fallback — skip bridge"I had trouble styling an outfit — let's try again after you add some clothes.");
           }
         }
       }
@@ -546,25 +534,23 @@ export function usePostOnboardingBridge(
     ttsSpeak(msg);
     // Clear any previous commit timer
     if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
-    // Auto-advance to handoff after collage has time to render (~5s)
+    // Auto-advance to handoff after collage has time to render (~6s)
     commitTimerRef.current = setTimeout(() => {
       commitTimerRef.current = null;
       const handoffMsg = HANDOFF_LINE;
       setEuraComment(handoffMsg);
       ttsSpeak(handoffMsg);
       setPhase('handoff');
-    }, 5000);
+      setShowCollage(false);
+    }, 6000);
   }, []);
 
   const enterAddMode = useCallback(() => {
     setPhase('adding');
-    setShowCollage(false);
-    setEuraComment("Point your camera at your clothes and tap to capture — I'll take it from there.");
   }, []);
 
   const skipToLater = useCallback(() => {
-    setPhase('dormant');
-    setGentlePrompt(getGentlePrompt(0));
+    setPhase('complete');
   }, []);
 
   const generateRealOutfit = useCallback(async () => {
@@ -641,7 +627,6 @@ export function usePostOnboardingBridge(
     interactionCount,
     shouldTransition,
     latestItemComment,
-    gentlePrompt,
     closetCount,
     realOutfit,
     realOutfitScore,
