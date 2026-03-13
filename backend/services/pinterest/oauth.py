@@ -28,18 +28,14 @@ PINTEREST_AUTH_URL = "https://www.pinterest.com/oauth/"
 PINTEREST_TOKEN_URL = "https://api.pinterest.com/v5/oauth/token"
 
 # Required scopes for Eura
-# - boards:read: List user's public boards
-# - boards:read_secret: List user's secret boards
-# - boards:write_secret: Create/update Eura Style board (secret)
-# - pins:read: Read pins from public boards
-# - pins:read_secret: Read pins from secret boards
-# - pins:write_secret: Seed pins to Eura Style board (secret)
+# - boards:read: List user's boards
+# - boards:write: Create/update Eura Style board (even for private boards)
+# - pins:read: Read pins from boards
+# - pins:write: Seed pins to Eura Style board
 # - user_accounts:read: Get user profile info
-DEFAULT_SCOPES = [
-    "boards:read", "boards:read_secret", "boards:write_secret",
-    "pins:read", "pins:read_secret", "pins:write_secret",
-    "user_accounts:read",
-]
+# Note: boards:write covers private board creation for the authenticated user.
+#       The _secret variants are for accessing OTHER users' secret boards.
+DEFAULT_SCOPES = ["boards:read", "boards:write", "pins:read", "pins:write", "user_accounts:read"]
 
 
 class PinterestOAuthError(Exception):
