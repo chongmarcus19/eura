@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   Alert,
   RefreshControl,
+  Linking,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -39,6 +40,7 @@ export function TasteProfileScreen() {
 
   const pollRef = useRef<NodeJS.Timeout | null>(null);
   const boardCreationAttempted = useRef(false);
+  const linkingSubRef = useRef<ReturnType<typeof Linking.addEventListener> | null>(null);
 
   // ── Data fetching ─────────────────────────────────────────────────
 
@@ -83,8 +85,18 @@ export function TasteProfileScreen() {
 
   useEffect(() => {
     fetchAll();
-    return () => stopPolling();
+    return () => {
+      stopPolling();
+      linkingSubRef.current?.remove();
+    };
   }, []);
+
+  // Auto-start polling when navigating here mid-scan (e.g. from onboarding)
+  useEffect(() => {
+    if (pinterestStatus?.onboarding_status === 'scanning' && !pollRef.current) {
+      startPolling();
+    }
+  }, [pinterestStatus?.onboarding_status]);
 
   // Auto-create Mira board if connected but no board exists
   useEffect(() => {
@@ -225,42 +237,46 @@ export function TasteProfileScreen() {
 
   const handleReconnect = async () => {
     try {
-      await pinterestService.startPinterestAuth();
-      // Poll for connection after OAuth, then auto-scan fashion boards
-      setSyncing(true);
-      let attempts = 0;
-      const checkConnection = setInterval(async () => {
-        attempts++;
-        const status = await fetchStatus();
-        if (status?.has_pinterest_data) {
-          clearInterval(checkConnection);
-          // Auto-select fashion boards and start scanning
-          try {
-            const boards = await pinterestService.getBoards();
-            const fashionBoardIds = boards
-              .filter((b) => b.fashion_confidence > 0.5)
-              .slice(0, 5)
-              .map((b) => b.id);
-            // Fall back to all boards if none are fashion-relevant
-            const boardIds = fashionBoardIds.length > 0
-              ? fashionBoardIds
-              : boards.slice(0, 5).map((b) => b.id);
-            if (boardIds.length > 0) {
-              await pinterestService.startOnboarding(boardIds);
-              startPolling();
-            } else {
-              setSyncing(false);
-              Alert.alert('No Boards', 'No boards found on your Pinterest account.');
-            }
-          } catch {
-            setSyncing(false);
-            Alert.alert('Error', 'Failed to start Pinterest analysis.');
-          }
-        } else if (attempts > 60) {
-          clearInterval(checkConnection);
+      // Clean up any existing listener
+      linkingSubRef.current?.remove();
+
+      // Listen for OAuth callback deep link BEFORE opening browser
+      linkingSubRef.current = Linking.addEventListener('url', async (event) => {
+        if (!event.url.includes('pinterest')) return;
+        linkingSubRef.current?.remove();
+        linkingSubRef.current = null;
+
+        if (event.url.includes('pinterest-error')) {
           setSyncing(false);
+          return;
         }
-      }, 2000);
+
+        // pinterest-success: auto-select fashion boards and start scan
+        try {
+          const boards = await pinterestService.getBoards();
+          const fashionBoardIds = boards
+            .filter((b) => b.fashion_confidence > 0.5)
+            .slice(0, 5)
+            .map((b) => b.id);
+          const boardIds = fashionBoardIds.length > 0
+            ? fashionBoardIds
+            : boards.slice(0, 5).map((b) => b.id);
+          if (boardIds.length > 0) {
+            await pinterestService.startOnboarding(boardIds);
+            await fetchStatus();
+            startPolling();
+          } else {
+            setSyncing(false);
+            Alert.alert('No Boards', 'No boards found on your Pinterest account.');
+          }
+        } catch {
+          setSyncing(false);
+          Alert.alert('Error', 'Failed to start Pinterest analysis.');
+        }
+      });
+
+      await pinterestService.startPinterestAuth();
+      setSyncing(true);
     } catch (error: any) {
       setSyncing(false);
       Alert.alert('Error', error?.message || 'Failed to open Pinterest authorization');
@@ -454,6 +470,33 @@ export function TasteProfileScreen() {
                     : ''}
                 </Text>
               </>
+            ) : isSyncing ? (
+              <View
+                style={{
+                  backgroundColor: withAlpha(colors.primary, 0.06),
+                  borderWidth: 1,
+                  borderColor: withAlpha(colors.primary, 0.13),
+                }}
+                className="rounded-2xl p-6 mb-5 items-center"
+              >
+                <ActivityIndicator
+                  size="large"
+                  color={colors.primary}
+                  style={{ marginBottom: 16 }}
+                />
+                <Text
+                  style={{ color: colors.foreground }}
+                  className="text-base font-semibold mb-2 text-center"
+                >
+                  Analyzing your Pinterest boards...
+                </Text>
+                <Text
+                  style={{ color: colors.mutedForeground }}
+                  className="text-sm text-center"
+                >
+                  Your taste profile will appear here once the analysis is complete. This usually takes 2–5 minutes.
+                </Text>
+              </View>
             ) : (
               <View
                 style={{
