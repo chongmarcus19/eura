@@ -38,7 +38,7 @@ function AppContent() {
         
         if (result.success) {
           console.log('[App] Pinterest OAuth successful');
-          Alert.alert('Pinterest Connected', 'Your Pinterest account has been linked successfully.');
+          // No Alert — TasteProfileScreen and PinterestStep handle the callback UX
         } else {
           Alert.alert('Pinterest Error', result.message);
         }
