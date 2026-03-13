@@ -60,6 +60,14 @@ VARIABILITY_TEMPERATURE = float(os.getenv('VARIABILITY_TEMPERATURE', '0.5'))
 # Phase 2 attach: minimum composite_score improvement required to add a suggested/optional item.
 # Prevents marginal items from being attached when they barely help.
 PHASE2_ATTACH_MIN_DELTA = float(os.getenv('PHASE2_ATTACH_MIN_DELTA', '0.03'))
+# Accent (accessory) attachment: use absolute floor instead of delta improvement.
+# Accessories are completeness items — the question is "is this not wrong?" not "does this improve the score?"
+ACCENT_INCLUSION_FLOOR = float(os.getenv('ACCENT_INCLUSION_FLOOR', '0.4'))
+ACCENT_DIP_TOLERANCE = float(os.getenv('ACCENT_DIP_TOLERANCE', '0.02'))
+# Occasions that require accent slot in completeness scoring (formality >= 7 OR occasion in this set)
+FORMAL_OCCASIONS: frozenset = frozenset({'formal', 'interview', 'wedding', 'gala'})
+# Cap on top_k inflation from excluded_item_ids to prevent retrieval explosion
+MAX_TOP_K = int(os.getenv('MAX_CANDIDATE_TOP_K', '30'))
 # Optional: Set seed for reproducible debugging (e.g., VARIABILITY_SEED=42)
 VARIABILITY_SEED = os.getenv('VARIABILITY_SEED')
 if VARIABILITY_SEED:
@@ -1347,27 +1355,39 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
     # Coherence: check that items work together
     coherence_score = 1.0
     
-    # Check for category collisions (e.g., two bottoms)
+    # Check for category collisions (e.g., two bottoms) and layer conflicts
     categories_seen = []
+    _seen_top_layers = set()
     for item in outfit_items:
         category = item.get('category', '').lower()
         base_type = item.get('semantic_data', {}).get('base_type', '').lower()
-        
+
         # Normalize categories
         bottom_types = {'pants', 'shorts', 'skirt', 'trousers', 'jeans', 'bottoms'}
         top_types = {'shirt', 't-shirt', 'tee', 'blouse', 'top', 'top', 'sweater', 'hoodie'}
         shoe_types = {'shoes', 'sneakers', 'boots', 'heels', 'sandals', 'loafers'}
-        
+
         if category in bottom_types or any(bt in base_type for bt in bottom_types):
             if 'bottom' in categories_seen:
                 logger.warning(f"Category collision: multiple bottoms in outfit")
                 coherence_score -= 0.5  # Heavy penalty for two bottoms
             categories_seen.append('bottom')
         elif category in top_types or any(tt in base_type for tt in top_types):
+            _item_layer = item.get('layer_position') or '_unknown'
+            # Flexed items get synthetic layer keys to avoid false same-layer conflicts.
+            # The key value doesn't matter — only uniqueness does. A flannel flexed from
+            # base→mid gets "_flexed_base", which won't collide with a real 'base' item.
+            # Two items can't both flex to the same target — flex rules are directional
+            # and Phase 2's _occupied_positions prevents duplicate slot assignments.
+            if item.get('_flex_from'):
+                _item_layer = f"_flexed_{item['_flex_from']}"
             if 'top' in categories_seen:
-                # Multiple tops might be OK (layering) but penalize slightly
-                coherence_score -= 0.1
+                if _item_layer in _seen_top_layers:
+                    # Same layer position = true conflict (e.g., two base-layer tees)
+                    coherence_score -= 0.3
+                # else: different layer positions = intentional layering, no penalty
             categories_seen.append('top')
+            _seen_top_layers.add(_item_layer)
         elif category in shoe_types or 'shoes' in base_type:
             if 'shoes' in categories_seen:
                 logger.warning("Category collision: multiple shoes in outfit")
@@ -1428,12 +1448,55 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
     if bold_pattern_count >= 2:
         coherence_score -= 0.3  # Two+ bold patterns fighting for attention
 
+    # Focal point: reward exactly-one-statement-piece outfits
+    _statement_count = 0
+    for _item in outfit_items:
+        _dim_bold = _item.get('dimensional_boldness')
+        if not _dim_bold:
+            logger.debug(f"[FOCAL_POINT] Boldness fallback for item {_item.get('item_id', '?')}")
+            _dim_bold = calculate_item_boldness(_item)
+        _overall_bold = (
+            _dim_bold.get('color', 0) * 0.35 +
+            _dim_bold.get('pattern', 0) * 0.30 +
+            _dim_bold.get('silhouette', 0) * 0.20 +
+            _dim_bold.get('material', 0) * 0.15
+        )
+        if _overall_bold >= 0.6:
+            _statement_count += 1
+
+    if _statement_count == 1:
+        coherence_score += 0.05
+
     coherence_score = max(0.0, coherence_score)
     
     # Final composite (item scores + coherence)
     avg_item_composite = sum(s['composite_score'] for s in item_scores) / len(item_scores)
     final_composite = (0.7 * avg_item_composite) + (0.3 * coherence_score)
-    
+
+    # Completeness: gently penalize outfits missing expected slots
+    _weather = targets.get('weather', 'Mild')
+    _formality = targets.get('target_formality', 5)
+    _occasion = targets.get('occasion', 'default')
+
+    _expected_slots = {'base', 'bottom', 'feet'}
+    if _weather in ('Cool', 'Cold'):
+        _expected_slots.add('outer')
+    if _formality >= 7 or _occasion in FORMAL_OCCASIONS:
+        _expected_slots.add('accent')
+
+    _filled_slots = set()
+    for _item in outfit_items:
+        _lp = _item.get('layer_position', '')
+        if _lp:
+            _filled_slots.add(_lp)
+        if _lp == 'full':
+            _filled_slots.update({'base', 'bottom'})
+
+    _missing_expected = _expected_slots - _filled_slots
+    if _missing_expected:
+        _completeness_mult = max(0.85, 1.0 - 0.05 * len(_missing_expected))
+        final_composite *= _completeness_mult
+
     result = {
         'item_scores': item_scores,
         'avg_formality_score': round(avg_formality, 3),
@@ -2613,7 +2676,7 @@ def get_candidates_for_layer(
             layer_position=layer_position,
             target_embedding=reference_embedding,
             embedding_type='image',
-            top_k=top_k + len(excluded_item_ids or []),
+            top_k=min(top_k + len(excluded_item_ids or []), MAX_TOP_K),
         )
         for item in clip_candidates:
             item['_retrieval_source'] = 'clip'
@@ -2846,6 +2909,7 @@ def get_flex_candidates(
     targets: Dict,
     reference_embedding: Optional[List] = None,
     user_profile: Optional[Dict] = None,
+    excluded_item_ids: Optional[List[str]] = None,
 ) -> List[Dict]:
     """
     Find items from adjacent layer positions that can flex into target_slot.
@@ -2863,6 +2927,7 @@ def get_flex_candidates(
         targets:            Outfit targets for scoring.
         reference_embedding: Optional CLIP embedding for similarity search.
         user_profile:       User profile for personalised scoring.
+        excluded_item_ids:  Items to exclude (e.g. gender-filtered items).
 
     Returns:
         List[Dict] of flex candidates with composite_score adjusted for penalty.
@@ -2889,7 +2954,8 @@ def get_flex_candidates(
             layer_position=source_slot,
             targets=targets,
             reference_embedding=reference_embedding,
-            top_k=5,
+            top_k=min(5 + len(excluded_item_ids or []), MAX_TOP_K),
+            excluded_item_ids=excluded_item_ids,
             user_profile=user_profile,
         )
         for item in pool:
@@ -3024,6 +3090,8 @@ def create_outfit(
         return {'error': 'user_prompt must be 500 characters or less'}
     
     # Initialize exclusion set
+    # TODO: gender filtering only applied in bridge path (bridge.py:_get_excluded_ids_for_gender).
+    # Add to main generation if shared item pools, Mart integration, or "try items you don't own" flows are introduced.
     excluded_ids = set(excluded_item_ids) if excluded_item_ids else set()
     if excluded_ids:
         logger.info(f"[USER:{user_id[:8]}] Excluding {len(excluded_ids)} items from generation")
@@ -3086,9 +3154,33 @@ def create_outfit(
             f"palette={targets['target_palette']}"
         )
     
+    # Merge user color preferences into target_palette when not an explicit color request.
+    # The LLM infers palette from the prompt alone — if the user has stated color preferences
+    # (via onboarding/profile), weave them into the palette so scoring rewards them.
+    if (user_profile and not targets.get('explicit_color_requested', False)):
+        _user_colors = (
+            (user_profile.get('color_preferences') or {}).get('best_colors')
+            or (user_profile.get('color_preferences') or {}).get('palette')
+            or []
+        )
+        if _user_colors:
+            _llm_palette = targets.get('target_palette', [])
+            # Interleave: keep LLM's primary color first, then alternate user/LLM colors
+            _merged = []
+            _seen = set()
+            for _color_list in [_llm_palette[:2], _user_colors, _llm_palette[2:]]:
+                for c in _color_list:
+                    if not isinstance(c, str) or not c.strip():
+                        continue
+                    _cl = c.lower()
+                    if _cl not in _seen:
+                        _merged.append(c)
+                        _seen.add(_cl)
+            targets['target_palette'] = _merged[:6]  # Cap at 6 to avoid dilution
+
     logger.info(f"[USER:{user_id[:8]}] Targets: formality={targets['target_formality']}, "
                f"vibes={targets['target_vibes']}, palette={targets['target_palette']}")
-    
+
     # Step 1.5: Auto-anchor determination (decides category only, no item selection yet)
     auto_anchor = False
     anchor_reason = None
@@ -3419,7 +3511,7 @@ def create_outfit(
             layer_position=_slot,
             targets=targets,
             reference_embedding=reference_embedding,
-            top_k=10 + len(excluded_item_ids or []),
+            top_k=min(10 + len(excluded_item_ids or []), MAX_TOP_K),
             excluded_item_ids=excluded_item_ids,
             user_profile=user_profile,
         )
@@ -3446,6 +3538,23 @@ def create_outfit(
                 _item['composite_score'] = round(_item.get('composite_score', 0.5) + 0.25 * _item['tension_score'], 4)
             pool.sort(key=lambda x: x.get('composite_score', 0.0), reverse=True)
 
+        # Formality hard gate: at formality >= 7, exclude athletic subcategory
+        # from feet/outer slots. Athletic shoes at a wedding or interview is wrong.
+        _target_formality = targets.get('target_formality', 5)
+        if _target_formality >= 7 and _slot in ('feet', 'outer'):
+            _athletic_styles = {'athletic', 'athleisure'}
+            _formal_filtered = [
+                i for i in pool
+                if i.get('subcategory', '') not in ('athletic',)
+                and not (
+                    # style can be a string or list depending on ingestion path
+                    _athletic_styles & set(i['style']) if isinstance(i.get('style'), list)
+                    else i.get('style', '') in _athletic_styles
+                )
+            ]
+            if _formal_filtered:  # Soft gate: keep full pool if no alternatives
+                pool = _formal_filtered
+
         # Variability: apply recency penalty to composite_score
         if USE_OUTFIT_VARIABILITY and recent_outfit_item_ids:
             for _item in pool:
@@ -3460,15 +3569,28 @@ def create_outfit(
                     _item['_recency_penalty'] = _penalty
             pool.sort(key=lambda x: x.get('composite_score', 0.0), reverse=True)
 
+        # Weather-appropriate accessory filtering
+        if _slot == 'accent':
+            _preferred_subs = _rules.get('accent_preferred_subcategories', [])
+            if _preferred_subs:
+                _preferred = [c for c in pool if c.get('subcategory') in _preferred_subs]
+                if _preferred:  # Soft filter: keep full pool as fallback
+                    pool = _preferred
+
         # Gap recovery: if pool empty, try flex candidates from adjacent slots
         if not pool:
             logger.warning(f"[GAP] No candidates for slot '{_slot}' — trying flex recovery")
-            pool = get_flex_candidates(user_id, _slot, targets, reference_embedding, user_profile)
+            pool = get_flex_candidates(user_id, _slot, targets, reference_embedding, user_profile, excluded_item_ids=excluded_item_ids)
             if not pool:
                 logger.warning(f"[GAP] Slot '{_slot}' unresolvable — outfit may be missing this layer")
 
         # Variability sampling: top-7 weighted sample → keep 3
-        if USE_OUTFIT_VARIABILITY and len(pool) > 3:
+        # Accent is exempt — stochastic sampling can randomly drop the only above-floor
+        # candidate, causing accessory misses. Deterministic top-3 is correct here since
+        # there's no meaningful "variety" benefit from randomly excluding a good accessory.
+        if _slot == 'accent':
+            result = pool[:3]
+        elif USE_OUTFIT_VARIABILITY and len(pool) > 3:
             result = weighted_sample(pool[:7], k=3, score_key='composite_score')
         else:
             result = pool[:3]
@@ -3568,6 +3690,7 @@ def create_outfit(
                      if s not in _locked_layer_slots
                      and layer_candidates.get(s)
                      and s not in _all_required_for_cross]
+    _suggested_slots_set = set(_suggested_slots)
 
     candidate_outfits: List[Dict] = []
     for core in top_cores:
@@ -3582,9 +3705,47 @@ def create_outfit(
         }
 
         for _slot in _attach_slots:
+            # Accent uses absolute-floor inclusion, not delta improvement.
+            # The floor gates entry; the dip tolerance gates harm. Both must pass.
+            # Accent slot bypassed here via absolute-floor logic — do not double-process
+            # with the generic delta path below.
+            if _slot == 'accent' and 'accent' not in _occupied_positions:
+                slot_pool = layer_candidates.get(_slot, [])
+                if slot_pool:
+                    _best_accent = max(slot_pool, key=lambda x: x.get('composite_score', 0))
+                    _accent_comp = _best_accent.get('composite_score', 0)
+                    logger.info(
+                        f"[ACCENT] Pool: {len(slot_pool)} candidates, "
+                        f"best={_accent_comp:.3f} (floor={ACCENT_INCLUSION_FLOOR}), "
+                        f"item={str(_best_accent.get('item_id', '?'))[:8]} "
+                        f"cat={_best_accent.get('category')}/{_best_accent.get('subcategory')} "
+                        f"color={_best_accent.get('color')}"
+                    )
+                    if _accent_comp >= ACCENT_INCLUSION_FLOOR:
+                        trial = current_items + [_best_accent]
+                        trial_result = score_outfit_against_targets(trial, targets, user_profile)
+                        _dip = current_score - trial_result['composite_score']
+                        if trial_result['composite_score'] >= current_score - ACCENT_DIP_TOLERANCE:
+                            current_items.append(_best_accent)
+                            current_layer_roles[_best_accent['item_id']] = 'accent'
+                            current_score = trial_result['composite_score']
+                            _occupied_positions.add('accent')
+                            logger.info(f"[ACCENT] ATTACHED: dip={_dip:.3f} (tolerance={ACCENT_DIP_TOLERANCE})")
+                        else:
+                            logger.info(f"[ACCENT] REJECTED: dip={_dip:.3f} exceeds tolerance={ACCENT_DIP_TOLERANCE}")
+                    else:
+                        logger.info(f"[ACCENT] SKIPPED: best score {_accent_comp:.3f} below floor {ACCENT_INCLUSION_FLOOR}")
+                else:
+                    logger.info(f"[ACCENT] No accent candidates in pool")
+                continue
+
+            # Suggested slots use lower delta (0.01) — weather rules already determined
+            # these are appropriate. Optional slots keep the standard 0.03 bar.
+            _delta = 0.01 if _slot in _suggested_slots_set else PHASE2_ATTACH_MIN_DELTA
+
             slot_pool = layer_candidates.get(_slot, [])
             best_addon: Optional[Dict] = None
-            best_addon_score: float = current_score + PHASE2_ATTACH_MIN_DELTA
+            best_addon_score: float = current_score + _delta
             for _addon in slot_pool:
                 # Skip if this item's actual layer_position is already in the outfit
                 # (can happen when flex recovery returns items from an adjacent slot)
@@ -3665,18 +3826,19 @@ def create_outfit(
                 _dress_items.append(_best_feet)
                 _dress_roles[_best_feet['item_id']] = 'feet'
 
-            # accent: add only if it improves the score
+            # accent: absolute-floor inclusion (same logic as separates track)
             if layer_candidates.get('accent'):
                 _best_accent = max(
                     layer_candidates['accent'], key=lambda x: x.get('composite_score', 0)
                 )
-                _score_with = score_outfit_against_targets(
-                    _dress_items + [_best_accent], targets, user_profile
-                )
-                _score_without = score_outfit_against_targets(_dress_items, targets, user_profile)
-                if _score_with['composite_score'] > _score_without['composite_score']:
-                    _dress_items.append(_best_accent)
-                    _dress_roles[_best_accent['item_id']] = 'accent'
+                if _best_accent.get('composite_score', 0) >= ACCENT_INCLUSION_FLOOR:
+                    _score_with = score_outfit_against_targets(
+                        _dress_items + [_best_accent], targets, user_profile
+                    )
+                    _score_without = score_outfit_against_targets(_dress_items, targets, user_profile)
+                    if _score_with['composite_score'] >= _score_without['composite_score'] - ACCENT_DIP_TOLERANCE:
+                        _dress_items.append(_best_accent)
+                        _dress_roles[_best_accent['item_id']] = 'accent'
 
             _dress_final = score_outfit_against_targets(_dress_items, targets, user_profile)
             candidate_outfits.append({
@@ -3833,6 +3995,75 @@ def create_outfit(
     else:
         best_outfit = max(scored_outfits, key=lambda x: x['final_score'])
     
+    # Composite floor check: if the best outfit is below quality floor,
+    # attempt a single swap of the weakest non-anchor item with next-best candidate.
+    COMPOSITE_FLOOR = float(os.getenv('OUTFIT_COMPOSITE_FLOOR', '0.55'))
+    _best_target_score = best_outfit.get('target_scores', {}).get('composite_score', 1.0)
+    if _best_target_score < COMPOSITE_FLOOR and best_outfit.get('item_details'):
+        logger.warning(
+            f"[FLOOR] Outfit composite {_best_target_score:.3f} below floor {COMPOSITE_FLOOR}. "
+            f"Attempting weakest-item swap."
+        )
+        _item_scores = best_outfit.get('target_scores', {}).get('item_scores', [])
+        _details = best_outfit.get('item_details', [])
+
+        if _item_scores and len(_item_scores) == len(_details):
+            # Find worst non-anchor item
+            _worst_idx = -1
+            _worst_comp = 1.0
+            for _i, _iscore in enumerate(_item_scores):
+                _iid = _details[_i].get('item_id', '')
+                if _iid == resolved_anchor_item_id:
+                    continue  # Don't swap the anchor
+                if _iscore.get('composite_score', 1.0) < _worst_comp:
+                    _worst_comp = _iscore.get('composite_score', 1.0)
+                    _worst_idx = _i
+
+            if _worst_idx >= 0:
+                _worst_item = _details[_worst_idx]
+                _worst_layer = _worst_item.get('layer_position', '')
+                _worst_id = _worst_item.get('item_id', '')
+
+                # Find alternative from layer_candidates that isn't already in outfit
+                _outfit_ids = {str(d.get('item_id', '')) for d in _details}
+                _alts = [
+                    c for c in layer_candidates.get(_worst_layer, [])
+                    if str(c.get('item_id', '')) not in _outfit_ids
+                ]
+                if _alts:
+                    _alt = _alts[0]  # Next-best candidate
+                    _swapped_items = list(_details)
+                    _swapped_items[_worst_idx] = _alt
+                    _swap_score = score_outfit_against_targets(_swapped_items, targets, user_profile)
+                    if _swap_score['composite_score'] > _best_target_score:
+                        logger.info(
+                            f"[FLOOR] Swap improved score: {_best_target_score:.3f} → "
+                            f"{_swap_score['composite_score']:.3f} "
+                            f"(replaced {_worst_layer} item {_worst_id[:8]})"
+                        )
+                        best_outfit['item_details'] = _swapped_items
+                        best_outfit['target_scores'] = _swap_score
+                        best_outfit['composite_score'] = _swap_score['composite_score']
+                        # Update layer_roles: remove old item, add new item at same layer
+                        _existing_roles = best_outfit.get('layer_roles', {})
+                        _existing_roles.pop(_worst_id, None)
+                        _existing_roles[_alt.get('item_id', '')] = _worst_layer
+                        best_outfit['layer_roles'] = _existing_roles
+                        best_outfit['items'] = [
+                            {
+                                **item,
+                                'role': 'anchor' if resolved_anchor_item_id and item['item_id'] == resolved_anchor_item_id
+                                       else ('seed' if item['item_id'] in seed_items else 'suggested')
+                            }
+                            for item in _swapped_items
+                        ]
+                        # Recalculate final_score
+                        _llm_score = best_outfit.get('openai_score', 5) / 10.0
+                        best_outfit['final_score'] = (0.6 * _swap_score['composite_score']) + (0.4 * _llm_score)
+                        best_outfit['_floor_swap'] = True
+                    else:
+                        logger.info(f"[FLOOR] Swap did not improve score, keeping original")
+
     # Add anchor metadata to response
     best_outfit['anchor_used'] = None
     if anchor and resolved_anchor_item_id:

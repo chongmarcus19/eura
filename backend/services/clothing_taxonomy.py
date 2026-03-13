@@ -493,34 +493,62 @@ NO_FLEX: frozenset = frozenset({
 #   excluded  — never include in this weather
 # =============================================================================
 
+# accent_preferred_subcategories uses leaf values from CLOTHING_TAXONOMY['accessories'] and
+# CLOTHING_TAXONOMY['bag']. Update these lists when the taxonomy expands with new accessory types.
+# Post-TestFlight: consider inverting to excluded subcategories per weather (shorter, more maintainable).
 WEATHER_LAYER_RULES: Dict[str, Dict] = {
     'Hot': {
         'required':  ['bottom', 'feet'],
         'pick_one':  ['under', 'base'],    # tank OR tee, not both — nobody layers in summer
-        'suggested': [],
+        'suggested': ['accent'],           # accessories complete the look in any weather
         'optional':  [],
         'excluded':  ['mid', 'outer'],     # no sweaters or jackets
+        'accent_preferred_subcategories': [
+            'sunglasses', 'belt', 'suspenders',
+            'backpack', 'tote_bag', 'crossbody_bag', 'messenger_bag',
+            'jewelry', 'earrings', 'bracelet', 'watch', 'rings', 'necklace',
+        ],
     },
     'Warm': {
         'required':  ['base', 'bottom', 'feet'],
         'pick_one':  [],
-        'suggested': [],
+        'suggested': ['accent'],             # accessories complete the look in any weather
         'optional':  ['mid'],              # light cardigan maybe
         'excluded':  ['outer'],            # no heavy jackets
+        'accent_preferred_subcategories': [
+            'sunglasses', 'belt', 'suspenders',
+            'jewelry', 'earrings', 'bracelet', 'watch', 'rings', 'necklace',
+            'backpack', 'tote_bag', 'crossbody_bag', 'messenger_bag',
+            'handbag', 'clutch', 'satchel', 'briefcase',
+        ],
     },
     'Mild': {
         'required':  ['base', 'bottom', 'feet'],
         'pick_one':  [],
-        'suggested': [],
+        'suggested': ['accent'],           # accessories expected in styled outfits
         'optional':  ['under', 'mid', 'outer'],  # any combo works
         'excluded':  [],
+        'accent_preferred_subcategories': [
+            'jewelry', 'earrings', 'bracelet', 'watch', 'rings', 'necklace',
+            'belt', 'suspenders', 'sunglasses',
+            'scarf',
+            'backpack', 'tote_bag', 'crossbody_bag', 'messenger_bag',
+            'handbag', 'clutch', 'satchel', 'briefcase',
+        ],
     },
     'Cool': {
         'required':  ['base', 'bottom', 'feet'],
         'pick_one':  [],
-        'suggested': ['outer'],            # strongly recommend an outer layer
+        'suggested': ['outer', 'accent'],  # strongly recommend outer layer + accessory
         'optional':  ['under', 'mid'],
         'excluded':  [],
+        'accent_preferred_subcategories': [
+            'scarf', 'necklace',
+            'belt', 'suspenders', 'watch', 'bracelet', 'rings', 'jewelry', 'earrings',
+            'hat', 'cap', 'beanie', 'fedora',
+            'backpack', 'tote_bag', 'crossbody_bag', 'messenger_bag',
+            'handbag', 'clutch', 'satchel', 'briefcase',
+        ],
     },
     'Cold': {
         'required':  ['base', 'outer', 'bottom', 'feet'],
@@ -528,6 +556,14 @@ WEATHER_LAYER_RULES: Dict[str, Dict] = {
         'suggested': ['mid', 'accent'],    # sweater under coat, scarf/gloves
         'optional':  ['under'],            # thermal underneath
         'excluded':  [],
+        'accent_preferred_subcategories': [
+            'scarf', 'tie', 'necklace',
+            'hat', 'cap', 'beanie', 'fedora',
+            'gloves', 'mittens',
+            'watch', 'bracelet', 'rings', 'jewelry', 'earrings', 'belt',
+            'backpack', 'tote_bag', 'crossbody_bag', 'messenger_bag',
+            'handbag', 'clutch', 'satchel', 'briefcase',
+        ],
     },
 }
 
