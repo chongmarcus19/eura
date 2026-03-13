@@ -117,10 +117,20 @@ def _build_generation_prompt(
     (base + bottom + shoes + outer layer, optionally an accessory)
     instead of the bare-minimum 3 for 'Mild'.
     """
-    parts = [f"complete {occasion} outfit for cool weather"]
+    # Include gender context so the LLM styles appropriately
+    gender_hint = ""
+    if gender == "womenswear":
+        gender_hint = "women's "
+    elif gender == "menswear":
+        gender_hint = "men's "
+
+    parts = [f"complete {gender_hint}{occasion} outfit for cool weather"]
 
     if aesthetics:
-        parts.append(f"in {aesthetics[0]} style")
+        if len(aesthetics) == 1:
+            parts.append(f"in {aesthetics[0]} style")
+        else:
+            parts.append(f"blending {' and '.join(aesthetics)} style")
 
     if palette.best_colors:
         top = palette.best_colors[:3]
@@ -191,7 +201,11 @@ async def generate_bridge_outfit(
 
         # Build a lightweight user_profile for the scoring pipeline
         user_profile = {
-            "style_preferences": {"style": request.aesthetic_picks[0]} if request.aesthetic_picks else {},
+            "style_preferences": {
+                "style": request.aesthetic_picks[0] if request.aesthetic_picks else "",
+                "aesthetics": request.aesthetic_picks,
+                "gender": request.gender,
+            },
             "color_preferences": {
                 "palette": request.color_palette.best_colors,
                 "avoid": request.color_palette.avoid_colors,

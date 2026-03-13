@@ -210,8 +210,12 @@ export function usePostOnboardingBridge(
   // Core state
   const [phase, setPhase] = useState<BridgePhase>('loading');
   const [palette, setPalette] = useState<ColorPalette | null>(navPalette || null);
-  const [gender, setGender] = useState(navGender || 'menswear'); // TODO: from style screen
-  const [aestheticPicks, setAestheticPicks] = useState(navAesthetics || ['minimalist']); // TODO: from style screen
+  const [gender, setGender] = useState(navGender || 'menswear');
+  const [aestheticPicks, setAestheticPicks] = useState(navAesthetics || ['minimalist']);
+
+  // Log if fallbacks are used — helps debug missing nav params
+  if (!navGender) console.warn('[Bridge] No gender from onboarding, falling back to menswear');
+  if (!navAesthetics) console.warn('[Bridge] No aesthetics from onboarding, falling back to minimalist');
 
   // Style read
   const [styleRead, setStyleRead] = useState<string | null>(null);
