@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
 import * as FileSystem from 'expo-file-system/legacy';
 import { gradePhoto, PhotoGradeMetric } from '../services/api/photoGrading.service';
-import { analyzeAndAddItems } from '../services/api/closet.service';
+import { analyzeAndAddItems, directAddItem } from '../services/api/closet.service';
 import { logDailySnap } from '../services/api/dailySnap.service';
 import { ApiError } from '../services/api/client';
 import type { BackgroundProcessing } from '../components/AddModePill';
@@ -51,6 +51,9 @@ export interface CapturedPhoto {
   gradeLabel: string | null;
   gradeTier: 'good' | 'okay' | 'poor' | null;
   isGrading: boolean;
+  // Auto-mode pre-computed metadata (skip re-segmentation on ingest)
+  embedding?: number[];
+  autoCategory?: string;
 }
 
 function getGradeLabel(metrics: Record<string, PhotoGradeMetric>): string | null {
@@ -81,7 +84,7 @@ export interface UseAddModeReturn {
   photos: CapturedPhoto[];
   canCapture: boolean;
   addPhoto: (uri: string) => void;
-  addPhotoFromBase64: (base64Image: string, originalBase64?: string, captureId?: string) => void;
+  addPhotoFromBase64: (base64Image: string, originalBase64?: string, captureId?: string, metadata?: { embedding?: number[]; category?: string }) => void;
   updateOriginal: (captureId: string, originalBase64: string) => void;
   updateOriginalFromUri: (captureId: string, originalUri: string) => void;
   replacePhoto: (oldCaptureId: string, newBase64: string, newCaptureId: string) => void;
@@ -158,7 +161,7 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     })();
   }, []);
 
-  const addPhotoFromBase64 = useCallback((base64Image: string, originalBase64?: string, captureId?: string) => {
+  const addPhotoFromBase64 = useCallback((base64Image: string, originalBase64?: string, captureId?: string, metadata?: { embedding?: number[]; category?: string }) => {
     // Save base64 to a temp file, then add as a normal photo with grading
     // Detect PNG (starts with iVBOR) vs JPEG for correct extension
     const isPng = base64Image.startsWith('iVBOR');
@@ -195,6 +198,8 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
           gradeLabel: null,
           gradeTier: null,
           isGrading: shouldGrade,
+          embedding: metadata?.embedding,
+          autoCategory: metadata?.category,
         };
 
         setPhotos((prev) => [...prev, newPhoto]);
@@ -388,9 +393,20 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
         let succeeded = false;
         for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
           try {
-            const result = await analyzeAndAddItems(resizedUri);
-            totalItemsAdded += result.count;
-            options?.onItemsAdded?.(result.items);
+            if (photo.embedding && photo.autoCategory) {
+              // Auto-mode item — direct ingest, skip re-segmentation
+              const base64 = await FileSystem.readAsStringAsync(photo.uri, {
+                encoding: FileSystem.EncodingType.Base64,
+              });
+              const result = await directAddItem(base64, photo.autoCategory, photo.embedding);
+              totalItemsAdded += result.count;
+              options?.onItemsAdded?.(result.items);
+            } else {
+              // Manual photo — full analysis pipeline
+              const result = await analyzeAndAddItems(resizedUri);
+              totalItemsAdded += result.count;
+              options?.onItemsAdded?.(result.items);
+            }
             succeeded = true;
             break;
           } catch (err: unknown) {

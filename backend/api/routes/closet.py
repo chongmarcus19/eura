@@ -1474,6 +1474,122 @@ async def analyze_and_add_items(
 
 
 # =============================================================================
+# AUTO-MODE DIRECT INGEST (skip segmentation for pre-processed items)
+# =============================================================================
+
+@router.post("/items/direct-add", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
+async def direct_add_item(
+    req: Request,
+    request: Dict[str, Any],
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Add a pre-processed item directly to the closet without re-segmentation.
+
+    Used by auto-mode: the LiveKit agent already segmented the item, computed
+    the FashionCLIP embedding, and produced a clean bbox crop. This endpoint
+    stores the crop as-is, skipping the full CV pipeline.
+
+    Accepts: { "image": "base64_jpeg", "category": "top|pants|...", "embedding": [512 floats] }
+    Returns: The created closet item
+    """
+    from utils.image_utils import create_display_image_from_photo
+
+    try:
+        image_b64 = request.get('image')
+        category = request.get('category')
+        embedding = request.get('embedding')
+
+        if not image_b64 or not category or not embedding:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="image, category, and embedding are required",
+                headers={"X-Error-Code": "MISSING_FIELDS"}
+            )
+
+        if len(embedding) != 512:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Embedding must be 512-dim, got {len(embedding)}",
+                headers={"X-Error-Code": "INVALID_EMBEDDING"}
+            )
+
+        # Decode image
+        try:
+            image_data = base64.b64decode(image_b64)
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid base64 image data",
+                headers={"X-Error-Code": "INVALID_IMAGE_DATA"}
+            )
+
+        # Generate display thumbnail
+        display_image_data = create_display_image_from_photo(image_data) if image_data else None
+
+        # Derive layer position
+        layer_position = derive_layer_position(category, "")
+
+        # Save to database
+        item_id = db.add_item(
+            user_id=current_user["user_id"],
+            category=category,
+            image_data=image_data,
+            display_image_data=display_image_data,
+            image_embedding=embedding,
+            layer_position=layer_position,
+            compress=True,
+            compression_quality=85
+        )
+
+        # Invalidate caches
+        bump_closet_version(current_user["user_id"])
+        gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
+
+        # Get created item
+        item = db.get_item(item_id, include_embedding=True)
+
+        base_url = _PUBLIC_BASE_URL or f"{req.url.scheme}://{req.url.netloc}"
+
+        logger.info(f"✅ Direct-add item {item_id[:8]} ({category}) for user {current_user['email']}")
+
+        # Compute compatibility edges (non-blocking)
+        try:
+            from services.compatibility import compute_edges_for_item, store_edges
+            existing_items = db.get_user_items(
+                user_id=current_user["user_id"],
+                lifecycle_states=["ACTIVE"],
+                include_embeddings=True,
+            )
+            existing_items = [i for i in existing_items if str(i["item_id"]) != str(item_id)]
+            if existing_items and item:
+                edges = compute_edges_for_item(item, existing_items)
+                store_edges(edges, db)
+                logger.info(f"Computed {len(edges)} compatibility edges for item {item_id[:8]}")
+        except Exception as e:
+            logger.warning(f"Edge computation failed (non-blocking): {e}")
+
+        return {
+            "success": True,
+            "data": {
+                "items": [item_to_response(item, base_url)],
+                "count": 1,
+                "message": f"Added {category} to closet"
+            }
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Direct-add failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to add item. Please try again.",
+            headers={"X-Error-Code": "DIRECT_ADD_FAILED"}
+        )
+
+
+# =============================================================================
 # CLOSET GAP ANALYSIS
 # =============================================================================
 

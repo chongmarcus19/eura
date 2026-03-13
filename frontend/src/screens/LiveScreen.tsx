@@ -156,7 +156,7 @@ export function LiveScreen() {
         } else {
           // New item
           console.log(`[AutoBridge] Adding to filmstrip: ${item.item_id} (hasOriginal: ${!!item.original_image})`);
-          addMode.addPhotoFromBase64(item.image, item.original_image, item.item_id);
+          addMode.addPhotoFromBase64(item.image, item.original_image, item.item_id, { embedding: item.embedding, category: item.category });
         }
         autoBridgedIdsRef.current.add(item.item_id);
         autoBridgedImagesRef.current.set(item.item_id, item.image.length);

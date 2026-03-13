@@ -159,6 +159,22 @@ export async function getClosetCount(): Promise<number> {
   return response.pagination?.total ?? 0;
 }
 
+/**
+ * Directly add a pre-processed auto-mode item to closet (skip re-segmentation)
+ */
+export async function directAddItem(
+  imageBase64: string,
+  category: string,
+  embedding: number[],
+): Promise<{ items: ClothingItem[]; count: number; message: string }> {
+  const response = await http.post<{
+    items: ClothingItem[];
+    count: number;
+    message: string;
+  }>('/closet/items/direct-add', { image: imageBase64, category, embedding });
+  return response;
+}
+
 export const closetService = {
   getItems,
   getItem,

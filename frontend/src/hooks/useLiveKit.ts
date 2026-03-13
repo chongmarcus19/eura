@@ -50,6 +50,8 @@ export interface AutoCaptureItem {
   display_name: string;
   image: string; // base64 cutout PNG (for filmstrip preview)
   original_image?: string; // base64 original frame JPEG (for closet pipeline)
+  embedding?: number[]; // FashionCLIP 512-dim embedding (pre-computed by agent)
+  quality?: number; // quality score from agent
 }
 
 interface UseLiveKitReturn {
@@ -483,6 +485,8 @@ export function useLiveKit(): UseLiveKitReturn {
                 color: '',
                 display_name: '',
                 image: data.image,
+                embedding: data.embedding,
+                quality: data.quality,
               };
               console.log(`[AutoCapture] Received cutout: ${data.capture_id} (${data.image.length} chars)`);
               setAutoCapturedItems(prev => [...prev, capturedItem]);
@@ -508,7 +512,7 @@ export function useLiveKit(): UseLiveKitReturn {
               setAutoCapturedItems(prev =>
                 prev.map(item =>
                   item.item_id === data.old_item_id
-                    ? { ...item, item_id: data.capture_id, image: data.image, category: data.category || item.category }
+                    ? { ...item, item_id: data.capture_id, image: data.image, category: data.category || item.category, embedding: data.embedding || item.embedding, quality: data.quality || item.quality }
                     : item
                 )
               );

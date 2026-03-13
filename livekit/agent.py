@@ -1301,6 +1301,8 @@ async def entrypoint(ctx: JobContext):
                                 'capture_id': new_id,
                                 'image': cutout_b64,
                                 'category': seg_item.category,
+                                'embedding': embedding.tolist(),
+                                'quality': float(quality),
                             }
                             await asyncio.wait_for(
                                 ctx.room.local_participant.publish_data(
@@ -1347,6 +1349,8 @@ async def entrypoint(ctx: JobContext):
                         'capture_id': capture_id,
                         'image': cutout_b64,
                         'category': seg_item.category,
+                        'embedding': embedding.tolist(),
+                        'quality': float(quality),
                     }
                     auto_captured_items.append(photo_payload)
 
