@@ -1163,6 +1163,13 @@ export function LiveScreen() {
                   </TouchableOpacity>
                 </View>
               )}
+              {/* Eura's voice orb — anchored at bottom, mirrors normal LiveScreen orb position */}
+              <View className="items-center pb-12 pt-4">
+                <MiraOrb
+                  state={bridge.isTTSSpeaking ? 'listening' : 'idle'}
+                  size="sm"
+                />
+              </View>
             </SafeAreaView>
 
           </Animated.View>
