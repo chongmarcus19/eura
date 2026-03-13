@@ -587,14 +587,7 @@ def score_item_quality(
     mask_area = int((mask > 0).sum())
     completeness = min(mask_area / bbox_area, 1.0)
 
-    # Penalize if mask touches frame edges (truncation signal)
-    edge_penalty = 0.0
-    edge_margin = 3  # pixels
-    if x_min <= edge_margin or y_min <= edge_margin:
-        edge_penalty += 0.15
-    if x_max >= frame_w - edge_margin or y_max >= frame_h - edge_margin:
-        edge_penalty += 0.15
-    completeness_score = max(completeness - edge_penalty, 0.0)
+    completeness_score = completeness
 
     # -- Crop sharpness (40%) --
     # Extract bbox crop from grayscale frame
@@ -607,7 +600,9 @@ def score_item_quality(
     if crop.size == 0:
         sharpness_score = 0.0
     else:
-        laplacian_var = cv2.Laplacian(crop, cv2.CV_64F).var()
+        # Normalize brightness so dark fabrics get fair sharpness measurement
+        crop_norm = cv2.normalize(crop, None, 0, 255, cv2.NORM_MINMAX)
+        laplacian_var = cv2.Laplacian(crop_norm, cv2.CV_64F).var()
         # Normalize: 10 → 0.0, 300+ → 1.0
         sharpness_score = np.clip((laplacian_var - 10.0) / 290.0, 0.0, 1.0)
 
