@@ -213,10 +213,6 @@ export function usePostOnboardingBridge(
   const [gender, setGender] = useState(navGender || 'menswear');
   const [aestheticPicks, setAestheticPicks] = useState(navAesthetics || ['minimalist']);
 
-  // Log if fallbacks are used — helps debug missing nav params
-  if (!navGender) console.warn('[Bridge] No gender from onboarding, falling back to menswear');
-  if (!navAesthetics) console.warn('[Bridge] No aesthetics from onboarding, falling back to minimalist');
-
   // Style read
   const [styleRead, setStyleRead] = useState<string | null>(null);
   const styleReadStartRef = useRef<number>(0);
@@ -259,6 +255,8 @@ export function usePostOnboardingBridge(
     let cancelled = false;
 
     async function init() {
+      console.log('[Bridge] init params:', { fromOnboarding, gender: navGender, aesthetics: navAesthetics, hasPalette: !!navPalette });
+
       // Not from onboarding? Check if return visit with few items.
       if (!fromOnboarding) {
         try {
