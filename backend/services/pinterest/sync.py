@@ -1101,12 +1101,13 @@ async def _create_and_seed_eura_board(
 
     client = PinterestClient(access_token)
 
-    # 1. Create private board (Pinterest API uses "SECRET" for private boards)
+    # 1. Create private board (PROTECTED = hidden from search, visible on profile;
+    #    SECRET requires boards:write_secret scope which adds OAuth friction)
     try:
         board = await client.create_board(
             name=EURA_BOARD_NAME,
             description="Your curated style references, powered by Eura.",
-            privacy="SECRET",
+            privacy="PROTECTED",
         )
         board_id = board.get("id")
         if not board_id:
