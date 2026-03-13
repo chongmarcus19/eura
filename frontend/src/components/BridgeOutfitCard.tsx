@@ -9,7 +9,6 @@ import React from 'react';
 import { View, Text, TouchableOpacity, Image, ActivityIndicator, Dimensions } from 'react-native';
 import Animated, { FadeIn, FadeInUp, FadeOut, Layout } from 'react-native-reanimated';
 import { useTheme } from '../theme/ThemeContext';
-import { SkeletonBox } from './Skeleton';
 import type { BridgeOutfitItem } from '../services/api/bridge.service';
 import { SCENARIO_OPTIONS } from '../hooks/usePostOnboardingBridge';
 import { API_BASE_URL } from '../services/api/config';
@@ -115,27 +114,35 @@ function ItemTile({
           width: tileSize.width,
           height: tileSize.height,
           backgroundColor: 'transparent',
-          borderWidth: isSwapping ? 2 : 0,
-          borderColor: colors.primary,
         }}
       >
-        {isSwapping ? (
-          <SkeletonBox
-            width={tileSize.width * 0.85}
-            height={tileSize.height * 0.85}
-            borderRadius={12}
-          />
-        ) : imageUrl ? (
-          <Image
-            source={{
-              uri: imageUrl,
-              headers: {
-                Authorization: `Bearer ${getAccessToken() ?? ''}`,
-              },
-            }}
-            style={{ width: tileSize.width, height: tileSize.height }}
-            resizeMode="contain"
-          />
+        {imageUrl ? (
+          <View>
+            <Image
+              source={{
+                uri: imageUrl,
+                headers: {
+                  Authorization: `Bearer ${getAccessToken() ?? ''}`,
+                },
+              }}
+              style={{
+                width: tileSize.width,
+                height: tileSize.height,
+                opacity: isSwapping ? 0.3 : 1,
+              }}
+              resizeMode="contain"
+            />
+            {isSwapping && (
+              <View style={{
+                position: 'absolute',
+                top: 0, left: 0, right: 0, bottom: 0,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}>
+                <ActivityIndicator size="small" color={colors.primary} />
+              </View>
+            )}
+          </View>
         ) : (
           <View
             className="items-center justify-center rounded-xl"
@@ -177,32 +184,7 @@ export function BridgeOutfitCard({
     s => s.occasion.toLowerCase() !== currentOccasion.toLowerCase()
   );
 
-  if (isRegenerating) {
-    return (
-      <Animated.View entering={FadeIn.duration(300)} className="px-4 py-6">
-        <View
-          className="rounded-2xl p-6"
-          style={{ backgroundColor: colors.secondary }}
-        >
-          {/* Skeleton outfit during regeneration */}
-          <View className="flex-row flex-wrap justify-center gap-3 mb-4">
-            {[1, 2, 3, 4].map(i => (
-              <SkeletonBox key={i} width={140} height={168} borderRadius={16} />
-            ))}
-          </View>
-          <View className="items-center">
-            <ActivityIndicator size="small" color={colors.primary} />
-            <Text
-              className="text-sm mt-2"
-              style={{ color: colors.mutedForeground }}
-            >
-              Restyling...
-            </Text>
-          </View>
-        </View>
-      </Animated.View>
-    );
-  }
+  // No early return for isRegenerating — we render the current outfit dimmed below
 
   // Split items into layout groups for editorial arrangement
   const heroItem = sortedItems.find(i => HERO_LAYERS.has(i.layer_position));
@@ -215,32 +197,52 @@ export function BridgeOutfitCard({
         className="rounded-2xl p-4"
         style={{ backgroundColor: colors.secondary }}
       >
-        {/* Editorial layout: hero item left/top, supporting items right/below */}
-        <View className="flex-row flex-wrap justify-center items-start gap-1 mb-2">
-          {/* Hero item — larger, prominent */}
-          {heroItem && (
-            <ItemTile
-              item={heroItem}
-              isSwapping={swappingItemId === heroItem.id}
-              disabled={!!swappingItemId}
-              tileSize={getTileSize(heroItem.layer_position, sortedItems.length)}
-              onPress={() => onSwapItem(heroItem.id)}
-            />
-          )}
-          {/* Supporting items — stacked vertically beside hero */}
-          <View className="items-center gap-1" style={{ flex: 1 }}>
-            {otherItems.map(item => (
+        {/* Items grid — dims when regenerating */}
+        <View style={{ opacity: isRegenerating ? 0.25 : 1 }}>
+          <View className="flex-row flex-wrap justify-center items-start gap-1 mb-2">
+            {/* Hero item — larger, prominent */}
+            {heroItem && (
               <ItemTile
-                key={item.id}
-                item={item}
-                isSwapping={swappingItemId === item.id}
-                disabled={!!swappingItemId}
-                tileSize={getTileSize(item.layer_position, sortedItems.length)}
-                onPress={() => onSwapItem(item.id)}
+                item={heroItem}
+                isSwapping={swappingItemId === heroItem.id}
+                disabled={!!swappingItemId || isRegenerating}
+                tileSize={getTileSize(heroItem.layer_position, sortedItems.length)}
+                onPress={() => onSwapItem(heroItem.id)}
               />
-            ))}
+            )}
+            {/* Supporting items — stacked vertically beside hero */}
+            <View className="items-center gap-1" style={{ flex: 1 }}>
+              {otherItems.map(item => (
+                <ItemTile
+                  key={item.id}
+                  item={item}
+                  isSwapping={swappingItemId === item.id}
+                  disabled={!!swappingItemId || isRegenerating}
+                  tileSize={getTileSize(item.layer_position, sortedItems.length)}
+                  onPress={() => onSwapItem(item.id)}
+                />
+              ))}
+            </View>
           </View>
         </View>
+
+        {/* Centered spinner overlay when regenerating */}
+        {isRegenerating && (
+          <View style={{
+            position: 'absolute',
+            top: 0, left: 0, right: 0, bottom: 0,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}>
+            <ActivityIndicator size="large" color={colors.primary} />
+            <Text
+              className="text-xs mt-2"
+              style={{ color: colors.mutedForeground }}
+            >
+              Restyling...
+            </Text>
+          </View>
+        )}
 
         {/* Eura comment */}
         {euraComment && (
