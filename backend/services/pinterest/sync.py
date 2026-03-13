@@ -1134,15 +1134,19 @@ async def _create_and_seed_eura_board(
         logger.info("[EURA_BOARD] No signals with source_image_url to seed")
         return board_id
 
-    # 4. Create pins
+    # 4. Create pins and update signal pin_ids to match board pins
+    #    (Critical: without this, manual sync would see all original signals
+    #     as "removed" because their pin_ids don't match the Eura board pins)
     pins_created = 0
     for signal in seedable:
         attrs = signal.get('attributes', {})
         image_url = attrs.get('source_image_url', '')
         title = (attrs.get('aesthetic_notes', '') or '')[:100]
+        signal_id = signal.get('signal_id')
 
+        new_pin = None
         try:
-            await client.create_pin(
+            new_pin = await client.create_pin(
                 board_id=board_id,
                 title=title,
                 image_url=image_url,
@@ -1150,22 +1154,28 @@ async def _create_and_seed_eura_board(
             pins_created += 1
         except PinterestAPIError:
             # Stale URL fallback: fetch fresh URL via get_pin()
-            pin_id = signal.get('pin_id')
-            if pin_id:
+            old_pin_id = signal.get('pin_id')
+            if old_pin_id:
                 try:
-                    pin_data = await client.get_pin(pin_id)
+                    pin_data = await client.get_pin(old_pin_id)
                     fresh_url = PinterestClient.extract_image_url(pin_data)
                     if fresh_url:
-                        await client.create_pin(
+                        new_pin = await client.create_pin(
                             board_id=board_id,
                             title=title,
                             image_url=fresh_url,
                         )
                         pins_created += 1
                 except Exception as retry_err:
-                    logger.debug(f"[EURA_BOARD] Retry also failed for pin {pin_id}: {retry_err}")
+                    logger.debug(f"[EURA_BOARD] Retry also failed for pin {old_pin_id}: {retry_err}")
         except Exception as e:
             logger.debug(f"[EURA_BOARD] Pin creation failed: {e}")
+
+        # Update signal's pin_id to the new Eura board pin so sync diff works
+        if new_pin and signal_id:
+            new_pin_id = new_pin.get('id')
+            if new_pin_id:
+                signal_model.update_pin_id(user_id, signal_id, new_pin_id)
 
     logger.info(f"[EURA_BOARD] Seeded {pins_created}/{len(seedable)} pins for user {user_id[:8]}")
     return board_id

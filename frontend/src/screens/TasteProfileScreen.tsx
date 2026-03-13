@@ -226,7 +226,43 @@ export function TasteProfileScreen() {
   const handleReconnect = async () => {
     try {
       await pinterestService.startPinterestAuth();
+      // Poll for connection after OAuth, then auto-scan fashion boards
+      setSyncing(true);
+      let attempts = 0;
+      const checkConnection = setInterval(async () => {
+        attempts++;
+        const status = await fetchStatus();
+        if (status?.has_pinterest_data) {
+          clearInterval(checkConnection);
+          // Auto-select fashion boards and start scanning
+          try {
+            const boards = await pinterestService.getBoards();
+            const fashionBoardIds = boards
+              .filter((b) => b.fashion_confidence > 0.5)
+              .slice(0, 5)
+              .map((b) => b.id);
+            // Fall back to all boards if none are fashion-relevant
+            const boardIds = fashionBoardIds.length > 0
+              ? fashionBoardIds
+              : boards.slice(0, 5).map((b) => b.id);
+            if (boardIds.length > 0) {
+              await pinterestService.startOnboarding(boardIds);
+              startPolling();
+            } else {
+              setSyncing(false);
+              Alert.alert('No Boards', 'No boards found on your Pinterest account.');
+            }
+          } catch {
+            setSyncing(false);
+            Alert.alert('Error', 'Failed to start Pinterest analysis.');
+          }
+        } else if (attempts > 60) {
+          clearInterval(checkConnection);
+          setSyncing(false);
+        }
+      }, 2000);
     } catch (error: any) {
+      setSyncing(false);
       Alert.alert('Error', error?.message || 'Failed to open Pinterest authorization');
     }
   };

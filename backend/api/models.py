@@ -1732,6 +1732,17 @@ class StyleSignalModel:
                 "created_at": row['created_at'].isoformat(),
             } for row in cursor.fetchall()]
 
+    def update_pin_id(self, user_id: str, signal_id: str, new_pin_id: str) -> bool:
+        """Update a signal's pin_id (e.g. after seeding to Eura board). Returns True if updated."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE style_signals SET pin_id = %s WHERE signal_id = %s AND user_id = %s",
+                (new_pin_id, signal_id, user_id),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
     def delete_signal(self, user_id: str, signal_id: str) -> bool:
         """Delete a specific signal. Returns True if deleted."""
         with self.db.get_connection() as conn:
