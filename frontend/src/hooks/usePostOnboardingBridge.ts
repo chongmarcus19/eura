@@ -281,27 +281,42 @@ export function usePostOnboardingBridge(
           effectivePalette = await getColorPalette();
           if (!cancelled) setPalette(effectivePalette);
         } catch {
-          // No palette — can't do style read, skip to gentle invite
-          if (!cancelled) {
-            // Error fallback — skip bridge"Let's get you styled. Add some clothes and I'll show you what I can do.");
-            setPhase('inactive');
-          }
-          return;
+          // No palette from server — use a generic fallback so bridge still works
+          effectivePalette = null;
         }
       }
 
-      // Build style read
-      const sr = buildStyleRead(effectivePalette, aestheticPicks, gender);
-      if (!cancelled) {
-        setStyleRead(sr);
-        styleReadStartRef.current = Date.now();
-        setPhase('style_read');
+      // Build style read (skip if no palette — go straight to outfit)
+      if (effectivePalette) {
+        const sr = buildStyleRead(effectivePalette, aestheticPicks, gender);
+        if (!cancelled) {
+          setStyleRead(sr);
+          styleReadStartRef.current = Date.now();
+          setPhase('style_read');
+        }
+      } else {
+        // No palette — skip style read, show loading then jump to outfit
+        if (!cancelled) {
+          setPhase('style_read');
+          styleReadStartRef.current = Date.now();
+          setStyleRead("I'm putting together your first look based on your style picks. Let's see what works.");
+        }
       }
+
+      // Default palette for outfit generation when user skipped color analysis
+      const outfitPalette = effectivePalette || {
+        season: '',
+        undertone: '',
+        best_colors: [],
+        avoid_colors: [],
+        depth: '',
+        chroma: '',
+      };
 
       // Consume pre-generated outfit or generate on-demand
       const preGen = consumePreGeneratedOutfit();
       const outfitPromise = preGen ?? generateBridgeOutfit({
-        color_palette: effectivePalette,
+        color_palette: outfitPalette,
         gender,
         aesthetic_picks: aestheticPicks,
         occasion: 'casual',
@@ -325,7 +340,7 @@ export function usePostOnboardingBridge(
         }
         try {
           const fallback = await generateBridgeOutfit({
-            color_palette: effectivePalette,
+            color_palette: outfitPalette,
             gender,
             aesthetic_picks: aestheticPicks,
             occasion: 'casual',
