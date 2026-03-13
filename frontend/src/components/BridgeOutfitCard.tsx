@@ -186,43 +186,56 @@ export function BridgeOutfitCard({
 
   // No early return for isRegenerating — we render the current outfit dimmed below
 
-  // Split items into layout groups for editorial arrangement
-  const heroItem = sortedItems.find(i => HERO_LAYERS.has(i.layer_position));
-  const otherItems = sortedItems.filter(i => i !== heroItem);
+  // Split items into garments (top → bottom → shoes) and accessories
+  const GARMENT_LAYERS = new Set(['outer', 'mid', 'base', 'under', 'full', 'bottom', 'feet']);
+  const garmentItems = sortedItems.filter(i => GARMENT_LAYERS.has(i.layer_position));
+  const accessoryItems = sortedItems.filter(i => !GARMENT_LAYERS.has(i.layer_position));
+
+  // Garment column: each item gets equal share of vertical space
+  const garmentTileWidth = accessoryItems.length > 0 ? CARD_INNER * 0.65 : CARD_INNER * 0.85;
+  const garmentTileHeight = garmentTileWidth * 0.38;
+  // Accessory column: smaller tiles
+  const accessoryTileWidth = CARD_INNER * 0.28;
+  const accessoryTileHeight = accessoryTileWidth * 1.0;
 
   return (
     <Animated.View entering={FadeInUp.duration(500)} className="px-4 py-2">
-      {/* Outfit card with editorial layout */}
+      {/* Outfit card with two-column layout */}
       <View
         className="rounded-2xl p-4"
         style={{ backgroundColor: colors.secondary }}
       >
         {/* Items grid — dims when regenerating */}
         <View style={{ opacity: isRegenerating ? 0.25 : 1 }}>
-          <View className="flex-row flex-wrap justify-center items-start gap-1 mb-2">
-            {/* Hero item — larger, prominent */}
-            {heroItem && (
-              <ItemTile
-                item={heroItem}
-                isSwapping={swappingItemId === heroItem.id}
-                disabled={!!swappingItemId || isRegenerating}
-                tileSize={getTileSize(heroItem.layer_position, sortedItems.length)}
-                onPress={() => onSwapItem(heroItem.id)}
-              />
-            )}
-            {/* Supporting items — stacked vertically beside hero */}
-            <View className="items-center gap-1" style={{ flex: 1 }}>
-              {otherItems.map(item => (
+          <View className="flex-row justify-center items-start mb-2" style={{ gap: 8 }}>
+            {/* Column 1: Garments — top → bottom → shoes */}
+            <View className="items-center" style={{ gap: 4 }}>
+              {garmentItems.map(item => (
                 <ItemTile
                   key={item.id}
                   item={item}
                   isSwapping={swappingItemId === item.id}
                   disabled={!!swappingItemId || isRegenerating}
-                  tileSize={getTileSize(item.layer_position, sortedItems.length)}
+                  tileSize={{ width: garmentTileWidth, height: garmentTileHeight }}
                   onPress={() => onSwapItem(item.id)}
                 />
               ))}
             </View>
+            {/* Column 2: Accessories */}
+            {accessoryItems.length > 0 && (
+              <View className="items-center justify-start" style={{ gap: 4 }}>
+                {accessoryItems.map(item => (
+                  <ItemTile
+                    key={item.id}
+                    item={item}
+                    isSwapping={swappingItemId === item.id}
+                    disabled={!!swappingItemId || isRegenerating}
+                    tileSize={{ width: accessoryTileWidth, height: accessoryTileHeight }}
+                    onPress={() => onSwapItem(item.id)}
+                  />
+                ))}
+              </View>
+            )}
           </View>
         </View>
 

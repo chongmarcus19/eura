@@ -513,15 +513,7 @@ export function usePostOnboardingBridge(
     ttsSpeak(msg);
     // Clear any previous commit timer
     if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
-    // Auto-advance to handoff after collage has time to load and display (~10s)
-    commitTimerRef.current = setTimeout(() => {
-      commitTimerRef.current = null;
-      const handoffMsg = HANDOFF_LINE;
-      setEuraComment(handoffMsg);
-      ttsSpeak(handoffMsg);
-      setPhase('handoff');
-      setShowCollage(false);
-    }, 10000);
+    // User advances manually via "Continue" button — no auto-advance timer
   }, []);
 
   const dismissCollage = useCallback(() => {

@@ -1111,7 +1111,7 @@ export function LiveScreen() {
                             className="text-base font-semibold"
                             style={{ color: colors.primaryForeground }}
                           >
-                            Love it
+                            Continue
                           </Text>
                         </TouchableOpacity>
                       </Animated.View>
