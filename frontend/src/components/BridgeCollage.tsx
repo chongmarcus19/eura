@@ -1,9 +1,9 @@
 /**
- * BridgeCollage — Shows the mannequin visualization of the bridge outfit.
+ * BridgeCollage — Shows the flat-lay collage of the bridge outfit.
  * Displayed after user taps "This is the look" to commit the outfit.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, Image, ActivityIndicator, Dimensions } from 'react-native';
 import Animated, { FadeIn, FadeInUp } from 'react-native-reanimated';
 import { useTheme } from '../theme/ThemeContext';
@@ -22,8 +22,14 @@ export function BridgeCollage({ itemIds, gender }: BridgeCollageProps) {
   const [imageBase64, setImageBase64] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Stabilize itemIds to avoid re-firing on every render (array reference changes)
+  const itemIdsKey = itemIds.join(',');
+  const hasStarted = useRef(false);
 
   useEffect(() => {
+    if (hasStarted.current) return; // Only fetch once
+    hasStarted.current = true;
+
     let cancelled = false;
 
     async function fetchCollage() {
@@ -34,6 +40,7 @@ export function BridgeCollage({ itemIds, gender }: BridgeCollageProps) {
           setIsLoading(false);
         }
       } catch (err) {
+        console.error('[BridgeCollage] Collage fetch failed:', err);
         if (!cancelled) {
           setError('Could not generate the look');
           setIsLoading(false);
@@ -43,7 +50,7 @@ export function BridgeCollage({ itemIds, gender }: BridgeCollageProps) {
 
     fetchCollage();
     return () => { cancelled = true; };
-  }, [itemIds, gender]);
+  }, [itemIdsKey, gender]);
 
   if (isLoading) {
     return (

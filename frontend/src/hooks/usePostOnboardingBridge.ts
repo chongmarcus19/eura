@@ -534,7 +534,7 @@ export function usePostOnboardingBridge(
     ttsSpeak(msg);
     // Clear any previous commit timer
     if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
-    // Auto-advance to handoff after collage has time to render (~6s)
+    // Auto-advance to handoff after collage has time to load and display (~10s)
     commitTimerRef.current = setTimeout(() => {
       commitTimerRef.current = null;
       const handoffMsg = HANDOFF_LINE;
@@ -542,7 +542,7 @@ export function usePostOnboardingBridge(
       ttsSpeak(handoffMsg);
       setPhase('handoff');
       setShowCollage(false);
-    }, 6000);
+    }, 10000);
   }, []);
 
   const enterAddMode = useCallback(() => {

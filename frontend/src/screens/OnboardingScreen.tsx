@@ -13,6 +13,7 @@ import { useAuth, DEBUG_ALWAYS_SHOW_ONBOARDING } from '../contexts/AuthContext';
 import { authService } from '../services/api/auth.service';
 import { onboardingService } from '../services/api/onboarding.service';
 import { ColorPaletteStep } from '../components/onboarding/ColorPaletteStep';
+import { StyleStep } from '../components/onboarding/StyleStep';
 import { PinterestStep } from '../components/onboarding/PinterestStep';
 import type { ColorAnalysisResponse } from '../services/api/types';
 import { useTheme } from '../theme/ThemeContext';
@@ -21,10 +22,11 @@ import { setPreGeneratedOutfit, generateBridgeOutfit } from '../services/api/bri
 type OnboardingNavigationProp = NativeStackNavigationProp<RootStackParamList, 'Onboarding'>;
 
 /**
- * 2-step onboarding flow:
+ * 3-step onboarding flow:
  *   Step 0: Welcome / Auth (login or register)
  *   Step 1: Color Palette (selfie-based analysis via GPT-4o Vision)
- *   Step 2: Pinterest Connection (OAuth-based style profile bootstrapping)
+ *   Step 2: Style (gender presentation + aesthetic picks)
+ *   Step 3: Pinterest Connection (OAuth-based style profile bootstrapping)
  */
 export function OnboardingScreen() {
   const navigation = useNavigation<OnboardingNavigationProp>();
@@ -37,13 +39,17 @@ export function OnboardingScreen() {
   const [authPassword, setAuthPassword] = useState('');
   const [authName, setAuthName] = useState('');
 
-  // Onboarding step: 0 = welcome/auth, 1 = color palette, 2 = pinterest
+  // Onboarding step: 0 = welcome/auth, 1 = color palette, 2 = style, 3 = pinterest
   // If already authenticated (e.g. debug mode), skip straight to step 1
   const [currentStep, setCurrentStep] = useState(() => isAuthenticated ? 1 : 0);
-  const totalOnboardingSteps = 2; // Steps 1 and 2
+  const totalOnboardingSteps = 3; // Steps 1, 2, and 3
 
   // Bridge: store color palette from analysis for pre-generation + nav params
   const [colorPaletteResult, setColorPaletteResult] = useState<ColorAnalysisResponse | null>(null);
+
+  // Style screen selections
+  const [selectedGender, setSelectedGender] = useState<string | null>(null);
+  const [selectedAesthetics, setSelectedAesthetics] = useState<string[]>([]);
 
   const finishOnboarding = async () => {
     // Navigate immediately — don't block UX on network
@@ -62,7 +68,8 @@ export function OnboardingScreen() {
         chroma: colorPaletteResult.chroma,
       };
     }
-    // TODO: Add gender + aestheticPicks when style screen is built
+    if (selectedGender) bridgeParams.gender = selectedGender;
+    if (selectedAesthetics.length > 0) bridgeParams.aestheticPicks = selectedAesthetics;
     navigation.replace('Main', { screen: 'Live', params: bridgeParams });
 
     // Sync server in background with retry (best-effort)
@@ -137,36 +144,39 @@ export function OnboardingScreen() {
   // --- Onboarding step handlers ---
 
   const handleColorPaletteComplete = (result: ColorAnalysisResponse) => {
-    // Result is already auto-saved by the analyze endpoint
     setColorPaletteResult(result);
+    setCurrentStep(2); // Proceed to style screen
+  };
 
-    // Fire speculative bridge outfit pre-generation.
-    // Style screen (gender + aesthetic picks) isn't built yet — use defaults.
-    // When style screen is added, move this trigger there with real values.
-    if (result.season && result.best_colors) {
+  const handleColorPaletteManual = () => {
+    setCurrentStep(2); // Proceed to style screen even without palette
+  };
+
+  const handleStyleComplete = (gender: string, aestheticPicks: string[]) => {
+    setSelectedGender(gender);
+    setSelectedAesthetics(aestheticPicks);
+
+    // Fire bridge outfit pre-generation now that we have palette + style data
+    const palette = colorPaletteResult;
+    if (palette?.season && palette?.best_colors) {
       setPreGeneratedOutfit(
         generateBridgeOutfit({
           color_palette: {
-            season: result.season,
-            undertone: result.undertone || '',
-            best_colors: result.best_colors || [],
-            avoid_colors: result.avoid_colors || [],
-            depth: result.depth,
-            chroma: result.chroma,
+            season: palette.season,
+            undertone: palette.undertone || '',
+            best_colors: palette.best_colors || [],
+            avoid_colors: palette.avoid_colors || [],
+            depth: palette.depth,
+            chroma: palette.chroma,
           },
-          gender: 'menswear', // TODO: Replace with style screen selection
-          aesthetic_picks: ['minimalist'], // TODO: Replace with style screen selection
+          gender,
+          aesthetic_picks: aestheticPicks,
           occasion: 'casual',
         })
       );
     }
 
-    setCurrentStep(2);
-  };
-
-  const handleColorPaletteManual = () => {
-    // Skip to Pinterest for now; manual selection can be done in Profile
-    setCurrentStep(2);
+    setCurrentStep(3); // Proceed to Pinterest
   };
 
   const handlePinterestComplete = async () => {
@@ -357,7 +367,16 @@ export function OnboardingScreen() {
         );
 
       case 2:
-        // Step 2: Pinterest
+        // Step 2: Style (gender + aesthetic picks)
+        return (
+          <StyleStep
+            onComplete={handleStyleComplete}
+            onBack={() => setCurrentStep(1)}
+          />
+        );
+
+      case 3:
+        // Step 3: Pinterest
         return (
           <PinterestStep
             onComplete={handlePinterestComplete}
@@ -372,7 +391,7 @@ export function OnboardingScreen() {
 
   return (
     <View className="flex-1" style={{ backgroundColor: colors.background }}>
-      {/* Progress Bar — only show during onboarding steps (1 and 2) */}
+      {/* Progress Bar — only show during onboarding steps (1, 2, 3) */}
       {currentStep > 0 && (
         <View className="flex-row h-1" style={{ backgroundColor: colors.secondary }}>
           {Array.from({ length: totalOnboardingSteps }).map((_, i) => (

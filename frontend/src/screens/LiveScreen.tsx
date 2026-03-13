@@ -1182,8 +1182,8 @@ export function LiveScreen() {
           />
         )}
 
-        {/* Greeting Overlay */}
-        {interactionMode === 'voice' && showGreeting && !isBridgeActive && (
+        {/* Greeting Overlay — hidden during bridge AND for users who just onboarded */}
+        {interactionMode === 'voice' && showGreeting && !isBridgeActive && !bridgeParams.fromOnboarding && (
           <Animated.View
             entering={FadeIn}
             exiting={FadeOut}
@@ -1973,18 +1973,22 @@ export function LiveScreen() {
       </SafeAreaView>
       </GestureDetector>
     </View>
-    <DailySnapPill
-      onPress={() => setDailySnapVisible(true)}
-      onStatusLoaded={(canSnap, streak) => {
-        setDailySnapCanSnap(canSnap);
-        setDailySnapStreak(streak);
-      }}
-    />
-    <DailySnapScreen
-      visible={dailySnapVisible}
-      onClose={() => setDailySnapVisible(false)}
-      streak={dailySnapStreak}
-    />
+    {!isBridgeActive && (
+      <DailySnapPill
+        onPress={() => setDailySnapVisible(true)}
+        onStatusLoaded={(canSnap, streak) => {
+          setDailySnapCanSnap(canSnap);
+          setDailySnapStreak(streak);
+        }}
+      />
+    )}
+    {!isBridgeActive && (
+      <DailySnapScreen
+        visible={dailySnapVisible}
+        onClose={() => setDailySnapVisible(false)}
+        streak={dailySnapStreak}
+      />
+    )}
     </View>
   );
 }
