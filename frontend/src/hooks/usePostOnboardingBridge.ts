@@ -183,7 +183,6 @@ const OPENING_LINES = [
 
 export const SCENARIO_OPTIONS = [
   { label: 'Dress it up', occasion: 'dress it up' },
-  { label: 'More casual', occasion: 'more casual' },
   { label: 'Date night', occasion: 'date night' },
   { label: 'Work', occasion: 'work' },
 ];

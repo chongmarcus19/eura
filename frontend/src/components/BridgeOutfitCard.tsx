@@ -154,13 +154,6 @@ function ItemTile({
           </View>
         )}
       </Animated.View>
-      <Text
-        className="text-xs mt-1 text-center"
-        style={{ color: colors.mutedForeground, maxWidth: tileSize.width }}
-        numberOfLines={1}
-      >
-        {item.name || `${item.color} ${item.category}`}
-      </Text>
     </TouchableOpacity>
   );
 }
@@ -223,7 +216,7 @@ export function BridgeOutfitCard({
         style={{ backgroundColor: colors.secondary }}
       >
         {/* Editorial layout: hero item left/top, supporting items right/below */}
-        <View className="flex-row flex-wrap justify-center items-start gap-2 mb-3">
+        <View className="flex-row flex-wrap justify-center items-start gap-1 mb-2">
           {/* Hero item — larger, prominent */}
           {heroItem && (
             <ItemTile
@@ -235,7 +228,7 @@ export function BridgeOutfitCard({
             />
           )}
           {/* Supporting items — stacked vertically beside hero */}
-          <View className="items-center gap-2" style={{ flex: 1 }}>
+          <View className="items-center gap-1" style={{ flex: 1 }}>
             {otherItems.map(item => (
               <ItemTile
                 key={item.id}
@@ -251,9 +244,9 @@ export function BridgeOutfitCard({
 
         {/* Eura comment */}
         {euraComment && (
-          <Animated.View entering={FadeIn.duration(400)} className="mb-3">
+          <Animated.View entering={FadeIn.duration(400)} className="mb-2">
             <Text
-              className="text-base italic text-center px-4"
+              className="text-sm italic text-center px-4"
               style={{ color: colors.foreground }}
             >
               "{euraComment}"
@@ -265,7 +258,7 @@ export function BridgeOutfitCard({
         {interactionCount === 0 && (
           <Animated.Text
             exiting={FadeOut.duration(400)}
-            className="text-xs text-center mb-3"
+            className="text-xs text-center mb-2"
             style={{ color: colors.mutedForeground, opacity: 0.6 }}
           >
             Tap any item to swap it

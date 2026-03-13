@@ -125,6 +125,9 @@ export function LiveScreen() {
   // Bridge overlay is active for style_read, outfit display, and handoff phases.
   // 'adding' dismisses the overlay so the real LiveScreen camera/add mode is usable.
   const isBridgeActive = !['inactive', 'complete', 'dormant', 'loading', 'adding'].includes(bridge.phase);
+  // Bridge in progress — true for ALL bridge phases except inactive/complete.
+  // Used to suppress greeting, daily snap, etc. even during 'adding' phase.
+  const isBridgeInProgress = !['inactive', 'complete'].includes(bridge.phase);
 
   // Add Mode — wire bridge onItemsAdded callback
   const addMode = useAddMode({ onItemsAdded: bridge.onItemsAdded });
@@ -916,7 +919,7 @@ export function LiveScreen() {
         )}
 
         {/* Daily Snap button (persistent access) */}
-        {!isBridgeActive && dailySnapCanSnap && (
+        {!isBridgeInProgress && dailySnapCanSnap && (
           <View style={{ position: 'absolute', top: 60, left: 76, zIndex: 9999 }} pointerEvents="box-none">
             <TouchableOpacity
               style={{
@@ -1163,8 +1166,8 @@ export function LiveScreen() {
                   </TouchableOpacity>
                 </View>
               )}
-              {/* Eura's voice orb — anchored at bottom, mirrors normal LiveScreen orb position */}
-              <View className="items-center pb-12 pt-4">
+              {/* Eura's voice orb — anchored at bottom */}
+              <View className="items-center pb-6 pt-2">
                 <MiraOrb
                   state={bridge.isTTSSpeaking ? 'listening' : 'idle'}
                   size="sm"
@@ -1182,8 +1185,8 @@ export function LiveScreen() {
           />
         )}
 
-        {/* Greeting Overlay — hidden during bridge AND for users who just onboarded */}
-        {interactionMode === 'voice' && showGreeting && !isBridgeActive && !bridgeParams.fromOnboarding && (
+        {/* Greeting Overlay — hidden during entire bridge flow AND for users who just onboarded */}
+        {interactionMode === 'voice' && showGreeting && !isBridgeInProgress && !bridgeParams.fromOnboarding && (
           <Animated.View
             entering={FadeIn}
             exiting={FadeOut}
@@ -1973,7 +1976,7 @@ export function LiveScreen() {
       </SafeAreaView>
       </GestureDetector>
     </View>
-    {!isBridgeActive && (
+    {!isBridgeInProgress && (
       <DailySnapPill
         onPress={() => setDailySnapVisible(true)}
         onStatusLoaded={(canSnap, streak) => {
@@ -1982,7 +1985,7 @@ export function LiveScreen() {
         }}
       />
     )}
-    {!isBridgeActive && (
+    {!isBridgeInProgress && (
       <DailySnapScreen
         visible={dailySnapVisible}
         onClose={() => setDailySnapVisible(false)}
