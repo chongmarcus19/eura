@@ -164,23 +164,9 @@ export function ProfileScreen() {
     setIsRefreshing(false);
   };
 
-  const handleConnectPinterest = async () => {
-    try {
-      setPinterestLoading(true);
-      await pinterestService.startPinterestAuth();
-      // OAuth flow will open in browser
-      // After callback, user returns to app via deep link
-      Alert.alert(
-        'Pinterest Authorization',
-        'You\'ll be redirected to Pinterest to authorize access. After authorization, your pins will be synced automatically.',
-        [{ text: 'OK' }]
-      );
-    } catch (error: any) {
-      console.error('[ProfileScreen] Error connecting Pinterest:', error);
-      Alert.alert('Error', error.message || 'Failed to connect Pinterest');
-    } finally {
-      setPinterestLoading(false);
-    }
+  const handleConnectPinterest = () => {
+    // Navigate to TasteProfile which handles the full OAuth + board picker flow
+    (navigation as any).navigate('TasteProfile', { autoConnect: true });
   };
 
   const handleDisconnectPinterest = async () => {

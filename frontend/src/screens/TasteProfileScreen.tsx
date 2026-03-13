@@ -12,8 +12,9 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import { ArrowLeft, RefreshCw, Unplug, Info, X } from 'lucide-react-native';
+import type { RootStackParamList } from '../types/navigation';
 import { useTheme } from '../theme/ThemeContext';
 import { withAlpha } from '../utils/withAlpha';
 import { FeatureFlags } from '../config/featureFlags';
@@ -28,6 +29,8 @@ import type {
 export function TasteProfileScreen() {
   const { colors } = useTheme();
   const navigation = useNavigation();
+  const route = useRoute<RouteProp<RootStackParamList, 'TasteProfile'>>();
+  const autoConnect = route.params?.autoConnect;
 
   const [profile, setProfile] = useState<TasteProfile | null>(null);
   const [signals, setSignals] = useState<StyleSignal[]>([]);
@@ -105,6 +108,15 @@ export function TasteProfileScreen() {
       startPolling();
     }
   }, [pinterestStatus?.onboarding_status]);
+
+  // Auto-trigger connect flow when navigated here with autoConnect param
+  const autoConnectTriggered = useRef(false);
+  useEffect(() => {
+    if (autoConnect && !autoConnectTriggered.current && pinterestStatus !== null && !pinterestStatus.has_pinterest_data) {
+      autoConnectTriggered.current = true;
+      handleReconnect();
+    }
+  }, [autoConnect, pinterestStatus]);
 
   // Auto-create Mira board if connected but no board exists
   useEffect(() => {

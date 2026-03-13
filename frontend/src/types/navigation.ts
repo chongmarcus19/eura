@@ -3,7 +3,7 @@ import { NavigatorScreenParams } from '@react-navigation/native';
 export type RootStackParamList = {
   Main: NavigatorScreenParams<MainTabParamList>;
   Onboarding: undefined;
-  TasteProfile: undefined;
+  TasteProfile: { autoConnect?: boolean } | undefined;
   ColorPalette: undefined;
   AddItemDialog: undefined;
   FilterDialog: undefined;
