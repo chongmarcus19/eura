@@ -557,7 +557,7 @@ async def trigger_sync(
             detail="No Pinterest connection found. Please connect Pinterest first.",
         )
 
-    if not connection.get("onboarding_completed"):
+    if not connection.get("onboarding_completed") and not connection.get("mira_board_id"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Complete onboarding before syncing.",
