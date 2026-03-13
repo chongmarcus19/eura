@@ -508,7 +508,7 @@ export function usePostOnboardingBridge(
   const handleCommitLook = useCallback(() => {
     ttsStop();
     setShowCollage(true);
-    const msg = "Love it — let me put this together for you.";
+    const msg = "Love it!";
     setEuraComment(msg);
     ttsSpeak(msg);
     // Clear any previous commit timer
@@ -530,6 +530,7 @@ export function usePostOnboardingBridge(
   }, []);
 
   const enterAddMode = useCallback(() => {
+    ttsStop();
     setPhase('adding');
     const msg = "Point your camera at your clothes and tap to capture — I'll take it from there.";
     setLatestItemComment(msg);
@@ -540,6 +541,7 @@ export function usePostOnboardingBridge(
   }, []);
 
   const skipToLater = useCallback(() => {
+    ttsStop();
     setPhase('complete');
   }, []);
 

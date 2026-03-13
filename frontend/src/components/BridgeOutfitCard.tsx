@@ -191,12 +191,12 @@ export function BridgeOutfitCard({
   const garmentItems = sortedItems.filter(i => GARMENT_LAYERS.has(i.layer_position));
   const accessoryItems = sortedItems.filter(i => !GARMENT_LAYERS.has(i.layer_position));
 
-  // Garment column: each item gets equal share of vertical space
-  const garmentTileWidth = accessoryItems.length > 0 ? CARD_INNER * 0.65 : CARD_INNER * 0.85;
-  const garmentTileHeight = garmentTileWidth * 0.38;
-  // Accessory column: smaller tiles
-  const accessoryTileWidth = CARD_INNER * 0.28;
-  const accessoryTileHeight = accessoryTileWidth * 1.0;
+  // Garment column: large tiles stacked vertically
+  const garmentTileWidth = accessoryItems.length > 0 ? CARD_INNER * 0.62 : CARD_INNER * 0.75;
+  const garmentTileHeight = garmentTileWidth * 0.85;
+  // Accessory column: medium tiles beside garments
+  const accessoryTileWidth = CARD_INNER * 0.32;
+  const accessoryTileHeight = accessoryTileWidth * 1.1;
 
   return (
     <Animated.View entering={FadeInUp.duration(500)} className="px-4 py-2">
