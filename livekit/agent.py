@@ -221,7 +221,8 @@ async def entrypoint(ctx: JobContext):
     # ── Stability timeout (Phase 2E) ─────────────────────────────────
     _idle_cycles = 0
     STABILITY_THRESHOLD = 5  # 5 cycles × 3s = 15 seconds of no new items
-    MIN_ITEM_QUALITY = 0.30  # Reject items below this quality — low floor; replace-if-better handles convergence
+    MIN_ITEM_QUALITY = 0.45  # Reject items below this quality (filters truncated crops, dark blobs)
+    MIN_BBOX_AREA_PCT = 0.10  # Reject items whose bbox is < 10% of frame area (peripheral fragments)
     _stability_prompted = False
 
     # Minimum grade score (0-100) to consider a frame usable for auto-capture.
@@ -1198,6 +1199,21 @@ async def entrypoint(ctx: JobContext):
 
             for seg_item in seg_items:
                 try:
+                    # Area gate — skip tiny peripheral detections before expensive embedding
+                    x1, y1, x2, y2 = seg_item.bbox
+                    bbox_area = (x2 - x1) * (y2 - y1)
+                    frame_area = frame_shape[0] * frame_shape[1]
+                    if frame_area > 0 and bbox_area / frame_area < MIN_BBOX_AREA_PCT:
+                        _debug_item_results.append({
+                            'category': seg_item.category, 'quality': 0.0,
+                            'action': 'rejected_too_small', 'capture_id': None,
+                            'bbox': list(seg_item.bbox), 'cosine': 0.0,
+                        })
+                        logger.info(
+                            f"⏭️ Rejecting {seg_item.category} — bbox {bbox_area/(frame_area)*100:.1f}% of frame < {MIN_BBOX_AREA_PCT*100:.0f}%"
+                        )
+                        continue
+
                     def _crop_embed_score(item, img, gray, shape):
                         x1, y1, x2, y2 = item.bbox
                         # Add 10% padding around bbox for context
