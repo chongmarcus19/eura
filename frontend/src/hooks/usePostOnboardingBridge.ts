@@ -306,6 +306,7 @@ export function usePostOnboardingBridge(
       }
 
       // Default palette for outfit generation when user skipped color analysis
+      // Also update state so swap/scenario handlers have a non-null palette
       const outfitPalette = effectivePalette || {
         season: '',
         undertone: '',
@@ -314,6 +315,7 @@ export function usePostOnboardingBridge(
         depth: '',
         chroma: '',
       };
+      if (!cancelled) setPalette(outfitPalette);
 
       // Consume pre-generated outfit or generate on-demand
       const preGen = consumePreGeneratedOutfit();
