@@ -186,17 +186,40 @@ export function BridgeOutfitCard({
 
   // No early return for isRegenerating — we render the current outfit dimmed below
 
-  // Split items into garments (top → bottom → shoes) and accessories
-  const GARMENT_LAYERS = new Set(['outer', 'mid', 'base', 'under', 'full', 'bottom', 'feet']);
-  const garmentItems = sortedItems.filter(i => GARMENT_LAYERS.has(i.layer_position));
-  const accessoryItems = sortedItems.filter(i => !GARMENT_LAYERS.has(i.layer_position));
+  // Split items into tops, bottoms, shoes, and accessories
+  const TOP_LAYERS = new Set(['outer', 'mid', 'base', 'under', 'full']);
+  const BOTTOM_LAYERS = new Set(['bottom']);
+  const FEET_LAYERS = new Set(['feet']);
 
-  // Garment column: large tiles stacked vertically
-  const garmentTileWidth = accessoryItems.length > 0 ? CARD_INNER * 0.62 : CARD_INNER * 0.75;
-  const garmentTileHeight = garmentTileWidth * 0.85;
-  // Accessory column: medium tiles beside garments
+  const topItems = sortedItems.filter(i => TOP_LAYERS.has(i.layer_position));
+  const bottomItems = sortedItems.filter(i => BOTTOM_LAYERS.has(i.layer_position));
+  const shoeItems = sortedItems.filter(i => FEET_LAYERS.has(i.layer_position));
+  const accessoryItems = sortedItems.filter(i =>
+    !TOP_LAYERS.has(i.layer_position) &&
+    !BOTTOM_LAYERS.has(i.layer_position) &&
+    !FEET_LAYERS.has(i.layer_position)
+  );
+  const garmentItems = [...topItems, ...bottomItems, ...shoeItems];
+
+  // Proportional sizing mirroring collage layout
+  const hasAccessories = accessoryItems.length > 0;
+  const garmentColWidth = hasAccessories ? CARD_INNER * 0.62 : CARD_INNER * 0.75;
+
+  // Tops: tallest (like collage hero), bottoms: medium, shoes: compact
+  const getGarmentTileSize = (layer: string) => {
+    if (TOP_LAYERS.has(layer)) {
+      return { width: garmentColWidth, height: garmentColWidth * 1.0 };
+    }
+    if (BOTTOM_LAYERS.has(layer)) {
+      return { width: garmentColWidth, height: garmentColWidth * 0.8 };
+    }
+    // shoes
+    return { width: garmentColWidth * 0.7, height: garmentColWidth * 0.55 };
+  };
+
+  // Accessory column
   const accessoryTileWidth = CARD_INNER * 0.32;
-  const accessoryTileHeight = accessoryTileWidth * 1.1;
+  const accessoryTileHeight = accessoryTileWidth * 1.0;
 
   return (
     <Animated.View entering={FadeInUp.duration(500)} className="px-4 py-2">
@@ -208,15 +231,15 @@ export function BridgeOutfitCard({
         {/* Items grid — dims when regenerating */}
         <View style={{ opacity: isRegenerating ? 0.25 : 1 }}>
           <View className="flex-row justify-center items-start mb-2" style={{ gap: 8 }}>
-            {/* Column 1: Garments — top → bottom → shoes */}
-            <View className="items-center" style={{ gap: 4 }}>
+            {/* Column 1: Garments — top → bottom → shoes (proportional) */}
+            <View className="items-center" style={{ gap: 2 }}>
               {garmentItems.map(item => (
                 <ItemTile
                   key={item.id}
                   item={item}
                   isSwapping={swappingItemId === item.id}
                   disabled={!!swappingItemId || isRegenerating}
-                  tileSize={{ width: garmentTileWidth, height: garmentTileHeight }}
+                  tileSize={getGarmentTileSize(item.layer_position)}
                   onPress={() => onSwapItem(item.id)}
                 />
               ))}
