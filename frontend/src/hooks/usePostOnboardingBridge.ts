@@ -187,8 +187,7 @@ export const SCENARIO_OPTIONS = [
   { label: 'Work', occasion: 'work' },
 ];
 
-// --- Idle nudge ---
-const IDLE_NUDGE = "You could also tell me where you're going — a date, work, weekend — and I'll restyle the whole thing.";
+// Idle nudge removed — user controls pace.
 
 // --- Transition / handoff lines ---
 const HANDOFF_LINE = "I'm getting a feel for your taste already. But I'm working with my closet right now, not yours — it gets way better when I can see what you actually own. Want to add some pieces?";
@@ -198,8 +197,7 @@ const HANDOFF_LINE = "I'm getting a feel for your taste already. But I'm working
 // --- Hook ---
 
 const STYLE_READ_MIN_DURATION_MS = 4000;
-const IDLE_TIMEOUT_MS = 30000;              // 30s — fallback only, "This is the look" is primary
-const TRANSITION_INTERACTION_THRESHOLD = 2;  // idle after 2+ → advance
+const TRANSITION_INTERACTION_THRESHOLD = 2;
 const PROACTIVE_TRANSITION_THRESHOLD = 5;    // Eura transitions after 5 regardless of idle
 
 export function usePostOnboardingBridge(
@@ -229,8 +227,6 @@ export function usePostOnboardingBridge(
   const [euraComment, setEuraComment] = useState<string | null>(null);
   const [interactionCount, setInteractionCount] = useState(0);
   const [shouldTransition, setShouldTransition] = useState(false);
-  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const nudgeShownRef = useRef(false);
 
   // Add phase
   const [latestItemComment, setLatestItemComment] = useState<string | null>(null);
@@ -371,13 +367,11 @@ export function usePostOnboardingBridge(
   }, []); // Mount-only
 
   // --- TTS: speak style read when phase enters style_read ---
+  // Also stop any playing TTS on every phase change so voice doesn't carry over
   useEffect(() => {
+    ttsStop();
     if (phase === 'style_read' && styleRead) {
       ttsSpeak(styleRead);
-    }
-    // Stop TTS if user leaves bridge early
-    if (phase === 'dormant' || phase === 'inactive' || phase === 'complete') {
-      ttsStop();
     }
   }, [phase, styleRead]);
 
@@ -398,39 +392,7 @@ export function usePostOnboardingBridge(
     return () => clearTimeout(timer);
   }, [phase, isOutfitReady]);
 
-  // --- Idle timer for Beat 2 (three-tier logic) ---
-  // Tier 1: 15s idle with 0 interactions → nudge text
-  // Tier 2: 15s more still 0 interactions → advance to handoff anyway
-  // Tier 3: 2+ interactions then 15s idle → advance to handoff
-  useEffect(() => {
-    if (phase !== 'first_outfit' && phase !== 'iterating') {
-      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-      return;
-    }
-
-    if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-
-    idleTimerRef.current = setTimeout(() => {
-      if (interactionCount >= TRANSITION_INTERACTION_THRESHOLD) {
-        // Tier 3: engaged user went idle → advance
-        setShouldTransition(true);
-        setPhase('handoff');
-      } else if (nudgeShownRef.current) {
-        // Tier 2: nudge already shown, still no interaction → advance anyway
-        setShouldTransition(true);
-        setPhase('handoff');
-      } else {
-        // Tier 1: first idle with no interactions → show nudge, start second timer
-        nudgeShownRef.current = true;
-        setEuraComment(IDLE_NUDGE);
-        ttsSpeak(IDLE_NUDGE);
-      }
-    }, IDLE_TIMEOUT_MS);
-
-    return () => {
-      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-    };
-  }, [phase, interactionCount]);
+  // Idle timer removed — user controls pace via "This is the look" button.
 
   // --- Proactive transition for highly engaged users ---
   // After 5 interactions, Eura weaves the handoff into her next comment on the
@@ -546,6 +508,7 @@ export function usePostOnboardingBridge(
   }, [phase]);
 
   const handleCommitLook = useCallback(() => {
+    ttsStop();
     setShowCollage(true);
     const msg = "Love it — let me put this together for you.";
     setEuraComment(msg);

@@ -34,7 +34,9 @@ export function BridgeCollage({ itemIds, gender }: BridgeCollageProps) {
 
     async function fetchCollage() {
       try {
+        console.log('[BridgeCollage] Fetching collage for', itemIds.length, 'items');
         const result = await visualizeBridgeOutfit({ itemIds, gender });
+        console.log('[BridgeCollage] Result:', result ? `image length: ${result.image?.length}` : 'null');
         if (!cancelled) {
           setImageBase64(result.image);
           setIsLoading(false);
