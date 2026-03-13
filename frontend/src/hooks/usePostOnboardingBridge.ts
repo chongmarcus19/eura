@@ -547,7 +547,12 @@ export function usePostOnboardingBridge(
 
   const enterAddMode = useCallback(() => {
     setPhase('adding');
-    setEuraComment("Point your camera at your clothes and tap to capture — I'll take it from there.");
+    const msg = "Point your camera at your clothes and tap to capture — I'll take it from there.";
+    setLatestItemComment(msg);
+    // Auto-clear after 5 seconds so it doesn't persist indefinitely
+    setTimeout(() => {
+      setLatestItemComment(prev => prev === msg ? null : prev);
+    }, 5000);
   }, []);
 
   const skipToLater = useCallback(() => {
