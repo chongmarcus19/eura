@@ -993,6 +993,13 @@ async def entrypoint(ctx: JobContext):
                     continue
                 frame_bytes, _ = video_frame_buffer[-1]
 
+                # Skip low-res frames — WebRTC starts at 180x320 before
+                # scaling up to 1080x1920.  Segmenting tiny frames wastes
+                # CPU and produces grainy crops.
+                if len(frame_bytes) < 50_000:  # ~50KB = roughly 450x800+
+                    logger.info(f"⏭️ Auto-capture: frame too small ({len(frame_bytes)//1024} KB), waiting for full-res")
+                    continue
+
                 # Quality floor (~25ms) — reject garbage frames
                 grade = _grade_frame(frame_bytes)
                 if grade < MIN_FRAME_GRADE:
@@ -1158,7 +1165,12 @@ async def entrypoint(ctx: JobContext):
                 if segmentor is None:
                     logger.warning("Segmentor not loaded, skipping frame")
                     return None, None, None
-                items, metadata = segment_with_fallback(img, segmentor, fallback)
+                # Relax truncation for auto-mode: camera is moving so items
+                # are often partially in frame. Default 0.30 is too strict.
+                auto_mode_validation = {'truncation_score_threshold': 0.55}
+                items, metadata = segment_with_fallback(
+                    img, segmentor, fallback, validation_config=auto_mode_validation
+                )
                 # Also compute grayscale for quality scoring
                 frame_gray = _cv2.cvtColor(np.array(img), _cv2.COLOR_RGB2GRAY)
                 return items, img, frame_gray
