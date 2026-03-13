@@ -221,7 +221,7 @@ async def entrypoint(ctx: JobContext):
     # ── Stability timeout (Phase 2E) ─────────────────────────────────
     _idle_cycles = 0
     STABILITY_THRESHOLD = 5  # 5 cycles × 3s = 15 seconds of no new items
-    MIN_ITEM_QUALITY = 0.45  # Reject items below this quality (filters truncated crops, legs, dark blobs)
+    MIN_ITEM_QUALITY = 0.30  # Reject items below this quality — low floor; replace-if-better handles convergence
     _stability_prompted = False
 
     # Minimum grade score (0-100) to consider a frame usable for auto-capture.
