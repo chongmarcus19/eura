@@ -1506,7 +1506,7 @@ class PinterestConnectionModel:
             return cursor.rowcount > 0
 
     def update_mira_board(self, user_id: str, mira_board_id: Optional[str]) -> bool:
-        """Store (or clear) the Mira Style board ID."""
+        """Store (or clear) the Eura Style board ID (column retains legacy 'mira_board_id' name)."""
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""

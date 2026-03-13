@@ -325,6 +325,21 @@ class MiraController:
             logger.warning(f"Taste context load failed (falling back to empty): {e}")
             taste = ""
 
+        # If no taste data yet, check if a Pinterest scan is in progress
+        if not taste:
+            try:
+                from api.models import PinterestConnectionModel
+                conn_model = PinterestConnectionModel(db=self.db)
+                connection = conn_model.get_connection(self.user_id)
+                if connection and connection.get('onboarding_status') == 'scanning':
+                    taste = (
+                        "I'm currently analyzing this user's Pinterest boards — "
+                        "style insights are coming soon. If they ask about their style, "
+                        "acknowledge that I'm still learning their preferences from their pins."
+                    )
+            except Exception as e:
+                logger.warning(f"Pinterest scan-status check failed (non-critical): {e}")
+
         try:
             raw = self._memory_model.get_memory_context_block(self.user_id)
             memory_block = raw if isinstance(raw, str) else ""

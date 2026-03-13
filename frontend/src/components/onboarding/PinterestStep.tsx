@@ -1,20 +1,18 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
+import React, { useState, useEffect, useRef } from 'react';
+import { View, Text, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Image } from 'expo-image';
 import { ScrollView } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
-import { MiraOrb } from '../MiraOrb';
 import * as pinterestService from '../../services/api/pinterest.service';
-import type { Board, TasteProfile } from '../../services/api/pinterest.service';
+import type { Board } from '../../services/api/pinterest.service';
 import { useTheme } from '../../theme/ThemeContext';
-import { withAlpha } from '../../utils/withAlpha';
 
 interface PinterestStepProps {
   onComplete: () => void;
   onSkip: () => void;
 }
 
-type SubStep = 'connect' | 'boards' | 'results';
+type SubStep = 'connect' | 'boards';
 
 const MAX_BOARDS = 5;
 
@@ -29,19 +27,16 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
   const [selectedBoardIds, setSelectedBoardIds] = useState<Set<string>>(new Set());
   const [loadingBoards, setLoadingBoards] = useState(false);
 
-  // Results / polling state
-  const [isScanning, setIsScanning] = useState(false);
-  const [pinsScanned, setPinsScanned] = useState(0);
-  const [profile, setProfile] = useState<TasteProfile | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Timer refs for waitForConnection cleanup
+  const connectionPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const connectionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // On mount: check if onboarding already completed or is in progress
   useEffect(() => {
     checkExistingStatus();
     return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      if (connectionPollRef.current) clearInterval(connectionPollRef.current);
+      if (connectionTimeoutRef.current) clearTimeout(connectionTimeoutRef.current);
     };
   }, []);
 
@@ -49,20 +44,9 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
     try {
       const status = await pinterestService.getPinterestStatus();
 
-      if (status.onboarding_completed) {
-        // Already done — skip to results
-        await loadProfile();
-        setPinsScanned(status.pins_scanned_count);
-        setSubStep('results');
-        return;
-      }
-
-      if (status.onboarding_status === 'scanning') {
-        // Scan in progress (user closed app mid-scan) — resume polling
-        setIsScanning(true);
-        setPinsScanned(status.pins_scanned_count);
-        setSubStep('results');
-        startPolling();
+      if (status.onboarding_completed || status.onboarding_status === 'scanning') {
+        // Already done or scan in progress — proceed immediately
+        onComplete();
         return;
       }
 
@@ -94,11 +78,11 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
 
   const waitForConnection = () => {
     // Poll status until pinterest connection appears
-    const interval = setInterval(async () => {
+    connectionPollRef.current = setInterval(async () => {
       try {
         const status = await pinterestService.getPinterestStatus();
         if (status.has_pinterest_data) {
-          clearInterval(interval);
+          if (connectionPollRef.current) clearInterval(connectionPollRef.current);
           setIsConnecting(false);
           await loadBoards();
           setSubStep('boards');
@@ -109,8 +93,8 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
     }, 2000);
 
     // Safety timeout: 2 minutes
-    setTimeout(() => {
-      clearInterval(interval);
+    connectionTimeoutRef.current = setTimeout(() => {
+      if (connectionPollRef.current) clearInterval(connectionPollRef.current);
       setIsConnecting(false);
     }, 120000);
   };
@@ -156,54 +140,10 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
 
     try {
       await pinterestService.startOnboarding(Array.from(selectedBoardIds));
-      setIsScanning(true);
-      setSubStep('results');
-      startPolling();
+      // Scan runs in background (202) — proceed immediately, don't wait
+      onComplete();
     } catch (err: any) {
       setError(err.message || 'Failed to start scan.');
-    }
-  };
-
-  // ── Results step (polling) ────────────────────────────────────
-
-  const startPolling = () => {
-    if (pollRef.current) clearInterval(pollRef.current);
-
-    pollRef.current = setInterval(async () => {
-      try {
-        const status = await pinterestService.getPinterestStatus();
-        setPinsScanned(status.pins_scanned_count);
-
-        if (status.onboarding_completed) {
-          setIsScanning(false);
-          if (pollRef.current) clearInterval(pollRef.current);
-          await loadProfile();
-        } else if (status.onboarding_status === 'failed') {
-          setIsScanning(false);
-          if (pollRef.current) clearInterval(pollRef.current);
-          setError('Scan failed. Please try again.');
-        }
-      } catch {
-        // continue polling
-      }
-    }, 3000);
-
-    // Safety timeout: 3 minutes
-    timeoutRef.current = setTimeout(() => {
-      if (pollRef.current) clearInterval(pollRef.current);
-      if (isScanning) {
-        setIsScanning(false);
-        checkExistingStatus();
-      }
-    }, 180000);
-  };
-
-  const loadProfile = async () => {
-    try {
-      const p = await pinterestService.getTasteProfile();
-      setProfile(p);
-    } catch {
-      // Profile may not be ready yet, that's ok
     }
   };
 
@@ -363,140 +303,6 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
               </TouchableOpacity>
             </>
           )}
-        </Animated.View>
-      </ScrollView>
-    );
-  }
-
-  // ── Step: Results (loading → profile) ─────────────────────────
-  if (subStep === 'results') {
-    // Still scanning
-    if (isScanning) {
-      return (
-        <View className="flex-1 items-center justify-center px-6">
-          <MiraOrb state="thinking" size="lg" />
-          <Text style={{ color: colors.foreground }} className="text-xl font-semibold mt-6">
-            Analyzing your pins...
-          </Text>
-          <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base mt-2 text-center">
-            Eura is learning your style from your Pinterest boards
-          </Text>
-          {pinsScanned > 0 && (
-            <Text style={{ color: colors.primary }} className="text-sm mt-3">
-              {pinsScanned} pins processed
-            </Text>
-          )}
-          <ActivityIndicator color={colors.primary} className="mt-4" />
-        </View>
-      );
-    }
-
-    // Profile ready
-    return (
-      <ScrollView className="flex-1 px-6 pt-8" contentContainerStyle={{ flexGrow: 1 }}>
-        <Animated.View entering={FadeIn.duration(500)} className="items-center">
-          <View className="w-16 h-16 rounded-full bg-green-100 items-center justify-center mb-4">
-            <Text className="text-3xl">&#10003;</Text>
-          </View>
-
-          <Text style={{ color: colors.foreground }} className="text-2xl font-semibold mb-2">
-            Here's what Eura sees
-          </Text>
-
-          {pinsScanned > 0 && (
-            <Text style={{ color: colors.mutedForeground, opacity: 0.5 }} className="text-sm mb-4">
-              Based on {pinsScanned} pins
-            </Text>
-          )}
-
-          {profile ? (
-            <View className="w-full">
-              {/* AI Summary */}
-              {profile.summary && (
-                <View className="rounded-2xl p-4 mb-4" style={{ backgroundColor: withAlpha(colors.primary, 0.1) }}>
-                  <Text style={{ color: colors.foreground, opacity: 0.8 }} className="text-sm leading-5">
-                    {profile.summary}
-                  </Text>
-                </View>
-              )}
-
-              {/* Color palette */}
-              {profile.colors.length > 0 && (
-                <View className="mb-4">
-                  <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-sm font-medium mb-2">
-                    Your Colors
-                  </Text>
-                  <View className="flex-row flex-wrap">
-                    {profile.colors.map((color) => (
-                      <View
-                        key={color.name}
-                        className="rounded-full px-3 py-1.5 mr-2 mb-2"
-                        style={{ backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
-                      >
-                        <Text style={{ color: colors.foreground }} className="text-sm">{color.name}</Text>
-                      </View>
-                    ))}
-                  </View>
-                </View>
-              )}
-
-              {/* Vibes */}
-              {profile.vibes.length > 0 && (
-                <View className="mb-4">
-                  <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-sm font-medium mb-2">
-                    Your Vibes
-                  </Text>
-                  <View className="flex-row flex-wrap">
-                    {profile.vibes.map((vibe) => (
-                      <View
-                        key={vibe.name}
-                        className="rounded-full px-3 py-1.5 mr-2 mb-2"
-                        style={{ backgroundColor: withAlpha(colors.primary, 0.1) }}
-                      >
-                        <Text style={{ color: colors.primary }} className="text-sm">
-                          {vibe.name} {vibe.percentage > 0 && `${vibe.percentage}%`}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                </View>
-              )}
-
-              {/* Formality range */}
-              <View className="rounded-2xl p-4 mb-6" style={{ backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
-                <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-sm font-medium mb-1">
-                  Formality Range
-                </Text>
-                <Text style={{ color: colors.foreground }} className="text-sm">
-                  {profile.formality.min} — {profile.formality.max} (avg {profile.formality.avg})
-                </Text>
-                <View className="flex-row mt-2 items-center">
-                  <Text style={{ color: colors.mutedForeground, opacity: 0.4 }} className="text-xs">Casual</Text>
-                  <View className="flex-1 h-2 rounded-full mx-2 overflow-hidden" style={{ backgroundColor: colors.secondary }}>
-                    <View
-                      className="h-full rounded-full"
-                      style={{ backgroundColor: colors.primary, width: `${(profile.formality.avg / 10) * 100}%` }}
-                    />
-                  </View>
-                  <Text style={{ color: colors.mutedForeground, opacity: 0.4 }} className="text-xs">Formal</Text>
-                </View>
-              </View>
-            </View>
-          ) : (
-            <View className="rounded-2xl p-4 w-full mb-6" style={{ backgroundColor: withAlpha(colors.primary, 0.1) }}>
-              <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-sm text-center">
-                Pinterest connected! Your taste profile will refine over time.
-              </Text>
-            </View>
-          )}
-
-          <TouchableOpacity
-            onPress={onComplete}
-            className="rounded-full h-12 w-full items-center justify-center mb-4"
-            style={{ backgroundColor: colors.primary }}
-          >
-            <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">Continue</Text>
-          </TouchableOpacity>
         </Animated.View>
       </ScrollView>
     );

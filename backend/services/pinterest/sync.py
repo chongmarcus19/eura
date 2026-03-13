@@ -1022,11 +1022,11 @@ async def onboarding_scan_background(
         except Exception as e:
             logger.warning(f"[ONBOARD] Profile computation failed (non-fatal): {e}")
 
-        # ── 7b. Create secret Mira Style board and seed top signals (non-fatal) ──
+        # ── 7b. Create secret Eura Style board and seed top signals (non-fatal) ──
         try:
-            await _create_and_seed_mira_board(user_id, access_token, db)
+            await _create_and_seed_eura_board(user_id, access_token, db)
         except Exception as e:
-            logger.warning(f"[ONBOARD] Mira board creation failed (non-fatal): {e}")
+            logger.warning(f"[ONBOARD] Eura board creation failed (non-fatal): {e}")
 
         # ── 8. Mark complete ─────────────────────────────────────
         conn_model.update_onboarding_status(
@@ -1061,23 +1061,23 @@ async def _check_fashion(fashionclip, embedding) -> bool:
 
 
 # =============================================================================
-# Mira Style Board — creation + seeding (Milestone 2)
+# Eura Style Board — creation + seeding (Milestone 2)
 # =============================================================================
 
-MIRA_BOARD_NAME = "Mira Style"
-MIRA_BOARD_SEED_COUNT = 12  # Top N signals to pin
+EURA_BOARD_NAME = "Eura Style"
+EURA_BOARD_SEED_COUNT = 12  # Top N signals to pin
 
 
-async def _create_and_seed_mira_board(
+async def _create_and_seed_eura_board(
     user_id: str,
     access_token: str,
     db=None,
 ) -> Optional[str]:
     """
-    Create a secret Mira Style board and seed it with top signals.
+    Create a secret Eura Style board and seed it with top signals.
 
     1. Create secret board via Pinterest API
-    2. Store mira_board_id in pinterest_connections
+    2. Store board ID in pinterest_connections (mira_board_id column)
     3. Get user's Pinterest signals, take top 12 with source_image_url
     4. For each: create_pin using stored source_image_url
        - On stale URL failure: fetch fresh URL via get_pin(), retry once
@@ -1096,7 +1096,7 @@ async def _create_and_seed_mira_board(
     # Check if board already exists
     connection = conn_model.get_connection(user_id)
     if connection and connection.get('mira_board_id'):
-        logger.info(f"[MIRA_BOARD] Board already exists for user {user_id[:8]}")
+        logger.info(f"[EURA_BOARD] Board already exists for user {user_id[:8]}")
         return connection['mira_board_id']
 
     client = PinterestClient(access_token)
@@ -1104,31 +1104,31 @@ async def _create_and_seed_mira_board(
     # 1. Create secret board
     try:
         board = await client.create_board(
-            name=MIRA_BOARD_NAME,
-            description="Your curated style references, powered by Mira.",
+            name=EURA_BOARD_NAME,
+            description="Your curated style references, powered by Eura.",
             privacy="SECRET",
         )
         board_id = board.get("id")
         if not board_id:
-            logger.error("[MIRA_BOARD] create_board returned no ID")
+            logger.error("[EURA_BOARD] create_board returned no ID")
             return None
     except PinterestAPIError as e:
-        logger.error(f"[MIRA_BOARD] Failed to create board: {e}")
+        logger.error(f"[EURA_BOARD] Failed to create board: {e}")
         return None
 
     # 2. Store board ID
     conn_model.update_mira_board(user_id, board_id)
-    logger.info(f"[MIRA_BOARD] Created board {board_id} for user {user_id[:8]}")
+    logger.info(f"[EURA_BOARD] Created board {board_id} for user {user_id[:8]}")
 
     # 3. Get signals with source_image_url, take top N
     signals = signal_model.get_signals_by_source(user_id, 'pinterest')
     seedable = [
         s for s in signals
         if s.get('attributes', {}).get('source_image_url')
-    ][:MIRA_BOARD_SEED_COUNT]
+    ][:EURA_BOARD_SEED_COUNT]
 
     if not seedable:
-        logger.info("[MIRA_BOARD] No signals with source_image_url to seed")
+        logger.info("[EURA_BOARD] No signals with source_image_url to seed")
         return board_id
 
     # 4. Create pins
@@ -1160,11 +1160,11 @@ async def _create_and_seed_mira_board(
                         )
                         pins_created += 1
                 except Exception as retry_err:
-                    logger.debug(f"[MIRA_BOARD] Retry also failed for pin {pin_id}: {retry_err}")
+                    logger.debug(f"[EURA_BOARD] Retry also failed for pin {pin_id}: {retry_err}")
         except Exception as e:
-            logger.debug(f"[MIRA_BOARD] Pin creation failed: {e}")
+            logger.debug(f"[EURA_BOARD] Pin creation failed: {e}")
 
-    logger.info(f"[MIRA_BOARD] Seeded {pins_created}/{len(seedable)} pins for user {user_id[:8]}")
+    logger.info(f"[EURA_BOARD] Seeded {pins_created}/{len(seedable)} pins for user {user_id[:8]}")
     return board_id
 
 
@@ -1224,13 +1224,13 @@ async def manual_sync_background(
 
         client = PinterestClient(access_token)
 
-        # ── 2. Get or create Mira board ──────────────────────────
+        # ── 2. Get or create Eura board ──────────────────────────
         connection = conn_model.get_connection(user_id)
         mira_board_id = connection.get('mira_board_id') if connection else None
 
         if not mira_board_id:
-            logger.info("[SYNC] No Mira board found, creating one...")
-            mira_board_id = await _create_and_seed_mira_board(user_id, access_token, db)
+            logger.info("[SYNC] No Eura board found, creating one...")
+            mira_board_id = await _create_and_seed_eura_board(user_id, access_token, db)
             if not mira_board_id:
                 conn_model.update_onboarding_status(
                     user_id, 'failed', failure_reason='api_error'
@@ -1243,9 +1243,9 @@ async def manual_sync_background(
         except PinterestAPIError as e:
             if e.status_code == 404:
                 # Board was deleted on Pinterest — clear and re-create
-                logger.warning("[SYNC] Mira board deleted on Pinterest, re-creating...")
+                logger.warning("[SYNC] Eura board deleted on Pinterest, re-creating...")
                 conn_model.update_mira_board(user_id, None)
-                mira_board_id = await _create_and_seed_mira_board(user_id, access_token, db)
+                mira_board_id = await _create_and_seed_eura_board(user_id, access_token, db)
                 conn_model.update_onboarding_status(user_id, 'complete')
                 return
             elif e.status_code == 403:

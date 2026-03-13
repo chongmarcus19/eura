@@ -514,15 +514,15 @@ async def create_mira_board(
 
     access_token = await _get_valid_access_token(user_id)
 
-    from services.pinterest.sync import _create_and_seed_mira_board
+    from services.pinterest.sync import _create_and_seed_eura_board
 
     background_tasks.add_task(
-        _create_and_seed_mira_board,
+        _create_and_seed_eura_board,
         user_id=user_id,
         access_token=access_token,
         db=db,
     )
-    logger.info(f"[Pinterest] Queued Mira board creation for user {user_id[:8]}")
+    logger.info(f"[Pinterest] Queued Eura board creation for user {user_id[:8]}")
 
     return {"success": True, "data": {"message": "Board creation started"}, "error": None}
 

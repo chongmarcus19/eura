@@ -5,7 +5,7 @@
  */
 export const FeatureFlags = {
   /** Style Board section on Taste Profile screen */
-  ENABLE_STYLE_BOARD: __DEV__ || false,
+  ENABLE_STYLE_BOARD: true,
 
   /** LiveKit video rendering in Live screen */
   USE_LIVEKIT_VIDEO: true,
