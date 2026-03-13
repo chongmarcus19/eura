@@ -226,9 +226,10 @@ async def entrypoint(ctx: JobContext):
 
     # Minimum grade score (0-100) to consider a frame usable for auto-capture.
     # Uses the same blur + lighting metrics as the photo grading service.
-    # Lowered from 30 to 20: let segmentation be the primary quality gate.
-    # A blurry frame that segments cleanly is better than no capture at all.
-    MIN_FRAME_GRADE = 20.0
+    # Lowered from 20 to 10: WebRTC video frames score 12-17 even under good
+    # conditions due to compression artifacts.  The per-item quality gate
+    # (MIN_ITEM_QUALITY) is the real filter — this just blocks truly unusable frames.
+    MIN_FRAME_GRADE = 10.0
 
     def _grade_frame(jpeg_bytes: bytes) -> float:
         """Grade a single frame using the photo grading service's blur + lighting metrics.
