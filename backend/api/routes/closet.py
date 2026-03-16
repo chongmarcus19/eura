@@ -1477,6 +1477,59 @@ async def analyze_and_add_items(
 # AUTO-MODE DIRECT INGEST (skip segmentation for pre-processed items)
 # =============================================================================
 
+async def _enrich_item_metadata(item_id: str, image_data: bytes, category: str):
+    """Background task: run GPT-4V semantic analysis on a direct-add item."""
+    try:
+        from services.llm.openai_client import OpenAIClient
+        from services.computer_vision.fashion_clip import generate_text_embedding
+
+        client = OpenAIClient()
+        result = client.analyze_clothing_semantics(image_data)
+
+        if not result.get('success'):
+            logger.warning(f"Enrichment failed for {item_id[:8]}: {result.get('error')}")
+            return
+
+        semantics = result.get('semantics', {})
+        description = result.get('description', '')
+
+        # Generate text embedding from description
+        text_embedding = None
+        if description:
+            text_embedding = generate_text_embedding(description)
+
+        # Update the item with enriched metadata
+        update_fields = {'semantic_data': semantics}
+        if text_embedding is not None:
+            update_fields['text_embedding'] = text_embedding.tolist() if hasattr(text_embedding, 'tolist') else text_embedding
+
+        # Also update color/style/material from semantics
+        color = semantics.get('primary_color')
+        style = semantics.get('pattern')
+        material = semantics.get('material')
+        formality = semantics.get('formality', 5)
+
+        db.update_item(item_id, **update_fields)
+
+        # Update additional fields via direct SQL
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE closet_items
+                SET color = COALESCE(%s, color),
+                    style = COALESCE(%s, style),
+                    material = COALESCE(%s, material),
+                    formality = %s,
+                    subcategory = COALESCE(%s, subcategory)
+                WHERE item_id = %s
+            """, (color, style, material, formality, semantics.get('type'), item_id))
+
+        logger.info(f"✅ Enriched item {item_id[:8]} with GPT-4V metadata (color={color}, formality={formality})")
+
+    except Exception as e:
+        logger.warning(f"Background enrichment failed for {item_id[:8]}: {e}")
+
+
 @router.post("/items/direct-add", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
 async def direct_add_item(
     req: Request,
@@ -1568,6 +1621,10 @@ async def direct_add_item(
                 logger.info(f"Computed {len(edges)} compatibility edges for item {item_id[:8]}")
         except Exception as e:
             logger.warning(f"Edge computation failed (non-blocking): {e}")
+
+        # Background enrichment — GPT-4V semantic analysis (fire-and-forget)
+        import asyncio
+        asyncio.create_task(_enrich_item_metadata(item_id, image_data, category))
 
         return {
             "success": True,

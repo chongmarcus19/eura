@@ -221,7 +221,7 @@ async def entrypoint(ctx: JobContext):
     # ── Stability timeout (Phase 2E) ─────────────────────────────────
     _idle_cycles = 0
     STABILITY_THRESHOLD = 5  # 5 cycles × 3s = 15 seconds of no new items
-    MIN_ITEM_QUALITY = 0.45  # Reject items below this quality (filters truncated crops, dark blobs)
+    MIN_ITEM_QUALITY = 0.30  # Low floor — replace-if-better handles convergence to best crop
     MIN_BBOX_AREA_PCT = 0.10  # Reject items whose bbox is < 10% of frame area (peripheral fragments)
     _stability_prompted = False
 
@@ -1458,6 +1458,24 @@ async def entrypoint(ctx: JobContext):
         _item_ledger.clear()
         _idle_cycles = 0
         _stability_prompted = False
+
+        # Seed ledger with existing closet embeddings for cross-session dedup
+        try:
+            existing_items = mira_controller.db.get_user_items(
+                user_id=user_id,
+                lifecycle_states=["ACTIVE"],
+                include_embeddings=True,
+            )
+            seeded = 0
+            for item in existing_items:
+                emb = item.get('image_embedding')
+                if emb is not None:
+                    emb_arr = np.array(emb, dtype=np.float32)
+                    _captured_embeddings.append((emb_arr, item.get('category', '')))
+                    seeded += 1
+            logger.info(f"🌱 Seeded dedup ledger with {seeded} existing closet embeddings")
+        except Exception as e:
+            logger.warning(f"Failed to seed closet embeddings: {e}")
         # Models should already be pre-warmed at agent startup.
         # Wait for in-progress warmup, or trigger if it never started.
         if _cv_warmup_in_progress:
