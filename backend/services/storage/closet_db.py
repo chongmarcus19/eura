@@ -398,7 +398,7 @@ class ClosetDatabase:
                 FROM outfit_outcomes oo
                 JOIN outfit_items oi ON oi.outfit_id = oo.outfit_id
                 WHERE oo.user_id = %s
-                  AND oo.outcome_date > CURRENT_DATE - INTERVAL '%s days'
+                  AND oo.outcome_date > CURRENT_DATE - (%s * INTERVAL '1 day')
             """, (user_id, lookback_days))
 
             item_scores: Dict[str, float] = {}

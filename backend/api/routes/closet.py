@@ -1366,7 +1366,20 @@ async def analyze_and_add_items(
                 )
         else:
             # JSON body path (legacy base64)
-            body = await req.json()
+            try:
+                body = await req.json()
+            except Exception:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid JSON body",
+                    headers={"X-Error-Code": "INVALID_REQUEST_BODY"}
+                )
+            if not isinstance(body, dict):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Request body must be a JSON object",
+                    headers={"X-Error-Code": "INVALID_REQUEST_BODY"}
+                )
             if not body.get("image"):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -2057,6 +2070,8 @@ async def add_item_tags(
         db.add_item_tag(item_id, cleaned, user_id=user_id)
 
     updated = db.get_item(item_id, user_id=user_id)
+    if not updated:
+        raise HTTPException(status_code=500, detail="Failed to read back item after tag update", headers={"X-Error-Code": "TAG_UPDATE_FAILED"})
     return {"success": True, "data": {"tags": updated.get("tags") or []}}
 
 
@@ -2072,9 +2087,18 @@ async def remove_item_tag(
     if not item:
         raise HTTPException(status_code=404, detail="Item not found", headers={"X-Error-Code": "ITEM_NOT_FOUND"})
 
-    db.remove_item_tag(item_id, tag.strip().lower(), user_id=user_id)
+    cleaned_tag = tag.strip().lower()
+    if not cleaned_tag or not _TAG_PATTERN.match(cleaned_tag):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid tag format",
+            headers={"X-Error-Code": "INVALID_TAG"},
+        )
+    db.remove_item_tag(item_id, cleaned_tag, user_id=user_id)
 
     updated = db.get_item(item_id, user_id=user_id)
+    if not updated:
+        raise HTTPException(status_code=500, detail="Failed to read back item after tag removal", headers={"X-Error-Code": "TAG_UPDATE_FAILED"})
     return {"success": True, "data": {"tags": updated.get("tags") or []}}
 
 

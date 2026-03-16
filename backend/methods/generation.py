@@ -95,8 +95,12 @@ def vibe_embedding_similarity(vibe1: str, vibe2: str) -> float:
     if embeddings is None:
         return 0.0
 
-    emb1 = embeddings.get(v1) or _VIBE_EXTRAS.get(v1)
-    emb2 = embeddings.get(v2) or _VIBE_EXTRAS.get(v2)
+    emb1 = embeddings.get(v1)
+    if emb1 is None:
+        emb1 = _VIBE_EXTRAS.get(v1)
+    emb2 = embeddings.get(v2)
+    if emb2 is None:
+        emb2 = _VIBE_EXTRAS.get(v2)
 
     # If either vibe isn't in canonical set, generate on the fly (capped)
     if emb1 is None or emb2 is None:
