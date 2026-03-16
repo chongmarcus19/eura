@@ -13,6 +13,10 @@ from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
 
+# Warmth thresholds for seasonal archive/surface suggestions (scale 1-10)
+LIGHTWEIGHT_THRESHOLD = 3   # ≤ this → lightweight / cool-weather item
+HEAVY_THRESHOLD = 7         # ≥ this → heavy / warm-weather item
+
 
 class ClosetGapAnalyzer:
     """
@@ -1037,3 +1041,115 @@ def get_orphan_details(user_id: str, db: Any) -> List[Dict]:
             logger.debug(f"[get_orphan_details] Skipping item {item_id}: {e}")
 
     return detailed
+
+
+# ---------------------------------------------------------------------------
+# Seasonal rotation suggestions (Issue #26)
+# ---------------------------------------------------------------------------
+
+_SEASON_BY_MONTH = {
+    1: 'winter', 2: 'winter', 3: 'spring', 4: 'spring', 5: 'spring',
+    6: 'summer', 7: 'summer', 8: 'summer', 9: 'fall', 10: 'fall',
+    11: 'fall', 12: 'winter',
+}
+
+_OPPOSITE_SEASONS = {
+    'spring': {'winter', 'fall'},
+    'summer': {'winter', 'fall'},
+    'fall': {'summer', 'spring'},
+    'winter': {'summer', 'spring'},
+}
+
+
+def get_seasonal_suggestions(
+    user_id: str,
+    db,
+    current_season: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Return items to archive (out-of-season) and surface (in-season) for the
+    current season.
+
+    Args:
+        user_id: User ID.
+        db: ClosetDatabase instance.
+        current_season: Override season (spring/summer/fall/winter). Defaults
+            to auto-detect from the current month.
+
+    Returns:
+        {
+            "current_season": str,
+            "archive_suggestions": [item dicts],
+            "surface_suggestions": [item dicts],
+        }
+    """
+    if current_season is None:
+        current_season = _SEASON_BY_MONTH[datetime.now().month]
+
+    items = db.get_user_items(user_id, lifecycle_states=['ACTIVE', 'ARCHIVED'])
+
+    opposites = _OPPOSITE_SEASONS.get(current_season, set())
+
+    archive_suggestions: List[Dict] = []
+    surface_suggestions: List[Dict] = []
+
+    for item in items:
+        semantic = item.get('semantic_data', {}) or {}
+        item_season = (item.get('season') or '').lower()
+        warmth = semantic.get('warmth_rating')
+        if isinstance(warmth, (int, float)):
+            warmth = int(warmth)
+        else:
+            warmth = None
+
+        lifecycle = item.get('lifecycle_state', 'ACTIVE')
+
+        # --- Archive candidates: currently ACTIVE but out of season ---
+        if lifecycle == 'ACTIVE':
+            should_archive = False
+            reason = ''
+
+            if item_season in opposites:
+                should_archive = True
+                reason = f'{item_season.capitalize()} item — consider archiving for {current_season}'
+            elif warmth is not None and warmth >= HEAVY_THRESHOLD and current_season in ('spring', 'summer'):
+                should_archive = True
+                reason = f'High warmth ({warmth}/10) — consider archiving for warmer months'
+
+            if should_archive:
+                archive_suggestions.append({
+                    'item_id': str(item['item_id']),
+                    'name': item.get('name') or semantic.get('display_name', ''),
+                    'category': item.get('category', ''),
+                    'season': item_season or 'unknown',
+                    'reason': reason,
+                })
+
+        # --- Surface candidates: currently ARCHIVED but matching season ---
+        if lifecycle == 'ARCHIVED':
+            should_surface = False
+            reason = ''
+
+            if item_season == current_season:
+                should_surface = True
+                reason = f'Matches current season ({current_season})'
+            elif warmth is not None and warmth <= LIGHTWEIGHT_THRESHOLD and current_season in ('spring', 'summer'):
+                should_surface = True
+                reason = f'Lightweight item (warmth {warmth}/10) — great for {current_season}'
+            elif warmth is not None and warmth >= HEAVY_THRESHOLD and current_season in ('fall', 'winter'):
+                should_surface = True
+                reason = f'Warm item (warmth {warmth}/10) — great for {current_season}'
+
+            if should_surface:
+                surface_suggestions.append({
+                    'item_id': str(item['item_id']),
+                    'name': item.get('name') or semantic.get('display_name', ''),
+                    'category': item.get('category', ''),
+                    'season': item_season or 'unknown',
+                    'reason': reason,
+                })
+
+    return {
+        'current_season': current_season,
+        'archive_suggestions': archive_suggestions,
+        'surface_suggestions': surface_suggestions,
+    }

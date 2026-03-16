@@ -23,6 +23,7 @@ Analyze this clothing item and extract the following attributes:
 15. **description**: Brief 1-sentence description of the item
 16. **vibes**: List of 2-3 aesthetic energy words (e.g., ["edgy", "urban"], ["preppy", "classic"])
 17. **seasonality**: Primary seasons this item works for (e.g., "all-season", "summer", "winter")
+18. **warmth_rating**: Warmth level 1-10. Scale anchors: 1=tank top/sleeveless, 2=t-shirt/shorts, 3=linen shirt, 4=light cotton shirt, 5=light sweater/chinos, 6=medium sweater/jeans, 7=wool blazer/heavy knit, 8=heavy coat/lined jacket, 9=puffer jacket/parka, 10=heavy winter parka
 
 ---
 
@@ -150,7 +151,8 @@ Return a JSON object with exactly these fields:
   "style": "casual",
   "description": "Black synthetic puffer jacket for cold weather",
   "vibes": ["urban", "practical"],
-  "seasonality": "fall, winter"
+  "seasonality": "fall, winter",
+  "warmth_rating": 9
 }
 ```
 

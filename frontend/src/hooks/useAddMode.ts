@@ -3,7 +3,42 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { gradePhoto, PhotoGradeMetric } from '../services/api/photoGrading.service';
 import { analyzeAndAddItems } from '../services/api/closet.service';
 import { logDailySnap } from '../services/api/dailySnap.service';
+import { ApiError } from '../services/api/client';
 import type { BackgroundProcessing } from '../components/AddModePill';
+
+/** Resize image to max 1500px on longest side before upload (downscale only). */
+async function resizeForUpload(uri: string): Promise<string> {
+  try {
+    // Dynamic import — expo-image-manipulator may not be installed
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = await (Function('return import("expo-image-manipulator")')() as Promise<any>);
+    const { manipulateAsync, SaveFormat } = mod;
+
+    // Read dimensions first to avoid upscaling small images
+    const info = await manipulateAsync(uri, []);
+    const { width, height } = info;
+    const longestSide = Math.max(width, height);
+    if (longestSide <= 1500) {
+      // Already small enough — just compress
+      const compressed = await manipulateAsync(uri, [], { compress: 0.85, format: SaveFormat.JPEG });
+      return compressed.uri;
+    }
+
+    // Resize based on longest side to preserve aspect ratio
+    const resizeAction = width >= height
+      ? { resize: { width: 1500 } }
+      : { resize: { height: 1500 } };
+    const result = await manipulateAsync(
+      uri,
+      [resizeAction],
+      { compress: 0.85, format: SaveFormat.JPEG },
+    );
+    return result.uri;
+  } catch {
+    // expo-image-manipulator not available — return original URI
+    return uri;
+  }
+}
 
 const MAX_PHOTOS = 10;
 
@@ -190,19 +225,29 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
       for (let i = 0; i < photosToProcess.length; i++) {
         const photo = photosToProcess[i];
 
-        for (let attempt = 0; attempt < 2; attempt++) {
+        // Resize once before retry loop (resizeForUpload handles its own errors)
+        const resizedUri = await resizeForUpload(photo.uri);
+
+        const MAX_RETRIES = 3;
+        let succeeded = false;
+        for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
           try {
-            const base64 = await FileSystem.readAsStringAsync(photo.uri, {
-              encoding: FileSystem.EncodingType.Base64,
-            });
-            const result = await analyzeAndAddItems(base64);
+            const result = await analyzeAndAddItems(resizedUri);
             totalItemsAdded += result.count;
             options?.onItemsAdded?.(result.items);
+            succeeded = true;
             break;
-          } catch {
-            if (attempt === 1) {
+          } catch (err: unknown) {
+            // Only retry on 5xx server errors, not 4xx client errors
+            const is5xx = err instanceof ApiError && err.statusCode >= 500 && err.statusCode < 600;
+            if (!is5xx || attempt === MAX_RETRIES - 1) {
               failedPhotos++;
+              break;
             }
+            // Exponential backoff: 1s, 2s, 4s with ±25% jitter
+            const baseDelay = 1000 * Math.pow(2, attempt);
+            const jitter = baseDelay * 0.25 * (Math.random() * 2 - 1);
+            await new Promise((resolve) => setTimeout(resolve, baseDelay + jitter));
           }
         }
 

@@ -75,6 +75,7 @@ interface UseLiveKitReturn {
   // Outfit preview
   currentOutfit: OutfitItem[] | null;
   isOutfitLoading: boolean;
+  outfitLoadingTimedOut: boolean;
   dismissOutfit: () => void;
 
   // Multi-outfit support
@@ -111,6 +112,7 @@ export function useLiveKit(): UseLiveKitReturn {
   const [outfitBuffer, setOutfitBuffer] = useState<OutfitItem[]>([]);
   const [expectedItemCount, setExpectedItemCount] = useState(0);
   const [isOutfitLoading, setIsOutfitLoading] = useState(false);
+  const [outfitLoadingTimedOut, setOutfitLoadingTimedOut] = useState(false);
   const outfitLoadingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Multi-outfit state
@@ -119,6 +121,8 @@ export function useLiveKit(): UseLiveKitReturn {
   const totalOutfitsRef = useRef(1);
   const outfitBuffersRef = useRef<Map<number, OutfitItem[]>>(new Map());
   const outfitMetaRef = useRef<Map<number, { label: string; expectedCount: number; score: number; reasoning: string }>>(new Map());
+  // Pending items that arrived before their outfit_header
+  const pendingItemsRef = useRef<Map<number, OutfitItem[]>>(new Map());
 
   const isMultiOutfit = (outfitGroups?.length ?? 0) > 1;
 
@@ -243,6 +247,25 @@ export function useLiveKit(): UseLiveKitReturn {
         }
       });
 
+      /** Build OutfitGroup[] from current buffers and metadata. */
+      function _buildOutfitGroups(): OutfitGroup[] {
+        const groups: OutfitGroup[] = [];
+        for (let i = 0; i < totalOutfitsRef.current; i++) {
+          const m = outfitMetaRef.current.get(i);
+          const b = outfitBuffersRef.current.get(i) || [];
+          if (m) {
+            groups.push({
+              label: m.label,
+              items: [...b],
+              score: m.score,
+              reasoning: m.reasoning,
+              isComplete: b.length >= m.expectedCount,
+            });
+          }
+        }
+        return groups;
+      }
+
       newRoom.on(RoomEvent.DataReceived, (payload: Uint8Array, participant?: RemoteParticipant) => {
         try {
           const data = JSON.parse(new TextDecoder().decode(payload));
@@ -270,11 +293,15 @@ export function useLiveKit(): UseLiveKitReturn {
                 setCurrentOutfit(null);
                 outfitBuffersRef.current = new Map();
                 outfitMetaRef.current = new Map();
+                pendingItemsRef.current = new Map();
                 setIsOutfitLoading(true);
+                setOutfitLoadingTimedOut(false);
 
                 if (outfitLoadingTimeoutRef.current) clearTimeout(outfitLoadingTimeoutRef.current);
                 outfitLoadingTimeoutRef.current = setTimeout(() => {
                   setIsOutfitLoading(false);
+                  setOutfitLoadingTimedOut(true);
+                  pendingItemsRef.current = new Map(); // Clean up orphaned pending items
                 }, 30000); // Longer timeout for multi-outfit
               }
               // Store metadata for this outfit
@@ -284,7 +311,25 @@ export function useLiveKit(): UseLiveKitReturn {
                 score: data.score ?? 0,
                 reasoning: data.reasoning || '',
               });
-              outfitBuffersRef.current.set(outfitIndex, []);
+              // Flush any items that arrived before this header
+              const pending = pendingItemsRef.current.get(outfitIndex) || [];
+              outfitBuffersRef.current.set(outfitIndex, pending);
+              pendingItemsRef.current.delete(outfitIndex);
+
+              // Check if this outfit is already complete from pending items
+              if (pending.length > 0 && pending.length >= data.total_items) {
+                const groups = _buildOutfitGroups();
+                setOutfitGroups(groups);
+                if (outfitIndex === 0) setCurrentOutfit([...pending]);
+                const allComplete = groups.length === totalOutfitsRef.current && groups.every(g => g.isComplete);
+                if (allComplete) {
+                  setIsOutfitLoading(false);
+                  if (outfitLoadingTimeoutRef.current) {
+                    clearTimeout(outfitLoadingTimeoutRef.current);
+                    outfitLoadingTimeoutRef.current = null;
+                  }
+                }
+              }
             } else {
               // Single outfit — existing behavior
               totalOutfitsRef.current = 1;
@@ -292,17 +337,24 @@ export function useLiveKit(): UseLiveKitReturn {
               setExpectedItemCount(data.total_items);
               setOutfitBuffer([]);
               setIsOutfitLoading(true);
+              setOutfitLoadingTimedOut(false);
               setCurrentOutfit(null);
 
               if (outfitLoadingTimeoutRef.current) clearTimeout(outfitLoadingTimeoutRef.current);
               outfitLoadingTimeoutRef.current = setTimeout(() => {
                 setIsOutfitLoading(false);
+                setOutfitLoadingTimedOut(true);
               }, 20000);
             }
           } else if (data.type === 'fit_preference_prompt') {
             // Deferred fit preference collection — show tappable cards
             setFitPreferencePrompt({ options: data.options || [] });
           } else if (data.type === 'outfit_item') {
+            // Validate outfit_index is present when in multi-outfit mode
+            if (totalOutfitsRef.current > 1 && data.outfit_index == null) {
+              console.warn('[Outfit] Dropped item missing outfit_index in multi-outfit mode');
+              return;
+            }
             // Validate required fields before accepting
             if (!data.item_id || !data.image || !data.display_name) {
               console.warn('[Outfit] Dropped item with missing required fields:', {
@@ -323,30 +375,26 @@ export function useLiveKit(): UseLiveKitReturn {
 
             const outfitIndex = data.outfit_index ?? 0;
 
-            if (totalOutfitsRef.current > 1 && outfitBuffersRef.current.has(outfitIndex)) {
-              // Multi-outfit mode — add to correct buffer
-              const buffer = outfitBuffersRef.current.get(outfitIndex)!;
-              buffer.push(item);
-              const meta = outfitMetaRef.current.get(outfitIndex);
+            if (totalOutfitsRef.current > 1) {
+              // Multi-outfit mode
+              if (outfitBuffersRef.current.has(outfitIndex)) {
+                // Header already received — add to buffer
+                const buffer = outfitBuffersRef.current.get(outfitIndex)!;
+                buffer.push(item);
+              } else {
+                // Header not yet received — hold in pending buffer
+                const pending = pendingItemsRef.current.get(outfitIndex) || [];
+                pending.push(item);
+                pendingItemsRef.current.set(outfitIndex, pending);
+                return; // Don't update groups yet — no metadata available
+              }
 
-              // Check if this outfit is complete
-              const isThisComplete = meta ? buffer.length >= meta.expectedCount : buffer.length === data.total;
+              const meta = outfitMetaRef.current.get(outfitIndex);
+              const buffer = outfitBuffersRef.current.get(outfitIndex)!;
+              const isThisComplete = meta ? buffer.length >= meta.expectedCount : false;
 
               // Build updated groups from all buffers
-              const groups: OutfitGroup[] = [];
-              for (let i = 0; i < totalOutfitsRef.current; i++) {
-                const m = outfitMetaRef.current.get(i);
-                const b = outfitBuffersRef.current.get(i) || [];
-                if (m) {
-                  groups.push({
-                    label: m.label,
-                    items: [...b],
-                    score: m.score,
-                    reasoning: m.reasoning,
-                    isComplete: b.length >= m.expectedCount,
-                  });
-                }
-              }
+              const groups = _buildOutfitGroups();
               setOutfitGroups(groups);
 
               // Set currentOutfit to first complete outfit for backward compat
@@ -515,6 +563,7 @@ export function useLiveKit(): UseLiveKitReturn {
     totalOutfitsRef.current = 1;
     outfitBuffersRef.current = new Map();
     outfitMetaRef.current = new Map();
+    pendingItemsRef.current = new Map();
     if (outfitLoadingTimeoutRef.current) {
       clearTimeout(outfitLoadingTimeoutRef.current);
       outfitLoadingTimeoutRef.current = null;
@@ -545,6 +594,7 @@ export function useLiveKit(): UseLiveKitReturn {
     audioLevel,
     currentOutfit,
     isOutfitLoading,
+    outfitLoadingTimedOut,
     dismissOutfit,
     outfitGroups,
     activeOutfitIndex,

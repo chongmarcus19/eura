@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from typing import List, Dict, Optional
 from datetime import datetime
 import logging
+import time
 import sys
 from pathlib import Path
 
@@ -66,13 +67,34 @@ class ClosetDatabase:
         """Initialize database client with connection config"""
         self.config = config or DATABASE_CONFIG
 
+    @staticmethod
+    def _getconn_with_timeout(pool, timeout: float = 5.0):
+        """Get a connection from the pool, retrying for up to `timeout` seconds.
+        Raises HTTPException 503 if the pool remains exhausted."""
+        deadline = time.monotonic() + timeout
+        interval = 0.1
+        while True:
+            try:
+                return pool.getconn()
+            except psycopg2.pool.PoolError:
+                if time.monotonic() >= deadline:
+                    from fastapi import HTTPException, status
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Database connection pool exhausted, please try again",
+                        headers={"X-Error-Code": "POOL_EXHAUSTED"},
+                    )
+                time.sleep(interval)
+                interval = min(interval * 2, 0.5)
+
     @contextmanager
     def get_connection(self):
         """Context manager for database connections with automatic commit/rollback.
         Uses a shared ThreadedConnectionPool instead of opening a new connection each time.
-        Validates connection health before use — if Railway's proxy killed it, we replace it."""
+        Validates connection health before use — if Railway's proxy killed it, we replace it.
+        Retries for up to 5 seconds if the pool is exhausted."""
         pool = _get_pool(self.config)
-        conn = pool.getconn()
+        conn = self._getconn_with_timeout(pool, timeout=5.0)
         try:
             # Health check: detect connections killed by Railway's proxy
             if conn.closed:
@@ -290,7 +312,16 @@ class ClosetDatabase:
                 VALUES (%s, %s, %s, %s, CURRENT_DATE)
                 ON CONFLICT ON CONSTRAINT uq_outfit_outcome_daily DO NOTHING
             """, (user_id, outfit_id, outcome, notes))
-            return cursor.rowcount > 0
+            inserted = cursor.rowcount > 0
+
+        # Rebuild summary asynchronously after commit
+        if inserted:
+            try:
+                self.rebuild_outcomes_summary(user_id)
+            except Exception as e:
+                logger.warning(f"Failed to rebuild outcomes summary: {e}")
+
+        return inserted
 
     def rebuild_outcomes_summary(self, user_id: str) -> None:
         """Rebuild denormalized recent_outcomes_summary in user_style_dna.
@@ -350,6 +381,49 @@ class ClosetDatabase:
                     recent_outcomes_summary = %s,
                     updated_at = CURRENT_TIMESTAMP
             """, (user_id, Json(summary), Json(summary)))
+
+    def get_item_outcome_scores(self, user_id: str, lookback_days: int = 30) -> Dict[str, float]:
+        """Get per-item scoring adjustments based on outfit outcome history.
+
+        Items from 'wore' outfits get a boost, items from 'rejected'/'discarded'
+        outfits get a penalty. Scores decay with age (half-life = 7 days).
+
+        Returns: {item_id: adjustment} where adjustment is in [-0.25, +0.15].
+        """
+        import math
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT oi.item_id, oo.outcome, oo.outcome_date
+                FROM outfit_outcomes oo
+                JOIN outfit_items oi ON oi.outfit_id = oo.outfit_id
+                WHERE oo.user_id = %s
+                  AND oo.outcome_date > CURRENT_DATE - (%s * INTERVAL '1 day')
+            """, (user_id, lookback_days))
+
+            item_scores: Dict[str, float] = {}
+            today = datetime.now().date()
+            half_life = 7.0
+            for row in cursor.fetchall():
+                item_id = str(row['item_id'])
+                days_ago = max(0, (today - row['outcome_date']).days)
+                decay = math.exp(-math.log(2) * days_ago / half_life)
+
+                if row['outcome'] == 'wore':
+                    delta = 0.05 * decay
+                elif row['outcome'] in ('rejected', 'discarded'):
+                    delta = -0.08 * decay
+                else:
+                    continue
+
+                item_scores[item_id] = item_scores.get(item_id, 0.0) + delta
+
+            # Clamp values — wide enough for repeated signals to accumulate,
+            # tight enough to stay a minor adjustment (not dominate the score).
+            for item_id in item_scores:
+                item_scores[item_id] = max(-0.25, min(0.15, item_scores[item_id]))
+
+            return item_scores
 
     def get_taste_context(self, user_id: str) -> Optional[str]:
         """Load user_style_dna and format as natural language for prompt injection.
@@ -514,7 +588,7 @@ class ClosetDatabase:
         "color, style, season, material, brand, size, semantic_data, "
         "purchase_date, purchase_price, wear_count, last_worn_date, is_favorite, "
         "layer_position, lifecycle_state, is_signature_candidate, signature_confidence, "
-        "signature_source, notes, created_at, updated_at"
+        "signature_source, notes, tags, created_at, updated_at"
     )
     # Light cols + embeddings, without heavy image BYTEA columns.
     _EMB_COLS = _LIGHT_COLS + ", image_embedding, text_embedding"
@@ -668,6 +742,65 @@ class ClosetDatabase:
                 cursor.execute("DELETE FROM closet_items WHERE item_id = %s", (item_id,))
             return cursor.rowcount > 0
     
+    # ------------------------------------------------------------------
+    # Tag management
+    # ------------------------------------------------------------------
+
+    def update_item_tags(self, item_id: str, tags: List[str], user_id: str = None) -> bool:
+        """Replace the tags array for an item. Scopes to user_id when provided."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            query = "UPDATE closet_items SET tags = %s WHERE item_id = %s"
+            params: list = [tags, item_id]
+            if user_id:
+                query += " AND user_id = %s"
+                params.append(user_id)
+            cursor.execute(query, params)
+            return cursor.rowcount > 0
+
+    def add_item_tag(self, item_id: str, tag: str, user_id: str = None) -> bool:
+        """Append a single tag (if not already present)."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            query = (
+                "UPDATE closet_items "
+                "SET tags = array_append(tags, %s) "
+                "WHERE item_id = %s AND NOT (%s = ANY(COALESCE(tags, '{}')))"
+            )
+            params: list = [tag, item_id, tag]
+            if user_id:
+                query += " AND user_id = %s"
+                params.append(user_id)
+            cursor.execute(query, params)
+            return cursor.rowcount > 0
+
+    def remove_item_tag(self, item_id: str, tag: str, user_id: str = None) -> bool:
+        """Remove a single tag from the tags array."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            query = "UPDATE closet_items SET tags = array_remove(tags, %s) WHERE item_id = %s"
+            params: list = [tag, item_id]
+            if user_id:
+                query += " AND user_id = %s"
+                params.append(user_id)
+            cursor.execute(query, params)
+            return cursor.rowcount > 0
+
+    def populate_tags_from_semantic_data(self, item_id: str, semantic_data: dict, user_id: str = None) -> bool:
+        """Auto-populate the tags column from semantic_data fields (vibes, occasion, season, style)."""
+        tags = set()
+        for field in ('vibes', 'occasions', 'seasons'):
+            vals = semantic_data.get(field, [])
+            if isinstance(vals, list):
+                tags.update(v.lower().strip() for v in vals if isinstance(v, str) and v.strip())
+        for field in ('style', 'occasion', 'season'):
+            val = semantic_data.get(field)
+            if isinstance(val, str) and val.strip():
+                tags.add(val.lower().strip())
+        if not tags:
+            return False
+        return self.update_item_tags(item_id, sorted(tags), user_id=user_id)
+
     def get_item_image(self, item_id: str) -> Optional[bytes]:
         """Get backend image data for an item (transparent PNG for processing)"""
         with self.get_connection() as conn:

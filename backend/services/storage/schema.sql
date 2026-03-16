@@ -163,11 +163,11 @@ CREATE TABLE IF NOT EXISTS outfit_items (
         REFERENCES outfits(outfit_id) 
         ON DELETE CASCADE,
     
-    -- RESTRICT prevents accidental item deletion when referenced by outfits.
-    -- Delete route returns 409 ITEM_IN_USE; users must remove from outfits or archive first.
+    -- CASCADE: deleting a closet item removes its outfit_items references.
+    -- The outfit itself remains (may have fewer items).
     CONSTRAINT fk_item FOREIGN KEY (item_id)
         REFERENCES closet_items(item_id)
-        ON DELETE RESTRICT
+        ON DELETE CASCADE
 );
 
 -- ============================================
@@ -517,14 +517,14 @@ CREATE INDEX IF NOT EXISTS idx_gap_resolution_category
 -- These use inner product for normalized FashionCLIP embeddings
 -- Note: Run AFTER data is inserted for better index performance
 
--- For image-based similarity search
-CREATE INDEX IF NOT EXISTS idx_closet_image_embedding 
-    ON closet_items 
-    USING ivfflat (image_embedding vector_ip_ops)
-    WITH (lists = 100);
+-- For image-based similarity search (HNSW: works well for small-to-medium closets)
+CREATE INDEX IF NOT EXISTS idx_closet_image_embedding
+    ON closet_items
+    USING hnsw (image_embedding vector_ip_ops)
+    WITH (m = 16, ef_construction = 64);
 
--- For text-based similarity search  
-CREATE INDEX IF NOT EXISTS idx_closet_text_embedding 
-    ON closet_items 
-    USING ivfflat (text_embedding vector_ip_ops)
-    WITH (lists = 100);
+-- For text-based similarity search (HNSW: works well for small-to-medium closets)
+CREATE INDEX IF NOT EXISTS idx_closet_text_embedding
+    ON closet_items
+    USING hnsw (text_embedding vector_ip_ops)
+    WITH (m = 16, ef_construction = 64);

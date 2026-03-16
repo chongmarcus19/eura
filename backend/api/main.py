@@ -111,6 +111,9 @@ async def lifespan(app: FastAPI):
                 '014_add_rate_limit_buckets.sql',
                 '015_add_daily_snaps.sql',
                 '016_add_outfit_detail_image.sql',
+                '017_add_vector_hnsw_indexes.sql',
+                '018_outfit_items_fk_cascade.sql',
+                '019_add_closet_item_tags.sql',
             ]
             
             with db.get_connection() as conn:

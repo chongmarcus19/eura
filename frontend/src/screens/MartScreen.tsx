@@ -564,7 +564,7 @@ export function MartScreen() {
         entering={FadeIn.delay(Math.min(index, 10) * 50)}
         className="w-[48%] mb-4"
       >
-        <TouchableOpacity onPress={() => handleItemPress(item)} activeOpacity={0.7}>
+        <TouchableOpacity onPress={() => handleItemPress(item)} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`${item.title}, ${item.brand}, ${item.price}`} accessibilityHint="View product details">
           {/* Image */}
           <View
             style={{ backgroundColor: colors.secondary }}
@@ -588,6 +588,8 @@ export function MartScreen() {
               className="absolute top-2 right-2 w-8 h-8 rounded-full items-center justify-center"
               style={{ backgroundColor: 'rgba(0,0,0,0.35)' }}
               hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={isBookmarked ? `Remove ${item.title} from saved` : `Save ${item.title}`}
             >
               <Heart
                 size={16}
@@ -690,13 +692,17 @@ export function MartScreen() {
             <TouchableOpacity
               onPress={() => setSidebarVisible(true)}
               className="w-10 h-10 items-center justify-center rounded-full"
+              accessibilityRole="button"
+              accessibilityLabel="Open navigation menu"
             >
               <Menu color={colors.foreground} size={24} />
             </TouchableOpacity>
-            <Text style={{ color: colors.foreground }} className="text-xl font-semibold">Eura Mart</Text>
+            <Text accessibilityRole="header" style={{ color: colors.foreground }} className="text-xl font-semibold">Eura Mart</Text>
             <TouchableOpacity
               onPress={() => setShowFilterDialog(true)}
               className="w-10 h-10 items-center justify-center rounded-full"
+              accessibilityRole="button"
+              accessibilityLabel="Filter products"
             >
               <Filter color={colors.foreground} size={20} />
             </TouchableOpacity>
@@ -708,6 +714,9 @@ export function MartScreen() {
               onPress={() => setShowSaved(false)}
               className="pb-2"
               style={{ borderBottomWidth: showSaved ? 0 : 2, borderBottomColor: colors.primary }}
+              accessibilityRole="tab"
+              accessibilityLabel="For You"
+              accessibilityState={{ selected: !showSaved }}
             >
               <Text style={{ color: showSaved ? colors.mutedForeground : colors.foreground }} className="text-sm font-medium">
                 For You
@@ -717,6 +726,9 @@ export function MartScreen() {
               onPress={() => { setShowSaved(true); fetchSavedItems(); }}
               className="pb-2"
               style={{ borderBottomWidth: showSaved ? 2 : 0, borderBottomColor: colors.primary }}
+              accessibilityRole="tab"
+              accessibilityLabel={`Saved${bookmarkedIds.size > 0 ? `, ${bookmarkedIds.size} items` : ''}`}
+              accessibilityState={{ selected: showSaved }}
             >
               <Text style={{ color: showSaved ? colors.foreground : colors.mutedForeground }} className="text-sm font-medium">
                 Saved{bookmarkedIds.size > 0 ? ` (${bookmarkedIds.size})` : ''}
@@ -738,6 +750,9 @@ export function MartScreen() {
                   <TouchableOpacity
                     key={brand.brand_id}
                     onPress={() => setActiveBrandFilter(isActive ? null : brand.name)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Filter by ${brand.name}`}
+                    accessibilityState={{ selected: isActive }}
                     style={{
                       backgroundColor: isActive ? colors.primary : colors.secondary,
                       paddingHorizontal: 14,
@@ -757,6 +772,8 @@ export function MartScreen() {
               })}
               <TouchableOpacity
                 onPress={openBrandPicker}
+                accessibilityRole="button"
+                accessibilityLabel="Add favorite brands"
                 style={{
                   backgroundColor: colors.secondary,
                   paddingHorizontal: 12,
@@ -786,7 +803,7 @@ export function MartScreen() {
               <Text style={{ color: colors.foreground }} className="text-sm font-medium">💡 Looking for: {martGap.label}</Text>
               <Text style={{ color: colors.mutedForeground }} className="text-xs mt-0.5">Try: {martGap.examples}</Text>
             </View>
-            <TouchableOpacity onPress={() => setMartGap(null)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <TouchableOpacity onPress={() => setMartGap(null)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel="Dismiss shopping suggestion">
               <X size={16} color={colors.mutedForeground} />
             </TouchableOpacity>
           </View>

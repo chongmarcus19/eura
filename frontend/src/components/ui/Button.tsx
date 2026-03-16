@@ -53,6 +53,7 @@ export function Button({
 
   return (
     <Pressable
+      accessibilityRole="button"
       {...props}
       disabled={disabled || loading}
       className={cn(

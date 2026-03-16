@@ -121,14 +121,24 @@ def _get_enriched_gaps(user_id: str, style_dna, user_preferences, user_profile) 
 
 
 def _get_enriched_gaps_cached(user_id: str, style_dna, user_preferences, user_profile) -> Dict[str, Any]:
-    """Return enriched gaps from cache if available, otherwise compute and cache."""
-    cache_key = f"mart_gaps:{user_id}"
+    """Return enriched gaps from cache if available, otherwise compute and cache.
+
+    Cache key includes the closet version so adding/removing items auto-invalidates.
+    """
+    from utils.cache import get_closet_version
+    closet_ver = get_closet_version(user_id)
+    cache_key = f"mart_gaps:{user_id}:v{closet_ver}"
     cached = gap_cache.get(cache_key)
     if cached is not None:
-        logger.info(f"[Mart] Gap cache hit for user={user_id[:8]}")
+        logger.info(f"[Mart] Gap cache hit for user={user_id[:8]} closet_v={closet_ver}")
         return cached
     result = _get_enriched_gaps(user_id, style_dna, user_preferences, user_profile)
-    gap_cache.set(cache_key, result)
+    # Re-check version — if closet changed during computation, don't cache stale result
+    post_ver = get_closet_version(user_id)
+    if post_ver == closet_ver:
+        gap_cache.set(cache_key, result)
+    else:
+        logger.info(f"[Mart] Closet version changed during gap analysis ({closet_ver} → {post_ver}), skipping cache store")
     return result
 
 

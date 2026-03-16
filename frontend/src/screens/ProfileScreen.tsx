@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Alert, AppState, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -36,7 +36,7 @@ export function ProfileScreen() {
   // Pinterest state
   const [pinterestStatus, setPinterestStatus] = useState<PinterestStatus | null>(null);
   const [pinterestLoading, setPinterestLoading] = useState(false);
-  const [pollIntervalId, setPollIntervalId] = useState<NodeJS.Timeout | null>(null);
+  const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
   // Onboarding completion state
   const [onboardingStatus, setOnboardingStatus] = useState<OnboardingStatus | null>(null);
@@ -60,8 +60,8 @@ export function ProfileScreen() {
     // Cleanup polling on unmount
     return () => {
       appStateSub.remove();
-      if (pollIntervalId) {
-        clearInterval(pollIntervalId);
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
       }
     };
   }, []);
@@ -70,9 +70,9 @@ export function ProfileScreen() {
   useEffect(() => {
     if (pinterestStatus?.onboarding_status === 'scanning') {
       startPinterestPolling();
-    } else if (pollIntervalId) {
-      clearInterval(pollIntervalId);
-      setPollIntervalId(null);
+    } else if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
     }
   }, [pinterestStatus?.onboarding_status]);
 
@@ -122,8 +122,8 @@ export function ProfileScreen() {
 
   const startPinterestPolling = () => {
     // Clear any existing interval
-    if (pollIntervalId) {
-      clearInterval(pollIntervalId);
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
     }
 
     // Poll every 3 seconds
@@ -135,7 +135,7 @@ export function ProfileScreen() {
         // Stop polling when sync is complete
         if (status.onboarding_status !== 'scanning' && status.onboarding_completed) {
           clearInterval(intervalId);
-          setPollIntervalId(null);
+          pollIntervalRef.current = null;
           // Refresh style summary with new Pinterest data
           await fetchStyleSummary();
         }
@@ -144,14 +144,14 @@ export function ProfileScreen() {
       }
     }, 3000);
 
-    setPollIntervalId(intervalId);
+    pollIntervalRef.current = intervalId;
 
     // Safety: Stop polling after 2 minutes and force refresh status
     // This handles the case where sync fails but onboarding_status stays 'scanning'
     setTimeout(async () => {
       if (intervalId) {
         clearInterval(intervalId);
-        setPollIntervalId(null);
+        pollIntervalRef.current = null;
         // Force refresh to get final state (success or stuck at scanning)
         await fetchPinterestStatus();
       }
@@ -238,13 +238,15 @@ export function ProfileScreen() {
         {/* Header */}
         <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }} className="px-4 py-3">
           <View className="flex-row items-center justify-between">
-            <TouchableOpacity 
+            <TouchableOpacity
               onPress={() => setSidebarVisible(true)}
               className="w-10 h-10 items-center justify-center rounded-full"
+              accessibilityRole="button"
+              accessibilityLabel="Open navigation menu"
             >
               <Menu color={colors.foreground} size={24} />
             </TouchableOpacity>
-            <Text style={{ color: colors.foreground }} className="text-xl font-semibold">Profile</Text>
+            <Text style={{ color: colors.foreground }} className="text-xl font-semibold" accessibilityRole="header">Profile</Text>
             <View className="w-10" />
           </View>
         </View>
@@ -378,6 +380,9 @@ export function ProfileScreen() {
                         borderColor: withAlpha(colors.primary, 0.19),
                       }}
                       className="flex-row items-center p-4 rounded-xl"
+                      accessibilityRole="button"
+                      accessibilityLabel="Add your color palette"
+                      accessibilityHint="Get better color recommendations"
                     >
                       <View className="flex-1">
                         <Text style={{ color: colors.foreground }} className="font-medium">
@@ -399,6 +404,9 @@ export function ProfileScreen() {
                         borderColor: withAlpha(colors.primary, 0.19),
                       }}
                       className="flex-row items-center p-4 rounded-xl"
+                      accessibilityRole="button"
+                      accessibilityLabel="Connect Pinterest"
+                      accessibilityHint="Jumpstart your style profile from your pins"
                     >
                       <View className="flex-1">
                         <Text style={{ color: colors.foreground }} className="font-medium">
@@ -425,6 +433,9 @@ export function ProfileScreen() {
                   onPress={() => navigation.navigate('ColorPalette')}
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center p-4 rounded-xl"
+                  accessibilityRole="button"
+                  accessibilityLabel="Update Color Analysis"
+                  accessibilityHint="Retake your selfie for more accurate results"
                 >
                   <View style={{ backgroundColor: withAlpha(colors.primary, 0.13) }} className="p-2 rounded-lg mr-3">
                     <Palette size={18} color={colors.primary} />
@@ -505,6 +516,9 @@ export function ProfileScreen() {
                     borderColor: withAlpha(colors.primary, 0.25),
                   }}
                   className="p-4 rounded-xl"
+                  accessibilityRole="button"
+                  accessibilityLabel="Pinterest Connected"
+                  accessibilityHint="View your taste profile"
                 >
                   <View className="flex-row items-center justify-between">
                     <View className="flex-1">
@@ -556,6 +570,9 @@ export function ProfileScreen() {
                       opacity: pinterestLoading ? 0.5 : 1,
                     }}
                     className="rounded-lg py-3 items-center"
+                    accessibilityRole="button"
+                    accessibilityLabel="Connect Pinterest"
+                    accessibilityState={{ disabled: pinterestLoading }}
                   >
                     {pinterestLoading ? (
                       <ActivityIndicator size="small" color={colors.primaryForeground} />
@@ -577,6 +594,8 @@ export function ProfileScreen() {
                   onPress={() => Alert.alert('Coming Soon', 'Data management is coming in a future update.')}
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center justify-between p-4 rounded-xl"
+                  accessibilityRole="button"
+                  accessibilityLabel="Manage Data"
                 >
                   <Text style={{ color: colors.foreground }} className="font-medium">Manage Data</Text>
                   <ChevronRight size={20} color={colors.foreground} />
@@ -585,6 +604,9 @@ export function ProfileScreen() {
                   onPress={() => Linking.openSettings().catch(() => Alert.alert('Error', 'Unable to open device settings.'))}
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center justify-between p-4 rounded-xl"
+                  accessibilityRole="button"
+                  accessibilityLabel="Camera and Microphone permissions"
+                  accessibilityHint="Opens device settings"
                 >
                   <Text style={{ color: colors.foreground }} className="font-medium">Camera & Microphone</Text>
                   <ChevronRight size={20} color={colors.foreground} />
@@ -597,6 +619,8 @@ export function ProfileScreen() {
               onPress={() => Alert.alert('Coming Soon', 'Profile editing is coming in a future update.')}
               style={{ backgroundColor: colors.primary }}
               className="w-full rounded-full h-12 mb-4 items-center justify-center"
+              accessibilityRole="button"
+              accessibilityLabel="Edit Profile"
             >
               <Text style={{ color: colors.primaryForeground }} className="font-semibold">Edit Profile</Text>
             </TouchableOpacity>
@@ -605,12 +629,14 @@ export function ProfileScreen() {
             {user && (
               <TouchableOpacity
                 onPress={handleLogout}
-                style={{ 
+                style={{
                   backgroundColor: colors.secondary,
                   borderWidth: 1,
                   borderColor: colors.destructive,
                 }}
                 className="w-full rounded-full h-12 mb-8 items-center justify-center flex-row gap-2"
+                accessibilityRole="button"
+                accessibilityLabel="Log Out"
               >
                 <LogOut size={18} color={colors.destructive} />
                 <Text style={{ color: colors.destructive }} className="font-semibold">Log Out</Text>

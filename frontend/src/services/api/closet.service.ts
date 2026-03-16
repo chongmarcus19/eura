@@ -116,18 +116,35 @@ export async function analyzeImage(imageBase64: string): Promise<{
 }
 
 /**
- * Analyze image using full AI pipeline and automatically add detected items to closet
+ * Analyze image using full AI pipeline and automatically add detected items to closet.
+ * Accepts either a base64 string (legacy) or a file URI for multipart upload.
  */
-export async function analyzeAndAddItems(imageBase64: string): Promise<{
+export async function analyzeAndAddItems(imageBase64OrUri: string): Promise<{
   items: ClothingItem[];
   count: number;
   message: string;
 }> {
+  // If it looks like a file URI, send as multipart/form-data
+  if (imageBase64OrUri.startsWith('file://') || imageBase64OrUri.startsWith('content://')) {
+    const formData = new FormData();
+    formData.append('image_file', {
+      uri: imageBase64OrUri,
+      name: 'photo.jpg',
+      type: 'image/jpeg',
+    } as any);
+    return http.postForm<{
+      items: ClothingItem[];
+      count: number;
+      message: string;
+    }>('/closet/items/analyze', formData);
+  }
+
+  // Legacy base64 path
   const response = await http.post<{
     items: ClothingItem[];
     count: number;
     message: string;
-  }>('/closet/items/analyze', { image: imageBase64 });
+  }>('/closet/items/analyze', { image: imageBase64OrUri });
   return response;
 }
 

@@ -165,39 +165,47 @@ async function request<T>(
         // to prevent races between concurrent 401s and proactive refreshes.
         if (!refreshPromise) {
           refreshPromise = (async () => {
-            const { refreshAccessToken } = await import('./auth.service');
-            const ok = await refreshAccessToken();
-            if (!ok) {
-              throw new ApiError('Session expired. Please log in again.', 401, 'AUTH_SESSION_EXPIRED');
+            try {
+              const { refreshAccessToken } = await import('./auth.service');
+              const ok = await refreshAccessToken();
+              if (!ok) {
+                throw new ApiError('Session expired. Please log in again.', 401, 'AUTH_SESSION_EXPIRED');
+              }
+              return getAccessToken()!;
+            } catch (e) {
+              // Clear tokens before clearing the promise so concurrent awaiters
+              // don't start a new refresh with already-cleared tokens.
+              await clearTokens();
+              throw e;
+            } finally {
+              refreshPromise = null;
             }
-            return getAccessToken()!;
-          })().finally(() => {
-            refreshPromise = null;
-          });
+          })();
         }
 
+        let newToken: string;
         try {
-          const newToken = await refreshPromise;
-          // Retry the original request with new token
-          const retryResponse = await axiosClient.request({
-            method,
-            url,
-            data: body,
-            headers: { ...requestHeaders, 'Authorization': `Bearer ${newToken}` },
-          });
-          const retryData = retryResponse.data;
-          if (retryData && typeof retryData === 'object' && 'data' in retryData) {
-            if ('pagination' in retryData && retryData.pagination) {
-              return { data: retryData.data, pagination: retryData.pagination } as T;
-            }
-            return retryData.data as T;
-          }
-          return retryData as T;
+          newToken = await refreshPromise;
         } catch (refreshError) {
           if (refreshError instanceof ApiError) throw refreshError;
-          await clearTokens();
           throw new ApiError('Session expired. Please log in again.', 401, 'AUTH_SESSION_EXPIRED');
         }
+
+        // Refresh succeeded — retry the original request with new token
+        const retryResponse = await axiosClient.request({
+          method,
+          url,
+          data: body,
+          headers: { ...requestHeaders, 'Authorization': `Bearer ${newToken}` },
+        });
+        const retryData = retryResponse.data;
+        if (retryData && typeof retryData === 'object' && 'data' in retryData) {
+          if ('pagination' in retryData && retryData.pagination) {
+            return { data: retryData.data, pagination: retryData.pagination } as T;
+          }
+          return retryData.data as T;
+        }
+        return retryData as T;
       }
 
       throw new ApiError(errorMessage, error.response.status, errorCode, data?.details);
