@@ -562,19 +562,23 @@ export function OutfitLabScreen() {
         {/* Header */}
         <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }} className="px-4 py-3">
           <View className="flex-row items-center justify-between mb-4">
-            <TouchableOpacity 
+            <TouchableOpacity
               onPress={() => setSidebarVisible(true)}
               className="w-10 h-10 items-center justify-center rounded-full"
+              accessibilityRole="button"
+              accessibilityLabel="Open navigation menu"
             >
               <Menu color={colors.foreground} size={24} />
             </TouchableOpacity>
-            <Text style={{ color: colors.foreground }} className="text-xl font-semibold">Outfit Lab</Text>
+            <Text accessibilityRole="header" style={{ color: colors.foreground }} className="text-xl font-semibold">Outfit Lab</Text>
             {isBuilding && (
               <TouchableOpacity
                 onPress={() => {
                   setIsBuilding(false);
                   setCurrentOutfit([]);
                 }}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel outfit building"
               >
                 <X color={colors.foreground} size={24} />
               </TouchableOpacity>
@@ -588,6 +592,9 @@ export function OutfitLabScreen() {
               <TouchableOpacity
                 key={tab.value}
                 onPress={() => setActiveTab(tab.value)}
+                accessibilityRole="tab"
+                accessibilityLabel={tab.label}
+                accessibilityState={{ selected: activeTab === tab.value }}
                 style={{
                   backgroundColor: activeTab === tab.value ? colors.card : 'transparent',
                 }}
@@ -650,6 +657,8 @@ export function OutfitLabScreen() {
                   <View className="flex-row gap-3">
                     <TouchableOpacity
                       onPress={handleRandomOutfit}
+                      accessibilityRole="button"
+                      accessibilityLabel="Generate random outfit"
                       style={{
                         backgroundColor: colors.secondary,
                         borderWidth: 2,
@@ -681,6 +690,9 @@ export function OutfitLabScreen() {
                         onPress={handleBuildOutfit}
                         style={{ backgroundColor: colors.primary }}
                         className="rounded-full px-6 py-3"
+                        accessibilityRole="button"
+                        accessibilityLabel="Build outfit"
+                        accessibilityHint="Start selecting items for a new outfit"
                       >
                         <Text style={{ color: colors.primaryForeground }} className="font-semibold">Build Outfit</Text>
                       </TouchableOpacity>
@@ -700,6 +712,8 @@ export function OutfitLabScreen() {
                           }}
                           style={{ backgroundColor: colors.secondary }}
                           className="w-[23%] aspect-square rounded-xl overflow-hidden"
+                          accessibilityRole="button"
+                          accessibilityLabel={`Add ${item.name} to outfit`}
                         >
                           {item.imageUrl ? (
                             <Image
@@ -767,6 +781,8 @@ export function OutfitLabScreen() {
                                 onPress={() => removeItemFromOutfit(item.id)}
                                 className="absolute top-1 right-1 w-5 h-5 rounded-full items-center justify-center"
                                 style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Remove ${item.name} from outfit`}
                               >
                                 <X size={12} color="#fff" />
                               </TouchableOpacity>
@@ -780,6 +796,8 @@ export function OutfitLabScreen() {
                             onPress={handleSaveOutfit}
                             style={{ backgroundColor: colors.primary }}
                             className="flex-row items-center justify-center gap-2 p-3 rounded-xl"
+                            accessibilityRole="button"
+                            accessibilityLabel="Save outfit"
                           >
                             <Save size={20} color={colors.primaryForeground} />
                             <Text style={{ color: colors.primaryForeground }} className="font-semibold">Save</Text>
@@ -787,6 +805,9 @@ export function OutfitLabScreen() {
                           <View className="flex-row gap-2">
                             <TouchableOpacity
                               onPress={handleSaveWithDate}
+                              accessibilityRole="button"
+                              accessibilityLabel="Save and schedule outfit"
+                              accessibilityHint="Save outfit and pick a date to wear it"
                               style={{
                                 backgroundColor: colors.secondary,
                                 borderWidth: 2,

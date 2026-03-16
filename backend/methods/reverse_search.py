@@ -434,63 +434,37 @@ Return only valid JSON, no other text."""
     ) -> List[Dict[str, Any]]:
         """
         Rank and combine Google Shopping + Google Lens results.
-        
-        Ranking strategy:
-        1. Shopping results first (they're product pages with clean images)
-        2. E-commerce domain Lens results
-        3. Other Lens results
-        
-        Within each group, sort by confidence.
-        
-        Args:
-            shopping_matches: Results from Google Shopping
-            lens_matches: Results from Google Lens
-            category: Item category
-            
-        Returns:
-            Ranked list of all matches
+
+        Ranking priority (Issue #24):
+          1. Retailer sites (brand .com stores, department stores)
+          2. Marketplace sites (Amazon, eBay, etc.)
+          3. Social / blog sites (Pinterest, Instagram)
+
+        Within each tier, shopping results outrank lens results, then sort by
+        confidence.
         """
-        # E-commerce domains to prioritize
-        ECOMMERCE_DOMAINS = [
-            'nike.com', 'adidas.com', 'zappos.com', 'footlocker.com',
-            'amazon.com', 'nordstrom.com', 'macys.com', 'athleta.com',
-            'lululemon.com', 'gap.com', 'oldnavy.com', 'hm.com',
-            'zara.com', 'uniqlo.com', 'asos.com', 'shopbop.com'
-        ]
-        
-        # Mark result types and boost shopping results
+        # Assign rank scores incorporating domain tier and result type
         for match in shopping_matches:
             match['result_type'] = 'shopping'
-            match['rank_score'] = match['confidence'] + 0.3  # Boost shopping results
-        
-        # Categorize lens results by domain
-        ecommerce_lens = []
-        other_lens = []
-        
+            tier = self._domain_tier(match.get('product_url', ''))
+            # Lower tier = better. Boost: shopping +0.3, tier 0 +0.2, tier 1 +0.1
+            tier_boost = max(0.0, 0.2 - tier * 0.1)
+            match['rank_score'] = match['confidence'] + 0.3 + tier_boost
+
         for match in lens_matches:
             match['result_type'] = 'lens'
-            product_url = match.get('product_url', '').lower()
-            
-            # Check if it's an e-commerce domain
-            is_ecommerce = any(domain in product_url for domain in ECOMMERCE_DOMAINS)
-            
-            if is_ecommerce:
-                match['rank_score'] = match['confidence'] + 0.15  # Boost e-commerce Lens results
-                ecommerce_lens.append(match)
-            else:
-                match['rank_score'] = match['confidence']  # No boost for social/blog results
-                other_lens.append(match)
-        
-        # Combine: Shopping → E-commerce Lens → Other Lens
-        all_results = shopping_matches + ecommerce_lens + other_lens
-        
-        # Sort within each group by rank_score
+            tier = self._domain_tier(match.get('product_url', ''))
+            tier_boost = max(0.0, 0.2 - tier * 0.1)
+            # Lens results from retailers get a modest boost
+            match['rank_score'] = match['confidence'] + tier_boost
+
+        all_results = shopping_matches + lens_matches
         all_results.sort(key=lambda x: x['rank_score'], reverse=True)
-        
-        # Remove rank_score before returning (internal field)
+
+        # Remove internal rank_score before returning
         for match in all_results:
             match.pop('rank_score', None)
-        
+
         return all_results
     
     def _search_google_shopping(
@@ -530,47 +504,124 @@ Return only valid JSON, no other text."""
             logger.warning(f"Google Shopping search failed: {e}")
             return []
     
+    # ------------------------------------------------------------------
+    # Price parsing helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _parse_price(raw: str) -> Optional[float]:
+        """Parse a price string in USD or EUR format into a float.
+
+        Handles: "$49.99", "49,99 €", "EUR 49.99", "$1,299.00", "€49.99"
+        Returns None when the string cannot be parsed.
+        """
+        import re
+        if not raw:
+            return None
+        # Strip currency symbols and whitespace
+        cleaned = re.sub(r'[^\d.,]', '', raw)
+        if not cleaned:
+            return None
+        # Determine decimal separator: if both ',' and '.' are present, the
+        # last one is the decimal separator. If only ',' → European style.
+        if ',' in cleaned and '.' in cleaned:
+            # e.g. "1,299.00" or "1.299,00"
+            if cleaned.rfind(',') > cleaned.rfind('.'):
+                cleaned = cleaned.replace('.', '').replace(',', '.')
+            else:
+                cleaned = cleaned.replace(',', '')
+        elif ',' in cleaned:
+            parts = cleaned.split(',')
+            if len(parts) == 2 and len(parts[1]) == 2:
+                cleaned = cleaned.replace(',', '.')
+            else:
+                cleaned = cleaned.replace(',', '')
+        try:
+            return round(float(cleaned), 2)
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _extract_brand(title: str) -> Optional[str]:
+        """Heuristic brand extraction: first capitalized word or known brand."""
+        if not title:
+            return None
+        # Take the first word — often the brand in shopping results
+        first_word = title.split()[0] if title.split() else None
+        if first_word and first_word[0].isupper():
+            return first_word
+        return None
+
+    # Domain tier for ranking: retailer > marketplace > social
+    _RETAILER_DOMAINS = {
+        'nike.com', 'adidas.com', 'lululemon.com', 'uniqlo.com', 'zara.com',
+        'hm.com', 'gap.com', 'nordstrom.com', 'macys.com', 'zappos.com',
+        'footlocker.com', 'shopbop.com', 'net-a-porter.com', 'ssense.com',
+        'asos.com', 'revolve.com', 'farfetch.com', 'endclothing.com',
+    }
+    _MARKETPLACE_DOMAINS = {
+        'amazon.com', 'ebay.com', 'walmart.com', 'target.com',
+        'etsy.com', 'mercari.com', 'poshmark.com', 'depop.com',
+    }
+    _SOCIAL_DOMAINS = {
+        'pinterest.com', 'instagram.com', 'tiktok.com', 'reddit.com',
+        'twitter.com', 'tumblr.com', 'facebook.com',
+    }
+
+    def _domain_tier(self, url: str) -> int:
+        """Return a tier value: 0 = retailer (best), 1 = marketplace, 2 = social, 3 = other."""
+        url_lower = url.lower()
+        if any(d in url_lower for d in self._RETAILER_DOMAINS):
+            return 0
+        if any(d in url_lower for d in self._MARKETPLACE_DOMAINS):
+            return 1
+        if any(d in url_lower for d in self._SOCIAL_DOMAINS):
+            return 2
+        return 3
+
     def _parse_google_shopping_results(
         self,
         data: Dict[str, Any],
         category: str
     ) -> List[Dict[str, Any]]:
         """
-        Parse Google Shopping API response.
-        
-        Args:
-            data: SerpAPI Shopping response
-            category: Item category
-            
-        Returns:
-            List of standardized match dicts
+        Parse Google Shopping API response with product normalization.
+
+        Extracts brand, parsed price, and retailer URL from each result.
         """
         matches = []
         shopping_results = data.get("shopping_results", [])
-        
+
         for idx, result in enumerate(shopping_results):
             title = result.get('title', 'Unknown Product')
             source = result.get('source', '')
             link = result.get('link', '')
             thumbnail = result.get('thumbnail', '')
-            price = result.get('price', '')
-            
+            raw_price = result.get('price', '')
+
+            parsed_price = self._parse_price(raw_price)
+            brand = self._extract_brand(title)
+
             # Shopping results are high confidence (they're actual products for sale)
-            confidence = 0.85 - (idx * 0.05)  # Start at 0.85, decay slowly
-            confidence = max(confidence, 0.60)  # Floor at 0.60
-            
+            confidence = 0.85 - (idx * 0.05)
+            confidence = max(confidence, 0.60)
+
             matches.append({
                 'product_id': f"shopping_{idx}",
                 'title': title,
                 'source': source,
-                'price': price,
+                'brand': brand,
+                'price': raw_price,
+                'price_value': parsed_price,
+                'currency': 'USD' if '$' in raw_price else ('EUR' if '€' in raw_price or 'EUR' in raw_price else None),
                 'image_url': thumbnail,
                 'product_url': link,
+                'retailer_url': link,
                 'confidence': round(confidence, 3),
-                'is_exact_match': False,  # Shopping results are category matches, not visual matches
-                'result_type': 'shopping'  # Mark as shopping result for ranking
+                'is_exact_match': False,
+                'result_type': 'shopping',
             })
-        
+
         return matches
     
     def _parse_google_lens_results(

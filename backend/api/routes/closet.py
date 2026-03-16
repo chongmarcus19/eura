@@ -12,7 +12,11 @@ import uuid
 import os
 from pathlib import Path
 import sys
+import re
 import psycopg2.errors
+from pydantic import BaseModel
+
+_TAG_PATTERN = re.compile(r'^[a-z0-9 \-]{1,32}$')
 
 # Magic byte prefixes for image format validation (Content-Type is client-spoofable)
 _IMAGE_MAGIC = (
@@ -24,6 +28,11 @@ _IMAGE_MAGIC = (
 
 # HEIC/HEIF ftyp subtypes (must appear at offset 8 after 'ftyp' box at offset 4)
 _HEIF_FTYPES = {b'heic', b'heix', b'hevc', b'hevx', b'mif1'}
+
+
+MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+MIN_IMAGE_DIMENSION = 100   # px
+MAX_IMAGE_DIMENSION = 8000  # px
 
 
 def _validate_image_bytes(data: bytes) -> bool:
@@ -38,6 +47,41 @@ def _validate_image_bytes(data: bytes) -> bool:
     if len(data) >= 12 and data[4:8] == b'ftyp' and data[8:12] in _HEIF_FTYPES:
         return True
     return False
+
+
+def _validate_image_size_and_dimensions(data: bytes) -> None:
+    """Validate file size (<=10 MB) and pixel dimensions (100-8000px).
+
+    Raises HTTPException 413 for oversized files, 422 for bad dimensions.
+    """
+    if len(data) > MAX_IMAGE_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Image exceeds maximum size of {MAX_IMAGE_UPLOAD_BYTES // (1024*1024)} MB",
+            headers={"X-Error-Code": "IMAGE_TOO_LARGE"},
+        )
+
+    try:
+        from PIL import Image as PILImage
+        import io
+        img = PILImage.open(io.BytesIO(data))
+        w, h = img.size
+    except Exception:
+        # If PIL cannot open it, let downstream processing handle the error
+        return
+
+    if w < MIN_IMAGE_DIMENSION or h < MIN_IMAGE_DIMENSION:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Image too small ({w}x{h}). Minimum dimensions are {MIN_IMAGE_DIMENSION}x{MIN_IMAGE_DIMENSION} pixels.",
+            headers={"X-Error-Code": "IMAGE_TOO_SMALL"},
+        )
+    if w > MAX_IMAGE_DIMENSION or h > MAX_IMAGE_DIMENSION:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Image too large ({w}x{h}). Maximum dimensions are {MAX_IMAGE_DIMENSION}x{MAX_IMAGE_DIMENSION} pixels.",
+            headers={"X-Error-Code": "IMAGE_DIMENSIONS_TOO_LARGE"},
+        )
 
 # Add backend to path
 backend_path = Path(__file__).parent.parent.parent
@@ -144,7 +188,7 @@ def item_to_response(item: Dict, base_url: str = "") -> Dict:
         "wearCount": item.get('wear_count', 0) or 0,
         "lastWornDate": str(item['last_worn_date']) if item.get('last_worn_date') else None,
         "isFavorite": item.get('is_favorite', False) or False,
-        "tags": semantic_data.get('tags', []) or [],
+        "tags": item.get('tags') or semantic_data.get('tags', []) or [],
         "createdAt": item['created_at'].isoformat() if item.get('created_at') else datetime.now(timezone.utc).isoformat(),
         "updatedAt": item['updated_at'].isoformat() if item.get('updated_at') else datetime.now(timezone.utc).isoformat(),
         
@@ -169,6 +213,7 @@ async def get_items(
     season: Optional[str] = None,
     is_favorite: Optional[bool] = Query(None, alias="isFavorite"),
     search: Optional[str] = None,
+    tags: Optional[str] = Query(None, description="Comma-separated tags to filter by"),
     sort_by: str = Query("createdAt", alias="sortBy"),
     sort_order: str = Query("desc", alias="sortOrder"),
     include_all_states: bool = Query(False, alias="includeAllStates"),
@@ -176,10 +221,10 @@ async def get_items(
 ) -> Dict[str, Any]:
     """
     Get paginated list of closet items with optional filtering.
-    
+
     Supports filtering by category, color, brand, occasion, season,
-    and favorites. Text search available across name, brand, and notes.
-    
+    tags, and favorites. Text search available across name, brand, and notes.
+
     By default, excludes REMOVED items. Use includeAllStates=true to see all lifecycle states.
     """
     # Map frontend category to internal category
@@ -224,7 +269,15 @@ async def get_items(
             or search_lower in (i.get('notes') or '').lower()
             or search_lower in (i.get('semantic_data', {}).get('description') or '').lower()
         ]
-    
+
+    if tags:
+        tag_set = {t.strip().lower() for t in tags.split(",") if t.strip()}
+        if tag_set:
+            items = [
+                i for i in items
+                if tag_set.issubset({t.lower() for t in (i.get('tags') or [])})
+            ]
+
     # Sort items
     sort_key_mapping = {
         'createdAt': 'created_at',
@@ -358,14 +411,26 @@ async def get_item_image(
 
     # Get display image or fallback to regular image
     image_data = db.get_item_display_image(item_id) or db.get_item_image(item_id)
-    
+
     if not image_data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Image not found"
         )
-    
-    return Response(content=bytes(image_data), media_type="image/jpeg")
+
+    # Build ETag from item's updated_at timestamp (safe to cache long-term
+    # because image URLs use ?v=timestamp for cache busting)
+    updated_at = item.get('updated_at')
+    etag = f'"{item_id}-{int(updated_at.timestamp()) if updated_at else 0}"'
+
+    return Response(
+        content=bytes(image_data),
+        media_type="image/jpeg",
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "ETag": etag,
+        },
+    )
 
 
 @router.get("/items/{item_id}/thumbnail")
@@ -501,10 +566,14 @@ async def create_item(
             item_id
         ))
 
+    # Auto-populate tags from semantic_data (Issue #25)
+    if semantic_data:
+        db.populate_tags_from_semantic_data(item_id, semantic_data, user_id=current_user["user_id"])
+
     # Invalidate caches for this user's closet
     bump_closet_version(current_user["user_id"])
     gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
-    
+
     # Get created item (with embeddings for edge computation)
     item = db.get_item(item_id, include_embedding=True)
 
@@ -579,6 +648,9 @@ async def upload_item(
             headers={"X-Error-Code": "INVALID_IMAGE_DATA"}
         )
 
+    # Validate file size and pixel dimensions
+    _validate_image_size_and_dimensions(contents)
+
     # Map category if provided
     category_mapping = {
         'Tops': 'top',
@@ -647,6 +719,10 @@ async def upload_item(
                     (subcategory, item_id)
                 )
     
+    # Auto-populate tags from semantic_data (Issue #25)
+    if semantic_data:
+        db.populate_tags_from_semantic_data(item_id, semantic_data, user_id=current_user["user_id"])
+
     # Get created item (with embeddings for edge computation)
     item = db.get_item(item_id, include_embedding=True)
 
@@ -1123,6 +1199,9 @@ async def analyze_image(
             headers={"X-Error-Code": "INVALID_IMAGE_DATA"}
         )
 
+    # Validate file size and pixel dimensions
+    _validate_image_size_and_dimensions(contents)
+
     try:
         # Use OpenAI Vision with taxonomy-constrained prompt
         llm_client = OpenAIClient()
@@ -1235,47 +1314,83 @@ async def analyze_image(
 @router.post("/items/analyze", response_model=ApiResponse)
 async def analyze_and_add_items(
     req: Request,
-    request: Dict[str, Any],
     current_user: dict = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
     Analyze image using AI segmentation pipeline and add detected items to closet.
-    
+
     This endpoint runs the full Mira pipeline:
     1. Person detection and segmentation
     2. Clothing item segmentation
     3. AI analysis of each item (GPT-4V)
     4. Auto-add to closet with generated metadata
-    
-    Accepts: { "image": "base64_string" }
+
+    Accepts either:
+      - JSON body: { "image": "base64_string" }
+      - Multipart form-data: image_file field
     Returns: List of added items with AI-generated metadata
     """
     import asyncio
     import cv2
     import numpy as np
     from controller.mira_controller import MiraController
-    
+
     try:
-        # Validate request
-        if not request.get('image'):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Image data required",
-                headers={"X-Error-Code": "MISSING_IMAGE"}
-            )
-        
+        # Accept image from multipart upload or JSON base64
+        image_data: Optional[bytes] = None
+        content_type = req.headers.get("content-type", "")
+
+        if "multipart/form-data" in content_type:
+            form = await req.form()
+            upload = form.get("image_file")
+            if upload is not None and hasattr(upload, "read"):
+                image_data = await upload.read()
+                if not image_data:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Uploaded file is empty",
+                        headers={"X-Error-Code": "MISSING_IMAGE"}
+                    )
+                if not _validate_image_bytes(image_data):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Uploaded file is not a valid image",
+                        headers={"X-Error-Code": "INVALID_IMAGE_DATA"}
+                    )
+                _validate_image_size_and_dimensions(image_data)
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Missing 'image_file' in multipart upload",
+                    headers={"X-Error-Code": "MISSING_IMAGE"}
+                )
+        else:
+            # JSON body path (legacy base64)
+            body = await req.json()
+            if not body.get("image"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Image data required",
+                    headers={"X-Error-Code": "MISSING_IMAGE"}
+                )
+            try:
+                image_data = base64.b64decode(body["image"])
+            except Exception:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid base64 image data",
+                    headers={"X-Error-Code": "INVALID_IMAGE_DATA"}
+                )
+            if not _validate_image_bytes(image_data):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Uploaded file is not a valid image",
+                    headers={"X-Error-Code": "INVALID_IMAGE_DATA"}
+                )
+            _validate_image_size_and_dimensions(image_data)
+
         logger.info(f"Starting AI analysis for user {current_user['email']}")
-        
-        # Decode base64 image
-        try:
-            image_data = base64.b64decode(request['image'])
-        except Exception as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid base64 image data",
-                headers={"X-Error-Code": "INVALID_IMAGE_DATA"}
-            )
-        
+
         # Convert to numpy array (RGB)
         nparr = np.frombuffer(image_data, np.uint8)
         frame_bgr = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
@@ -1909,3 +2024,74 @@ async def get_orphan_items_endpoint(
     except Exception as e:
         logger.error(f"[Compatibility] orphan fetch failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to retrieve orphan items")
+
+
+# ---------------------------------------------------------------------------
+# Tag endpoints (Issue #25)
+# ---------------------------------------------------------------------------
+
+class TagsRequest(BaseModel):
+    tags: List[str]
+
+
+@router.post("/items/{item_id}/tags", response_model=ApiResponse)
+async def add_item_tags(
+    item_id: str,
+    body: TagsRequest,
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Add custom tags to a closet item."""
+    user_id = current_user["user_id"]
+    item = db.get_item(item_id, user_id=user_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found", headers={"X-Error-Code": "ITEM_NOT_FOUND"})
+
+    for tag in body.tags:
+        cleaned = tag.strip().lower()
+        if not cleaned or not _TAG_PATTERN.match(cleaned):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid tag: must be 1-32 alphanumeric/space/hyphen characters",
+                headers={"X-Error-Code": "INVALID_TAG"},
+            )
+        db.add_item_tag(item_id, cleaned, user_id=user_id)
+
+    updated = db.get_item(item_id, user_id=user_id)
+    return {"success": True, "data": {"tags": updated.get("tags") or []}}
+
+
+@router.delete("/items/{item_id}/tags/{tag}", response_model=ApiResponse)
+async def remove_item_tag(
+    item_id: str,
+    tag: str,
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Remove a single tag from a closet item."""
+    user_id = current_user["user_id"]
+    item = db.get_item(item_id, user_id=user_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found", headers={"X-Error-Code": "ITEM_NOT_FOUND"})
+
+    db.remove_item_tag(item_id, tag.strip().lower(), user_id=user_id)
+
+    updated = db.get_item(item_id, user_id=user_id)
+    return {"success": True, "data": {"tags": updated.get("tags") or []}}
+
+
+# ---------------------------------------------------------------------------
+# Seasonal suggestions (Issue #26)
+# ---------------------------------------------------------------------------
+
+@router.get("/seasonal-suggestions", response_model=ApiResponse)
+async def get_seasonal_suggestions_endpoint(
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return seasonal rotation suggestions (items to archive / surface)."""
+    user_id = current_user["user_id"]
+    try:
+        from methods.closet_analysis import get_seasonal_suggestions
+        result = get_seasonal_suggestions(user_id=user_id, db=db)
+        return {"success": True, "data": result}
+    except Exception as e:
+        logger.error(f"[Closet] seasonal suggestions failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to get seasonal suggestions", headers={"X-Error-Code": "SEASONAL_SUGGESTIONS_FAILED"})

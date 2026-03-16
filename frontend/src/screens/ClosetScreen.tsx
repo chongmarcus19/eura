@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, Pressable, TextInput, ActivityIndicator, RefreshControl, Alert, KeyboardAvoidingView, Platform } from 'react-native';
 import { Image } from 'expo-image';
 import { ClosetSkeleton } from '../components/Skeleton';
@@ -209,7 +209,7 @@ export function ClosetScreen() {
     return filtered;
   };
 
-  const filteredItems = applyFilters(items);
+  const filteredItems = useMemo(() => applyFilters(items), [items, filterOptions, sortBy, activeTab]);
 
   const toggleFavorite = async (itemId: string) => {
     try {
@@ -362,16 +362,20 @@ export function ClosetScreen() {
         {/* Header */}
         <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }} className="px-4 py-3">
           <View className="flex-row items-center justify-between mb-4">
-            <TouchableOpacity 
+            <TouchableOpacity
               onPress={() => setSidebarVisible(true)}
               className="w-10 h-10 items-center justify-center rounded-full"
+              accessibilityRole="button"
+              accessibilityLabel="Open navigation menu"
             >
               <Menu color={colors.foreground} size={24} />
             </TouchableOpacity>
-            <Text style={{ color: colors.foreground }} className="text-xl font-semibold">Closet</Text>
+            <Text accessibilityRole="header" style={{ color: colors.foreground }} className="text-xl font-semibold">Closet</Text>
             <TouchableOpacity
               onPress={() => setShowFilterDialog(true)}
               className="w-10 h-10 items-center justify-center rounded-full"
+              accessibilityRole="button"
+              accessibilityLabel="Filter items"
             >
               <Filter color={colors.foreground} size={20} />
             </TouchableOpacity>
@@ -401,6 +405,9 @@ export function ClosetScreen() {
                       }));
                     }
                   }}
+                  accessibilityRole="tab"
+                  accessibilityLabel={tab.label}
+                  accessibilityState={{ selected: activeTab === tab.value }}
                   style={{
                     backgroundColor: activeTab === tab.value ? colors.primary : colors.secondary,
                   }}
@@ -423,6 +430,9 @@ export function ClosetScreen() {
           <View className="relative">
             <TouchableOpacity
               onPress={() => setShowSortDropdown(!showSortDropdown)}
+              accessibilityRole="button"
+              accessibilityLabel={`Sort by ${sortOptions.find((opt) => opt.value === sortBy)?.label || 'Sort by'}`}
+              accessibilityHint="Opens sort options"
               style={{
                 backgroundColor: colors.card,
                 borderWidth: 1,
@@ -454,6 +464,9 @@ export function ClosetScreen() {
                       setSortBy(option.value);
                       setShowSortDropdown(false);
                     }}
+                    accessibilityRole="menuitem"
+                    accessibilityLabel={option.label}
+                    accessibilityState={{ selected: sortBy === option.value }}
                     style={{
                       backgroundColor: sortBy === option.value ? colors.secondary : 'transparent',
                     }}
@@ -502,6 +515,8 @@ export function ClosetScreen() {
                 onPress={() => fetchItems()}
                 style={{ backgroundColor: colors.primary }}
                 className="mt-4 px-6 py-3 rounded-full"
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading closet items"
               >
                 <Text style={{ color: colors.primaryForeground }} className="font-medium">
                   Retry
@@ -528,12 +543,15 @@ export function ClosetScreen() {
               {filteredItems.map((item, index) => (
                 <Animated.View
                   key={item.id}
-                  entering={FadeIn.delay(index * 50)}
+                  entering={index < 10 ? FadeIn.delay(index * 50) : FadeIn}
                   className="w-[48%] mb-4"
                 >
                   <TouchableOpacity
                     onPress={() => handleItemPress(item)}
                     activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${item.name}, ${item.color}`}
+                    accessibilityHint="View item details"
                   >
                     <View
                       style={{ backgroundColor: colors.secondary }}
@@ -564,6 +582,8 @@ export function ClosetScreen() {
                     onPress={() => toggleFavorite(item.id)}
                     style={{ backgroundColor: colors.card }}
                     className="absolute top-3 right-3 p-2 rounded-full shadow-sm"
+                    accessibilityRole="button"
+                    accessibilityLabel={item.isFavorite ? `Remove ${item.name} from favorites` : `Add ${item.name} to favorites`}
                   >
                     <Heart
                       size={16}
@@ -590,6 +610,8 @@ export function ClosetScreen() {
             onPress={() => setShowAddDialog(true)}
             style={{ backgroundColor: colors.primary }}
             className="w-14 h-14 rounded-full items-center justify-center shadow-lg"
+            accessibilityRole="button"
+            accessibilityLabel="Add item to closet"
           >
             <Plus size={24} color={colors.primaryForeground} />
           </TouchableOpacity>
@@ -606,6 +628,9 @@ export function ClosetScreen() {
                   <TouchableOpacity
                     key={cat}
                     onPress={() => toggleFilterOption('categories', cat)}
+                    accessibilityRole="checkbox"
+                    accessibilityLabel={cat.charAt(0).toUpperCase() + cat.slice(1)}
+                    accessibilityState={{ checked: filterOptions.categories.includes(cat) }}
                     style={{
                       backgroundColor: filterOptions.categories.includes(cat)
                         ? colors.primary
@@ -635,6 +660,9 @@ export function ClosetScreen() {
                   <TouchableOpacity
                     key={col}
                     onPress={() => toggleFilterOption('colors', col)}
+                    accessibilityRole="checkbox"
+                    accessibilityLabel={col}
+                    accessibilityState={{ checked: filterOptions.colors.includes(col) }}
                     style={{
                       backgroundColor: filterOptions.colors.includes(col)
                         ? colors.primary
@@ -662,6 +690,9 @@ export function ClosetScreen() {
                 onPress={() =>
                   setFilterOptions((prev) => ({ ...prev, favoritesOnly: !prev.favoritesOnly }))
                 }
+                accessibilityRole="checkbox"
+                accessibilityLabel="Favorites only"
+                accessibilityState={{ checked: filterOptions.favoritesOnly }}
                 style={{
                   backgroundColor: filterOptions.favoritesOnly ? colors.primary : colors.secondary,
                 }}
@@ -693,6 +724,8 @@ export function ClosetScreen() {
                 }}
                 style={{ backgroundColor: colors.secondary }}
                 className="flex-1 p-4 rounded-xl items-center"
+                accessibilityRole="button"
+                accessibilityLabel="Clear all filters"
               >
                 <Text style={{ color: colors.foreground }} className="font-semibold">Clear All</Text>
               </TouchableOpacity>
@@ -700,6 +733,8 @@ export function ClosetScreen() {
                 onPress={() => setShowFilterDialog(false)}
                 style={{ backgroundColor: colors.primary }}
                 className="flex-1 p-4 rounded-xl items-center"
+                accessibilityRole="button"
+                accessibilityLabel="Apply filters"
               >
                 <Text style={{ color: colors.primaryForeground }} className="font-semibold">Apply</Text>
               </TouchableOpacity>
@@ -713,6 +748,9 @@ export function ClosetScreen() {
             {/* Image Selection */}
             <TouchableOpacity
               onPress={showImageOptions}
+              accessibilityRole="button"
+              accessibilityLabel={selectedImage ? 'Change photo' : 'Take or choose a photo'}
+              accessibilityHint="Opens camera or photo library to add a clothing photo"
               style={{
                 backgroundColor: colors.secondary,
                 borderWidth: 2,
@@ -768,7 +806,9 @@ export function ClosetScreen() {
             <TouchableOpacity
               onPress={handleAddItem}
               disabled={isAddingItem || !selectedImage}
-              style={{ 
+              accessibilityRole="button"
+              accessibilityLabel={isAddingItem ? 'Analyzing with AI' : 'Add to closet'}
+              style={{
                 backgroundColor: colors.primary,
                 opacity: isAddingItem || !selectedImage ? 0.6 : 1,
               }}
@@ -928,6 +968,8 @@ export function ClosetScreen() {
                         setIsEditingItem(false);
                         setEditedItem({ name: selectedItem.name, category: selectedItem.category, color: selectedItem.color });
                       }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Cancel editing"
                       style={{
                         backgroundColor: colors.secondary,
                       }}
@@ -940,6 +982,8 @@ export function ClosetScreen() {
                     <TouchableOpacity
                       onPress={handleSaveEdit}
                       disabled={isSavingEdit}
+                      accessibilityRole="button"
+                      accessibilityLabel={isSavingEdit ? 'Saving changes' : 'Save changes'}
                       style={{
                         backgroundColor: colors.primary,
                         opacity: isSavingEdit ? 0.6 : 1,
@@ -958,6 +1002,8 @@ export function ClosetScreen() {
                   <>
                     <TouchableOpacity
                       onPress={() => setIsEditingItem(true)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Edit item"
                       style={{
                         backgroundColor: colors.primary,
                       }}
@@ -970,6 +1016,8 @@ export function ClosetScreen() {
                     <TouchableOpacity
                       onPress={handleDeleteItem}
                       disabled={isDeletingItem}
+                      accessibilityRole="button"
+                      accessibilityLabel={isDeletingItem ? 'Deleting item' : 'Delete item'}
                       style={{
                         backgroundColor: colors.destructive,
                         opacity: isDeletingItem ? 0.6 : 1,

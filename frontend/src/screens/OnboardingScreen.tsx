@@ -190,10 +190,10 @@ export function OnboardingScreen() {
       <View className="flex-1" style={{ backgroundColor: colors.background }}>
         <SafeAreaView className="flex-1">
           <View className="flex-1 px-6 pt-8">
-            <TouchableOpacity onPress={() => setAuthMode('welcome')} className="mb-6">
+            <TouchableOpacity onPress={() => setAuthMode('welcome')} className="mb-6" accessibilityRole="button" accessibilityLabel="Go back">
               <ChevronLeft size={24} color={colors.foreground} />
             </TouchableOpacity>
-            <Text style={{ color: colors.foreground }} className="text-3xl font-semibold mb-2">Welcome back</Text>
+            <Text style={{ color: colors.foreground }} className="text-3xl font-semibold mb-2" accessibilityRole="header">Welcome back</Text>
             <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base mb-8">Sign in to continue</Text>
 
             <View className="gap-4">
@@ -222,6 +222,8 @@ export function OnboardingScreen() {
               onPress={handleForgotPassword}
               disabled={forgotLoading}
               className="mt-2 self-end"
+              accessibilityRole="button"
+              accessibilityLabel="Forgot password"
             >
               <Text style={{ color: colors.primary }} className="text-sm font-medium">
                 {forgotLoading ? 'Sending...' : 'Forgot Password?'}
@@ -233,6 +235,7 @@ export function OnboardingScreen() {
               className="mt-4 rounded-full h-12"
               style={{ backgroundColor: colors.primary }}
               disabled={authLoading}
+              accessibilityLabel={authLoading ? 'Signing in' : 'Sign in'}
             >
               {authLoading ? (
                 <ActivityIndicator color={colors.primaryForeground} />
@@ -241,7 +244,7 @@ export function OnboardingScreen() {
               )}
             </Button>
 
-            <TouchableOpacity onPress={() => setAuthMode('register')} className="mt-4">
+            <TouchableOpacity onPress={() => setAuthMode('register')} className="mt-4" accessibilityRole="link" accessibilityLabel="Don't have an account? Sign up">
               <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-center">
                 Don't have an account? <Text style={{ color: colors.primary }} className="font-medium">Sign up</Text>
               </Text>
@@ -257,10 +260,10 @@ export function OnboardingScreen() {
       <View className="flex-1" style={{ backgroundColor: colors.background }}>
         <SafeAreaView className="flex-1">
           <View className="flex-1 px-6 pt-8">
-            <TouchableOpacity onPress={() => setAuthMode('welcome')} className="mb-6">
+            <TouchableOpacity onPress={() => setAuthMode('welcome')} className="mb-6" accessibilityRole="button" accessibilityLabel="Go back">
               <ChevronLeft size={24} color={colors.foreground} />
             </TouchableOpacity>
-            <Text style={{ color: colors.foreground }} className="text-3xl font-semibold mb-2">Create account</Text>
+            <Text style={{ color: colors.foreground }} className="text-3xl font-semibold mb-2" accessibilityRole="header">Create account</Text>
             <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base mb-8">Join Eura to get started</Text>
 
             <View className="gap-4">
@@ -298,6 +301,7 @@ export function OnboardingScreen() {
               className="mt-8 rounded-full h-12"
               style={{ backgroundColor: colors.primary }}
               disabled={authLoading}
+              accessibilityLabel={authLoading ? 'Creating account' : 'Create account'}
             >
               {authLoading ? (
                 <ActivityIndicator color={colors.primaryForeground} />
@@ -306,7 +310,7 @@ export function OnboardingScreen() {
               )}
             </Button>
 
-            <TouchableOpacity onPress={() => setAuthMode('login')} className="mt-4">
+            <TouchableOpacity onPress={() => setAuthMode('login')} className="mt-4" accessibilityRole="link" accessibilityLabel="Already have an account? Sign in">
               <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-center">
                 Already have an account? <Text style={{ color: colors.primary }} className="font-medium">Sign in</Text>
               </Text>
@@ -328,7 +332,7 @@ export function OnboardingScreen() {
             <Animated.View entering={FadeIn.duration(800)} className="items-center mb-8">
               <MiraOrb size="lg" state="idle" />
             </Animated.View>
-            <Text style={{ color: colors.foreground }} className="text-4xl font-semibold text-center mb-3">
+            <Text style={{ color: colors.foreground }} className="text-4xl font-semibold text-center mb-3" accessibilityRole="header">
               Welcome to Eura
             </Text>
             <Text style={{ color: colors.foreground }} className="text-lg text-center mb-2">
@@ -343,6 +347,7 @@ export function OnboardingScreen() {
                 onPress={() => setAuthMode('login')}
                 className="rounded-full h-12"
                 style={{ backgroundColor: colors.primary }}
+                accessibilityLabel="Sign In"
               >
                 <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">Sign In</Text>
               </Button>
@@ -350,6 +355,7 @@ export function OnboardingScreen() {
                 onPress={() => setAuthMode('register')}
                 className="bg-transparent rounded-full h-12"
                 style={{ borderWidth: 2, borderColor: colors.primary }}
+                accessibilityLabel="Create Account"
               >
                 <Text style={{ color: colors.primary }} className="font-semibold text-base">Create Account</Text>
               </Button>
@@ -393,7 +399,7 @@ export function OnboardingScreen() {
     <View className="flex-1" style={{ backgroundColor: colors.background }}>
       {/* Progress Bar — only show during onboarding steps (1, 2, 3) */}
       {currentStep > 0 && (
-        <View className="flex-row h-1" style={{ backgroundColor: colors.secondary }}>
+        <View className="flex-row h-1" style={{ backgroundColor: colors.secondary }} accessibilityRole="progressbar" accessibilityLabel={`Step ${currentStep} of ${totalOnboardingSteps}`} accessibilityValue={{ min: 0, max: totalOnboardingSteps, now: currentStep }}>
           {Array.from({ length: totalOnboardingSteps }).map((_, i) => (
             <View
               key={i}

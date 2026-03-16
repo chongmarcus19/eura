@@ -146,12 +146,18 @@ export function MiraOrb({
     });
   };
 
+  const orbStateLabel = state === 'listening' ? 'Eura is listening' : state === 'thinking' ? 'Eura is thinking' : 'Eura voice assistant';
+  const orbHint = onPress ? (state === 'idle' ? 'Double tap to activate Eura' : 'Double tap to stop') : undefined;
+
   return (
     <Pressable
       onPress={onPress}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
       style={{ width: orbSize, height: orbSize }}
+      accessibilityRole="button"
+      accessibilityLabel={orbStateLabel}
+      accessibilityHint={orbHint}
     >
       <Animated.View
         style={[

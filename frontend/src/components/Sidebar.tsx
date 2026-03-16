@@ -94,6 +94,9 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
                   <TouchableOpacity
                     key={item.id}
                     onPress={() => handleNavigation(item.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${item.label}, ${item.description}`}
+                    accessibilityState={{ selected: isActive }}
                     style={{
                       minHeight: 80,
                       backgroundColor: isActive ? withAlpha(colors.primary, 0.13) : colors.secondary,
@@ -142,6 +145,8 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
           <Pressable
             style={{ flex: 1 }}
             onPress={onClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close sidebar"
           />
         </Animated.View>
       </View>

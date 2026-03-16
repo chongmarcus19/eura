@@ -27,7 +27,7 @@ from services.styling_profile.scoring import (
     score_taste_alignment,
     adjust_targets_with_dials,
 )
-from services.styling_profile.color_utils import colors_similar
+from services.styling_profile.color_utils import colors_similar, color_perceptual_similarity
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +42,84 @@ def _get_compat_db():
         from services.storage.closet_db import ClosetDatabase
         _COMPAT_DB = ClosetDatabase()
     return _COMPAT_DB
+
+# ── Embedding-based vibe matching (Issue #22) ────────────────────────────
+# Pre-compute FashionCLIP text embeddings for canonical vibe terms.
+# Loaded lazily on first use to avoid slowing startup.
+_CANONICAL_VIBES = [
+    'elegant', 'romantic', 'polished', 'casual', 'classic', 'sporty',
+    'edgy', 'bohemian', 'minimalist', 'cozy', 'colorful', 'vibrant',
+    'fun', 'bold', 'playful', 'chill', 'dressy', 'effortless', 'preppy',
+    'streetwear', 'chic', 'rugged', 'feminine', 'masculine', 'retro',
+    'glam', 'loungy', 'sophisticated', 'urban', 'artsy',
+]
+_VIBE_EMBEDDINGS: dict | None = None  # {vibe_name: np.ndarray(512,)}
+_VIBE_EXTRAS: dict = {}  # Non-canonical vibes cached on the fly (capped)
+_VIBE_EXTRAS_MAX = 200   # Cap non-canonical cache to prevent unbounded growth
+import threading as _threading
+_VIBE_LOCK = _threading.Lock()
+
+def _get_vibe_embeddings() -> dict | None:
+    """Lazily compute and cache FashionCLIP text embeddings for canonical vibes."""
+    global _VIBE_EMBEDDINGS
+    if _VIBE_EMBEDDINGS is not None:
+        return _VIBE_EMBEDDINGS
+    with _VIBE_LOCK:
+        if _VIBE_EMBEDDINGS is not None:
+            return _VIBE_EMBEDDINGS
+        try:
+            model, processor = load_fashionclip_model()
+            embeddings = {}
+            for vibe in _CANONICAL_VIBES:
+                emb = generate_text_embedding(f"{vibe} fashion style", model, processor)
+                embeddings[vibe] = emb / (np.linalg.norm(emb) + 1e-9)
+            _VIBE_EMBEDDINGS = embeddings
+            logger.info(f"[VIBE_EMBEDDINGS] Loaded {len(embeddings)} canonical vibe embeddings")
+            return _VIBE_EMBEDDINGS
+        except Exception as e:
+            logger.warning(f"[VIBE_EMBEDDINGS] Failed to load: {e}, falling back to synonym matching")
+            return None
+
+
+def vibe_embedding_similarity(vibe1: str, vibe2: str) -> float:
+    """Return 0-1 cosine similarity between two vibe terms using FashionCLIP embeddings.
+
+    Falls back to 0.0 if embeddings are unavailable.
+    """
+    v1 = vibe1.lower().strip()
+    v2 = vibe2.lower().strip()
+    if v1 == v2:
+        return 1.0
+
+    embeddings = _get_vibe_embeddings()
+    if embeddings is None:
+        return 0.0
+
+    emb1 = embeddings.get(v1) or _VIBE_EXTRAS.get(v1)
+    emb2 = embeddings.get(v2) or _VIBE_EXTRAS.get(v2)
+
+    # If either vibe isn't in canonical set, generate on the fly (capped)
+    if emb1 is None or emb2 is None:
+        try:
+            model, processor = load_fashionclip_model()
+            # Generate embeddings outside lock (slow ML inference)
+            if emb1 is None:
+                e = generate_text_embedding(f"{v1} fashion style", model, processor)
+                emb1 = e / (np.linalg.norm(e) + 1e-9)
+            if emb2 is None:
+                e = generate_text_embedding(f"{v2} fashion style", model, processor)
+                emb2 = e / (np.linalg.norm(e) + 1e-9)
+            # Only hold lock for dict mutation
+            with _VIBE_LOCK:
+                if v1 not in _VIBE_EXTRAS and len(_VIBE_EXTRAS) < _VIBE_EXTRAS_MAX:
+                    _VIBE_EXTRAS[v1] = emb1
+                if v2 not in _VIBE_EXTRAS and len(_VIBE_EXTRAS) < _VIBE_EXTRAS_MAX:
+                    _VIBE_EXTRAS[v2] = emb2
+        except Exception:
+            return 0.0
+
+    sim = float(np.dot(emb1, emb2))
+    return max(0.0, sim)  # Clamp negative similarities
 
 # Feature flags
 import os
@@ -59,7 +137,17 @@ VARIABILITY_TEMPERATURE = float(os.getenv('VARIABILITY_TEMPERATURE', '0.5'))
 
 # Phase 2 attach: minimum composite_score improvement required to add a suggested/optional item.
 # Prevents marginal items from being attached when they barely help.
-PHASE2_ATTACH_MIN_DELTA = float(os.getenv('PHASE2_ATTACH_MIN_DELTA', '0.03'))
+PHASE2_ATTACH_MIN_DELTA = float(os.getenv('PHASE2_ATTACH_MIN_DELTA', '0.06'))
+# Category-specific attachment thresholds (accessories need higher delta to justify inclusion)
+PHASE2_CATEGORY_DELTAS = {
+    'accent': 0.08,     # Accessories must meaningfully improve the outfit
+    'feet': 0.05,       # Footwear is important but lower bar
+    'mid': 0.05,        # Mid-layers (cardigans, vests)
+    'outer': 0.05,      # Outerwear
+    'base': 0.06,       # Base layers (t-shirts, shirts)
+    'bottom': 0.06,     # Bottoms (pants, skirts)
+    'under': 0.04,      # Undergarments — low bar
+}
 # Optional: Set seed for reproducible debugging (e.g., VARIABILITY_SEED=42)
 VARIABILITY_SEED = os.getenv('VARIABILITY_SEED')
 if VARIABILITY_SEED:
@@ -67,13 +155,15 @@ if VARIABILITY_SEED:
     random.seed(int(VARIABILITY_SEED))
     logger.info(f"[VARIABILITY] Debug seed set: {VARIABILITY_SEED}")
 
-# SCORING MODEL: Which OpenAI model to use for outfit scoring (Call #1 target inference + Call #2 batch scoring).
+# TARGET MODEL: Used for target inference (Call #1) — the pipeline foundation.
+# Stronger model here because wrong targets cascade into bad outfits.
+OUTFIT_TARGET_MODEL = os.getenv('OUTFIT_TARGET_MODEL', 'gpt-4o')
+# SCORING MODEL: Used for batch scoring (Call #2) — cost-sensitive, many calls per generation.
 # Default gpt-4o-mini validated via regression harness (100% winner agreement with gpt-4o).
-# Set to "gpt-4o" to revert without a deploy.
 OUTFIT_SCORING_MODEL = os.getenv('OUTFIT_SCORING_MODEL', 'gpt-4o-mini')
 
 # STYLING PROFILE: Use style dials, color palette, and fit preferences in scoring (Phase 2)
-USE_STYLING_PROFILE = os.getenv('USE_STYLING_PROFILE', 'false').lower() == 'true'
+USE_STYLING_PROFILE = os.getenv('USE_STYLING_PROFILE', 'true').lower() == 'true'
 if USE_STYLING_PROFILE:
     logger.info("[STYLING_PROFILE] Feature enabled: outfit generation will use style dials, color palette, and fit preferences")
 
@@ -108,15 +198,63 @@ for _profile_name, _weights in OCCASION_WEIGHT_PROFILES.items():
     assert abs(_total - 1.0) < 1e-6, f"Weight profile '{_profile_name}' sums to {_total}, must be 1.0"
 
 
+def blend_weight_profiles(profiles: List[tuple]) -> Dict[str, float]:
+    """Blend multiple weight profiles by confidence.
+
+    Args:
+        profiles: List of (profile_name, confidence) tuples where confidence is 0-1.
+
+    Returns:
+        Blended weight dict summing to 1.0.
+    """
+    if not profiles:
+        return OCCASION_WEIGHT_PROFILES["default"].copy()
+
+    keys = list(OCCASION_WEIGHT_PROFILES["default"].keys())
+    blended = {k: 0.0 for k in keys}
+    total_weight = sum(conf for _, conf in profiles)
+
+    if total_weight < 1e-6:
+        return OCCASION_WEIGHT_PROFILES["default"].copy()
+
+    for profile_name, confidence in profiles:
+        profile = OCCASION_WEIGHT_PROFILES.get(profile_name, OCCASION_WEIGHT_PROFILES["default"])
+        norm_conf = confidence / total_weight
+        for k in keys:
+            blended[k] += profile[k] * norm_conf
+
+    return blended
+
+
 def get_occasion_weight_profile(occasion: str) -> Dict[str, float]:
-    """Resolve occasion string to a weight profile. Returns default if no match."""
+    """Resolve occasion string to a weight profile, blending when multiple profiles match."""
     occasion_lower = occasion.lower()
+
+    matched_profiles = []
     for keyword, profile_name in OCCASION_TO_PROFILE.items():
         if keyword in occasion_lower:
-            logger.debug(f"[WEIGHTS] Occasion '{occasion}' matched keyword '{keyword}' -> profile '{profile_name}'")
-            return OCCASION_WEIGHT_PROFILES[profile_name].copy()
-    logger.debug(f"[WEIGHTS] Occasion '{occasion}' no keyword match -> default profile")
-    return OCCASION_WEIGHT_PROFILES["default"].copy()
+            matched_profiles.append((profile_name, 1.0))
+
+    # Deduplicate profile names (keep highest confidence)
+    seen = {}
+    for name, conf in matched_profiles:
+        if name not in seen or conf > seen[name]:
+            seen[name] = conf
+    unique_profiles = [(name, conf) for name, conf in seen.items()]
+
+    if not unique_profiles:
+        logger.debug(f"[WEIGHTS] Occasion '{occasion}' no keyword match -> default profile")
+        return OCCASION_WEIGHT_PROFILES["default"].copy()
+
+    if len(unique_profiles) == 1:
+        profile_name = unique_profiles[0][0]
+        logger.debug(f"[WEIGHTS] Occasion '{occasion}' -> single profile '{profile_name}'")
+        return OCCASION_WEIGHT_PROFILES[profile_name].copy()
+
+    blended = blend_weight_profiles(unique_profiles)
+    profile_names = [p[0] for p in unique_profiles]
+    logger.debug(f"[WEIGHTS] Occasion '{occasion}' -> blended profiles {profile_names}")
+    return blended
 
 
 # Occasion → preferred clothing styles for semantic pool injection
@@ -185,6 +323,47 @@ def weighted_sample(
     # Sample without replacement using numpy
     indices = np.random.choice(len(candidates), size=k, replace=False, p=probs)
     return [candidates[i] for i in indices]
+
+
+def compute_adaptive_half_life(recent_outfits: List[Dict]) -> float:
+    """Compute adaptive recency half-life based on user's generation frequency.
+
+    Daily users get a shorter half-life (~2 days) so items rotate faster.
+    Weekly users get a longer half-life (~5-7 days) to avoid penalizing their small set.
+    Falls back to 3.0 if insufficient data (< 3 outfits).
+
+    Returns: half-life in days, clamped to [1.5, 7.0].
+    """
+    if len(recent_outfits) < 3:
+        return 3.0
+
+    dates = []
+    for outfit in recent_outfits:
+        created_at = outfit.get('created_at')
+        if not created_at:
+            continue
+        if isinstance(created_at, str):
+            try:
+                created_at = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
+            except (ValueError, TypeError):
+                continue
+        if hasattr(created_at, 'replace'):
+            created_at = created_at.replace(tzinfo=None)
+        dates.append(created_at)
+
+    if len(dates) < 3:
+        return 3.0
+
+    dates.sort(reverse=True)
+    intervals = [(dates[i] - dates[i + 1]).total_seconds() / 86400
+                 for i in range(min(len(dates) - 1, 10))]
+
+    if not intervals:
+        return 3.0
+
+    avg_interval = sum(intervals) / len(intervals)
+    half_life = max(1.5, min(7.0, avg_interval * 1.5))
+    return round(half_life, 1)
 
 
 def calculate_item_recency_penalty(
@@ -655,7 +834,7 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
     # Instrumentation: optional tiktoken for token counting
     try:
         import tiktoken as _tiktoken
-        _enc = _tiktoken.encoding_for_model(OUTFIT_SCORING_MODEL)
+        _enc = _tiktoken.encoding_for_model(OUTFIT_TARGET_MODEL)
     except Exception:
         _tiktoken = None
         _enc = None
@@ -666,14 +845,14 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
 
         _input_tokens = len(_enc.encode(full_prompt)) if _enc else len(full_prompt) // 4
 
-        _call1_model = OUTFIT_SCORING_MODEL
+        _call1_model = OUTFIT_TARGET_MODEL
         _call1_start = _time.time()
 
         result = llm_client.analyze_with_text(
             prompt=full_prompt,
             max_tokens=300,
             temperature=0.3,  # Low temperature for consistent structured output
-            model=_call1_model,  # Structured extraction — mini is sufficient
+            model=_call1_model,  # Target inference — use stronger model for pipeline foundation
         )
 
         _call1_elapsed = _time.time() - _call1_start
@@ -883,43 +1062,66 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
     
     target_vibes = set(v.lower() for v in targets.get('target_vibes', []))
     if target_vibes:
-        # Expand vibes with synonyms for better matching
-        vibe_synonyms = {
-            'elegant': {'elegant', 'sophisticated', 'refined', 'classy', 'chic'},
-            'romantic': {'romantic', 'elegant', 'feminine', 'soft', 'delicate'},
-            'polished': {'polished', 'sophisticated', 'put-together', 'refined', 'classic'},
-            'casual': {'casual', 'relaxed', 'everyday', 'laid-back', 'comfortable'},
-            'classic': {'classic', 'timeless', 'traditional', 'elegant', 'sophisticated'},
-            'sporty': {'sporty', 'athletic', 'activewear', 'gym', 'workout'},
-            'edgy': {'edgy', 'bold', 'streetwear', 'urban', 'statement'},
-            'bohemian': {'bohemian', 'boho', 'artsy', 'eclectic', 'free-spirited'},
-            'minimalist': {'minimalist', 'minimal', 'clean', 'simple', 'understated'},
-            'cozy': {'cozy', 'comfortable', 'warm', 'soft', 'relaxed'},
-            # Colorful/vibrant vibes
-            'colorful': {'colorful', 'vibrant', 'bold', 'playful', 'fun', 'bright', 'multicolor'},
-            'vibrant': {'vibrant', 'colorful', 'bold', 'bright', 'playful', 'fun', 'lively'},
-            'fun': {'fun', 'playful', 'colorful', 'bold', 'quirky', 'whimsical'},
-            'bold': {'bold', 'statement', 'vibrant', 'colorful', 'edgy', 'striking'},
-            'playful': {'playful', 'fun', 'quirky', 'colorful', 'whimsical', 'bold'},
-        }
-        
-        # Expand target vibes with synonyms
-        expanded_targets = set()
-        for vibe in target_vibes:
-            expanded_targets.add(vibe)
-            if vibe in vibe_synonyms:
-                expanded_targets.update(vibe_synonyms[vibe])
-        
-        # Also expand item vibes
-        expanded_item_vibes = set()
-        for vibe in item_vibes:
-            expanded_item_vibes.add(vibe)
-            if vibe in vibe_synonyms:
-                expanded_item_vibes.update(vibe_synonyms[vibe])
-        
-        vibe_overlap = len(expanded_item_vibes & expanded_targets)
-        # Score based on overlap with expanded sets
-        vibe_score = min(1.0, vibe_overlap / max(1, len(target_vibes)))
+        # Embedding-based vibe matching (Issue #22): use FashionCLIP cosine
+        # similarity between vibe terms for richer semantic matching.
+        # Falls back to synonym expansion if embeddings are unavailable.
+        vibe_embeddings = _get_vibe_embeddings()
+
+        if vibe_embeddings is not None:
+            # Embedding path: for each target vibe, find best-matching item vibe
+            VIBE_MATCH_THRESHOLD = 0.7
+            matched_targets = 0
+            for tv in target_vibes:
+                best_sim = 0.0
+                for iv in item_vibes:
+                    sim = vibe_embedding_similarity(tv, iv)
+                    best_sim = max(best_sim, sim)
+                if best_sim >= VIBE_MATCH_THRESHOLD:
+                    matched_targets += 1
+            vibe_score = min(1.0, matched_targets / max(1, len(target_vibes)))
+        else:
+            # Fallback: synonym expansion
+            vibe_synonyms = {
+                'elegant': {'elegant', 'sophisticated', 'refined', 'classy', 'chic'},
+                'romantic': {'romantic', 'elegant', 'feminine', 'soft', 'delicate'},
+                'polished': {'polished', 'sophisticated', 'put-together', 'refined', 'classic'},
+                'casual': {'casual', 'relaxed', 'everyday', 'laid-back', 'comfortable'},
+                'classic': {'classic', 'timeless', 'traditional', 'elegant', 'sophisticated'},
+                'sporty': {'sporty', 'athletic', 'activewear', 'gym', 'workout'},
+                'edgy': {'edgy', 'bold', 'streetwear', 'urban', 'statement'},
+                'bohemian': {'bohemian', 'boho', 'artsy', 'eclectic', 'free-spirited'},
+                'minimalist': {'minimalist', 'minimal', 'clean', 'simple', 'understated'},
+                'cozy': {'cozy', 'comfortable', 'warm', 'soft', 'relaxed'},
+                'colorful': {'colorful', 'vibrant', 'bold', 'playful', 'fun', 'bright'},
+                'vibrant': {'vibrant', 'colorful', 'bold', 'bright', 'playful', 'fun'},
+                'fun': {'fun', 'playful', 'colorful', 'bold', 'quirky', 'whimsical'},
+                'bold': {'bold', 'statement', 'vibrant', 'colorful', 'edgy', 'striking'},
+                'playful': {'playful', 'fun', 'quirky', 'colorful', 'whimsical', 'bold'},
+                'chill': {'chill', 'casual', 'relaxed', 'laid-back', 'comfortable', 'easy'},
+                'dressy': {'dressy', 'formal', 'elegant', 'polished', 'sophisticated'},
+                'effortless': {'effortless', 'casual', 'minimal', 'clean', 'relaxed'},
+                'preppy': {'preppy', 'classic', 'polished', 'collegiate', 'clean-cut'},
+                'streetwear': {'streetwear', 'urban', 'edgy', 'bold', 'casual'},
+                'chic': {'chic', 'elegant', 'sophisticated', 'polished', 'refined'},
+                'rugged': {'rugged', 'outdoorsy', 'tough', 'utility', 'durable'},
+                'feminine': {'feminine', 'soft', 'delicate', 'romantic', 'graceful'},
+                'masculine': {'masculine', 'structured', 'strong', 'tailored', 'sharp'},
+                'retro': {'retro', 'vintage', 'throwback', 'nostalgic', 'classic'},
+                'glam': {'glam', 'glamorous', 'luxe', 'dressy', 'sparkly', 'statement'},
+                'loungy': {'loungy', 'cozy', 'comfortable', 'relaxed', 'soft', 'casual'},
+            }
+            expanded_targets = set()
+            for vibe in target_vibes:
+                expanded_targets.add(vibe)
+                if vibe in vibe_synonyms:
+                    expanded_targets.update(vibe_synonyms[vibe])
+            expanded_item_vibes = set()
+            for vibe in item_vibes:
+                expanded_item_vibes.add(vibe)
+                if vibe in vibe_synonyms:
+                    expanded_item_vibes.update(vibe_synonyms[vibe])
+            vibe_overlap = len(expanded_item_vibes & expanded_targets)
+            vibe_score = min(1.0, vibe_overlap / max(1, len(target_vibes)))
         
         # PENALTY: Incompatible vibes (e.g., sporty item for romantic occasion)
         sporty_vibes = {'sporty', 'athletic', 'gym', 'workout', 'activewear'}
@@ -961,17 +1163,27 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
             if primary_target_color:
                 if primary_target_color in item_color or item_color in primary_target_color:
                     palette_score = 1.0  # Perfect match to primary color
-                elif colors_similar(item_color, primary_target_color):
-                    palette_score = 0.9  # Close match to primary color
-            
+                else:
+                    # Use perceptual color distance for nuanced matching
+                    psim = color_perceptual_similarity(item_color, primary_target_color)
+                    if psim >= 0.85:
+                        palette_score = 0.9   # Very close perceptually
+                    elif psim >= 0.65:
+                        palette_score = 0.7   # Same family, moderate distance
+                    elif psim >= 0.5:
+                        palette_score = 0.4   # Distant but related
+
             # If not primary, check other colors in palette (lower score)
             if palette_score < 0.5:
                 for target_color in target_palette[1:]:  # Skip primary, check secondary colors
                     if target_color in item_color or item_color in target_color:
                         palette_score = 0.6  # Match to secondary palette color
                         break
-                    if not strict_color_match and colors_similar(item_color, target_color):
-                        palette_score = max(palette_score, 0.5)
+                    psim = color_perceptual_similarity(item_color, target_color)
+                    if psim >= 0.7:
+                        palette_score = max(palette_score, 0.55)
+                    elif not strict_color_match and psim >= 0.5:
+                        palette_score = max(palette_score, 0.4)
         
         # Bonus for secondary color match
         if item_color_secondary and item_color_secondary not in ['none', 'unknown']:
@@ -1079,37 +1291,36 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
     # 5. Weather appropriateness (critical for warm/cold outfit requests)
     weather_score = 0.5  # Neutral default
     target_weather = targets.get('weather', 'Mild')
-    
-    # Determine item warmth from base_type and display_name
+
+    # Determine item warmth — prefer explicit warmth_rating (1-10) from semantic_data,
+    # fall back to keyword-based estimation for items analyzed before this field existed.
     item_base_type = semantic.get('base_type', '').lower()
     item_display_name = semantic.get('display_name', '').lower()
     item_category = item.get('category', '').lower()
-    
-    # Classify item warmth level
-    warm_items = {'jacket', 'coat', 'sweater', 'hoodie', 'cardigan', 'blazer', 'fleece', 'parka', 'pullover', 'knit', 'wool', 'leather jacket'}
-    cool_items = {'t-shirt', 'tee', 'tank', 'shorts', 'short sleeve', 'sleeveless', 'linen', 'sandals'}
-    
-    item_is_warm = any(w in item_base_type or w in item_display_name for w in warm_items)
-    item_is_cool = any(c in item_base_type or c in item_display_name for c in cool_items)
-    
-    if target_weather in ['Cold', 'Cool']:
-        # Want warm items, penalize cool items
-        if item_is_warm:
-            weather_score = 1.0
-        elif item_is_cool:
-            weather_score = 0.1  # Strong penalty for t-shirts/shorts in cold weather
+
+    item_warmth = semantic.get('warmth_rating')
+    if item_warmth is None:
+        # Legacy fallback: estimate warmth from keywords
+        warm_keywords = {'jacket', 'coat', 'sweater', 'hoodie', 'cardigan', 'blazer', 'fleece', 'parka', 'pullover', 'knit', 'wool', 'leather jacket'}
+        cool_keywords = {'t-shirt', 'tee', 'tank', 'shorts', 'short sleeve', 'sleeveless', 'linen', 'sandals'}
+        is_warm = any(w in item_base_type or w in item_display_name for w in warm_keywords)
+        is_cool = any(c in item_base_type or c in item_display_name for c in cool_keywords)
+        if is_warm:
+            item_warmth = 7
+        elif is_cool:
+            item_warmth = 2
         else:
-            weather_score = 0.5  # Neutral items like dress pants
-    elif target_weather in ['Hot', 'Warm']:
-        # Want cool/light items, penalize heavy items
-        if item_is_cool:
-            weather_score = 1.0
-        elif item_is_warm:
-            weather_score = 0.2  # Penalty for jackets in hot weather
-        else:
-            weather_score = 0.5
-    else:
-        weather_score = 0.5  # Mild weather - anything goes
+            item_warmth = 5  # Neutral
+
+    # Map target weather to ideal warmth range
+    WEATHER_TARGET_WARMTH = {
+        'Cold': 8, 'Cool': 6, 'Mild': 5, 'Warm': 3, 'Hot': 1,
+    }
+    target_warmth = WEATHER_TARGET_WARMTH.get(target_weather, 5)
+
+    # Continuous weather scoring: score decreases with distance from ideal warmth
+    warmth_distance = abs(item_warmth - target_warmth)
+    weather_score = max(0.05, 1.0 - warmth_distance / 8.0)
     
     # Composite score (weighted average)
     # Start with occasion-aware base weights
@@ -1427,6 +1638,30 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
         coherence_score -= 0.3  # Two+ bold colors fighting for attention
     if bold_pattern_count >= 2:
         coherence_score -= 0.3  # Two+ bold patterns fighting for attention
+
+    # Silhouette balance: check proportion harmony between top and bottom fits
+    top_fit = None
+    bottom_fit = None
+    for item in outfit_items:
+        sd = item.get('semantic_data', {})
+        fit = (sd.get('fit') or '').lower()
+        layer = (item.get('layer_position') or '').lower()
+        cat = (item.get('category') or '').lower()
+        if layer in ('base', 'mid', 'outer') or cat in ('top', 'tops'):
+            top_fit = top_fit or fit
+        elif layer in ('bottom',) or cat in ('pants', 'skirt', 'shorts', 'bottoms'):
+            bottom_fit = bottom_fit or fit
+
+    if not top_fit or not bottom_fit:
+        logger.debug(f"[SILHOUETTE] Skipped balance check — top_fit={top_fit!r}, bottom_fit={bottom_fit!r}")
+    if top_fit and bottom_fit:
+        loose_fits = {'loose', 'oversized', 'relaxed', 'wide'}
+        fitted_fits = {'slim', 'fitted', 'skinny', 'tailored', 'athletic'}
+        top_loose = top_fit in loose_fits
+        bottom_loose = bottom_fit in loose_fits
+        # Oversized top + oversized bottom = silhouette imbalance
+        if top_loose and bottom_loose:
+            coherence_score -= 0.25
 
     coherence_score = max(0.0, coherence_score)
     
@@ -2531,12 +2766,16 @@ def merge_and_score_candidates(
     targets: Dict,
     excluded_ids: Optional[List[str]] = None,
     user_profile: Optional[Dict] = None,
+    outcome_item_scores: Optional[Dict[str, float]] = None,
 ) -> List[Dict]:
     """
     Union and dedup CLIP + semantic candidates, then score each against targets.
 
     CLIP candidates take priority; semantic-only items receive median CLIP similarity
     so they compete fairly on target alignment without a similarity advantage.
+
+    If outcome_item_scores is provided, items from 'wore' outfits get a boost
+    and items from 'rejected' outfits get a penalty on their composite score.
 
     Returns list sorted by composite_score descending.
     """
@@ -2562,7 +2801,17 @@ def merge_and_score_candidates(
         ts = score_item_against_targets(item, targets, up)
         item['target_score'] = ts
         sim = item.get('similarity', 0.5)
-        item['composite_score'] = round((0.2 * sim) + (0.8 * ts['composite_score']), 4)
+        base_composite = (0.2 * sim) + (0.8 * ts['composite_score'])
+
+        # Apply outcome feedback adjustment (wore = boost, rejected = penalty)
+        if outcome_item_scores:
+            iid = str(item.get('item_id', ''))
+            outcome_adj = outcome_item_scores.get(iid, 0.0)
+            base_composite += outcome_adj
+            if outcome_adj != 0.0:
+                item['_outcome_adjustment'] = outcome_adj
+
+        item['composite_score'] = round(max(0.0, min(1.0, base_composite)), 4)
 
     candidates.sort(key=lambda x: x.get('composite_score', 0.0), reverse=True)
     return candidates
@@ -2578,6 +2827,7 @@ def get_candidates_for_layer(
     item_types: Optional[List[str]] = None,
     user_profile: Optional[Dict] = None,
     locked_items: Optional[Dict] = None,
+    outcome_item_scores: Optional[Dict[str, float]] = None,
 ) -> List[Dict]:
     """
     Retrieve and score candidate items for a specific layer slot.
@@ -2640,6 +2890,7 @@ def get_candidates_for_layer(
         clip_candidates, semantic_candidates, targets,
         excluded_ids=excluded_item_ids,
         user_profile=user_profile,
+        outcome_item_scores=outcome_item_scores,
     )
 
     # ---- Compatibility graph boost (applied when anchor items are locked) ----
@@ -2846,6 +3097,7 @@ def get_flex_candidates(
     targets: Dict,
     reference_embedding: Optional[List] = None,
     user_profile: Optional[Dict] = None,
+    outcome_item_scores: Optional[Dict[str, float]] = None,
 ) -> List[Dict]:
     """
     Find items from adjacent layer positions that can flex into target_slot.
@@ -2891,6 +3143,7 @@ def get_flex_candidates(
             reference_embedding=reference_embedding,
             top_k=5,
             user_profile=user_profile,
+            outcome_item_scores=outcome_item_scores,
         )
         for item in pool:
             # Skip NO_FLEX item types
@@ -3088,7 +3341,16 @@ def create_outfit(
     
     logger.info(f"[USER:{user_id[:8]}] Targets: formality={targets['target_formality']}, "
                f"vibes={targets['target_vibes']}, palette={targets['target_palette']}")
-    
+
+    # Step 1.4: Load outcome-based item scoring adjustments (wore = boost, rejected = penalty)
+    outcome_item_scores = {}
+    try:
+        outcome_item_scores = db.get_item_outcome_scores(user_id, lookback_days=30)
+        if outcome_item_scores:
+            logger.info(f"[USER:{user_id[:8]}] Loaded outcome scores for {len(outcome_item_scores)} items")
+    except Exception as e:
+        logger.warning(f"[USER:{user_id[:8]}] Failed to load outcome scores: {e}")
+
     # Step 1.5: Auto-anchor determination (decides category only, no item selection yet)
     auto_anchor = False
     anchor_reason = None
@@ -3422,6 +3684,7 @@ def create_outfit(
             top_k=10 + len(excluded_item_ids or []),
             excluded_item_ids=excluded_item_ids,
             user_profile=user_profile,
+            outcome_item_scores=outcome_item_scores,
         )
 
         # Annotate with anchor-type / boldness for direction-based filtering
@@ -3446,13 +3709,14 @@ def create_outfit(
                 _item['composite_score'] = round(_item.get('composite_score', 0.5) + 0.25 * _item['tension_score'], 4)
             pool.sort(key=lambda x: x.get('composite_score', 0.0), reverse=True)
 
-        # Variability: apply recency penalty to composite_score
+        # Variability: apply recency penalty with adaptive half-life
         if USE_OUTFIT_VARIABILITY and recent_outfit_item_ids:
+            _adaptive_hl = compute_adaptive_half_life(user_outfits)
             for _item in pool:
                 _penalty = calculate_item_recency_penalty(
                     _item.get('item_id', ''),
                     user_outfits,
-                    half_life_days=3.0,
+                    half_life_days=_adaptive_hl,
                     max_penalty=0.15,
                 )
                 if _penalty > 0:
@@ -3463,7 +3727,7 @@ def create_outfit(
         # Gap recovery: if pool empty, try flex candidates from adjacent slots
         if not pool:
             logger.warning(f"[GAP] No candidates for slot '{_slot}' — trying flex recovery")
-            pool = get_flex_candidates(user_id, _slot, targets, reference_embedding, user_profile)
+            pool = get_flex_candidates(user_id, _slot, targets, reference_embedding, user_profile, outcome_item_scores=outcome_item_scores)
             if not pool:
                 logger.warning(f"[GAP] Slot '{_slot}' unresolvable — outfit may be missing this layer")
 
@@ -3584,7 +3848,9 @@ def create_outfit(
         for _slot in _attach_slots:
             slot_pool = layer_candidates.get(_slot, [])
             best_addon: Optional[Dict] = None
-            best_addon_score: float = current_score + PHASE2_ATTACH_MIN_DELTA
+            # Use category-specific delta threshold (accessories need higher bar)
+            slot_delta = PHASE2_CATEGORY_DELTAS.get(_slot, PHASE2_ATTACH_MIN_DELTA)
+            best_addon_score: float = current_score + slot_delta
             for _addon in slot_pool:
                 # Skip if this item's actual layer_position is already in the outfit
                 # (can happen when flex recovery returns items from an adjacent slot)
@@ -4195,9 +4461,34 @@ def create_outfit_options(
         scored_outfits = [o for o in scored_outfits if o.get('final_score', 0) >= min_score]
         logger.info(f"Filtered to {len(scored_outfits)} outfits with score >= {min_score}")
     
-    # Step 9: Sort by final score and return top num_options
+    # Step 9: Sort by final score, then select diverse top options
     scored_outfits.sort(key=lambda x: x.get('final_score', 0), reverse=True)
-    final_options = scored_outfits[:num_options]
+
+    # Diversity filter: ensure selected outfits differ meaningfully (Jaccard < 0.4)
+    final_options = []
+    for outfit in scored_outfits:
+        if len(final_options) >= num_options:
+            break
+        outfit_item_ids = {str(i.get('item_id', '')) for i in outfit.get('items', [])}
+        too_similar = False
+        for selected in final_options:
+            selected_ids = {str(i.get('item_id', '')) for i in selected.get('items', [])}
+            intersection = outfit_item_ids & selected_ids
+            union = outfit_item_ids | selected_ids
+            jaccard = len(intersection) / max(1, len(union))
+            if jaccard > 0.4:
+                too_similar = True
+                break
+        if not too_similar:
+            final_options.append(outfit)
+
+    # If diversity filter was too strict, fill remaining slots with best available
+    if len(final_options) < num_options:
+        for outfit in scored_outfits:
+            if outfit not in final_options:
+                final_options.append(outfit)
+            if len(final_options) >= num_options:
+                break
 
     # Attach gap signals to each option
     _opt_gaps = build_gaps_detected(

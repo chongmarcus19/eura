@@ -39,6 +39,8 @@ export function Dialog({
         onPress={onClose}
       >
         <Pressable
+          accessibilityRole="none"
+          accessibilityViewIsModal={true}
           className={cn(
             'w-11/12 max-w-lg rounded-3xl p-8 shadow-2xl',
             className
@@ -53,7 +55,7 @@ export function Dialog({
           <View className="flex-row items-center justify-between mb-4">
             <View className="flex-1">
               {title && (
-                <Text style={{ color: colors.popoverForeground }} className="text-2xl font-medium">
+                <Text accessibilityRole="header" style={{ color: colors.popoverForeground }} className="text-2xl font-medium">
                   {title}
                 </Text>
               )}
@@ -61,6 +63,8 @@ export function Dialog({
             {showCloseButton && (
               <TouchableOpacity
                 onPress={onClose}
+                accessibilityRole="button"
+                accessibilityLabel="Close dialog"
                 className="ml-2 p-2"
               >
                 <X size={24} color={colors.popoverForeground} />
