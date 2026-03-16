@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { View, FlatList, TouchableOpacity, Text, StyleSheet } from 'react-native';
+import { View, FlatList, TouchableOpacity, Text, StyleSheet, Modal, Dimensions, Pressable } from 'react-native';
 import { Image } from 'expo-image';
-import { X, ShoppingBag, ChevronUp, MessageCircle } from 'lucide-react-native';
+import { X, ShoppingBag, ChevronUp, MessageCircle, Trash2 } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from 'react-native-reanimated';
 import { GradeBadge } from './GradeBadge';
 import type { CapturedPhoto } from '../hooks/useAddMode';
 
 const MAX_PHOTOS = 10;
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const PREVIEW_SIZE = SCREEN_WIDTH * 0.8;
 
 interface PhotoFilmstripProps {
   photos: CapturedPhoto[];
@@ -19,6 +21,7 @@ interface PhotoFilmstripProps {
 
 export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, onClear, isAutoStable }: PhotoFilmstripProps) {
   const [expanded, setExpanded] = useState(false);
+  const [previewPhoto, setPreviewPhoto] = useState<CapturedPhoto | null>(null);
 
   // Auto-collapse when all photos are removed
   useEffect(() => {
@@ -26,6 +29,13 @@ export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, on
       setExpanded(false);
     }
   }, [photos.length]);
+
+  // Dismiss preview if the photo was removed
+  useEffect(() => {
+    if (previewPhoto && !photos.find(p => p.id === previewPhoto.id)) {
+      setPreviewPhoto(null);
+    }
+  }, [photos, previewPhoto]);
 
   if (photos.length === 0) return null;
 
@@ -55,70 +65,120 @@ export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, on
 
   // Expanded: floating panel
   return (
-    <Animated.View
-      entering={SlideInDown.duration(250).springify().damping(18)}
-      exiting={SlideOutDown.duration(200)}
-      style={styles.panel}
-    >
-      {/* Header */}
-      <View style={styles.panelHeader}>
-        <Text style={styles.counter}>{photos.length}/{MAX_PHOTOS}</Text>
-        <View style={styles.headerActions}>
-          <TouchableOpacity onPress={onClear} style={styles.clearButton}>
-            <Text style={styles.clearText}>Clear</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setExpanded(false)} style={styles.collapseButton}>
-            <ChevronUp color="#F7F6F3" size={14} />
-          </TouchableOpacity>
+    <>
+      <Animated.View
+        entering={SlideInDown.duration(250).springify().damping(18)}
+        exiting={SlideOutDown.duration(200)}
+        style={styles.panel}
+      >
+        {/* Header */}
+        <View style={styles.panelHeader}>
+          <Text style={styles.counter}>{photos.length}/{MAX_PHOTOS}</Text>
+          <View style={styles.headerActions}>
+            <TouchableOpacity onPress={onClear} style={styles.clearButton}>
+              <Text style={styles.clearText}>Clear</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setExpanded(false)} style={styles.collapseButton}>
+              <ChevronUp color="#F7F6F3" size={14} />
+            </TouchableOpacity>
+          </View>
         </View>
-      </View>
 
-      {/* Filmstrip */}
-      <FlatList
-        data={photos}
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.filmstrip}
-        renderItem={({ item }) => (
-          <View style={styles.thumbnailWrapper}>
-            <View style={styles.thumbnailContainer}>
-              <Image source={{ uri: item.uri }} style={styles.thumbnail} />
-              <GradeBadge
-                tier={item.gradeTier}
-                label={item.gradeLabel}
-                isGrading={item.isGrading}
-              />
+        {/* Filmstrip */}
+        <FlatList
+          data={photos}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.filmstrip}
+          renderItem={({ item }) => (
+            <View style={styles.thumbnailWrapper}>
               <TouchableOpacity
-                onPress={() => onRemovePhoto(item.id)}
-                style={styles.removeButton}
+                onPress={() => setPreviewPhoto(item)}
+                activeOpacity={0.7}
+                style={styles.thumbnailContainer}
               >
-                <X color="#F7F6F3" size={10} />
+                <Image source={{ uri: item.uri }} style={styles.thumbnail} />
+                <GradeBadge
+                  tier={item.gradeTier}
+                  label={item.gradeLabel}
+                  isGrading={item.isGrading}
+                />
+                <TouchableOpacity
+                  onPress={() => onRemovePhoto(item.id)}
+                  style={styles.removeButton}
+                >
+                  <X color="#F7F6F3" size={10} />
+                </TouchableOpacity>
               </TouchableOpacity>
             </View>
+          )}
+        />
+
+        {/* Done scanning prompt */}
+        {isAutoStable && (
+          <View style={styles.stablePrompt}>
+            <Text style={styles.stableText}>Done scanning?</Text>
           </View>
         )}
-      />
 
-      {/* Done scanning prompt */}
-      {isAutoStable && (
-        <View style={styles.stablePrompt}>
-          <Text style={styles.stableText}>Done scanning?</Text>
+        {/* Destination buttons */}
+        <View style={styles.destinationRow}>
+          <TouchableOpacity onPress={onCommit} style={[styles.commitButton, isAutoStable && styles.commitButtonHighlight]}>
+            <ShoppingBag color="#F7F6F3" size={16} />
+            <Text style={styles.commitText}>Add to Closet</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={onShowEura} style={styles.showEuraButton}>
+            <MessageCircle color="#F7F6F3" size={16} />
+            <Text style={styles.commitText}>Show Eura</Text>
+          </TouchableOpacity>
         </View>
-      )}
+      </Animated.View>
 
-      {/* Destination buttons */}
-      <View style={styles.destinationRow}>
-        <TouchableOpacity onPress={onCommit} style={[styles.commitButton, isAutoStable && styles.commitButtonHighlight]}>
-          <ShoppingBag color="#F7F6F3" size={16} />
-          <Text style={styles.commitText}>Add to Closet</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={onShowEura} style={styles.showEuraButton}>
-          <MessageCircle color="#F7F6F3" size={16} />
-          <Text style={styles.commitText}>Show Eura</Text>
-        </TouchableOpacity>
-      </View>
-    </Animated.View>
+      {/* Preview modal */}
+      <Modal
+        visible={!!previewPhoto}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewPhoto(null)}
+      >
+        <Pressable style={styles.previewBackdrop} onPress={() => setPreviewPhoto(null)}>
+          <Animated.View
+            entering={FadeIn.duration(150)}
+            style={styles.previewContainer}
+          >
+            <Pressable onPress={(e) => e.stopPropagation()}>
+              {previewPhoto && (
+                <>
+                  <Image
+                    source={{ uri: previewPhoto.uri }}
+                    style={styles.previewImage}
+                    contentFit="contain"
+                  />
+                  {previewPhoto.autoCategory && (
+                    <View style={styles.previewLabel}>
+                      <Text style={styles.previewLabelText}>
+                        {previewPhoto.autoCategory}
+                      </Text>
+                    </View>
+                  )}
+                  <TouchableOpacity
+                    onPress={() => {
+                      onRemovePhoto(previewPhoto.id);
+                      setPreviewPhoto(null);
+                    }}
+                    style={styles.previewRemove}
+                  >
+                    <Trash2 color="#F7F6F3" size={18} />
+                    <Text style={styles.previewRemoveText}>Remove</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </Pressable>
+          </Animated.View>
+        </Pressable>
+      </Modal>
+    </>
   );
 }
 
@@ -284,5 +344,49 @@ const styles = StyleSheet.create({
   },
   commitButtonHighlight: {
     backgroundColor: 'rgba(162, 167, 242, 1)',
+  },
+
+  // Preview modal
+  previewBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewContainer: {
+    alignItems: 'center',
+    gap: 16,
+  },
+  previewImage: {
+    width: PREVIEW_SIZE,
+    height: PREVIEW_SIZE,
+    borderRadius: 16,
+    backgroundColor: '#1a1a1a',
+  },
+  previewLabel: {
+    backgroundColor: 'rgba(162, 167, 242, 0.9)',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 20,
+  },
+  previewLabelText: {
+    color: '#F7F6F3',
+    fontSize: 13,
+    fontWeight: '600',
+    textTransform: 'capitalize',
+  },
+  previewRemove: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(255, 59, 48, 0.9)',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  previewRemoveText: {
+    color: '#F7F6F3',
+    fontSize: 14,
+    fontWeight: '600',
   },
 });
