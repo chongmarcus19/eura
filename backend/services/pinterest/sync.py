@@ -1101,29 +1101,42 @@ async def _create_and_seed_eura_board(
 
     client = PinterestClient(access_token)
 
-    # 1. Create private board (PROTECTED = hidden from search, visible on profile;
-    #    SECRET requires boards:write_secret scope which adds OAuth friction)
+    # 1. Check if an "Eura Style" board already exists on Pinterest
+    #    (handles reconnect / account switch where DB lost the board ID)
+    board_id = None
     try:
-        board = await client.create_board(
-            name=EURA_BOARD_NAME,
-            description="Your curated style references, powered by Eura.",
-            privacy="PROTECTED",
-        )
-        board_id = board.get("id")
-        if not board_id:
-            logger.error("[EURA_BOARD] create_board returned no ID")
+        existing_boards = await client.get_boards()
+        for b in existing_boards:
+            if b.get("name") == EURA_BOARD_NAME:
+                board_id = b.get("id")
+                logger.info(f"[EURA_BOARD] Found existing board {board_id} on Pinterest for user {user_id[:8]}")
+                break
+    except Exception as e:
+        logger.warning(f"[EURA_BOARD] Failed to list boards, will attempt create: {e}")
+
+    # 2. Create board if none found
+    if not board_id:
+        try:
+            board = await client.create_board(
+                name=EURA_BOARD_NAME,
+                description="Your curated style references, powered by Eura.",
+                privacy="PROTECTED",
+            )
+            board_id = board.get("id")
+            if not board_id:
+                logger.error("[EURA_BOARD] create_board returned no ID")
+                return None
+        except PinterestAPIError as e:
+            logger.error(f"[EURA_BOARD] Failed to create board: {e}")
+            reason = "insufficient_scopes" if getattr(e, 'status_code', 0) == 403 else "api_error"
+            conn_model.update_onboarding_status(user_id, "failed", failure_reason=reason)
             return None
-    except PinterestAPIError as e:
-        logger.error(f"[EURA_BOARD] Failed to create board: {e}")
-        reason = "insufficient_scopes" if getattr(e, 'status_code', 0) == 403 else "api_error"
-        conn_model.update_onboarding_status(user_id, "failed", failure_reason=reason)
-        return None
 
-    # 2. Store board ID
+    # 3. Store board ID
     conn_model.update_mira_board(user_id, board_id)
-    logger.info(f"[EURA_BOARD] Created board {board_id} for user {user_id[:8]}")
+    logger.info(f"[EURA_BOARD] Using board {board_id} for user {user_id[:8]}")
 
-    # 3. Get signals with source_image_url, take top N
+    # 4. Get signals with source_image_url, take top N
     signals = signal_model.get_signals_by_source(user_id, 'pinterest')
     seedable = [
         s for s in signals
@@ -1134,15 +1147,19 @@ async def _create_and_seed_eura_board(
         logger.info("[EURA_BOARD] No signals with source_image_url to seed")
         return board_id
 
-    # 4. Create pins
+    # 5. Create pins and update signal pin_ids to match board pins
+    #    (Critical: without this, manual sync would see all original signals
+    #     as "removed" because their pin_ids don't match the Eura board pins)
     pins_created = 0
     for signal in seedable:
         attrs = signal.get('attributes', {})
         image_url = attrs.get('source_image_url', '')
         title = (attrs.get('aesthetic_notes', '') or '')[:100]
+        signal_id = signal.get('signal_id')
 
+        new_pin = None
         try:
-            await client.create_pin(
+            new_pin = await client.create_pin(
                 board_id=board_id,
                 title=title,
                 image_url=image_url,
@@ -1150,22 +1167,28 @@ async def _create_and_seed_eura_board(
             pins_created += 1
         except PinterestAPIError:
             # Stale URL fallback: fetch fresh URL via get_pin()
-            pin_id = signal.get('pin_id')
-            if pin_id:
+            old_pin_id = signal.get('pin_id')
+            if old_pin_id:
                 try:
-                    pin_data = await client.get_pin(pin_id)
+                    pin_data = await client.get_pin(old_pin_id)
                     fresh_url = PinterestClient.extract_image_url(pin_data)
                     if fresh_url:
-                        await client.create_pin(
+                        new_pin = await client.create_pin(
                             board_id=board_id,
                             title=title,
                             image_url=fresh_url,
                         )
                         pins_created += 1
                 except Exception as retry_err:
-                    logger.debug(f"[EURA_BOARD] Retry also failed for pin {pin_id}: {retry_err}")
+                    logger.debug(f"[EURA_BOARD] Retry also failed for pin {old_pin_id}: {retry_err}")
         except Exception as e:
             logger.debug(f"[EURA_BOARD] Pin creation failed: {e}")
+
+        # Update signal's pin_id to the new Eura board pin so sync diff works
+        if new_pin and signal_id:
+            new_pin_id = new_pin.get('id')
+            if new_pin_id:
+                signal_model.update_pin_id(user_id, signal_id, new_pin_id)
 
     logger.info(f"[EURA_BOARD] Seeded {pins_created}/{len(seedable)} pins for user {user_id[:8]}")
     return board_id

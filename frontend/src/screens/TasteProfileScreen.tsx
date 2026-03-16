@@ -7,11 +7,14 @@ import {
   ActivityIndicator,
   Alert,
   RefreshControl,
+  Linking,
+  Modal,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
-import { ArrowLeft, RefreshCw, Unplug, Info } from 'lucide-react-native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import { ArrowLeft, RefreshCw, Unplug, Info, X } from 'lucide-react-native';
+import type { RootStackParamList } from '../types/navigation';
 import { useTheme } from '../theme/ThemeContext';
 import { withAlpha } from '../utils/withAlpha';
 import { FeatureFlags } from '../config/featureFlags';
@@ -20,11 +23,14 @@ import type {
   PinterestStatus,
   TasteProfile,
   StyleSignal,
+  Board,
 } from '../services/api/pinterest.service';
 
 export function TasteProfileScreen() {
   const { colors } = useTheme();
   const navigation = useNavigation();
+  const route = useRoute<RouteProp<RootStackParamList, 'TasteProfile'>>();
+  const autoConnect = route.params?.autoConnect;
 
   const [profile, setProfile] = useState<TasteProfile | null>(null);
   const [signals, setSignals] = useState<StyleSignal[]>([]);
@@ -37,8 +43,15 @@ export function TasteProfileScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [creatingBoard, setCreatingBoard] = useState(false);
 
+  // Board picker modal state
+  const [showBoardPicker, setShowBoardPicker] = useState(false);
+  const [availableBoards, setAvailableBoards] = useState<Board[]>([]);
+  const [pickerSelectedIds, setPickerSelectedIds] = useState<Set<string>>(new Set());
+  const [loadingBoards, setLoadingBoards] = useState(false);
+
   const pollRef = useRef<NodeJS.Timeout | null>(null);
   const boardCreationAttempted = useRef(false);
+  const linkingSubRef = useRef<ReturnType<typeof Linking.addEventListener> | null>(null);
 
   // ── Data fetching ─────────────────────────────────────────────────
 
@@ -83,8 +96,27 @@ export function TasteProfileScreen() {
 
   useEffect(() => {
     fetchAll();
-    return () => stopPolling();
+    return () => {
+      stopPolling();
+      linkingSubRef.current?.remove();
+    };
   }, []);
+
+  // Auto-start polling when navigating here mid-scan (e.g. from onboarding)
+  useEffect(() => {
+    if (pinterestStatus?.onboarding_status === 'scanning' && !pollRef.current) {
+      startPolling();
+    }
+  }, [pinterestStatus?.onboarding_status]);
+
+  // Auto-trigger connect flow when navigated here with autoConnect param
+  const autoConnectTriggered = useRef(false);
+  useEffect(() => {
+    if (autoConnect && !autoConnectTriggered.current && pinterestStatus !== null && !pinterestStatus.has_pinterest_data) {
+      autoConnectTriggered.current = true;
+      handleReconnect();
+    }
+  }, [autoConnect, pinterestStatus]);
 
   // Auto-create Mira board if connected but no board exists
   useEffect(() => {
@@ -225,9 +257,74 @@ export function TasteProfileScreen() {
 
   const handleReconnect = async () => {
     try {
+      // Clean up any existing listener
+      linkingSubRef.current?.remove();
+
+      // Listen for OAuth callback deep link BEFORE opening browser
+      linkingSubRef.current = Linking.addEventListener('url', async (event) => {
+        if (!event.url.includes('pinterest')) return;
+        linkingSubRef.current?.remove();
+        linkingSubRef.current = null;
+
+        if (event.url.includes('pinterest-error')) {
+          setSyncing(false);
+          return;
+        }
+
+        // pinterest-success: fetch boards and show picker
+        setSyncing(false);
+        setLoadingBoards(true);
+        setShowBoardPicker(true);
+        try {
+          const boards = await pinterestService.getBoards();
+          setAvailableBoards(boards);
+          // Pre-select fashion boards
+          const preSelected = new Set<string>();
+          for (const b of boards) {
+            if (b.fashion_confidence > 0.5 && preSelected.size < 5) {
+              preSelected.add(b.id);
+            }
+          }
+          setPickerSelectedIds(preSelected);
+        } catch {
+          setShowBoardPicker(false);
+          Alert.alert('Error', 'Failed to load Pinterest boards.');
+        } finally {
+          setLoadingBoards(false);
+        }
+      });
+
       await pinterestService.startPinterestAuth();
+      setSyncing(true);
     } catch (error: any) {
+      setSyncing(false);
       Alert.alert('Error', error?.message || 'Failed to open Pinterest authorization');
+    }
+  };
+
+  const togglePickerBoard = (boardId: string) => {
+    setPickerSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(boardId)) {
+        next.delete(boardId);
+      } else if (next.size < 5) {
+        next.add(boardId);
+      }
+      return next;
+    });
+  };
+
+  const handlePickerAnalyze = async () => {
+    if (pickerSelectedIds.size === 0) return;
+    setShowBoardPicker(false);
+    setSyncing(true);
+    try {
+      await pinterestService.startOnboarding(Array.from(pickerSelectedIds));
+      await fetchStatus();
+      startPolling();
+    } catch {
+      setSyncing(false);
+      Alert.alert('Error', 'Failed to start Pinterest analysis.');
     }
   };
 
@@ -418,6 +515,33 @@ export function TasteProfileScreen() {
                     : ''}
                 </Text>
               </>
+            ) : isSyncing ? (
+              <View
+                style={{
+                  backgroundColor: withAlpha(colors.primary, 0.06),
+                  borderWidth: 1,
+                  borderColor: withAlpha(colors.primary, 0.13),
+                }}
+                className="rounded-2xl p-6 mb-5 items-center"
+              >
+                <ActivityIndicator
+                  size="large"
+                  color={colors.primary}
+                  style={{ marginBottom: 16 }}
+                />
+                <Text
+                  style={{ color: colors.foreground }}
+                  className="text-base font-semibold mb-2 text-center"
+                >
+                  Analyzing your Pinterest boards...
+                </Text>
+                <Text
+                  style={{ color: colors.mutedForeground }}
+                  className="text-sm text-center"
+                >
+                  Your taste profile will appear here once the analysis is complete. This usually takes 2–5 minutes.
+                </Text>
+              </View>
             ) : (
               <View
                 style={{
@@ -677,6 +801,158 @@ export function TasteProfileScreen() {
           </View>
         </ScrollView>
       </SafeAreaView>
+
+      {/* ── Board Picker Modal ──────────────────────────────────── */}
+      <Modal
+        visible={showBoardPicker}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setShowBoardPicker(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: colors.background }}>
+          <SafeAreaView style={{ flex: 1 }}>
+            {/* Modal header */}
+            <View
+              style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}
+              className="px-4 py-3 flex-row items-center"
+            >
+              <TouchableOpacity
+                onPress={() => setShowBoardPicker(false)}
+                className="w-10 h-10 items-center justify-center"
+              >
+                <X color={colors.foreground} size={24} />
+              </TouchableOpacity>
+              <Text
+                style={{ color: colors.foreground }}
+                className="flex-1 text-lg font-semibold text-center"
+              >
+                Pick your style boards
+              </Text>
+              <View className="w-10" />
+            </View>
+
+            <ScrollView className="flex-1 px-5 pt-4">
+              <Text
+                style={{ color: colors.mutedForeground }}
+                className="text-sm mb-5"
+              >
+                Eura highlighted boards that look fashion-related. Select up to 5.
+              </Text>
+
+              {loadingBoards ? (
+                <View className="items-center py-12">
+                  <ActivityIndicator color={colors.primary} size="large" />
+                  <Text
+                    style={{ color: colors.mutedForeground }}
+                    className="text-sm mt-3"
+                  >
+                    Loading your boards...
+                  </Text>
+                </View>
+              ) : availableBoards.length === 0 ? (
+                <View className="items-center py-12">
+                  <Text
+                    style={{ color: colors.mutedForeground }}
+                    className="text-base text-center mb-4"
+                  >
+                    No boards found on your Pinterest account.
+                  </Text>
+                  <TouchableOpacity onPress={() => setShowBoardPicker(false)}>
+                    <Text style={{ color: colors.primary }} className="font-medium">
+                      Close
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <>
+                  <View className="flex-row flex-wrap justify-between mb-6">
+                    {availableBoards.map((board) => {
+                      const isSelected = pickerSelectedIds.has(board.id);
+                      return (
+                        <TouchableOpacity
+                          key={board.id}
+                          onPress={() => togglePickerBoard(board.id)}
+                          className="w-[48%] mb-3 rounded-2xl overflow-hidden"
+                          style={{
+                            borderWidth: 2,
+                            borderColor: isSelected ? colors.primary : colors.border,
+                          }}
+                        >
+                          <View
+                            className="h-24 items-center justify-center"
+                            style={{ backgroundColor: colors.secondary }}
+                          >
+                            {board.cover_image_url ? (
+                              <Image
+                                source={{ uri: board.cover_image_url }}
+                                style={{ width: '100%', height: '100%' }}
+                                contentFit="cover"
+                              />
+                            ) : (
+                              <Text
+                                style={{ color: colors.mutedForeground, opacity: 0.2 }}
+                                className="text-3xl"
+                              >
+                                P
+                              </Text>
+                            )}
+                            {isSelected && (
+                              <View
+                                className="absolute top-2 right-2 w-6 h-6 rounded-full items-center justify-center"
+                                style={{ backgroundColor: colors.primary }}
+                              >
+                                <Text
+                                  className="text-xs font-bold"
+                                  style={{ color: colors.primaryForeground }}
+                                >
+                                  &#10003;
+                                </Text>
+                              </View>
+                            )}
+                          </View>
+                          <View className="p-2">
+                            <Text
+                              style={{ color: colors.foreground }}
+                              className="text-sm font-medium"
+                              numberOfLines={1}
+                            >
+                              {board.name}
+                            </Text>
+                            <Text
+                              style={{ color: colors.mutedForeground, opacity: 0.5 }}
+                              className="text-xs"
+                            >
+                              {board.pin_count} pins
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  <TouchableOpacity
+                    onPress={handlePickerAnalyze}
+                    disabled={pickerSelectedIds.size === 0}
+                    className="rounded-full h-12 w-full items-center justify-center mb-4"
+                    style={{
+                      backgroundColor: colors.primary,
+                      opacity: pickerSelectedIds.size > 0 ? 1 : 0.4,
+                    }}
+                  >
+                    <Text
+                      style={{ color: colors.primaryForeground }}
+                      className="font-semibold text-base"
+                    >
+                      Continue with {pickerSelectedIds.size} board
+                      {pickerSelectedIds.size !== 1 ? 's' : ''}
+                    </Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </ScrollView>
+          </SafeAreaView>
+        </View>
+      </Modal>
     </View>
   );
 }
