@@ -75,6 +75,7 @@ interface UseLiveKitReturn {
   // Outfit preview
   currentOutfit: OutfitItem[] | null;
   isOutfitLoading: boolean;
+  outfitLoadingTimedOut: boolean;
   dismissOutfit: () => void;
 
   // Multi-outfit support
@@ -111,6 +112,7 @@ export function useLiveKit(): UseLiveKitReturn {
   const [outfitBuffer, setOutfitBuffer] = useState<OutfitItem[]>([]);
   const [expectedItemCount, setExpectedItemCount] = useState(0);
   const [isOutfitLoading, setIsOutfitLoading] = useState(false);
+  const [outfitLoadingTimedOut, setOutfitLoadingTimedOut] = useState(false);
   const outfitLoadingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Multi-outfit state
@@ -293,10 +295,12 @@ export function useLiveKit(): UseLiveKitReturn {
                 outfitMetaRef.current = new Map();
                 pendingItemsRef.current = new Map();
                 setIsOutfitLoading(true);
+                setOutfitLoadingTimedOut(false);
 
                 if (outfitLoadingTimeoutRef.current) clearTimeout(outfitLoadingTimeoutRef.current);
                 outfitLoadingTimeoutRef.current = setTimeout(() => {
                   setIsOutfitLoading(false);
+                  setOutfitLoadingTimedOut(true);
                   pendingItemsRef.current = new Map(); // Clean up orphaned pending items
                 }, 30000); // Longer timeout for multi-outfit
               }
@@ -333,11 +337,13 @@ export function useLiveKit(): UseLiveKitReturn {
               setExpectedItemCount(data.total_items);
               setOutfitBuffer([]);
               setIsOutfitLoading(true);
+              setOutfitLoadingTimedOut(false);
               setCurrentOutfit(null);
 
               if (outfitLoadingTimeoutRef.current) clearTimeout(outfitLoadingTimeoutRef.current);
               outfitLoadingTimeoutRef.current = setTimeout(() => {
                 setIsOutfitLoading(false);
+                setOutfitLoadingTimedOut(true);
               }, 20000);
             }
           } else if (data.type === 'fit_preference_prompt') {
@@ -588,6 +594,7 @@ export function useLiveKit(): UseLiveKitReturn {
     audioLevel,
     currentOutfit,
     isOutfitLoading,
+    outfitLoadingTimedOut,
     dismissOutfit,
     outfitGroups,
     activeOutfitIndex,

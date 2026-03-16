@@ -119,7 +119,7 @@ export function LiveScreen() {
     agentState, agentTranscript, userTranscript,
     isVideoEnabled, isAudioEnabled, toggleVideo, toggleAudio, flipCamera, isFrontCamera,
     connect, disconnect, audioLevel,
-    currentOutfit, isOutfitLoading, dismissOutfit,
+    currentOutfit, isOutfitLoading, outfitLoadingTimedOut, dismissOutfit,
     outfitGroups, activeOutfitIndex, setActiveOutfitIndex, isMultiOutfit,
     fitPreferencePrompt, dismissFitPreference,
   } = useLiveKit();
@@ -895,6 +895,7 @@ export function LiveScreen() {
           displayedOutfit={displayedOutfit}
           activeDisplayedOutfit={activeDisplayedOutfit}
           isOutfitLoading={isOutfitLoading}
+          outfitLoadingTimedOut={outfitLoadingTimedOut}
           currentOutfit={currentOutfit}
           interactionMode={interactionMode}
           isMultiOutfit={isMultiOutfit}

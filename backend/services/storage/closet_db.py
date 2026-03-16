@@ -388,7 +388,7 @@ class ClosetDatabase:
         Items from 'wore' outfits get a boost, items from 'rejected'/'discarded'
         outfits get a penalty. Scores decay with age (half-life = 7 days).
 
-        Returns: {item_id: adjustment} where adjustment is in [-0.08, +0.05].
+        Returns: {item_id: adjustment} where adjustment is in [-0.25, +0.15].
         """
         import math
         with self.get_connection() as conn:
@@ -418,9 +418,10 @@ class ClosetDatabase:
 
                 item_scores[item_id] = item_scores.get(item_id, 0.0) + delta
 
-            # Clamp values
+            # Clamp values — wide enough for repeated signals to accumulate,
+            # tight enough to stay a minor adjustment (not dominate the score).
             for item_id in item_scores:
-                item_scores[item_id] = max(-0.08, min(0.05, item_scores[item_id]))
+                item_scores[item_id] = max(-0.25, min(0.15, item_scores[item_id]))
 
             return item_scores
 

@@ -13,6 +13,10 @@ from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
 
+# Warmth thresholds for seasonal archive/surface suggestions (scale 1-10)
+LIGHTWEIGHT_THRESHOLD = 3   # ≤ this → lightweight / cool-weather item
+HEAVY_THRESHOLD = 7         # ≥ this → heavy / warm-weather item
+
 
 class ClosetGapAnalyzer:
     """
@@ -1107,7 +1111,7 @@ def get_seasonal_suggestions(
             if item_season in opposites:
                 should_archive = True
                 reason = f'{item_season.capitalize()} item — consider archiving for {current_season}'
-            elif warmth is not None and warmth >= 7 and current_season in ('spring', 'summer'):
+            elif warmth is not None and warmth >= HEAVY_THRESHOLD and current_season in ('spring', 'summer'):
                 should_archive = True
                 reason = f'High warmth ({warmth}/10) — consider archiving for warmer months'
 
@@ -1128,10 +1132,10 @@ def get_seasonal_suggestions(
             if item_season == current_season:
                 should_surface = True
                 reason = f'Matches current season ({current_season})'
-            elif warmth is not None and warmth <= 3 and current_season in ('spring', 'summer'):
+            elif warmth is not None and warmth <= LIGHTWEIGHT_THRESHOLD and current_season in ('spring', 'summer'):
                 should_surface = True
                 reason = f'Lightweight item (warmth {warmth}/10) — great for {current_season}'
-            elif warmth is not None and warmth >= 7 and current_season in ('fall', 'winter'):
+            elif warmth is not None and warmth >= HEAVY_THRESHOLD and current_season in ('fall', 'winter'):
                 should_surface = True
                 reason = f'Warm item (warmth {warmth}/10) — great for {current_season}'
 

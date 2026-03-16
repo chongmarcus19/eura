@@ -566,13 +566,14 @@ async def create_item(
             item_id
         ))
 
+    # Invalidate caches BEFORE subsequent reads can see the new data,
+    # so stale cache hits are impossible (worst case: an extra cache miss).
+    bump_closet_version(current_user["user_id"])
+    gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
+
     # Auto-populate tags from semantic_data (Issue #25)
     if semantic_data:
         db.populate_tags_from_semantic_data(item_id, semantic_data, user_id=current_user["user_id"])
-
-    # Invalidate caches for this user's closet
-    bump_closet_version(current_user["user_id"])
-    gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
 
     # Get created item (with embeddings for edge computation)
     item = db.get_item(item_id, include_embedding=True)
@@ -930,7 +931,7 @@ async def delete_item(
             headers={"X-Error-Code": "ITEM_NOT_FOUND"}
         )
 
-    # Invalidate caches for this user's closet
+    # Invalidate caches immediately after mutation commits
     bump_closet_version(current_user["user_id"])
     gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
 
@@ -983,10 +984,10 @@ async def update_item_lifecycle(
             headers={"X-Error-Code": "INVALID_LIFECYCLE_TRANSITION"}
         )
 
-    # Invalidate caches for this user's closet
+    # Invalidate caches immediately after mutation commits
     bump_closet_version(current_user["user_id"])
     gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
-    
+
     base_url = _PUBLIC_BASE_URL or f"{req.url.scheme}://{req.url.netloc}"
     
     # User-friendly message

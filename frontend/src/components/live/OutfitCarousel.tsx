@@ -25,6 +25,8 @@ export interface OutfitCarouselProps {
   activeDisplayedOutfit: OutfitItem[] | null;
   /** Whether outfit data is loading */
   isOutfitLoading: boolean;
+  /** Whether outfit loading timed out (incomplete results) */
+  outfitLoadingTimedOut: boolean;
   /** Current outfit from LiveKit (used to gate loading indicator) */
   currentOutfit: OutfitItem[] | null;
   /** Interaction mode */
@@ -68,6 +70,7 @@ export function OutfitCarousel({
   displayedOutfit,
   activeDisplayedOutfit,
   isOutfitLoading,
+  outfitLoadingTimedOut,
   currentOutfit,
   interactionMode,
   isMultiOutfit,
@@ -147,6 +150,15 @@ export function OutfitCarousel({
             Putting your outfit together...
           </Text>
         </Animated.View>
+      )}
+
+      {/* Timeout notice — shown when some outfit options failed to load */}
+      {outfitLoadingTimedOut && hasOutfit && (
+        <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 40, alignItems: 'center', paddingBottom: 4 }}>
+          <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+            Some outfit options couldn't be loaded
+          </Text>
+        </View>
       )}
 
       {/* Outfit Preview Section */}

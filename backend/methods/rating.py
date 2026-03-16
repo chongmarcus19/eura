@@ -698,10 +698,12 @@ Instead of "6-point formality spread", say something like "the t-shirt feels mor
                 if abs(final_score - raw_score) > 0.1:
                     triggered_gates = [g.gate_name.value for g in gate_results if g.triggered]
                     triggered_penalties = [p.penalty_name.value for p in penalty_results if p.triggered]
+                    penalty_reasons = [p.reason for p in penalty_results if p.triggered]
                     logger.info(
                         f"Scorecard adjusted: {raw_score:.1f} → {final_score:.1f} "
                         f"(cap={gate_cap:.1f}, penalty={total_penalty:.1f}, "
-                        f"gates={triggered_gates}, penalties={triggered_penalties})"
+                        f"gates={triggered_gates}, penalties={triggered_penalties}, "
+                        f"reasons={penalty_reasons})"
                     )
                 
                 # Update result with scorecard metadata
