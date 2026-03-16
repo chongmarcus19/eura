@@ -59,6 +59,33 @@ _VIBE_EXTRAS_MAX = 200   # Cap non-canonical cache to prevent unbounded growth
 import threading as _threading
 _VIBE_LOCK = _threading.Lock()
 
+# Override map: known-incompatible vibe pairs that FashionCLIP's text encoder
+# scores too high due to co-occurrence in product captions. Returns 0.0 for
+# these pairs regardless of embedding similarity.
+# See: backend/reports/vibe_embedding_analysis_2026_03_16.md
+_VIBE_INCOMPATIBLE = {
+    frozenset({'casual', 'dressy'}),       # 0.895 — near-opposites in outfit context
+    frozenset({'casual', 'formal'}),       # conceptual opposites
+    frozenset({'loungy', 'dressy'}),       # 0.829 — loungewear ≠ elevated
+    frozenset({'loungy', 'formal'}),       # loungewear ≠ formal
+    frozenset({'cozy', 'edgy'}),           # 0.821 — knitwear ≠ leather/punk
+    frozenset({'feminine', 'masculine'}),  # 0.803 — opposite styling directions
+    frozenset({'minimalist', 'glam'}),     # 0.729 — understated ≠ sparkly/maximal
+    frozenset({'sporty', 'glam'}),         # 0.766 — athletic ≠ glamorous
+    frozenset({'sporty', 'dressy'}),       # 0.796 — athletic ≠ elevated
+    frozenset({'sporty', 'elegant'}),      # 0.749 — athletic ≠ refined
+    frozenset({'rugged', 'glam'}),         # 0.718 — utility ≠ glamorous
+    frozenset({'rugged', 'romantic'}),     # 0.726 — tough ≠ soft/delicate
+    frozenset({'chill', 'formal'}),        # relaxed ≠ formal
+    frozenset({'minimalist', 'colorful'}), # 0.684 — understated ≠ bold color
+    frozenset({'minimalist', 'bohemian'}), # 0.711 — clean ≠ eclectic
+}
+
+# Non-canonical vibes that GPT assigns but carry no discriminative signal.
+# These match nearly everything at 0.85+ (e.g., "versatile"↔"casual" 0.888,
+# "practical"↔"dressy" 0.863). Stripped from item_vibes before matching.
+_VIBE_TOO_GENERIC = {'versatile', 'practical', 'simple', 'modern', 'clean'}
+
 def _get_vibe_embeddings() -> dict | None:
     """Lazily compute and cache FashionCLIP text embeddings for canonical vibes."""
     global _VIBE_EMBEDDINGS
@@ -85,11 +112,16 @@ def vibe_embedding_similarity(vibe1: str, vibe2: str) -> float:
     """Return 0-1 cosine similarity between two vibe terms using FashionCLIP embeddings.
 
     Falls back to 0.0 if embeddings are unavailable.
+    Known-incompatible pairs (from _VIBE_INCOMPATIBLE) return 0.0 immediately.
     """
     v1 = vibe1.lower().strip()
     v2 = vibe2.lower().strip()
     if v1 == v2:
         return 1.0
+
+    # Check override map before computing embedding similarity
+    if frozenset({v1, v2}) in _VIBE_INCOMPATIBLE:
+        return 0.0
 
     embeddings = _get_vibe_embeddings()
     if embeddings is None:
@@ -1072,6 +1104,9 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
             item_vibes.update(implied)
             break
     
+    # Strip generic vibes that match everything (no discriminative signal)
+    item_vibes -= _VIBE_TOO_GENERIC
+
     target_vibes = set(v.lower() for v in targets.get('target_vibes', []))
     if target_vibes:
         # Embedding-based vibe matching (Issue #22): use FashionCLIP cosine
@@ -1081,7 +1116,9 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
 
         if vibe_embeddings is not None:
             # Embedding path: for each target vibe, find best-matching item vibe
-            VIBE_MATCH_THRESHOLD = 0.7
+            # Threshold raised from 0.7 → 0.85 after empirical testing showed
+            # 96.3% of pairs exceeded 0.7 (see vibe_embedding_analysis report)
+            VIBE_MATCH_THRESHOLD = 0.85
             matched_targets = 0
             for tv in target_vibes:
                 best_sim = 0.0
