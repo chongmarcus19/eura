@@ -5,7 +5,7 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { registerGlobals, AudioSession, AndroidAudioTypePresets } from '@livekit/react-native';
-import { capturePhoto as nativeCapturePhoto, isReady as nativePhotoIsReady } from 'expo-native-photo';
+import { capturePhoto as nativeCapturePhoto, isReady as nativePhotoIsReady, isModuleLoaded as nativePhotoModuleLoaded } from 'expo-native-photo';
 import { Room, RoomEvent, Track, ConnectionState, VideoPresets } from 'livekit-client';
 import type { RemoteParticipant, LocalParticipant, RemoteTrackPublication, Participant } from 'livekit-client';
 import { getLiveKitToken } from '../services/livekit';
@@ -478,7 +478,11 @@ export function useLiveKit(): UseLiveKitReturn {
             (async () => {
               try {
                 if (!nativePhotoIsReady()) {
-                  console.warn('[AutoCapture] Native photo module not ready — snap dropped');
+                  if (!nativePhotoModuleLoaded()) {
+                    console.warn('[AutoCapture] Native photo module not compiled — run npx expo run:ios');
+                  } else {
+                    console.warn('[AutoCapture] Native photo module loaded but session not attached yet — snap dropped');
+                  }
                   return;
                 }
                 const base64 = await nativeCapturePhoto();
@@ -514,6 +518,15 @@ export function useLiveKit(): UseLiveKitReturn {
       // Connect to room
       await newRoom.connect(url, token);
       setRoom(newRoom);
+
+      // Touch native photo module before starting the camera so its OnCreate fires
+      // and registers the AVCaptureSessionDidStartRunning observer. With New Architecture
+      // (JSI), modules can initialize lazily — calling isReady() here ensures the Swift
+      // module instance exists before AVCaptureSession.startRunning() is called below.
+      const photoModuleStatus = nativePhotoModuleLoaded()
+        ? `loaded, session=${nativePhotoIsReady() ? 'attached' : 'pending'}`
+        : 'not compiled (needs npx expo run:ios)';
+      console.log(`[NativePhoto] Status before camera start: ${photoModuleStatus}`);
 
       // Enable camera and microphone based on current state (use ref for latest value)
       await newRoom.localParticipant.setCameraEnabled(isVideoEnabledRef.current);

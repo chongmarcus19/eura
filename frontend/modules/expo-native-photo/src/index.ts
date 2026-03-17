@@ -1,9 +1,14 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
-// requireOptionalNativeModule returns null if the native binary isn't compiled yet
-// (e.g. running in Expo Go or before npx expo run:ios). This prevents a hard crash
-// at startup and lets isReady() return false gracefully.
+// requireOptionalNativeModule returns null if the native binary isn't compiled yet.
 const ExpoNativePhoto = requireOptionalNativeModule('ExpoNativePhoto');
+
+// Eagerly touch the module here at import time so that OnCreate fires immediately,
+// registering the AVCaptureSessionDidStartRunning observer BEFORE LiveKit starts the
+// camera. With New Architecture (JSI), native modules can initialize lazily on first
+// JS method call — if that happens after the camera is already running, we miss the
+// notification and isReady() always returns false.
+try { ExpoNativePhoto?.isReady(); } catch {}
 
 /**
  * Capture a full-resolution JPEG from the active camera session (LiveKit's AVCaptureSession).
@@ -14,7 +19,6 @@ const ExpoNativePhoto = requireOptionalNativeModule('ExpoNativePhoto');
  *   "BUSY"           — a capture is already in progress (concurrent snap)
  *   "TIMEOUT"        — AVFoundation delegate did not fire within 5 seconds
  *   "CAPTURE_FAILED" — AVFoundation reported an error
- *   "NOT_AVAILABLE"  — native module not compiled (needs npx expo run:ios)
  */
 export async function capturePhoto(): Promise<string> {
   if (!ExpoNativePhoto) {
@@ -31,4 +35,13 @@ export async function capturePhoto(): Promise<string> {
 export function isReady(): boolean {
   if (!ExpoNativePhoto) return false;
   return ExpoNativePhoto.isReady();
+}
+
+/**
+ * True if the native module binary is compiled and loaded.
+ * False means npx expo run:ios hasn't been run yet.
+ * Distinct from isReady() which also requires the camera session to be running.
+ */
+export function isModuleLoaded(): boolean {
+  return ExpoNativePhoto !== null;
 }
