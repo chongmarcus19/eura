@@ -50,7 +50,7 @@ from services.computer_vision import (
     generate_image_embedding,
     generate_text_embedding
 )
-from utils.config import get_cv_config
+from utils.config import get_cv_config, CV_NONWORN_MODEL
 from utils.prompt_guard import sanitize_for_prompt
 
 # Import database
@@ -102,6 +102,8 @@ class MiraController:
         self.clipseg = None
         self.clothing_segmentor = None  # Will be FashnSegmentor or SegFormerB2Segmentor
         self.fallback_segmentor = None  # For validation-based fallback
+        self._bg_removal_session = None  # rembg session for non-worn items (u2net)
+        self._bg_removal_fallback_session = None  # rembg fallback (isnet-general-use)
         self.fashionclip_model = None
         self.fashionclip_processor = None
         
@@ -750,9 +752,13 @@ class MiraController:
                 logger.info(f"Using CLIPSeg pipeline for {image_type} jewelry")
                 processed_items = await self._process_handheld_item_batched(image_bytes, batched_analysis)
             elif image_type == "handheld" or image_type == "laid_flat":
-                # Handheld clothing/hats → FASHN (with CLIPSeg fallback)
-                logger.info(f"Using FASHN pipeline for {image_type} item (batched)")
-                processed_items = await self._process_handheld_item_batched(image_bytes, batched_analysis)
+                # Non-worn clothing → bg-removal if enabled, else FASHN
+                if CV_NONWORN_MODEL:
+                    logger.info(f"Using rembg ({CV_NONWORN_MODEL}) for {image_type} item")
+                    processed_items = await self._process_nonworn_item_bg_removal(image_bytes, batched_analysis)
+                else:
+                    logger.info(f"Using FASHN pipeline for {image_type} item (batched)")
+                    processed_items = await self._process_handheld_item_batched(image_bytes, batched_analysis)
             else:
                 # Worn → FASHN extracts clothing + hats (jewelry silently skipped)
                 logger.info("Using FASHN pipeline for worn items (batched)")
@@ -3691,7 +3697,218 @@ Respond in JSON format:
         except Exception as e:
             logger.error(f"Batched handheld processing failed: {e}", exc_info=True)
             return []
-    
+
+    async def _process_nonworn_item_bg_removal(
+        self,
+        frame_bytes: bytes,
+        batched_analysis: Dict
+    ) -> List[Dict]:
+        """
+        Process non-worn item using rembg background removal instead of FASHN.
+
+        FASHN is a human parser — it needs a body to segment against. For non-worn
+        items (handheld, laid_flat, hanger), background removal produces better masks.
+        Uses u2net as primary model with isnet-general-use as fallback.
+
+        Falls back to FASHN pipeline if both bg-removal models produce suspicious masks.
+
+        Args:
+            frame_bytes: Raw image bytes
+            batched_analysis: Result from _analyze_frame_batched()
+
+        Returns:
+            List of dicts with backend_path, display_path, semantics, embeddings
+        """
+        try:
+            import rembg
+            from uuid import uuid4
+
+            frame = self._decode_frame(frame_bytes)
+            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            image_pil = Image.fromarray(frame_rgb)
+            orig_w, orig_h = image_pil.size
+
+            # Lazy-init primary rembg session (once, not per-image)
+            model_name = CV_NONWORN_MODEL or "u2net"
+            if self._bg_removal_session is None:
+                logger.info(f"Loading rembg session: {model_name} for non-worn segmentation...")
+                self._bg_removal_session = rembg.new_session(model_name)
+                logger.info(f"rembg session loaded: {model_name}")
+
+            # Downscale to 1024px max side (matches benchmark conditions)
+            max_side = 1024
+            if max(orig_w, orig_h) > max_side:
+                scale = max_side / max(orig_w, orig_h)
+                proc_img = image_pil.resize(
+                    (int(orig_w * scale), int(orig_h * scale)), Image.LANCZOS
+                )
+            else:
+                proc_img = image_pil
+
+            # Run background removal
+            logger.info(f"Running rembg ({model_name}) on non-worn item...")
+            result_pil = rembg.remove(proc_img, session=self._bg_removal_session)
+            result_pil = result_pil.convert("RGBA")
+
+            # Upscale result back to original dimensions
+            if result_pil.size != (orig_w, orig_h):
+                result_pil = result_pil.resize((orig_w, orig_h), Image.LANCZOS)
+
+            # Binarize alpha at 128 (u2net produces gradient alpha;
+            # downstream collage autocrop/shadow expect binary masks like FASHN)
+            alpha = np.array(result_pil.getchannel('A'))
+            mask = (alpha > 128).astype(np.uint8)
+
+            # Mask quality check 1: area ratio bounds
+            mask_area_ratio = mask.sum() / (mask.shape[0] * mask.shape[1])
+            fallback_needed = False
+            used_model = model_name
+
+            if mask_area_ratio < 0.05 or mask_area_ratio > 0.90:
+                logger.warning(
+                    f"rembg {model_name} suspicious mask area: {mask_area_ratio:.3f} — trying fallback"
+                )
+                fallback_needed = True
+
+            # Mask quality check 2: connected component count (catches fragmentation)
+            # Uses cv2.connectedComponents (explicit dep) instead of scipy.ndimage
+            if not fallback_needed:
+                num_labels, labeled = cv2.connectedComponents(mask)
+                if num_labels > 1:  # label 0 is background
+                    component_sizes = [
+                        np.sum(labeled == lbl)
+                        for lbl in range(1, num_labels)
+                    ]
+                    significant_components = sum(
+                        1 for s in component_sizes if s > mask.size * 0.02
+                    )
+                    if significant_components > 3:
+                        logger.warning(
+                            f"rembg {model_name} fragmented mask: "
+                            f"{significant_components} significant components — trying fallback"
+                        )
+                        fallback_needed = True
+
+            # Fallback: try isnet-general-use (NOT FASHN — FASHN is worse on non-worn items)
+            if fallback_needed:
+                if self._bg_removal_fallback_session is None:
+                    logger.info("Loading rembg fallback session: isnet-general-use...")
+                    self._bg_removal_fallback_session = rembg.new_session("isnet-general-use")
+
+                logger.info("Running rembg fallback (isnet-general-use)...")
+                result_pil = rembg.remove(proc_img, session=self._bg_removal_fallback_session)
+                result_pil = result_pil.convert("RGBA")
+                if result_pil.size != (orig_w, orig_h):
+                    result_pil = result_pil.resize((orig_w, orig_h), Image.LANCZOS)
+
+                alpha = np.array(result_pil.getchannel('A'))
+                mask = (alpha > 128).astype(np.uint8)
+                mask_area_ratio = mask.sum() / (mask.shape[0] * mask.shape[1])
+                used_model = "isnet-general-use"
+
+                # Check area bounds on fallback
+                if mask_area_ratio < 0.05 or mask_area_ratio > 0.90:
+                    logger.warning(
+                        f"Both rembg models failed (isnet area={mask_area_ratio:.3f}). "
+                        f"Falling back to FASHN pipeline."
+                    )
+                    return await self._process_handheld_item_batched(frame_bytes, batched_analysis)
+
+                # Check fragmentation on fallback too
+                num_labels, labeled = cv2.connectedComponents(mask)
+                if num_labels > 1:
+                    component_sizes = [
+                        np.sum(labeled == lbl)
+                        for lbl in range(1, num_labels)
+                    ]
+                    significant_components = sum(
+                        1 for s in component_sizes if s > mask.size * 0.02
+                    )
+                    if significant_components > 3:
+                        logger.warning(
+                            f"isnet-general-use also fragmented ({significant_components} components). "
+                            f"Falling back to FASHN pipeline."
+                        )
+                        return await self._process_handheld_item_batched(frame_bytes, batched_analysis)
+
+            # Apply binarized mask to create RGBA cutout
+            mask_full = (mask * 255).astype(np.uint8)
+            orig_array = np.array(image_pil)
+            rgba_array = np.dstack([orig_array, mask_full])
+            cutout_pil = Image.fromarray(rgba_array, mode='RGBA')
+
+            # Crop to content (remove transparent padding)
+            bbox = cutout_pil.getbbox()
+            if bbox:
+                cutout_pil = cutout_pil.crop(bbox)
+
+            logger.info(
+                f"rembg segmentation complete ({used_model}): "
+                f"{cutout_pil.size[0]}x{cutout_pil.size[1]}, "
+                f"mask_area={mask_area_ratio:.3f}"
+            )
+
+            # Convert RGBA to RGB (white bg) for embeddings
+            bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
+            bg.paste(cutout_pil, mask=cutout_pil.split()[3])
+            cutout_rgb = np.array(bg)
+
+            # Use semantics from batched analysis (NO EXTRA API CALL)
+            if batched_analysis.get('items_detected'):
+                semantics = batched_analysis['items_detected'][0]
+                logger.info(f"Using batched semantics: {semantics.get('display_name')}")
+            else:
+                logger.warning("Batched semantics missing, falling back to separate call")
+                semantics = await self._extract_item_semantics(cutout_rgb)
+
+            # Generate embeddings (local model - no API call)
+            self._ensure_cv_models_loaded()
+            logger.info("Generating FashionCLIP embeddings...")
+            image_embedding = generate_image_embedding(
+                self.fashionclip_model,
+                self.fashionclip_processor,
+                bg
+            )
+
+            text_embedding = generate_text_embedding(
+                semantics.get('description', 'clothing item'),
+                self.fashionclip_model,
+                self.fashionclip_processor
+            )
+
+            # Save cutout images (backend PNG + display JPG)
+            # UUID filenames prevent collisions under concurrent requests
+            from utils.image_utils import create_display_image
+            output_dir = Path("/tmp/mira_segmented_items")
+            output_dir.mkdir(exist_ok=True)
+            item_uid = uuid4().hex[:12]
+
+            # Backend: RGBA PNG with transparency
+            backend_path = output_dir / f"nonworn_{item_uid}_backend.png"
+            cutout_pil.save(str(backend_path), format='PNG')
+
+            # Display: Normalized JPEG on dark background
+            display_path = output_dir / f"nonworn_{item_uid}_display.jpg"
+            category = semantics.get('base_category')
+            display_bytes = create_display_image(cutout_pil, category=category)
+            with open(str(display_path), 'wb') as f:
+                f.write(display_bytes)
+
+            return [{
+                'backend_path': str(backend_path),
+                'display_path': str(display_path),
+                'cutout': np.array(cutout_pil),
+                'semantics': semantics,
+                'image_embedding': image_embedding.tolist(),
+                'text_embedding': text_embedding.tolist()
+            }]
+
+        except Exception as e:
+            logger.error(f"Non-worn bg-removal processing failed: {e}", exc_info=True)
+            # Fall back to FASHN pipeline on any unexpected error
+            logger.warning("Falling back to FASHN pipeline after bg-removal error")
+            return await self._process_handheld_item_batched(frame_bytes, batched_analysis)
+
     async def _process_worn_items_batched(
         self, 
         frame_bytes: bytes,
@@ -3893,15 +4110,22 @@ Respond in JSON format:
                     self.state.current_frame, batched_analysis
                 )
             elif image_type == "handheld" or image_type == "laid_flat":
-                # Handheld clothing/hats → FASHN (with CLIPSeg fallback)
-                processed_items = await self._process_handheld_item_batched(
-                    self.state.current_frame,
-                    batched_analysis
-                )
+                # Non-worn clothing → bg-removal if enabled, else FASHN
+                if CV_NONWORN_MODEL:
+                    logger.info(f"Using rembg ({CV_NONWORN_MODEL}) for {image_type} item")
+                    processed_items = await self._process_nonworn_item_bg_removal(
+                        self.state.current_frame,
+                        batched_analysis
+                    )
+                else:
+                    processed_items = await self._process_handheld_item_batched(
+                        self.state.current_frame,
+                        batched_analysis
+                    )
 
-                # FALLBACK: If handheld detection fails, try worn pipeline
+                # FALLBACK: If detection fails, try worn pipeline
                 if not processed_items:
-                    logger.warning("Handheld detection failed, falling back to worn pipeline...")
+                    logger.warning("Non-worn detection failed, falling back to worn pipeline...")
                     processed_items = await self._process_worn_items_batched(
                         self.state.current_frame,
                         batched_analysis

@@ -126,3 +126,12 @@ def get_cv_config():
 
 # Initialize CV config (call get_cv_config() to get fresh values)
 CV_CONFIG = get_cv_config()
+
+# =============================================================================
+# Non-Worn Segmentation Configuration (Background Removal)
+# =============================================================================
+# When set, non-worn items (handheld, laid_flat, hanger) use rembg background
+# removal instead of FASHN human parsing. FASHN fails on non-worn items because
+# it needs a body to parse against.
+# Valid values: None (FASHN only), "u2net", "isnet-general-use"
+CV_NONWORN_MODEL = os.getenv('CV_NONWORN_MODEL', None)
