@@ -10,6 +10,7 @@ Agent.py orchestrates this via AutoCapturePipeline.start() / stop() / properties
 Dependencies injected via constructor — no direct LiveKit or voice agent imports.
 """
 import asyncio
+import base64
 import io
 import json
 import logging
@@ -28,13 +29,13 @@ logger = logging.getLogger("auto_capture")
 
 # Frame selection & dedup
 VIDEO_BUFFER_MAX = 10
-DEDUP_HASH_THRESHOLD = 6          # tighter: was 8 (reduces same-item-different-angle dups)
+DEDUP_HASH_THRESHOLD = 6
 MIN_FRAME_GRADE = 10.0
-MIN_FRAME_BYTES = 20_000          # was 50_000 — 180p simulcast is ~5-13 KB; 1080p plain scene is 30-50 KB
+MIN_FRAME_BYTES = 20_000          # 180p simulcast ~5-13 KB; 1080p plain scene 30-50 KB
 
 # Capture timing
-CAPTURE_INTERVAL = 3.0
-POST_CAPTURE_COOLDOWN = 4.0       # was 1.0 — give stream time to recover after setCameraEnabled cycle
+CAPTURE_INTERVAL = 1.5            # check every 1.5s so user can scan quickly
+POST_CAPTURE_COOLDOWN = 1.5       # short cooldown — no camera restart needed
 
 # Stability
 STABILITY_THRESHOLD = 5
@@ -155,16 +156,19 @@ class AutoCapturePipeline:
         pipeline.feed_frame(jpeg_bytes)  — feed a video frame
 
     Constructor dependencies (injected by agent.py):
-        publish_reliable: async (bytes) -> None — reliable delivery (all messages)
+        publish_reliable: async (bytes) -> None — reliable delivery (control messages)
+        publish_lossy:    async (bytes) -> None — lossy delivery (photo payloads)
         say:              async (str) -> None   — speaks via TTS
     """
 
     def __init__(
         self,
         publish_reliable: Callable[[bytes], Awaitable[None]],
+        publish_lossy: Callable[[bytes], Awaitable[None]],
         say: Callable[[str], Awaitable[None]],
     ):
         self._publish_reliable = publish_reliable
+        self._publish_lossy = publish_lossy
         self._say = say
 
         # State
@@ -230,10 +234,6 @@ class AutoCapturePipeline:
     def get_session_metrics(self) -> SessionMetrics:
         """Return metrics for the current/last session."""
         return self._session_metrics
-
-    def on_capture_ack(self, capture_id: str):
-        """Called by agent.py when the frontend confirms it took the native snap."""
-        logger.info(f"📷 Capture ack received: {capture_id}")
 
     # ── Internal: capture loop ───────────────────────────────────────────
 
@@ -306,23 +306,38 @@ class AutoCapturePipeline:
                 if new_hash != 0:
                     self._recent_frame_hashes.append(new_hash)
 
-                # Send capture request — frontend takes a native snapshot
+                # Encode and send frame — no resize, quality 88 keeps full 1080p resolution
                 capture_id = f"auto-{int(time.monotonic() * 1000)}"
-                capture_request = {
-                    'type': 'capture_request',
+
+                def _encode_for_send(raw: bytes) -> bytes:
+                    img = Image.open(io.BytesIO(raw)).convert('RGB')
+                    # Only downscale if larger than 1080p to save bandwidth;
+                    # portrait 1080×1920 frames pass through unchanged.
+                    img.thumbnail((1080, 1920), Image.Resampling.LANCZOS)
+                    buf = io.BytesIO()
+                    img.save(buf, format='JPEG', quality=88)
+                    return buf.getvalue()
+
+                send_bytes = await asyncio.to_thread(_encode_for_send, frame_bytes)
+                frame_b64 = base64.b64encode(send_bytes).decode('utf-8')
+
+                photo_payload = {
+                    'type': 'auto_capture_photo',
                     'capture_id': capture_id,
+                    'image': frame_b64,
                 }
-                logger.info(f"📸 Sending capture request ({capture_id})")
+                payload_json = json.dumps(photo_payload)
+                logger.info(f"📤 Sending frame ({len(send_bytes)//1024} KB encoded, grade={grade:.1f})")
                 try:
                     await asyncio.wait_for(
-                        self._publish_reliable(json.dumps(capture_request).encode('utf-8')),
+                        self._publish_lossy(payload_json.encode('utf-8')),
                         timeout=3.0
                     )
                 except asyncio.TimeoutError:
-                    logger.warning("⚠️ Failed to send capture request: timeout (3s)")
+                    logger.warning("⚠️ Failed to publish frame: timeout (3s)")
                     continue
                 except Exception as pub_err:
-                    logger.warning(f"⚠️ Failed to send capture request: {type(pub_err).__name__}: {pub_err}")
+                    logger.warning(f"⚠️ Failed to publish frame: {type(pub_err).__name__}: {pub_err}")
                     continue
 
                 self._photo_count += 1

@@ -108,7 +108,6 @@ export function LiveScreen() {
   const addMode = useAddMode({ onItemsAdded: bridge.onItemsAdded });
   const cameraRef = useRef<CameraView>(null);
   const flashOpacity = useRef(new RNAnimated.Value(0)).current;
-  const autoSnapOverlay = useRef(new RNAnimated.Value(0)).current;
   const isCapturingRef = useRef(false);
   const wasVoiceLiveVisibleRef = useRef(false);
 
@@ -124,57 +123,27 @@ export function LiveScreen() {
     outfitGroups, activeOutfitIndex, setActiveOutfitIndex, isMultiOutfit,
     fitPreferencePrompt, dismissFitPreference,
     isAutoMode, isAgentReady, toggleAutoMode,
-    captureRequests, publishCaptureAck,
+    autoCapturedItems,
     isAutoStable, autoStableCount,
   } = useLiveKit();
 
-  // Handle agent capture requests — take a native snap and add to filmstrip
-  const processedCaptureIdsRef = useRef<Set<string>>(new Set());
+  // Bridge VP8 frames from agent into the filmstrip
+  const autoBridgedIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    for (const captureId of captureRequests) {
-      if (processedCaptureIdsRef.current.has(captureId)) continue;
-      processedCaptureIdsRef.current.add(captureId);
-
-      console.log(`[AutoCapture] Native snap triggered: ${captureId}`);
-      (async () => {
-        let needsResume = false;
-        try {
-          if (room?.localParticipant) {
-            // Instantly cover the camera area so the session swap is invisible,
-            // then fade back out after the snap — same idea as the manual snap
-            // white flash but with the camera background colour.
-            autoSnapOverlay.setValue(1);
-            await room.localParticipant.setCameraEnabled(false);
-            needsResume = true;
-            await new Promise((resolve) => setTimeout(resolve, 50));
-          }
-          const photo = await cameraRef.current?.takePictureAsync({ quality: 0.85, base64: true });
-          if (needsResume && room?.localParticipant) {
-            await room.localParticipant.setCameraEnabled(true);
-          }
-          RNAnimated.timing(autoSnapOverlay, { toValue: 0, duration: 250, useNativeDriver: true }).start();
-          if (photo?.base64) {
-            addMode.addPhotoFromBase64(photo.base64, undefined, captureId);
-            publishCaptureAck(captureId);
-            console.log(`[AutoCapture] Snap complete, ack sent: ${captureId}`);
-          }
-        } catch (e) {
-          console.warn('[AutoCapture] Native snap failed:', e);
-          if (needsResume && room?.localParticipant) {
-            room.localParticipant.setCameraEnabled(true).catch(() => {});
-          }
-          RNAnimated.timing(autoSnapOverlay, { toValue: 0, duration: 250, useNativeDriver: true }).start();
-        }
-      })();
+    for (const item of autoCapturedItems) {
+      if (!item.image || autoBridgedIdsRef.current.has(item.item_id)) continue;
+      autoBridgedIdsRef.current.add(item.item_id);
+      console.log(`[AutoCapture] Adding to filmstrip: ${item.item_id}`);
+      addMode.addPhotoFromBase64(item.image, undefined, item.item_id);
     }
-  }, [captureRequests, addMode.addPhotoFromBase64, publishCaptureAck]);
+  }, [autoCapturedItems, addMode.addPhotoFromBase64]);
 
-  // Reset processed tracking when auto mode starts fresh
+  // Clear tracking when auto mode resets
   useEffect(() => {
-    if (isAutoMode && captureRequests.length === 0) {
-      processedCaptureIdsRef.current.clear();
+    if (isAutoMode && autoCapturedItems.length === 0) {
+      autoBridgedIdsRef.current.clear();
     }
-  }, [isAutoMode, captureRequests.length]);
+  }, [isAutoMode, autoCapturedItems.length]);
 
   // Derived state
   const getOrbState = (): 'idle' | 'listening' | 'thinking' => {
@@ -607,7 +576,6 @@ export function LiveScreen() {
               }
             })()}
             <RNAnimated.View style={{ ...StyleSheet.absoluteFillObject, backgroundColor: '#FFFFFF', opacity: flashOpacity }} pointerEvents="none" />
-            <RNAnimated.View style={{ ...StyleSheet.absoluteFillObject, backgroundColor: '#1C1C20', opacity: autoSnapOverlay }} pointerEvents="none" />
           </View>
         </GestureDetector>}
 

@@ -877,6 +877,7 @@ async def entrypoint(ctx: JobContext):
 
     auto_pipeline = AutoCapturePipeline(
         publish_reliable=_publish_data_reliable,
+        publish_lossy=_publish_data_lossy,
         say=say,
     )
 
@@ -1116,14 +1117,6 @@ async def entrypoint(ctx: JobContext):
                         topic="visualization_result"
                     )
                 
-            elif topic == 'capture_ack':
-                # Frontend confirmed it took the native snapshot
-                try:
-                    payload = json.loads(data.data.decode('utf-8'))
-                    auto_pipeline.on_capture_ack(payload.get('capture_id', ''))
-                except Exception as e:
-                    logger.warning(f"⚠️ capture_ack parse error: {e}")
-
             elif topic == 'auto_mode':
                 # Toggle auto-capture mode from frontend
                 try:

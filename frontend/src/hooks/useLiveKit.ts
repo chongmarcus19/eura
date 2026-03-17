@@ -94,10 +94,14 @@ interface UseLiveKitReturn {
   isAutoMode: boolean;
   isAgentReady: boolean;
   toggleAutoMode: () => 'not_connected' | 'not_ready' | 'toggled';
-  captureRequests: string[];
-  publishCaptureAck: (captureId: string) => void;
+  autoCapturedItems: AutoCaptureItem[];
   isAutoStable: boolean;
   autoStableCount: number;
+}
+
+export interface AutoCaptureItem {
+  item_id: string;
+  image: string; // base64 JPEG from VP8 frame (segmented at add time)
 }
 
 export function useLiveKit(): UseLiveKitReturn {
@@ -143,7 +147,7 @@ export function useLiveKit(): UseLiveKitReturn {
 
   // Auto-capture state
   const [isAutoMode, setIsAutoMode] = useState(false);
-  const [captureRequests, setCaptureRequests] = useState<string[]>([]);
+  const [autoCapturedItems, setAutoCapturedItems] = useState<AutoCaptureItem[]>([]);
   const [isAgentReady, setIsAgentReady] = useState(false);
   const isAgentReadyRef = useRef(false);
   const [isAutoStable, setIsAutoStable] = useState(false);
@@ -465,12 +469,16 @@ export function useLiveKit(): UseLiveKitReturn {
             // Agent has finished initialization and is listening for data messages
             isAgentReadyRef.current = true;
             setIsAgentReady(true);
-          } else if (data.type === 'capture_request') {
-            // Agent detected a good frame — trigger native snapshot on the phone
-            const captureId = (data.capture_id as string) || `auto-${Date.now()}`;
-            console.log(`[AutoCapture] Capture request: ${captureId}`);
-            setCaptureRequests(prev => [...prev, captureId]);
-            setIsAutoStable(false);
+          } else if (data.type === 'auto_capture_photo') {
+            if (data.image) {
+              const item: AutoCaptureItem = {
+                item_id: (data.capture_id as string) || `auto-${Date.now()}`,
+                image: data.image as string,
+              };
+              console.log(`[AutoCapture] Photo received: ${item.item_id}`);
+              setAutoCapturedItems(prev => [...prev, item]);
+              setIsAutoStable(false);
+            }
           } else if (data.type === 'auto_capture_stable') {
             // No new items for a while — prompt user
             setIsAutoStable(true);
@@ -548,7 +556,7 @@ export function useLiveKit(): UseLiveKitReturn {
     setUserTranscript('');
     setIsOutfitLoading(false);
     setIsAutoMode(false);
-    setCaptureRequests([]);
+    setAutoCapturedItems([]);
     isAgentReadyRef.current = false;
     setIsAgentReady(false);
   }, []);
@@ -673,7 +681,7 @@ export function useLiveKit(): UseLiveKitReturn {
     const newEnabled = !isAutoModeRef.current;
     setIsAutoMode(newEnabled);
     if (newEnabled) {
-      setCaptureRequests([]);
+      setAutoCapturedItems([]);
     }
     const payload = JSON.stringify({ enabled: newEnabled });
     currentRoom.localParticipant.publishData(
@@ -684,16 +692,6 @@ export function useLiveKit(): UseLiveKitReturn {
     return 'toggled';
   }, []);
 
-  const publishCaptureAck = useCallback((captureId: string) => {
-    const currentRoom = roomRef.current;
-    if (!currentRoom || currentRoom.state !== ConnectionState.Connected) return;
-    const payload = JSON.stringify({ capture_id: captureId });
-    currentRoom.localParticipant.publishData(
-      new TextEncoder().encode(payload),
-      { reliable: true, topic: 'capture_ack' }
-    );
-    setCaptureRequests(prev => prev.filter(id => id !== captureId));
-  }, []);
 
   return {
     connectionStatus,
@@ -726,8 +724,7 @@ export function useLiveKit(): UseLiveKitReturn {
     isAutoMode,
     isAgentReady,
     toggleAutoMode,
-    captureRequests,
-    publishCaptureAck,
+    autoCapturedItems,
     isAutoStable,
     autoStableCount,
   };
