@@ -311,11 +311,11 @@ class AutoCapturePipeline:
 
                 def _encode_for_send(raw: bytes) -> bytes:
                     img = Image.open(io.BytesIO(raw)).convert('RGB')
-                    # Only downscale if larger than 1080p to save bandwidth;
-                    # portrait 1080×1920 frames pass through unchanged.
-                    img.thumbnail((1080, 1920), Image.Resampling.LANCZOS)
+                    # 768px keeps base64 payload ~100-120 KB, well within
+                    # data channel limits. Quality 85 > 80 for modest improvement.
+                    img.thumbnail((768, 768), Image.Resampling.LANCZOS)
                     buf = io.BytesIO()
-                    img.save(buf, format='JPEG', quality=88)
+                    img.save(buf, format='JPEG', quality=85)
                     return buf.getvalue()
 
                 send_bytes = await asyncio.to_thread(_encode_for_send, frame_bytes)
