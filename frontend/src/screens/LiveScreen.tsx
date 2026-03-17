@@ -146,7 +146,7 @@ export function LiveScreen() {
             await new Promise((resolve) => setTimeout(resolve, 16)); // one frame for render
             await room.localParticipant.setCameraEnabled(false);
             needsResume = true;
-            await new Promise((resolve) => setTimeout(resolve, 150));
+            await new Promise((resolve) => setTimeout(resolve, 50));
           }
           const photo = await cameraRef.current?.takePictureAsync({ quality: 0.85, base64: true });
           if (needsResume && room?.localParticipant) {

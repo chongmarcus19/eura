@@ -28,13 +28,13 @@ logger = logging.getLogger("auto_capture")
 
 # Frame selection & dedup
 VIDEO_BUFFER_MAX = 10
-DEDUP_HASH_THRESHOLD = 8
+DEDUP_HASH_THRESHOLD = 6          # tighter: was 8 (reduces same-item-different-angle dups)
 MIN_FRAME_GRADE = 10.0
-MIN_FRAME_BYTES = 50_000
+MIN_FRAME_BYTES = 20_000          # was 50_000 — 180p simulcast is ~5-13 KB; 1080p plain scene is 30-50 KB
 
 # Capture timing
 CAPTURE_INTERVAL = 3.0
-POST_CAPTURE_COOLDOWN = 1.0
+POST_CAPTURE_COOLDOWN = 4.0       # was 1.0 — give stream time to recover after setCameraEnabled cycle
 
 # Stability
 STABILITY_THRESHOLD = 5
@@ -286,19 +286,25 @@ class AutoCapturePipeline:
                     continue
 
                 # Perceptual hash dedup (lightweight — no ML models)
-                if is_duplicate_frame(frame_bytes, self._recent_frame_hashes):
-                    cycle_metrics.frame_skipped_scene = True
-                    self._session_metrics.total_frames_skipped += 1
-                    logger.info("⏭️ Duplicate frame (perceptual hash)")
-                    self._idle_cycles += 1
-                    if self._idle_cycles >= STABILITY_THRESHOLD and not self._stability_prompted:
-                        await self._notify_stability()
-                    continue
+                new_hash = compute_frame_hash(frame_bytes)
+                if new_hash != 0:
+                    min_dist = min(
+                        (bin(new_hash ^ h).count('1') for h in self._recent_frame_hashes),
+                        default=64
+                    )
+                    if min_dist <= DEDUP_HASH_THRESHOLD:
+                        cycle_metrics.frame_skipped_scene = True
+                        self._session_metrics.total_frames_skipped += 1
+                        logger.info(f"⏭️ Duplicate frame (hash dist={min_dist})")
+                        self._idle_cycles += 1
+                        if self._idle_cycles >= STABILITY_THRESHOLD and not self._stability_prompted:
+                            await self._notify_stability()
+                        continue
+                    logger.info(f"✅ New scene (hash dist={min_dist}, {len(frame_bytes)//1024} KB, grade={grade:.1f})")
 
                 # Track hash for future dedup
-                frame_hash = compute_frame_hash(frame_bytes)
-                if frame_hash != 0:
-                    self._recent_frame_hashes.append(frame_hash)
+                if new_hash != 0:
+                    self._recent_frame_hashes.append(new_hash)
 
                 # Send capture request — frontend takes a native snapshot
                 capture_id = f"auto-{int(time.monotonic() * 1000)}"
@@ -306,7 +312,7 @@ class AutoCapturePipeline:
                     'type': 'capture_request',
                     'capture_id': capture_id,
                 }
-                logger.info(f"📸 Sending capture request ({capture_id}, grade={grade:.1f})")
+                logger.info(f"📸 Sending capture request ({capture_id})")
                 try:
                     await asyncio.wait_for(
                         self._publish_reliable(json.dumps(capture_request).encode('utf-8')),
