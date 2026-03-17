@@ -5,6 +5,7 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { registerGlobals, AudioSession, AndroidAudioTypePresets } from '@livekit/react-native';
+import { capturePhoto as nativeCapturePhoto, isReady as nativePhotoIsReady } from 'expo-native-photo';
 import { Room, RoomEvent, Track, ConnectionState, VideoPresets } from 'livekit-client';
 import type { RemoteParticipant, LocalParticipant, RemoteTrackPublication, Participant } from 'livekit-client';
 import { getLiveKitToken } from '../services/livekit';
@@ -476,12 +477,11 @@ export function useLiveKit(): UseLiveKitReturn {
             // no session teardown, native 12MP quality.
             (async () => {
               try {
-                const { capturePhoto, isReady } = await import('expo-native-photo');
-                if (!isReady()) {
+                if (!nativePhotoIsReady()) {
                   console.warn('[AutoCapture] Native photo module not ready — snap dropped');
                   return;
                 }
-                const base64 = await capturePhoto();
+                const base64 = await nativeCapturePhoto();
                 const item: AutoCaptureItem = { item_id: captureId, image: base64 };
                 setAutoCapturedItems(prev => [...prev, item]);
                 setIsAutoStable(false);
