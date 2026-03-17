@@ -10,7 +10,7 @@ Pod::Spec.new do |s|
   s.license        = package['license']
   s.authors        = package['author']
   s.platform       = :ios, '15.1'
-  s.source         = { git: '' }
+  s.source         = { path: '.' }
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
   s.source_files   = '**/*.{h,m,swift}'
