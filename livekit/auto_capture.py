@@ -51,17 +51,12 @@ MIN_FRAME_BYTES = 20_000            # 180p simulcast ~5-13 KB; 1080p plain scene
 SCENE_STABILITY_CYCLES = 2          # consecutive similar frames ≈ 3s hold time
 SCENE_STABILITY_THRESHOLD = 8       # tight frame-to-frame motion check (< DEDUP_HASH_THRESHOLD)
 
-# Clothing-likelihood gating (cheap CV heuristic, not a classifier).
-# Only the UPPER bound is enforced: screens/monitors have very high center
-# Laplacian variance (text, icons → lots of fine edges). Clothing sits in the
-# moderate range. The lower bound (blank walls) is intentionally NOT enforced:
-# grade_frame's brightness check already filters near-black frames, and dark/knit
-# fabrics can have surprisingly low Laplacian. Logging is always-on below so
-# thresholds can be tuned empirically before hardening.
-LAPLACIAN_SCREEN_THRESHOLD = 400    # > 400 → likely a screen — reset stability
-                                    # NEEDS EMPIRICAL VALIDATION: log values during
-                                    # laundry-mode sessions before finalising this bound.
-                                    # TODO(item-detection): replace with GPT-4o-mini gate.
+# Clothing-likelihood gating — DISABLED.
+# VP8 codec compression introduces block/ringing artifacts at every edge, causing
+# even solid-fabric clothing to score 1200–27000+ on center Laplacian — the same
+# range as actual screens. The Laplacian heuristic cannot distinguish clothing from
+# screens on a VP8-compressed stream. Removed to unblock all captures.
+# TODO(item-detection): replace with GPT-4o-mini vision gate for proper clothing detection.
 
 # Capture timing
 CAPTURE_INTERVAL = 1.5              # check every 1.5s so user can scan quickly
@@ -163,30 +158,6 @@ def compute_frame_hash(jpeg_bytes: bytes) -> int:
 def _hamming_distance(h1: int, h2: int) -> int:
     """Hamming distance between two 64-bit hashes."""
     return bin(h1 ^ h2).count('1')
-
-
-def center_laplacian_var(jpeg_bytes: bytes) -> float:
-    """Return the Laplacian variance of the center 50% crop of the frame.
-
-    Used as a cheap clothing-likelihood proxy:
-      < 20   → blank/smooth surface (wall, floor, ceiling)
-      20-400 → moderate detail — fabric texture, leather, clothing
-      > 400  → very high detail — screens, printed text, busy backgrounds
-
-    Only the center crop is analysed (the region where users hold items).
-    Runs on a 160×120 downsample for speed.
-    """
-    import cv2
-    arr = np.frombuffer(jpeg_bytes, dtype=np.uint8)
-    bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-    if bgr is None:
-        return 100.0  # default: proceed
-    bgr = cv2.resize(bgr, (160, 120))
-    h, w = bgr.shape[:2]
-    # Center 50% crop
-    center = bgr[h // 4 : 3 * h // 4, w // 4 : 3 * w // 4]
-    gray = cv2.cvtColor(center, cv2.COLOR_BGR2GRAY)
-    return float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
 
 # ── AutoCapturePipeline class ────────────────────────────────────────────────
@@ -391,24 +362,10 @@ class AutoCapturePipeline:
                 # comparison target each cycle. For CYCLES=2 the difference is minimal, but
                 # the design is correct for any future increase to CYCLES.
                 #
-                # Clothing-likelihood pre-filter: check center Laplacian before accumulating.
-                # Only the UPPER bound is enforced (screens). Lower bound is omitted —
-                # dark/knit fabrics can score < 20 and blank walls are already filtered by
-                # grade_frame's brightness check. Log the value every cycle for tuning.
-                clap_var = center_laplacian_var(frame_bytes)
                 logger.info(
-                    f"📊 Frame metrics: grade={grade:.1f}, laplacian={clap_var:.0f}, "
-                    f"dist_from_recent={min_dist} "
-                    f"(tune LAPLACIAN_SCREEN_THRESHOLD={LAPLACIAN_SCREEN_THRESHOLD})"
+                    f"📊 Frame metrics: grade={grade:.1f}, dist_from_recent={min_dist}, "
+                    f"size={len(frame_bytes)//1024}KB"
                 )
-                if clap_var > LAPLACIAN_SCREEN_THRESHOLD:
-                    self._stability_anchor_hash = None
-                    self._stability_anchor_count = 0
-                    logger.info(
-                        f"⏭️ Laplacian={clap_var:.0f}>{LAPLACIAN_SCREEN_THRESHOLD} "
-                        f"— likely screen/monitor, stability reset"
-                    )
-                    continue
 
                 if self._stability_anchor_hash is not None:
                     dist_to_anchor = _hamming_distance(new_hash, self._stability_anchor_hash)
@@ -440,7 +397,7 @@ class AutoCapturePipeline:
                 logger.info(
                     f"✅ Stable new scene "
                     f"(hold={self._stability_anchor_count} cycles, dist_from_recent={min_dist}, "
-                    f"laplacian={clap_var:.0f}, {len(frame_bytes)//1024} KB, grade={grade:.1f})"
+                    f"{len(frame_bytes)//1024} KB, grade={grade:.1f})"
                 )
 
                 # Both gates passed — track hash for future dedup, reset stability window
