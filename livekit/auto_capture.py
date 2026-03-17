@@ -353,7 +353,7 @@ class AutoCapturePipeline:
 
                 # ── Gate 2: Stability (secondary) ─────────────────────
                 # "Is the scene settled enough to capture?"
-                # STABILITY_THRESHOLD (8) is intentionally TIGHTER than DEDUP_HASH_THRESHOLD (10).
+                # SCENE_STABILITY_THRESHOLD (8) is intentionally TIGHTER than DEDUP_HASH_THRESHOLD (10).
                 # If stability threshold ≥ dedup threshold, a repositioned item (dist 11-12)
                 # can pass dedup, then slowly re-accumulate stability for a duplicate capture.
                 #

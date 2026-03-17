@@ -52,6 +52,7 @@ export function LiveScreen() {
   const sidebarContext = useSidebar();
   const { setSidebarVisible, setActiveScreen } = sidebarContext;
   const [showGreeting, setShowGreeting] = useState(false);
+  const [showAutoModeInfo, setShowAutoModeInfo] = useState(false);
 
   // Bridge: extract nav params
   const route = useRoute();
@@ -677,7 +678,20 @@ export function LiveScreen() {
               <>
                 <View style={{ width: 1, height: 20, backgroundColor: 'rgba(255, 255, 255, 0.15)', marginHorizontal: 2 }} />
                 <TouchableOpacity
-                  onPress={() => {
+                  onPress={async () => {
+                    // If turning OFF, just toggle immediately
+                    if (isAutoMode) {
+                      toggleAutoMode();
+                      return;
+                    }
+                    // If turning ON, check if user has seen the info modal
+                    try {
+                      const hasSeen = await AsyncStorage.getItem('eura_auto_mode_info_v1');
+                      if (!hasSeen) {
+                        setShowAutoModeInfo(true);
+                        return;
+                      }
+                    } catch {}
                     const result = toggleAutoMode();
                     if (result === 'not_connected') {
                       Alert.alert('Not Connected', 'Connect to Eura first before enabling auto mode.');
@@ -818,6 +832,54 @@ export function LiveScreen() {
                   <Text style={{ color: colors.primaryForeground }} className="font-semibold">Get Started</Text>
                 </TouchableOpacity>
               </View>
+            </Animated.View>
+          </Animated.View>
+        )}
+
+        {/* Auto Mode Info Overlay — shown once before first activation */}
+        {showAutoModeInfo && (
+          <Animated.View entering={FadeIn} exiting={FadeOut} className="absolute inset-0 z-50 items-center justify-center px-6 bg-charcoal/60">
+            <Pressable className="absolute inset-0" onPress={() => setShowAutoModeInfo(false)} accessibilityRole="button" accessibilityLabel="Dismiss auto mode info" />
+            <Animated.View entering={SlideInDown.springify()} className="rounded-3xl p-8 shadow-2xl mx-6"
+              style={{ backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border }}>
+              <View className="flex-row items-center gap-2 mb-3 justify-center">
+                <Zap size={20} color={colors.primary} />
+                <Text style={{ color: colors.foreground }} className="text-xl font-semibold">Scanning Mode</Text>
+              </View>
+              <Text style={{ color: colors.foreground }} className="mb-5 text-center leading-5">
+                When scanning mode is on, Eura uses your camera to detect and photograph clothing items you hold up. Photos are only saved when you choose to add them to your closet.
+              </Text>
+              <View className="gap-3 mb-6">
+                <View className="flex-row items-start gap-3">
+                  <Text style={{ color: colors.primary }} className="text-base">{'•'}</Text>
+                  <Text style={{ color: colors.foreground }} className="flex-1 text-sm">Your camera feed is analyzed to detect new items</Text>
+                </View>
+                <View className="flex-row items-start gap-3">
+                  <Text style={{ color: colors.primary }} className="text-base">{'•'}</Text>
+                  <Text style={{ color: colors.foreground }} className="flex-1 text-sm">Nothing is stored unless you add it to your closet</Text>
+                </View>
+                <View className="flex-row items-start gap-3">
+                  <Text style={{ color: colors.primary }} className="text-base">{'•'}</Text>
+                  <Text style={{ color: colors.foreground }} className="flex-1 text-sm">Tap the lightning bolt again to stop at any time</Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                onPress={async () => {
+                  try { await AsyncStorage.setItem('eura_auto_mode_info_v1', 'true'); } catch {}
+                  setShowAutoModeInfo(false);
+                  const result = toggleAutoMode();
+                  if (result === 'not_connected') {
+                    Alert.alert('Not Connected', 'Connect to Eura first before enabling auto mode.');
+                  } else if (result === 'not_ready') {
+                    Alert.alert('Hold On', 'Eura is still loading. Try again in a moment.');
+                  }
+                }}
+                className="w-full rounded-full h-12 items-center justify-center shadow-lg" style={{ backgroundColor: colors.primary }}
+                accessibilityRole="button"
+                accessibilityLabel="Got it, start scanning"
+              >
+                <Text style={{ color: colors.primaryForeground }} className="font-semibold">Got It</Text>
+              </TouchableOpacity>
             </Animated.View>
           </Animated.View>
         )}
