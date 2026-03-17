@@ -45,13 +45,7 @@ export interface OutfitGroup {
 
 export interface AutoCaptureItem {
   item_id: string;
-  category: string;
-  color: string;
-  display_name: string;
-  image: string; // base64 cutout PNG (for filmstrip preview)
-  original_image?: string; // base64 original frame JPEG (for closet pipeline)
-  embedding?: number[]; // FashionCLIP 512-dim embedding (pre-computed by agent)
-  quality?: number; // quality score from agent
+  image: string; // base64 raw frame JPEG (segmented at add time via normal pipeline)
 }
 
 interface UseLiveKitReturn {
@@ -477,46 +471,14 @@ export function useLiveKit(): UseLiveKitReturn {
             isAgentReadyRef.current = true;
             setIsAgentReady(true);
           } else if (data.type === 'auto_capture_photo') {
-            // Real-time auto-captured photo from agent — segmented cutout for filmstrip
+            // Raw frame captured by agent — segmentation happens at add time
             if (data.image) {
               const capturedItem: AutoCaptureItem = {
                 item_id: data.capture_id || `auto-${Date.now()}`,
-                category: data.category || '',
-                color: '',
-                display_name: '',
                 image: data.image,
-                embedding: data.embedding,
-                quality: data.quality,
               };
-              console.log(`[AutoCapture] Received cutout: ${data.capture_id} (${data.image.length} chars)`);
+              console.log(`[AutoCapture] Received photo: ${data.capture_id} (${data.image.length} chars)`);
               setAutoCapturedItems(prev => [...prev, capturedItem]);
-              // Reset stability when new items arrive
-              setIsAutoStable(false);
-            }
-          } else if (data.type === 'auto_capture_original') {
-            // Original frame for closet pipeline — match by capture_id
-            if (data.original_image && data.capture_id) {
-              console.log(`[AutoCapture] Received original for: ${data.capture_id}`);
-              setAutoCapturedItems(prev =>
-                prev.map(item =>
-                  item.item_id === data.capture_id
-                    ? { ...item, original_image: data.original_image }
-                    : item
-                )
-              );
-            }
-          } else if (data.type === 'auto_capture_replace') {
-            // Replace an existing item with a better quality version
-            if (data.image && data.old_item_id && data.capture_id) {
-              console.log(`[AutoCapture] Replacing ${data.old_item_id} → ${data.capture_id}`);
-              setAutoCapturedItems(prev =>
-                prev.map(item =>
-                  item.item_id === data.old_item_id
-                    ? { ...item, item_id: data.capture_id, image: data.image, category: data.category || item.category, embedding: data.embedding || item.embedding, quality: data.quality || item.quality }
-                    : item
-                )
-              );
-              // Reset stability when items are being replaced (scene is still active)
               setIsAutoStable(false);
             }
           } else if (data.type === 'auto_capture_stable') {

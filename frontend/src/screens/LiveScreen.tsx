@@ -127,51 +127,17 @@ export function LiveScreen() {
   } = useLiveKit();
 
   // Bridge auto-captured photos from useLiveKit into the filmstrip (addMode)
-  // Show filmstrip immediately when cutout arrives; original saved later if available
   const autoBridgedIdsRef = useRef<Set<string>>(new Set());
-  // Track item_id → image length to detect replacements
-  const autoBridgedImagesRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
     for (const item of autoCapturedItems) {
       if (!item.image) continue;
+      if (autoBridgedIdsRef.current.has(item.item_id)) continue;
 
-      if (!autoBridgedIdsRef.current.has(item.item_id)) {
-        // Check if this is a replacement (old item_id was removed, new one added)
-        // Find if any bridged ID no longer exists in autoCapturedItems
-        const currentIds = new Set(autoCapturedItems.map(i => i.item_id));
-        let replacedOldId: string | null = null;
-        for (const bridgedId of autoBridgedIdsRef.current) {
-          if (!currentIds.has(bridgedId)) {
-            replacedOldId = bridgedId;
-            break;
-          }
-        }
-
-        if (replacedOldId) {
-          // This is a replacement — swap in filmstrip
-          console.log(`[AutoBridge] Replacing in filmstrip: ${replacedOldId} → ${item.item_id}`);
-          addMode.replacePhoto(replacedOldId, item.image, item.item_id);
-          autoBridgedIdsRef.current.delete(replacedOldId);
-          autoBridgedImagesRef.current.delete(replacedOldId);
-        } else {
-          // New item
-          console.log(`[AutoBridge] Adding to filmstrip: ${item.item_id} (hasOriginal: ${!!item.original_image})`);
-          addMode.addPhotoFromBase64(item.image, item.original_image, item.item_id, { embedding: item.embedding, category: item.category });
-        }
-        autoBridgedIdsRef.current.add(item.item_id);
-        autoBridgedImagesRef.current.set(item.item_id, item.image.length);
-      }
+      console.log(`[AutoBridge] Adding to filmstrip: ${item.item_id}`);
+      addMode.addPhotoFromBase64(item.image, undefined, item.item_id);
+      autoBridgedIdsRef.current.add(item.item_id);
     }
-  }, [autoCapturedItems, addMode.addPhotoFromBase64, addMode.replacePhoto]);
-
-  // When original_image arrives later, update the stored photo's originalUri
-  useEffect(() => {
-    for (const item of autoCapturedItems) {
-      if (item.original_image && autoBridgedIdsRef.current.has(item.item_id)) {
-        addMode.updateOriginal(item.item_id, item.original_image);
-      }
-    }
-  }, [autoCapturedItems, addMode.updateOriginal]);
+  }, [autoCapturedItems, addMode.addPhotoFromBase64]);
 
   // Reset bridge tracking when auto mode starts fresh
   useEffect(() => {

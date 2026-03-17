@@ -870,9 +870,6 @@ async def entrypoint(ctx: JobContext):
     auto_pipeline = AutoCapturePipeline(
         publish_data=_publish_data_reliable,
         say=say,
-        get_segmentor=_get_segmentor,
-        get_user_items=_get_user_items,
-        warmup_models=_warmup_cv_models,
     )
 
     # Handle data channel messages (camera frames)
