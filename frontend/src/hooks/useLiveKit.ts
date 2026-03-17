@@ -471,7 +471,10 @@ export function useLiveKit(): UseLiveKitReturn {
             isAgentReadyRef.current = true;
             setIsAgentReady(true);
           } else if (data.type === 'auto_snap_request') {
-            const captureId = (data.capture_id as string) || `auto-${Date.now()}`;
+            const rawCaptureId = data.capture_id;
+            const captureId = (typeof rawCaptureId === 'string' && rawCaptureId.length > 0)
+              ? rawCaptureId
+              : `auto-${Date.now()}`;
             // Fire-and-forget: trigger native AVCapturePhotoOutput capture.
             // The module is attached to LiveKit's existing session — no black screen,
             // no session teardown, native 12MP quality.

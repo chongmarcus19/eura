@@ -8,7 +8,7 @@ const ExpoNativePhoto = requireOptionalNativeModule('ExpoNativePhoto');
 // camera. With New Architecture (JSI), native modules can initialize lazily on first
 // JS method call — if that happens after the camera is already running, we miss the
 // notification and isReady() always returns false.
-try { ExpoNativePhoto?.isReady(); } catch {}
+try { ExpoNativePhoto?.isReady(); } catch (e) { console.warn('[ExpoNativePhoto] Module init error:', e); }
 
 /**
  * Capture a full-resolution JPEG from the active camera session (LiveKit's AVCaptureSession).

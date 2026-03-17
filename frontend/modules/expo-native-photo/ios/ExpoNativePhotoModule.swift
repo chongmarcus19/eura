@@ -134,12 +134,17 @@ public class ExpoNativePhotoModule: Module {
     detachPhotoOutput()
     attachPhotoOutput(to: session)
 
-    // Do NOT re-check isActive here: the connection settles asynchronously after
-    // commitConfiguration() and will always appear inactive immediately after attach
-    // (the same root cause as the original NSInvalidArgumentException bug).
-    // If attachPhotoOutput failed (canAddOutput returned false), photoOutput is nil.
+    // Two distinct failure modes after re-attach:
+    //   1. photoOutput == nil: canAddOutput returned false (no video input, permanent failure)
+    //   2. connection == nil: output added but session has no video connection (also permanent)
+    //   3. connection.isActive == false: connection exists but hasn't settled yet (transient —
+    //      do NOT check this; isActive is always false immediately after commitConfiguration())
     guard let output = photoOutput else {
       print("[ExpoNativePhoto] Re-attach failed — canAddOutput returned false")
+      return nil
+    }
+    guard output.connection(with: .video) != nil else {
+      print("[ExpoNativePhoto] Re-attach failed — no video connection (no video input in session)")
       return nil
     }
     print("[ExpoNativePhoto] Re-attach succeeded — connection settling async")

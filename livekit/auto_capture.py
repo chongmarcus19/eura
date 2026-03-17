@@ -402,9 +402,10 @@ class AutoCapturePipeline:
                     f"{len(frame_bytes)//1024} KB, grade={grade:.1f})"
                 )
 
-                # Both gates passed — track hash for future dedup, reset stability window
-                self._recent_frame_hashes.append(new_hash)
-                self._last_captured_hash = new_hash
+                # Reset stability window before publish attempt: if publish fails we don't
+                # want the same item re-accumulating stability on the next cycle.
+                # Dedup state is intentionally NOT updated yet — only update after publish
+                # succeeds so a timeout/failure doesn't permanently blacklist this item.
                 self._stability_anchor_hash = None
                 self._stability_anchor_count = 0
 
@@ -421,11 +422,15 @@ class AutoCapturePipeline:
                         timeout=2.0
                     )
                 except asyncio.TimeoutError:
-                    logger.warning("⚠️ Failed to send snap request: timeout (2s)")
+                    logger.warning("⚠️ Failed to send snap request: timeout (2s) — dedup not updated, item retryable")
                     continue
                 except Exception as pub_err:
-                    logger.warning(f"⚠️ Failed to send snap request: {type(pub_err).__name__}: {pub_err}")
+                    logger.warning(f"⚠️ Failed to send snap request: {type(pub_err).__name__}: {pub_err} — dedup not updated, item retryable")
                     continue
+
+                # Publish confirmed — now mark as captured so future cycles skip this item.
+                self._recent_frame_hashes.append(new_hash)
+                self._last_captured_hash = new_hash
 
                 self._photo_count += 1
                 self._capture_ids.append(capture_id)
