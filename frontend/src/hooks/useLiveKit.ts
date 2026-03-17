@@ -101,7 +101,7 @@ interface UseLiveKitReturn {
 
 export interface AutoCaptureItem {
   item_id: string;
-  image: string; // base64 JPEG from VP8 frame (segmented at add time)
+  image: string; // base64 JPEG — native 12MP quality (no VP8 codec artifacts)
 }
 
 export function useLiveKit(): UseLiveKitReturn {
@@ -469,16 +469,27 @@ export function useLiveKit(): UseLiveKitReturn {
             // Agent has finished initialization and is listening for data messages
             isAgentReadyRef.current = true;
             setIsAgentReady(true);
-          } else if (data.type === 'auto_capture_photo') {
-            if (data.image) {
-              const item: AutoCaptureItem = {
-                item_id: (data.capture_id as string) || `auto-${Date.now()}`,
-                image: data.image as string,
-              };
-              console.log(`[AutoCapture] Photo received: ${item.item_id}`);
-              setAutoCapturedItems(prev => [...prev, item]);
-              setIsAutoStable(false);
-            }
+          } else if (data.type === 'auto_snap_request') {
+            const captureId = (data.capture_id as string) || `auto-${Date.now()}`;
+            // Fire-and-forget: trigger native AVCapturePhotoOutput capture.
+            // The module is attached to LiveKit's existing session — no black screen,
+            // no session teardown, native 12MP quality.
+            (async () => {
+              try {
+                const { capturePhoto, isReady } = await import('expo-native-photo');
+                if (!isReady()) {
+                  console.warn('[AutoCapture] Native photo module not ready — snap dropped');
+                  return;
+                }
+                const base64 = await capturePhoto();
+                const item: AutoCaptureItem = { item_id: captureId, image: base64 };
+                setAutoCapturedItems(prev => [...prev, item]);
+                setIsAutoStable(false);
+                console.log(`[AutoCapture] Native snap captured: ${captureId}`);
+              } catch (err) {
+                console.warn('[AutoCapture] Native snap failed:', err);
+              }
+            })();
           } else if (data.type === 'auto_capture_stable') {
             // No new items for a while — prompt user
             setIsAutoStable(true);

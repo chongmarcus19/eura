@@ -2,19 +2,23 @@
 Auto-Capture Pipeline (Laundry Mode)
 =====================================
 Self-contained module for auto-mode photo capture.
-Captures quality frames and sends them to the frontend for review.
-Segmentation and embedding happen later when user adds items to closet.
+
+Architecture (native snap path):
+  1. Agent analyses VP8 frames for quality/dedup gating (unchanged).
+  2. When a new scene passes quality + dedup checks, publishes a tiny
+     "auto_snap_request" JSON message (~70 bytes) to the frontend.
+  3. Frontend receives the request and triggers a native AVCapturePhotoOutput
+     capture against LiveKit's existing AVCaptureSession — no VP8 artifacts,
+     no session disruption, no black screen.
+  4. Frontend sends the 12MP photo through the same add pipeline as manual snap.
 
 Agent.py orchestrates this via AutoCapturePipeline.start() / stop() / properties.
 
 Dependencies injected via constructor — no direct LiveKit or voice agent imports.
 """
 import asyncio
-import base64
-import io
 import json
 import logging
-import os
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -156,19 +160,16 @@ class AutoCapturePipeline:
         pipeline.feed_frame(jpeg_bytes)  — feed a video frame
 
     Constructor dependencies (injected by agent.py):
-        publish_reliable: async (bytes) -> None — reliable delivery (control messages)
-        publish_lossy:    async (bytes) -> None — lossy delivery (photo payloads)
+        publish_reliable: async (bytes) -> None — reliable delivery (snap requests + control)
         say:              async (str) -> None   — speaks via TTS
     """
 
     def __init__(
         self,
         publish_reliable: Callable[[bytes], Awaitable[None]],
-        publish_lossy: Callable[[bytes], Awaitable[None]],
         say: Callable[[str], Awaitable[None]],
     ):
         self._publish_reliable = publish_reliable
-        self._publish_lossy = publish_lossy
         self._say = say
 
         # State
@@ -306,38 +307,25 @@ class AutoCapturePipeline:
                 if new_hash != 0:
                     self._recent_frame_hashes.append(new_hash)
 
-                # Encode and send frame — no resize, quality 88 keeps full 1080p resolution
+                # Send a lightweight snap request to the frontend (~70 bytes).
+                # The frontend captures natively via AVCapturePhotoOutput attached to
+                # LiveKit's existing AVCaptureSession — no VP8 artifacts, no black screen.
                 capture_id = f"auto-{int(time.monotonic() * 1000)}"
-
-                def _encode_for_send(raw: bytes) -> bytes:
-                    img = Image.open(io.BytesIO(raw)).convert('RGB')
-                    # 768px keeps base64 payload ~100-120 KB, well within
-                    # data channel limits. Quality 85 > 80 for modest improvement.
-                    img.thumbnail((768, 768), Image.Resampling.LANCZOS)
-                    buf = io.BytesIO()
-                    img.save(buf, format='JPEG', quality=85)
-                    return buf.getvalue()
-
-                send_bytes = await asyncio.to_thread(_encode_for_send, frame_bytes)
-                frame_b64 = base64.b64encode(send_bytes).decode('utf-8')
-
-                photo_payload = {
-                    'type': 'auto_capture_photo',
+                snap_request = {
+                    'type': 'auto_snap_request',
                     'capture_id': capture_id,
-                    'image': frame_b64,
                 }
-                payload_json = json.dumps(photo_payload)
-                logger.info(f"📤 Sending frame ({len(send_bytes)//1024} KB encoded, grade={grade:.1f})")
+                logger.info(f"📤 Sending snap request (grade={grade:.1f}, {len(frame_bytes)//1024} KB VP8 frame)")
                 try:
                     await asyncio.wait_for(
-                        self._publish_lossy(payload_json.encode('utf-8')),
-                        timeout=3.0
+                        self._publish_reliable(json.dumps(snap_request).encode('utf-8')),
+                        timeout=2.0
                     )
                 except asyncio.TimeoutError:
-                    logger.warning("⚠️ Failed to publish frame: timeout (3s)")
+                    logger.warning("⚠️ Failed to send snap request: timeout (2s)")
                     continue
                 except Exception as pub_err:
-                    logger.warning(f"⚠️ Failed to publish frame: {type(pub_err).__name__}: {pub_err}")
+                    logger.warning(f"⚠️ Failed to send snap request: {type(pub_err).__name__}: {pub_err}")
                     continue
 
                 self._photo_count += 1

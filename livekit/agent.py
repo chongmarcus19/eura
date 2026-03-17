@@ -826,12 +826,6 @@ async def entrypoint(ctx: JobContext):
             data, reliable=True, topic="mira_data"
         )
 
-    async def _publish_data_lossy(data: bytes):
-        """Publish data via lossy (UDP) data channel — for large payloads like photos."""
-        await ctx.room.local_participant.publish_data(
-            data, reliable=False, topic="mira_data"
-        )
-
     async def _get_user_items():
         """Fetch existing closet items for cross-session dedup."""
         return mira_controller.db.get_user_items(
@@ -877,7 +871,6 @@ async def entrypoint(ctx: JobContext):
 
     auto_pipeline = AutoCapturePipeline(
         publish_reliable=_publish_data_reliable,
-        publish_lossy=_publish_data_lossy,
         say=say,
     )
 

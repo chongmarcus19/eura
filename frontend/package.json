@@ -30,6 +30,7 @@
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
     "expo": "~54.0.24",
+    "expo-native-photo": "file:./modules/expo-native-photo",
     "expo-av": "^16.0.7",
     "expo-build-properties": "^1.0.9",
     "expo-camera": "^17.0.9",

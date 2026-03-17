@@ -3259,7 +3259,9 @@ Examples of usable_for:
         _, buffer = cv2.imencode('.jpg', cutout_rgb)
         cutout_bytes = buffer.tobytes()
         
-        prompt = """Analyze this clothing item and extract the following attributes:
+        prompt = """Analyze this clothing item and extract the following attributes.
+
+IMPORTANT: This image may contain digital compression artifacts — vertical banding, block patterns, or slight color noise on smooth surfaces. These are encoding artifacts, not actual fabric texture. Base your material and texture assessment on the garment's overall silhouette, drape, color uniformity, and construction — not on fine surface detail noise.
 
 1. base_type: Specific item type (e.g., hoodie, jeans, t-shirt, dress, sneakers)
 2. base_category: Broad category (top, pants, dress, skirt, shoes, accessories)
@@ -3267,7 +3269,7 @@ Examples of usable_for:
 4. color: dominant color (e.g., black, white, blue, red, grey)
 5. style: casual, formal, sporty, streetwear, minimalist
 6. season: spring, summer, fall, winter, all-season
-7. material: cotton, denim, polyester, wool, leather (best guess)
+7. material: cotton, denim, polyester, wool, leather (best guess based on garment type and drape, not surface noise)
 8. description: brief 1-sentence description
 9. formality: integer from 1-10 where 1=very casual (gym clothes, loungewear), 5=smart casual, 7=business casual, 10=formal (suit, evening wear)
 10. vibes: list of 2-3 aesthetic energy words (e.g., ["edgy", "urban"], ["preppy", "classic"], ["relaxed", "cozy"])
