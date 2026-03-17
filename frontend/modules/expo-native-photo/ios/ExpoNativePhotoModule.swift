@@ -1,7 +1,7 @@
 import ExpoModulesCore
 import AVFoundation
 
-public class ExpoNativePhotoModule: NSObject, Module {
+public class ExpoNativePhotoModule: Module, AVCapturePhotoCaptureDelegate {
   // All mutable state accessed on DispatchQueue.main only.
   private weak var captureSession: AVCaptureSession?
   private var photoOutput: AVCapturePhotoOutput?
@@ -119,9 +119,11 @@ public class ExpoNativePhotoModule: NSObject, Module {
     // Nil explicitly here to signal deliberate detachment.
     captureSession = nil
   }
-}
 
-extension ExpoNativePhotoModule: AVCapturePhotoCaptureDelegate {
+  // MARK: - AVCapturePhotoCaptureDelegate
+  // Declared on the class (not in an extension) so Swift can verify NSObjectProtocol
+  // conformance through Module/BaseModule's NSObject inheritance chain.
+
   public func photoOutput(_ output: AVCapturePhotoOutput,
                           didFinishProcessingPhoto photo: AVCapturePhoto,
                           error: Error?) {
