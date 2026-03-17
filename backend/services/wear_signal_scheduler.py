@@ -13,7 +13,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Dict, List, Optional
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
-from psycopg2.extras import Json
+from psycopg2.extras import Json, execute_values
 
 from services.storage.closet_db import ClosetDatabase
 
@@ -26,7 +26,7 @@ class WearSignalScheduler:
 
     # How far back to look for untracked scheduled outfits (avoid processing
     # ancient data on first run or after a long outage).
-    LOOKBACK_DAYS = 7
+    LOOKBACK_DAYS = 14
 
     # Confidence score for schedule-inferred wear signals.
     # 0.8 = strong but not explicit (user scheduled it, didn't cancel).
@@ -37,12 +37,13 @@ class WearSignalScheduler:
         self.scheduler = BackgroundScheduler()
         self._running = False
 
-    def start(self, run_at_hour: int = 4):
+    def start(self, run_at_hour: int = 4, day_of_week: str = 'sun'):
         """
         Start the scheduler.
 
         Args:
-            run_at_hour: Hour of day (0-23) to run (default: 4 AM, after retention at 3 AM)
+            run_at_hour: Hour of day (0-23) to run (default: 4 AM)
+            day_of_week: Day of week to run (default: 'sun' — weekly)
         """
         if self._running:
             logger.warning("Wear signal scheduler already running")
@@ -50,7 +51,7 @@ class WearSignalScheduler:
 
         self.scheduler.add_job(
             func=self._process_scheduled_wears,
-            trigger=CronTrigger(hour=run_at_hour, minute=0),
+            trigger=CronTrigger(day_of_week=day_of_week, hour=run_at_hour, minute=0),
             id='wear_signal_inference',
             name='Infer wear signals from past schedules',
             replace_existing=True,
@@ -58,7 +59,7 @@ class WearSignalScheduler:
 
         self.scheduler.start()
         self._running = True
-        logger.info(f"Wear signal scheduler started (runs daily at {run_at_hour}:00)")
+        logger.info(f"Wear signal scheduler started (runs weekly on {day_of_week} at {run_at_hour}:00)")
 
     def stop(self):
         """Stop the scheduler."""
@@ -114,6 +115,7 @@ class WearSignalScheduler:
                             AND og.user_id = so.user_id
                             AND og.user_action = 'worn'
                             AND og.action_at >= so.scheduled_date::timestamp
+                            AND og.action_at < (so.scheduled_date::timestamp + interval '1 day')
                       )
                     GROUP BY so.schedule_id, so.user_id, so.outfit_id,
                              so.scheduled_date, so.occasion
@@ -123,50 +125,48 @@ class WearSignalScheduler:
                 rows = cursor.fetchall()
                 result["processed"] = len(rows)
 
+                # Build batch values, skipping rows with no items
+                values = []
                 for row in rows:
-                    try:
-                        item_ids = [str(uid) for uid in (row['item_ids'] or [])]
-                        if not item_ids:
-                            result["skipped"] += 1
-                            continue
-
-                        context = {
-                            "trigger": "schedule_inferred",
-                            "confidence": self.INFERRED_CONFIDENCE,
-                            "schedule_id": str(row['schedule_id']),
-                            "scheduled_date": str(row['scheduled_date']),
-                        }
-                        if row.get('occasion'):
-                            context["occasion"] = row['occasion']
-
-                        cursor.execute("""
-                            INSERT INTO outfit_generations (
-                                user_id, outfit_items, generation_context,
-                                outfit_metadata, shown_at,
-                                user_action, action_at, saved_outfit_id
-                            )
-                            VALUES (
-                                %s, %s, %s, %s,
-                                %s::timestamp,
-                                'worn', %s::timestamp, %s
-                            )
-                        """, (
-                            row['user_id'],
-                            Json(item_ids),
-                            Json(context),
-                            Json({"inferred": True, "confidence": self.INFERRED_CONFIDENCE}),
-                            row['scheduled_date'],  # shown_at = scheduled date
-                            row['scheduled_date'],  # action_at = scheduled date
-                            row['outfit_id'],
-                        ))
-
-                        result["created"] += 1
-
-                    except Exception as e:
-                        logger.warning(
-                            f"Could not create wear signal for schedule {row['schedule_id']}: {e}"
-                        )
+                    item_ids = [str(uid) for uid in (row['item_ids'] or [])]
+                    if not item_ids:
                         result["skipped"] += 1
+                        continue
+
+                    context = {
+                        "trigger": "schedule_inferred",
+                        "confidence": self.INFERRED_CONFIDENCE,
+                        "schedule_id": str(row['schedule_id']),
+                        "scheduled_date": str(row['scheduled_date']),
+                    }
+                    if row.get('occasion'):
+                        context["occasion"] = row['occasion']
+
+                    values.append((
+                        row['user_id'],
+                        Json(item_ids),
+                        Json(context),
+                        Json({"inferred": True, "confidence": self.INFERRED_CONFIDENCE}),
+                        row['scheduled_date'],
+                        row['scheduled_date'],
+                        row['outfit_id'],
+                    ))
+
+                if values:
+                    execute_values(
+                        cursor,
+                        """
+                        INSERT INTO outfit_generations (
+                            user_id, outfit_items, generation_context,
+                            outfit_metadata, shown_at,
+                            user_action, action_at, saved_outfit_id
+                        )
+                        VALUES %s
+                        """,
+                        values,
+                        template="(%s, %s, %s, %s, %s::timestamp, 'worn', %s::timestamp, %s)",
+                    )
+                    result["created"] = len(values)
 
                 conn.commit()
 

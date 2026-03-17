@@ -213,13 +213,14 @@ export function LiveScreen() {
   // --- Schedule/save state (extracted to hook) ---
   const dismissOutfitCore = useCallback(() => {
     // Track dismiss before clearing state (fire-and-forget)
-    if (currentOutfit && currentOutfit.length > 0) {
-      trackOutfitDismissed(currentOutfit.map(i => i.item_id).filter(Boolean));
+    const outfitToTrack = activeDisplayedOutfit ?? displayedOutfit;
+    if (outfitToTrack && outfitToTrack.length > 0) {
+      trackOutfitDismissed(outfitToTrack.map(i => i.item_id).filter(Boolean));
     }
     dismissOutfit();
     setTextModeOutfit(null);
     setVisualizedImage(null);
-  }, [dismissOutfit, currentOutfit]);
+  }, [dismissOutfit, activeDisplayedOutfit, displayedOutfit]);
 
   const schedule = useScheduleState({
     isMultiOutfit,
@@ -1017,14 +1018,11 @@ export function LiveScreen() {
           onDismiss={dismissDisplayedOutfit}
           onRetryGeneration={() => {
             // Track regeneration as implicit rejection of current outfit
-            if (currentOutfit && currentOutfit.length > 0) {
-              trackOutfitRegenerated(currentOutfit.map(i => i.item_id).filter(Boolean));
+            const outfitToTrack = activeDisplayedOutfit ?? displayedOutfit;
+            if (outfitToTrack && outfitToTrack.length > 0) {
+              trackOutfitRegenerated(outfitToTrack.map(i => i.item_id).filter(Boolean));
             }
-            if (interactionMode === 'text') {
-              sendChatMessage('Generate another outfit');
-            } else {
-              sendChatMessage('Generate another outfit');
-            }
+            sendChatMessage('Generate another outfit');
           }}
           showDatePicker={schedule.showDatePicker}
           setShowDatePicker={schedule.setShowDatePicker}

@@ -180,7 +180,7 @@ async def lifespan(app: FastAPI):
         try:
             from services.wear_signal_scheduler import start_wear_signal_scheduler
             wear_scheduler = start_wear_signal_scheduler(db, run_at_hour=4)
-            logger.info("Wear signal scheduler started (runs daily at 4 AM)")
+            logger.info("Wear signal scheduler started (runs weekly on Sundays at 4 AM)")
         except Exception as e:
             logger.warning(f"Could not start wear signal scheduler: {e}")
     else:

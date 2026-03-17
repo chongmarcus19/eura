@@ -3904,7 +3904,7 @@ def create_outfit(
         # there's no meaningful "variety" benefit from randomly excluding a good accessory.
         if _slot == 'accent':
             result = pool[:3]
-        elif USE_OUTFIT_VARIABILITY and len(pool) > 3:
+        elif _use_variability and len(pool) > 3:
             result = weighted_sample(pool[:7], k=3, score_key='composite_score')
         else:
             result = pool[:3]
@@ -4309,7 +4309,7 @@ def create_outfit(
         )
 
     # VARIABILITY: Use weighted sampling for final selection instead of deterministic max
-    if USE_OUTFIT_VARIABILITY and len(scored_outfits) > 1:
+    if _use_variability and len(scored_outfits) > 1:
         sorted_outfits = sorted(scored_outfits, key=lambda x: x['final_score'], reverse=True)
         top_outfits = sorted_outfits[:min(3, len(sorted_outfits))]
         best_outfit = weighted_sample(top_outfits, k=1, score_key='final_score')[0]
