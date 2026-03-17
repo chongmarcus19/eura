@@ -52,14 +52,16 @@ SCENE_STABILITY_CYCLES = 2          # consecutive similar frames ≈ 3s hold tim
 SCENE_STABILITY_THRESHOLD = 8       # tight frame-to-frame motion check (< DEDUP_HASH_THRESHOLD)
 
 # Clothing-likelihood gating (cheap CV heuristic, not a classifier).
-# Center Laplacian variance separates three zones:
-#   < 20  → very smooth/blank (floor, white wall, ceiling) — unlikely clothing
-#   20-400 → moderate detail (fabric texture, leather) — plausible clothing
-#   > 400  → very high detail (screens, printed text, busy patterns) — likely not clothing
-# This gates stability ACCUMULATION (not the one-time quality check), so pointing at a
-# screen or blank wall never triggers a snap even after 3s.
-# TODO(item-detection): replace/supplement with GPT-4o-mini vision once empirically
-# validated — this heuristic still passes desks and carpets with moderate texture.
+# Only the UPPER bound is enforced: screens/monitors have very high center
+# Laplacian variance (text, icons → lots of fine edges). Clothing sits in the
+# moderate range. The lower bound (blank walls) is intentionally NOT enforced:
+# grade_frame's brightness check already filters near-black frames, and dark/knit
+# fabrics can have surprisingly low Laplacian. Logging is always-on below so
+# thresholds can be tuned empirically before hardening.
+LAPLACIAN_SCREEN_THRESHOLD = 400    # > 400 → likely a screen — reset stability
+                                    # NEEDS EMPIRICAL VALIDATION: log values during
+                                    # laundry-mode sessions before finalising this bound.
+                                    # TODO(item-detection): replace with GPT-4o-mini gate.
 
 # Capture timing
 CAPTURE_INTERVAL = 1.5              # check every 1.5s so user can scan quickly
@@ -227,10 +229,13 @@ class AutoCapturePipeline:
         # slight repositioning of the same item (dist 11-15).
         self._last_captured_hash: int | None = None
 
-        # Scene stability — tracks the "pending" scene the user might be showing.
-        # Separate from dedup: stability checks frame-to-frame motion, not item identity.
-        self._pending_scene_hash: int | None = None
-        self._pending_scene_count: int = 0
+        # Scene stability — anchor-based: each new frame is compared against the
+        # FIRST frame of the current stability window, not the immediately preceding
+        # frame. This prevents hand tremor from resetting the counter by shifting
+        # the comparison target each cycle. The anchor only updates when a frame
+        # falls outside SCENE_STABILITY_THRESHOLD (genuinely new scene).
+        self._stability_anchor_hash: int | None = None
+        self._stability_anchor_count: int = 0
 
         # Photo count
         self._photo_count = 0
@@ -267,8 +272,8 @@ class AutoCapturePipeline:
         # Reset state
         self._recent_frame_hashes.clear()
         self._last_captured_hash = None
-        self._pending_scene_hash = None
-        self._pending_scene_count = 0
+        self._stability_anchor_hash = None
+        self._stability_anchor_count = 0
         self._photo_count = 0
         self._capture_ids.clear()
         self._idle_cycles = 0
@@ -376,58 +381,73 @@ class AutoCapturePipeline:
                 # ── Gate 2: Stability (secondary) ─────────────────────
                 # "Is the scene settled enough to capture?"
                 # STABILITY_THRESHOLD (8) is intentionally TIGHTER than DEDUP_HASH_THRESHOLD (10).
-                # If stability threshold > dedup threshold, a repositioned item
-                # (dist 11-12) can pass dedup then slowly re-accumulate stability
-                # and trigger a duplicate capture.
+                # If stability threshold ≥ dedup threshold, a repositioned item (dist 11-12)
+                # can pass dedup, then slowly re-accumulate stability for a duplicate capture.
                 #
-                # Before accumulating stability, check center Laplacian variance to filter
-                # obvious non-clothing scenes. Blank walls (< 20) and screens (> 400) reset
-                # the stability counter so they can never trigger a snap even after 3s.
+                # Anchor semantics: each frame is compared against the FIRST frame of the
+                # current stability window (_stability_anchor_hash), not the preceding frame.
+                # The anchor only advances when a frame falls outside SCENE_STABILITY_THRESHOLD.
+                # This prevents hand tremor from resetting the counter by shifting the
+                # comparison target each cycle. For CYCLES=2 the difference is minimal, but
+                # the design is correct for any future increase to CYCLES.
+                #
+                # Clothing-likelihood pre-filter: check center Laplacian before accumulating.
+                # Only the UPPER bound is enforced (screens). Lower bound is omitted —
+                # dark/knit fabrics can score < 20 and blank walls are already filtered by
+                # grade_frame's brightness check. Log the value every cycle for tuning.
                 clap_var = center_laplacian_var(frame_bytes)
-                if clap_var < 20 or clap_var > 400:
-                    # Not worth accumulating stability for this frame type
-                    if self._pending_scene_hash is not None:
-                        self._pending_scene_hash = None
-                        self._pending_scene_count = 0
+                logger.info(
+                    f"📊 Frame metrics: grade={grade:.1f}, laplacian={clap_var:.0f}, "
+                    f"dist_from_recent={min_dist} "
+                    f"(tune LAPLACIAN_SCREEN_THRESHOLD={LAPLACIAN_SCREEN_THRESHOLD})"
+                )
+                if clap_var > LAPLACIAN_SCREEN_THRESHOLD:
+                    self._stability_anchor_hash = None
+                    self._stability_anchor_count = 0
                     logger.info(
-                        f"⏭️ Center Laplacian={clap_var:.0f} out of clothing range [20-400] "
-                        f"— stability reset (screen or blank surface)"
+                        f"⏭️ Laplacian={clap_var:.0f}>{LAPLACIAN_SCREEN_THRESHOLD} "
+                        f"— likely screen/monitor, stability reset"
                     )
                     continue
 
-                if self._pending_scene_hash is not None:
-                    dist_to_pending = _hamming_distance(new_hash, self._pending_scene_hash)
-                    if dist_to_pending <= SCENE_STABILITY_THRESHOLD:
-                        self._pending_scene_count += 1
+                if self._stability_anchor_hash is not None:
+                    dist_to_anchor = _hamming_distance(new_hash, self._stability_anchor_hash)
+                    if dist_to_anchor <= SCENE_STABILITY_THRESHOLD:
+                        # Still within the same stability window — compare against the anchor,
+                        # not this frame, so hand tremor doesn't shift the reference point.
+                        self._stability_anchor_count += 1
                     else:
-                        # Scene changed — reset stability for new scene
-                        logger.info(f"↩️  Scene changed (dist={dist_to_pending}>{SCENE_STABILITY_THRESHOLD}), stability reset")
-                        self._pending_scene_hash = new_hash
-                        self._pending_scene_count = 1
+                        # Too far from the anchor — new scene. Start a fresh window.
+                        logger.info(
+                            f"↩️  New scene (dist_to_anchor={dist_to_anchor}>{SCENE_STABILITY_THRESHOLD}), "
+                            f"stability window reset"
+                        )
+                        self._stability_anchor_hash = new_hash
+                        self._stability_anchor_count = 1
                 else:
-                    self._pending_scene_hash = new_hash
-                    self._pending_scene_count = 1
+                    self._stability_anchor_hash = new_hash
+                    self._stability_anchor_count = 1
 
-                if self._pending_scene_count < SCENE_STABILITY_CYCLES:
+                if self._stability_anchor_count < SCENE_STABILITY_CYCLES:
                     cycle_metrics.frame_skipped_stability = True
                     self._session_metrics.total_frames_skipped += 1
                     logger.info(
-                        f"⏭️ Unstable ({self._pending_scene_count}/{SCENE_STABILITY_CYCLES}) "
-                        f"— hold item steady (dist_from_recent={min_dist})"
+                        f"⏭️ Unstable ({self._stability_anchor_count}/{SCENE_STABILITY_CYCLES}) "
+                        f"— hold item steady"
                     )
                     continue
 
                 logger.info(
                     f"✅ Stable new scene "
-                    f"(hold={self._pending_scene_count} cycles, dist_from_recent={min_dist}, "
-                    f"{len(frame_bytes)//1024} KB, grade={grade:.1f})"
+                    f"(hold={self._stability_anchor_count} cycles, dist_from_recent={min_dist}, "
+                    f"laplacian={clap_var:.0f}, {len(frame_bytes)//1024} KB, grade={grade:.1f})"
                 )
 
-                # Both gates passed — track hash for future dedup, reset stability
+                # Both gates passed — track hash for future dedup, reset stability window
                 self._recent_frame_hashes.append(new_hash)
                 self._last_captured_hash = new_hash
-                self._pending_scene_hash = None
-                self._pending_scene_count = 0
+                self._stability_anchor_hash = None
+                self._stability_anchor_count = 0
 
                 # ── Send snap request ─────────────────────────────────
                 capture_id = f"auto-{int(time.monotonic() * 1000)}"
