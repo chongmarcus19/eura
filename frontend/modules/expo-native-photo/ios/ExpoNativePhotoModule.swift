@@ -1,26 +1,54 @@
 import ExpoModulesCore
 import AVFoundation
 
-public class ExpoNativePhotoModule: Module, AVCapturePhotoCaptureDelegate {
+// Separate NSObject subclass required for AVCapturePhotoCaptureDelegate.
+// expo-modules-core's Module class is a pure Swift class (no NSObject inheritance),
+// so it cannot itself conform to protocols that require NSObjectProtocol.
+private class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
+  private let onComplete: (AVCapturePhoto?, Error?) -> Void
+
+  init(onComplete: @escaping (AVCapturePhoto?, Error?) -> Void) {
+    self.onComplete = onComplete
+  }
+
+  func photoOutput(_ output: AVCapturePhotoOutput,
+                   didFinishProcessingPhoto photo: AVCapturePhoto,
+                   error: Error?) {
+    onComplete(photo, error)
+  }
+}
+
+public class ExpoNativePhotoModule: Module {
   // All mutable state accessed on DispatchQueue.main only.
   private weak var captureSession: AVCaptureSession?
   private var photoOutput: AVCapturePhotoOutput?
   private var pendingCapture: Promise?
+  // Strong reference kept during capture so AVFoundation can call the delegate back.
+  private var captureDelegate: PhotoCaptureDelegate?
+  // Token from block-based NotificationCenter observer (avoids @objc requirement).
+  private var sessionObserverToken: NSObjectProtocol?
 
   public func definition() -> ModuleDefinition {
     Name("ExpoNativePhoto")
 
     OnCreate {
-      NotificationCenter.default.addObserver(
-        self,
-        selector: #selector(self.sessionStarted(_:)),
-        name: .AVCaptureSessionDidStartRunning,
-        object: nil
-      )
+      // Block-based observer — no @objc needed since Module doesn't inherit NSObject.
+      self.sessionObserverToken = NotificationCenter.default.addObserver(
+        forName: .AVCaptureSessionDidStartRunning,
+        object: nil,
+        queue: nil
+      ) { [weak self] notification in
+        guard let session = notification.object as? AVCaptureSession else { return }
+        // Dispatch to main to serialize with all other state mutations.
+        DispatchQueue.main.async { self?.handleSessionStarted(session) }
+      }
     }
 
     OnDestroy {
-      NotificationCenter.default.removeObserver(self)
+      if let token = self.sessionObserverToken {
+        NotificationCenter.default.removeObserver(token)
+        self.sessionObserverToken = nil
+      }
       DispatchQueue.main.async { self.detachPhotoOutput() }
     }
 
@@ -40,9 +68,31 @@ public class ExpoNativePhotoModule: Module, AVCapturePhotoCaptureDelegate {
           return
         }
         self.pendingCapture = promise
+
+        let delegate = PhotoCaptureDelegate { [weak self] photo, error in
+          // AVFoundation calls this on its own queue; dispatch to main to
+          // serialize with capturePhoto() and the 5s timeout.
+          DispatchQueue.main.async {
+            defer {
+              self?.pendingCapture = nil
+              self?.captureDelegate = nil
+            }
+            if let error = error {
+              self?.pendingCapture?.reject("CAPTURE_FAILED", error.localizedDescription)
+              return
+            }
+            guard let data = photo?.fileDataRepresentation() else {
+              self?.pendingCapture?.reject("NO_DATA", "Photo data was nil")
+              return
+            }
+            self?.pendingCapture?.resolve(data.base64EncodedString())
+          }
+        }
+        self.captureDelegate = delegate
+
         let settings = AVCapturePhotoSettings()
         settings.flashMode = .off
-        output.capturePhoto(with: settings, delegate: self)
+        output.capturePhoto(with: settings, delegate: delegate)
 
         // Safety timeout — AVFoundation should always invoke the delegate, but
         // session interruption (phone call, backgrounding) can prevent it.
@@ -51,6 +101,7 @@ public class ExpoNativePhotoModule: Module, AVCapturePhotoCaptureDelegate {
           guard self?.pendingCapture != nil else { return }
           self?.pendingCapture?.reject("TIMEOUT", "Capture delegate never fired")
           self?.pendingCapture = nil
+          self?.captureDelegate = nil
         }
       }
     }
@@ -58,14 +109,6 @@ public class ExpoNativePhotoModule: Module, AVCapturePhotoCaptureDelegate {
     Function("isReady") { () -> Bool in
       // Advisory check — slight read race vs main queue is acceptable here.
       return self.captureSession?.isRunning == true && self.photoOutput != nil
-    }
-  }
-
-  @objc private func sessionStarted(_ notification: Notification) {
-    guard let session = notification.object as? AVCaptureSession else { return }
-    // Dispatch to main to serialize with all other state mutations.
-    DispatchQueue.main.async { [weak self] in
-      self?.handleSessionStarted(session)
     }
   }
 
@@ -99,7 +142,6 @@ public class ExpoNativePhotoModule: Module, AVCapturePhotoCaptureDelegate {
     // beginConfiguration/commitConfiguration is safe during active streaming.
     // Adding an output does NOT modify inputs or session preset, so LiveKit's
     // ongoing AVCaptureVideoDataOutput capture continues uninterrupted.
-    // Do NOT add/remove inputs inside this block.
     session.beginConfiguration()
     session.addOutput(output)
     session.commitConfiguration()
@@ -118,29 +160,5 @@ public class ExpoNativePhotoModule: Module, AVCapturePhotoCaptureDelegate {
     // captureSession is weak — auto-nils when LiveKit's session deallocates.
     // Nil explicitly here to signal deliberate detachment.
     captureSession = nil
-  }
-
-  // MARK: - AVCapturePhotoCaptureDelegate
-  // Declared on the class (not in an extension) so Swift can verify NSObjectProtocol
-  // conformance through Module/BaseModule's NSObject inheritance chain.
-
-  public func photoOutput(_ output: AVCapturePhotoOutput,
-                          didFinishProcessingPhoto photo: AVCapturePhoto,
-                          error: Error?) {
-    // Dispatch to main to safely access pendingCapture alongside capturePhoto()
-    // and the 5s timeout — all three paths serialize on main queue.
-    DispatchQueue.main.async {
-      defer { self.pendingCapture = nil }
-
-      if let error = error {
-        self.pendingCapture?.reject("CAPTURE_FAILED", error.localizedDescription)
-        return
-      }
-      guard let data = photo.fileDataRepresentation() else {
-        self.pendingCapture?.reject("NO_DATA", "Photo data was nil")
-        return
-      }
-      self.pendingCapture?.resolve(data.base64EncodedString())
-    }
   }
 }
