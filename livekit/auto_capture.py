@@ -35,14 +35,31 @@ logger = logging.getLogger("auto_capture")
 
 # Frame selection & dedup
 VIDEO_BUFFER_MAX = 10
-DEDUP_HASH_THRESHOLD = 10           # hamming distance for "same captured item" (was 6)
+DEDUP_HASH_THRESHOLD = 10           # hamming distance for "already captured this item"
+DEDUP_EXTENDED_THRESHOLD = 15       # wider window against last captured — covers slight
+                                    # repositioning (dist 11-15) that may still be same item
 MIN_FRAME_GRADE = 10.0
 MIN_FRAME_BYTES = 20_000            # 180p simulcast ~5-13 KB; 1080p plain scene 30-50 KB
 
-# Scene stability — require consecutive similar frames before capturing.
-# Filters out panning/moving camera; only captures scenes the user deliberately holds steady.
-SCENE_STABILITY_CYCLES = 2          # 2 consecutive similar frames ≈ 3s hold time
-SCENE_STABILITY_THRESHOLD = 12      # more lenient than dedup (allows hand shake)
+# Scene stability — two separate concerns, kept explicitly distinct:
+#   DEDUP (above)     = "have I already captured this item?" (primary gate)
+#   STABILITY (below) = "is the scene settled enough to capture?" (secondary gate)
+#
+# SCENE_STABILITY_THRESHOLD must be TIGHTER than DEDUP_HASH_THRESHOLD.
+# If stability threshold > dedup threshold, a slightly-moved item (dist 11-12)
+# can pass dedup but pass stability too, triggering a duplicate capture.
+SCENE_STABILITY_CYCLES = 2          # consecutive similar frames ≈ 3s hold time
+SCENE_STABILITY_THRESHOLD = 8       # tight frame-to-frame motion check (< DEDUP_HASH_THRESHOLD)
+
+# Clothing-likelihood gating (cheap CV heuristic, not a classifier).
+# Center Laplacian variance separates three zones:
+#   < 20  → very smooth/blank (floor, white wall, ceiling) — unlikely clothing
+#   20-400 → moderate detail (fabric texture, leather) — plausible clothing
+#   > 400  → very high detail (screens, printed text, busy patterns) — likely not clothing
+# This gates stability ACCUMULATION (not the one-time quality check), so pointing at a
+# screen or blank wall never triggers a snap even after 3s.
+# TODO(item-detection): replace/supplement with GPT-4o-mini vision once empirically
+# validated — this heuristic still passes desks and carpets with moderate texture.
 
 # Capture timing
 CAPTURE_INTERVAL = 1.5              # check every 1.5s so user can scan quickly
@@ -146,6 +163,30 @@ def _hamming_distance(h1: int, h2: int) -> int:
     return bin(h1 ^ h2).count('1')
 
 
+def center_laplacian_var(jpeg_bytes: bytes) -> float:
+    """Return the Laplacian variance of the center 50% crop of the frame.
+
+    Used as a cheap clothing-likelihood proxy:
+      < 20   → blank/smooth surface (wall, floor, ceiling)
+      20-400 → moderate detail — fabric texture, leather, clothing
+      > 400  → very high detail — screens, printed text, busy backgrounds
+
+    Only the center crop is analysed (the region where users hold items).
+    Runs on a 160×120 downsample for speed.
+    """
+    import cv2
+    arr = np.frombuffer(jpeg_bytes, dtype=np.uint8)
+    bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if bgr is None:
+        return 100.0  # default: proceed
+    bgr = cv2.resize(bgr, (160, 120))
+    h, w = bgr.shape[:2]
+    # Center 50% crop
+    center = bgr[h // 4 : 3 * h // 4, w // 4 : 3 * w // 4]
+    gray = cv2.cvtColor(center, cv2.COLOR_BGR2GRAY)
+    return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+
 # ── AutoCapturePipeline class ────────────────────────────────────────────────
 
 class AutoCapturePipeline:
@@ -182,8 +223,12 @@ class AutoCapturePipeline:
 
         # Dedup state — hashes of already-captured frames
         self._recent_frame_hashes: deque = deque(maxlen=20)
+        # Last captured hash — used for extended dedup window to suppress
+        # slight repositioning of the same item (dist 11-15).
+        self._last_captured_hash: int | None = None
 
-        # Scene stability — tracks the "pending" scene the user might be showing
+        # Scene stability — tracks the "pending" scene the user might be showing.
+        # Separate from dedup: stability checks frame-to-frame motion, not item identity.
         self._pending_scene_hash: int | None = None
         self._pending_scene_count: int = 0
 
@@ -221,6 +266,7 @@ class AutoCapturePipeline:
 
         # Reset state
         self._recent_frame_hashes.clear()
+        self._last_captured_hash = None
         self._pending_scene_hash = None
         self._pending_scene_count = 0
         self._photo_count = 0
@@ -292,36 +338,70 @@ class AutoCapturePipeline:
                     logger.info(f"⏭️ Frame below quality floor ({grade:.1f} < {MIN_FRAME_GRADE})")
                     continue
 
-                # ── Perceptual hash dedup ──────────────────────────────
+                # ── Gate 1: Dedup (primary) ────────────────────────────
+                # "Have I already captured this item?"
+                # Two thresholds:
+                #   Standard (10): catches obvious re-captures of the same item.
+                #   Extended (15): catches the same item slightly repositioned after
+                #                  capture — prevents the stability loop from
+                #                  re-triggering on dist 11-15 from last capture.
                 new_hash = compute_frame_hash(frame_bytes)
-                if new_hash != 0:
-                    min_dist = min(
-                        (_hamming_distance(new_hash, h) for h in self._recent_frame_hashes),
-                        default=64
-                    )
-                    if min_dist <= DEDUP_HASH_THRESHOLD:
-                        cycle_metrics.frame_skipped_scene = True
-                        self._session_metrics.total_frames_skipped += 1
-                        logger.info(f"⏭️ Duplicate frame (hash dist={min_dist})")
-                        self._idle_cycles += 1
-                        if self._idle_cycles >= STABILITY_THRESHOLD and not self._stability_prompted:
-                            await self._notify_stability()
-                        continue
-                else:
-                    # Hash failed — skip this frame (can't verify uniqueness)
+                if new_hash == 0:
                     logger.info("⏭️ Hash computation failed — skipping frame")
                     continue
 
-                # ── Scene stability check ─────────────────────────────
-                # Require SCENE_STABILITY_CYCLES consecutive similar frames before
-                # capturing. This filters out panning/moving camera — only captures
-                # scenes the user deliberately holds steady (~3s).
+                min_dist = min(
+                    (_hamming_distance(new_hash, h) for h in self._recent_frame_hashes),
+                    default=64
+                )
+                if min_dist <= DEDUP_HASH_THRESHOLD:
+                    cycle_metrics.frame_skipped_scene = True
+                    self._session_metrics.total_frames_skipped += 1
+                    logger.info(f"⏭️ Duplicate (standard, dist={min_dist}≤{DEDUP_HASH_THRESHOLD})")
+                    self._idle_cycles += 1
+                    if self._idle_cycles >= STABILITY_THRESHOLD and not self._stability_prompted:
+                        await self._notify_stability()
+                    continue
+
+                # Extended dedup: slightly repositioned same item since last capture.
+                if self._last_captured_hash is not None:
+                    ext_dist = _hamming_distance(new_hash, self._last_captured_hash)
+                    if ext_dist <= DEDUP_EXTENDED_THRESHOLD:
+                        cycle_metrics.frame_skipped_scene = True
+                        self._session_metrics.total_frames_skipped += 1
+                        logger.info(f"⏭️ Duplicate (extended, dist={ext_dist}≤{DEDUP_EXTENDED_THRESHOLD})")
+                        self._idle_cycles += 1
+                        continue
+
+                # ── Gate 2: Stability (secondary) ─────────────────────
+                # "Is the scene settled enough to capture?"
+                # STABILITY_THRESHOLD (8) is intentionally TIGHTER than DEDUP_HASH_THRESHOLD (10).
+                # If stability threshold > dedup threshold, a repositioned item
+                # (dist 11-12) can pass dedup then slowly re-accumulate stability
+                # and trigger a duplicate capture.
+                #
+                # Before accumulating stability, check center Laplacian variance to filter
+                # obvious non-clothing scenes. Blank walls (< 20) and screens (> 400) reset
+                # the stability counter so they can never trigger a snap even after 3s.
+                clap_var = center_laplacian_var(frame_bytes)
+                if clap_var < 20 or clap_var > 400:
+                    # Not worth accumulating stability for this frame type
+                    if self._pending_scene_hash is not None:
+                        self._pending_scene_hash = None
+                        self._pending_scene_count = 0
+                    logger.info(
+                        f"⏭️ Center Laplacian={clap_var:.0f} out of clothing range [20-400] "
+                        f"— stability reset (screen or blank surface)"
+                    )
+                    continue
+
                 if self._pending_scene_hash is not None:
                     dist_to_pending = _hamming_distance(new_hash, self._pending_scene_hash)
                     if dist_to_pending <= SCENE_STABILITY_THRESHOLD:
                         self._pending_scene_count += 1
                     else:
-                        # Scene changed — reset to this new scene
+                        # Scene changed — reset stability for new scene
+                        logger.info(f"↩️  Scene changed (dist={dist_to_pending}>{SCENE_STABILITY_THRESHOLD}), stability reset")
                         self._pending_scene_hash = new_hash
                         self._pending_scene_count = 1
                 else:
@@ -332,19 +412,20 @@ class AutoCapturePipeline:
                     cycle_metrics.frame_skipped_stability = True
                     self._session_metrics.total_frames_skipped += 1
                     logger.info(
-                        f"⏭️ Scene not stable yet ({self._pending_scene_count}/{SCENE_STABILITY_CYCLES}) "
-                        f"— hold item steady"
+                        f"⏭️ Unstable ({self._pending_scene_count}/{SCENE_STABILITY_CYCLES}) "
+                        f"— hold item steady (dist_from_recent={min_dist})"
                     )
                     continue
 
                 logger.info(
-                    f"✅ Stable new scene (hold={self._pending_scene_count} cycles, "
+                    f"✅ Stable new scene "
+                    f"(hold={self._pending_scene_count} cycles, dist_from_recent={min_dist}, "
                     f"{len(frame_bytes)//1024} KB, grade={grade:.1f})"
                 )
 
-                # Scene is stable and new — track hash for future dedup
+                # Both gates passed — track hash for future dedup, reset stability
                 self._recent_frame_hashes.append(new_hash)
-                # Reset pending scene for the next item
+                self._last_captured_hash = new_hash
                 self._pending_scene_hash = None
                 self._pending_scene_count = 0
 
