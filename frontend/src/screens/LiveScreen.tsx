@@ -110,6 +110,7 @@ export function LiveScreen() {
   const flashOpacity = useRef(new RNAnimated.Value(0)).current;
   const isCapturingRef = useRef(false);
   const wasVoiceLiveVisibleRef = useRef(false);
+  const [isAutoSnapping, setIsAutoSnapping] = useState(false);
 
   const USE_LIVEKIT_VIDEO = FeatureFlags.USE_LIVEKIT_VIDEO;
 
@@ -138,17 +139,20 @@ export function LiveScreen() {
       (async () => {
         let needsResume = false;
         try {
-          // Must release LiveKit's camera session before takePictureAsync —
-          // same pattern as handleCapture (manual snap).
+          // Hide VideoView first so CameraView shows through — prevents black flash.
+          // Then release LiveKit's camera session (same pattern as handleCapture).
           if (room?.localParticipant) {
+            setIsAutoSnapping(true);
+            await new Promise((resolve) => setTimeout(resolve, 16)); // one frame for render
             await room.localParticipant.setCameraEnabled(false);
             needsResume = true;
-            await new Promise((resolve) => setTimeout(resolve, 200));
+            await new Promise((resolve) => setTimeout(resolve, 150));
           }
           const photo = await cameraRef.current?.takePictureAsync({ quality: 0.85, base64: true });
           if (needsResume && room?.localParticipant) {
             await room.localParticipant.setCameraEnabled(true);
           }
+          setIsAutoSnapping(false);
           if (photo?.base64) {
             addMode.addPhotoFromBase64(photo.base64, undefined, captureId);
             publishCaptureAck(captureId);
@@ -159,6 +163,7 @@ export function LiveScreen() {
           if (needsResume && room?.localParticipant) {
             room.localParticipant.setCameraEnabled(true).catch(() => {});
           }
+          setIsAutoSnapping(false);
         }
       })();
     }
@@ -589,7 +594,7 @@ export function LiveScreen() {
             {(isVideoEnabled || addMode.canCapture) && (
               <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing={isFrontCamera ? 'front' : 'back'} zoom={cameraZoom} />
             )}
-            {connectionStatus === 'connected' && isVideoEnabled && (() => {
+            {connectionStatus === 'connected' && isVideoEnabled && !isAutoSnapping && (() => {
               try {
                 if (USE_LIVEKIT_VIDEO && !videoError && localVideoTrack && localVideoTrack.kind === 'video') {
                   return <VideoView style={{ ...StyleSheet.absoluteFillObject }} videoTrack={localVideoTrack as any} mirror={isFrontCamera} />;
