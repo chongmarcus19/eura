@@ -822,7 +822,9 @@ async def entrypoint(ctx: JobContext):
     # ── Auto-capture pipeline setup ──────────────────────────────────
     async def _publish_data_reliable(data: bytes):
         """Publish data to frontend via LiveKit data channel."""
-        await ctx.room.local_participant.publish_data(data, reliable=True)
+        await ctx.room.local_participant.publish_data(
+            data, reliable=True, topic="mira_data"
+        )
 
     async def _get_user_items():
         """Fetch existing closet items for cross-session dedup."""

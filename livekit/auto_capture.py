@@ -29,8 +29,7 @@ logger = logging.getLogger("auto_capture")
 
 # Frame selection & dedup
 VIDEO_BUFFER_MAX = 10
-DEDUP_HASH_THRESHOLD = 12
-FRAME_SKIP_THRESHOLD = 0.96
+DEDUP_HASH_THRESHOLD = 8
 MIN_FRAME_GRADE = 10.0
 MIN_FRAME_BYTES = 50_000
 
@@ -107,9 +106,18 @@ def grade_frame(jpeg_bytes: bytes) -> float:
 
 
 def compute_frame_hash(jpeg_bytes: bytes) -> int:
-    """Compute a 64-bit average perceptual hash for dedup."""
+    """Compute a 64-bit average perceptual hash on center-cropped frame.
+
+    Center-crops to 60% of the frame before hashing so the clothing item
+    (typically held center-frame) dominates over the static background.
+    """
     try:
-        img = Image.open(io.BytesIO(jpeg_bytes)).convert('L').resize((8, 8), Image.Resampling.LANCZOS)
+        img = Image.open(io.BytesIO(jpeg_bytes)).convert('L')
+        # Center-crop: keep 60% of frame to focus on the item, not background
+        w, h = img.size
+        margin_x, margin_y = int(w * 0.2), int(h * 0.2)
+        img = img.crop((margin_x, margin_y, w - margin_x, h - margin_y))
+        img = img.resize((8, 8), Image.Resampling.LANCZOS)
         pixels = np.array(img, dtype=np.float64)
         avg = pixels.mean()
         bits = (pixels.flatten() > avg).astype(np.uint64)
@@ -122,7 +130,7 @@ def compute_frame_hash(jpeg_bytes: bytes) -> int:
 
 
 def is_duplicate_frame(jpeg_bytes: bytes, recent_hashes: deque) -> bool:
-    """Check if this frame is perceptually similar to a recently captured one."""
+    """Check if this frame's center crop is perceptually similar to recent ones."""
     new_hash = compute_frame_hash(jpeg_bytes)
     if new_hash == 0:
         return False
@@ -175,9 +183,6 @@ class AutoCapturePipeline:
         self._photo_count = 0
         self._capture_ids: list[str] = []
 
-        # Frame embedding pre-filter
-        self._last_frame_embedding: np.ndarray | None = None
-
         # Stability
         self._idle_cycles = 0
         self._stability_prompted = False
@@ -212,7 +217,6 @@ class AutoCapturePipeline:
         self._capture_ids.clear()
         self._idle_cycles = 0
         self._stability_prompted = False
-        self._last_frame_embedding = None
         self._session_metrics = SessionMetrics(session_start=time.monotonic())
 
         self.enabled = True
@@ -235,15 +239,7 @@ class AutoCapturePipeline:
         self.running = True
         self._idle_cycles = 0
         self._stability_prompted = False
-        self._last_frame_embedding = None
         logger.info("🔄 Auto-capture loop started")
-
-        from services.computer_vision.fashion_clip import generate_image_embedding as _clip_embed
-
-        def _embed_frame(raw: bytes):
-            img = Image.open(io.BytesIO(raw)).convert('RGB')
-            img.thumbnail((512, 512), Image.Resampling.LANCZOS)
-            return _clip_embed(img)
 
         first_attempt = True
 
@@ -286,20 +282,7 @@ class AutoCapturePipeline:
                     logger.info(f"⏭️ Frame below quality floor ({grade:.1f} < {MIN_FRAME_GRADE})")
                     continue
 
-                # Frame embedding pre-filter (skip if scene unchanged)
-                frame_embedding = await asyncio.to_thread(_embed_frame, frame_bytes)
-                if frame_embedding is not None and self._last_frame_embedding is not None:
-                    cos_sim = float(np.dot(frame_embedding, self._last_frame_embedding))
-                    if cos_sim > FRAME_SKIP_THRESHOLD:
-                        cycle_metrics.frame_skipped_scene = True
-                        self._session_metrics.total_frames_skipped += 1
-                        logger.info(f"⏭️ Scene unchanged (cosine={cos_sim:.3f})")
-                        self._idle_cycles += 1
-                        if self._idle_cycles >= STABILITY_THRESHOLD and not self._stability_prompted:
-                            await self._notify_stability()
-                        continue
-
-                # Perceptual hash dedup
+                # Perceptual hash dedup (lightweight — no ML models)
                 if is_duplicate_frame(frame_bytes, self._recent_frame_hashes):
                     cycle_metrics.frame_skipped_scene = True
                     self._session_metrics.total_frames_skipped += 1
@@ -308,10 +291,6 @@ class AutoCapturePipeline:
                     if self._idle_cycles >= STABILITY_THRESHOLD and not self._stability_prompted:
                         await self._notify_stability()
                     continue
-
-                # Frame passed all gates — capture it
-                if frame_embedding is not None:
-                    self._last_frame_embedding = frame_embedding
 
                 # Track hash for future dedup
                 frame_hash = compute_frame_hash(frame_bytes)
@@ -342,10 +321,17 @@ class AutoCapturePipeline:
                     f"📤 Sending auto-capture frame "
                     f"({len(payload_json) // 1024} KB, grade={grade:.1f})"
                 )
-                await asyncio.wait_for(
-                    self._publish(payload_json.encode('utf-8')),
-                    timeout=5.0
-                )
+                try:
+                    await asyncio.wait_for(
+                        self._publish(payload_json.encode('utf-8')),
+                        timeout=5.0
+                    )
+                except asyncio.TimeoutError:
+                    logger.warning("⚠️ Failed to publish frame: timeout (5s)")
+                    continue
+                except Exception as pub_err:
+                    logger.warning(f"⚠️ Failed to publish frame: {type(pub_err).__name__}: {pub_err}")
+                    continue
 
                 self._photo_count += 1
                 self._capture_ids.append(capture_id)
