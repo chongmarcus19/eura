@@ -108,9 +108,9 @@ export function LiveScreen() {
   const addMode = useAddMode({ onItemsAdded: bridge.onItemsAdded });
   const cameraRef = useRef<CameraView>(null);
   const flashOpacity = useRef(new RNAnimated.Value(0)).current;
+  const autoSnapOverlay = useRef(new RNAnimated.Value(0)).current;
   const isCapturingRef = useRef(false);
   const wasVoiceLiveVisibleRef = useRef(false);
-  const [isAutoSnapping, setIsAutoSnapping] = useState(false);
 
   const USE_LIVEKIT_VIDEO = FeatureFlags.USE_LIVEKIT_VIDEO;
 
@@ -139,11 +139,11 @@ export function LiveScreen() {
       (async () => {
         let needsResume = false;
         try {
-          // Hide VideoView first so CameraView shows through — prevents black flash.
-          // Then release LiveKit's camera session (same pattern as handleCapture).
           if (room?.localParticipant) {
-            setIsAutoSnapping(true);
-            await new Promise((resolve) => setTimeout(resolve, 16)); // one frame for render
+            // Instantly cover the camera area so the session swap is invisible,
+            // then fade back out after the snap — same idea as the manual snap
+            // white flash but with the camera background colour.
+            autoSnapOverlay.setValue(1);
             await room.localParticipant.setCameraEnabled(false);
             needsResume = true;
             await new Promise((resolve) => setTimeout(resolve, 50));
@@ -152,7 +152,7 @@ export function LiveScreen() {
           if (needsResume && room?.localParticipant) {
             await room.localParticipant.setCameraEnabled(true);
           }
-          setIsAutoSnapping(false);
+          RNAnimated.timing(autoSnapOverlay, { toValue: 0, duration: 250, useNativeDriver: true }).start();
           if (photo?.base64) {
             addMode.addPhotoFromBase64(photo.base64, undefined, captureId);
             publishCaptureAck(captureId);
@@ -163,7 +163,7 @@ export function LiveScreen() {
           if (needsResume && room?.localParticipant) {
             room.localParticipant.setCameraEnabled(true).catch(() => {});
           }
-          setIsAutoSnapping(false);
+          RNAnimated.timing(autoSnapOverlay, { toValue: 0, duration: 250, useNativeDriver: true }).start();
         }
       })();
     }
@@ -594,7 +594,7 @@ export function LiveScreen() {
             {(isVideoEnabled || addMode.canCapture) && (
               <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing={isFrontCamera ? 'front' : 'back'} zoom={cameraZoom} />
             )}
-            {connectionStatus === 'connected' && isVideoEnabled && !isAutoSnapping && (() => {
+            {connectionStatus === 'connected' && isVideoEnabled && (() => {
               try {
                 if (USE_LIVEKIT_VIDEO && !videoError && localVideoTrack && localVideoTrack.kind === 'video') {
                   return <VideoView style={{ ...StyleSheet.absoluteFillObject }} videoTrack={localVideoTrack as any} mirror={isFrontCamera} />;
@@ -607,6 +607,7 @@ export function LiveScreen() {
               }
             })()}
             <RNAnimated.View style={{ ...StyleSheet.absoluteFillObject, backgroundColor: '#FFFFFF', opacity: flashOpacity }} pointerEvents="none" />
+            <RNAnimated.View style={{ ...StyleSheet.absoluteFillObject, backgroundColor: '#1C1C20', opacity: autoSnapOverlay }} pointerEvents="none" />
           </View>
         </GestureDetector>}
 
