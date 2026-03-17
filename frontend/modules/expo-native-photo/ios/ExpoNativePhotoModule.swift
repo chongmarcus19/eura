@@ -1,7 +1,7 @@
 import ExpoModulesCore
 import AVFoundation
 
-public class ExpoNativePhotoModule: Module {
+public class ExpoNativePhotoModule: NSObject, Module {
   // All mutable state accessed on DispatchQueue.main only.
   private weak var captureSession: AVCaptureSession?
   private var photoOutput: AVCapturePhotoOutput?
