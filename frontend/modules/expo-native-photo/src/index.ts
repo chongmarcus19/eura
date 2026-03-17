@@ -16,6 +16,7 @@ try { ExpoNativePhoto?.isReady(); } catch {}
  *
  * Rejects with:
  *   "NO_SESSION"     — no active capture session (LiveKit not connected yet)
+ *   "NO_CONNECTION"  — no active video connection (camera disabled or session reconfigured)
  *   "BUSY"           — a capture is already in progress (concurrent snap)
  *   "TIMEOUT"        — AVFoundation delegate did not fire within 5 seconds
  *   "CAPTURE_FAILED" — AVFoundation reported an error

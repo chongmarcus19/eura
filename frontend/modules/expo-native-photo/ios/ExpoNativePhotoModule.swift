@@ -2,8 +2,8 @@ import ExpoModulesCore
 import AVFoundation
 
 // Separate NSObject subclass required for AVCapturePhotoCaptureDelegate.
-// expo-modules-core's Module class is a pure Swift class (no NSObject inheritance),
-// so it cannot itself conform to protocols that require NSObjectProtocol.
+// expo-modules-core's Module is a pure Swift class (no NSObject inheritance),
+// so it cannot conform to protocols requiring NSObjectProtocol.
 private class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
   private let onComplete: (AVCapturePhoto?, Error?) -> Void
 
@@ -39,7 +39,6 @@ public class ExpoNativePhotoModule: Module {
         queue: nil
       ) { [weak self] notification in
         guard let session = notification.object as? AVCaptureSession else { return }
-        // Dispatch to main to serialize with all other state mutations.
         DispatchQueue.main.async { self?.handleSessionStarted(session) }
       }
     }
@@ -55,14 +54,22 @@ public class ExpoNativePhotoModule: Module {
     AsyncFunction("capturePhoto") { (promise: Promise) in
       DispatchQueue.main.async {
         guard let session = self.captureSession,
-              let output = self.photoOutput,
               session.isRunning else {
           promise.reject("NO_SESSION", "No active capture session")
           return
         }
+
+        // Ensure photo output has an active video connection before capturing.
+        // capturePhoto(with:delegate:) throws an uncatchable ObjC NSInvalidArgumentException
+        // if the connection is missing. The connection can be lost when LiveKit reconfigures
+        // the session (camera switch, setCameraEnabled toggle, reconnect).
+        // ensureActivePhotoOutput attempts one re-attach cycle if the connection is dead.
+        guard let output = self.ensureActivePhotoOutput(for: session) else {
+          promise.reject("NO_CONNECTION", "No active video connection on photo output")
+          return
+        }
+
         // Guard against concurrent captures (e.g. user taps manual snap during auto-mode).
-        // Both share this AVCapturePhotoOutput — overwriting pendingCapture would drop
-        // the first Promise, leaving it unresolved. Reject immediately instead.
         guard self.pendingCapture == nil else {
           promise.reject("BUSY", "A capture is already in progress")
           return
@@ -94,9 +101,8 @@ public class ExpoNativePhotoModule: Module {
         settings.flashMode = .off
         output.capturePhoto(with: settings, delegate: delegate)
 
-        // Safety timeout — AVFoundation should always invoke the delegate, but
-        // session interruption (phone call, backgrounding) can prevent it.
-        // Timeout and delegate both dispatch to main, so the nil-check races safely.
+        // Safety timeout — session interruption (phone call, backgrounding) can
+        // prevent the delegate from firing.
         DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
           guard self?.pendingCapture != nil else { return }
           self?.pendingCapture?.reject("TIMEOUT", "Capture delegate never fired")
@@ -107,10 +113,36 @@ public class ExpoNativePhotoModule: Module {
     }
 
     Function("isReady") { () -> Bool in
-      // Advisory check — slight read race vs main queue is acceptable here.
-      return self.captureSession?.isRunning == true && self.photoOutput != nil
+      guard let output = self.photoOutput,
+            self.captureSession?.isRunning == true else { return false }
+      // Also verify the video connection is active — it can go stale when
+      // LiveKit reconfigures the session without stopping it.
+      return output.connection(with: .video)?.isActive == true
     }
   }
+
+  // MARK: - Video connection management
+
+  /// Returns the current photoOutput if it has an active video connection.
+  /// If the connection is lost, attempts one re-attach cycle.
+  /// Returns nil if re-attach also fails (e.g. no video input in session).
+  private func ensureActivePhotoOutput(for session: AVCaptureSession) -> AVCapturePhotoOutput? {
+    if let output = photoOutput, output.connection(with: .video)?.isActive == true {
+      return output
+    }
+    print("[ExpoNativePhoto] No active video connection — attempting re-attach")
+    detachPhotoOutput()
+    attachPhotoOutput(to: session)
+
+    if let output = photoOutput, output.connection(with: .video)?.isActive == true {
+      print("[ExpoNativePhoto] Re-attach succeeded")
+      return output
+    }
+    print("[ExpoNativePhoto] Re-attach failed — no video input in session?")
+    return nil
+  }
+
+  // MARK: - Session lifecycle
 
   private func handleSessionStarted(_ session: AVCaptureSession) {
     // Handle LiveKit reconnects: if a different session object is starting,
@@ -146,19 +178,29 @@ public class ExpoNativePhotoModule: Module {
     session.addOutput(output)
     session.commitConfiguration()
 
+    // Verify a video connection was actually created. If the session has no
+    // video input (e.g. camera disabled), the output will have no connection.
+    guard output.connection(with: .video)?.isActive == true else {
+      print("[ExpoNativePhoto] Output added but no active video connection — removing")
+      session.beginConfiguration()
+      session.removeOutput(output)
+      session.commitConfiguration()
+      return
+    }
+
     captureSession = session
     photoOutput = output
-    print("[ExpoNativePhoto] Attached AVCapturePhotoOutput to session")
+    print("[ExpoNativePhoto] Attached AVCapturePhotoOutput to session (connection active)")
   }
 
   private func detachPhotoOutput() {
-    guard let session = captureSession, let output = photoOutput else { return }
-    session.beginConfiguration()
-    session.removeOutput(output)
-    session.commitConfiguration()
+    // Handle case where captureSession weak ref may have already deallocated.
+    if let session = captureSession, let output = photoOutput {
+      session.beginConfiguration()
+      session.removeOutput(output)
+      session.commitConfiguration()
+    }
     photoOutput = nil
-    // captureSession is weak — auto-nils when LiveKit's session deallocates.
-    // Nil explicitly here to signal deliberate detachment.
     captureSession = nil
   }
 }
