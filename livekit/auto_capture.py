@@ -4,9 +4,10 @@ Auto-Capture Pipeline (Laundry Mode)
 Self-contained module for auto-mode photo capture.
 
 Architecture (native snap path):
-  1. Agent analyses VP8 frames for quality/dedup gating (unchanged).
-  2. When a new scene passes quality + dedup checks, publishes a tiny
-     "auto_snap_request" JSON message (~70 bytes) to the frontend.
+  1. Agent analyses VP8 frames for quality/dedup gating.
+  2. When a new scene is STABLE (same item held up for 2+ consecutive cycles)
+     and passes quality + dedup checks, publishes a tiny "auto_snap_request"
+     JSON message (~70 bytes) to the frontend.
   3. Frontend receives the request and triggers a native AVCapturePhotoOutput
      capture against LiveKit's existing AVCaptureSession — no VP8 artifacts,
      no session disruption, no black screen.
@@ -34,15 +35,20 @@ logger = logging.getLogger("auto_capture")
 
 # Frame selection & dedup
 VIDEO_BUFFER_MAX = 10
-DEDUP_HASH_THRESHOLD = 6
+DEDUP_HASH_THRESHOLD = 10           # hamming distance for "same captured item" (was 6)
 MIN_FRAME_GRADE = 10.0
-MIN_FRAME_BYTES = 20_000          # 180p simulcast ~5-13 KB; 1080p plain scene 30-50 KB
+MIN_FRAME_BYTES = 20_000            # 180p simulcast ~5-13 KB; 1080p plain scene 30-50 KB
+
+# Scene stability — require consecutive similar frames before capturing.
+# Filters out panning/moving camera; only captures scenes the user deliberately holds steady.
+SCENE_STABILITY_CYCLES = 2          # 2 consecutive similar frames ≈ 3s hold time
+SCENE_STABILITY_THRESHOLD = 12      # more lenient than dedup (allows hand shake)
 
 # Capture timing
-CAPTURE_INTERVAL = 1.5            # check every 1.5s so user can scan quickly
-POST_CAPTURE_COOLDOWN = 1.5       # short cooldown — no camera restart needed
+CAPTURE_INTERVAL = 1.5              # check every 1.5s so user can scan quickly
+POST_CAPTURE_COOLDOWN = 1.5         # short cooldown — no camera restart needed
 
-# Stability
+# Stability (idle detection)
 STABILITY_THRESHOLD = 5
 
 
@@ -57,6 +63,7 @@ class CycleMetrics:
     frame_skipped_scene: bool = False
     frame_skipped_quality: bool = False
     frame_skipped_size: bool = False
+    frame_skipped_stability: bool = False
     frame_captured: bool = False
     cycle_duration_ms: float = 0.0
 
@@ -134,17 +141,9 @@ def compute_frame_hash(jpeg_bytes: bytes) -> int:
         return 0
 
 
-def is_duplicate_frame(jpeg_bytes: bytes, recent_hashes: deque) -> bool:
-    """Check if this frame's center crop is perceptually similar to recent ones."""
-    new_hash = compute_frame_hash(jpeg_bytes)
-    if new_hash == 0:
-        return False
-    for prev_hash in recent_hashes:
-        xor = new_hash ^ prev_hash
-        dist = bin(xor).count('1')
-        if dist <= DEDUP_HASH_THRESHOLD:
-            return True
-    return False
+def _hamming_distance(h1: int, h2: int) -> int:
+    """Hamming distance between two 64-bit hashes."""
+    return bin(h1 ^ h2).count('1')
 
 
 # ── AutoCapturePipeline class ────────────────────────────────────────────────
@@ -181,14 +180,18 @@ class AutoCapturePipeline:
         # Frame buffer
         self.frame_buffer: deque = deque(maxlen=VIDEO_BUFFER_MAX)
 
-        # Dedup state
+        # Dedup state — hashes of already-captured frames
         self._recent_frame_hashes: deque = deque(maxlen=20)
 
-        # Photo count (replaces item ledger)
+        # Scene stability — tracks the "pending" scene the user might be showing
+        self._pending_scene_hash: int | None = None
+        self._pending_scene_count: int = 0
+
+        # Photo count
         self._photo_count = 0
         self._capture_ids: list[str] = []
 
-        # Stability
+        # Idle detection (stability prompt)
         self._idle_cycles = 0
         self._stability_prompted = False
 
@@ -218,6 +221,8 @@ class AutoCapturePipeline:
 
         # Reset state
         self._recent_frame_hashes.clear()
+        self._pending_scene_hash = None
+        self._pending_scene_count = 0
         self._photo_count = 0
         self._capture_ids.clear()
         self._idle_cycles = 0
@@ -287,11 +292,11 @@ class AutoCapturePipeline:
                     logger.info(f"⏭️ Frame below quality floor ({grade:.1f} < {MIN_FRAME_GRADE})")
                     continue
 
-                # Perceptual hash dedup (lightweight — no ML models)
+                # ── Perceptual hash dedup ──────────────────────────────
                 new_hash = compute_frame_hash(frame_bytes)
                 if new_hash != 0:
                     min_dist = min(
-                        (bin(new_hash ^ h).count('1') for h in self._recent_frame_hashes),
+                        (_hamming_distance(new_hash, h) for h in self._recent_frame_hashes),
                         default=64
                     )
                     if min_dist <= DEDUP_HASH_THRESHOLD:
@@ -302,15 +307,48 @@ class AutoCapturePipeline:
                         if self._idle_cycles >= STABILITY_THRESHOLD and not self._stability_prompted:
                             await self._notify_stability()
                         continue
-                    logger.info(f"✅ New scene (hash dist={min_dist}, {len(frame_bytes)//1024} KB, grade={grade:.1f})")
+                else:
+                    # Hash failed — skip this frame (can't verify uniqueness)
+                    logger.info("⏭️ Hash computation failed — skipping frame")
+                    continue
 
-                # Track hash for future dedup
-                if new_hash != 0:
-                    self._recent_frame_hashes.append(new_hash)
+                # ── Scene stability check ─────────────────────────────
+                # Require SCENE_STABILITY_CYCLES consecutive similar frames before
+                # capturing. This filters out panning/moving camera — only captures
+                # scenes the user deliberately holds steady (~3s).
+                if self._pending_scene_hash is not None:
+                    dist_to_pending = _hamming_distance(new_hash, self._pending_scene_hash)
+                    if dist_to_pending <= SCENE_STABILITY_THRESHOLD:
+                        self._pending_scene_count += 1
+                    else:
+                        # Scene changed — reset to this new scene
+                        self._pending_scene_hash = new_hash
+                        self._pending_scene_count = 1
+                else:
+                    self._pending_scene_hash = new_hash
+                    self._pending_scene_count = 1
 
-                # Send a lightweight snap request to the frontend (~70 bytes).
-                # The frontend captures natively via AVCapturePhotoOutput attached to
-                # LiveKit's existing AVCaptureSession — no VP8 artifacts, no black screen.
+                if self._pending_scene_count < SCENE_STABILITY_CYCLES:
+                    cycle_metrics.frame_skipped_stability = True
+                    self._session_metrics.total_frames_skipped += 1
+                    logger.info(
+                        f"⏭️ Scene not stable yet ({self._pending_scene_count}/{SCENE_STABILITY_CYCLES}) "
+                        f"— hold item steady"
+                    )
+                    continue
+
+                logger.info(
+                    f"✅ Stable new scene (hold={self._pending_scene_count} cycles, "
+                    f"{len(frame_bytes)//1024} KB, grade={grade:.1f})"
+                )
+
+                # Scene is stable and new — track hash for future dedup
+                self._recent_frame_hashes.append(new_hash)
+                # Reset pending scene for the next item
+                self._pending_scene_hash = None
+                self._pending_scene_count = 0
+
+                # ── Send snap request ─────────────────────────────────
                 capture_id = f"auto-{int(time.monotonic() * 1000)}"
                 snap_request = {
                     'type': 'auto_snap_request',
@@ -334,7 +372,7 @@ class AutoCapturePipeline:
                 cycle_metrics.frame_captured = True
                 self._session_metrics.total_photos_captured += 1
 
-                # Reset stability counter on new capture
+                # Reset idle counter on new capture
                 self._idle_cycles = 0
                 self._stability_prompted = False
 
