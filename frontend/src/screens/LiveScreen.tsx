@@ -122,29 +122,40 @@ export function LiveScreen() {
     currentOutfit, isOutfitLoading, outfitLoadingTimedOut, dismissOutfit,
     outfitGroups, activeOutfitIndex, setActiveOutfitIndex, isMultiOutfit,
     fitPreferencePrompt, dismissFitPreference,
-    isAutoMode, isAgentReady, toggleAutoMode, autoCapturedItems,
+    isAutoMode, isAgentReady, toggleAutoMode,
+    captureRequests, publishCaptureAck,
     isAutoStable, autoStableCount,
   } = useLiveKit();
 
-  // Bridge auto-captured photos from useLiveKit into the filmstrip (addMode)
-  const autoBridgedIdsRef = useRef<Set<string>>(new Set());
+  // Handle agent capture requests — take a native snap and add to filmstrip
+  const processedCaptureIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    for (const item of autoCapturedItems) {
-      if (!item.image) continue;
-      if (autoBridgedIdsRef.current.has(item.item_id)) continue;
+    for (const captureId of captureRequests) {
+      if (processedCaptureIdsRef.current.has(captureId)) continue;
+      processedCaptureIdsRef.current.add(captureId);
 
-      console.log(`[AutoBridge] Adding to filmstrip: ${item.item_id}`);
-      addMode.addPhotoFromBase64(item.image, undefined, item.item_id);
-      autoBridgedIdsRef.current.add(item.item_id);
+      console.log(`[AutoCapture] Native snap triggered: ${captureId}`);
+      (async () => {
+        try {
+          const photo = await cameraRef.current?.takePictureAsync({ quality: 0.85, base64: true });
+          if (photo?.base64) {
+            addMode.addPhotoFromBase64(photo.base64, undefined, captureId);
+            publishCaptureAck(captureId);
+            console.log(`[AutoCapture] Snap complete, ack sent: ${captureId}`);
+          }
+        } catch (e) {
+          console.warn('[AutoCapture] Native snap failed:', e);
+        }
+      })();
     }
-  }, [autoCapturedItems, addMode.addPhotoFromBase64]);
+  }, [captureRequests, addMode.addPhotoFromBase64, publishCaptureAck]);
 
-  // Reset bridge tracking when auto mode starts fresh
+  // Reset processed tracking when auto mode starts fresh
   useEffect(() => {
-    if (isAutoMode && autoCapturedItems.length === 0) {
-      autoBridgedIdsRef.current.clear();
+    if (isAutoMode && captureRequests.length === 0) {
+      processedCaptureIdsRef.current.clear();
     }
-  }, [isAutoMode, autoCapturedItems.length]);
+  }, [isAutoMode, captureRequests.length]);
 
   // Derived state
   const getOrbState = (): 'idle' | 'listening' | 'thinking' => {

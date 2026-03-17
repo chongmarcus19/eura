@@ -43,10 +43,6 @@ export interface OutfitGroup {
   isComplete: boolean;
 }
 
-export interface AutoCaptureItem {
-  item_id: string;
-  image: string; // base64 raw frame JPEG (segmented at add time via normal pipeline)
-}
 
 interface UseLiveKitReturn {
   // Connection state
@@ -98,9 +94,8 @@ interface UseLiveKitReturn {
   isAutoMode: boolean;
   isAgentReady: boolean;
   toggleAutoMode: () => 'not_connected' | 'not_ready' | 'toggled';
-  autoCapturedItems: AutoCaptureItem[];
-  dismissAutoCaptured: () => void;
-  removeAutoCapturedItem: (itemId: string) => void;
+  captureRequests: string[];
+  publishCaptureAck: (captureId: string) => void;
   isAutoStable: boolean;
   autoStableCount: number;
 }
@@ -148,7 +143,7 @@ export function useLiveKit(): UseLiveKitReturn {
 
   // Auto-capture state
   const [isAutoMode, setIsAutoMode] = useState(false);
-  const [autoCapturedItems, setAutoCapturedItems] = useState<AutoCaptureItem[]>([]);
+  const [captureRequests, setCaptureRequests] = useState<string[]>([]);
   const [isAgentReady, setIsAgentReady] = useState(false);
   const isAgentReadyRef = useRef(false);
   const [isAutoStable, setIsAutoStable] = useState(false);
@@ -470,17 +465,12 @@ export function useLiveKit(): UseLiveKitReturn {
             // Agent has finished initialization and is listening for data messages
             isAgentReadyRef.current = true;
             setIsAgentReady(true);
-          } else if (data.type === 'auto_capture_photo') {
-            // Raw frame captured by agent — segmentation happens at add time
-            if (data.image) {
-              const capturedItem: AutoCaptureItem = {
-                item_id: data.capture_id || `auto-${Date.now()}`,
-                image: data.image,
-              };
-              console.log(`[AutoCapture] Received photo: ${data.capture_id} (${data.image.length} chars)`);
-              setAutoCapturedItems(prev => [...prev, capturedItem]);
-              setIsAutoStable(false);
-            }
+          } else if (data.type === 'capture_request') {
+            // Agent detected a good frame — trigger native snapshot on the phone
+            const captureId = (data.capture_id as string) || `auto-${Date.now()}`;
+            console.log(`[AutoCapture] Capture request: ${captureId}`);
+            setCaptureRequests(prev => [...prev, captureId]);
+            setIsAutoStable(false);
           } else if (data.type === 'auto_capture_stable') {
             // No new items for a while — prompt user
             setIsAutoStable(true);
@@ -558,7 +548,7 @@ export function useLiveKit(): UseLiveKitReturn {
     setUserTranscript('');
     setIsOutfitLoading(false);
     setIsAutoMode(false);
-    setAutoCapturedItems([]);
+    setCaptureRequests([]);
     isAgentReadyRef.current = false;
     setIsAgentReady(false);
   }, []);
@@ -683,7 +673,7 @@ export function useLiveKit(): UseLiveKitReturn {
     const newEnabled = !isAutoModeRef.current;
     setIsAutoMode(newEnabled);
     if (newEnabled) {
-      setAutoCapturedItems([]);
+      setCaptureRequests([]);
     }
     const payload = JSON.stringify({ enabled: newEnabled });
     currentRoom.localParticipant.publishData(
@@ -694,16 +684,15 @@ export function useLiveKit(): UseLiveKitReturn {
     return 'toggled';
   }, []);
 
-  const dismissAutoCaptured = useCallback(() => {
-    setAutoCapturedItems([]);
-  }, []);
-
-  const removeAutoCapturedItem = useCallback((itemId: string) => {
-    setAutoCapturedItems(prev => prev.filter(item => item.item_id !== itemId));
-    // Delete from backend closet — fire and forget, user already saw it removed
-    http.delete(`/items/${itemId}`).catch(err => {
-      console.warn('Failed to delete auto-captured item from closet:', err);
-    });
+  const publishCaptureAck = useCallback((captureId: string) => {
+    const currentRoom = roomRef.current;
+    if (!currentRoom || currentRoom.state !== ConnectionState.Connected) return;
+    const payload = JSON.stringify({ capture_id: captureId });
+    currentRoom.localParticipant.publishData(
+      new TextEncoder().encode(payload),
+      { reliable: true, topic: 'capture_ack' }
+    );
+    setCaptureRequests(prev => prev.filter(id => id !== captureId));
   }, []);
 
   return {
@@ -737,9 +726,8 @@ export function useLiveKit(): UseLiveKitReturn {
     isAutoMode,
     isAgentReady,
     toggleAutoMode,
-    autoCapturedItems,
-    dismissAutoCaptured,
-    removeAutoCapturedItem,
+    captureRequests,
+    publishCaptureAck,
     isAutoStable,
     autoStableCount,
   };

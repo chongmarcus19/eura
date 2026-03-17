@@ -10,7 +10,6 @@ Agent.py orchestrates this via AutoCapturePipeline.start() / stop() / properties
 Dependencies injected via constructor — no direct LiveKit or voice agent imports.
 """
 import asyncio
-import base64
 import io
 import json
 import logging
@@ -156,16 +155,16 @@ class AutoCapturePipeline:
         pipeline.feed_frame(jpeg_bytes)  — feed a video frame
 
     Constructor dependencies (injected by agent.py):
-        publish_data:  async (bytes) -> None  — sends data to frontend
-        say:           async (str) -> None    — speaks via TTS
+        publish_reliable: async (bytes) -> None — reliable delivery (all messages)
+        say:              async (str) -> None   — speaks via TTS
     """
 
     def __init__(
         self,
-        publish_data: Callable[[bytes], Awaitable[None]],
+        publish_reliable: Callable[[bytes], Awaitable[None]],
         say: Callable[[str], Awaitable[None]],
     ):
-        self._publish = publish_data
+        self._publish_reliable = publish_reliable
         self._say = say
 
         # State
@@ -232,6 +231,10 @@ class AutoCapturePipeline:
         """Return metrics for the current/last session."""
         return self._session_metrics
 
+    def on_capture_ack(self, capture_id: str):
+        """Called by agent.py when the frontend confirms it took the native snap."""
+        logger.info(f"📷 Capture ack received: {capture_id}")
+
     # ── Internal: capture loop ───────────────────────────────────────────
 
     async def _capture_loop(self):
@@ -297,40 +300,23 @@ class AutoCapturePipeline:
                 if frame_hash != 0:
                     self._recent_frame_hashes.append(frame_hash)
 
-                # Resize frame for data channel (keep full res in buffer for later)
-                def _resize_for_send(raw: bytes) -> bytes:
-                    img = Image.open(io.BytesIO(raw)).convert('RGB')
-                    img.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
-                    buf = io.BytesIO()
-                    img.save(buf, format='JPEG', quality=85)
-                    return buf.getvalue()
-
-                send_bytes = await asyncio.to_thread(_resize_for_send, frame_bytes)
-
-                # Send frame to frontend
+                # Send capture request — frontend takes a native snapshot
                 capture_id = f"auto-{int(time.monotonic() * 1000)}"
-                frame_b64 = base64.b64encode(send_bytes).decode('utf-8')
-
-                photo_payload = {
-                    'type': 'auto_capture_photo',
+                capture_request = {
+                    'type': 'capture_request',
                     'capture_id': capture_id,
-                    'image': frame_b64,
                 }
-                payload_json = json.dumps(photo_payload)
-                logger.info(
-                    f"📤 Sending auto-capture frame "
-                    f"({len(payload_json) // 1024} KB, grade={grade:.1f})"
-                )
+                logger.info(f"📸 Sending capture request ({capture_id}, grade={grade:.1f})")
                 try:
                     await asyncio.wait_for(
-                        self._publish(payload_json.encode('utf-8')),
-                        timeout=5.0
+                        self._publish_reliable(json.dumps(capture_request).encode('utf-8')),
+                        timeout=3.0
                     )
                 except asyncio.TimeoutError:
-                    logger.warning("⚠️ Failed to publish frame: timeout (5s)")
+                    logger.warning("⚠️ Failed to send capture request: timeout (3s)")
                     continue
                 except Exception as pub_err:
-                    logger.warning(f"⚠️ Failed to publish frame: {type(pub_err).__name__}: {pub_err}")
+                    logger.warning(f"⚠️ Failed to send capture request: {type(pub_err).__name__}: {pub_err}")
                     continue
 
                 self._photo_count += 1
@@ -370,7 +356,7 @@ class AutoCapturePipeline:
                 'items': [{'capture_id': cid} for cid in self._capture_ids],
             }
             try:
-                await self._publish(json.dumps(summary).encode('utf-8'))
+                await self._publish_reliable(json.dumps(summary).encode('utf-8'))
             except Exception:
                 pass
 
@@ -394,7 +380,7 @@ class AutoCapturePipeline:
             'item_count': self._photo_count,
         }
         try:
-            await self._publish(json.dumps(payload).encode('utf-8'))
+            await self._publish_reliable(json.dumps(payload).encode('utf-8'))
         except Exception:
             pass
         if self._photo_count > 0:
