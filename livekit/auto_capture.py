@@ -17,6 +17,7 @@ Agent.py orchestrates this via AutoCapturePipeline.start() / stop() / properties
 Dependencies injected via constructor — no direct LiveKit or voice agent imports.
 """
 import asyncio
+import io
 import json
 import logging
 import time
