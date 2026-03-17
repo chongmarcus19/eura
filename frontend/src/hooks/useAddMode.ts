@@ -1,7 +1,7 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import * as FileSystem from 'expo-file-system/legacy';
 import { gradePhoto, PhotoGradeMetric } from '../services/api/photoGrading.service';
-import { analyzeAndAddItems } from '../services/api/closet.service';
+import { analyzeAndAddItems, directAddItem } from '../services/api/closet.service';
 import { logDailySnap } from '../services/api/dailySnap.service';
 import { ApiError } from '../services/api/client';
 import type { BackgroundProcessing } from '../components/AddModePill';
@@ -44,11 +44,16 @@ const MAX_PHOTOS = 10;
 
 export interface CapturedPhoto {
   id: string;
+  captureId?: string; // Agent's capture_id for matching late-arriving original frames
   uri: string;
+  originalUri?: string; // Original full frame (for closet pipeline when preview is a cutout)
   gradeScore: number | null;
   gradeLabel: string | null;
   gradeTier: 'good' | 'okay' | 'poor' | null;
   isGrading: boolean;
+  // Auto-mode pre-computed metadata (skip re-segmentation on ingest)
+  embedding?: number[];
+  autoCategory?: string;
 }
 
 function getGradeLabel(metrics: Record<string, PhotoGradeMetric>): string | null {
@@ -79,6 +84,10 @@ export interface UseAddModeReturn {
   photos: CapturedPhoto[];
   canCapture: boolean;
   addPhoto: (uri: string) => void;
+  addPhotoFromBase64: (base64Image: string, originalBase64?: string, captureId?: string, metadata?: { embedding?: number[]; category?: string }) => void;
+  updateOriginal: (captureId: string, originalBase64: string) => void;
+  updateOriginalFromUri: (captureId: string, originalUri: string) => void;
+  replacePhoto: (oldCaptureId: string, newBase64: string, newCaptureId: string) => void;
   removePhoto: (id: string) => void;
   commitPhotos: () => void;
   getPhotosBase64: () => Promise<{ photos: { uri: string; base64: string }[]; skipped: number }>;
@@ -103,7 +112,9 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     status: 'processing',
   });
 
-  const canCapture = photos.length < MAX_PHOTOS && !backgroundProcessing.isActive;
+  // Only count manual photos (no captureId) against the limit — auto-captured items are unlimited
+  const manualPhotoCount = photos.filter((p) => !p.captureId).length;
+  const canCapture = manualPhotoCount < MAX_PHOTOS && !backgroundProcessing.isActive;
 
   const addPhoto = useCallback((uri: string) => {
     const photoId = `photo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -146,6 +157,155 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
         setPhotos((prev) =>
           prev.map((p) => (p.id === photoId ? { ...p, isGrading: false } : p))
         );
+      }
+    })();
+  }, []);
+
+  const addPhotoFromBase64 = useCallback((base64Image: string, originalBase64?: string, captureId?: string, metadata?: { embedding?: number[]; category?: string }) => {
+    // Save base64 to a temp file, then add as a normal photo with grading
+    // Detect PNG (starts with iVBOR) vs JPEG for correct extension
+    const isPng = base64Image.startsWith('iVBOR');
+    const ext = isPng ? 'png' : 'jpg';
+    const photoId = `auto-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const tempUri = `${FileSystem.cacheDirectory}${photoId}.${ext}`;
+
+    (async () => {
+      try {
+        await FileSystem.writeAsStringAsync(tempUri, base64Image, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+
+        // If original frame provided (auto-mode), save it separately for closet pipeline
+        let originalUri: string | undefined;
+        if (originalBase64) {
+          originalUri = `${FileSystem.cacheDirectory}${photoId}-original.jpg`;
+          await FileSystem.writeAsStringAsync(originalUri, originalBase64, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+        }
+
+        // Auto-captured items (have a captureId) skip grading — the agent
+        // already quality-scored them and rapid gradePhoto calls overwhelm the API.
+        const isAutoCaptured = !!captureId;
+        const shouldGrade = !isPng && !isAutoCaptured;
+
+        const newPhoto: CapturedPhoto = {
+          id: photoId,
+          captureId,
+          uri: tempUri,
+          originalUri,
+          gradeScore: null,
+          gradeLabel: null,
+          gradeTier: null,
+          isGrading: shouldGrade,
+          embedding: metadata?.embedding,
+          autoCategory: metadata?.category,
+        };
+
+        setPhotos((prev) => [...prev, newPhoto]);
+
+        // Grade raw photos only — segmented cutouts and auto-captures skip grading
+        if (shouldGrade) {
+          try {
+            const gradeResult = await gradePhoto(base64Image);
+            const label = getGradeLabel(gradeResult.metrics);
+            const tier = getGradeTier(gradeResult.score);
+
+            setPhotos((prev) =>
+              prev.map((p) =>
+                p.id === photoId
+                  ? {
+                      ...p,
+                      gradeScore: gradeResult.score,
+                      gradeLabel: label,
+                      gradeTier: tier,
+                      isGrading: false,
+                    }
+                  : p
+              )
+            );
+          } catch {
+            setPhotos((prev) =>
+              prev.map((p) => (p.id === photoId ? { ...p, isGrading: false } : p))
+            );
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to save auto-captured photo:', err);
+      }
+    })();
+  }, []);
+
+  // Update a photo's originalUri when the original frame arrives later
+  const updatedOriginalsRef = useRef<Set<string>>(new Set());
+  const updateOriginal = useCallback((captureId: string, originalBase64: string) => {
+    if (updatedOriginalsRef.current.has(captureId)) return;
+    updatedOriginalsRef.current.add(captureId);
+
+    (async () => {
+      try {
+        const originalUri = `${FileSystem.cacheDirectory}${captureId}-original.jpg`;
+        await FileSystem.writeAsStringAsync(originalUri, originalBase64, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        setPhotos((prev) =>
+          prev.map((p) =>
+            p.captureId === captureId ? { ...p, originalUri } : p
+          )
+        );
+        console.log(`[AddMode] Saved original for ${captureId}`);
+      } catch (err) {
+        console.warn('Failed to save original frame:', err);
+      }
+    })();
+  }, []);
+
+  // Update a photo's originalUri directly from a file URI (native snapshot — always overrides)
+  const updateOriginalFromUri = useCallback((captureId: string, originalUri: string) => {
+    updatedOriginalsRef.current.add(captureId);
+    setPhotos((prev) =>
+      prev.map((p) =>
+        p.captureId === captureId ? { ...p, originalUri } : p
+      )
+    );
+    console.log(`[AddMode] Set native snapshot original for ${captureId}`);
+  }, []);
+
+  const replacePhoto = useCallback((oldCaptureId: string, newBase64: string, newCaptureId: string) => {
+    const isPng = newBase64.startsWith('iVBOR');
+    const ext = isPng ? 'png' : 'jpg';
+    const newPhotoId = `auto-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const tempUri = `${FileSystem.cacheDirectory}${newPhotoId}.${ext}`;
+
+    (async () => {
+      try {
+        await FileSystem.writeAsStringAsync(tempUri, newBase64, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+
+        setPhotos((prev) => {
+          const idx = prev.findIndex((p) => p.captureId === oldCaptureId);
+          if (idx === -1) {
+            console.warn(`[AddMode] replacePhoto: could not find captureId=${oldCaptureId}`);
+            return prev;
+          }
+          const oldPhoto = prev[idx];
+          // Delete old temp file
+          FileSystem.deleteAsync(oldPhoto.uri, { idempotent: true }).catch(() => {});
+
+          const updated = [...prev];
+          updated[idx] = {
+            ...oldPhoto,
+            id: newPhotoId,
+            captureId: newCaptureId,
+            uri: tempUri,
+            isGrading: false,
+          };
+          return updated;
+        });
+        console.log(`[AddMode] Replaced ${oldCaptureId} → ${newCaptureId}`);
+      } catch (err) {
+        console.warn('Failed to replace photo:', err);
       }
     })();
   }, []);
@@ -225,16 +385,28 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
       for (let i = 0; i < photosToProcess.length; i++) {
         const photo = photosToProcess[i];
 
-        // Resize once before retry loop (resizeForUpload handles its own errors)
-        const resizedUri = await resizeForUpload(photo.uri);
+        // Use original frame if available (better quality), then resize
+        const sourceUri = photo.originalUri || photo.uri;
+        const resizedUri = await resizeForUpload(sourceUri);
 
         const MAX_RETRIES = 3;
         let succeeded = false;
         for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
           try {
-            const result = await analyzeAndAddItems(resizedUri);
-            totalItemsAdded += result.count;
-            options?.onItemsAdded?.(result.items);
+            if (photo.embedding && photo.autoCategory) {
+              // Auto-mode item — direct ingest, skip re-segmentation
+              const base64 = await FileSystem.readAsStringAsync(photo.uri, {
+                encoding: FileSystem.EncodingType.Base64,
+              });
+              const result = await directAddItem(base64, photo.autoCategory, photo.embedding);
+              totalItemsAdded += result.count;
+              options?.onItemsAdded?.(result.items);
+            } else {
+              // Manual photo — full analysis pipeline
+              const result = await analyzeAndAddItems(resizedUri);
+              totalItemsAdded += result.count;
+              options?.onItemsAdded?.(result.items);
+            }
             succeeded = true;
             break;
           } catch (err: unknown) {
@@ -262,6 +434,9 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
       // Clean up temp files
       for (const photo of photosToProcess) {
         FileSystem.deleteAsync(photo.uri, { idempotent: true }).catch(() => {});
+        if (photo.originalUri) {
+          FileSystem.deleteAsync(photo.originalUri, { idempotent: true }).catch(() => {});
+        }
       }
 
       // Log daily snap (fire-and-forget — don't block on failure)
@@ -291,6 +466,10 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     photos,
     canCapture,
     addPhoto,
+    addPhotoFromBase64,
+    updateOriginal,
+    updateOriginalFromUri,
+    replacePhoto,
     removePhoto,
     commitPhotos,
     getPhotosBase64,

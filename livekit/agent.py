@@ -9,8 +9,10 @@ import sys
 import asyncio
 import logging
 import signal
+import time
 import warnings
 from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 from dotenv import load_dotenv
 import base64
@@ -179,6 +181,18 @@ async def entrypoint(ctx: JobContext):
 
     # Store latest camera frame
     latest_frame = None
+
+    # ── Auto-capture (Laundry Mode) ─────────────────────────────────
+    # Pipeline is a self-contained class in auto_capture.py.
+    # Agent.py creates it with dependency injection and calls start()/stop().
+    from auto_capture import AutoCapturePipeline
+    _cv_warmup_in_progress = False
+    _fashionclip_model = None
+    video_frame_buffer: deque = deque(maxlen=10)  # Shared with manual capture path
+
+    # ── Auto-capture pipeline instance ──────────────────────────────
+    # Created after say() is defined (needs say as dependency)
+    auto_pipeline: AutoCapturePipeline | None = None
 
     async def say(text: str):
         """Speak text using TTS"""
@@ -438,12 +452,13 @@ async def entrypoint(ctx: JobContext):
                             print(f"🎤 USER SAID: {user_text}")
                             print(f"{'='*60}")
                             
-                            # Process with MIRA - include latest frame if available
-                            if latest_frame:
-                                logger.info(f"📷 Including image context ({len(latest_frame) / 1024:.1f} KB)")
-                                print(f"📷 Including image ({len(latest_frame) / 1024:.1f} KB)")
+                            # Process with MIRA - include best available frame
+                            best_frame = await _select_best_frame() if video_frame_buffer else latest_frame
+                            if best_frame:
+                                logger.info(f"📷 Including image context ({len(best_frame) / 1024:.1f} KB, buffer={len(video_frame_buffer)} frames)")
+                                print(f"📷 Including image ({len(best_frame) / 1024:.1f} KB)")
                                 # Store frame in session state so methods can access it
-                                mira_controller.set_frame(latest_frame)
+                                mira_controller.set_frame(best_frame)
                             
                             print("🔄 Processing with MiraController...")
                             # Process request with latency-masking progress messages
@@ -694,9 +709,10 @@ async def entrypoint(ctx: JobContext):
                     img.save(buffer, format='JPEG', quality=92)
                     frame_bytes = buffer.getvalue()
                     
-                    # Update latest frame
+                    # Update latest frame and rolling buffer
                     latest_frame = frame_bytes
-                    
+                    video_frame_buffer.append((frame_bytes, time.monotonic()))
+
                     # Log every 10th capture (every ~10 seconds) to avoid spam
                     if (frame_count // 30) % 10 == 0:
                         logger.info(f"📸 Video frame captured ({len(frame_bytes) / 1024:.1f} KB)")
@@ -723,6 +739,14 @@ async def entrypoint(ctx: JobContext):
             task.cancel()
         if tasks:
             logger.info(f"🧹 Cancelled {len(tasks)} stream task(s) for {participant.identity}")
+        # Stop auto-capture if running — no point processing stale frames
+        if auto_pipeline.enabled:
+            logger.info("🛑 Stopping auto-capture due to participant disconnect")
+            auto_pipeline.stop()
+        # Clear video buffer so no stale frames linger
+        video_frame_buffer.clear()
+        nonlocal latest_frame
+        latest_frame = None
 
     @ctx.room.on("track_unsubscribed")
     def on_track_unsubscribed(track: rtc.Track, publication: rtc.RemoteTrackPublication, participant: rtc.RemoteParticipant):
@@ -772,24 +796,102 @@ async def entrypoint(ctx: JobContext):
                     task = asyncio.create_task(process_video(track))
                     _participant_tasks.setdefault(remote_participant.identity, []).append(task)
     
+    # ── Best-frame selection for voice mode ─────────────────────────
+    from auto_capture import grade_frame as _grade_frame
+
+    async def _select_best_frame() -> bytes | None:
+        """Pick the best frame from the buffer for voice-mode image context."""
+        if not video_frame_buffer:
+            return latest_frame
+        def _pick():
+            now = time.monotonic()
+            frames = list(video_frame_buffer)
+            best, best_score = None, -1.0
+            for jpeg, ts in frames:
+                if now - ts > 2.0:
+                    continue
+                score = _grade_frame(jpeg)
+                if score > best_score:
+                    best_score = score
+                    best = jpeg
+            return best
+        return await asyncio.to_thread(_pick) or latest_frame
+
+    # ── Auto-capture pipeline setup ──────────────────────────────────
+    async def _publish_data_reliable(data: bytes):
+        """Publish data to frontend via LiveKit data channel."""
+        await ctx.room.local_participant.publish_data(data, reliable=True)
+
+    async def _get_user_items():
+        """Fetch existing closet items for cross-session dedup."""
+        return mira_controller.db.get_user_items(
+            user_id=user_id,
+            lifecycle_states=["ACTIVE"],
+            include_embeddings=True,
+        )
+
+    async def _warmup_cv_models():
+        """Pre-load FASHN segmentor + FashionCLIP so first auto-capture is fast."""
+        nonlocal _cv_warmup_in_progress
+        if _cv_warmup_in_progress:
+            return
+        _cv_warmup_in_progress = True
+        try:
+            def _load():
+                from services.computer_vision.clothing_segmentor_fashn import FashnSegmentor, SegFormerB2Segmentor
+                from services.computer_vision.fashion_clip import _get_model_and_tokenizer
+                from utils.config import get_cv_config
+                if mira_controller.clothing_segmentor is None:
+                    cv_config = get_cv_config()
+                    model_name = cv_config['segmentation_model']
+                    logger.info(f"🔥 Warming up {model_name} segmentor for auto mode...")
+                    if model_name == 'fashn':
+                        mira_controller.clothing_segmentor = FashnSegmentor()
+                        mira_controller.fallback_segmentor = SegFormerB2Segmentor()
+                    else:
+                        mira_controller.clothing_segmentor = SegFormerB2Segmentor()
+                        mira_controller.fallback_segmentor = None
+                if _fashionclip_model is None:
+                    logger.info("🔥 Warming up FashionCLIP for semantic dedup...")
+                    _get_model_and_tokenizer()
+            await asyncio.to_thread(_load)
+            logger.info("✅ CV models + FashionCLIP warmed up")
+        except Exception as e:
+            logger.warning(f"⚠️ CV model warmup failed: {e}")
+        finally:
+            _cv_warmup_in_progress = False
+
+    def _get_segmentor():
+        """Return (segmentor, fallback) from mira_controller."""
+        return mira_controller.clothing_segmentor, mira_controller.fallback_segmentor
+
+    auto_pipeline = AutoCapturePipeline(
+        publish_data=_publish_data_reliable,
+        say=say,
+        get_segmentor=_get_segmentor,
+        get_user_items=_get_user_items,
+        warmup_models=_warmup_cv_models,
+    )
+
     # Handle data channel messages (camera frames)
     @ctx.room.on("data_received")
     def on_data_received(data: rtc.DataPacket):
         asyncio.create_task(handle_data(data))
-    
+
     async def handle_data(data: rtc.DataPacket):
-        """Process incoming data (camera frames and uploads)"""
+        """Process incoming data (camera frames, uploads, auto-mode toggle)"""
         try:
             # Check if it's a camera frame
             topic = data.topic if hasattr(data, 'topic') else None
-            
+
             if topic == 'camera_frame':
                 nonlocal latest_frame
-                latest_frame = bytes(data.data)
-                
-                # Silent update - frame logs suppressed
-                # logger.debug(f"📸 Frame updated ({len(latest_frame) / 1024:.1f} KB)")
-            
+                frame_bytes = bytes(data.data)
+                latest_frame = frame_bytes
+                video_frame_buffer.append((frame_bytes, time.monotonic()))
+                # Feed auto-capture pipeline
+                auto_pipeline.feed_frame(frame_bytes)
+
             elif topic == 'add_to_closet':
                 # User uploaded image to add to closet
                 image_bytes = bytes(data.data)
@@ -1007,18 +1109,47 @@ async def entrypoint(ctx: JobContext):
                         topic="visualization_result"
                     )
                 
+            elif topic == 'auto_mode':
+                # Toggle auto-capture mode from frontend
+                try:
+                    payload = json.loads(data.data.decode('utf-8'))
+                    enabled = payload.get('enabled', False)
+                    logger.info(f"{'🟢' if enabled else '🔴'} Auto-capture mode: {'ON' if enabled else 'OFF'}")
+
+                    if enabled and not auto_pipeline.enabled:
+                        await auto_pipeline.start()
+                        asyncio.create_task(say("Auto mode is on. Show me your items and I'll capture them for you."))
+                    elif not enabled and auto_pipeline.enabled:
+                        auto_pipeline.stop()
+                        # Summary is spoken by pipeline's finally block
+                except Exception as e:
+                    logger.error(f"❌ Auto-mode toggle error: {e}")
+
             else:
                 # Regular text message
                 message = data.data.decode('utf-8')
                 logger.info(f"💬 Received text: {message}")
-                
+
         except Exception as e:
             logger.error(f"❌ Data processing error: {e}")
             import traceback
             traceback.print_exc()
     
     logger.info("✅ Voice agent ready!")
-    
+
+    # Notify frontend that the agent is fully initialized and ready for data messages
+    try:
+        ready_signal = json.dumps({'type': 'agent_ready'})
+        await ctx.room.local_participant.publish_data(
+            ready_signal.encode('utf-8'),
+            reliable=True)
+        logger.info("📤 Sent agent_ready signal to frontend")
+    except Exception as e:
+        logger.warning(f"Failed to send agent_ready signal: {e}")
+
+    # Pre-warm CV models in background so auto mode toggle is instant
+    asyncio.create_task(_warmup_cv_models())
+
     # Keep agent running until shutdown signal
     shutdown_event = asyncio.Event()
 

@@ -8,6 +8,7 @@ from typing import Dict, Any, Optional, List
 from datetime import datetime, date, timezone
 import logging
 import base64
+import io
 import uuid
 import os
 from pathlib import Path
@@ -1470,6 +1471,199 @@ async def analyze_and_add_items(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Analysis failed. Please try again.",
             headers={"X-Error-Code": "ANALYSIS_FAILED"}
+        )
+
+
+# =============================================================================
+# AUTO-MODE DIRECT INGEST (skip segmentation for pre-processed items)
+# =============================================================================
+
+async def _enrich_item_metadata(item_id: str, image_data: bytes, category: str):
+    """Background task: run GPT-4V semantic analysis on a direct-add item."""
+    try:
+        from services.llm.openai_client import OpenAIClient
+        from services.computer_vision.fashion_clip import generate_text_embedding
+
+        client = OpenAIClient()
+        result = client.analyze_clothing_semantics(image_data)
+
+        if not result.get('success'):
+            logger.warning(f"Enrichment failed for {item_id[:8]}: {result.get('error')}")
+            return
+
+        semantics = result.get('semantics', {})
+        description = result.get('description', '')
+
+        # Generate text embedding from description
+        text_embedding = None
+        if description:
+            text_embedding = generate_text_embedding(description)
+
+        # Update the item with enriched metadata
+        update_fields = {'semantic_data': semantics}
+        if text_embedding is not None:
+            update_fields['text_embedding'] = text_embedding.tolist() if hasattr(text_embedding, 'tolist') else text_embedding
+
+        # Also update color/style/material from semantics
+        color = semantics.get('primary_color')
+        style = semantics.get('pattern')
+        material = semantics.get('material')
+        formality = semantics.get('formality', 5)
+
+        db.update_item(item_id, **update_fields)
+
+        # Update additional fields via direct SQL
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE closet_items
+                SET color = COALESCE(%s, color),
+                    style = COALESCE(%s, style),
+                    material = COALESCE(%s, material),
+                    formality = %s,
+                    subcategory = COALESCE(%s, subcategory)
+                WHERE item_id = %s
+            """, (color, style, material, formality, semantics.get('type'), item_id))
+
+        logger.info(f"✅ Enriched item {item_id[:8]} with GPT-4V metadata (color={color}, formality={formality})")
+
+    except Exception as e:
+        logger.warning(f"Background enrichment failed for {item_id[:8]}: {e}")
+
+
+@router.post("/items/direct-add", response_model=ApiResponse, status_code=status.HTTP_201_CREATED)
+async def direct_add_item(
+    req: Request,
+    request: Dict[str, Any],
+    current_user: dict = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Add a pre-processed item directly to the closet without re-segmentation.
+
+    Used by auto-mode: the LiveKit agent already segmented the item, computed
+    the FashionCLIP embedding, and produced a clean bbox crop. This endpoint
+    stores the crop as-is, skipping the full CV pipeline.
+
+    Accepts: { "image": "base64_jpeg", "category": "top|pants|...", "embedding": [512 floats] }
+    Returns: The created closet item
+    """
+    from utils.image_utils import create_display_image_from_photo
+
+    try:
+        image_b64 = request.get('image')
+        category = request.get('category')
+        embedding = request.get('embedding')
+
+        if not image_b64 or not category or not embedding:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="image, category, and embedding are required",
+                headers={"X-Error-Code": "MISSING_FIELDS"}
+            )
+
+        if len(embedding) != 512:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Embedding must be 512-dim, got {len(embedding)}",
+                headers={"X-Error-Code": "INVALID_EMBEDDING"}
+            )
+
+        # Decode image
+        try:
+            image_data = base64.b64decode(image_b64)
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid base64 image data",
+                headers={"X-Error-Code": "INVALID_IMAGE_DATA"}
+            )
+
+        # Validate embedding matches image (catch embedding/image mismatch bugs)
+        try:
+            from services.computer_vision.fashion_clip import generate_image_embedding
+            from PIL import Image as PILImage
+            pil_img = PILImage.open(io.BytesIO(image_data)).convert('RGB')
+            server_embedding = generate_image_embedding(pil_img)
+            if server_embedding is not None:
+                import numpy as _np
+                cos_sim = float(_np.dot(
+                    _np.array(embedding, dtype=_np.float32),
+                    _np.array(server_embedding, dtype=_np.float32)
+                ))
+                if cos_sim < 0.85:
+                    logger.warning(
+                        f"⚠️ Embedding mismatch (cosine={cos_sim:.3f}), using server-computed embedding"
+                    )
+                    embedding = server_embedding.tolist()
+        except Exception as e:
+            logger.warning(f"Embedding validation skipped: {e}")
+
+        # Generate display thumbnail
+        display_image_data = create_display_image_from_photo(image_data) if image_data else None
+
+        # Derive layer position
+        layer_position = derive_layer_position(category, "")
+
+        # Save to database
+        item_id = db.add_item(
+            user_id=current_user["user_id"],
+            category=category,
+            image_data=image_data,
+            display_image_data=display_image_data,
+            image_embedding=embedding,
+            layer_position=layer_position,
+            compress=True,
+            compression_quality=85
+        )
+
+        # Invalidate caches
+        bump_closet_version(current_user["user_id"])
+        gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
+
+        # Get created item
+        item = db.get_item(item_id, include_embedding=True)
+
+        base_url = _PUBLIC_BASE_URL or f"{req.url.scheme}://{req.url.netloc}"
+
+        logger.info(f"✅ Direct-add item {item_id[:8]} ({category}) for user {current_user['email']}")
+
+        # Compute compatibility edges (non-blocking)
+        try:
+            from services.compatibility import compute_edges_for_item, store_edges
+            existing_items = db.get_user_items(
+                user_id=current_user["user_id"],
+                lifecycle_states=["ACTIVE"],
+                include_embeddings=True,
+            )
+            existing_items = [i for i in existing_items if str(i["item_id"]) != str(item_id)]
+            if existing_items and item:
+                edges = compute_edges_for_item(item, existing_items)
+                store_edges(edges, db)
+                logger.info(f"Computed {len(edges)} compatibility edges for item {item_id[:8]}")
+        except Exception as e:
+            logger.warning(f"Edge computation failed (non-blocking): {e}")
+
+        # Background enrichment — GPT-4V semantic analysis (fire-and-forget)
+        import asyncio
+        asyncio.create_task(_enrich_item_metadata(item_id, image_data, category))
+
+        return {
+            "success": True,
+            "data": {
+                "items": [item_to_response(item, base_url)],
+                "count": 1,
+                "message": f"Added {category} to closet"
+            }
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Direct-add failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to add item. Please try again.",
+            headers={"X-Error-Code": "DIRECT_ADD_FAILED"}
         )
 
 

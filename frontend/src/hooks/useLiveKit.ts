@@ -8,6 +8,7 @@ import { registerGlobals, AudioSession, AndroidAudioTypePresets } from '@livekit
 import { Room, RoomEvent, Track, ConnectionState, VideoPresets } from 'livekit-client';
 import type { RemoteParticipant, LocalParticipant, RemoteTrackPublication, Participant } from 'livekit-client';
 import { getLiveKitToken } from '../services/livekit';
+import http from '../services/api/client';
 
 // Register LiveKit globals for React Native
 registerGlobals();
@@ -40,6 +41,17 @@ export interface OutfitGroup {
   score: number;
   reasoning: string;
   isComplete: boolean;
+}
+
+export interface AutoCaptureItem {
+  item_id: string;
+  category: string;
+  color: string;
+  display_name: string;
+  image: string; // base64 cutout PNG (for filmstrip preview)
+  original_image?: string; // base64 original frame JPEG (for closet pipeline)
+  embedding?: number[]; // FashionCLIP 512-dim embedding (pre-computed by agent)
+  quality?: number; // quality score from agent
 }
 
 interface UseLiveKitReturn {
@@ -87,6 +99,16 @@ interface UseLiveKitReturn {
   // Fit preference prompt
   fitPreferencePrompt: FitPreferencePrompt | null;
   dismissFitPreference: () => void;
+
+  // Auto-capture (Laundry Mode)
+  isAutoMode: boolean;
+  isAgentReady: boolean;
+  toggleAutoMode: () => 'not_connected' | 'not_ready' | 'toggled';
+  autoCapturedItems: AutoCaptureItem[];
+  dismissAutoCaptured: () => void;
+  removeAutoCapturedItem: (itemId: string) => void;
+  isAutoStable: boolean;
+  autoStableCount: number;
 }
 
 export function useLiveKit(): UseLiveKitReturn {
@@ -106,6 +128,7 @@ export function useLiveKit(): UseLiveKitReturn {
   const [isAudioEnabled, setIsAudioEnabled] = useState(true);
   const [audioLevel, setAudioLevel] = useState(0);
   const [isFrontCamera, setIsFrontCamera] = useState(true);
+  const isFrontCameraRef = useRef(true);
   
   // Outfit preview state
   const [currentOutfit, setCurrentOutfit] = useState<OutfitItem[] | null>(null);
@@ -128,6 +151,14 @@ export function useLiveKit(): UseLiveKitReturn {
 
   // Fit preference prompt state
   const [fitPreferencePrompt, setFitPreferencePrompt] = useState<FitPreferencePrompt | null>(null);
+
+  // Auto-capture state
+  const [isAutoMode, setIsAutoMode] = useState(false);
+  const [autoCapturedItems, setAutoCapturedItems] = useState<AutoCaptureItem[]>([]);
+  const [isAgentReady, setIsAgentReady] = useState(false);
+  const isAgentReadyRef = useRef(false);
+  const [isAutoStable, setIsAutoStable] = useState(false);
+  const [autoStableCount, setAutoStableCount] = useState(0);
 
   // Keep roomRef in sync with room state
   useEffect(() => {
@@ -210,8 +241,8 @@ export function useLiveKit(): UseLiveKitReturn {
       newRoom.on(RoomEvent.ParticipantConnected, (participant: RemoteParticipant) => {
         setRemoteParticipants((prev) => [...prev, participant]);
         
-        // Check if this is the AI agent
-        if (participant.identity.startsWith('agent-')) {
+        // Check if this is the AI agent (production: 'agent-xxx', dev: 'simulated-agent-xxx')
+        if (participant.identity.includes('agent-')) {
           setAgentState('idle');
         }
       });
@@ -225,14 +256,20 @@ export function useLiveKit(): UseLiveKitReturn {
       newRoom.on(RoomEvent.TrackSubscribed, (track: Track, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
         
         // Handle agent audio track for speaking state
-        if (participant.identity.startsWith('agent-') && track.kind === Track.Kind.Audio) {
+        if (participant.identity.includes('agent-') && track.kind === Track.Kind.Audio) {
           setAgentState('speaking');
+          // Mark agent as ready when we receive its audio track
+          // (data channel agent_ready message may not arrive reliably)
+          if (!isAgentReadyRef.current) {
+            isAgentReadyRef.current = true;
+            setIsAgentReady(true);
+          }
         }
       });
 
       newRoom.on(RoomEvent.TrackUnsubscribed, (track: Track, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
         
-        if (participant.identity.startsWith('agent-') && track.kind === Track.Kind.Audio) {
+        if (participant.identity.includes('agent-') && track.kind === Track.Kind.Audio) {
           setAgentState('idle');
         }
       });
@@ -266,10 +303,12 @@ export function useLiveKit(): UseLiveKitReturn {
         return groups;
       }
 
-      newRoom.on(RoomEvent.DataReceived, (payload: Uint8Array, participant?: RemoteParticipant) => {
+      newRoom.on(RoomEvent.DataReceived, (payload: Uint8Array, participant?: RemoteParticipant, kind?: any, topic?: string) => {
+        console.log(`[DataReceived] Got ${payload.length} bytes from ${participant?.identity ?? 'unknown'} topic=${topic ?? 'none'}`);
         try {
           const data = JSON.parse(new TextDecoder().decode(payload));
-          
+          console.log(`[DataReceived] Parsed type=${data.type}`);
+
           // Handle different data types from the agent
           if (data.type === 'transcript') {
             if (data.role === 'agent') {
@@ -279,6 +318,11 @@ export function useLiveKit(): UseLiveKitReturn {
             }
           } else if (data.type === 'agent_state') {
             setAgentState(data.state as AgentState);
+            // Any agent_state message proves the agent is ready (fallback for missed agent_ready signal)
+            if (!isAgentReadyRef.current) {
+              isAgentReadyRef.current = true;
+              setIsAgentReady(true);
+            }
           } else if (data.type === 'outfit_header') {
             const outfitIndex = data.outfit_index ?? 0;
             const outfitTotal = data.total_outfits ?? 1;
@@ -428,6 +472,62 @@ export function useLiveKit(): UseLiveKitReturn {
                 return newBuffer;
               });
             }
+          } else if (data.type === 'agent_ready') {
+            // Agent has finished initialization and is listening for data messages
+            isAgentReadyRef.current = true;
+            setIsAgentReady(true);
+          } else if (data.type === 'auto_capture_photo') {
+            // Real-time auto-captured photo from agent — segmented cutout for filmstrip
+            if (data.image) {
+              const capturedItem: AutoCaptureItem = {
+                item_id: data.capture_id || `auto-${Date.now()}`,
+                category: data.category || '',
+                color: '',
+                display_name: '',
+                image: data.image,
+                embedding: data.embedding,
+                quality: data.quality,
+              };
+              console.log(`[AutoCapture] Received cutout: ${data.capture_id} (${data.image.length} chars)`);
+              setAutoCapturedItems(prev => [...prev, capturedItem]);
+              // Reset stability when new items arrive
+              setIsAutoStable(false);
+            }
+          } else if (data.type === 'auto_capture_original') {
+            // Original frame for closet pipeline — match by capture_id
+            if (data.original_image && data.capture_id) {
+              console.log(`[AutoCapture] Received original for: ${data.capture_id}`);
+              setAutoCapturedItems(prev =>
+                prev.map(item =>
+                  item.item_id === data.capture_id
+                    ? { ...item, original_image: data.original_image }
+                    : item
+                )
+              );
+            }
+          } else if (data.type === 'auto_capture_replace') {
+            // Replace an existing item with a better quality version
+            if (data.image && data.old_item_id && data.capture_id) {
+              console.log(`[AutoCapture] Replacing ${data.old_item_id} → ${data.capture_id}`);
+              setAutoCapturedItems(prev =>
+                prev.map(item =>
+                  item.item_id === data.old_item_id
+                    ? { ...item, item_id: data.capture_id, image: data.image, category: data.category || item.category, embedding: data.embedding || item.embedding, quality: data.quality || item.quality }
+                    : item
+                )
+              );
+              // Reset stability when items are being replaced (scene is still active)
+              setIsAutoStable(false);
+            }
+          } else if (data.type === 'auto_capture_stable') {
+            // No new items for a while — prompt user
+            setIsAutoStable(true);
+            setAutoStableCount(data.item_count || 0);
+            console.log(`[AutoCapture] Stable: ${data.item_count} items`);
+          } else if (data.type === 'auto_capture_summary') {
+            // Final summary — auto mode session ended
+            setIsAutoMode(false);
+            setIsAutoStable(false);
           }
         } catch (e) {
           console.error('Error parsing data:', e);
@@ -447,6 +547,29 @@ export function useLiveKit(): UseLiveKitReturn {
       // Enable camera and microphone based on current state (use ref for latest value)
       await newRoom.localParticipant.setCameraEnabled(isVideoEnabledRef.current);
       await newRoom.localParticipant.setMicrophoneEnabled(isAudioEnabled);
+
+      // If user had back camera selected before connecting, switch to it
+      if (!isFrontCameraRef.current && isVideoEnabledRef.current) {
+        try {
+          const devices = await Room.getLocalDevices('videoinput');
+          let backDevice = devices.find(d =>
+            d.label.toLowerCase().includes('back') ||
+            d.label.toLowerCase().includes('rear') ||
+            d.label.toLowerCase().includes('environment')
+          );
+          if (!backDevice && devices.length >= 2) {
+            const currentDevice = await newRoom.localParticipant
+              .getTrackPublication(Track.Source.Camera)
+              ?.videoTrack?.getDeviceId();
+            backDevice = devices.find(d => d.deviceId !== currentDevice);
+          }
+          if (backDevice) {
+            await newRoom.switchActiveDevice('videoinput', backDevice.deviceId);
+          }
+        } catch (err) {
+          console.warn('Could not switch to back camera on connect:', err);
+        }
+      }
 
     } catch (err: any) {
       console.error('Error connecting to LiveKit:', err);
@@ -472,6 +595,10 @@ export function useLiveKit(): UseLiveKitReturn {
     setAgentTranscript('');
     setUserTranscript('');
     setIsOutfitLoading(false);
+    setIsAutoMode(false);
+    setAutoCapturedItems([]);
+    isAgentReadyRef.current = false;
+    setIsAgentReady(false);
   }, []);
 
   const toggleVideo = useCallback(async () => {
@@ -509,6 +636,7 @@ export function useLiveKit(): UseLiveKitReturn {
     // Always update local facing state so CameraView can flip even without LiveKit room.
     const newFacing = !isFrontCamera;
     setIsFrontCamera(newFacing);
+    isFrontCameraRef.current = newFacing;
 
     if (!room) {
       // No LiveKit session — local state already toggled above, just return
@@ -541,6 +669,7 @@ export function useLiveKit(): UseLiveKitReturn {
       if (!targetDevice) {
         console.warn('No alternate camera device found');
         setIsFrontCamera(!newFacing);
+        isFrontCameraRef.current = !newFacing;
         return;
       }
 
@@ -549,6 +678,7 @@ export function useLiveKit(): UseLiveKitReturn {
       console.error('Error flipping camera:', err);
       // Revert local state if switch fails while connected.
       setIsFrontCamera(!newFacing);
+      isFrontCameraRef.current = !newFacing;
     }
   }, [room, isFrontCamera]);
 
@@ -572,6 +702,46 @@ export function useLiveKit(): UseLiveKitReturn {
 
   const dismissFitPreference = useCallback(() => {
     setFitPreferencePrompt(null);
+  }, []);
+
+  const isAutoModeRef = useRef(false);
+  useEffect(() => { isAutoModeRef.current = isAutoMode; }, [isAutoMode]);
+
+  const toggleAutoMode = useCallback((): 'not_connected' | 'not_ready' | 'toggled' => {
+    const currentRoom = roomRef.current;
+    if (!currentRoom || currentRoom.state !== ConnectionState.Connected) {
+      console.warn('Cannot toggle auto mode: room not connected');
+      return 'not_connected';
+    }
+    if (!isAgentReadyRef.current) {
+      console.warn('Cannot toggle auto mode: agent not yet ready');
+      return 'not_ready';
+    }
+
+    const newEnabled = !isAutoModeRef.current;
+    setIsAutoMode(newEnabled);
+    if (newEnabled) {
+      setAutoCapturedItems([]);
+    }
+    const payload = JSON.stringify({ enabled: newEnabled });
+    currentRoom.localParticipant.publishData(
+      new TextEncoder().encode(payload),
+      { reliable: true, topic: 'auto_mode' }
+    );
+    console.log(`[AutoMode] Toggled: ${newEnabled ? 'ON' : 'OFF'}`);
+    return 'toggled';
+  }, []);
+
+  const dismissAutoCaptured = useCallback(() => {
+    setAutoCapturedItems([]);
+  }, []);
+
+  const removeAutoCapturedItem = useCallback((itemId: string) => {
+    setAutoCapturedItems(prev => prev.filter(item => item.item_id !== itemId));
+    // Delete from backend closet — fire and forget, user already saw it removed
+    http.delete(`/items/${itemId}`).catch(err => {
+      console.warn('Failed to delete auto-captured item from closet:', err);
+    });
   }, []);
 
   return {
@@ -602,5 +772,13 @@ export function useLiveKit(): UseLiveKitReturn {
     isMultiOutfit,
     fitPreferencePrompt,
     dismissFitPreference,
+    isAutoMode,
+    isAgentReady,
+    toggleAutoMode,
+    autoCapturedItems,
+    dismissAutoCaptured,
+    removeAutoCapturedItem,
+    isAutoStable,
+    autoStableCount,
   };
 }

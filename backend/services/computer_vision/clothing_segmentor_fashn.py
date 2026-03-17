@@ -248,7 +248,9 @@ def postprocess_mask(mask: np.ndarray) -> Tuple[np.ndarray, Dict]:
         return mask_binary, metrics
     
     component_sizes = ndimage.sum(mask_binary, labeled, range(1, num_components + 1))
-    min_size = max(0.02 * metrics['pre_area'], 500)
+    # Use lower threshold to preserve small instances that _split_mask_into_instances
+    # will evaluate with its own category-aware minimum area thresholds
+    min_size = max(0.005 * metrics['pre_area'], 300)
     
     mask_filtered = np.zeros_like(mask_binary)
     components_kept = 0
@@ -283,6 +285,336 @@ def postprocess_mask(mask: np.ndarray) -> Tuple[np.ndarray, Dict]:
     
     # Return uint8 for consistency
     return (mask_final * 255).astype(np.uint8), metrics
+
+
+def _split_mask_into_instances(
+    mask_cleaned: np.ndarray,
+    class_id: int,
+    category: str,
+    frame_shape: Tuple[int, int],
+    model_name: str,
+    postprocess_metrics: Dict
+) -> List[SegmentedItem]:
+    """
+    Split a per-class mask into individual item instances using connected components.
+
+    Handles flat-lay scenes where multiple items of the same category (e.g., 3 shirts)
+    produce a single class mask that needs to be separated into individual items.
+
+    Args:
+        mask_cleaned: Post-processed binary mask (uint8, 0 or 255)
+        class_id: Segmentation model class ID
+        category: Canonical category string
+        frame_shape: (H, W) of the frame
+        model_name: 'fashn' or 'segformer_b2'
+        postprocess_metrics: Metrics from postprocess_mask()
+
+    Returns:
+        List of SegmentedItem, one per instance found
+    """
+    frame_h, frame_w = frame_shape
+    frame_area = frame_h * frame_w
+
+    # Category-aware minimum area for a valid instance
+    category_min_areas = {
+        'top': 1500, 'pants': 1500, 'dress': 2000, 'skirt': 1200,
+        'shoes': 500, 'accessories': 300, 'bag': 600
+    }
+    min_instance_area = max(category_min_areas.get(category, 1500), int(0.004 * frame_area))
+
+    # Convert to binary (0/1) for connected components
+    mask_binary = (mask_cleaned > 0).astype(np.uint8)
+    num_labels, labeled = cv2.connectedComponents(mask_binary)
+
+    # num_labels includes background (label 0), so actual components = num_labels - 1
+    num_components = num_labels - 1
+
+    if num_components <= 1:
+        # Single component (or empty) — return as-is, no splitting needed
+        mask_coords = np.where(mask_cleaned > 0)
+        if len(mask_coords[0]) == 0:
+            return []
+        y_min, y_max = mask_coords[0].min(), mask_coords[0].max()
+        x_min, x_max = mask_coords[1].min(), mask_coords[1].max()
+        return [SegmentedItem(
+            class_id=class_id,
+            category=category,
+            mask=mask_cleaned,
+            bbox=(x_min, y_min, x_max, y_max),
+            metadata={
+                'model_used': model_name,
+                'class_id': class_id,
+                'postprocess_metrics': postprocess_metrics,
+                'instance_index': 0,
+                'total_instances': 1,
+            }
+        )]
+
+    # Multiple components — collect each with its bbox
+    components = []
+    for label_id in range(1, num_labels):
+        component_mask = (labeled == label_id).astype(np.uint8) * 255
+        area = int(component_mask.sum() / 255)
+
+        if area < min_instance_area:
+            continue  # Too small, likely noise
+
+        coords = np.where(component_mask > 0)
+        y_min, y_max = coords[0].min(), coords[0].max()
+        x_min, x_max = coords[1].min(), coords[1].max()
+        bbox = (x_min, y_min, x_max, y_max)
+
+        components.append({
+            'mask': component_mask,
+            'bbox': bbox,
+            'area': area,
+            'label_id': label_id,
+        })
+
+    if not components:
+        return []
+
+    # Merge components whose bboxes overlap > 20% (prevents over-splitting belted dresses etc.)
+    merged = _merge_overlapping_components(components, overlap_threshold=0.20)
+
+    # Second pass: merge vertically adjacent components with similar horizontal span.
+    # Catches gradient/striped garments where color bands produce separate connected
+    # components stacked on top of each other (e.g., ombré sweater).
+    if len(merged) > 1:
+        merged = _merge_vertically_adjacent(merged, frame_shape)
+
+    # Create SegmentedItems
+    items = []
+    for i, comp in enumerate(merged):
+        items.append(SegmentedItem(
+            class_id=class_id,
+            category=category,
+            mask=comp['mask'],
+            bbox=comp['bbox'],
+            metadata={
+                'model_used': model_name,
+                'class_id': class_id,
+                'postprocess_metrics': postprocess_metrics,
+                'instance_index': i,
+                'total_instances': len(merged),
+            }
+        ))
+
+    if len(merged) > 1:
+        logger.info(f"Instance splitting: {category} split into {len(merged)} instances")
+
+    return items
+
+
+def _merge_overlapping_components(
+    components: List[Dict],
+    overlap_threshold: float = 0.20
+) -> List[Dict]:
+    """
+    Merge components whose bounding boxes overlap more than the threshold.
+    Prevents over-splitting items like belted dresses or layered clothing.
+
+    Uses IoMin (intersection over minimum area bbox) to detect overlap.
+    """
+    if len(components) <= 1:
+        return components
+
+    # Sort by area descending so we merge small into large
+    components = sorted(components, key=lambda c: c['area'], reverse=True)
+    merged = [components[0]]
+
+    for comp in components[1:]:
+        should_merge = False
+        merge_target = None
+
+        for j, existing in enumerate(merged):
+            iou = _bbox_overlap_ratio(comp['bbox'], existing['bbox'])
+            if iou > overlap_threshold:
+                should_merge = True
+                merge_target = j
+                break
+
+        if should_merge and merge_target is not None:
+            # Merge masks and recompute bbox
+            existing = merged[merge_target]
+            combined_mask = np.maximum(existing['mask'], comp['mask'])
+            coords = np.where(combined_mask > 0)
+            y_min, y_max = coords[0].min(), coords[0].max()
+            x_min, x_max = coords[1].min(), coords[1].max()
+            merged[merge_target] = {
+                'mask': combined_mask,
+                'bbox': (x_min, y_min, x_max, y_max),
+                'area': int(combined_mask.sum() / 255),
+                'label_id': existing['label_id'],
+            }
+        else:
+            merged.append(comp)
+
+    return merged
+
+
+def _bbox_overlap_ratio(
+    bbox_a: Tuple[int, int, int, int],
+    bbox_b: Tuple[int, int, int, int]
+) -> float:
+    """
+    Compute intersection-over-minimum-area (IoMin) for two bboxes.
+    Returns 0.0 if no overlap, up to 1.0 if one bbox is fully inside the other.
+
+    Bbox format: (x_min, y_min, x_max, y_max)
+    """
+    x1 = max(bbox_a[0], bbox_b[0])
+    y1 = max(bbox_a[1], bbox_b[1])
+    x2 = min(bbox_a[2], bbox_b[2])
+    y2 = min(bbox_a[3], bbox_b[3])
+
+    if x2 <= x1 or y2 <= y1:
+        return 0.0
+
+    intersection = (x2 - x1) * (y2 - y1)
+    area_a = (bbox_a[2] - bbox_a[0]) * (bbox_a[3] - bbox_a[1])
+    area_b = (bbox_b[2] - bbox_b[0]) * (bbox_b[3] - bbox_b[1])
+    min_area = min(area_a, area_b)
+
+    if min_area == 0:
+        return 0.0
+
+    return intersection / min_area
+
+
+def _merge_vertically_adjacent(
+    components: List[Dict],
+    frame_shape: Tuple[int, int],
+    x_overlap_ratio: float = 0.50,
+    max_gap_ratio: float = 0.08,
+) -> List[Dict]:
+    """
+    Merge components that are vertically stacked with similar horizontal span.
+
+    Catches single garments (gradient sweaters, striped shirts) whose mask has
+    internal gaps that connectedComponents treats as separate regions.  Two
+    components are merged when:
+      1. Their horizontal extents overlap by >= x_overlap_ratio (default 50%)
+      2. The vertical gap between them is <= max_gap_ratio * frame_height
+
+    Args:
+        components: list of dicts with 'mask', 'bbox' (x1,y1,x2,y2), 'area', 'label_id'
+        frame_shape: (H, W)
+        x_overlap_ratio: min horizontal overlap to consider "same column"
+        max_gap_ratio: max vertical gap as fraction of frame height
+    """
+    if len(components) <= 1:
+        return components
+
+    frame_h, _ = frame_shape
+    max_gap = int(max_gap_ratio * frame_h)
+
+    # Sort top-to-bottom by y_min
+    components = sorted(components, key=lambda c: c['bbox'][1])
+
+    merged = [components[0]]
+    for comp in components[1:]:
+        did_merge = False
+        for j, existing in enumerate(merged):
+            ex1, ey1, ex2, ey2 = existing['bbox']
+            cx1, cy1, cx2, cy2 = comp['bbox']
+
+            # Horizontal overlap
+            x_inter = max(0, min(ex2, cx2) - max(ex1, cx1))
+            min_width = min(ex2 - ex1, cx2 - cx1)
+            if min_width == 0:
+                continue
+            h_overlap = x_inter / min_width
+
+            # Vertical gap (bottom of existing to top of new)
+            v_gap = max(0, cy1 - ey2)
+
+            if h_overlap >= x_overlap_ratio and v_gap <= max_gap:
+                # Merge
+                combined_mask = np.maximum(existing['mask'], comp['mask'])
+                coords = np.where(combined_mask > 0)
+                y_min, y_max = coords[0].min(), coords[0].max()
+                x_min, x_max = coords[1].min(), coords[1].max()
+                merged[j] = {
+                    'mask': combined_mask,
+                    'bbox': (x_min, y_min, x_max, y_max),
+                    'area': int(combined_mask.sum() / 255),
+                    'label_id': existing['label_id'],
+                }
+                did_merge = True
+                break
+
+        if not did_merge:
+            merged.append(comp)
+
+    return merged
+
+
+def score_item_quality(
+    mask: np.ndarray,
+    frame_gray: np.ndarray,
+    bbox: Tuple[int, int, int, int],
+    frame_shape: Optional[Tuple[int, int]] = None
+) -> float:
+    """
+    Score the quality of an extracted item on a 0.0-1.0 scale.
+
+    Used by replace-if-better dedup: when the same item is detected across
+    multiple frames, the higher-scored version is kept.
+
+    Components:
+        - Mask completeness (40%): mask_area / bbox_area. Penalized if mask touches frame edges.
+        - Crop sharpness (40%): Laplacian variance on the grayscale bbox crop, normalized 0-1.
+        - Mask coherence (20%): 1.0 / num_connected_components. Single component = 1.0.
+
+    Args:
+        mask: Binary mask (uint8, 0 or 255)
+        frame_gray: Grayscale frame (uint8, H x W)
+        bbox: (x_min, y_min, x_max, y_max)
+        frame_shape: (H, W) of frame, inferred from frame_gray if not provided
+
+    Returns:
+        Quality score 0.0-1.0
+    """
+    if frame_shape is None:
+        frame_shape = frame_gray.shape[:2]
+
+    frame_h, frame_w = frame_shape
+    x_min, y_min, x_max, y_max = bbox
+
+    # -- Mask completeness (40%) --
+    bbox_area = max((x_max - x_min) * (y_max - y_min), 1)
+    mask_area = int((mask > 0).sum())
+    completeness = min(mask_area / bbox_area, 1.0)
+
+    completeness_score = completeness
+
+    # -- Crop sharpness (40%) --
+    # Extract bbox crop from grayscale frame
+    crop_y1 = max(y_min, 0)
+    crop_y2 = min(y_max, frame_h)
+    crop_x1 = max(x_min, 0)
+    crop_x2 = min(x_max, frame_w)
+    crop = frame_gray[crop_y1:crop_y2, crop_x1:crop_x2]
+
+    if crop.size == 0:
+        sharpness_score = 0.0
+    else:
+        # Normalize brightness so dark fabrics get fair sharpness measurement
+        crop_norm = cv2.normalize(crop, None, 0, 255, cv2.NORM_MINMAX)
+        laplacian_var = cv2.Laplacian(crop_norm, cv2.CV_64F).var()
+        # Normalize: 10 → 0.0, 300+ → 1.0
+        sharpness_score = np.clip((laplacian_var - 10.0) / 290.0, 0.0, 1.0)
+
+    # -- Mask coherence (20%) --
+    mask_binary = (mask > 0).astype(np.uint8)
+    num_labels, _ = cv2.connectedComponents(mask_binary)
+    num_components = max(num_labels - 1, 1)  # Exclude background label
+    coherence_score = 1.0 / num_components
+
+    # Weighted sum
+    score = (0.4 * completeness_score) + (0.4 * sharpness_score) + (0.2 * coherence_score)
+    return float(np.clip(score, 0.0, 1.0))
 
 
 def infer_shot_type(segmented_items: List[SegmentedItem], frame_shape: Tuple[int, int]) -> ShotType:
@@ -692,42 +1024,24 @@ class FashnSegmentor(BaseSegmentor):
             for class_id in EXTRACT_FASHN_CLASSES:
                 # Create mask for this class
                 mask = (segmentation_map == class_id).astype(np.uint8)
-                
+
                 if mask.sum() == 0:
                     continue  # No pixels for this class
-                
+
                 # Post-process mask
                 mask_cleaned, postprocess_metrics = postprocess_mask(mask)
-                
+
                 if postprocess_metrics['post_area'] == 0:
                     continue  # Mask became empty after processing
-                
-                # Get bounding box
-                mask_coords = np.where(mask_cleaned > 0)
-                if len(mask_coords[0]) == 0:
-                    continue
-                
-                y_min, y_max = mask_coords[0].min(), mask_coords[0].max()
-                x_min, x_max = mask_coords[1].min(), mask_coords[1].max()
-                bbox = (x_min, y_min, x_max, y_max)
-                
+
                 # Map to canonical category
                 category = FASHN_TO_CATEGORY.get(class_id, "unknown")
-                
-                # Create item
-                item = SegmentedItem(
-                    class_id=class_id,
-                    category=category,
-                    mask=mask_cleaned,
-                    bbox=bbox,
-                    metadata={
-                        'model_used': 'fashn',
-                        'class_id': class_id,
-                        'postprocess_metrics': postprocess_metrics,
-                    }
+
+                # Split into individual instances via connected components
+                instance_items = _split_mask_into_instances(
+                    mask_cleaned, class_id, category, frame_shape, 'fashn', postprocess_metrics
                 )
-                
-                items.append(item)
+                items.extend(instance_items)
             
             logger.info(f"FASHN segmented {len(items)} items: {[item.category for item in items]}")
             return items
@@ -823,42 +1137,24 @@ class SegFormerB2Segmentor(BaseSegmentor):
             for class_id in target_classes:
                 # Create mask for this class
                 mask = (segmentation_map == class_id).astype(np.uint8)
-                
+
                 if mask.sum() == 0:
                     continue  # No pixels for this class
-                
+
                 # Post-process mask
                 mask_cleaned, postprocess_metrics = postprocess_mask(mask)
-                
+
                 if postprocess_metrics['post_area'] == 0:
                     continue  # Mask became empty after processing
-                
-                # Get bounding box
-                mask_coords = np.where(mask_cleaned > 0)
-                if len(mask_coords[0]) == 0:
-                    continue
-                
-                y_min, y_max = mask_coords[0].min(), mask_coords[0].max()
-                x_min, x_max = mask_coords[1].min(), mask_coords[1].max()
-                bbox = (x_min, y_min, x_max, y_max)
-                
+
                 # Map to legacy category
                 category = B2_TO_LEGACY_CATEGORY.get(class_id, "unknown")
-                
-                # Create item
-                item = SegmentedItem(
-                    class_id=class_id,
-                    category=category,
-                    mask=mask_cleaned,
-                    bbox=bbox,
-                    metadata={
-                        'model_used': 'segformer_b2',
-                        'class_id': class_id,
-                        'postprocess_metrics': postprocess_metrics,
-                    }
+
+                # Split into individual instances via connected components
+                instance_items = _split_mask_into_instances(
+                    mask_cleaned, class_id, category, frame_shape, 'segformer_b2', postprocess_metrics
                 )
-                
-                items.append(item)
+                items.extend(instance_items)
             
             logger.info(f"B2 segmented {len(items)} items: {[item.category for item in items]}")
             return items
