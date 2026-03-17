@@ -113,11 +113,11 @@ public class ExpoNativePhotoModule: Module {
     }
 
     Function("isReady") { () -> Bool in
-      guard let output = self.photoOutput,
-            self.captureSession?.isRunning == true else { return false }
-      // Also verify the video connection is active — it can go stale when
-      // LiveKit reconfigures the session without stopping it.
-      return output.connection(with: .video)?.isActive == true
+      // Advisory gate: session running + output attached.
+      // The video connection check happens lazily at capture time
+      // (ensureActivePhotoOutput) because isActive can briefly be false
+      // during session reconfiguration.
+      return self.captureSession?.isRunning == true && self.photoOutput != nil
     }
   }
 
@@ -178,19 +178,13 @@ public class ExpoNativePhotoModule: Module {
     session.addOutput(output)
     session.commitConfiguration()
 
-    // Verify a video connection was actually created. If the session has no
-    // video input (e.g. camera disabled), the output will have no connection.
-    guard output.connection(with: .video)?.isActive == true else {
-      print("[ExpoNativePhoto] Output added but no active video connection — removing")
-      session.beginConfiguration()
-      session.removeOutput(output)
-      session.commitConfiguration()
-      return
-    }
-
+    // Note: we do NOT check connection(with: .video)?.isActive here because
+    // the connection may not be immediately active after commitConfiguration().
+    // The connection check happens lazily at capture time via ensureActivePhotoOutput(),
+    // which also handles re-attach if the connection becomes stale.
     captureSession = session
     photoOutput = output
-    print("[ExpoNativePhoto] Attached AVCapturePhotoOutput to session (connection active)")
+    print("[ExpoNativePhoto] Attached AVCapturePhotoOutput to session")
   }
 
   private func detachPhotoOutput() {
