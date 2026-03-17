@@ -136,8 +136,19 @@ export function LiveScreen() {
 
       console.log(`[AutoCapture] Native snap triggered: ${captureId}`);
       (async () => {
+        let needsResume = false;
         try {
+          // Must release LiveKit's camera session before takePictureAsync —
+          // same pattern as handleCapture (manual snap).
+          if (room?.localParticipant) {
+            await room.localParticipant.setCameraEnabled(false);
+            needsResume = true;
+            await new Promise((resolve) => setTimeout(resolve, 200));
+          }
           const photo = await cameraRef.current?.takePictureAsync({ quality: 0.85, base64: true });
+          if (needsResume && room?.localParticipant) {
+            await room.localParticipant.setCameraEnabled(true);
+          }
           if (photo?.base64) {
             addMode.addPhotoFromBase64(photo.base64, undefined, captureId);
             publishCaptureAck(captureId);
@@ -145,6 +156,9 @@ export function LiveScreen() {
           }
         } catch (e) {
           console.warn('[AutoCapture] Native snap failed:', e);
+          if (needsResume && room?.localParticipant) {
+            room.localParticipant.setCameraEnabled(true).catch(() => {});
+          }
         }
       })();
     }
