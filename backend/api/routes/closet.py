@@ -8,6 +8,7 @@ from typing import Dict, Any, Optional, List
 from datetime import datetime, date, timezone
 import logging
 import base64
+import io
 import uuid
 import os
 from pathlib import Path
@@ -1576,6 +1577,26 @@ async def direct_add_item(
                 detail="Invalid base64 image data",
                 headers={"X-Error-Code": "INVALID_IMAGE_DATA"}
             )
+
+        # Validate embedding matches image (catch embedding/image mismatch bugs)
+        try:
+            from services.computer_vision.fashion_clip import generate_image_embedding
+            from PIL import Image as PILImage
+            pil_img = PILImage.open(io.BytesIO(image_data)).convert('RGB')
+            server_embedding = generate_image_embedding(pil_img)
+            if server_embedding is not None:
+                import numpy as _np
+                cos_sim = float(_np.dot(
+                    _np.array(embedding, dtype=_np.float32),
+                    _np.array(server_embedding, dtype=_np.float32)
+                ))
+                if cos_sim < 0.85:
+                    logger.warning(
+                        f"⚠️ Embedding mismatch (cosine={cos_sim:.3f}), using server-computed embedding"
+                    )
+                    embedding = server_embedding.tolist()
+        except Exception as e:
+            logger.warning(f"Embedding validation skipped: {e}")
 
         # Generate display thumbnail
         display_image_data = create_display_image_from_photo(image_data) if image_data else None
