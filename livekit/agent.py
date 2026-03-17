@@ -1123,7 +1123,7 @@ async def entrypoint(ctx: JobContext):
                         # an in-progress response. The UI toggle is confirmation enough
                         # when the user activates auto mode during conversation.
                         if not is_speaking:
-                            asyncio.create_task(say("Scanning mode on. Hold up your items one at a time."))
+                            asyncio.create_task(say("Auto mode on. Hold up your items one at a time."))
                     elif not enabled and auto_pipeline.enabled:
                         auto_pipeline.stop()
                         # Summary is spoken by pipeline's finally block
