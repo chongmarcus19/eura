@@ -712,6 +712,8 @@ async def entrypoint(ctx: JobContext):
                     # Update latest frame and rolling buffer
                     latest_frame = frame_bytes
                     video_frame_buffer.append((frame_bytes, time.monotonic()))
+                    # Feed auto-capture pipeline
+                    auto_pipeline.feed_frame(frame_bytes)
 
                     # Log every 10th capture (every ~10 seconds) to avoid spam
                     if (frame_count // 30) % 10 == 0:
