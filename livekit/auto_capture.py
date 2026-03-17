@@ -26,6 +26,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Callable, Awaitable
 
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -97,7 +98,6 @@ class SessionMetrics:
 
 def grade_frame(jpeg_bytes: bytes) -> float:
     """Grade a frame using blur + lighting metrics. Returns 0-100."""
-    import cv2
     img_array = np.frombuffer(jpeg_bytes, dtype=np.uint8)
     bgr = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
     if bgr is None:
@@ -347,6 +347,8 @@ class AutoCapturePipeline:
                         self._session_metrics.total_frames_skipped += 1
                         logger.info(f"⏭️ Duplicate (extended, dist={ext_dist}≤{DEDUP_EXTENDED_THRESHOLD})")
                         self._idle_cycles += 1
+                        if self._idle_cycles >= STABILITY_THRESHOLD and not self._stability_prompted:
+                            await self._notify_stability()
                         continue
 
                 # ── Gate 2: Stability (secondary) ─────────────────────
