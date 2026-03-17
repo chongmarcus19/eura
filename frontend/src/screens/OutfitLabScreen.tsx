@@ -15,7 +15,7 @@ import { closetService } from '../services/api/closet.service';
 import { outfitService, deleteOutfit } from '../services/api/outfit.service';
 import { ClothingItem, Outfit, CreateOutfitRequest, ScheduledOutfit, LayerPosition, LAYER_DISPLAY_ORDER, LAYER_POSITION_LABELS } from '../services/api/types';
 import { getAccessToken } from '../services/api';
-import { trackOutfitSaved } from '../services/api/tracking.service';
+import { trackOutfitSaved, trackOutfitDismissed } from '../services/api/tracking.service';
 
 // Legacy interface for current outfit building
 interface OutfitBuildItem {
@@ -185,6 +185,13 @@ export function OutfitLabScreen() {
       return;
     }
     if (isShuffling) return;
+    // Track dismiss of current outfit before replacing with shuffle
+    if (currentOutfit.length > 0) {
+      trackOutfitDismissed(
+        currentOutfit.map(i => i.id),
+        generationTriggerRef.current === 'random' ? 'random' : 'manual',
+      );
+    }
     setIsShuffling(true);
     try {
       const outfit = await outfitService.randomizeOutfit();
@@ -303,6 +310,13 @@ export function OutfitLabScreen() {
   };
 
   const handleBuildOutfit = () => {
+    // Track dismiss if replacing an existing outfit
+    if (currentOutfit.length > 0) {
+      trackOutfitDismissed(
+        currentOutfit.map(i => i.id),
+        generationTriggerRef.current === 'random' ? 'random' : 'manual',
+      );
+    }
     generationTriggerRef.current = 'manual';
     setIsBuilding(true);
     setCurrentOutfit([]);
@@ -574,6 +588,13 @@ export function OutfitLabScreen() {
             {isBuilding && (
               <TouchableOpacity
                 onPress={() => {
+                  // Track dismiss when cancelling outfit building
+                  if (currentOutfit.length > 0) {
+                    trackOutfitDismissed(
+                      currentOutfit.map(i => i.id),
+                      generationTriggerRef.current === 'random' ? 'random' : 'manual',
+                    );
+                  }
                   setIsBuilding(false);
                   setCurrentOutfit([]);
                 }}

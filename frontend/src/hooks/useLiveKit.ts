@@ -4,6 +4,7 @@
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
+import { AppState, AppStateStatus } from 'react-native';
 import { registerGlobals, AudioSession, AndroidAudioTypePresets } from '@livekit/react-native';
 import { Room, RoomEvent, Track, ConnectionState, VideoPresets } from 'livekit-client';
 import type { RemoteParticipant, LocalParticipant, RemoteTrackPublication, Participant } from 'livekit-client';
@@ -115,6 +116,7 @@ export function useLiveKit(): UseLiveKitReturn {
   const [room, setRoom] = useState<Room | null>(null);
   const roomRef = useRef<Room | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
+  const isConnectingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [localParticipant, setLocalParticipant] = useState<LocalParticipant | null>(null);
   const [remoteParticipants, setRemoteParticipants] = useState<RemoteParticipant[]>([]);
@@ -181,6 +183,9 @@ export function useLiveKit(): UseLiveKitReturn {
   }, []);
 
   const connect = useCallback(async () => {
+    // Prevent concurrent connect attempts (e.g. AppState + manual tap racing)
+    if (isConnectingRef.current) return;
+    isConnectingRef.current = true;
     try {
       // Clean up any existing room and its listeners before creating a new one
       const currentRoom = roomRef.current;
@@ -575,8 +580,33 @@ export function useLiveKit(): UseLiveKitReturn {
       console.error('Error connecting to LiveKit:', err);
       setError(err.message || 'Failed to connect to Eura');
       setConnectionStatus('error');
+    } finally {
+      isConnectingRef.current = false;
     }
   }, [isAudioEnabled]);
+
+  // Reconnect LiveKit after iOS backgrounding
+  useEffect(() => {
+    const appStateRef = { current: AppState.currentState };
+    const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (appStateRef.current.match(/inactive|background/) && nextState === 'active') {
+        const currentRoom = roomRef.current;
+        if (currentRoom && currentRoom.state === ConnectionState.Disconnected) {
+          console.log('[LiveKit] Room disconnected while backgrounded — will auto-reconnect');
+          setConnectionStatus('connecting');
+          // Re-start audio session (iOS kills it on background)
+          AudioSession.startAudioSession().catch(() => {});
+          // Use the existing connect flow which fetches a fresh token
+          connect().catch(() => {
+            setConnectionStatus('error');
+            setError('Connection lost while in background. Tap to reconnect.');
+          });
+        }
+      }
+      appStateRef.current = nextState;
+    });
+    return () => subscription.remove();
+  }, [connect]);
 
   const disconnect = useCallback(async () => {
     const currentRoom = roomRef.current;

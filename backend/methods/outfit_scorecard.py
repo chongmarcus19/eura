@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 from openai import AsyncOpenAI
 
+from services.llm.openai_client import async_call_with_retry
+
 # Add backend to path if not already there
 backend_path = Path(__file__).parent.parent
 if str(backend_path) not in sys.path:
@@ -283,7 +285,8 @@ class OutfitScorecard:
         )
         
         # Call LLM
-        response = await self.client.chat.completions.create(
+        response = await async_call_with_retry(
+            self.client,
             model="gpt-4o",
             messages=[
                 {"role": "system", "content": "You are a professional fashion stylist evaluating outfit quality."},
@@ -336,7 +339,8 @@ class OutfitScorecard:
         prompt = self._build_batch_evaluation_prompt(outfits, targets, user_profile)
         
         # Call LLM
-        response = await self.client.chat.completions.create(
+        response = await async_call_with_retry(
+            self.client,
             model="gpt-4o",
             messages=[
                 {"role": "system", "content": "You are a professional fashion stylist evaluating outfit quality."},

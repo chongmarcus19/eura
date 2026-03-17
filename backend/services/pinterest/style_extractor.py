@@ -22,6 +22,8 @@ import numpy as np
 from sklearn.cluster import KMeans
 from PIL import Image
 
+from services.llm.openai_client import async_call_with_retry
+
 logger = logging.getLogger(__name__)
 
 
@@ -432,7 +434,8 @@ Based on these images, provide a JSON object describing the user's fashion taste
 Return ONLY the JSON object, no other text."""
 
         try:
-            response = await self.openai_client.chat.completions.create(
+            response = await async_call_with_retry(
+                self.openai_client,
                 model="gpt-4o",  # GPT-4V/GPT-4o for vision
                 messages=[
                     {

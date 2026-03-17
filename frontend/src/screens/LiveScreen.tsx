@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Animated as RNAnimated, FlatList, KeyboardAvoidingView, Platform, Keyboard, useWindowDimensions } from 'react-native';
+import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Animated as RNAnimated, FlatList, KeyboardAvoidingView, Platform, Keyboard, useWindowDimensions, Linking } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CameraView } from 'expo-camera';
@@ -19,6 +19,7 @@ import { useLiveKit, OutfitItem, OutfitGroup } from '../hooks/useLiveKit';
 import { VideoView } from '@livekit/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { outfitService } from '../services/api/outfit.service';
+import { trackOutfitDismissed, trackOutfitRegenerated } from '../services/api/tracking.service';
 import { useAddMode } from '../hooks/useAddMode';
 import { PhotoFilmstrip } from '../components/PhotoFilmstrip';
 import { AddModePill } from '../components/AddModePill';
@@ -59,8 +60,8 @@ export function LiveScreen() {
   const bridgeParams = (route.params as BridgeParams | undefined) ?? {};
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [videoError, setVideoError] = useState<string | null>(null);
-  const [cameraZoom, setCameraZoom] = useState(0);
-  const zoomBaseRef = useRef(0);
+  const [viewScale, setViewScale] = useState(1.0);
+  const viewScaleBaseRef = useRef(1.0);
   const [dailySnapVisible, setDailySnapVisible] = useState(false);
   const [dailySnapCanSnap, setDailySnapCanSnap] = useState(false);
   const [dailySnapStreak, setDailySnapStreak] = useState(0);
@@ -211,10 +212,14 @@ export function LiveScreen() {
 
   // --- Schedule/save state (extracted to hook) ---
   const dismissOutfitCore = useCallback(() => {
+    // Track dismiss before clearing state (fire-and-forget)
+    if (currentOutfit && currentOutfit.length > 0) {
+      trackOutfitDismissed(currentOutfit.map(i => i.item_id).filter(Boolean));
+    }
     dismissOutfit();
     setTextModeOutfit(null);
     setVisualizedImage(null);
-  }, [dismissOutfit]);
+  }, [dismissOutfit, currentOutfit]);
 
   const schedule = useScheduleState({
     isMultiOutfit,
@@ -544,13 +549,13 @@ export function LiveScreen() {
     }).onFinalize(() => {});
 
   const pinchToZoom = Gesture.Pinch()
-    .onStart(() => { zoomBaseRef.current = cameraZoom; })
+    .onStart(() => { viewScaleBaseRef.current = viewScale; })
     .onUpdate((event) => {
       if (!event || typeof event.scale !== 'number' || !isFinite(event.scale)) return;
-      const newZoom = Math.min(1, Math.max(0, zoomBaseRef.current + (event.scale - 1) * 0.5));
-      if (isFinite(newZoom)) runOnJS(setCameraZoom)(newZoom);
+      const newScale = Math.min(2.0, Math.max(0.5, viewScaleBaseRef.current * event.scale));
+      if (isFinite(newScale)) runOnJS(setViewScale)(newScale);
     })
-    .onFinalize(() => { zoomBaseRef.current = cameraZoom; });
+    .onFinalize(() => { viewScaleBaseRef.current = viewScale; });
 
   const cameraGestures = Gesture.Simultaneous(doubleTap, pinchToZoom);
 
@@ -579,6 +584,14 @@ export function LiveScreen() {
         >
           <Text className="text-[#F7F6F3] font-semibold">Grant Permission</Text>
         </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => Linking.openSettings()}
+          className="mt-3 px-6 py-2"
+          accessibilityRole="button"
+          accessibilityLabel="Open device settings"
+        >
+          <Text className="text-[#A2A7F2] text-sm">Open Settings</Text>
+        </TouchableOpacity>
       </View>
     );
   }
@@ -596,12 +609,12 @@ export function LiveScreen() {
             }}
           >
             {(isVideoEnabled || addMode.canCapture) && (
-              <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing={isFrontCamera ? 'front' : 'back'} zoom={cameraZoom} />
+              <CameraView ref={cameraRef} style={[StyleSheet.absoluteFill, { transform: [{ scale: viewScale }] }]} facing={isFrontCamera ? 'front' : 'back'} />
             )}
             {connectionStatus === 'connected' && isVideoEnabled && (() => {
               try {
                 if (USE_LIVEKIT_VIDEO && !videoError && localVideoTrack && localVideoTrack.kind === 'video') {
-                  return <VideoView style={{ ...StyleSheet.absoluteFillObject }} videoTrack={localVideoTrack as any} mirror={isFrontCamera} />;
+                  return <VideoView style={{ ...StyleSheet.absoluteFillObject, transform: [{ scale: viewScale }] }} videoTrack={localVideoTrack as any} mirror={isFrontCamera} />;
                 }
                 return null;
               } catch (error: any) {
@@ -1002,6 +1015,17 @@ export function LiveScreen() {
           onScheduleDate={schedule.handleScheduleDate}
           onOutcome={schedule.handleOutcome}
           onDismiss={dismissDisplayedOutfit}
+          onRetryGeneration={() => {
+            // Track regeneration as implicit rejection of current outfit
+            if (currentOutfit && currentOutfit.length > 0) {
+              trackOutfitRegenerated(currentOutfit.map(i => i.item_id).filter(Boolean));
+            }
+            if (interactionMode === 'text') {
+              sendChatMessage('Generate another outfit');
+            } else {
+              sendChatMessage('Generate another outfit');
+            }
+          }}
           showDatePicker={schedule.showDatePicker}
           setShowDatePicker={schedule.setShowDatePicker}
           datePickerMonth={schedule.datePickerMonth}
