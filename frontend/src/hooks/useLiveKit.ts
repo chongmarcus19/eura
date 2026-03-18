@@ -154,6 +154,44 @@ export function useLiveKit(): UseLiveKitReturn {
   const [isAutoStable, setIsAutoStable] = useState(false);
   const [autoStableCount, setAutoStableCount] = useState(0);
 
+  // Vision gate pending map: holds captured photos until agent confirms/rejects.
+  // Items only appear in autoCapturedItems (carousel) after confirmation.
+  const pendingSnapsRef = useRef<Map<string, { base64: string; timestamp: number }>>(new Map());
+  // Pre-resolved: agent's confirm/reject arrived before native capture finished (race condition).
+  const preResolvedRef = useRef<Map<string, { result: 'confirmed' | 'rejected'; timestamp: number }>>(new Map());
+
+  // TTL sweep: flush stale pending entries into carousel (fail-open safety net).
+  // If agent never sends confirm/reject (crash, network drop), items auto-confirm after 3s.
+  // Also cleans stale preResolved entries older than 5s to prevent unbounded growth.
+  useEffect(() => {
+    const PENDING_TTL_MS = 3000;
+    const PRE_RESOLVED_TTL_MS = 5000;
+    const interval = setInterval(() => {
+      const now = Date.now();
+      const expired: AutoCaptureItem[] = [];
+
+      pendingSnapsRef.current.forEach((entry, captureId) => {
+        if (now - entry.timestamp > PENDING_TTL_MS) {
+          expired.push({ item_id: captureId, image: entry.base64 });
+          pendingSnapsRef.current.delete(captureId);
+          console.log(`[AutoCapture] TTL expired → carousel (fail-open): ${captureId}`);
+        }
+      });
+      if (expired.length > 0) {
+        setAutoCapturedItems(prev => [...prev, ...expired]);
+      }
+
+      // Clean stale preResolved entries (confirm/reject arrived but native capture never did)
+      preResolvedRef.current.forEach((entry, captureId) => {
+        if (now - entry.timestamp > PRE_RESOLVED_TTL_MS) {
+          preResolvedRef.current.delete(captureId);
+          console.log(`[AutoCapture] Stale preResolved cleaned: ${captureId}`);
+        }
+      });
+    }, 5000);
+    return () => clearInterval(interval);
+  }, []);
+
   // Keep roomRef in sync with room state
   useEffect(() => {
     roomRef.current = room;
@@ -475,9 +513,8 @@ export function useLiveKit(): UseLiveKitReturn {
             const captureId = (typeof rawCaptureId === 'string' && rawCaptureId.length > 0)
               ? rawCaptureId
               : `auto-${Date.now()}`;
-            // Fire-and-forget: trigger native AVCapturePhotoOutput capture.
-            // The module is attached to LiveKit's existing session — no black screen,
-            // no session teardown, native 12MP quality.
+            // Fire native capture. Photo goes into pending map (not carousel) until
+            // the agent's vision gate sends auto_snap_confirmed or auto_snap_rejected.
             (async () => {
               try {
                 if (!nativePhotoIsReady()) {
@@ -489,14 +526,55 @@ export function useLiveKit(): UseLiveKitReturn {
                   return;
                 }
                 const base64 = await nativeCapturePhoto();
-                const item: AutoCaptureItem = { item_id: captureId, image: base64 };
-                setAutoCapturedItems(prev => [...prev, item]);
-                setIsAutoStable(false);
-                console.log(`[AutoCapture] Native snap captured: ${captureId}`);
+
+                // Race condition: agent's vision gate may have resolved before native capture finished.
+                const preEntry = preResolvedRef.current.get(captureId);
+                if (preEntry) {
+                  preResolvedRef.current.delete(captureId);
+                  if (preEntry.result === 'confirmed') {
+                    const item: AutoCaptureItem = { item_id: captureId, image: base64 };
+                    setAutoCapturedItems(prev => [...prev, item]);
+                    setIsAutoStable(false);
+                    console.log(`[AutoCapture] Pre-confirmed → carousel: ${captureId}`);
+                  } else {
+                    console.log(`[AutoCapture] Pre-rejected → discarded: ${captureId}`);
+                  }
+                  return;
+                }
+
+                // Normal path: hold in pending map until confirm/reject arrives.
+                pendingSnapsRef.current.set(captureId, { base64, timestamp: Date.now() });
+                console.log(`[AutoCapture] Native snap → pending: ${captureId}`);
               } catch (err) {
                 console.warn('[AutoCapture] Native snap failed:', err);
               }
             })();
+          } else if (data.type === 'auto_snap_confirmed') {
+            const captureId = typeof data.capture_id === 'string' ? data.capture_id : '';
+            const pending = pendingSnapsRef.current.get(captureId);
+            if (pending) {
+              // Normal path: photo was waiting, move to carousel.
+              pendingSnapsRef.current.delete(captureId);
+              const item: AutoCaptureItem = { item_id: captureId, image: pending.base64 };
+              setAutoCapturedItems(prev => [...prev, item]);
+              setIsAutoStable(false);
+              console.log(`[AutoCapture] Confirmed → carousel: ${captureId}`);
+            } else {
+              // Race: confirm arrived before native capture finished. Stash for pickup.
+              preResolvedRef.current.set(captureId, { result: 'confirmed', timestamp: Date.now() });
+              console.log(`[AutoCapture] Pre-confirmed (capture pending): ${captureId}`);
+            }
+          } else if (data.type === 'auto_snap_rejected') {
+            const captureId = typeof data.capture_id === 'string' ? data.capture_id : '';
+            if (pendingSnapsRef.current.has(captureId)) {
+              // Normal path: discard from pending, never shown in carousel.
+              pendingSnapsRef.current.delete(captureId);
+              console.log(`[AutoCapture] Rejected → discarded: ${captureId}`);
+            } else {
+              // Race: reject arrived before native capture finished. Stash for pickup.
+              preResolvedRef.current.set(captureId, { result: 'rejected', timestamp: Date.now() });
+              console.log(`[AutoCapture] Pre-rejected (capture pending): ${captureId}`);
+            }
           } else if (data.type === 'auto_capture_stable') {
             // No new items for a while — prompt user
             setIsAutoStable(true);
@@ -584,6 +662,8 @@ export function useLiveKit(): UseLiveKitReturn {
     setIsOutfitLoading(false);
     setIsAutoMode(false);
     setAutoCapturedItems([]);
+    pendingSnapsRef.current.clear();
+    preResolvedRef.current.clear();
     isAgentReadyRef.current = false;
     setIsAgentReady(false);
   }, []);
@@ -709,6 +789,8 @@ export function useLiveKit(): UseLiveKitReturn {
     setIsAutoMode(newEnabled);
     if (newEnabled) {
       setAutoCapturedItems([]);
+      pendingSnapsRef.current.clear();
+      preResolvedRef.current.clear();
     }
     const payload = JSON.stringify({ enabled: newEnabled });
     currentRoom.localParticipant.publishData(

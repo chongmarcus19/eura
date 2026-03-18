@@ -18,9 +18,11 @@ Agent.py orchestrates this via AutoCapturePipeline.start() / stop() / properties
 Dependencies injected via constructor — no direct LiveKit or voice agent imports.
 """
 import asyncio
+import base64
 import io
 import json
 import logging
+import os
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -29,6 +31,7 @@ from typing import Callable, Awaitable
 import cv2
 import numpy as np
 from PIL import Image
+from openai import AsyncOpenAI
 
 logger = logging.getLogger("auto_capture")
 
@@ -52,12 +55,83 @@ MIN_FRAME_BYTES = 20_000            # 180p simulcast ~5-13 KB; 1080p plain scene
 SCENE_STABILITY_CYCLES = 2          # consecutive similar frames ≈ 3s hold time
 SCENE_STABILITY_THRESHOLD = 8       # tight frame-to-frame motion check (< DEDUP_HASH_THRESHOLD)
 
-# Clothing-likelihood gating — DISABLED.
-# VP8 codec compression introduces block/ringing artifacts at every edge, causing
-# even solid-fabric clothing to score 1200–27000+ on center Laplacian — the same
-# range as actual screens. The Laplacian heuristic cannot distinguish clothing from
-# screens on a VP8-compressed stream. Removed to unblock all captures.
-# TODO(item-detection): replace with GPT-4o-mini vision gate for proper clothing detection.
+# Vision gate — GPT-4o-mini classifies whether the frame contains a clothing item.
+# Runs ASYNC after snap request is sent (fire-and-forget, not blocking capture).
+# If rejected, agent sends auto_snap_rejected so frontend discards the item.
+# 600ms timeout, fail-open: if the call spikes, item stays in carousel.
+VISION_GATE_TIMEOUT = 0.8               # seconds — fail-open on timeout
+                                        # warm latency: ~550ms; 600ms too tight for p95
+VISION_GATE_CROP_SIZE = 256             # center crop before sending to API
+VISION_GATE_MODEL = "gpt-4o-mini"
+
+_openai_client: AsyncOpenAI | None = None
+
+def _get_openai_client() -> AsyncOpenAI:
+    """Lazy singleton — avoids import-time API key requirement."""
+    global _openai_client
+    if _openai_client is None:
+        _openai_client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    return _openai_client
+
+
+def _center_crop_256(jpeg_bytes: bytes) -> bytes:
+    """Center-crop frame to 256×256 JPEG for vision gate. Small payload = low latency."""
+    img = Image.open(io.BytesIO(jpeg_bytes))
+    w, h = img.size
+    side = min(w, h)
+    left = (w - side) // 2
+    top = (h - side) // 2
+    img = img.crop((left, top, left + side, top + side))
+    img = img.resize((VISION_GATE_CROP_SIZE, VISION_GATE_CROP_SIZE), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=70)
+    return buf.getvalue()
+
+
+async def classify_frame(jpeg_bytes: bytes) -> bool:
+    """Ask GPT-4o-mini: 'Is someone holding a clothing item, shoe, or accessory?'
+
+    Returns True (is clothing) or False (not clothing).
+    Fail-open: returns True on timeout, API error, or unparseable response.
+    """
+    try:
+        crop = await asyncio.to_thread(_center_crop_256, jpeg_bytes)
+        b64 = base64.b64encode(crop).decode("utf-8")
+
+        client = _get_openai_client()
+        resp = await asyncio.wait_for(
+            client.chat.completions.create(
+                model=VISION_GATE_MODEL,
+                max_tokens=1,
+                messages=[{
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "Is someone holding or displaying a clothing item, shoe, bag, "
+                                "or fashion accessory in this image? Reply with only 'yes' or 'no'."
+                            ),
+                        },
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:image/jpeg;base64,{b64}", "detail": "low"},
+                        },
+                    ],
+                }],
+            ),
+            timeout=VISION_GATE_TIMEOUT,
+        )
+        answer = resp.choices[0].message.content.strip().lower()
+        is_clothing = answer.startswith("y")
+        logger.info(f"👁️ Vision gate: '{answer}' → {'PASS' if is_clothing else 'REJECT'}")
+        return is_clothing
+    except asyncio.TimeoutError:
+        logger.info(f"👁️ Vision gate: timeout ({VISION_GATE_TIMEOUT}s) — fail-open")
+        return True
+    except Exception as e:
+        logger.warning(f"👁️ Vision gate error: {type(e).__name__}: {e} — fail-open")
+        return True
 
 # Capture timing
 CAPTURE_INTERVAL = 1.5              # check every 1.5s so user can scan quickly
@@ -441,7 +515,11 @@ class AutoCapturePipeline:
                 self._idle_cycles = 0
                 self._stability_prompted = False
 
-                logger.info(f"✅ Photo captured (total: {self._photo_count})")
+                logger.info(f"📤 Snap request sent (total: {self._photo_count}), vision gate running async")
+
+                # Fire-and-forget: vision gate runs in parallel with the native capture
+                # on the frontend. Sends auto_snap_confirmed or auto_snap_rejected.
+                asyncio.create_task(self._run_vision_gate(capture_id, frame_bytes))
 
                 await asyncio.sleep(POST_CAPTURE_COOLDOWN)
 
@@ -502,3 +580,15 @@ class AutoCapturePipeline:
                 "Want to add them to your closet?"
             )
         logger.info(f"🔔 Stability timeout: {self._photo_count} photos")
+
+    async def _run_vision_gate(self, capture_id: str, frame_bytes: bytes):
+        """Run GPT-4o-mini vision check async. Sends confirmed/rejected to frontend."""
+        try:
+            is_clothing = await classify_frame(frame_bytes)
+            msg_type = 'auto_snap_confirmed' if is_clothing else 'auto_snap_rejected'
+            payload = json.dumps({'type': msg_type, 'capture_id': capture_id}).encode('utf-8')
+            await asyncio.wait_for(self._publish_reliable(payload), timeout=2.0)
+            logger.info(f"{'✅' if is_clothing else '❌'} Vision gate → {msg_type} for {capture_id}")
+        except Exception as e:
+            # Fail-open: if we can't send the result, frontend TTL will auto-confirm
+            logger.warning(f"⚠️ Vision gate publish failed for {capture_id}: {e} — frontend TTL will confirm")
