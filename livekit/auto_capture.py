@@ -59,8 +59,9 @@ SCENE_STABILITY_THRESHOLD = 8       # tight frame-to-frame motion check (< DEDUP
 # Runs ASYNC after snap request is sent (fire-and-forget, not blocking capture).
 # If rejected, agent sends auto_snap_rejected so frontend discards the item.
 # 600ms timeout, fail-open: if the call spikes, item stays in carousel.
-VISION_GATE_TIMEOUT = 0.8               # seconds — fail-open on timeout
-                                        # warm latency: ~550ms; 600ms too tight for p95
+VISION_GATE_TIMEOUT = 1.5               # seconds — fail-open on timeout
+                                        # warm latency: ~550ms standalone, ~800-1200ms under
+                                        # agent load; 0.8s was too tight (most calls timed out)
 VISION_GATE_CROP_SIZE = 256             # center crop before sending to API
 VISION_GATE_MODEL = "gpt-4o-mini"
 
