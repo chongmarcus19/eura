@@ -54,7 +54,7 @@ if _sentry_dsn:
     sentry_sdk.init(
         dsn=_sentry_dsn,
         environment=os.getenv("SENTRY_ENVIRONMENT", "production"),
-        traces_sample_rate=0.2,
+        traces_sample_rate=0.5,
     )
 
 # Setup logging
@@ -148,7 +148,7 @@ async def entrypoint(ctx: JobContext):
     )
     vad_task = asyncio.create_task(asyncio.to_thread(
         silero.VAD.load,
-        min_speech_duration=0.1,      # Catch very short words (100ms)
+        min_speech_duration=0.55,     # 550ms - filters noise but keeps "yes"/"no"
         min_silence_duration=0.8,     # Wait 800ms of silence - allows for stutters/pauses
         prefix_padding_duration=0.4,  # 400ms padding to catch soft sentence starts
         activation_threshold=0.4,     # Balanced - catches soft speech but not background noise
@@ -217,9 +217,13 @@ async def entrypoint(ctx: JobContext):
                 is_speaking = False
                 last_speech_end_time = asyncio.get_event_loop().time()
     
+    _HARD_TIMEOUT = 30  # seconds — if process_user_request hangs past this, bail gracefully
+
     async def run_with_progress(coro, intent="default"):
         """
-        Run a coroutine with three-tier latency-masking progress messages.
+        Run a coroutine with three-tier latency-masking progress messages
+        and a hard timeout (_HARD_TIMEOUT seconds).
+
         Tier 1: fires at 400ms (grace period).
         Tier 2: fires ~5.4s (4s wait + 1s guard).
         Tier 3: fires ~10.4s (4s wait + 1s guard).
@@ -233,7 +237,13 @@ async def entrypoint(ctx: JobContext):
 
         async def _run():
             try:
-                result_box["value"] = await coro
+                result_box["value"] = await asyncio.wait_for(coro, timeout=_HARD_TIMEOUT)
+            except asyncio.TimeoutError:
+                logger.error(f"process_user_request timed out after {_HARD_TIMEOUT}s")
+                result_box["value"] = {
+                    "response": "Sorry, I'm having trouble right now — can you try that again?",
+                    "data": None,
+                }
             except Exception as e:
                 result_box["error"] = e
             finally:
@@ -437,7 +447,7 @@ async def entrypoint(ctx: JobContext):
                                 confidence = getattr(alt, 'confidence', 1.0) or 1.0
                                 logger.info(f"   🎯 STT confidence: {confidence:.2f}")
                                 
-                                if confidence < 0.8 and user_text:
+                                if confidence < 0.65 and user_text:
                                     logger.info(f"⚠️ Low confidence ({confidence:.2f}) - asking user to repeat")
                                     print(f"⚠️ Low confidence ({confidence:.2f}): '{user_text}'")
                                     await say("Sorry, I didn't catch that clearly. Could you repeat that?")

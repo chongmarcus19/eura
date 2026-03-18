@@ -55,6 +55,7 @@ export interface OutfitCarouselProps {
   onScheduleDate: (date: Date) => void;
   onOutcome: (outcome: 'wore' | 'tweaked' | 'rejected') => void;
   onDismiss: () => void;
+  onRetryGeneration?: () => void;
 
   // Date picker
   showDatePicker: boolean;
@@ -88,6 +89,7 @@ export function OutfitCarousel({
   onScheduleDate,
   onOutcome,
   onDismiss,
+  onRetryGeneration,
   showDatePicker,
   setShowDatePicker,
   datePickerMonth,
@@ -152,12 +154,20 @@ export function OutfitCarousel({
         </Animated.View>
       )}
 
-      {/* Timeout notice — shown when some outfit options failed to load */}
-      {outfitLoadingTimedOut && hasOutfit && (
-        <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 40, alignItems: 'center', paddingBottom: 4 }}>
+      {/* Timeout notice — shown when outfit loading timed out */}
+      {outfitLoadingTimedOut && (
+        <View style={{ position: 'absolute', bottom: hasOutfit ? 0 : '40%', left: 0, right: 0, zIndex: 40, alignItems: 'center', paddingBottom: 4 }}>
           <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-            Some outfit options couldn't be loaded
+            {hasOutfit ? 'Some outfit options couldn\'t be loaded' : 'Outfit generation timed out'}
           </Text>
+          {!hasOutfit && onRetryGeneration && (
+            <TouchableOpacity
+              onPress={onRetryGeneration}
+              style={{ marginTop: 12, backgroundColor: colors.primary, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 20 }}
+            >
+              <Text style={{ color: colors.primaryForeground, fontWeight: '600', fontSize: 14 }}>Try Again</Text>
+            </TouchableOpacity>
+          )}
         </View>
       )}
 

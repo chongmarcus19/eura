@@ -649,22 +649,35 @@ async def bridge_tts(
         )
 
     try:
-        from openai import OpenAI
+        from openai import OpenAI, APITimeoutError, RateLimitError, APIConnectionError, InternalServerError
+        from services.llm.openai_client import _MAX_RETRIES, _BACKOFF_BASE
 
-        client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+        client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"), timeout=20.0)
 
-        # OpenAI TTS is synchronous — run in executor to avoid blocking the event loop
+        # OpenAI TTS is synchronous — run in executor with retry for transient failures
         loop = asyncio.get_event_loop()
-        response = await loop.run_in_executor(
-            None,
-            lambda: client.audio.speech.create(
-                model="tts-1",
-                voice="nova",
-                input=clean_text,
-                response_format="mp3",
-                speed=0.95,
-            ),
-        )
+        last_exc = None
+        for attempt in range(_MAX_RETRIES):
+            try:
+                response = await loop.run_in_executor(
+                    None,
+                    lambda: client.audio.speech.create(
+                        model="tts-1",
+                        voice="nova",
+                        input=clean_text,
+                        response_format="mp3",
+                        speed=0.95,
+                    ),
+                )
+                break
+            except (RateLimitError, InternalServerError, APITimeoutError, APIConnectionError) as e:
+                last_exc = e
+                if attempt < _MAX_RETRIES - 1:
+                    wait = _BACKOFF_BASE * (2 ** attempt)
+                    logger.warning(f"[BRIDGE:{user_id[:8]}] TTS transient error (attempt {attempt + 1}): {e}")
+                    await asyncio.sleep(wait)
+                else:
+                    raise
 
         audio_bytes = response.content
         logger.info(

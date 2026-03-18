@@ -5,19 +5,59 @@ Handles OpenAI API calls for fashion analysis and rating
 
 import os
 import json
+import asyncio
 import base64
 import logging
+import time
 from typing import List, Dict, Optional
 from pathlib import Path
 
 try:
-    from openai import OpenAI
+    from openai import OpenAI, APITimeoutError, RateLimitError, APIConnectionError, InternalServerError
     OPENAI_AVAILABLE = True
 except ImportError:
     OPENAI_AVAILABLE = False
     print("⚠️  OpenAI library not available. Install with: pip install openai")
 
+# Retry configuration for transient OpenAI failures (429s, 500s, timeouts)
+_MAX_RETRIES = 3
+_BACKOFF_BASE = 1.0  # seconds: 1s, 2s, 4s
+_REQUEST_TIMEOUT = 20.0  # hard timeout per API call
+
 logger = logging.getLogger(__name__)
+
+
+async def async_call_with_retry(client, **kwargs):
+    """Async retry wrapper for AsyncOpenAI chat.completions.create calls.
+
+    Retries up to _MAX_RETRIES times with exponential backoff (1s, 2s, 4s)
+    on rate-limit (429), server errors (500+), timeouts, and connection errors.
+
+    Args:
+        client: An AsyncOpenAI instance.
+        **kwargs: Forwarded to client.chat.completions.create().
+    """
+    from openai import APITimeoutError, RateLimitError, APIConnectionError, InternalServerError
+
+    last_exc = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            return await client.chat.completions.create(**kwargs)
+        except (RateLimitError, InternalServerError, APITimeoutError, APIConnectionError) as e:
+            last_exc = e
+            if attempt < _MAX_RETRIES - 1:
+                wait = _BACKOFF_BASE * (2 ** attempt)
+                logger.warning(
+                    f"OpenAI async transient error (attempt {attempt + 1}/{_MAX_RETRIES}): "
+                    f"{type(e).__name__}: {e} — retrying in {wait:.0f}s"
+                )
+                await asyncio.sleep(wait)
+            else:
+                logger.error(
+                    f"OpenAI async failed after {_MAX_RETRIES} attempts: "
+                    f"{type(e).__name__}: {e}"
+                )
+    raise last_exc
 
 
 class OpenAIClient:
@@ -39,8 +79,34 @@ class OpenAIClient:
             raise ValueError("OpenAI API key required. Set OPENAI_API_KEY environment variable.")
         
         self.model = model
-        self.client = OpenAI(api_key=self.api_key)
+        self.client = OpenAI(api_key=self.api_key, timeout=_REQUEST_TIMEOUT)
         logger.info(f"OpenAI client initialized with model: {model}")
+
+    def _call_with_retry(self, **kwargs) -> object:
+        """Call chat.completions.create with retry on transient failures.
+
+        Retries up to _MAX_RETRIES times with exponential backoff (1s, 2s, 4s)
+        on rate-limit (429), server errors (500+), timeouts, and connection errors.
+        """
+        last_exc = None
+        for attempt in range(_MAX_RETRIES):
+            try:
+                return self.client.chat.completions.create(**kwargs)
+            except (RateLimitError, InternalServerError, APITimeoutError, APIConnectionError) as e:
+                last_exc = e
+                if attempt < _MAX_RETRIES - 1:
+                    wait = _BACKOFF_BASE * (2 ** attempt)
+                    logger.warning(
+                        f"OpenAI transient error (attempt {attempt + 1}/{_MAX_RETRIES}): "
+                        f"{type(e).__name__}: {e} — retrying in {wait:.0f}s"
+                    )
+                    time.sleep(wait)
+                else:
+                    logger.error(
+                        f"OpenAI failed after {_MAX_RETRIES} attempts: "
+                        f"{type(e).__name__}: {e}"
+                    )
+        raise last_exc
     
     def encode_image(self, image_data: bytes) -> str:
         """
@@ -121,7 +187,7 @@ class OpenAIClient:
             )
             if response_format:
                 api_kwargs["response_format"] = response_format
-            response = self.client.chat.completions.create(**api_kwargs)
+            response = self._call_with_retry(**api_kwargs)
             
             # Extract response
             finish_reason = response.choices[0].finish_reason
@@ -190,7 +256,7 @@ class OpenAIClient:
             )
             if response_format:
                 kwargs["response_format"] = response_format
-            response = self.client.chat.completions.create(**kwargs)
+            response = self._call_with_retry(**kwargs)
 
             finish_reason = response.choices[0].finish_reason
             if finish_reason == "length":

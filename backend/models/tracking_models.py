@@ -81,6 +81,8 @@ class OutfitAction(str, Enum):
     DISMISSED = "dismissed"  # User explicitly rejected
     IGNORED = "ignored"  # Shown but no action taken
     WORN = "worn"  # User marked as worn
+    REGENERATED = "regenerated"  # User requested a new outfit
+    ITEM_SWAPPED = "item_swapped"  # User swapped an item in the outfit
 
 
 class OutfitGenerationCreate(BaseModel):

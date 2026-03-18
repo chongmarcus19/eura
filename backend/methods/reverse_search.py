@@ -395,7 +395,7 @@ Return only valid JSON, no other text."""
         try:
             # Call OpenAI to normalize product info
             logger.info("Calling LLM to normalize product identity...")
-            response = self.openai_client.client.chat.completions.create(
+            response = self.openai_client._call_with_retry(
                 model="gpt-4o-mini",  # Cheaper model for text-only task
                 messages=[
                     {"role": "system", "content": "You are a product identification expert. Return only valid JSON."},

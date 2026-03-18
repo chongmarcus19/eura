@@ -16,6 +16,7 @@ if (SENTRY_DSN) {
   Sentry.init({
     dsn: SENTRY_DSN,
     environment: __DEV__ ? 'development' : 'production',
+    tracesSampleRate: 0.5,
     enabled: !__DEV__,
   });
 }

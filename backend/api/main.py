@@ -36,7 +36,7 @@ if _sentry_dsn:
     sentry_sdk.init(
         dsn=_sentry_dsn,
         environment=os.getenv("SENTRY_ENVIRONMENT", "production"),
-        traces_sample_rate=0.1,
+        traces_sample_rate=0.5,
         send_default_pii=False,
     )
     logger.info("Sentry error monitoring enabled")
@@ -48,7 +48,11 @@ if not _jwt_secret:
 
 _openai_key = os.getenv("OPENAI_API_KEY", "")
 if not _openai_key:
-    logger.warning("OPENAI_API_KEY not set — AI features will fail")
+    raise RuntimeError("OPENAI_API_KEY is not set — refusing to start")
+
+# Validate database config is explicitly set
+if not os.getenv("DATABASE_URL", "") and not os.getenv("DB_HOST", ""):
+    logger.warning("Neither DATABASE_URL nor DB_HOST set — using local defaults")
 
 # Import routes
 from api.routes import (
@@ -114,6 +118,7 @@ async def lifespan(app: FastAPI):
                 '017_add_vector_hnsw_indexes.sql',
                 '018_outfit_items_fk_cascade.sql',
                 '019_add_closet_item_tags.sql',
+                '020_expand_outfit_action_check.sql',
             ]
             
             with db.get_connection() as conn:
@@ -172,11 +177,35 @@ async def lifespan(app: FastAPI):
             logger.info("Data retention scheduler started (runs daily at 3 AM)")
         except Exception as e:
             logger.warning(f"Could not start data retention scheduler: {e}")
+
+        try:
+            from services.wear_signal_scheduler import start_wear_signal_scheduler
+            wear_scheduler = start_wear_signal_scheduler(db, run_at_hour=4)
+            logger.info("Wear signal scheduler started (runs weekly on Sundays at 4 AM)")
+        except Exception as e:
+            logger.warning(f"Could not start wear signal scheduler: {e}")
     else:
         logger.info("Background schedulers disabled (DISABLE_SCHEDULERS=true)")
     
+    # Warmup ML models to avoid cold-start latency on first request
+    try:
+        logger.info("Warming up FashionCLIP model...")
+        from services.computer_vision.fashion_clip import load_fashionclip_model
+        load_fashionclip_model()
+        logger.info("FashionCLIP model warmed up")
+    except Exception as e:
+        logger.warning(f"FashionCLIP warmup failed (non-fatal): {e}")
+
+    try:
+        logger.info("Warming up FASHN segmentor...")
+        from services.computer_vision.clothing_segmentor_fashn import FashnSegmentor
+        FashnSegmentor()
+        logger.info("FASHN segmentor warmed up")
+    except Exception as e:
+        logger.warning(f"FASHN warmup failed (non-fatal): {e}")
+
     logger.info("Mira Backend API started successfully")
-    
+
     yield
     
     # Shutdown
@@ -196,6 +225,13 @@ async def lifespan(app: FastAPI):
         logger.info("Data retention scheduler stopped")
     except Exception as e:
         logger.warning(f"Could not stop data retention scheduler: {e}")
+
+    try:
+        from services.wear_signal_scheduler import stop_wear_signal_scheduler
+        stop_wear_signal_scheduler()
+        logger.info("Wear signal scheduler stopped")
+    except Exception as e:
+        logger.warning(f"Could not stop wear signal scheduler: {e}")
 
     # Close database connection pool last
     try:

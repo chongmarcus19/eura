@@ -22,6 +22,7 @@ import {
 } from '../services/api/bridge.service';
 import { getClosetCount } from '../services/api/closet.service';
 import { generateOutfit, recordOutcome } from '../services/api/outfit.service';
+import { trackItemSwap } from '../services/api/tracking.service';
 import type { ClothingItem } from '../services/api/types';
 import { useBridgeTTS } from './useBridgeTTS';
 
@@ -435,7 +436,11 @@ export function usePostOnboardingBridge(
       setEuraComment(result.comment);
       ttsSpeak(result.comment);
       setInteractionCount(prev => prev + 1);
-      // TODO: logBridgeInteraction({ interaction_type: 'swap_item', item_id: itemId })
+      trackItemSwap(
+        result.updatedOutfit.items.map((i: { id: string }) => i.id),
+        itemId,
+        result.updatedOutfit.items.find((i: { id: string }) => !currentOutfit!.items.some(o => o.id === i.id))?.id,
+      );
     } catch (err) {
       console.warn('Bridge swap failed:', err);
       setEuraComment("Hmm, couldn't find a good swap. Try a different piece.");

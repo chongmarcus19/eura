@@ -34,16 +34,18 @@ def _get_pool(config: dict) -> psycopg2.pool.ThreadedConnectionPool:
         return _pool
     if _pool is not None and not _pool.closed:
         _pool.closeall()
-    logger.info("Creating database connection pool (minconn=2, maxconn=20)")
+    logger.info("Creating database connection pool (minconn=2, maxconn=30)")
     # TCP keepalive options prevent Railway's proxy from silently killing idle connections.
     # keepalives_idle=60: send first probe after 60s idle (Railway kills at ~120-300s)
     # keepalives_interval=15: re-probe every 15s after first probe
     # keepalives_count=4: give up after 4 failed probes (~60s of no response)
+    # statement_timeout=30s: prevent hung queries from blocking connections forever
     pool_config = {**config, 'keepalives': 1, 'keepalives_idle': 60,
-                   'keepalives_interval': 15, 'keepalives_count': 4}
+                   'keepalives_interval': 15, 'keepalives_count': 4,
+                   'options': '-c statement_timeout=30000'}
     _pool = psycopg2.pool.ThreadedConnectionPool(
         minconn=2,
-        maxconn=20,
+        maxconn=30,
         cursor_factory=RealDictCursor,
         **pool_config
     )
