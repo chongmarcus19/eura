@@ -614,11 +614,8 @@ export function useLiveKit(): UseLiveKitReturn {
         : 'not compiled (needs npx expo run:ios)';
       console.log(`[NativePhoto] Status before camera start: ${photoModuleStatus}`);
 
-      // Enable camera and microphone based on current state (use ref for latest value)
-      await newRoom.localParticipant.setCameraEnabled(isVideoEnabledRef.current);
-      await newRoom.localParticipant.setMicrophoneEnabled(isAudioEnabled);
-
-      // If user had back camera selected before connecting, switch to it
+      // If user had back camera selected, set the preferred device BEFORE enabling
+      // the camera to avoid the visible front→back flip on connect.
       if (!isFrontCameraRef.current && isVideoEnabledRef.current) {
         try {
           const devices = await Room.getLocalDevices('videoinput');
@@ -628,18 +625,21 @@ export function useLiveKit(): UseLiveKitReturn {
             d.label.toLowerCase().includes('environment')
           );
           if (!backDevice && devices.length >= 2) {
-            const currentDevice = await newRoom.localParticipant
-              .getTrackPublication(Track.Source.Camera)
-              ?.videoTrack?.getDeviceId();
-            backDevice = devices.find(d => d.deviceId !== currentDevice);
+            backDevice = devices.find(d =>
+              !d.label.toLowerCase().includes('front')
+            );
           }
           if (backDevice) {
-            await newRoom.switchActiveDevice('videoinput', backDevice.deviceId);
+            await newRoom.switchActiveDevice('videoinput', backDevice.deviceId, /* exact */ false);
           }
         } catch (err) {
-          console.warn('Could not switch to back camera on connect:', err);
+          console.warn('Could not pre-select back camera on connect:', err);
         }
       }
+
+      // Enable camera and microphone based on current state (use ref for latest value)
+      await newRoom.localParticipant.setCameraEnabled(isVideoEnabledRef.current);
+      await newRoom.localParticipant.setMicrophoneEnabled(isAudioEnabled);
 
     } catch (err: any) {
       console.error('Error connecting to LiveKit:', err);
@@ -723,6 +723,15 @@ export function useLiveKit(): UseLiveKitReturn {
       const newEnabled = !isAudioEnabled;
       await room.localParticipant.setMicrophoneEnabled(newEnabled);
       setIsAudioEnabled(newEnabled);
+      // Notify the agent so it can skip audio processing when muted
+      try {
+        room.localParticipant.publishData(
+          new TextEncoder().encode(JSON.stringify({ muted: !newEnabled })),
+          { reliable: true, topic: 'mic_muted' }
+        );
+      } catch (err) {
+        console.warn('Failed to publish mic mute state:', err);
+      }
     } else {
       // Pre-set state before connecting
       setIsAudioEnabled(prev => !prev);

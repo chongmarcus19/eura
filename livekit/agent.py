@@ -178,6 +178,7 @@ async def entrypoint(ctx: JobContext):
     last_speech_end_time = 0  # Cooldown after TTS
     TTS_COOLDOWN_SECONDS = 0.8  # Wait 800ms after TTS before processing speech
     _state_lock = asyncio.Lock()  # Guards is_speaking, is_collecting, is_processing
+    user_mic_muted = False  # Set via data channel when user toggles mic button
 
     # Store latest camera frame
     latest_frame = None
@@ -345,11 +346,15 @@ async def entrypoint(ctx: JobContext):
             nonlocal frame_buffer, speech_frames
             try:
                 async for event in audio_stream:
+                    # Skip audio processing when user has muted their mic
+                    if user_mic_muted:
+                        continue
+
                     vad_stream.push_frame(event.frame)
-                    
+
                     # Always keep a rolling buffer of recent frames
                     frame_buffer.append(event.frame)
-                    
+
                     # Collect frames during speech
                     if is_collecting:
                         speech_frames.append(event.frame)
@@ -1120,6 +1125,15 @@ async def entrypoint(ctx: JobContext):
                         topic="visualization_result"
                     )
                 
+            elif topic == 'mic_muted':
+                nonlocal user_mic_muted
+                try:
+                    payload = json.loads(data.data.decode('utf-8'))
+                    user_mic_muted = bool(payload.get('muted', False))
+                    logger.info(f"🎤 User mic {'muted' if user_mic_muted else 'unmuted'}")
+                except Exception as e:
+                    logger.warning(f"Failed to parse mic_muted payload: {e}")
+
             elif topic == 'auto_mode':
                 # Toggle auto-capture mode from frontend
                 try:

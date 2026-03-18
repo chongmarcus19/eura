@@ -3480,7 +3480,7 @@ def create_outfit(
     # Step 1.4: Load outcome-based item scoring adjustments (wore = boost, rejected = penalty)
     outcome_item_scores = {}
     try:
-        outcome_item_scores = db.get_item_outcome_scores(user_id, lookback_days=30)
+        outcome_item_scores = _get_compat_db().get_item_outcome_scores(user_id, lookback_days=30)
         if outcome_item_scores:
             logger.info(f"[USER:{user_id[:8]}] Loaded outcome scores for {len(outcome_item_scores)} items")
     except Exception as e:
