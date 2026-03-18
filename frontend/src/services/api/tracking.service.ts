@@ -66,6 +66,7 @@ export function trackOutfitDismissed(
   trigger: OutfitTrigger = 'ai',
   context?: Record<string, unknown>,
 ): void {
+  if (itemIds.length === 0) return;
   http
     .post('/tracking/outfits/generations', {
       outfit_items: itemIds,
@@ -88,6 +89,7 @@ export function trackOutfitRegenerated(
   trigger: OutfitTrigger = 'ai',
   context?: Record<string, unknown>,
 ): void {
+  if (itemIds.length === 0) return;
   http
     .post('/tracking/outfits/generations', {
       outfit_items: itemIds,
@@ -110,6 +112,7 @@ export function trackItemSwap(
   swappedOutId: string,
   swappedInId?: string,
 ): void {
+  if (outfitItemIds.length === 0) return;
   http
     .post('/tracking/outfits/generations', {
       outfit_items: outfitItemIds,
