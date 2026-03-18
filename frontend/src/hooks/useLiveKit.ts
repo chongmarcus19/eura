@@ -601,9 +601,11 @@ export function useLiveKit(): UseLiveKitReturn {
         }
       });
 
+      // Set room state before connecting so toggleVideo can access it when RoomEvent.Connected fires
+      setRoom(newRoom);
+
       // Connect to room
       await newRoom.connect(url, token);
-      setRoom(newRoom);
 
       // Touch native photo module before starting the camera so its OnCreate fires
       // and registers the AVCaptureSessionDidStartRunning observer. With New Architecture
