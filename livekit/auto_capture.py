@@ -39,9 +39,12 @@ logger = logging.getLogger("auto_capture")
 
 # Frame selection & dedup
 VIDEO_BUFFER_MAX = 10
-DEDUP_HASH_THRESHOLD = 10           # hamming distance for "already captured this item"
-DEDUP_EXTENDED_THRESHOLD = 15       # wider window against last captured — covers slight
-                                    # repositioning (dist 11-15) that may still be same item
+DEDUP_HASH_THRESHOLD = 18           # hamming distance for "already captured this item"
+                                    # VP8 compression noise + hand tremor shifts the 8x8 hash
+                                    # by 10-15 bits between frames of the same static scene;
+                                    # 10 was too tight, causing same-scene re-captures
+DEDUP_EXTENDED_THRESHOLD = 22       # wider window against last captured — covers slight
+                                    # repositioning that may still be same item
 MIN_FRAME_GRADE = 10.0
 MIN_FRAME_BYTES = 20_000            # 180p simulcast ~5-13 KB; 1080p plain scene 30-50 KB
 
@@ -50,10 +53,10 @@ MIN_FRAME_BYTES = 20_000            # 180p simulcast ~5-13 KB; 1080p plain scene
 #   STABILITY (below) = "is the scene settled enough to capture?" (secondary gate)
 #
 # SCENE_STABILITY_THRESHOLD must be TIGHTER than DEDUP_HASH_THRESHOLD.
-# If stability threshold > dedup threshold, a slightly-moved item (dist 11-12)
-# can pass dedup but pass stability too, triggering a duplicate capture.
-SCENE_STABILITY_CYCLES = 1          # single stable frame ≈ 1s hold time (vision gate handles filtering)
-SCENE_STABILITY_THRESHOLD = 8       # tight frame-to-frame motion check (< DEDUP_HASH_THRESHOLD)
+# If stability threshold >= dedup threshold, a repositioned item can pass dedup
+# but also satisfy stability, triggering a duplicate capture.
+SCENE_STABILITY_CYCLES = 1          # single stable frame ≈ 0.5s hold time (vision gate handles filtering)
+SCENE_STABILITY_THRESHOLD = 12      # frame-to-frame motion check (< DEDUP_HASH_THRESHOLD of 18)
 
 # Vision gate — GPT-4o-mini classifies whether the frame contains a clothing item.
 # Runs ASYNC after snap request is sent (fire-and-forget, not blocking capture).
