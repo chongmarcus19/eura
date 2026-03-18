@@ -176,7 +176,7 @@ async def entrypoint(ctx: JobContext):
     # Track if agent is speaking
     is_speaking = False
     last_speech_end_time = 0  # Cooldown after TTS
-    TTS_COOLDOWN_SECONDS = 0.8  # Wait 800ms after TTS before processing speech
+    TTS_COOLDOWN_SECONDS = 0.2  # Wait 200ms after TTS before processing speech (allow faster user response)
     _state_lock = asyncio.Lock()  # Guards is_speaking, is_collecting, is_processing
     user_mic_muted = False  # Set via data channel when user toggles mic button
 

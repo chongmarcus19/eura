@@ -209,7 +209,7 @@ class MiraController:
             flow_was_expired = True
         
         try:
-          async with async_timeout.timeout(30):
+          async with async_timeout.timeout(90):
             # 1. Classify intents (pass flow context for better understanding)
             intents = await classify_intents(
                 user_input=user_input,
@@ -301,7 +301,7 @@ class MiraController:
             return final_response
             
         except TimeoutError:
-            logger.error("process_user_request timed out after 30s")
+            logger.error("process_user_request timed out after 90s")
             timeout_msg = "Sorry, I'm having trouble right now — can you try that again?"
             if return_full_result:
                 return {'response': timeout_msg, 'data': None}
