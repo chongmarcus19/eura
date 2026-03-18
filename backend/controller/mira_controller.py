@@ -5,6 +5,7 @@ Handles user interactions, intent classification, workflow execution, and respon
 
 import logging
 import asyncio
+import async_timeout
 import re
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
@@ -206,7 +207,7 @@ class MiraController:
             flow_was_expired = True
         
         try:
-          async with asyncio.timeout(30):
+          async with async_timeout.timeout(30):
             # 1. Classify intents (pass flow context for better understanding)
             intents = await classify_intents(
                 user_input=user_input,
