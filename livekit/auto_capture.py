@@ -52,7 +52,7 @@ MIN_FRAME_BYTES = 20_000            # 180p simulcast ~5-13 KB; 1080p plain scene
 # SCENE_STABILITY_THRESHOLD must be TIGHTER than DEDUP_HASH_THRESHOLD.
 # If stability threshold > dedup threshold, a slightly-moved item (dist 11-12)
 # can pass dedup but pass stability too, triggering a duplicate capture.
-SCENE_STABILITY_CYCLES = 2          # consecutive similar frames ≈ 3s hold time
+SCENE_STABILITY_CYCLES = 1          # single stable frame ≈ 1s hold time (vision gate handles filtering)
 SCENE_STABILITY_THRESHOLD = 8       # tight frame-to-frame motion check (< DEDUP_HASH_THRESHOLD)
 
 # Vision gate — GPT-4o-mini classifies whether the frame contains a clothing item.
@@ -134,8 +134,8 @@ async def classify_frame(jpeg_bytes: bytes) -> bool:
         return True
 
 # Capture timing
-CAPTURE_INTERVAL = 1.5              # check every 1.5s so user can scan quickly
-POST_CAPTURE_COOLDOWN = 1.5         # short cooldown — no camera restart needed
+CAPTURE_INTERVAL = 1.0              # check every 1s — vision gate handles false positives
+POST_CAPTURE_COOLDOWN = 1.0         # short cooldown — no camera restart needed
 
 # Stability (idle detection)
 STABILITY_THRESHOLD = 5
