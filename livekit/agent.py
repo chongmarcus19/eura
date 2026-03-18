@@ -148,7 +148,7 @@ async def entrypoint(ctx: JobContext):
     )
     vad_task = asyncio.create_task(asyncio.to_thread(
         silero.VAD.load,
-        min_speech_duration=0.55,     # 550ms - filters noise but keeps "yes"/"no"
+        min_speech_duration=0.1,      # Catch very short words ("yes", "no", "ok") — 100ms minimum
         min_silence_duration=0.8,     # Wait 800ms of silence - allows for stutters/pauses
         prefix_padding_duration=0.4,  # 400ms padding to catch soft sentence starts
         activation_threshold=0.4,     # Balanced - catches soft speech but not background noise
@@ -218,7 +218,7 @@ async def entrypoint(ctx: JobContext):
                 is_speaking = False
                 last_speech_end_time = asyncio.get_event_loop().time()
     
-    _HARD_TIMEOUT = 30  # seconds — if process_user_request hangs past this, bail gracefully
+    _HARD_TIMEOUT = 90  # seconds — if process_user_request hangs past this, bail gracefully (outfit generation takes ~60s)
 
     async def run_with_progress(coro, intent="default"):
         """
