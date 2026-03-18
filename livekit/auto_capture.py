@@ -134,8 +134,8 @@ async def classify_frame(jpeg_bytes: bytes) -> bool:
         return True
 
 # Capture timing
-CAPTURE_INTERVAL = 1.0              # check every 1s — vision gate handles false positives
-POST_CAPTURE_COOLDOWN = 1.0         # short cooldown — no camera restart needed
+CAPTURE_INTERVAL = 0.5              # check every 0.5s — vision gate handles false positives
+POST_CAPTURE_COOLDOWN = 0.5         # short cooldown — no camera restart needed
 
 # Stability (idle detection)
 STABILITY_THRESHOLD = 5
