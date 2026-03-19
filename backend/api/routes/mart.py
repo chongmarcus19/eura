@@ -284,19 +284,33 @@ def build_gap_feed(
             idx = futures[future]
             search_results[idx] = future.result()
 
-    # Annotate products with gap metadata + integration scores
+    # Parallelize integration scoring across gaps
     fav_lower = {b.lower() for b in (favorite_brands or [])}
+
+    # Fire all integration scoring calls concurrently
+    score_results: Dict[int, Dict] = {}
+    gaps_needing_scores = [
+        (idx, gap) for idx, (gap, query) in enumerate(gap_queries)
+        if search_results.get(idx) and score_top_n > 0
+    ]
+    if gaps_needing_scores:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            score_futures = {
+                pool.submit(_score_integration, gap_to_hypothetical(gap), user_id, user_profile): idx
+                for idx, gap in gaps_needing_scores
+            }
+            for future in as_completed(score_futures):
+                idx = score_futures[future]
+                try:
+                    score_results[idx] = future.result()
+                except Exception as e:
+                    gap_type = gap_queries[idx][0].get('type', 'unknown')
+                    logger.warning(f"[Mart] Integration scoring failed for gap {gap_type}: {e}")
+
+    # Annotate products with gap metadata + integration scores
     for idx, (gap, query) in enumerate(gap_queries):
         products = search_results.get(idx, [])
-        hypothetical = gap_to_hypothetical(gap)
-
-        # Compute integration score once per gap — inputs are identical for all products in this gap
-        gap_score_result = None
-        if products and score_top_n > 0:
-            try:
-                gap_score_result = _score_integration(hypothetical, user_id, user_profile)
-            except Exception as e:
-                logger.warning(f"[Mart] Integration scoring failed for gap {gap.get('type')}: {e}")
+        gap_score_result = score_results.get(idx)
 
         for i, product in enumerate(products):
             product["gap_id"] = gap.get("type", "unknown")

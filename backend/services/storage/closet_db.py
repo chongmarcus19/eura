@@ -27,6 +27,12 @@ logger = logging.getLogger(__name__)
 _pool: Optional[psycopg2.pool.ThreadedConnectionPool] = None
 _pool_config: Optional[dict] = None
 
+# Track when each connection was last successfully used.
+# Key: id(conn), Value: time.monotonic() timestamp.
+# Only run SELECT 1 health check if connection has been idle > _HEALTH_CHECK_IDLE_THRESHOLD.
+_conn_last_used: Dict[int, float] = {}
+_HEALTH_CHECK_IDLE_THRESHOLD = 30.0  # seconds
+
 
 def _get_pool(config: dict) -> psycopg2.pool.ThreadedConnectionPool:
     """Get or create the shared connection pool."""
@@ -95,24 +101,35 @@ class ClosetDatabase:
         """Context manager for database connections with automatic commit/rollback.
         Uses a shared ThreadedConnectionPool instead of opening a new connection each time.
         Validates connection health before use — if Railway's proxy killed it, we replace it.
-        Retries for up to 5 seconds if the pool is exhausted."""
+        Retries for up to 5 seconds if the pool is exhausted.
+
+        Optimization: only runs SELECT 1 health check if connection has been idle
+        longer than _HEALTH_CHECK_IDLE_THRESHOLD (30s). Railway kills connections
+        at ~120-300s, so 30s gives ample safety margin while eliminating 5-15ms
+        overhead on frequently-used connections."""
         pool = _get_pool(self.config)
         conn = self._getconn_with_timeout(pool, timeout=5.0)
         try:
             # Health check: detect connections killed by Railway's proxy
             if conn.closed:
+                _conn_last_used.pop(id(conn), None)
                 pool.putconn(conn, close=True)
                 conn = self._getconn_with_timeout(pool, timeout=5.0)
             else:
-                try:
-                    conn.cursor().execute("SELECT 1")
-                    conn.commit()
-                except Exception:
-                    pool.putconn(conn, close=True)
-                    conn = self._getconn_with_timeout(pool, timeout=5.0)
+                last_used = _conn_last_used.get(id(conn), 0)
+                idle_seconds = time.monotonic() - last_used
+                if idle_seconds > _HEALTH_CHECK_IDLE_THRESHOLD:
+                    try:
+                        conn.cursor().execute("SELECT 1")
+                        conn.commit()
+                    except Exception:
+                        _conn_last_used.pop(id(conn), None)
+                        pool.putconn(conn, close=True)
+                        conn = self._getconn_with_timeout(pool, timeout=5.0)
         except Exception:
             # If health check itself fails, try once more with a fresh connection
             try:
+                _conn_last_used.pop(id(conn), None)
                 pool.putconn(conn, close=True)
             except Exception:
                 pass
@@ -124,6 +141,7 @@ class ClosetDatabase:
             conn.rollback()
             raise e
         finally:
+            _conn_last_used[id(conn)] = time.monotonic()
             pool.putconn(conn)
     
     # ==================== USER OPERATIONS ====================

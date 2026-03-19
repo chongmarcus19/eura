@@ -16,6 +16,45 @@ from services.llm import OpenAIClient
 
 logger = logging.getLogger(__name__)
 
+# Common multi-intent combos that don't need an LLM call to merge.
+# Keys are sorted intent tuples; values are format strings where {0}, {1}
+# correspond to the handler responses in intent order.
+_COMBINATION_TEMPLATES = {
+    ("add_to_closet", "rate_outfit"): "{1} And I've saved it to your closet.",
+    ("add_to_closet", "analyze_outfit"): "{1} I've added it to your closet too.",
+    ("generate_outfit", "schedule_outfit"): "{0} I've scheduled it for you.",
+    ("rate_outfit", "suggest_improvements"): "{0} {1}",
+    ("analyze_outfit", "suggest_improvements"): "{0} {1}",
+}
+
+
+def _try_template_combine(
+    responses: List[Dict],
+    intents: List[Dict],
+) -> Optional[str]:
+    """Return a templated combination if the intent pair has a known template."""
+    if len(responses) != 2:
+        return None
+
+    intent_names = [i["intent"] for i in intents]
+    key = tuple(sorted(intent_names))
+
+    template = _COMBINATION_TEMPLATES.get(key)
+    if template is None:
+        return None
+
+    # Map {0} → first intent in sorted order, {1} → second
+    sorted_pairs = sorted(zip(intent_names, responses), key=lambda p: p[0])
+    texts = [pair[1]["response"].strip() for pair in sorted_pairs]
+
+    # Strip trailing period from first response if template concatenates
+    if texts[0].endswith("."):
+        texts[0] = texts[0][:-1]
+
+    combined = template.format(*texts)
+    logger.info(f"Template-combined intents {key}")
+    return combined
+
 
 async def combine_responses(
     responses: List[Dict],
@@ -64,8 +103,13 @@ async def combine_responses(
         return responses[0]['response']
     
     logger.info(f"Combining {len(responses)} responses with OpenAI")
-    
-    # Use OpenAI for natural combining
+
+    # Try deterministic template first — avoids LLM call for common combos
+    templated = _try_template_combine(responses, intents)
+    if templated is not None:
+        return templated
+
+    # Fall back to OpenAI for natural combining
     try:
         return await _openai_combine(responses, intents, original_request, conversation_history)
     except Exception as e:

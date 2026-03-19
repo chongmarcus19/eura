@@ -11,7 +11,15 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 from openai import RateLimitError, APITimeoutError, APIConnectionError, InternalServerError
-from services.llm.openai_client import OpenAIClient, async_call_with_retry, _MAX_RETRIES, _BACKOFF_BASE
+from services.llm.openai_client import OpenAIClient, async_call_with_retry, _MAX_RETRIES, _BACKOFF_BASE, _openai_breaker
+
+
+@pytest.fixture(autouse=True)
+def reset_circuit_breaker():
+    """Reset the global circuit breaker before each test to prevent state bleed."""
+    _openai_breaker.record_success()
+    yield
+    _openai_breaker.record_success()
 
 
 @pytest.fixture
