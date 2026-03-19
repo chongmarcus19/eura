@@ -41,6 +41,7 @@ from livekit.agents import (
     vad as agents_vad,  # Import VAD types from agents
 )
 from livekit.plugins import deepgram, openai, silero
+from utils.perf import PerfTimer
 
 from controller import MiraController
 
@@ -203,14 +204,15 @@ async def entrypoint(ctx: JobContext):
         logger.info(f"🤖 MIRA: {text}")
         
         try:
-            first_frame = True
-            async for output in tts.synthesize(text):
-                frame = output.frame
-                # On first frame, log the format for debugging
-                if first_frame:
-                    logger.info(f"🔊 TTS frame format: {frame.sample_rate}Hz, {frame.num_channels}ch")
-                    first_frame = False
-                await audio_source.capture_frame(frame)
+            with PerfTimer("tts_synthesize", user_id=user_id):
+                first_frame = True
+                async for output in tts.synthesize(text):
+                    frame = output.frame
+                    # On first frame, log the format for debugging
+                    if first_frame:
+                        logger.info(f"🔊 TTS frame format: {frame.sample_rate}Hz, {frame.num_channels}ch")
+                        first_frame = False
+                    await audio_source.capture_frame(frame)
         except Exception as e:
             logger.error(f"❌ TTS error: {e}")
         finally:
@@ -437,10 +439,8 @@ async def entrypoint(ctx: JobContext):
                             
                             # Use batch recognize() - creates fresh connection each time
                             # This is more reliable than streaming for our VAD-segmented approach
-                            stt_start = asyncio.get_event_loop().time()
-                            result = await stt.recognize(buffer=frames_to_process)
-                            stt_duration = asyncio.get_event_loop().time() - stt_start
-                            logger.info(f"   ⏱️ Deepgram STT took {stt_duration:.2f}s")
+                            with PerfTimer("stt_recognize", user_id=user_id):
+                                result = await stt.recognize(buffer=frames_to_process)
                             
                             # Extract text from result
                             user_text = ""
@@ -477,10 +477,11 @@ async def entrypoint(ctx: JobContext):
                             
                             print("🔄 Processing with MiraController...")
                             # Process request with latency-masking progress messages
-                            full_result = await run_with_progress(
-                                mira_controller.process_user_request(user_text, return_full_result=True),
-                                intent="generation",
-                            )
+                            with PerfTimer("process_request_voice", user_id=user_id):
+                                full_result = await run_with_progress(
+                                    mira_controller.process_user_request(user_text, return_full_result=True),
+                                    intent="generation",
+                                )
                             print(f"✅ MiraController response received")
                             
                             logger.info(f"📋 Result type: {type(full_result)}, keys: {full_result.keys() if isinstance(full_result, dict) else 'N/A'}")

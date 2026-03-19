@@ -18,6 +18,7 @@ backend_path = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(backend_path))
 
 from utils.config import DATABASE_CONFIG
+from utils.perf import PerfTimer
 from utils.image_utils import compress_image
 
 logger = logging.getLogger(__name__)
@@ -697,11 +698,12 @@ class ClosetDatabase:
             query += " LIMIT %s"
             params.append(limit)
         
-        with self.get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(query, params)
-            return [dict(row) for row in cursor.fetchall()]
-    
+        with PerfTimer("db_query", user_id=user_id, method="get_user_items"):
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(query, params)
+                return [dict(row) for row in cursor.fetchall()]
+
     def update_item(self, item_id: str, user_id: str = None, **kwargs) -> bool:
         """Update item attributes. When user_id is provided, also scope to that user (defense-in-depth)."""
         allowed_fields = ['category', 'color', 'style', 'season', 'material',

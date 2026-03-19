@@ -28,8 +28,10 @@ from services.styling_profile.scoring import (
     adjust_targets_with_dials,
 )
 from services.styling_profile.color_utils import colors_similar, color_perceptual_similarity
+from utils.perf import PerfTimer, perf_logger
 
 logger = logging.getLogger(__name__)
+quality_logger = logging.getLogger("eura.quality")
 
 # Lazy singleton for compatibility graph DB access inside generation functions.
 # Avoids creating a new ClosetDatabase() (and TCP connection) on every
@@ -3405,7 +3407,8 @@ def create_outfit(
         }
 
     logger.info(f"[USER:{user_id[:8]}] Creating outfit for: '{user_prompt}'")
-    
+    _create_outfit_perf_start = time.monotonic()
+
     # Initialize LLM client (cached singleton)
     llm_client = get_openai_client()
     
@@ -3421,19 +3424,20 @@ def create_outfit(
     
     # Run target inference (LLM call) concurrently with user outfit history fetch
     from concurrent.futures import ThreadPoolExecutor, as_completed
-    with ThreadPoolExecutor(max_workers=2) as _pool:
-        _targets_future = _pool.submit(
-            infer_outfit_targets,
-            user_profile=user_profile or {},
-            request_text=user_prompt,
-            context=context,
-            llm_client=llm_client,
-        )
-        _outfits_future = _pool.submit(
-            get_user_outfits, user_id, 20,
-        )
-        targets = _targets_future.result()
-        user_outfits = _outfits_future.result()
+    with PerfTimer("target_inference", user_id=user_id):
+        with ThreadPoolExecutor(max_workers=2) as _pool:
+            _targets_future = _pool.submit(
+                infer_outfit_targets,
+                user_profile=user_profile or {},
+                request_text=user_prompt,
+                context=context,
+                llm_client=llm_client,
+            )
+            _outfits_future = _pool.submit(
+                get_user_outfits, user_id, 20,
+            )
+            targets = _targets_future.result()
+            user_outfits = _outfits_future.result()
     
     # Phase 2: Post-process targets using user's style dials
     if USE_STYLING_PROFILE and user_profile and user_profile.get('style_dials'):
@@ -3912,20 +3916,21 @@ def create_outfit(
         return _slot, result
 
     # Fetch all slots concurrently (each makes 2 independent DB round-trips)
-    with ThreadPoolExecutor(max_workers=min(len(_slots_to_fetch), 5)) as _slot_pool:
-        _slot_futures = [_slot_pool.submit(_fetch_and_score_slot, s) for s in sorted(_slots_to_fetch)]
-        for _fut in as_completed(_slot_futures):
-            try:
-                _slot, _candidates = _fut.result()
-            except Exception as _slot_err:
-                logger.error(f"[SLOT_FETCH] Slot fetch failed: {_slot_err}")
-                continue
-            layer_candidates[_slot] = _candidates
-            if _candidates:
-                logger.info(
-                    f"[LAYER:{_slot}] {len(_candidates)} candidates "
-                    f"(top score: {_candidates[0].get('composite_score', 0):.3f})"
-                )
+    with PerfTimer("layer_retrieval", user_id=user_id, slots=len(_slots_to_fetch)):
+        with ThreadPoolExecutor(max_workers=min(len(_slots_to_fetch), 5)) as _slot_pool:
+            _slot_futures = [_slot_pool.submit(_fetch_and_score_slot, s) for s in sorted(_slots_to_fetch)]
+            for _fut in as_completed(_slot_futures):
+                try:
+                    _slot, _candidates = _fut.result()
+                except Exception as _slot_err:
+                    logger.error(f"[SLOT_FETCH] Slot fetch failed: {_slot_err}")
+                    continue
+                layer_candidates[_slot] = _candidates
+                if _candidates:
+                    logger.info(
+                        f"[LAYER:{_slot}] {len(_candidates)} candidates "
+                        f"(top score: {_candidates[0].get('composite_score', 0):.3f})"
+                    )
 
     # Handle pick_one slots — select the single best slot, discard others
     if _pick_one_slots:
@@ -3970,6 +3975,7 @@ def create_outfit(
     # Cross product required slots → outfit cores
     import time as _comp_time
     _comp_start = _comp_time.time()
+    _composition_perf_start = time.monotonic()
 
     outfit_cores = cross_product_required(
         required_slots=_all_required_for_cross,
@@ -4175,6 +4181,11 @@ def create_outfit(
             f"to candidate pool"
         )
 
+    perf_logger.info(json.dumps({
+        "op": "composition", "user": user_id[:8],
+        "ms": round((time.monotonic() - _composition_perf_start) * 1000, 1),
+    }))
+
     logger.info(
         f"[USER:{user_id[:8]}] {len(candidate_outfits)} layered outfit candidates "
         f"(weather={_weather}, required={_required_slots}, suggested={_suggested_slots}, "
@@ -4188,6 +4199,17 @@ def create_outfit(
             'targets': targets,
             'gap_slots': _gap_slots,
         }
+
+    # Quality log: dress vs separates track split
+    _sep_count = sum(1 for c in candidate_outfits if c.get('_outfit_track') != 'full')
+    _full_count = sum(1 for c in candidate_outfits if c.get('_outfit_track') == 'full')
+    quality_logger.info(json.dumps({
+        "metric": "track_split",
+        "user": user_id[:8],
+        "separates": _sep_count,
+        "full": _full_count,
+        "total": len(candidate_outfits),
+    }))
 
     # Sort by composite score and take top N
     candidate_outfits.sort(key=lambda x: x['composite_score'], reverse=True)
@@ -4206,13 +4228,14 @@ def create_outfit(
         if active_count < SMALL_WARDROBE_THRESHOLD:
             _sc_kwargs = {'min_gate_cap': 2.5, 'max_penalty': 5.0}
 
-        filtered_candidates = filter_candidates_with_scorecard(
-            candidate_outfits,
-            targets,
-            recent_outfit_item_ids=recent_outfit_item_ids if _use_variability else None,
-            anchor_item_ids=anchor_item_ids if _use_variability else None,
-            **_sc_kwargs,
-        )
+        with PerfTimer("scorecard_filter", user_id=user_id, candidates=len(candidate_outfits)):
+            filtered_candidates = filter_candidates_with_scorecard(
+                candidate_outfits,
+                targets,
+                recent_outfit_item_ids=recent_outfit_item_ids if _use_variability else None,
+                anchor_item_ids=anchor_item_ids if _use_variability else None,
+                **_sc_kwargs,
+            )
         
         # Fallback if filter too aggressive
         if len(filtered_candidates) < 3:
@@ -4221,6 +4244,20 @@ def create_outfit(
         else:
             logger.warning(f"[SCORECARD] Filtered to {len(filtered_candidates)} candidates")
             top_candidates = filtered_candidates[:top_n_candidates]
+
+        # Quality log: scorecard filter rate
+        _filter_fallback = len(filtered_candidates) < 3
+        _effective_post = len(candidate_outfits) if _filter_fallback else len(filtered_candidates)
+        quality_logger.info(json.dumps({
+            "metric": "scorecard_filter",
+            "user": user_id[:8],
+            "pre_filter": len(candidate_outfits),
+            "post_filter": len(filtered_candidates),
+            "effective_post": _effective_post,
+            "filter_rate": round(1 - len(filtered_candidates) / len(candidate_outfits), 2) if candidate_outfits else 0,
+            "fallback": _filter_fallback,
+            "small_wardrobe": active_count < SMALL_WARDROBE_THRESHOLD,
+        }))
     else:
         logger.warning(f"[SCORECARD] DISABLED - skipping pre-filter")
         top_candidates = candidate_outfits[:top_n_candidates]
@@ -4228,16 +4265,17 @@ def create_outfit(
     # Step 6: Use LLM for final ranking refinement and explanations
     # Pass target context for better reasoning
     logger.info(f"[USER:{user_id[:8]}] LLM scoring top {len(top_candidates)} candidates")
-    
-    scored_outfits = score_outfits_batch(
-        candidates=top_candidates,
-        occasion=targets.get('occasion', 'Casual'),
-        season=targets.get('season', 'All seasons'),
-        weather=targets.get('weather', 'Mild'),
-        targets=targets,
-        user_profile=user_profile,
-        model=OUTFIT_SCORING_MODEL,
-    )
+
+    with PerfTimer("batch_scoring", user_id=user_id, candidates=len(top_candidates)):
+        scored_outfits = score_outfits_batch(
+            candidates=top_candidates,
+            occasion=targets.get('occasion', 'Casual'),
+            season=targets.get('season', 'All seasons'),
+            weather=targets.get('weather', 'Mild'),
+            targets=targets,
+            user_profile=user_profile,
+            model=OUTFIT_SCORING_MODEL,
+        )
 
     # Capture pre-scorecard winners for re-rank analysis
     _det_winner_idx = None
@@ -4290,6 +4328,25 @@ def create_outfit(
         llm_score = outfit.get('openai_score', 5) / 10.0  # Normalize to 0-1
         outfit['final_score'] = (0.6 * target_composite) + (0.4 * llm_score)
 
+    # Quality log: per-candidate scores with sub-scores
+    for _qi, _qo in enumerate(scored_outfits):
+        _ts = _qo.get('target_scores', {})
+        quality_logger.info(json.dumps({
+            "metric": "candidate_scores",
+            "user": user_id[:8],
+            "idx": _qi,
+            "target_composite": round(_ts.get('composite_score') or 0, 3),
+            "formality": round(_ts.get('avg_formality_score') or 0, 3),
+            "vibe": round(_ts.get('avg_vibe_score') or 0, 3),
+            "palette": round(_ts.get('avg_palette_score') or 0, 3),
+            "weather": round(_ts.get('avg_weather_score') or 0, 3),
+            "profile": round(_ts.get('avg_profile_score') or 0, 3),
+            "coherence": round(_ts.get('coherence_score') or 0, 3),
+            "llm_score": _qo.get('openai_score', 0),
+            "final_score": round(_qo.get('final_score', 0), 3),
+            "track": _qo.get('_outfit_track', 'separates'),
+        }))
+
     # Log three-way re-rank comparison (deterministic vs LLM vs final blended)
     if _det_winner_idx is not None and len(scored_outfits) > 1:
         _det_scores = sorted(
@@ -4307,6 +4364,30 @@ def create_outfit(
             f"det_top={_det_scores[0]:.3f} det_spread={_det_scores[0]-_det_scores[-1]:.3f} "
             f"llm_top={_llm_scores[0]:.1f} llm_spread={_llm_scores[0]-_llm_scores[-1]:.1f}"
         )
+
+        # Quality log: rerank agreement
+        quality_logger.info(json.dumps({
+            "metric": "rerank_agreement",
+            "user": user_id[:8],
+            "n_candidates": len(scored_outfits),
+            "det_winner": _det_winner_idx,
+            "llm_winner": _llm_winner_idx,
+            "final_winner": _final_winner_idx,
+            "llm_changed_det": _det_winner_idx != _llm_winner_idx,
+            "det_top": round(_det_scores[0], 3),
+            "llm_top": round(_llm_scores[0], 1),
+        }))
+    else:
+        # Single candidate — log degenerate rerank so we can count frequency
+        quality_logger.info(json.dumps({
+            "metric": "rerank_agreement",
+            "user": user_id[:8],
+            "n_candidates": len(scored_outfits),
+            "det_winner": 0,
+            "llm_winner": 0,
+            "final_winner": 0,
+            "llm_changed_det": False,
+        }))
 
     # VARIABILITY: Use weighted sampling for final selection instead of deterministic max
     if _use_variability and len(scored_outfits) > 1:
@@ -4427,6 +4508,20 @@ def create_outfit(
     logger.info(f"[USER:{user_id[:8]}] ✓ Best outfit: target={best_outfit['target_scores']['composite_score']:.2f}, "
                f"llm={best_outfit['openai_score']}/10, final={best_outfit['final_score']:.2f} in {elapsed:.2f}s")
 
+    # Quality log: generation summary
+    quality_logger.info(json.dumps({
+        "metric": "generation_summary",
+        "user": user_id[:8],
+        "winner_composite": round(best_outfit['target_scores'].get('composite_score') or 0, 3),
+        "winner_llm": best_outfit.get('openai_score') or 0,
+        "winner_final": round(best_outfit.get('final_score') or 0, 3),
+        "winner_track": best_outfit.get('_outfit_track', 'separates'),
+        "match_quality": best_outfit.get('match_quality', 'unknown'),
+        "floor_swap": best_outfit.get('_floor_swap', False),
+        "n_candidates": len(scored_outfits),
+        "occasion": targets.get('occasion', ''),
+    }))
+
     # Attach structured gap signals so the API layer can surface them to the frontend
     _raw_gap_slots = best_outfit.get('_gap_slots', [])
     if _raw_gap_slots:
@@ -4436,6 +4531,11 @@ def create_outfit(
         )
     else:
         best_outfit['gaps_detected'] = []
+
+    perf_logger.info(json.dumps({
+        "op": "create_outfit_total", "user": user_id[:8],
+        "ms": round((time.monotonic() - _create_outfit_perf_start) * 1000, 1),
+    }))
 
     return best_outfit
 
@@ -4504,13 +4604,14 @@ def create_outfit_options(
     # Step 1: Initialize LLM client and infer targets (consistent with create_outfit)
     llm_client = get_openai_client()
     
-    targets = infer_outfit_targets(
-        user_profile=user_profile or {},
-        request_text=user_prompt,
-        context={},
-        llm_client=llm_client
-    )
-    
+    with PerfTimer("target_inference", user_id=user_id):
+        targets = infer_outfit_targets(
+            user_profile=user_profile or {},
+            request_text=user_prompt,
+            context={},
+            llm_client=llm_client
+        )
+
     logger.info(f"[USER:{user_id[:8]}] Targets: formality={targets['target_formality']}, "
                f"vibes={targets['target_vibes']}")
     
@@ -4714,16 +4815,17 @@ def create_outfit_options(
     
     # Step 7: Batch score all candidates (1 OpenAI call)
     logger.info(f"[USER:{user_id[:8]}] Batch scoring top {len(top_candidates)} candidates")
-    
-    scored_outfits = score_outfits_batch(
-        candidates=top_candidates,
-        occasion=targets.get('occasion', 'Casual'),
-        season=targets.get('season', 'All seasons'),
-        weather=targets.get('weather', 'Mild'),
-        targets=targets,
-        user_profile=user_profile,
-        model=OUTFIT_SCORING_MODEL,
-    )
+
+    with PerfTimer("batch_scoring", user_id=user_id, candidates=len(top_candidates), path="options"):
+        scored_outfits = score_outfits_batch(
+            candidates=top_candidates,
+            occasion=targets.get('occasion', 'Casual'),
+            season=targets.get('season', 'All seasons'),
+            weather=targets.get('weather', 'Mild'),
+            targets=targets,
+            user_profile=user_profile,
+            model=OUTFIT_SCORING_MODEL,
+        )
 
     # Add metadata and compute final scores
     for i, outfit in enumerate(scored_outfits):
@@ -4784,6 +4886,26 @@ def create_outfit_options(
     ) if _opt_gap_slots else []
     for _opt in final_options:
         _opt['gaps_detected'] = _opt_gaps
+
+    # Quality log: per-option scores
+    for _qi, _qo in enumerate(final_options):
+        _ts = _qo.get('target_scores', {})
+        quality_logger.info(json.dumps({
+            "metric": "candidate_scores",
+            "user": user_id[:8],
+            "path": "options",
+            "idx": _qi,
+            "target_composite": round(_ts.get('composite_score') or 0, 3),
+            "formality": round(_ts.get('avg_formality_score') or 0, 3),
+            "vibe": round(_ts.get('avg_vibe_score') or 0, 3),
+            "palette": round(_ts.get('avg_palette_score') or 0, 3),
+            "weather": round(_ts.get('avg_weather_score') or 0, 3),
+            "profile": round(_ts.get('avg_profile_score') or 0, 3),
+            "coherence": round(_ts.get('coherence_score') or 0, 3),
+            "llm_score": _qo.get('openai_score', 0),
+            "final_score": round(_qo.get('final_score', 0), 3),
+            "track": _qo.get('_outfit_track', 'separates'),
+        }))
 
     elapsed = time.time() - start_time
     logger.info(f"[USER:{user_id[:8]}] ✓ Returning {len(final_options)} outfit options in {elapsed:.2f}s")

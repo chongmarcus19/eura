@@ -6,13 +6,16 @@ Handles user interactions, intent classification, workflow execution, and respon
 import logging
 import asyncio
 import async_timeout
+import json
 import re
+import time
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 from pathlib import Path
 import sys
 import numpy as np
 import cv2
+from utils.perf import PerfTimer, perf_logger
 from PIL import Image
 import io
 
@@ -208,15 +211,17 @@ class MiraController:
             self.state.clear_flow()
             flow_was_expired = True
         
+        _req_perf_start = time.monotonic()
         try:
           async with async_timeout.timeout(90):
             # 1. Classify intents (pass flow context for better understanding)
-            intents = await classify_intents(
-                user_input=user_input,
-                conversation_history=self.state.conversation_history,
-                pending_clarification=self.state.pending_clarification,
-                current_flow=self.state.current_flow.value  # NEW: Pass flow state
-            )
+            with PerfTimer("intent_classification", user_id=self.user_id):
+                intents = await classify_intents(
+                    user_input=user_input,
+                    conversation_history=self.state.conversation_history,
+                    pending_clarification=self.state.pending_clarification,
+                    current_flow=self.state.current_flow.value  # NEW: Pass flow state
+                )
             
             # Handle clarification responses specially
             if intents and intents[0]['intent'] == 'clarification_response':
@@ -245,13 +250,14 @@ class MiraController:
             
             for intent_data in intents:
                 try:
-                    result = await self._execute_handler(
-                        intent=intent_data['intent'],
-                        params=intent_data.get('params', {}),
-                        user_input=user_input,
-                        context=execution_context
-                    )
-                    
+                    with PerfTimer("handler_execution", user_id=self.user_id, intent=intent_data['intent']):
+                        result = await self._execute_handler(
+                            intent=intent_data['intent'],
+                            params=intent_data.get('params', {}),
+                            user_input=user_input,
+                            context=execution_context
+                        )
+
                     responses.append(result)
                     execution_context[intent_data['intent']] = result
                     
@@ -267,12 +273,13 @@ class MiraController:
             if len(responses) == 1:
                 final_response = responses[0]['response']
             else:
-                final_response = await combine_responses(
-                    responses=responses,
-                    intents=intents,
-                    original_request=user_input,
-                    conversation_history=self.state.conversation_history
-                )
+                with PerfTimer("response_combination", user_id=self.user_id):
+                    final_response = await combine_responses(
+                        responses=responses,
+                        intents=intents,
+                        original_request=user_input,
+                        conversation_history=self.state.conversation_history
+                    )
             
             # 4. Update conversation history
             intent_names = [i['intent'] for i in intents]
@@ -312,7 +319,12 @@ class MiraController:
             if return_full_result:
                 return {'response': error_msg, 'data': None}
             return error_msg
-    
+        finally:
+            perf_logger.info(json.dumps({
+                "op": "process_request_total", "user": self.user_id[:8],
+                "ms": round((time.monotonic() - _req_perf_start) * 1000, 1),
+            }))
+
     # ============================================
     # TASTE LEDGER — Extraction, Injection, Outcome
     # ============================================
