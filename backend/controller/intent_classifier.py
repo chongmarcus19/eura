@@ -90,12 +90,16 @@ async def classify_intents(
     # Quick check for simple chat (saves OpenAI API call)
     chat_type = classify_chat_type(user_input)
     if chat_type != 'unknown':
-        logger.info(f"Fast-path classification: {chat_type}")
-        return [{
-            'intent': 'general_chat',
-            'params': {'chat_type': chat_type},
-            'priority': 1
-        }]
+        # Don't fast-path confirmations during active flows — they need LLM context
+        if chat_type == 'confirmation' and current_flow and current_flow != 'idle':
+            logger.info(f"Skipping fast-path for '{chat_type}' in active flow '{current_flow}'")
+        else:
+            logger.info(f"Fast-path classification: {chat_type}")
+            return [{
+                'intent': 'general_chat',
+                'params': {'chat_type': chat_type},
+                'priority': 1
+            }]
     
     # Build conversation context if provided
     context_str = ""
@@ -211,7 +215,7 @@ User's message: "{user_input}" """
 
     try:
         # Call OpenAI with the full classification prompt (taxonomy + user input)
-        client = OpenAIClient()
+        client = OpenAIClient(model="gpt-4o-mini")
         response = client.analyze_with_text(
             prompt=prompt,
             max_tokens=250,
@@ -219,24 +223,31 @@ User's message: "{user_input}" """
             system_message=system_msg,
         )
         
-        # Parse JSON response
-        response_text = response.get('response', '[]')
-        
-        # Extract JSON from markdown code blocks if present
-        if '```json' in response_text:
-            import re
-            json_match = re.search(r'```json\s*\n(.*?)\n```', response_text, re.DOTALL)
-            if json_match:
-                response_text = json_match.group(1)
-        elif '```' in response_text:
-            # Try plain code blocks
-            import re
-            json_match = re.search(r'```\s*\n(.*?)\n```', response_text, re.DOTALL)
-            if json_match:
-                response_text = json_match.group(1)
-        
-        # Parse JSON
-        intents = json.loads(response_text.strip())
+        # Parse JSON response — analyze_with_text returns the parsed JSON
+        # directly when the response is valid JSON (list or dict), or a dict
+        # with a 'response' key containing raw text when it's not.
+        if isinstance(response, list):
+            # Already parsed as JSON array — use directly
+            intents = response
+        elif isinstance(response, dict):
+            response_text = response.get('response', '[]')
+
+            # Extract JSON from markdown code blocks if present
+            if '```json' in response_text:
+                import re
+                json_match = re.search(r'```json\s*\n(.*?)\n```', response_text, re.DOTALL)
+                if json_match:
+                    response_text = json_match.group(1)
+            elif '```' in response_text:
+                import re
+                json_match = re.search(r'```\s*\n(.*?)\n```', response_text, re.DOTALL)
+                if json_match:
+                    response_text = json_match.group(1)
+
+            intents = json.loads(response_text.strip())
+        else:
+            logger.error(f"Unexpected response type: {type(response)}")
+            return [{'intent': 'unclear', 'params': {}, 'priority': 1}]
         
         # Validate structure
         if not isinstance(intents, list):

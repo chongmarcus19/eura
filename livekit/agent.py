@@ -55,7 +55,7 @@ if _sentry_dsn:
     sentry_sdk.init(
         dsn=_sentry_dsn,
         environment=os.getenv("SENTRY_ENVIRONMENT", "production"),
-        traces_sample_rate=0.5,
+        traces_sample_rate=float(os.getenv("SENTRY_TRACES_RATE", "0.2")),
     )
 
 # Setup logging
@@ -476,11 +476,27 @@ async def entrypoint(ctx: JobContext):
                                 mira_controller.set_frame(best_frame)
                             
                             print("🔄 Processing with MiraController...")
+                            # Lightweight pre-classification for filler message selection
+                            def _infer_filler_intent(text: str) -> str:
+                                t = text.lower()
+                                if any(kw in t for kw in ('outfit', 'wear', 'put together', 'dress me',
+                                                           'style me', 'what to wear', 'what should i')):
+                                    return 'generation'
+                                if any(kw in t for kw in ('rate', 'score', 'how do i look', 'what do you think',
+                                                           'thoughts on', 'does this work', 'does this look')):
+                                    return 'rating'
+                                if any(kw in t for kw in ('add', 'save to', 'put in closet', 'save this')):
+                                    return 'addition'
+                                if any(kw in t for kw in ('match', 'pair', 'complement', 'go with', 'what goes')):
+                                    return 'complementary'
+                                return 'default'
+
+                            filler_intent = _infer_filler_intent(user_text)
                             # Process request with latency-masking progress messages
                             with PerfTimer("process_request_voice", user_id=user_id):
                                 full_result = await run_with_progress(
                                     mira_controller.process_user_request(user_text, return_full_result=True),
-                                    intent="generation",
+                                    intent=filler_intent,
                                 )
                             print(f"✅ MiraController response received")
                             
@@ -613,7 +629,7 @@ async def entrypoint(ctx: JobContext):
                                                 total_sent = 0
                                                 for oi, outfit in enumerate(all_outfits):
                                                     items = outfit.get('items', []) or outfit.get('suggestions', [])
-                                                    compressed = _compress_items(items)
+                                                    compressed = await asyncio.to_thread(_compress_items, items)
                                                     if compressed:
                                                         sent = await _send_outfit(
                                                             compressed, outfit,
@@ -625,7 +641,7 @@ async def entrypoint(ctx: JobContext):
                                                 logger.info(f"✅ Sent {total} outfits ({total_sent} total items) to client")
                                             else:
                                                 # Single outfit
-                                                compressed = _compress_items(outfit_items)
+                                                compressed = await asyncio.to_thread(_compress_items, outfit_items)
                                                 logger.info(f"🎨 Sending outfit images to client ({len(compressed)} items)")
                                                 await _send_outfit(compressed, outfit_data)
                                                 logger.info(f"✅ Sent {len(compressed)} items to client")
@@ -692,7 +708,7 @@ async def entrypoint(ctx: JobContext):
                     try:
                         # Convert frame to RGBA buffer first
                         rgba_buffer = frame.convert(rtc.VideoBufferType.RGBA)
-                        
+
                         # Convert to numpy array - use data property
                         width = frame.width
                         height = frame.height
@@ -701,29 +717,23 @@ async def entrypoint(ctx: JobContext):
                         if frame_count <= 60 or frame_count % 300 == 0:
                             logger.info(f"📐 Frame {frame_count}: Incoming resolution {width}x{height}")
 
-                        # Get raw bytes from buffer
-                        rgba_data = np.frombuffer(rgba_buffer.data, dtype=np.uint8)
-                        
-                        # Reshape to image dimensions (height, width, 4 channels)
-                        rgb_frame = rgba_data.reshape((height, width, 4))
-                        
-                        # Convert RGBA to RGB (remove alpha channel)
-                        rgb_frame = rgb_frame[:, :, :3]
-                        
+                        # Get raw bytes from buffer — must happen here (buffer ref is not thread-safe)
+                        rgba_raw = bytes(rgba_buffer.data)
+
                     except Exception as conv_error:
                         logger.error(f"❌ Frame conversion error: {conv_error}")
                         continue
-                    
-                    # Convert to PIL Image
-                    img = Image.fromarray(rgb_frame.astype('uint8'), 'RGB')
-                    
-                    # Resize to reduce size (max 1440p in any orientation)
-                    img.thumbnail((2560, 2560), Image.Resampling.LANCZOS)
 
-                    # Encode as JPEG with high quality
-                    buffer = io.BytesIO()
-                    img.save(buffer, format='JPEG', quality=92)
-                    frame_bytes = buffer.getvalue()
+                    def _convert_frame_sync(rgba_raw, width, height):
+                        rgba_data = np.frombuffer(rgba_raw, dtype=np.uint8)
+                        rgb_frame = rgba_data.reshape((height, width, 4))[:, :, :3]
+                        img = Image.fromarray(rgb_frame.astype('uint8'), 'RGB')
+                        img.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+                        buf = io.BytesIO()
+                        img.save(buf, format='JPEG', quality=92)
+                        return buf.getvalue()
+
+                    frame_bytes = await asyncio.to_thread(_convert_frame_sync, rgba_raw, width, height)
                     
                     # Update latest frame and rolling buffer
                     latest_frame = frame_bytes
@@ -842,14 +852,6 @@ async def entrypoint(ctx: JobContext):
             data, reliable=True, topic="mira_data"
         )
 
-    async def _get_user_items():
-        """Fetch existing closet items for cross-session dedup."""
-        return mira_controller.db.get_user_items(
-            user_id=user_id,
-            lifecycle_states=["ACTIVE"],
-            include_embeddings=True,
-        )
-
     async def _warmup_cv_models():
         """Pre-load FASHN segmentor + FashionCLIP so first auto-capture is fast."""
         nonlocal _cv_warmup_in_progress
@@ -920,12 +922,15 @@ async def entrypoint(ctx: JobContext):
                         intent="addition",
                     )
                     
-                    item_name = result.get('display_name', 'item')
-                    item_color = result.get('color', '')
-                    
-                    response = f"Perfect! I've added the {item_color} {item_name} to your closet."
-                    await say(response)
-                    logger.info(f"✅ Added to closet: {item_name} (ID: {result['item_id']})")
+                    if result.get('error'):
+                        await say(result.get('response', "Sorry, I couldn't process that image."))
+                        logger.warning(f"⚠️ Upload failed: {result.get('error')}")
+                    else:
+                        item_name = result.get('display_name', 'item')
+                        item_color = result.get('color', '')
+                        response = f"Perfect! I've added the {item_color} {item_name} to your closet."
+                        await say(response)
+                        logger.info(f"✅ Added to closet: {item_name} (ID: {result['item_id']})")
                     
                 except Exception as e:
                     logger.error(f"❌ Failed to add item: {e}")

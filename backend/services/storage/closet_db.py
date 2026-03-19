@@ -102,21 +102,21 @@ class ClosetDatabase:
             # Health check: detect connections killed by Railway's proxy
             if conn.closed:
                 pool.putconn(conn, close=True)
-                conn = pool.getconn()
+                conn = self._getconn_with_timeout(pool, timeout=5.0)
             else:
                 try:
                     conn.cursor().execute("SELECT 1")
                     conn.commit()
                 except Exception:
                     pool.putconn(conn, close=True)
-                    conn = pool.getconn()
+                    conn = self._getconn_with_timeout(pool, timeout=5.0)
         except Exception:
             # If health check itself fails, try once more with a fresh connection
             try:
                 pool.putconn(conn, close=True)
             except Exception:
                 pass
-            conn = pool.getconn()
+            conn = self._getconn_with_timeout(pool, timeout=5.0)
         try:
             yield conn
             conn.commit()
@@ -639,6 +639,15 @@ class ClosetDatabase:
                 )
             return {str(row["item_id"]): dict(row) for row in cursor.fetchall()}
     
+    def count_active_items(self, user_id: str) -> int:
+        """Return count of active closet items without loading row data."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT COUNT(*) AS cnt FROM closet_items "
+                "WHERE user_id = %s AND lifecycle_state = 'ACTIVE'", (user_id,))
+            return cursor.fetchone()['cnt'] or 0
+
     def get_user_items(self, user_id: str,
                           lifecycle_states: List[str] = None,
                           category: str = None,

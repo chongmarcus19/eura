@@ -310,11 +310,6 @@ class RateLimiter:
                 "SELECT pg_advisory_xact_lock(hashtext(%s))", (key,)
             )
 
-            # Clean old buckets
-            cursor.execute(
-                "DELETE FROM rate_limit_buckets WHERE key = %s AND bucket_ts < %s",
-                (key, window_start),
-            )
             # Count current hits
             cursor.execute(
                 "SELECT COALESCE(SUM(hit_count), 0) AS total "
@@ -341,6 +336,15 @@ class RateLimiter:
                 "SET hit_count = rate_limit_buckets.hit_count + 1",
                 (key, bucket_ts),
             )
+
+            # Probabilistic cleanup: ~10% of allowed requests purge old buckets.
+            # Avoids serialized DELETE on every call (especially under burst).
+            import random
+            if random.random() < 0.1:
+                cursor.execute(
+                    "DELETE FROM rate_limit_buckets WHERE key = %s AND bucket_ts < %s",
+                    (key, window_start),
+                )
 
             remaining = max(0, limit - current_count - 1)
             return False, remaining, window_seconds

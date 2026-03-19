@@ -363,10 +363,10 @@ def test_extraction_skips_short_conversation():
     ctrl.db = MagicMock()
     ctrl.llm_client = MagicMock()
 
-    ctrl._extract_taste_signals = MiraController._extract_taste_signals.__get__(ctrl)
+    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
 
     asyncio.get_event_loop().run_until_complete(
-        ctrl._extract_taste_signals(
+        ctrl._extract_signals_and_memories(
             user_input='hi',
             response='hey',
             intents=['general_chat'],
@@ -391,10 +391,10 @@ def test_extraction_skips_non_style_intents():
     ctrl.db = MagicMock()
     ctrl.llm_client = MagicMock()
 
-    ctrl._extract_taste_signals = MiraController._extract_taste_signals.__get__(ctrl)
+    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
 
     asyncio.get_event_loop().run_until_complete(
-        ctrl._extract_taste_signals(
+        ctrl._extract_signals_and_memories(
             user_input='thanks',
             response='sure',
             intents=['general_chat', 'small_talk'],
@@ -417,14 +417,17 @@ def test_extraction_runs_for_style_intent():
     ]
     ctrl.db = MagicMock()
     ctrl.llm_client = MagicMock()
-    ctrl.llm_client.analyze_with_text.return_value = {'color_preferences': {'avoids': ['pastels']}}
+    ctrl.llm_client.analyze_with_text.return_value = {
+        'taste_signals': {'color_preferences': {'avoids': ['pastels']}},
+        'memories': [],
+    }
     ctrl.user_id = 'test-user'
     ctrl._extraction_turn_counter = 2  # So counter becomes 3, and 3 % 3 == 0 (passes debounce)
 
-    ctrl._extract_taste_signals = MiraController._extract_taste_signals.__get__(ctrl)
+    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
 
     asyncio.get_event_loop().run_until_complete(
-        ctrl._extract_taste_signals(
+        ctrl._extract_signals_and_memories(
             user_input='hate pastels too',
             response='noted',
             intents=['fashion_question'],
@@ -450,12 +453,13 @@ def test_extraction_handles_llm_failure_gracefully():
     ctrl.llm_client = MagicMock()
     ctrl.llm_client.analyze_with_text.side_effect = RuntimeError("LLM down")
     ctrl.user_id = 'test-user'
+    ctrl._extraction_turn_counter = 2  # becomes 3, passes debounce
 
-    ctrl._extract_taste_signals = MiraController._extract_taste_signals.__get__(ctrl)
+    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
 
     # Should NOT raise
     asyncio.get_event_loop().run_until_complete(
-        ctrl._extract_taste_signals(
+        ctrl._extract_signals_and_memories(
             user_input='and olive',
             response='great',
             intents=['fashion_question'],
@@ -1144,8 +1148,11 @@ def test_extraction_drops_malformed_dict_fields():
 
     # LLM returns color_preferences as string (malformed) + valid style_notes
     ctrl.llm_client.analyze_with_text = MagicMock(return_value={
-        'color_preferences': 'red',  # Should be dict, not string
-        'style_notes': 'likes minimalism',  # Valid scalar
+        'taste_signals': {
+            'color_preferences': 'red',  # Should be dict, not string
+            'style_notes': 'likes minimalism',  # Valid scalar
+        },
+        'memories': [],
     })
 
     ctrl.state.conversation_history = [
@@ -1153,10 +1160,10 @@ def test_extraction_drops_malformed_dict_fields():
         {'user': 'And minimalism', 'mira': 'Got it'},
     ]
 
-    ctrl._extract_taste_signals = MiraController._extract_taste_signals.__get__(ctrl)
+    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
 
     asyncio.get_event_loop().run_until_complete(
-        ctrl._extract_taste_signals("test input", "test response", ['fashion_question'])
+        ctrl._extract_signals_and_memories("test input", "test response", ['fashion_question'])
     )
 
     # upsert should be called, but without color_preferences (it was malformed)
@@ -1387,23 +1394,23 @@ def test_extraction_debounces_every_3_turns():
         {'user': 'q2', 'mira': 'a2'},
     ]
 
-    ctrl._extract_taste_signals = MiraController._extract_taste_signals.__get__(ctrl)
+    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
 
     # Turn 1: counter becomes 1, 1 % 3 != 0, skipped
     asyncio.get_event_loop().run_until_complete(
-        ctrl._extract_taste_signals("t1", "r1", ['fashion_question'])
+        ctrl._extract_signals_and_memories("t1", "r1", ['fashion_question'])
     )
     ctrl.llm_client.analyze_with_text.assert_not_called()
 
     # Turn 2: counter becomes 2, 2 % 3 != 0, skipped
     asyncio.get_event_loop().run_until_complete(
-        ctrl._extract_taste_signals("t2", "r2", ['fashion_question'])
+        ctrl._extract_signals_and_memories("t2", "r2", ['fashion_question'])
     )
     ctrl.llm_client.analyze_with_text.assert_not_called()
 
     # Turn 3: counter becomes 3, 3 % 3 == 0, fires
     asyncio.get_event_loop().run_until_complete(
-        ctrl._extract_taste_signals("t3", "r3", ['fashion_question'])
+        ctrl._extract_signals_and_memories("t3", "r3", ['fashion_question'])
     )
     ctrl.llm_client.analyze_with_text.assert_called_once()
 

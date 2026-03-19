@@ -61,8 +61,7 @@ gap_cache = LRUCacheTTL(max_items=200, ttl_seconds=3600)
 # ---------------------------------------------------------------------------
 
 def _get_closet_count(user_id: str) -> int:
-    items = db.get_user_items(user_id)
-    return len(items)
+    return db.count_active_items(user_id)
 
 
 def _load_user_context(user_id: str):

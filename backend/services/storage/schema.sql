@@ -426,7 +426,7 @@ CREATE TABLE IF NOT EXISTS outfit_generations (
     generation_context JSONB DEFAULT '{}',       -- {occasion, weather, anchor_item, etc}
     outfit_metadata JSONB DEFAULT '{}',          -- {formality, color_harmony_score, etc}
     shown_at TIMESTAMP DEFAULT NOW(),
-    user_action VARCHAR(50) CHECK (user_action IS NULL OR user_action IN ('saved', 'dismissed', 'ignored', 'worn')),
+    user_action VARCHAR(50) CHECK (user_action IS NULL OR user_action IN ('saved', 'dismissed', 'ignored', 'worn', 'regenerated', 'item_swapped')),
     action_at TIMESTAMP,                         -- When user took action
     saved_outfit_id UUID,                        -- Links to saved outfit if applicable
 
@@ -510,6 +510,137 @@ CREATE INDEX IF NOT EXISTS idx_gap_resolution_type
     ON gap_resolution_events(resolution_type);
 CREATE INDEX IF NOT EXISTS idx_gap_resolution_category 
     ON gap_resolution_events(gap_category);
+
+-- ============================================
+-- BRANDS TABLE (Migration 012)
+-- ============================================
+CREATE TABLE IF NOT EXISTS brands (
+    brand_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name VARCHAR(100) NOT NULL UNIQUE,
+    name_lower VARCHAR(100) NOT NULL UNIQUE,
+    logo_url TEXT,
+    category VARCHAR(50),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_brands_name_lower ON brands(name_lower);
+
+-- Seed known brands
+INSERT INTO brands (name, name_lower, category) VALUES
+    ('Nike', 'nike', 'sportswear'),
+    ('Adidas', 'adidas', 'sportswear'),
+    ('Uniqlo', 'uniqlo', 'fast-fashion'),
+    ('Levi''s', 'levi''s', 'denim'),
+    ('Calvin Klein', 'calvin klein', 'contemporary'),
+    ('H&M', 'h&m', 'fast-fashion'),
+    ('Zara', 'zara', 'fast-fashion'),
+    ('Gap', 'gap', 'casual'),
+    ('Old Navy', 'old navy', 'casual'),
+    ('Banana Republic', 'banana republic', 'business-casual'),
+    ('J.Crew', 'j.crew', 'preppy'),
+    ('Champion', 'champion', 'sportswear'),
+    ('Converse', 'converse', 'footwear'),
+    ('Vans', 'vans', 'streetwear'),
+    ('Puma', 'puma', 'sportswear'),
+    ('Reebok', 'reebok', 'sportswear'),
+    ('Under Armour', 'under armour', 'sportswear'),
+    ('The North Face', 'the north face', 'outdoor'),
+    ('Ralph Lauren', 'ralph lauren', 'classic'),
+    ('Tommy Hilfiger', 'tommy hilfiger', 'classic'),
+    ('Carhartt', 'carhartt', 'workwear'),
+    ('New Balance', 'new balance', 'footwear'),
+    ('ASOS', 'asos', 'fast-fashion'),
+    ('Shein', 'shein', 'fast-fashion'),
+    ('Gucci', 'gucci', 'luxury'),
+    ('Louis Vuitton', 'louis vuitton', 'luxury'),
+    ('Prada', 'prada', 'luxury'),
+    ('Balenciaga', 'balenciaga', 'luxury'),
+    ('Acne Studios', 'acne studios', 'contemporary'),
+    ('COS', 'cos', 'minimalist'),
+    ('Patagonia', 'patagonia', 'outdoor'),
+    ('Everlane', 'everlane', 'minimalist'),
+    ('Abercrombie & Fitch', 'abercrombie & fitch', 'casual'),
+    ('Mango', 'mango', 'fast-fashion'),
+    ('AllSaints', 'allsaints', 'contemporary'),
+    ('Theory', 'theory', 'contemporary'),
+    ('Stussy', 'stussy', 'streetwear'),
+    ('Supreme', 'supreme', 'streetwear'),
+    ('Off-White', 'off-white', 'luxury'),
+    ('Versace', 'versace', 'luxury')
+ON CONFLICT (name_lower) DO NOTHING;
+
+-- Per-user favorite brands
+CREATE TABLE IF NOT EXISTS user_favorite_brands (
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    brand_id UUID NOT NULL REFERENCES brands(brand_id) ON DELETE CASCADE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, brand_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_fav_brands_user ON user_favorite_brands(user_id);
+
+-- ============================================
+-- USER MEMORIES TABLE (Migration 013)
+-- ============================================
+CREATE TABLE IF NOT EXISTS user_memories (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    memory_type VARCHAR(50) NOT NULL
+        CHECK (memory_type IN ('preference', 'event', 'feedback', 'fact')),
+    content TEXT NOT NULL,
+    source VARCHAR(50) NOT NULL
+        CHECK (source IN ('conversation', 'fit_prompt', 'rejection_pattern', 'explicit', 'onboarding')),
+    confidence FLOAT DEFAULT 1.0,
+    metadata JSONB,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_memories_user ON user_memories(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_memories_type ON user_memories(user_id, memory_type);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_memories_dedup
+    ON user_memories(user_id, memory_type, md5(content));
+
+-- ============================================
+-- RATE LIMIT BUCKETS TABLE (Migration 014)
+-- ============================================
+CREATE TABLE IF NOT EXISTS rate_limit_buckets (
+    key        TEXT NOT NULL,
+    bucket_ts  TIMESTAMPTZ NOT NULL,
+    hit_count  INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (key, bucket_ts)
+);
+
+-- ============================================
+-- DAILY SNAPS TABLE (Migration 015)
+-- ============================================
+CREATE TABLE IF NOT EXISTS daily_snaps (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    items_added INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_snaps_user_created ON daily_snaps(user_id, created_at DESC);
+
+-- ============================================
+-- OUTFIT DETAIL IMAGE (Migration 016)
+-- ============================================
+ALTER TABLE outfits ADD COLUMN IF NOT EXISTS detail_image BYTEA;
+
+-- ============================================
+-- CLOSET ITEM TAGS (Migration 019)
+-- ============================================
+ALTER TABLE closet_items ADD COLUMN IF NOT EXISTS tags TEXT[] DEFAULT '{}';
+CREATE INDEX IF NOT EXISTS idx_closet_items_tags ON closet_items USING GIN (tags);
+
+-- ============================================
+-- CLOSET COMPOSITE INDEXES (Migration 021)
+-- ============================================
+CREATE INDEX IF NOT EXISTS idx_closet_items_user_category
+    ON closet_items(user_id, category);
+CREATE INDEX IF NOT EXISTS idx_closet_items_user_created
+    ON closet_items(user_id, created_at DESC);
 
 -- ============================================
 -- VECTOR SIMILARITY SEARCH INDEXES

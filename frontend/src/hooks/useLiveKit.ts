@@ -130,6 +130,7 @@ export function useLiveKit(): UseLiveKitReturn {
   const [currentOutfit, setCurrentOutfit] = useState<OutfitItem[] | null>(null);
   const [outfitBuffer, setOutfitBuffer] = useState<OutfitItem[]>([]);
   const [expectedItemCount, setExpectedItemCount] = useState(0);
+  const expectedItemCountRef = useRef(0);
   const [isOutfitLoading, setIsOutfitLoading] = useState(false);
   const [outfitLoadingTimedOut, setOutfitLoadingTimedOut] = useState(false);
   const outfitLoadingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -416,6 +417,7 @@ export function useLiveKit(): UseLiveKitReturn {
               totalOutfitsRef.current = 1;
               setOutfitGroups(null);
               setExpectedItemCount(data.total_items);
+              expectedItemCountRef.current = data.total_items;
               setOutfitBuffer([]);
               setIsOutfitLoading(true);
               setOutfitLoadingTimedOut(false);
@@ -496,10 +498,11 @@ export function useLiveKit(): UseLiveKitReturn {
               // Single outfit — existing behavior
               setOutfitBuffer(prev => {
                 const newBuffer = [...prev, item];
-                if (newBuffer.length === data.total) {
+                if (expectedItemCountRef.current > 0 && newBuffer.length >= expectedItemCountRef.current) {
                   setCurrentOutfit(newBuffer);
                   setOutfitBuffer([]);
                   setExpectedItemCount(0);
+                  expectedItemCountRef.current = 0;
                   setIsOutfitLoading(false);
                   if (outfitLoadingTimeoutRef.current) {
                     clearTimeout(outfitLoadingTimeoutRef.current);

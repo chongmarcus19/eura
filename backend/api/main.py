@@ -36,7 +36,7 @@ if _sentry_dsn:
     sentry_sdk.init(
         dsn=_sentry_dsn,
         environment=os.getenv("SENTRY_ENVIRONMENT", "production"),
-        traces_sample_rate=0.5,
+        traces_sample_rate=float(os.getenv("SENTRY_TRACES_RATE", "0.2")),
         send_default_pii=False,
     )
     logger.info("Sentry error monitoring enabled")
@@ -119,6 +119,7 @@ async def lifespan(app: FastAPI):
                 '018_outfit_items_fk_cascade.sql',
                 '019_add_closet_item_tags.sql',
                 '020_expand_outfit_action_check.sql',
+                '021_add_closet_composite_indexes.sql',
             ]
             
             with db.get_connection() as conn:

@@ -14,7 +14,6 @@ import os
 from pathlib import Path
 import sys
 import re
-import psycopg2.errors
 from pydantic import BaseModel
 
 _TAG_PATTERN = re.compile(r'^[a-z0-9 \-]{1,32}$')
@@ -916,21 +915,52 @@ async def delete_item(
             detail="Access denied"
         )
 
-    try:
-        deleted = db.delete_item(item_id, user_id=current_user["user_id"])
-    except psycopg2.errors.ForeignKeyViolation:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="This item is used in one or more outfits. Remove it from those outfits first, or archive it instead.",
-            headers={"X-Error-Code": "ITEM_IN_USE"}
-        )
+    # Single transaction: check affected outfits, delete item (CASCADE), prune empty outfits
+    affected_outfits = []
+    empty_count = 0
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
 
-    if not deleted:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Item not found or already deleted",
-            headers={"X-Error-Code": "ITEM_NOT_FOUND"}
+        # 1. Check which outfits reference this item
+        cursor.execute(
+            "SELECT o.outfit_id, o.name FROM outfit_items oi "
+            "JOIN outfits o ON o.outfit_id = oi.outfit_id "
+            "WHERE oi.item_id = %s AND o.user_id = %s",
+            (item_id, current_user["user_id"])
         )
+        affected_outfits = cursor.fetchall()
+
+        if affected_outfits:
+            logger.info(
+                f"Item {item_id[:8]} referenced by {len(affected_outfits)} outfit(s) — "
+                f"CASCADE will remove references: {[str(o['outfit_id'])[:8] for o in affected_outfits]}"
+            )
+
+        # 2. Delete the item (CASCADE removes outfit_items references)
+        cursor.execute(
+            "DELETE FROM closet_items WHERE item_id = %s AND user_id = %s",
+            (item_id, current_user["user_id"])
+        )
+        deleted = cursor.rowcount > 0
+
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Item not found or already deleted",
+                headers={"X-Error-Code": "ITEM_NOT_FOUND"}
+            )
+
+        # 3. Prune outfits that are now empty (0 items remaining)
+        if affected_outfits:
+            cursor.execute(
+                "DELETE FROM outfits WHERE user_id = %s "
+                "AND outfit_id NOT IN (SELECT DISTINCT outfit_id FROM outfit_items) "
+                "AND outfit_id = ANY(%s)",
+                (current_user["user_id"], [o['outfit_id'] for o in affected_outfits])
+            )
+            empty_count = cursor.rowcount
+            if empty_count > 0:
+                logger.info(f"Pruned {empty_count} empty outfit(s) after item deletion")
 
     # Invalidate caches immediately after mutation commits
     bump_closet_version(current_user["user_id"])
@@ -940,6 +970,7 @@ async def delete_item(
 
     return {
         "success": True,
+        "data": {"affected_outfits": len(affected_outfits)} if affected_outfits else None,
         "message": "Item deleted successfully"
     }
 

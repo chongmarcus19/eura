@@ -122,7 +122,6 @@ class MiraController:
 
         # User memory (persistent cross-session)
         self._memory_model = UserMemoryModel(db=self.db)
-        self._memory_turn_counter: int = 0
 
         session_preview = self.state.session_id[:8] if self.state.session_id else "unknown"
         logger.info(f"Initialized MiraController for user {user_id[:8]}... session {session_preview}...")
@@ -286,14 +285,10 @@ class MiraController:
             self.state.add_to_history(user_input, final_response, intent_names)
 
             # 5. Extract taste signals and memories (non-blocking, fire-and-forget)
-            asyncio.create_task(self._extract_taste_signals(
+            asyncio.create_task(self._extract_signals_and_memories(
                 user_input=user_input,
                 response=final_response,
                 intents=intent_names,
-            ))
-            asyncio.create_task(self._extract_memories(
-                user_input=user_input,
-                response=final_response,
             ))
 
             logger.info(f"Response: {final_response[:100]}...")
@@ -307,7 +302,7 @@ class MiraController:
             
             return final_response
             
-        except TimeoutError:
+        except (asyncio.TimeoutError, TimeoutError):
             logger.error("process_user_request timed out after 90s")
             timeout_msg = "Sorry, I'm having trouble right now — can you try that again?"
             if return_full_result:
@@ -374,11 +369,11 @@ class MiraController:
         self._taste_context_loaded_at = now
         return self._taste_context_cache
 
-    async def _extract_taste_signals(self, user_input: str, response: str, intents: list):
-        """Extract style preferences from conversation and persist to user_style_dna.
+    async def _extract_signals_and_memories(self, user_input: str, response: str, intents: list):
+        """Extract taste signals AND memories in a single LLM call.
 
-        Only runs when conversation has >= 2 turns (enough signal).
-        Uses lightweight GPT-4o-mini extraction prompt.
+        Unified from separate _extract_taste_signals + _extract_memories.
+        Runs every 3 style-relevant turns. Uses GPT-4o-mini.
         Non-blocking — failure doesn't affect user response.
         """
         try:
@@ -390,7 +385,7 @@ class MiraController:
             if all(i in non_style_intents for i in intents):
                 return
 
-            # Debounce: only extract every 3 style-relevant turns
+            # Unified debounce: every 3 style-relevant turns
             self._extraction_turn_counter += 1
             if self._extraction_turn_counter % 3 != 0:
                 return
@@ -402,119 +397,83 @@ class MiraController:
             ]), max_len=4000)
 
             extraction_prompt = (
-                "Given this conversation between a user and their fashion stylist, "
-                "extract style preferences that the USER EXPLICITLY STATED about their own taste.\n\n"
-                "RULES:\n"
-                "- ONLY extract preferences the user directly expressed "
+                "Given this conversation between a user and their fashion stylist Eura, "
+                "extract TWO things:\n\n"
+                "1. **taste_signals**: Style preferences the USER EXPLICITLY STATED.\n"
+                "   RULES:\n"
+                "   - ONLY extract preferences the user directly expressed "
                 '("I love earth tones", "I hate pastels", "I prefer relaxed fits").\n'
-                "- Do NOT infer preferences from occasion requests. "
+                "   - Do NOT infer preferences from occasion requests. "
                 '"Make me a work outfit" does NOT mean "prefers formal clothing."\n'
-                "- Do NOT infer preferences from what Eura suggested. "
-                "Only capture what the USER said about their own taste.\n"
-                "- If the user's statement contradicts a previously known preference, "
-                'note it as a replacement (e.g., "gravitates_toward" replaces, not appends).\n\n'
+                "   - Do NOT infer preferences from what Eura suggested.\n"
+                "   - If contradicting a previous preference, treat as replacement.\n\n"
+                "2. **memories**: Persistent facts worth remembering across sessions.\n"
+                "   Types:\n"
+                '   - "preference": Style preferences ("I love oversized fits")\n'
+                '   - "event": Upcoming events with dates ("My wedding is June 15th")\n'
+                '   - "fact": Personal facts relevant to styling ("I work in finance")\n'
+                '   - "feedback": Reaction to suggestions ("Too formal for me")\n'
+                "   Extract ONLY things the USER explicitly stated. Do NOT infer.\n\n"
                 f"CONVERSATION:\n{conversation_text}\n\n"
-                "Return JSON with ONLY fields that have EXPLICIT evidence from the user's "
-                "own words (omit fields with no signal):\n"
+                "Return JSON:\n"
                 "{\n"
-                '  "color_preferences": {"gravitates_toward": [...], "avoids": [...]},\n'
-                '  "silhouette_preferences": [...],\n'
-                '  "dislikes_constraints": {"items": [...], "attributes": [...], "stated_reasons": {}},\n'
-                '  "formality_range": {"low": "...", "high": "..."},\n'
-                '  "style_notes": "one-sentence summary of any new preference discovered"\n'
+                '  "taste_signals": {\n'
+                '    "color_preferences": {"gravitates_toward": [...], "avoids": [...]},\n'
+                '    "silhouette_preferences": [...],\n'
+                '    "dislikes_constraints": {"items": [...], "attributes": [...], "stated_reasons": {}},\n'
+                '    "formality_range": {"low": "...", "high": "..."},\n'
+                '    "style_notes": "one-sentence summary"\n'
+                "  },\n"
+                '  "memories": [\n'
+                '    {"type": "preference|event|fact|feedback", "content": "...", '
+                '"metadata": {"event_date": "YYYY-MM-DD"}}\n'
+                "  ]\n"
                 "}\n\n"
-                "If no explicit preferences were stated by the user, return {}."
+                "Omit taste_signals fields with no evidence. "
+                "metadata.event_date is ONLY for event type with a specific date. "
+                "Return empty objects/arrays if no signal found."
             )
 
             result = await asyncio.to_thread(
                 self.llm_client.analyze_with_text,
                 prompt=extraction_prompt,
-                max_tokens=300,
+                max_tokens=500,
                 temperature=0.2,
                 model="gpt-4o-mini",
                 response_format={"type": "json_object"},
             )
 
-            extracted = result if isinstance(result, dict) else {}
-            extracted = {k: v for k, v in extracted.items() if v}
-
-            # Validate expected shape — JSONB || requires dict operands
-            _DICT_FIELDS = {'color_preferences', 'dislikes_constraints', 'formality_range'}
-            for field in _DICT_FIELDS:
-                if field in extracted and not isinstance(extracted[field], dict):
-                    logger.warning(f"Dropping malformed extraction field {field}: expected dict")
-                    del extracted[field]
-
-            if extracted:
-                self.db.upsert_taste_extraction(self.user_id, extracted)
-                # Invalidate cache so next prompt picks up new data
-                self._taste_context_cache = None
-                logger.info(
-                    f"Extracted taste signals for user {self.user_id[:8]}: "
-                    f"{list(extracted.keys())}"
-                )
-
-        except Exception as e:
-            logger.warning(f"Taste extraction failed (non-blocking): {e}")
-
-    async def _extract_memories(self, user_input: str, response: str):
-        """Extract persistent memories (preferences, events, facts) from conversation.
-
-        Runs every 2 style-relevant turns. Uses GPT-4o-mini for lightweight extraction.
-        Non-blocking — failure doesn't affect user response.
-        """
-        try:
-            if len(self.state.conversation_history) < 2:
+            if not isinstance(result, dict):
                 return
 
-            # Debounce: only extract every 2 turns
-            self._memory_turn_counter += 1
-            if self._memory_turn_counter % 2 != 0:
-                return
+            # --- Process taste signals ---
+            taste = result.get("taste_signals", {})
+            if isinstance(taste, dict):
+                taste = {k: v for k, v in taste.items() if v}
 
-            recent_history = self.state.conversation_history[-3:]
-            conversation_text = sanitize_for_prompt("\n".join([
-                f"User: {ex['user']}\nEura: {ex['mira']}"
-                for ex in recent_history
-            ]), max_len=4000)
+                _DICT_FIELDS = {'color_preferences', 'dislikes_constraints', 'formality_range'}
+                for field in _DICT_FIELDS:
+                    if field in taste and not isinstance(taste[field], dict):
+                        logger.warning(f"Dropping malformed extraction field {field}: expected dict")
+                        del taste[field]
 
-            extraction_prompt = (
-                "Given this conversation between a user and their fashion stylist Eura, "
-                "extract MEMORIES worth remembering across sessions.\n\n"
-                "Extract ONLY things the USER explicitly stated. Do NOT infer.\n\n"
-                "Memory types:\n"
-                '- "preference": Style preferences ("I love oversized fits", "I never wear yellow")\n'
-                '- "event": Upcoming events with dates ("My wedding is June 15th", "Job interview next Monday")\n'
-                '- "fact": Personal facts relevant to styling ("I\'m 5\'8", "I work in finance", "I live in NYC")\n'
-                '- "feedback": Reaction to Eura\'s suggestions ("I liked that outfit", "Too formal for me")\n\n'
-                f"CONVERSATION:\n{conversation_text}\n\n"
-                'Return a JSON object with a "memories" array (empty array if none):\n'
-                '{"memories": [{"type": "preference|event|fact|feedback", "content": "...", '
-                '"metadata": {"event_date": "YYYY-MM-DD"}}]}\n\n'
-                "metadata.event_date is ONLY for event type when a specific date is mentioned. "
-                "Omit metadata otherwise. Keep content concise (one sentence max)."
-            )
+                if taste:
+                    self.db.upsert_taste_extraction(self.user_id, taste)
+                    self._taste_context_cache = None
+                    logger.info(
+                        f"Extracted taste signals for user {self.user_id[:8]}: "
+                        f"{list(taste.keys())}"
+                    )
 
-            result = await asyncio.to_thread(
-                self.llm_client.analyze_with_text,
-                prompt=extraction_prompt,
-                max_tokens=400,
-                temperature=0.1,
-                model="gpt-4o-mini",
-                response_format={"type": "json_object"},
-            )
+            # --- Process memories ---
+            memories_raw = result.get("memories", [])
+            if isinstance(memories_raw, dict):
+                memories_raw = []
+            elif not isinstance(memories_raw, list):
+                memories_raw = []
 
-            # Handle both {"memories": [...]} and [...] shapes
-            if isinstance(result, dict):
-                memories = result.get("memories", result.get("items", []))
-                if isinstance(memories, dict):
-                    memories = []
-            elif isinstance(result, list):
-                memories = result
-            else:
-                memories = []
-
-            for mem in memories:
+            saved_count = 0
+            for mem in memories_raw:
                 if not isinstance(mem, dict):
                     continue
                 mem_type = mem.get("type", "")
@@ -532,18 +491,18 @@ class MiraController:
                         confidence=0.8,
                         metadata=metadata,
                     )
+                    saved_count += 1
                 except Exception as e:
                     logger.warning(f"Failed to save memory: {e}")
 
-            if memories:
-                # Invalidate cache so next prompt picks up new memories
+            if saved_count:
                 self._taste_context_cache = None
                 logger.info(
-                    f"Extracted {len(memories)} memories for user {self.user_id[:8]}"
+                    f"Extracted {saved_count} memories for user {self.user_id[:8]}"
                 )
 
         except Exception as e:
-            logger.warning(f"Memory extraction failed (non-blocking): {e}")
+            logger.warning(f"Signals+memories extraction failed (non-blocking): {e}")
 
     def _check_outcome_signal(self, user_input: str) -> Optional[str]:
         """Check if user input is an outcome signal (wore/pass/save).
@@ -785,7 +744,13 @@ class MiraController:
                 processed_items = await self._process_worn_items_batched(image_bytes, batched_analysis)
             
             if not processed_items:
-                raise ValueError("Could not extract clothing item from image. Please try a clearer photo.")
+                return {
+                    'response': "I couldn't isolate the clothing item in that photo. "
+                                "Try holding it up against a plain background, or take "
+                                "the photo from a bit further back.",
+                    'data': None,
+                    'error': 'segmentation_failed'
+                }
             
             # Step 3: Save ALL items (for worn items, this includes top + pants)
             # Filter: Only allow tops, pants/bottoms, shoes, and accessories (hats, jewelry)
@@ -827,24 +792,33 @@ class MiraController:
                 with open(item['display_path'], 'rb') as f:
                     display_image_data = f.read()
 
-                # Save to database
+                # Save to database (single retry for transient DB errors)
                 _cat = item['semantics'].get('base_category', 'unknown')
                 _sub = item['semantics'].get('base_type', 'unknown')
                 _, _taxo_sub = classify_clothing_item(_sub)
-                item_id = self.db.add_item(
-                    user_id=self.user_id,
-                    category=_cat,
-                    color=item['semantics'].get('color', 'unknown'),
-                    style=item['semantics'].get('style', 'casual'),
-                    season=item['semantics'].get('season', 'all-season'),
-                    material=item['semantics'].get('material', 'unknown'),
-                    image_data=image_data,
-                    display_image_data=display_image_data,
-                    image_embedding=item['image_embedding'],
-                    text_embedding=item['text_embedding'],
-                    semantic_data=item['semantics'],
-                    layer_position=derive_layer_position(_cat, _taxo_sub)
-                )
+                for attempt in range(2):
+                    try:
+                        item_id = self.db.add_item(
+                            user_id=self.user_id,
+                            category=_cat,
+                            color=item['semantics'].get('color', 'unknown'),
+                            style=item['semantics'].get('style', 'casual'),
+                            season=item['semantics'].get('season', 'all-season'),
+                            material=item['semantics'].get('material', 'unknown'),
+                            image_data=image_data,
+                            display_image_data=display_image_data,
+                            image_embedding=item['image_embedding'],
+                            text_embedding=item['text_embedding'],
+                            semantic_data=item['semantics'],
+                            layer_position=derive_layer_position(_cat, _taxo_sub)
+                        )
+                        break
+                    except Exception as e:
+                        if attempt == 0:
+                            logger.warning(f"DB insert retry after: {e}")
+                            await asyncio.sleep(0.5)
+                        else:
+                            raise
                 
                 display_name = item['semantics'].get('display_name', 'item')
                 logger.info(f"   ✅ Saved: {display_name} ({item_id})")
@@ -2273,12 +2247,15 @@ class MiraController:
         if 'multiple' in text_lower:
             return 3
 
-        # Bare plural: "make me outfits", "show me looks", "give me options",
-        # "lets make outfits", "let's create some looks"
-        if re.search(r'\b(?:outfits|looks|options|alternatives)\b', text_lower):
-            # Exclude false positives: "I like option B", "which options", "save the outfit options"
-            if not re.search(r'\b(?:which|like|save|pick|choose|select)\b.*\b(?:option|options)\b', text_lower):
-                return 3
+        # Bare plural with generation verb: "make me outfits", "show me looks",
+        # "give me options", "create some looks", "I want alternatives"
+        # Requires a generation/request verb to avoid false positives like
+        # "what are my options" or "I like these looks"
+        _GEN_VERBS = r'\b(?:make|create|generate|show|give|get|want|need|pick|find)\b'
+        _PLURAL_NOUNS = r'\b(?:outfits|looks|options|alternatives)\b'
+        if re.search(_GEN_VERBS + r'.*' + _PLURAL_NOUNS, text_lower) or \
+           re.search(_PLURAL_NOUNS + r'.*' + _GEN_VERBS, text_lower):
+            return 3
 
         return None
 
@@ -2311,9 +2288,15 @@ class MiraController:
             return today + timedelta(days=1)
 
         # "next [day]" or just "[day]" — find next occurrence
-        # Use word boundaries to avoid "wed" matching "wedding", "fri" matching "friend", etc.
+        # Full names match anywhere; abbreviations (3-4 chars) require scheduling
+        # context to avoid false positives ("I sat down" → Saturday, "sun is out" → Sunday)
+        _SCHED_CTX = r'(?:on|for|this|next|schedule|plan)\s+'
         for name, dow in day_names.items():
-            if re.search(r'\b' + re.escape(name) + r'\b', text_lower):
+            if len(name) <= 4:
+                pattern = _SCHED_CTX + re.escape(name) + r'\b'
+            else:
+                pattern = r'\b' + re.escape(name) + r'\b'
+            if re.search(pattern, text_lower):
                 days_ahead = dow - today.weekday()
                 if days_ahead <= 0:
                     days_ahead += 7
@@ -3045,11 +3028,15 @@ class MiraController:
             logger.info("Loading FashionCLIP model...")
             self.fashionclip_model, self.fashionclip_processor = load_fashionclip_model()
     
-    def _decode_frame(self, frame_bytes: bytes) -> np.ndarray:
-        """Convert stored frame bytes back to numpy array"""
+    @staticmethod
+    def _decode_frame_sync(frame_bytes: bytes) -> np.ndarray:
+        """Convert stored frame bytes back to numpy array (sync, CPU-bound)."""
         nparr = np.frombuffer(frame_bytes, np.uint8)
-        frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-        return frame
+        return cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+
+    async def _decode_frame(self, frame_bytes: bytes) -> np.ndarray:
+        """Convert stored frame bytes back to numpy array without blocking the event loop."""
+        return await asyncio.to_thread(self._decode_frame_sync, frame_bytes)
     
     async def _analyze_frame_batched(self, frame_bytes: bytes) -> Dict:
         """
@@ -3354,7 +3341,7 @@ Respond in JSON format:
             List of dicts with cutout, semantics, embeddings
         """
         try:
-            frame = self._decode_frame(frame_bytes)
+            frame = await self._decode_frame(frame_bytes)
 
             # Initialize FASHN segmentor if needed
             if self.clothing_segmentor is None:
@@ -3461,7 +3448,7 @@ Respond in JSON format:
         """
         try:
             # Decode frame from bytes
-            frame = self._decode_frame(frame_bytes)
+            frame = await self._decode_frame(frame_bytes)
             
             # 1. Initialize segmentor if needed
             if self.clothing_segmentor is None:
@@ -3578,7 +3565,7 @@ Respond in JSON format:
             List of dicts with backend_path, display_path, semantics, embeddings
         """
         try:
-            frame = self._decode_frame(frame_bytes)
+            frame = await self._decode_frame(frame_bytes)
 
             # Initialize FASHN segmentor if needed (same as worn path)
             if self.clothing_segmentor is None:
@@ -3745,7 +3732,7 @@ Respond in JSON format:
             import rembg
             from uuid import uuid4
 
-            frame = self._decode_frame(frame_bytes)
+            frame = await self._decode_frame(frame_bytes)
             frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             image_pil = Image.fromarray(frame_rgb)
             orig_w, orig_h = image_pil.size
@@ -3951,7 +3938,7 @@ Respond in JSON format:
             List of dicts with backend_path, display_path, semantics, embeddings
         """
         try:
-            frame = self._decode_frame(frame_bytes)
+            frame = await self._decode_frame(frame_bytes)
             
             # Initialize segmentor if needed
             if self.clothing_segmentor is None:

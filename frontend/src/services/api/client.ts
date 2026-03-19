@@ -171,7 +171,12 @@ async function request<T>(
               if (!ok) {
                 throw new ApiError('Session expired. Please log in again.', 401, 'AUTH_SESSION_EXPIRED');
               }
-              return getAccessToken()!;
+              const token = getAccessToken();
+              if (!token) {
+                await clearTokens();
+                throw new ApiError('Token refresh succeeded but token not persisted.', 401, 'AUTH_TOKEN_PERSIST_FAILED');
+              }
+              return token;
             } catch (e) {
               // Clear tokens before clearing the promise so concurrent awaiters
               // don't start a new refresh with already-cleared tokens.

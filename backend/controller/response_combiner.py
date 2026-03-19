@@ -108,7 +108,7 @@ You performed multiple actions and got these results:
 Combine these into ONE natural message. Respond with ONLY the combined message, nothing else:"""
 
     try:
-        client = OpenAIClient()
+        client = OpenAIClient(model="gpt-4o-mini")
         result = client.analyze_with_text(
             prompt=prompt,
             max_tokens=200,

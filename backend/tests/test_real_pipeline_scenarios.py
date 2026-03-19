@@ -726,23 +726,28 @@ class TestMemoryExtraction:
     """Test the memory extraction prompt and parsing logic."""
 
     def test_extraction_debounce(self):
-        """Memory extraction only runs every 2 turns."""
+        """Unified extraction only runs every 3 turns."""
         ctrl = _build_controller()
-        assert ctrl._memory_turn_counter == 0
+        assert ctrl._extraction_turn_counter == 0
 
-        # Turn 1: counter goes to 1, which is odd → skip
-        ctrl._memory_turn_counter += 1
-        should_extract_t1 = (ctrl._memory_turn_counter % 2 == 0)
+        # Turn 1: counter goes to 1, 1 % 3 != 0 → skip
+        ctrl._extraction_turn_counter += 1
+        should_extract_t1 = (ctrl._extraction_turn_counter % 3 == 0)
         assert should_extract_t1 is False
 
-        # Turn 2: counter goes to 2, which is even → extract
-        ctrl._memory_turn_counter += 1
-        should_extract_t2 = (ctrl._memory_turn_counter % 2 == 0)
-        assert should_extract_t2 is True
+        # Turn 2: counter goes to 2, 2 % 3 != 0 → skip
+        ctrl._extraction_turn_counter += 1
+        should_extract_t2 = (ctrl._extraction_turn_counter % 3 == 0)
+        assert should_extract_t2 is False
 
-        print(f"  INPUT:  Turn counter increments: 1, 2")
-        print(f"  OUTPUT: Turn 1 = skip, Turn 2 = extract")
-        print(f"  RESULT: PASS — Debounce works, extracts every 2 turns")
+        # Turn 3: counter goes to 3, 3 % 3 == 0 → extract
+        ctrl._extraction_turn_counter += 1
+        should_extract_t3 = (ctrl._extraction_turn_counter % 3 == 0)
+        assert should_extract_t3 is True
+
+        print(f"  INPUT:  Turn counter increments: 1, 2, 3")
+        print(f"  OUTPUT: Turn 1 = skip, Turn 2 = skip, Turn 3 = extract")
+        print(f"  RESULT: PASS — Debounce works, extracts every 3 turns")
 
     def test_extraction_parses_llm_response(self):
         """Simulate LLM returning extracted memories and verify parsing."""

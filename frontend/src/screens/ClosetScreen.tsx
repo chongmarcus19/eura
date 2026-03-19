@@ -271,18 +271,20 @@ export function ClosetScreen() {
           onPress: async () => {
             setIsDeletingItem(true);
             try {
-              await closetService.deleteItem(selectedItem.id);
+              const result = await closetService.deleteItem(selectedItem.id);
               setShowItemDetailDialog(false);
               setSelectedItem(null);
               await fetchItems();
-              Alert.alert('Success', 'Item deleted successfully');
+              const outfitCount = result?.affected_outfits ?? 0;
+              Alert.alert(
+                'Success',
+                outfitCount > 0
+                  ? `Item deleted. It was removed from ${outfitCount} outfit${outfitCount > 1 ? 's' : ''}.`
+                  : 'Item deleted successfully'
+              );
             } catch (err: any) {
               console.error('Error deleting item:', err);
-              if (err?.statusCode === 409) {
-                Alert.alert('Item In Use', err.message || 'This item is used in one or more outfits. Remove it from those outfits first, or archive it instead.');
-              } else {
-                Alert.alert('Error', 'Failed to delete item');
-              }
+              Alert.alert('Error', 'Failed to delete item');
             } finally {
               setIsDeletingItem(false);
             }

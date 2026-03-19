@@ -202,8 +202,9 @@ if VARIABILITY_SEED:
     logger.info(f"[VARIABILITY] Debug seed set: {VARIABILITY_SEED}")
 
 # TARGET MODEL: Used for target inference (Call #1) — the pipeline foundation.
-# Stronger model here because wrong targets cascade into bad outfits.
-OUTFIT_TARGET_MODEL = os.getenv('OUTFIT_TARGET_MODEL', 'gpt-4o')
+# Default gpt-4o-mini: validated for structured output at low temperature.
+# Override to gpt-4o via env var if target quality degrades.
+OUTFIT_TARGET_MODEL = os.getenv('OUTFIT_TARGET_MODEL', 'gpt-4o-mini')
 # SCORING MODEL: Used for batch scoring (Call #2) — cost-sensitive, many calls per generation.
 # Default gpt-4o-mini validated via regression harness (100% winner agreement with gpt-4o).
 OUTFIT_SCORING_MODEL = os.getenv('OUTFIT_SCORING_MODEL', 'gpt-4o-mini')
@@ -3327,7 +3328,7 @@ def build_gaps_detected(gap_slots: List[str], weather: str) -> List[Dict]:
 def create_outfit(
     user_id: str,
     user_prompt: str,
-    seed_items: List[str] = [],
+    seed_items: Optional[List[str]] = None,
     anchor: Optional[Dict] = None,
     top_n_candidates: int = 3,
     reference_images: Optional[List[Dict]] = None,
@@ -3377,6 +3378,7 @@ def create_outfit(
         - "Build an outfit around my grey hoodie"
         - "Make me an outfit like this reference"
     """
+    seed_items = seed_items or []
     import time
     start_time = time.time()
     
@@ -4544,7 +4546,7 @@ def create_outfit_options(
     user_id: str,
     user_prompt: str,
     num_options: int = 3,
-    seed_items: List[str] = [],
+    seed_items: Optional[List[str]] = None,
     filters: Optional[Dict] = None,
     user_profile: Optional[Dict] = None
 ) -> List[Dict]:
@@ -4579,9 +4581,10 @@ def create_outfit_options(
         - Batch scores all in 1 OpenAI call
         - Complexity: 2 OpenAI calls (same as create_outfit)
     """
+    seed_items = seed_items or []
     import time
     start_time = time.time()
-    
+
     # Input validation
     if not user_prompt or not isinstance(user_prompt, str):
         return [{'error': 'user_prompt is required and must be a string'}]

@@ -70,10 +70,11 @@ export async function updateItem(id: string, data: UpdateClothingItemRequest): P
 }
 
 /**
- * Delete a closet item
+ * Delete a closet item. Returns the number of outfits affected by CASCADE removal.
  */
-export async function deleteItem(id: string): Promise<void> {
-  await http.delete(`/closet/items/${id}`);
+export async function deleteItem(id: string): Promise<{ affected_outfits?: number }> {
+  const res = await http.delete<{ affected_outfits?: number }>(`/closet/items/${id}`);
+  return res ?? {};
 }
 
 /**

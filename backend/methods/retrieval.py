@@ -415,15 +415,19 @@ def get_items_by_ids(
     """
     if not item_ids:
         return []
-    
+
+    db = _get_db()
+    batch = db.get_items_batch(item_ids, include_embeddings=include_embeddings,
+                               include_images=include_images)
+
     items = []
     for item_id in item_ids:
-        item = get_item_by_id(item_id, include_images, include_embeddings)
-        if item:
-            items.append(item)
+        item_id_str = str(item_id)
+        if item_id_str in batch:
+            items.append(batch[item_id_str])
         else:
             logger.warning(f"Item not found in batch fetch: {item_id}")
-    
+
     return items
 
 

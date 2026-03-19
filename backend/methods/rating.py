@@ -64,7 +64,7 @@ def _get_openai_client():
     """Get or create OpenAI client"""
     global _openai_client
     if _openai_client is None:
-        _openai_client = OpenAIClient()
+        _openai_client = OpenAIClient(model="gpt-4o-mini")
     return _openai_client
 
 

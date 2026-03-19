@@ -27,6 +27,7 @@ export async function setSecureItem(key: string, value: string): Promise<void> {
     await SecureStore.setItemAsync(key, value);
   } catch (error) {
     console.error('SecureStore write failed:', error);
+    throw error;
   }
 }
 

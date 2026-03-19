@@ -78,6 +78,16 @@ def _make_db():
     db.update_item.return_value = True
     db.delete_item.return_value = True
     db.get_item_image.return_value = b"\xff\xd8\xff\xe0" + b"\x00" * 100
+
+    # Mock get_connection() context manager for delete_item's single-transaction path
+    mock_cursor = MagicMock()
+    mock_cursor.fetchall.return_value = []  # no affected outfits by default
+    mock_cursor.rowcount = 1  # deletion succeeds
+    mock_conn = MagicMock()
+    mock_conn.cursor.return_value = mock_cursor
+    db.get_connection.return_value.__enter__ = MagicMock(return_value=mock_conn)
+    db.get_connection.return_value.__exit__ = MagicMock(return_value=False)
+
     return db
 
 

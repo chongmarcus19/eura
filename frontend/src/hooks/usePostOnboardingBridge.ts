@@ -346,7 +346,7 @@ export function usePostOnboardingBridge(
         if (!preGen) {
           if (!cancelled) {
             setPhase('inactive');
-            // Error fallback — skip bridge"I had trouble styling an outfit — let's try again after you add some clothes.");
+            // Error fallback — skip bridge
           }
           return;
         }
@@ -364,7 +364,7 @@ export function usePostOnboardingBridge(
         } catch {
           if (!cancelled) {
             setPhase('inactive');
-            // Error fallback — skip bridge"I had trouble styling an outfit — let's try again after you add some clothes.");
+            // Error fallback — skip bridge
           }
         }
       }
