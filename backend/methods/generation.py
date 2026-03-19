@@ -6,7 +6,11 @@ Provides outfit creation and complementary item suggestions.
 import json
 import logging
 import numpy as np
+import concurrent.futures
 from typing import List, Dict, Optional, Any, Tuple
+
+# Shared executor for LLM scoring timeout — avoids per-request thread churn
+_SCORING_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="llm_score")
 import itertools
 from pathlib import Path
 import sys
@@ -66,27 +70,137 @@ _VIBE_LOCK = _threading.Lock()
 # these pairs regardless of embedding similarity.
 # See: backend/reports/vibe_embedding_analysis_2026_03_16.md
 _VIBE_INCOMPATIBLE = {
-    frozenset({'casual', 'dressy'}),       # 0.895 — near-opposites in outfit context
-    frozenset({'casual', 'formal'}),       # conceptual opposites
-    frozenset({'loungy', 'dressy'}),       # 0.829 — loungewear ≠ elevated
-    frozenset({'loungy', 'formal'}),       # loungewear ≠ formal
-    frozenset({'cozy', 'edgy'}),           # 0.821 — knitwear ≠ leather/punk
-    frozenset({'feminine', 'masculine'}),  # 0.803 — opposite styling directions
-    frozenset({'minimalist', 'glam'}),     # 0.729 — understated ≠ sparkly/maximal
-    frozenset({'sporty', 'glam'}),         # 0.766 — athletic ≠ glamorous
-    frozenset({'sporty', 'dressy'}),       # 0.796 — athletic ≠ elevated
-    frozenset({'sporty', 'elegant'}),      # 0.749 — athletic ≠ refined
-    frozenset({'rugged', 'glam'}),         # 0.718 — utility ≠ glamorous
-    frozenset({'rugged', 'romantic'}),     # 0.726 — tough ≠ soft/delicate
-    frozenset({'chill', 'formal'}),        # relaxed ≠ formal
-    frozenset({'minimalist', 'colorful'}), # 0.684 — understated ≠ bold color
-    frozenset({'minimalist', 'bohemian'}), # 0.711 — clean ≠ eclectic
+    # --- Formality clashes ---
+    frozenset({'casual', 'dressy'}),        # 0.895 — near-opposites in outfit context
+    frozenset({'casual', 'polished'}),       # relaxed ≠ put-together
+    frozenset({'casual', 'elegant'}),       # relaxed ≠ refined
+    frozenset({'loungy', 'dressy'}),        # 0.829 — loungewear ≠ elevated
+    frozenset({'loungy', 'polished'}),       # loungewear ≠ put-together
+    frozenset({'loungy', 'elegant'}),       # loungewear ≠ refined
+    frozenset({'chill', 'polished'}),        # relaxed ≠ put-together
+    frozenset({'chill', 'dressy'}),         # relaxed ≠ elevated
+    frozenset({'chill', 'elegant'}),        # relaxed ≠ refined
+    frozenset({'effortless', 'glam'}),      # understated ≠ statement
+
+    # --- Athletic vs. elevated ---
+    frozenset({'sporty', 'glam'}),          # 0.766 — athletic ≠ glamorous
+    frozenset({'sporty', 'dressy'}),        # 0.796 — athletic ≠ elevated
+    frozenset({'sporty', 'elegant'}),       # 0.749 — athletic ≠ refined
+    frozenset({'sporty', 'romantic'}),      # athletic ≠ soft/delicate
+    frozenset({'sporty', 'polished'}),      # athletic ≠ put-together
+    frozenset({'sporty', 'sophisticated'}), # athletic ≠ refined
+
+    # --- Rugged/utility vs. refined ---
+    frozenset({'rugged', 'glam'}),          # 0.718 — utility ≠ glamorous
+    frozenset({'rugged', 'romantic'}),      # 0.726 — tough ≠ soft/delicate
+    frozenset({'rugged', 'elegant'}),       # tough ≠ refined
+    frozenset({'rugged', 'dressy'}),        # tough ≠ elevated
+    frozenset({'rugged', 'chic'}),          # tough ≠ polished
+
+    # --- Soft vs. hard ---
+    frozenset({'cozy', 'edgy'}),            # 0.821 — knitwear ≠ leather/punk
+    frozenset({'romantic', 'edgy'}),        # soft ≠ hard
+
+    # --- Gendered opposites ---
+    frozenset({'feminine', 'masculine'}),   # 0.803 — opposite styling directions
+
+    # --- Maximal vs. minimal ---
+    frozenset({'minimalist', 'glam'}),      # 0.729 — understated ≠ sparkly/maximal
+    frozenset({'minimalist', 'colorful'}),  # 0.684 — understated ≠ bold color
+    frozenset({'minimalist', 'bohemian'}),  # 0.711 — clean ≠ eclectic
+    frozenset({'minimalist', 'bold'}),      # restrained ≠ bold
+
+    # --- Bohemian vs. structured ---
+    frozenset({'bohemian', 'polished'}),    # free-flowing ≠ tailored
+
+    # --- Retro vs. modern ---
+    frozenset({'retro', 'urban'}),          # throwback ≠ modern city
+
+    # --- Playful vs. serious ---
+    frozenset({'playful', 'polished'}),     # quirky ≠ put-together
+    frozenset({'fun', 'sophisticated'}),    # carefree ≠ refined
 }
 
 # Non-canonical vibes that GPT assigns but carry no discriminative signal.
 # These match nearly everything at 0.85+ (e.g., "versatile"↔"casual" 0.888,
 # "practical"↔"dressy" 0.863). Stripped from item_vibes before matching.
 _VIBE_TOO_GENERIC = {'versatile', 'practical', 'simple', 'modern', 'clean'}
+
+
+def _adaptive_blend(target_composite: float, llm_score: float) -> float:
+    """Blend deterministic and LLM scores with confidence-adaptive weighting.
+
+    High deterministic confidence → less LLM influence (reduces noise).
+    Low deterministic confidence → more LLM influence (leverages reasoning).
+
+    # PROVISIONAL — validate 0.85/0.70 cutoffs against Phase 0 composite distribution.
+    # If >60% of outfits score above 0.85, raise cutoff to 0.90.
+    """
+    if target_composite >= 0.85:
+        tier = 'det_dominant'
+        result = 0.75 * target_composite + 0.25 * llm_score
+    elif target_composite >= 0.70:
+        tier = 'balanced'
+        result = 0.60 * target_composite + 0.40 * llm_score
+    else:
+        tier = 'llm_dominant'
+        result = 0.45 * target_composite + 0.55 * llm_score
+
+    logger.debug(f"[BLEND] tier={tier} det={target_composite:.3f} llm={llm_score:.3f} final={result:.3f}")
+    return result
+
+
+def _hard_exclude(outfit: dict, targets: dict) -> str | None:
+    """Pre-LLM gate: return exclusion reason string, or None if outfit passes.
+
+    Gate 1: Sporty + formal clash — requires >=2 items on each side to avoid
+    false positives from mixed-style wardrobes (e.g., one sneaker + one blazer).
+    Gate 2: Severe weather mismatch — majority of items from wrong season.
+    """
+    items = outfit.get('item_details', outfit.get('items', []))
+    if not items:
+        return None
+
+    # Collect per-item vibes
+    sporty_item_count = 0
+    formal_item_count = 0
+    for item in items:
+        sem = item.get('semantic_data', {}) if isinstance(item.get('semantic_data'), dict) else {}
+        item_vibes = sem.get('vibes', sem.get('style_vibes', []))
+        if isinstance(item_vibes, str):
+            item_vibes = [item_vibes]
+        if isinstance(item_vibes, list):
+            lowered = {v.lower() for v in item_vibes}
+            if lowered & {'sporty', 'athletic', 'athleisure'}:
+                sporty_item_count += 1
+            if lowered & {'formal', 'dressy', 'elegant', 'glam'}:
+                formal_item_count += 1
+
+    # Gate 1: Sporty + formal clash — require >=2 items on each side
+    if sporty_item_count >= 2 and formal_item_count >= 2:
+        return f"sporty_formal_clash: {sporty_item_count} sporty + {formal_item_count} formal items"
+
+    # Gate 2: Severe weather mismatch
+    target_weather = targets.get('weather', '').lower()
+    if target_weather in ('cold', 'freezing'):
+        summer_count = sum(
+            1 for it in items
+            if (it.get('semantic_data', {}) if isinstance(it.get('semantic_data'), dict) else {})
+               .get('season', '').lower() in ('summer', 'hot')
+        )
+        if summer_count > len(items) / 2:
+            return f"weather_mismatch: {summer_count}/{len(items)} summer items for {target_weather}"
+    elif target_weather in ('hot', 'sweltering'):
+        winter_count = sum(
+            1 for it in items
+            if (it.get('semantic_data', {}) if isinstance(it.get('semantic_data'), dict) else {})
+               .get('season', '').lower() in ('winter', 'cold')
+        )
+        if winter_count > len(items) / 2:
+            return f"weather_mismatch: {winter_count}/{len(items)} winter items for {target_weather}"
+
+    return None
+
 
 def _get_vibe_embeddings() -> dict | None:
     """Lazily compute and cache FashionCLIP text embeddings for canonical vibes."""
@@ -1221,9 +1335,9 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
                     if psim >= 0.85:
                         palette_score = 0.9   # Very close perceptually
                     elif psim >= 0.65:
-                        palette_score = 0.7   # Same family, moderate distance
+                        palette_score = 0.75  # Same family, moderate distance  # PROVISIONAL — validate against Phase 0 palette distribution
                     elif psim >= 0.5:
-                        palette_score = 0.4   # Distant but related
+                        palette_score = 0.60  # Reasonable match — was 0.4, suppressed valid candidates  # PROVISIONAL
 
             # If not primary, check other colors in palette (lower score)
             if palette_score < 0.5:
@@ -1233,7 +1347,7 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
                         break
                     psim = color_perceptual_similarity(item_color, target_color)
                     if psim >= 0.7:
-                        palette_score = max(palette_score, 0.55)
+                        palette_score = max(palette_score, 0.60)  # PROVISIONAL — was 0.55
                     elif not strict_color_match and psim >= 0.5:
                         palette_score = max(palette_score, 0.4)
         
@@ -1864,13 +1978,39 @@ def score_outfits_batch(
     candidates_toon = format_outfit_candidates_toon(candidates, occasion, season, weather)
     prompt = f"You are a professional fashion stylist. Score these {len(candidates)} outfit combinations.\n\n{candidates_toon}\n\n"
 
-    prompt += """For EACH outfit, provide:
-- score: 0-10 (occasion fit, color harmony, style coherence)
-- reasoning: 1-2 sentence explanation
-- strengths: 2 positive aspects (brief phrases, not sentences)
+    prompt += """Score EACH outfit on THREE dimensions, then compute a final score.
 
-Return valid JSON:
-[{"outfit_number": 1, "score": 8.5, "reasoning": "...", "strengths": ["...", "..."]}, ...]
+DIMENSIONS (score each 0-10):
+1. OCCASION FIT: Does this outfit match the occasion's formality and purpose?
+   - 9-10: Perfect match (suit for business meeting, athleisure for gym)
+   - 7-8: Appropriate but not ideal (blazer for casual dinner — works but overdone)
+   - 4-6: Mismatch visible (hoodie at a formal dinner, heels at the gym)
+   - 1-3: Clearly wrong (basketball shorts at a wedding)
+
+2. COLOR HARMONY: Do the colors work together?
+   - 9-10: Intentional color story (tonal, complementary, or deliberate contrast)
+   - 7-8: Colors don't clash, generally cohesive
+   - 4-6: One item feels off — color doesn't relate to the rest
+   - 1-3: Multiple clashing colors with no unifying element
+
+3. STYLE COHERENCE: Do the items belong in the same outfit?
+   - 9-10: Every piece reinforces the same style direction
+   - 7-8: Mostly cohesive with one slightly off-register item
+   - 4-6: Mixed signals (sporty top with formal bottom)
+   - 1-3: Items from completely different style worlds
+
+FINAL SCORE = average of the three dimensions, adjusted +/-0.5 for exceptional strengths or glaring flaws.
+
+For EACH outfit return:
+- occasion_fit: 0-10
+- color_harmony: 0-10
+- style_coherence: 0-10
+- score: 0-10 (weighted average, see above)
+- reasoning: 1-2 sentences (lead with the strongest or weakest dimension)
+- strengths: 2 brief phrases
+
+Return valid JSON array:
+[{"outfit_number": 1, "occasion_fit": 8, "color_harmony": 7.5, "style_coherence": 9, "score": 8.2, "reasoning": "...", "strengths": ["...", "..."]}, ...]
 """
 
     logger.info(f"[CALL2_PROMPT] toon_len={len(candidates_toon)} full_prompt_len={len(prompt)}")
@@ -1887,10 +2027,33 @@ Return valid JSON:
 
         _input_tokens = len(_enc.encode(prompt)) if _enc else len(prompt) // 4
 
-        # Single OpenAI call for all candidates
+        # Single OpenAI call for all candidates (adaptive token budget)
+        _token_budget = min(400, 50 + len(candidates) * 85)
         client = get_openai_client()
         _call2_start = time.time()
-        result = client.analyze_with_text(prompt, max_tokens=400, temperature=0.3, model=model)
+
+        try:
+            _future = _SCORING_EXECUTOR.submit(
+                client.analyze_with_text, prompt,
+                max_tokens=_token_budget, temperature=0.3, model=model,
+            )
+            result = _future.result(timeout=8.0)
+        except concurrent.futures.TimeoutError:
+            logger.warning(f"[CALL2_TIMEOUT] LLM scoring timed out after 8s for "
+                           f"{len(candidates)} candidates, deterministic fallback")
+            _future.cancel()
+            for _to in candidates:
+                _tc = _to.get('target_scores', {}).get('composite_score', 0.5)
+                _to['openai_score'] = _tc * 10
+                _to['score'] = round(_tc * 10, 1)
+                _to['reasoning'] = 'Scored by target alignment (LLM timeout)'
+                _to['strengths'] = []
+                _to['improvements'] = []
+                _to['llm_sub_scores'] = {
+                    'occasion_fit': None, 'color_harmony': None, 'style_coherence': None,
+                }
+            return candidates
+
         _call2_elapsed = time.time() - _call2_start
 
         _output_text = str(result)
@@ -1940,7 +2103,13 @@ Return valid JSON:
                     'score': score_data.get('score', 5.0),
                     'reasoning': score_data.get('reasoning', 'No reasoning provided'),
                     'strengths': score_data.get('strengths', []),
-                    'improvements': score_data.get('improvements', [])
+                    'improvements': score_data.get('improvements', []),
+                    # Sub-scores for observability (no downstream logic change)
+                    'llm_sub_scores': {
+                        'occasion_fit': score_data.get('occasion_fit'),
+                        'color_harmony': score_data.get('color_harmony'),
+                        'style_coherence': score_data.get('style_coherence'),
+                    },
                 })
             else:
                 # Fallback if parsing failed
@@ -3673,9 +3842,45 @@ def create_outfit(
                 # Semantic-only candidates may appear at positions beyond the CLIP top_k.
                 _original_positions = {c['item_id']: i for i, c in enumerate(candidates)}
 
-                # Sort by score and pick best
+                # Sort by score and pick best, applying anchor quality gate
                 candidates.sort(key=lambda x: x.get('anchor_score', 0), reverse=True)
-                best_item = candidates[0]
+
+                # Anchor quality gate: reject candidates that conflict with occasion
+                _target_formality = targets.get('target_formality', 5)
+                _risk = targets.get('risk_tolerance', 0.5)
+                best_item = None
+                for _ac in candidates:
+                    _ac_type = _ac.get('anchor_type', 'base')
+                    _ac_formality = None
+                    _ac_sem = _ac.get('semantic_data', {}) if isinstance(_ac.get('semantic_data'), dict) else {}
+                    try:
+                        _ac_formality = float(_ac_sem.get('formality')) if _ac_sem.get('formality') is not None else None
+                    except (TypeError, ValueError):
+                        pass
+
+                    # Statement anchor + high formality target → reject
+                    if _ac_type == 'statement' and _target_formality >= 8:
+                        logger.info(f"[ANCHOR_GATE] Rejected statement anchor {_ac.get('item_id', '?')[:8]} "
+                                    f"for high-formality target ({_target_formality})")
+                        continue
+                    # Base anchor + high risk tolerance → reject
+                    if _ac_type == 'base' and _risk > 0.7:
+                        logger.info(f"[ANCHOR_GATE] Rejected base anchor {_ac.get('item_id', '?')[:8]} "
+                                    f"for high-risk request ({_risk})")
+                        continue
+                    # Formality distance check
+                    if _ac_formality is not None and abs(_ac_formality - _target_formality) > 4:
+                        logger.info(f"[ANCHOR_GATE] Rejected anchor {_ac.get('item_id', '?')[:8]}: "
+                                    f"formality {_ac_formality} too far from target {_target_formality}")
+                        continue
+                    best_item = _ac
+                    break
+
+                # Fallback: if all candidates failed gate, use top candidate
+                if best_item is None:
+                    best_item = candidates[0]
+                    logger.warning(f"[ANCHOR_GATE] All {len(candidates)} candidates failed gate, "
+                                   f"using top as fallback")
 
                 # Store the classified anchor type
                 anchor_type = best_item.get('anchor_type', 'base')
@@ -4264,6 +4469,29 @@ def create_outfit(
         logger.warning(f"[SCORECARD] DISABLED - skipping pre-filter")
         top_candidates = candidate_outfits[:top_n_candidates]
     
+    # Step 5.5: Hard exclusion gates (pre-LLM) — uses module-level _hard_exclude()
+    _pre_llm_count = len(top_candidates)
+    _filtered_for_llm = []
+    for _outfit in top_candidates:
+        _reason = _hard_exclude(_outfit, targets)
+        if _reason:
+            logger.info(f"[HARD_EXCLUDE] {_reason}")
+        else:
+            _filtered_for_llm.append(_outfit)
+
+    # Fallback: if hard exclusions eliminated ALL candidates, pass them through
+    # rather than crashing the scoring pipeline. The LLM scorer is the safety net.
+    if not _filtered_for_llm and top_candidates:
+        logger.warning(f"[HARD_EXCLUDE] All {len(top_candidates)} candidates excluded, "
+                       f"passing top candidate through as fallback")
+        _filtered_for_llm = [top_candidates[0]]
+
+    if _pre_llm_count != len(_filtered_for_llm):
+        logger.info(f"[HARD_EXCLUDE] Removed {_pre_llm_count - len(_filtered_for_llm)}/{_pre_llm_count} "
+                    f"candidates pre-LLM")
+
+    top_candidates = _filtered_for_llm
+
     # Step 6: Use LLM for final ranking refinement and explanations
     # Pass target context for better reasoning
     logger.info(f"[USER:{user_id[:8]}] LLM scoring top {len(top_candidates)} candidates")
@@ -4328,7 +4556,7 @@ def create_outfit(
     for outfit in scored_outfits:
         target_composite = outfit.get('target_scores', {}).get('composite_score', 0.5)
         llm_score = outfit.get('openai_score', 5) / 10.0  # Normalize to 0-1
-        outfit['final_score'] = (0.6 * target_composite) + (0.4 * llm_score)
+        outfit['final_score'] = _adaptive_blend(target_composite, llm_score)
 
     # Quality log: per-candidate scores with sub-scores
     for _qi, _qo in enumerate(scored_outfits):
@@ -4819,6 +5047,15 @@ def create_outfit_options(
     # Step 7: Batch score all candidates (1 OpenAI call)
     logger.info(f"[USER:{user_id[:8]}] Batch scoring top {len(top_candidates)} candidates")
 
+    # Hard exclusion gates (pre-LLM) — same as create_outfit Step 5.5
+    _pre_llm_opt = len(top_candidates)
+    _filtered_opt = [o for o in top_candidates if not _hard_exclude(o, targets)]
+    if not _filtered_opt and top_candidates:
+        _filtered_opt = [top_candidates[0]]
+    if _pre_llm_opt != len(_filtered_opt):
+        logger.info(f"[HARD_EXCLUDE] options path: removed {_pre_llm_opt - len(_filtered_opt)}/{_pre_llm_opt}")
+    top_candidates = _filtered_opt
+
     with PerfTimer("batch_scoring", user_id=user_id, candidates=len(top_candidates), path="options"):
         scored_outfits = score_outfits_batch(
             candidates=top_candidates,
@@ -4845,7 +5082,7 @@ def create_outfit_options(
         # Compute final score (60% target + 40% LLM)
         target_composite = outfit.get('target_scores', {}).get('composite_score', 0.5)
         llm_score = outfit.get('openai_score', 5) / 10.0
-        outfit['final_score'] = (0.6 * target_composite) + (0.4 * llm_score)
+        outfit['final_score'] = _adaptive_blend(target_composite, llm_score)
     
     # Step 8: Apply minimum score filter if specified
     if filters and 'min_score' in filters:

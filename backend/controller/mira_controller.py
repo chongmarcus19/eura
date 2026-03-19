@@ -23,6 +23,7 @@ import io
 backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
+import random
 from controller.session_state import SessionState, ConversationFlow
 from controller.intent_classifier import classify_intents, classify_chat_type
 from controller.response_formatter import (
@@ -191,6 +192,7 @@ class MiraController:
                 outcome = self._check_outcome_signal(user_input)
                 if outcome:
                     self.state.awaiting_outcome = False
+                    self.state.last_outcome = outcome  # Track for taste observation triggers (1.22)
                     if self.state.awaiting_outcome_outfit_id:
                         await self._log_voice_outcome(
                             self.state.awaiting_outcome_outfit_id, outcome
@@ -368,6 +370,54 @@ class MiraController:
         self._taste_context_cache = "\n\n".join(parts)
         self._taste_context_loaded_at = now
         return self._taste_context_cache
+
+    def _build_taste_observation(self) -> Optional[str]:
+        """Generate a taste observation to append to outfit response, if conditions met.
+
+        Capped to 1 per session via SessionState.surfaced_observations.
+        Only uses data available without get_taste_context() (full trigger system
+        deferred to 2.25).
+
+        Two triggers:
+        1. Positive outcome acknowledgment — zero-dependency, keyed off last_outcome
+        2. Avoided colors from user_style_dna — requires 3+ logged outcomes as
+           minimum-evidence threshold to avoid confident-sounding observations
+           from sparse data.
+        """
+        # Trigger 1: Positive outcome acknowledgment
+        if self.state.last_outcome in ('wore', 'saved'):
+            if self.state.should_surface_observation('positive_outcome_ack'):
+                self.state.mark_observation_surfaced('positive_outcome_ack')
+                return "Good to know — I'll keep leaning that way."
+
+        # Trigger 2: Avoided colors from user_style_dna (if available)
+        # Minimum-evidence threshold: 3+ extracted signals (item_count) before
+        # surfacing taste observations — avoids confident-sounding observations
+        # from sparse data.
+        try:
+            with self.db.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT color_preferences, item_count "
+                    "FROM user_style_dna WHERE user_id = %s",
+                    (self.user_id,)
+                )
+                row = cursor.fetchone()
+            if row and (row.get('item_count') or 0) >= 3:
+                colors = row.get('color_preferences') or {}
+                if isinstance(colors, dict):
+                    avoided = colors.get('avoids', [])
+                    if isinstance(avoided, list) and avoided and self.state.should_surface_observation('avoided_color'):
+                        self.state.mark_observation_surfaced('avoided_color')
+                        return f"I noticed you don't gravitate toward {avoided[0]}, so I steered clear."
+        except Exception as e:
+            logger.warning(f"[TASTE_OBS] Style DNA query failed (non-blocking): {e}")
+
+        # Clear last_outcome after consumption — prevents stale outcome from
+        # re-triggering if observation cap is raised in future (2.25)
+        self.state.last_outcome = None
+
+        return None
 
     async def _extract_signals_and_memories(self, user_input: str, response: str, intents: list):
         """Extract taste signals AND memories in a single LLM call.
@@ -1318,9 +1368,15 @@ class MiraController:
                 except Exception as e:
                     logger.warning(f"Could not load image for outfit item {item['item_id'][:8]}: {e}")
 
-            # Format response
-            response_text = format_outfit_generation_response(outfit_result)
-            
+            # Format response — count fresh generations (non-rejected) for verbosity
+            _fresh_gen_count = sum(1 for h in self.state.generation_history
+                                   if not h.get('rejected'))
+            response_text = format_outfit_generation_response(
+                outfit_result,
+                modality=self.modality,
+                generation_count=_fresh_gen_count + 1,  # +1: current not in history yet
+            )
+
             # Store in state (legacy field)
             self.state.last_suggested_outfit = outfit_result
             
@@ -1343,6 +1399,14 @@ class MiraController:
             if len(self.state.generation_history) == 1:
                 response_text = self._add_proactive_hint(response_text, 'generation')
 
+            # Surface a taste observation if conditions met (max 1 per session).
+            # Skip on first generation — outcome prompt fires there and they'd compete.
+            _is_first_generation = len(self.state.generation_history) == 1
+            if not _is_first_generation:
+                observation = self._build_taste_observation()
+                if observation:
+                    response_text += f" {observation}"
+
             # Set awaiting_outcome flag for voice outcome tracking
             if self.state.last_suggested_outfit:
                 outfit_items = self.state.last_suggested_outfit.get('items', [])
@@ -1352,7 +1416,8 @@ class MiraController:
                     self.state.awaiting_outcome_outfit_id = self.state.last_suggested_outfit.get('outfit_id')
                     # Prompt on first generation only (teaches habit)
                     if len(self.state.generation_history) == 1:
-                        response_text += " Would you wear this one?"
+                        from controller.eura_persona import OUTCOME_PROMPTS
+                        response_text += " " + random.choice(OUTCOME_PROMPTS)
 
             return {
                 'response': response_text,
@@ -1680,16 +1745,26 @@ class MiraController:
                     logger.warning(f"Could not load image for item {item['item_id'][:8]}: {e}")
             
             # Format response with refinement context
-            response_text = format_outfit_generation_response(outfit_result)
-            iteration = len(self.state.generation_history) + 1
-            response_text = f"Here's another option. {response_text}"
+            _fresh_gen_count = sum(1 for h in self.state.generation_history
+                                   if not h.get('rejected'))
+            _gen_count = _fresh_gen_count + 1
+            response_text = format_outfit_generation_response(
+                outfit_result,
+                modality=self.modality,
+                generation_count=_gen_count,
+            )
+            # Prepend "Here's another option" unless verbosity is minimal (4+ gens)
+            # — at that point the terse response already signals it's a new take
+            if _gen_count <= 3:
+                response_text = f"Here's another option. {response_text}"
             
             # Store in state
             self.state.last_suggested_outfit = outfit_result
             self.state.add_to_generation_history(outfit_result, new_params)
             
+            iteration = len(self.state.generation_history)
             logger.info(f"Refinement complete, now at iteration {iteration}")
-            
+
             # Add refinement hint after multiple rejections
             if iteration >= 3:
                 response_text = self._add_refinement_hint(response_text, iteration)
@@ -1765,7 +1840,9 @@ class MiraController:
         # Format response
         ordinal = ['first', 'second', 'third', 'fourth', 'fifth'][index] if index < 5 else f"#{index+1}"
         response_text = f"Here's the {ordinal} suggestion again. "
-        response_text += format_outfit_generation_response(outfit)
+        response_text += format_outfit_generation_response(
+            outfit, modality=self.modality, generation_count=99,  # always minimal for re-show
+        )
         
         # Update current suggestion reference
         self.state.last_suggested_outfit = outfit

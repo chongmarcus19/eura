@@ -120,3 +120,11 @@ cd backend && python -c "from api.main import app; print('OK')"   # Import check
 cd backend && pytest tests/                                        # Backend tests
 cd frontend && npx tsc --noEmit                                    # Type check
 ```
+
+## Eura Improvement Principles
+- Instrument before optimizing — add logging before changing thresholds
+- Try a better prompt before a more expensive model (gpt-4o is 15-20x more expensive than mini)
+- Taste Ledger extraction is explicitly conservative — never infer preferences from occasion requests
+- Two separate scoring paths exist in generation.py: `score_outfits_batch()` (gpt-4o-mini, env-configurable) and `OutfitScorecard.evaluate_batch()` (gpt-4o, hardcoded). Changes to one do NOT apply to the other
+- The blend ratio uses `_adaptive_blend(target_composite, llm_score)` at TWO locations in generation.py: `create_outfit()` (~4539) and `create_outfit_options()` (~5055) — update both or neither
+- Voice layer changes must ship with session-position verbosity awareness (first outfit = full explanation, subsequent = abbreviated, rapid iteration = minimal)

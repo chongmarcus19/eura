@@ -327,46 +327,44 @@ export function usePostOnboardingBridge(
 
       // Consume pre-generated outfit or generate on-demand
       const preGen = consumePreGeneratedOutfit();
-      const outfitPromise = preGen ?? generateBridgeOutfit({
+
+      const onDemandRequest = {
         color_palette: outfitPalette,
         gender,
         aesthetic_picks: aestheticPicks,
         occasion: 'casual',
-      });
+      };
 
-      try {
-        const outfit = await outfitPromise;
-        if (!cancelled) {
-          setCurrentOutfit(outfit);
-          setIsOutfitReady(true);
+      let outfit: BridgeOutfitResponse | null = null;
+
+      if (preGen) {
+        // Race pre-gen against a 12s timeout
+        try {
+          outfit = await Promise.race([
+            preGen,
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('Pre-gen timeout')), 12000)
+            ),
+          ]);
+        } catch (e) {
+          console.warn('[Bridge] Pre-gen failed, falling back to on-demand:', e);
         }
-      } catch (err) {
-        console.warn('Bridge outfit generation failed:', err);
-        // Fallback: try once more on-demand
-        if (!preGen) {
-          if (!cancelled) {
-            setPhase('inactive');
-            // Error fallback — skip bridge
-          }
+      }
+
+      // Fallback: on-demand generation (covers: no preGen, preGen timeout, preGen error)
+      if (!outfit) {
+        try {
+          outfit = await generateBridgeOutfit(onDemandRequest);
+        } catch (err) {
+          console.warn('[Bridge] On-demand generation also failed:', err);
+          if (!cancelled) setPhase('inactive');
           return;
         }
-        try {
-          const fallback = await generateBridgeOutfit({
-            color_palette: outfitPalette,
-            gender,
-            aesthetic_picks: aestheticPicks,
-            occasion: 'casual',
-          });
-          if (!cancelled) {
-            setCurrentOutfit(fallback);
-            setIsOutfitReady(true);
-          }
-        } catch {
-          if (!cancelled) {
-            setPhase('inactive');
-            // Error fallback — skip bridge
-          }
-        }
+      }
+
+      if (!cancelled) {
+        setCurrentOutfit(outfit);
+        setIsOutfitReady(true);
       }
     }
 

@@ -290,6 +290,13 @@ class SessionState:
     awaiting_outcome_outfit_id: Optional[str] = None
     """The outfit_id we're awaiting outcome for."""
 
+    # --- Taste observation tracking (task 1.22) ---
+    surfaced_observations: set = field(default_factory=set)
+    """Tracks which taste observations have been shown this session. Max 1 per session."""
+
+    last_outcome: Optional[str] = None
+    """Most recent outfit outcome: 'wore', 'saved', 'rejected', 'tweaked'. Set by outcome handler."""
+
     # ============================================
     # METHODS
     # ============================================
@@ -699,6 +706,14 @@ class SessionState:
         # Also return True if we have a last_suggested_outfit (handles cross-flow refinement)
         return self.last_suggested_outfit is not None
     
+    def should_surface_observation(self, observation_key: str) -> bool:
+        """Check if a taste observation should be surfaced (max 1 per session)."""
+        return len(self.surfaced_observations) < 1
+
+    def mark_observation_surfaced(self, observation_key: str):
+        """Record that a taste observation was shown to the user."""
+        self.surfaced_observations.add(observation_key)
+
     def __repr__(self) -> str:
         """String representation for debugging"""
         return (

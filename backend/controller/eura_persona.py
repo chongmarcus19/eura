@@ -202,6 +202,18 @@ def get_combiner_voice() -> str:
 
 import random
 
+# ---------------------------------------------------------------------------
+# Outcome Prompts — conversational, not survey-like (task 1.21)
+# ---------------------------------------------------------------------------
+# Randomly selected when prompting for outfit feedback after first generation.
+OUTCOME_PROMPTS = [
+    "Is this your vibe or should I take it a different direction?",
+    "How does this feel — on point or should we adjust something?",
+    "Would you actually rock this? Be honest.",
+    "Does this land or do you want me to rework something?",
+    "Feeling this one or should I mix it up?",
+]
+
 _PROGRESS_MESSAGES = {
     "generation": [
         "Let me pull some pieces together for you.",
