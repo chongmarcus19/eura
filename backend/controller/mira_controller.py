@@ -68,6 +68,30 @@ from api.models import UserMemoryModel
 
 logger = logging.getLogger(__name__)
 
+# Per-handler execution timeouts (seconds).
+# Prevents a single hung handler from consuming the full 90s global timeout.
+_HANDLER_TIMEOUTS = {
+    'generate_outfit': 45,
+    'refine_outfit': 45,
+    'select_previous': 10,
+    'reject_item': 15,
+    'rate_outfit': 20,
+    'analyze_outfit': 20,
+    'find_complementary': 20,
+    'check_compatibility': 15,
+    'suggest_improvements': 15,
+    'add_to_closet': 15,
+    'remove_from_closet': 10,
+    'get_item_info': 10,
+    'show_closet': 10,
+    'wardrobe_analytics': 15,
+    'fashion_question': 10,
+    'general_chat': 10,
+    'small_talk': 10,
+    'schedule_outfit': 10,
+    'check_schedule': 10,
+}  # Default for unlisted handlers (e.g. _handle_unclear_request): 15s
+
 
 class MiraController:
     """
@@ -886,9 +910,20 @@ class MiraController:
         }
         
         handler = handlers.get(intent, self._handle_unclear_request)
-        
-        logger.info(f"Executing handler for: {intent}")
-        return await handler(params, user_input, context)
+        timeout = _HANDLER_TIMEOUTS.get(intent, 15)
+
+        logger.info(f"Executing handler for: {intent} (timeout={timeout}s)")
+        try:
+            return await asyncio.wait_for(
+                handler(params, user_input, context),
+                timeout=timeout,
+            )
+        except asyncio.TimeoutError:
+            logger.error(f"Handler '{intent}' timed out after {timeout}s")
+            return {
+                'response': "Sorry, that's taking longer than expected. Want to try again?",
+                'data': None,
+            }
     
     # ============================================
     # WORKFLOW HANDLERS (Private)

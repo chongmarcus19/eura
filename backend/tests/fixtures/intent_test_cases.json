@@ -1,0 +1,82 @@
+[
+  {"input": "make me a casual outfit", "expected_intent": "generate_outfit", "category": "clear"},
+  {"input": "create an outfit for work", "expected_intent": "generate_outfit", "category": "clear"},
+  {"input": "what should I wear tomorrow", "expected_intent": "generate_outfit", "category": "clear"},
+  {"input": "put together a look for dinner", "expected_intent": "generate_outfit", "category": "clear"},
+  {"input": "suggest something for the gym", "expected_intent": "generate_outfit", "category": "clear"},
+  {"input": "got a date on Friday", "expected_intent": "generate_outfit", "category": "implicit"},
+  {"input": "going to the beach tomorrow", "expected_intent": "generate_outfit", "category": "implicit"},
+  {"input": "meeting my parents for dinner, something nice", "expected_intent": "generate_outfit", "category": "implicit"},
+  {"input": "heading to the gym after work", "expected_intent": "generate_outfit", "category": "implicit"},
+  {"input": "just hanging out with friends this weekend", "expected_intent": "generate_outfit", "category": "implicit"},
+
+  {"input": "rate my outfit", "expected_intent": "rate_outfit", "category": "clear"},
+  {"input": "give me a score", "expected_intent": "rate_outfit", "category": "clear"},
+  {"input": "rate this out of 10", "expected_intent": "rate_outfit", "category": "clear"},
+
+  {"input": "how do I look", "expected_intent": "analyze_outfit", "category": "clear"},
+  {"input": "what do you think of this", "expected_intent": "analyze_outfit", "category": "clear"},
+  {"input": "does this look good", "expected_intent": "analyze_outfit", "category": "clear"},
+  {"input": "thoughts on this outfit", "expected_intent": "analyze_outfit", "category": "clear"},
+
+  {"input": "something different", "expected_intent": "refine_outfit", "category": "edge_case", "current_flow": "generation"},
+  {"input": "more casual please", "expected_intent": "refine_outfit", "category": "edge_case", "current_flow": "generation"},
+  {"input": "try again", "expected_intent": "refine_outfit", "category": "edge_case", "current_flow": "generation"},
+  {"input": "less formal", "expected_intent": "refine_outfit", "category": "edge_case", "current_flow": "generation"},
+
+  {"input": "change the top", "expected_intent": "reject_item", "category": "edge_case", "current_flow": "generation"},
+  {"input": "different pants please", "expected_intent": "reject_item", "category": "edge_case", "current_flow": "generation"},
+  {"input": "switch the shoes", "expected_intent": "reject_item", "category": "edge_case", "current_flow": "generation"},
+  {"input": "not that shirt, something else", "expected_intent": "reject_item", "category": "edge_case", "current_flow": "generation"},
+
+  {"input": "the first one", "expected_intent": "select_previous", "category": "edge_case", "current_flow": "generation"},
+  {"input": "go back to the previous one", "expected_intent": "select_previous", "category": "edge_case", "current_flow": "generation"},
+
+  {"input": "what pants go with this", "expected_intent": "find_complementary", "category": "clear"},
+  {"input": "what goes with my black jeans", "expected_intent": "find_complementary", "category": "clear"},
+  {"input": "show me tops that match this skirt", "expected_intent": "find_complementary", "category": "clear"},
+
+  {"input": "do my navy blazer and white sneakers go together", "expected_intent": "check_compatibility", "category": "edge_case"},
+  {"input": "does my black dress match my red heels", "expected_intent": "check_compatibility", "category": "edge_case"},
+  {"input": "how do my jeans and flannel shirt pair", "expected_intent": "check_compatibility", "category": "edge_case"},
+
+  {"input": "add this to my closet", "expected_intent": "add_to_closet", "category": "clear"},
+  {"input": "save this to my wardrobe", "expected_intent": "add_to_closet", "category": "clear"},
+
+  {"input": "remove the blue jacket from my closet", "expected_intent": "remove_from_closet", "category": "clear"},
+  {"input": "delete that item", "expected_intent": "remove_from_closet", "category": "clear"},
+
+  {"input": "tell me about this item", "expected_intent": "get_item_info", "category": "clear"},
+  {"input": "what is this piece", "expected_intent": "get_item_info", "category": "clear"},
+
+  {"input": "show me my closet", "expected_intent": "show_closet", "category": "clear"},
+  {"input": "what's in my wardrobe", "expected_intent": "show_closet", "category": "clear"},
+
+  {"input": "what are my most versatile pieces", "expected_intent": "wardrobe_analytics", "category": "clear"},
+  {"input": "which items go with the most things", "expected_intent": "wardrobe_analytics", "category": "clear"},
+  {"input": "what are my best basics", "expected_intent": "wardrobe_analytics", "category": "clear"},
+
+  {"input": "schedule this for Saturday", "expected_intent": "schedule_outfit", "category": "clear", "current_flow": "generation"},
+  {"input": "save this outfit for my interview Tuesday", "expected_intent": "schedule_outfit", "category": "clear", "current_flow": "generation"},
+
+  {"input": "what am I wearing Friday", "expected_intent": "check_schedule", "category": "clear"},
+  {"input": "show me my week", "expected_intent": "check_schedule", "category": "clear"},
+
+  {"input": "what colors go with navy", "expected_intent": "fashion_question", "category": "clear"},
+  {"input": "how do I style a leather jacket", "expected_intent": "fashion_question", "category": "clear"},
+  {"input": "what's business casual", "expected_intent": "fashion_question", "category": "clear"},
+  {"input": "difference between chinos and khakis", "expected_intent": "fashion_question", "category": "clear"},
+  {"input": "is it okay to wear brown shoes with a black belt", "expected_intent": "fashion_question", "category": "clear"},
+
+  {"input": "I had a bad day", "expected_intent": "small_talk", "category": "clear"},
+  {"input": "feeling tired today", "expected_intent": "small_talk", "category": "clear"},
+  {"input": "I'm so excited for tonight", "expected_intent": "small_talk", "category": "clear"},
+
+  {"input": "what would you change about this", "expected_intent": "suggest_improvements", "category": "clear"},
+  {"input": "how can I improve this outfit", "expected_intent": "suggest_improvements", "category": "clear"},
+
+  {"input": "yes", "expected_intent": "general_chat", "category": "flow_dependent", "current_flow": "idle", "note": "confirmation in idle = general_chat"},
+  {"input": "thanks", "expected_intent": "general_chat", "category": "clear"},
+  {"input": "hey", "expected_intent": "general_chat", "category": "clear"},
+  {"input": "bye", "expected_intent": "general_chat", "category": "clear"}
+]
