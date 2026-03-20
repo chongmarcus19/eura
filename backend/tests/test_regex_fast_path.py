@@ -118,6 +118,11 @@ class TestRegexFastPathMultiIntent:
         "rate my outfit and add to closet",
         "rate this and save it",
         "add this to closet and also rate it",
+        "rate this, then save it",
+        "rate this & save it",
+        "show closet, what are my best basics",
+        "make me an outfit plus schedule it",
+        "rate my outfit, add to closet",
     ])
     def test_multi_intent_bails_out(self, text):
         result = _try_regex_fast_path(text)

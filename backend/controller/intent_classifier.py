@@ -72,7 +72,8 @@ def _try_regex_fast_path(
         return None
 
     # Bail out on likely multi-intent inputs — let the LLM decompose them
-    if ' and ' in text.lower() or ' also ' in text.lower():
+    lower = text.lower()
+    if any(sig in lower for sig in (' and ', ' also ', ' then ', ' plus ', ' & ', ', ')):
         return None
 
     for intent, patterns in _REGEX_INTENTS.items():
