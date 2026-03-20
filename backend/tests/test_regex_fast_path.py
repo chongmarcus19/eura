@@ -1,0 +1,129 @@
+"""
+Tests for the regex intent fast path in intent_classifier.py.
+Verifies true positives, true negatives, flow bypass, and multi-intent bail-out.
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import pytest
+from controller.intent_classifier import _try_regex_fast_path
+
+
+class TestRegexFastPathPositives:
+    """True positives — these should match."""
+
+    @pytest.mark.parametrize("text,expected", [
+        ("make me a casual outfit", "generate_outfit"),
+        ("create an outfit for work", "generate_outfit"),
+        ("put together a look for dinner", "generate_outfit"),
+        ("suggest an outfit", "generate_outfit"),
+        ("what should I wear tomorrow", "generate_outfit"),
+        ("dress me for a wedding", "generate_outfit"),
+        ("style me for tonight", "generate_outfit"),
+    ])
+    def test_generate_outfit(self, text, expected):
+        result = _try_regex_fast_path(text)
+        assert result is not None
+        assert result[0]["intent"] == expected
+
+    @pytest.mark.parametrize("text,expected", [
+        ("rate my outfit", "rate_outfit"),
+        ("rate this out of 10", "rate_outfit"),
+        ("give me a score", "rate_outfit"),
+        ("give me a rating", "rate_outfit"),
+        ("rate the outfit", "rate_outfit"),
+    ])
+    def test_rate_outfit(self, text, expected):
+        result = _try_regex_fast_path(text)
+        assert result is not None
+        assert result[0]["intent"] == expected
+
+    @pytest.mark.parametrize("text,expected", [
+        ("show me my closet", "show_closet"),
+        ("show closet", "show_closet"),
+        ("what's in my wardrobe", "show_closet"),
+        ("what's in my closet", "show_closet"),
+    ])
+    def test_show_closet(self, text, expected):
+        result = _try_regex_fast_path(text)
+        assert result is not None
+        assert result[0]["intent"] == expected
+
+    @pytest.mark.parametrize("text,expected", [
+        ("how do I look", "analyze_outfit"),
+        ("what do you think", "analyze_outfit"),
+        ("does this look good", "analyze_outfit"),
+        ("does this work", "analyze_outfit"),
+        ("thoughts on this outfit", "analyze_outfit"),
+    ])
+    def test_analyze_outfit(self, text, expected):
+        result = _try_regex_fast_path(text)
+        assert result is not None
+        assert result[0]["intent"] == expected
+
+    @pytest.mark.parametrize("text,expected", [
+        ("add this to my closet", "add_to_closet"),
+        ("save this to my wardrobe", "add_to_closet"),
+        ("save it to closet", "add_to_closet"),
+    ])
+    def test_add_to_closet(self, text, expected):
+        result = _try_regex_fast_path(text)
+        assert result is not None
+        assert result[0]["intent"] == expected
+
+
+class TestRegexFastPathNegatives:
+    """True negatives — these should NOT match (fall through to LLM)."""
+
+    @pytest.mark.parametrize("text", [
+        "got a date on Friday",           # implicit generate — needs LLM
+        "I had a bad day",                 # small_talk
+        "what colors go with navy",        # fashion_question
+        "something more casual",           # refine_outfit
+        "change the top",                  # reject_item
+        "do my blazer and sneakers go together",  # check_compatibility
+        "what are my most versatile pieces",      # wardrobe_analytics
+        "I'm excited for tonight",         # small_talk
+        "thanks",                          # handled by classify_chat_type, not regex
+    ])
+    def test_no_match(self, text):
+        result = _try_regex_fast_path(text)
+        assert result is None
+
+
+class TestRegexFastPathFlowBypass:
+    """During active flows, regex should always return None."""
+
+    @pytest.mark.parametrize("flow", ["generation", "rating", "addition", "search"])
+    def test_active_flow_bypasses_regex(self, flow):
+        result = _try_regex_fast_path("make me an outfit", current_flow=flow)
+        assert result is None
+
+    def test_idle_flow_allows_regex(self):
+        result = _try_regex_fast_path("make me an outfit", current_flow="idle")
+        assert result is not None
+
+    def test_no_flow_allows_regex(self):
+        result = _try_regex_fast_path("make me an outfit", current_flow=None)
+        assert result is not None
+
+
+class TestRegexFastPathMultiIntent:
+    """Multi-intent inputs should bail out to the LLM."""
+
+    @pytest.mark.parametrize("text", [
+        "rate my outfit and add to closet",
+        "rate this and save it",
+        "add this to closet and also rate it",
+        "rate this, then save it",
+        "rate this & save it",
+        "show closet, what are my best basics",
+        "make me an outfit plus schedule it",
+        "rate my outfit, add to closet",
+    ])
+    def test_multi_intent_bails_out(self, text):
+        result = _try_regex_fast_path(text)
+        assert result is None

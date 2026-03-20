@@ -222,18 +222,38 @@ async def entrypoint(ctx: JobContext):
     
     _HARD_TIMEOUT = 90  # seconds — if process_user_request hangs past this, bail gracefully (outfit generation takes ~60s)
 
+    # Per-intent filler timing profiles.
+    # tier1: grace period before first filler message
+    # tier2_wait: how long to wait after tier 1 before tier 2 filler
+    # tier3_wait: how long to wait after tier 2 before tier 3 filler
+    # guard: pause before speaking to avoid "starts then immediately cuts off"
+    _FILLER_SCHEDULES = {
+        'generation':    {'tier1': 0.4, 'tier2_wait': 4.0, 'tier3_wait': 5.0, 'guard': 1.0},
+        'rating':        {'tier1': 0.4, 'tier2_wait': 3.0, 'tier3_wait': 3.0, 'guard': 1.0},
+        'addition':      {'tier1': 0.3, 'tier2_wait': 2.0, 'tier3_wait': 2.0, 'guard': 1.0},
+        'complementary': {'tier1': 0.4, 'tier2_wait': 3.0, 'tier3_wait': 4.0, 'guard': 1.0},
+        'default':       {'tier1': 0.4, 'tier2_wait': 3.0, 'tier3_wait': 4.0, 'guard': 1.0},
+    }
+
     async def run_with_progress(coro, intent="default"):
         """
         Run a coroutine with three-tier latency-masking progress messages
         and a hard timeout (_HARD_TIMEOUT seconds).
 
-        Tier 1: fires at 400ms (grace period).
-        Tier 2: fires ~5.4s (4s wait + 1s guard).
-        Tier 3: fires ~10.4s (4s wait + 1s guard).
-        Each tier has a 1s guard before speaking to prevent the jarring
+        Timing is intent-specific via _FILLER_SCHEDULES. Faster intents
+        (rating, addition) get tighter tier spacing; slower intents
+        (generation) get more room before escalating.
+
+        Each tier has a guard period before speaking to prevent the jarring
         "starts then immediately cuts off" artifact.
         """
         from controller.eura_persona import get_progress_message
+
+        schedule = _FILLER_SCHEDULES.get(intent, _FILLER_SCHEDULES['default'])
+        tier1_grace = schedule['tier1']
+        tier2_wait = schedule['tier2_wait']
+        tier3_wait = schedule['tier3_wait']
+        guard = schedule['guard']
 
         done = asyncio.Event()
         result_box = {}
@@ -253,27 +273,25 @@ async def entrypoint(ctx: JobContext):
                 done.set()
 
         async def _progress():
-            # Tier 1: Grace period (400ms) — let fast operations skip filler
-            await asyncio.sleep(0.4)
+            # Tier 1: Grace period — let fast operations skip filler entirely
+            await asyncio.sleep(tier1_grace)
 
             if not done.is_set():
                 msg = get_progress_message(intent, extended=False)
                 await say(msg)
 
-            # Tier 2: wait 3s after tier 1 completes (say() blocks, so tier 1
-            # speech duration is already accounted for). Shorter than 4s to ensure
-            # tier 2 finishes speaking (~2s) before the ~8s result arrives.
+            # Tier 2: wait after tier 1 completes (say() blocks, so tier 1
+            # speech duration is already accounted for)
             try:
-                await asyncio.wait_for(done.wait(), timeout=3.0)
+                await asyncio.wait_for(done.wait(), timeout=tier2_wait)
                 return
             except asyncio.TimeoutError:
                 pass
 
-            # 1s guard: if result arrives within 1s, skip tier 2 filler
-            # (prevents jarring "starts speaking then immediately cuts off")
+            # Guard: if result arrives within guard period, skip tier 2 filler
             if not done.is_set():
                 try:
-                    await asyncio.wait_for(done.wait(), timeout=1.0)
+                    await asyncio.wait_for(done.wait(), timeout=guard)
                     return
                 except asyncio.TimeoutError:
                     pass
@@ -282,17 +300,17 @@ async def entrypoint(ctx: JobContext):
                 msg2 = get_progress_message(intent, extended="mid")
                 await say(msg2)
 
-            # Tier 3: wait 3s after tier 2 completes
+            # Tier 3: wait after tier 2 completes
             try:
-                await asyncio.wait_for(done.wait(), timeout=3.0)
+                await asyncio.wait_for(done.wait(), timeout=tier3_wait)
                 return
             except asyncio.TimeoutError:
                 pass
 
-            # Same 1s guard before tier 3
+            # Same guard before tier 3
             if not done.is_set():
                 try:
-                    await asyncio.wait_for(done.wait(), timeout=1.0)
+                    await asyncio.wait_for(done.wait(), timeout=guard)
                     return
                 except asyncio.TimeoutError:
                     pass

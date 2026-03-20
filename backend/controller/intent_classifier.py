@@ -6,6 +6,8 @@ Supports multi-intent requests (e.g., "Rate this and add to closet").
 
 import logging
 import json
+import os
+import re
 from typing import List, Dict, Optional
 from pathlib import Path
 import sys
@@ -18,6 +20,68 @@ from services.llm import OpenAIClient
 from utils.prompt_guard import sanitize_for_prompt
 
 logger = logging.getLogger(__name__)
+
+# Model for intent classification — configurable via env var.
+# Default: gpt-4o-mini (fast, cheap). Set INTENT_MODEL=gpt-4o to upgrade.
+INTENT_MODEL = os.getenv("INTENT_MODEL", "gpt-4o-mini")
+
+# ---------------------------------------------------------------------------
+# Regex fast path — skip LLM for clearly-expressed intents
+# ---------------------------------------------------------------------------
+
+_REGEX_INTENTS = {
+    'generate_outfit': [
+        re.compile(r'^(make|create|build|put together|suggest|give me)\b.*(outfit|look|ensemble)', re.I),
+        re.compile(r'^what should i wear\b', re.I),
+        re.compile(r'^(style|dress) me\b', re.I),
+    ],
+    'rate_outfit': [
+        re.compile(r'^rate (my|this|the)\b', re.I),
+        re.compile(r'^(give me a |)(score|rating)\b', re.I),
+        re.compile(r'^rate .* out of\b', re.I),
+    ],
+    'show_closet': [
+        re.compile(r'^show (me )?(my )?closet\b', re.I),
+        re.compile(r"^what'?s in my (closet|wardrobe)\b", re.I),
+    ],
+    'analyze_outfit': [
+        re.compile(r'^how do i look\b', re.I),
+        re.compile(r'^what do you think\b', re.I),
+        re.compile(r'^does this (look|work)\b', re.I),
+        re.compile(r'^thoughts on (this|my)\b', re.I),
+    ],
+    'add_to_closet': [
+        re.compile(r'^(add|save) (this|it) to (my )?(closet|wardrobe)\b', re.I),
+    ],
+}
+
+
+def _try_regex_fast_path(
+    user_input: str,
+    current_flow: Optional[str] = None,
+) -> Optional[List[Dict]]:
+    """Match clearly-expressed intents via regex, skipping the LLM call.
+
+    Returns None if no high-confidence match — caller falls through to LLM.
+    Only matches unambiguous, single-intent inputs.
+    """
+    text = user_input.strip()
+
+    # Don't regex-match during active flows — follow-ups need LLM context
+    if current_flow and current_flow != 'idle':
+        return None
+
+    # Bail out on likely multi-intent inputs — let the LLM decompose them
+    lower = text.lower()
+    if any(sig in lower for sig in (' and ', ' also ', ' then ', ' plus ', ' & ', ', ')):
+        return None
+
+    for intent, patterns in _REGEX_INTENTS.items():
+        for pattern in patterns:
+            if pattern.search(text):
+                return [{'intent': intent, 'params': {}, 'priority': 1}]
+
+    return None
 
 
 async def classify_intents(
@@ -101,6 +165,13 @@ async def classify_intents(
                 'priority': 1
             }]
     
+    # Regex fast path for high-confidence intents — skips LLM call (~20-30% of requests)
+    # Runs AFTER flow context check so confirmations in active flows aren't intercepted.
+    regex_result = _try_regex_fast_path(user_input, current_flow)
+    if regex_result is not None:
+        logger.info(f"Regex fast-path: {regex_result[0]['intent']}")
+        return regex_result
+
     # Build conversation context if provided
     context_str = ""
     if conversation_history:
@@ -215,7 +286,7 @@ User's message: "{user_input}" """
 
     try:
         # Call OpenAI with the full classification prompt (taxonomy + user input)
-        client = OpenAIClient(model="gpt-4o-mini")
+        client = OpenAIClient(model=INTENT_MODEL)
         response = client.analyze_with_text(
             prompt=prompt,
             max_tokens=250,
@@ -234,12 +305,10 @@ User's message: "{user_input}" """
 
             # Extract JSON from markdown code blocks if present
             if '```json' in response_text:
-                import re
                 json_match = re.search(r'```json\s*\n(.*?)\n```', response_text, re.DOTALL)
                 if json_match:
                     response_text = json_match.group(1)
             elif '```' in response_text:
-                import re
                 json_match = re.search(r'```\s*\n(.*?)\n```', response_text, re.DOTALL)
                 if json_match:
                     response_text = json_match.group(1)
