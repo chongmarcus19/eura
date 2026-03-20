@@ -9,6 +9,7 @@ import asyncio
 import base64
 import logging
 import time
+import threading
 from typing import List, Dict, Optional
 from pathlib import Path
 
@@ -27,11 +28,76 @@ _REQUEST_TIMEOUT = 20.0  # hard timeout per API call
 logger = logging.getLogger(__name__)
 
 
+# ---------------------------------------------------------------------------
+# Circuit breaker — fail fast during sustained OpenAI outages
+# ---------------------------------------------------------------------------
+
+class CircuitBreaker:
+    """Simple circuit breaker: closed → open (after N failures) → half-open (after cooldown)."""
+
+    def __init__(self, failure_threshold: int = 3, recovery_timeout: float = 30.0):
+        self._failures = 0
+        self._last_failure = 0.0
+        self._state = "closed"  # closed | open | half-open
+        self._probe_in_flight = False  # only one half-open probe at a time
+        self._lock = threading.Lock()
+        self.failure_threshold = failure_threshold
+        self.recovery_timeout = recovery_timeout
+
+    @property
+    def state(self) -> str:
+        with self._lock:
+            return self._state
+
+    def can_execute(self) -> bool:
+        with self._lock:
+            if self._state == "closed":
+                return True
+            if self._state == "open":
+                if time.time() - self._last_failure > self.recovery_timeout:
+                    if self._probe_in_flight:
+                        return False  # another probe is already testing recovery
+                    self._state = "half-open"
+                    self._probe_in_flight = True
+                    return True
+                return False
+            # half-open with no probe in flight shouldn't happen, but allow it
+            return not self._probe_in_flight
+
+    def record_success(self):
+        with self._lock:
+            self._failures = 0
+            self._state = "closed"
+            self._probe_in_flight = False
+
+    def record_failure(self):
+        with self._lock:
+            self._failures += 1
+            self._last_failure = time.time()
+            self._probe_in_flight = False
+            if self._failures >= self.failure_threshold:
+                if self._state != "open":
+                    logger.warning(
+                        f"Circuit breaker OPEN after {self._failures} consecutive failures "
+                        f"(cooldown {self.recovery_timeout}s)"
+                    )
+                self._state = "open"
+
+
+class CircuitOpenError(Exception):
+    """Raised when the circuit breaker is open and rejecting calls."""
+    pass
+
+
+_openai_breaker = CircuitBreaker(failure_threshold=3, recovery_timeout=30)
+
+
 async def async_call_with_retry(client, **kwargs):
     """Async retry wrapper for AsyncOpenAI chat.completions.create calls.
 
     Retries up to _MAX_RETRIES times with exponential backoff (1s, 2s, 4s)
     on rate-limit (429), server errors (500+), timeouts, and connection errors.
+    Respects the global circuit breaker — fails fast during sustained outages.
 
     Args:
         client: An AsyncOpenAI instance.
@@ -39,10 +105,18 @@ async def async_call_with_retry(client, **kwargs):
     """
     from openai import APITimeoutError, RateLimitError, APIConnectionError, InternalServerError
 
+    if not _openai_breaker.can_execute():
+        raise CircuitOpenError(
+            "OpenAI circuit breaker is open — failing fast. "
+            f"Will retry after {_openai_breaker.recovery_timeout}s cooldown."
+        )
+
     last_exc = None
     for attempt in range(_MAX_RETRIES):
         try:
-            return await client.chat.completions.create(**kwargs)
+            result = await client.chat.completions.create(**kwargs)
+            _openai_breaker.record_success()
+            return result
         except (RateLimitError, InternalServerError, APITimeoutError, APIConnectionError) as e:
             last_exc = e
             if attempt < _MAX_RETRIES - 1:
@@ -57,6 +131,7 @@ async def async_call_with_retry(client, **kwargs):
                     f"OpenAI async failed after {_MAX_RETRIES} attempts: "
                     f"{type(e).__name__}: {e}"
                 )
+                _openai_breaker.record_failure()
     raise last_exc
 
 
@@ -87,11 +162,20 @@ class OpenAIClient:
 
         Retries up to _MAX_RETRIES times with exponential backoff (1s, 2s, 4s)
         on rate-limit (429), server errors (500+), timeouts, and connection errors.
+        Respects the global circuit breaker — fails fast during sustained outages.
         """
+        if not _openai_breaker.can_execute():
+            raise CircuitOpenError(
+                "OpenAI circuit breaker is open — failing fast. "
+                f"Will retry after {_openai_breaker.recovery_timeout}s cooldown."
+            )
+
         last_exc = None
         for attempt in range(_MAX_RETRIES):
             try:
-                return self.client.chat.completions.create(**kwargs)
+                result = self.client.chat.completions.create(**kwargs)
+                _openai_breaker.record_success()
+                return result
             except (RateLimitError, InternalServerError, APITimeoutError, APIConnectionError) as e:
                 last_exc = e
                 if attempt < _MAX_RETRIES - 1:
@@ -106,6 +190,7 @@ class OpenAIClient:
                         f"OpenAI failed after {_MAX_RETRIES} attempts: "
                         f"{type(e).__name__}: {e}"
                     )
+                    _openai_breaker.record_failure()
         raise last_exc
     
     def encode_image(self, image_data: bytes) -> str:

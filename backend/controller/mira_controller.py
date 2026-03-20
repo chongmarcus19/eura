@@ -69,6 +69,30 @@ from api.models import UserMemoryModel
 
 logger = logging.getLogger(__name__)
 
+# Per-handler execution timeouts (seconds).
+# Prevents a single hung handler from consuming the full 90s global timeout.
+_HANDLER_TIMEOUTS = {
+    'generate_outfit': 45,
+    'refine_outfit': 45,
+    'select_previous': 10,
+    'reject_item': 15,
+    'rate_outfit': 20,
+    'analyze_outfit': 20,
+    'find_complementary': 20,
+    'check_compatibility': 15,
+    'suggest_improvements': 15,
+    'add_to_closet': 15,
+    'remove_from_closet': 10,
+    'get_item_info': 10,
+    'show_closet': 10,
+    'wardrobe_analytics': 15,
+    'fashion_question': 10,
+    'general_chat': 10,
+    'small_talk': 10,
+    'schedule_outfit': 10,
+    'check_schedule': 10,
+}  # Default for unlisted handlers (e.g. _handle_unclear_request): 15s
+
 
 class MiraController:
     """
@@ -936,9 +960,20 @@ class MiraController:
         }
         
         handler = handlers.get(intent, self._handle_unclear_request)
-        
-        logger.info(f"Executing handler for: {intent}")
-        return await handler(params, user_input, context)
+        timeout = _HANDLER_TIMEOUTS.get(intent, 15)
+
+        logger.info(f"Executing handler for: {intent} (timeout={timeout}s)")
+        try:
+            return await asyncio.wait_for(
+                handler(params, user_input, context),
+                timeout=timeout,
+            )
+        except asyncio.TimeoutError:
+            logger.error(f"Handler '{intent}' timed out after {timeout}s")
+            return {
+                'response': "Sorry, that's taking longer than expected. Want to try again?",
+                'data': None,
+            }
     
     # ============================================
     # WORKFLOW HANDLERS (Private)
@@ -4833,42 +4868,56 @@ Respond in JSON format:
         """Handle: General fashion questions, styling advice, fashion knowledge — with closet awareness"""
 
         try:
+            # Skip expensive closet queries for generic fashion questions
+            # that don't reference the user's wardrobe
+            input_lower = user_input.lower()
+            input_words = set(input_lower.split())
+            needs_closet = bool(input_words & {'my', 'mine', 'closet', 'wardrobe', 'own', 'outfit', 'wear', 'wearing'}) or \
+                           any(phrase in input_lower for phrase in (
+                               'i own', 'i bought', 'i wear', 'my clothes', 'my items',
+                               'i have', 'i got', 'pair with', 'go with', 'match with',
+                               'style my', 'dress for', 'what to wear', 'what should i wear',
+                           ))
+
             # Build closet context for personalized answers
             closet_context = ""
-            try:
-                from services.compatibility import get_connectivity_stats, get_orphan_items
-                from collections import Counter
+            if not needs_closet:
+                logger.info("Skipping closet context for generic fashion question")
+            else:
+                try:
+                    from services.compatibility import get_connectivity_stats, get_orphan_items
+                    from collections import Counter
 
-                items = get_closet_items(self.user_id)
-                if items:
-                    # Category breakdown
-                    categories = Counter(item.get('category', 'unknown') for item in items)
-                    cat_summary = ", ".join(f"{count} {cat}" for cat, count in categories.most_common(6))
+                    items = get_closet_items(self.user_id)
+                    if items:
+                        # Category breakdown
+                        categories = Counter(item.get('category', 'unknown') for item in items)
+                        cat_summary = ", ".join(f"{count} {cat}" for cat, count in categories.most_common(6))
 
-                    # Top colors
-                    colors = Counter(item.get('color', '').lower() for item in items if item.get('color'))
-                    color_summary = ", ".join(color for color, _ in colors.most_common(5))
+                        # Top colors
+                        colors = Counter(item.get('color', '').lower() for item in items if item.get('color'))
+                        color_summary = ", ".join(color for color, _ in colors.most_common(5))
 
-                    # Graph stats
-                    stats = get_connectivity_stats(self.user_id, self.db)
-                    avg_compat = stats.get('avg_score', 0)
+                        # Graph stats
+                        stats = get_connectivity_stats(self.user_id, self.db)
+                        avg_compat = stats.get('avg_score', 0)
 
-                    # Orphan items (hard to pair)
-                    orphan_ids = get_orphan_items(self.user_id, self.db, threshold=0.3)
-                    orphan_items = self.db.get_items_batch(orphan_ids) if orphan_ids else {}
-                    orphan_desc = ", ".join(
-                        f"{item.get('name') or (item.get('color', '') + ' ' + item.get('category', '')).strip()}"
-                        for item in list(orphan_items.values())[:3]
-                    ) if orphan_items else "none identified"
+                        # Orphan items (hard to pair)
+                        orphan_ids = get_orphan_items(self.user_id, self.db, threshold=0.3)
+                        orphan_items = self.db.get_items_batch(orphan_ids) if orphan_ids else {}
+                        orphan_desc = ", ".join(
+                            f"{item.get('name') or (item.get('color', '') + ' ' + item.get('category', '')).strip()}"
+                            for item in list(orphan_items.values())[:3]
+                        ) if orphan_items else "none identified"
 
-                    closet_context = f"""
+                        closet_context = f"""
 The user's closet has {len(items)} items: {cat_summary}.
 Top colors: {color_summary}.
 Average item compatibility: {avg_compat:.0%}.
 Hard-to-pair items: {orphan_desc}.
 """
-            except Exception as e:
-                logger.warning(f"Could not build closet context for fashion question: {e}")
+                except Exception as e:
+                    logger.warning(f"Could not build closet context for fashion question: {e}")
 
             # Use OpenAI to answer with closet context
             from controller.eura_persona import get_system_prompt
@@ -4877,14 +4926,22 @@ Hard-to-pair items: {orphan_desc}.
             taste_block = self._get_taste_context_block()
             combined_context = (taste_block + "\n\n" + closet_context).strip() if taste_block else closet_context
             system_msg = get_system_prompt("fashion_question", self.modality, user_context_block=combined_context)
-            user_msg = (
-                f'The user asked: "{user_input[:2000]}"\n\n'
-                "Provide helpful, accurate fashion advice. Be conversational and concise (2-4 sentences). "
-                "Focus on practical, actionable tips.\n"
-                "When relevant, reference what's actually in their closet — suggest pairings with items they own, or note gaps they could fill.\n"
-                "Do NOT list their entire closet contents back. Only mention specific items if directly relevant.\n\n"
-                "Your response:"
-            )
+            if needs_closet:
+                user_msg = (
+                    f'The user asked: "{user_input[:2000]}"\n\n'
+                    "Provide helpful, accurate fashion advice. Be conversational and concise (2-4 sentences). "
+                    "Focus on practical, actionable tips.\n"
+                    "When relevant, reference what's actually in their closet — suggest pairings with items they own, or note gaps they could fill.\n"
+                    "Do NOT list their entire closet contents back. Only mention specific items if directly relevant.\n\n"
+                    "Your response:"
+                )
+            else:
+                user_msg = (
+                    f'The user asked: "{user_input[:2000]}"\n\n'
+                    "Provide helpful, accurate fashion advice. Be conversational and concise (2-4 sentences). "
+                    "Focus on practical, actionable tips.\n\n"
+                    "Your response:"
+                )
 
             result = self.llm_client.analyze_with_text(
                 prompt=user_msg,
