@@ -45,7 +45,11 @@ def _try_template_combine(
 
     # Map {0} → first intent in sorted order, {1} → second
     sorted_pairs = sorted(zip(intent_names, responses), key=lambda p: p[0])
-    texts = [pair[1]["response"].strip() for pair in sorted_pairs]
+    try:
+        texts = [(pair[1] or {}).get("response") or "" for pair in sorted_pairs]
+        texts = [t.strip() for t in texts]
+    except (TypeError, AttributeError):
+        return None  # malformed input — fall through to LLM/simple combine
 
     # Strip trailing period from first response if template concatenates
     if texts[0].endswith("."):

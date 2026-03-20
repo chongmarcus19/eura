@@ -39,6 +39,7 @@ class CircuitBreaker:
         self._failures = 0
         self._last_failure = 0.0
         self._state = "closed"  # closed | open | half-open
+        self._probe_in_flight = False  # only one half-open probe at a time
         self._lock = threading.Lock()
         self.failure_threshold = failure_threshold
         self.recovery_timeout = recovery_timeout
@@ -54,21 +55,26 @@ class CircuitBreaker:
                 return True
             if self._state == "open":
                 if time.time() - self._last_failure > self.recovery_timeout:
+                    if self._probe_in_flight:
+                        return False  # another probe is already testing recovery
                     self._state = "half-open"
+                    self._probe_in_flight = True
                     return True
                 return False
-            # half-open: allow one probe
-            return True
+            # half-open with no probe in flight shouldn't happen, but allow it
+            return not self._probe_in_flight
 
     def record_success(self):
         with self._lock:
             self._failures = 0
             self._state = "closed"
+            self._probe_in_flight = False
 
     def record_failure(self):
         with self._lock:
             self._failures += 1
             self._last_failure = time.time()
+            self._probe_in_flight = False
             if self._failures >= self.failure_threshold:
                 if self._state != "open":
                     logger.warning(
