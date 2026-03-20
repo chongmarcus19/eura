@@ -4760,8 +4760,12 @@ Respond in JSON format:
             # that don't reference the user's wardrobe
             input_lower = user_input.lower()
             input_words = set(input_lower.split())
-            needs_closet = bool(input_words & {'my', 'mine', 'closet', 'wardrobe', 'own'}) or \
-                           any(phrase in input_lower for phrase in ('i own', 'i bought', 'i wear', 'my clothes', 'my items'))
+            needs_closet = bool(input_words & {'my', 'mine', 'closet', 'wardrobe', 'own', 'outfit', 'wear', 'wearing'}) or \
+                           any(phrase in input_lower for phrase in (
+                               'i own', 'i bought', 'i wear', 'my clothes', 'my items',
+                               'i have', 'i got', 'pair with', 'go with', 'match with',
+                               'style my', 'dress for', 'what to wear', 'what should i wear',
+                           ))
 
             # Build closet context for personalized answers
             closet_context = ""

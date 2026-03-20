@@ -11,7 +11,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 from openai import RateLimitError, APITimeoutError, APIConnectionError, InternalServerError
-from services.llm.openai_client import OpenAIClient, async_call_with_retry, _MAX_RETRIES, _BACKOFF_BASE, _openai_breaker
+from services.llm.openai_client import (
+    OpenAIClient, async_call_with_retry, _MAX_RETRIES, _BACKOFF_BASE,
+    _openai_breaker, CircuitBreaker, CircuitOpenError,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -176,3 +179,106 @@ class TestAsyncCallWithRetry:
             await async_call_with_retry(mock_client, model="gpt-4o", messages=[])
 
         assert mock_client.chat.completions.create.call_count == 1
+
+
+class TestCircuitBreaker:
+    """Tests for the CircuitBreaker state machine."""
+
+    def test_starts_closed(self):
+        cb = CircuitBreaker(failure_threshold=3, recovery_timeout=30)
+        assert cb.state == "closed"
+        assert cb.can_execute() is True
+
+    def test_stays_closed_below_threshold(self):
+        cb = CircuitBreaker(failure_threshold=3, recovery_timeout=30)
+        cb.record_failure()
+        cb.record_failure()
+        assert cb.state == "closed"
+        assert cb.can_execute() is True
+
+    def test_opens_at_threshold(self):
+        cb = CircuitBreaker(failure_threshold=3, recovery_timeout=30)
+        cb.record_failure()
+        cb.record_failure()
+        cb.record_failure()
+        assert cb.state == "open"
+        assert cb.can_execute() is False
+
+    def test_success_resets_failure_count(self):
+        cb = CircuitBreaker(failure_threshold=3, recovery_timeout=30)
+        cb.record_failure()
+        cb.record_failure()
+        cb.record_success()
+        assert cb.state == "closed"
+        cb.record_failure()
+        cb.record_failure()
+        assert cb.state == "closed"
+
+    def test_half_open_after_cooldown(self):
+        cb = CircuitBreaker(failure_threshold=2, recovery_timeout=0.1)
+        cb.record_failure()
+        cb.record_failure()
+        assert cb.state == "open"
+        assert cb.can_execute() is False
+
+        import time
+        time.sleep(0.15)
+        assert cb.can_execute() is True
+        assert cb.state == "half-open"
+
+    def test_half_open_closes_on_success(self):
+        cb = CircuitBreaker(failure_threshold=2, recovery_timeout=0.1)
+        cb.record_failure()
+        cb.record_failure()
+
+        import time
+        time.sleep(0.15)
+        cb.can_execute()  # transitions to half-open
+        cb.record_success()
+        assert cb.state == "closed"
+
+    def test_half_open_reopens_on_failure(self):
+        cb = CircuitBreaker(failure_threshold=2, recovery_timeout=0.1)
+        cb.record_failure()
+        cb.record_failure()
+
+        import time
+        time.sleep(0.15)
+        cb.can_execute()  # transitions to half-open
+        cb.record_failure()
+        cb.record_failure()
+        assert cb.state == "open"
+
+    def test_sync_retry_raises_circuit_open(self, client):
+        """When circuit is open, _call_with_retry raises CircuitOpenError immediately."""
+        _openai_breaker._state = "open"
+        _openai_breaker._last_failure = __import__("time").time()
+
+        with pytest.raises(CircuitOpenError):
+            client._call_with_retry(model="gpt-4o", messages=[])
+        assert client.client.chat.completions.create.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_async_retry_raises_circuit_open(self):
+        """When circuit is open, async_call_with_retry raises CircuitOpenError immediately."""
+        _openai_breaker._state = "open"
+        _openai_breaker._last_failure = __import__("time").time()
+
+        mock_client = MagicMock()
+        mock_client.chat.completions.create = AsyncMock()
+
+        with pytest.raises(CircuitOpenError):
+            await async_call_with_retry(mock_client, model="gpt-4o", messages=[])
+        assert mock_client.chat.completions.create.call_count == 0
+
+    def test_exhausted_retries_record_single_failure(self, client):
+        """Exhausting all retries records exactly one breaker failure."""
+        error = APITimeoutError(request=MagicMock())
+        client.client.chat.completions.create.side_effect = error
+
+        with patch("services.llm.openai_client.time.sleep"):
+            with pytest.raises(APITimeoutError):
+                client._call_with_retry(model="gpt-4o", messages=[])
+
+        assert _openai_breaker._failures == 1
+        assert _openai_breaker.state == "closed"
