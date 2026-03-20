@@ -6,13 +6,13 @@ intent classifier and reports accuracy by category and intent.
 
 Usage:
     # Full eval (makes real LLM calls — ~60 cases × ~0.5s each ≈ 30s):
-    cd backend && pytest tests/test_intent_classification.py -v
+    cd backend && pytest tests/eval/test_intent_classification.py -v
 
     # Run only clear cases (faster):
-    cd backend && pytest tests/test_intent_classification.py -v -k "clear"
+    cd backend && pytest tests/eval/test_intent_classification.py -v -k "clear"
 
     # Show accuracy summary only:
-    cd backend && pytest tests/test_intent_classification.py -v --tb=no
+    cd backend && pytest tests/eval/test_intent_classification.py -v --tb=no
 
 The harness does NOT mock LLM calls — it tests real classification accuracy.
 Mark this as slow/integration in CI if needed.
@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pytest
 

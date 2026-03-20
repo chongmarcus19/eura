@@ -249,6 +249,27 @@ class TestCircuitBreaker:
         cb.record_failure()
         assert cb.state == "open"
 
+    def test_half_open_allows_only_one_probe(self):
+        """Only one concurrent probe should be allowed in half-open state."""
+        cb = CircuitBreaker(failure_threshold=2, recovery_timeout=0.1)
+        cb.record_failure()
+        cb.record_failure()
+
+        import time
+        time.sleep(0.15)
+
+        # First probe allowed
+        assert cb.can_execute() is True
+        assert cb.state == "half-open"
+
+        # Second concurrent probe blocked while first is in flight
+        assert cb.can_execute() is False
+
+        # After first probe succeeds, circuit closes and new calls are allowed
+        cb.record_success()
+        assert cb.can_execute() is True
+        assert cb.state == "closed"
+
     def test_sync_retry_raises_circuit_open(self, client):
         """When circuit is open, _call_with_retry raises CircuitOpenError immediately."""
         _openai_breaker._state = "open"
