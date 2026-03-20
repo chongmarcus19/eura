@@ -596,7 +596,7 @@ class TestCrossUserIsolation:
         assert resp.status_code == 403
 
     def test_delete_item_scoped_by_user(self, closet_client):
-        """Delete route uses raw SQL via get_connection — verify ownership check."""
+        """Delete route uses raw SQL via get_connection — verify ownership + user_id in SQL."""
         c, db, items = closet_client
         item_id = items[0]["item_id"]
         db.get_item.return_value = items[0]
@@ -614,6 +614,24 @@ class TestCrossUserIsolation:
         resp = c.delete(f"/closet/items/{item_id}")
         # Should succeed (200) since item belongs to the test user
         assert resp.status_code == 200
+
+        # Verify the DELETE SQL includes user_id scoping
+        delete_calls = [
+            call for call in mock_cursor.execute.call_args_list
+            if "DELETE" in str(call) and "closet_items" in str(call)
+        ]
+        assert len(delete_calls) > 0, "No DELETE FROM closet_items SQL was executed"
+        # The user_id should be in the SQL params (second arg of execute)
+        delete_params = delete_calls[0][0][1]  # positional args: (sql, params)
+        assert _USER_ID in delete_params, f"user_id not in DELETE params: {delete_params}"
+
+    def test_delete_item_rejects_other_users_item(self, closet_client):
+        """Delete route should return 403 when item belongs to a different user."""
+        c, db, items = closet_client
+        other_item = _make_db_item(user_id=_OTHER_USER_ID)
+        db.get_item.return_value = other_item
+        resp = c.delete(f"/closet/items/{other_item['item_id']}")
+        assert resp.status_code == 403
 
     def test_add_tag_scoped_by_user(self, closet_client):
         c, db, items = closet_client
