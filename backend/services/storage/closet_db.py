@@ -613,6 +613,8 @@ class ClosetDatabase:
     )
     # Light cols + embeddings, without heavy image BYTEA columns.
     _EMB_COLS = _LIGHT_COLS + ", image_embedding, text_embedding"
+    # Light cols + display image, without embeddings (for closet grid / UI display).
+    _IMAGE_COLS = _LIGHT_COLS + ", display_image_data"
 
     def get_item(self, item_id: str, user_id: str = None, include_image: bool = False, include_embedding: bool = False) -> Optional[Dict]:
         """Get single item by ID. When user_id is provided, also scope to that user (defense-in-depth).
@@ -637,8 +639,10 @@ class ClosetDatabase:
         """
         if not item_ids:
             return {}
-        if include_images:
+        if include_images and include_embeddings:
             cols = "*"
+        elif include_images:
+            cols = self._IMAGE_COLS
         elif include_embeddings:
             cols = self._EMB_COLS
         else:
@@ -685,8 +689,10 @@ class ClosetDatabase:
             include_images: If True, selects all columns (includes BYTEA image data).
             include_embeddings: If True, selects metadata + embedding columns.
         """
-        if include_images:
+        if include_images and include_embeddings:
             cols = "*"
+        elif include_images:
+            cols = self._IMAGE_COLS
         elif include_embeddings:
             cols = self._EMB_COLS
         else:

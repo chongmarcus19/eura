@@ -395,6 +395,36 @@ class MiraController:
         self._taste_context_loaded_at = now
         return self._taste_context_cache
 
+    def _get_cached_user_profile(self) -> Optional[Dict]:
+        """Return user profile with style preferences, cached for the session.
+
+        Mirrors _get_taste_context_block pattern — loads once, reused across turns.
+        Profile doesn't change within a session (no user-facing edit flow).
+
+        Sync method: first call hits DB (~100ms), subsequent calls return cache.
+        Use ensure_user_profile_cached() on the async path to pre-warm before
+        sync callers (e.g. _try_fast_refine) need it.
+        """
+        if not hasattr(self, '_user_profile_cache') or self._user_profile_cache is None:
+            user = self.db.get_user(self.user_id)
+            if user:
+                style_data = self.db.get_user_style_preferences(self.user_id)
+                if style_data:
+                    user['style_preferences'] = style_data.get('style_preferences', {})
+                    user['color_preferences'] = style_data.get('color_preferences', {})
+                else:
+                    user['style_preferences'] = {}
+                    user['color_preferences'] = {}
+            self._user_profile_cache = user
+        return self._user_profile_cache
+
+    async def _ensure_user_profile_cached(self):
+        """Pre-warm user profile cache from the async path.
+        Call early in generation/rating handlers so sync callers get a cache hit.
+        """
+        if not hasattr(self, '_user_profile_cache') or self._user_profile_cache is None:
+            await asyncio.to_thread(self._get_cached_user_profile)
+
     def _build_taste_observation(self) -> Optional[str]:
         """Generate a taste observation to append to outfit response, if conditions met.
 
@@ -592,16 +622,19 @@ class MiraController:
 
         # Strong positive signals (word-boundary matched)
         strong_positive = [
-            r"i'd wear", r"wear it", r"love it", r"save it",
+            r"i'd wear", r"wear it", r"wore it", r"wore that",
+            r"love it", r"save it", r"keep it", r"i'd keep",
             r"i'd rock that", r"yes definitely", r"absolutely",
+            r"that'?s? (the one|perfect|great)", r"i('d| would) (pick|choose) that",
         ]
         if any(re.search(rf'\b{p}\b', lower) for p in strong_positive):
             return 'saved'
 
         # Strong negative signals (word-boundary matched)
         strong_negative = [
-            r"pass", r"not for me", r"skip it", r"don't like",
-            r"no way", r"hard no", r"next",
+            r"pass", r"not for me", r"skip", r"don't like",
+            r"no way", r"hard no", r"next", r"not (that|this) one",
+            r"didn't (wear|like)", r"never wore",
         ]
         if any(re.search(rf'\b{n}\b', lower) for n in strong_negative):
             return 'rejected'
@@ -609,9 +642,9 @@ class MiraController:
         # Weak signals — only match for very short inputs (< 4 words)
         words = lower.split()
         if len(words) <= 3:
-            if lower in ('yes', 'yeah', 'yep', 'yup', 'sure', 'perfect'):
+            if lower in ('yes', 'yeah', 'yep', 'yup', 'sure', 'perfect', 'love', 'kept', 'wore'):
                 return 'saved'
-            if lower in ('no', 'nah', 'nope', 'meh'):
+            if lower in ('no', 'nah', 'nope', 'meh', 'skip', 'pass'):
                 return 'rejected'
 
         return None
@@ -1025,15 +1058,8 @@ class MiraController:
                     logger.info(f"Using reference for conversational analysis")
 
             # Fetch user profile for personalized rating
-            user_profile = self.db.get_user(self.user_id)
-            if user_profile:
-                style_data = self.db.get_user_style_preferences(self.user_id)
-                if style_data:
-                    user_profile['style_preferences'] = style_data.get('style_preferences', {})
-                    user_profile['color_preferences'] = style_data.get('color_preferences', {})
-                else:
-                    user_profile['style_preferences'] = {}
-                    user_profile['color_preferences'] = {}
+            await self._ensure_user_profile_cached()
+            user_profile = self._get_cached_user_profile()
 
             # Use the same structured rating pipeline
             score_result = await asyncio.to_thread(
@@ -1414,7 +1440,9 @@ class MiraController:
 
             # Store in state (legacy field)
             self.state.last_suggested_outfit = outfit_result
-            
+            # Persist per-slot candidates for fast refinement/rejection
+            self.state.last_generation_candidates = outfit_result.get('_layer_candidates', {})
+
             # Set conversation flow to GENERATION
             if self.state.current_flow != ConversationFlow.GENERATION:
                 self.state.set_flow(ConversationFlow.GENERATION, clear_history=True)
@@ -1438,7 +1466,7 @@ class MiraController:
             # Skip on first generation — outcome prompt fires there and they'd compete.
             _is_first_generation = len(self.state.generation_history) == 1
             if not _is_first_generation:
-                observation = self._build_taste_observation()
+                observation = await asyncio.to_thread(self._build_taste_observation)
                 if observation:
                     response_text += f" {observation}"
 
@@ -1499,7 +1527,7 @@ class MiraController:
         try:
             # Step 1: Infer targets (1 LLM call — shared across all outfits)
             llm_client = get_openai_client()
-            context = {}
+            context = {'user_id': self.user_id}  # 2.12: user_id in cache key
             if references:
                 context['reference_images'] = [
                     {'type': ref.get('type'), 'description': ref.get('description')}
@@ -1646,7 +1674,118 @@ class MiraController:
     # ============================================
     # REFINEMENT HANDLERS (Phase 2)
     # ============================================
-    
+
+    async def _try_fast_refine(self, params: Dict, user_input: str) -> Optional[Dict]:
+        """Fast refinement: adjust targets, find weakest item, swap from stored candidates.
+
+        Returns outfit result dict if succeeded, None if full regen needed.
+        Fires for simple formality/vibe adjustments. Falls through for structural changes,
+        missing state, composite degradation, or 3+ consecutive fast refinements.
+        """
+        prev_outfit = self.state.last_suggested_outfit
+        candidates = self.state.last_generation_candidates
+        if not prev_outfit or 'targets' not in prev_outfit or not candidates:
+            return None
+
+        # Guard: fall through after 3 consecutive fast refinements
+        _fast_count = self.state.fast_refine_count
+        if _fast_count >= 3:
+            self.state.fast_refine_count = 0
+            logger.info("[FAST_REFINE] 3 consecutive fast refines, falling through to full regen")
+            return None
+
+        import copy
+        targets = copy.deepcopy(prev_outfit['targets'])
+        input_lower = user_input.lower()
+
+        # Structural change → full regen
+        if any(kw in input_lower for kw in [
+            'totally different', 'completely different', 'change everything',
+            'start over', 'something else entirely', 'different style',
+        ]):
+            return None
+
+        # Apply formality/vibe delta
+        formality_adj = params.get('formality_adjustment')
+        if formality_adj == 'more_casual' or 'more casual' in input_lower or 'less formal' in input_lower:
+            targets['target_formality'] = max(1, targets.get('target_formality', 5) - 2)
+            if 'relaxed' not in targets.get('target_vibes', []):
+                targets.setdefault('target_vibes', []).append('relaxed')
+        elif formality_adj == 'more_formal' or 'more formal' in input_lower or 'more dressy' in input_lower:
+            targets['target_formality'] = min(10, targets.get('target_formality', 5) + 2)
+            if 'polished' not in targets.get('target_vibes', []):
+                targets.setdefault('target_vibes', []).append('polished')
+        elif 'more colorful' in input_lower:
+            targets['target_palette'] = ['red', 'blue', 'green', 'yellow']
+            targets['risk_tolerance'] = min(1.0, targets.get('risk_tolerance', 0.2) + 0.3)
+        else:
+            return None  # Can't determine adjustment
+
+        # Re-score existing items against adjusted targets
+        from methods.generation import score_outfit_against_targets, score_item_against_targets
+        items = prev_outfit.get('items', []) or prev_outfit.get('item_details', [])
+        if not items or len(items) < 2:
+            return None
+
+        user_profile = self._get_cached_user_profile()
+        new_scores = score_outfit_against_targets(items, targets, user_profile)
+
+        # Guard: if composite dropped significantly, full regen is better
+        orig_composite = (
+            prev_outfit.get('composite_score', 0)
+            or prev_outfit.get('target_scores', {}).get('composite_score', 0)
+        )
+        if new_scores['composite_score'] < orig_composite - 0.1:
+            logger.info(f"[FAST_REFINE] Composite dropped {orig_composite:.3f} → "
+                        f"{new_scores['composite_score']:.3f}, falling through")
+            return None
+
+        # Find weakest item under new targets and attempt swap from stored candidates
+        item_scores = new_scores.get('item_scores', [])
+        if item_scores and len(item_scores) == len(items):
+            worst_idx = min(range(len(item_scores)),
+                            key=lambda i: item_scores[i].get('composite_score', 1.0))
+            worst_item = items[worst_idx]
+            worst_slot = worst_item.get('layer_position', '')
+
+            slot_candidates = candidates.get(worst_slot, [])
+            current_ids = {it.get('item_id') for it in items}
+            excluded = set(self.state.get_rejected_item_ids())
+
+            best_swap = None
+            best_swap_score = item_scores[worst_idx].get('composite_score', 0)
+            for alt in slot_candidates:
+                if alt['item_id'] in current_ids or alt['item_id'] in excluded:
+                    continue
+                alt_score = score_item_against_targets(alt, targets, user_profile or {})
+                if alt_score['composite_score'] > best_swap_score:
+                    best_swap = alt
+                    best_swap_score = alt_score['composite_score']
+
+            if best_swap:
+                items = list(items)
+                items[worst_idx] = best_swap
+                new_scores = score_outfit_against_targets(items, targets, user_profile)
+                logger.info(f"[FAST_REFINE] Swapped slot '{worst_slot}': "
+                            f"{worst_item.get('item_id', '?')[:8]} → {best_swap['item_id'][:8]} "
+                            f"(score {item_scores[worst_idx].get('composite_score', 0):.3f} → {best_swap_score:.3f})")
+
+        # Build result in same shape as create_outfit() return
+        result = copy.deepcopy(prev_outfit)
+        result['items'] = items
+        result['item_details'] = items
+        result['targets'] = targets
+        result['target_scores'] = new_scores
+        result['composite_score'] = new_scores['composite_score']
+        result['final_score'] = new_scores['composite_score']
+        result['reasoning'] = f"Adjusted for {'more casual' if 'casual' in input_lower else 'your request'}"
+        result['_fast_refined'] = True
+
+        self.state.fast_refine_count = _fast_count + 1
+        logger.info(f"[FAST_REFINE] formality={targets['target_formality']}, "
+                    f"composite={new_scores['composite_score']:.3f}, fast_count={_fast_count + 1}")
+        return result
+
     async def _handle_refine_outfit(
         self,
         params: Dict,
@@ -1696,7 +1835,35 @@ class MiraController:
             # No active generation - treat as new request
             logger.info("Refine requested but no active generation, treating as new request")
             return await self._handle_outfit_generation(params, user_input, context)
-        
+
+        # Fast refinement: adjust targets + swap weakest item from stored candidates
+        fast_result = await self._try_fast_refine(params, user_input)
+        if fast_result is not None:
+            import base64
+            for item in fast_result.get('items', []):
+                try:
+                    image_data = self.db.get_item_display_image(item['item_id'])
+                    if image_data:
+                        item['image_base64'] = base64.b64encode(image_data).decode('utf-8')
+                except Exception as e:
+                    logger.warning(f"Could not load image for item {item['item_id'][:8]}: {e}")
+
+            _fresh_gen_count = sum(1 for h in self.state.generation_history
+                                   if not h.get('rejected'))
+            response_text = format_outfit_generation_response(
+                fast_result, modality=self.modality, generation_count=_fresh_gen_count + 1,
+            )
+            if _fresh_gen_count + 1 <= 3:
+                response_text = f"Here's another option. {response_text}"
+
+            self.state.last_suggested_outfit = fast_result
+            self.state.add_to_generation_history(fast_result, {**params, '_fast_refined': True})
+
+            return {'response': response_text, 'data': fast_result}
+
+        # Reset fast refine counter on full regen
+        self.state.fast_refine_count = 0
+
         try:
             # Mark current outfit as rejected
             self.state.reject_current_outfit()
@@ -1913,6 +2080,12 @@ class MiraController:
             current_outfit = self.state.generation_history[-1].get('outfit')
 
         if not current_outfit:
+            # Check if user meant closet removal, not outfit rejection
+            _removal_keywords = ('remove', 'delete', 'get rid of', 'toss', 'throw away')
+            if any(kw in user_input.lower() for kw in _removal_keywords):
+                logger.info(f"[MISROUTE_GUARD] reject_item → remove_from_closet "
+                            f"(no active outfit + removal language): '{user_input[:50]}'")
+                return await self._handle_closet_removal(params, user_input, context)
             return {
                 'response': "I don't have an active outfit to modify. Would you like me to create one?",
                 'data': None
@@ -2007,6 +2180,42 @@ class MiraController:
 
             # No exact match — fall through to regeneration with hint
             logger.info(f"No {desired_color} {rejected_category} found, falling back to regeneration")
+
+        # --- Fast reject: swap from stored candidates without re-retrieving ---
+        candidates = self.state.last_generation_candidates
+        if candidates and rejected_item:
+            slot = rejected_item.get('layer_position', '')
+            slot_candidates = candidates.get(slot, [])
+            current_ids = {it.get('item_id') for it in current_outfit.get('items', [])}
+            excluded = set(self.state.get_rejected_item_ids())
+            excluded.add(rejected_item.get('item_id'))
+
+            # Find best alternative that isn't current or excluded
+            alternatives = [c for c in slot_candidates
+                            if c.get('item_id') not in current_ids
+                            and c.get('item_id') not in excluded]
+
+            if alternatives:
+                # Pick the highest-scoring alternative
+                replacement = max(alternatives, key=lambda c: c.get('composite_score', 0))
+                logger.info(f"[FAST_REJECT] Swapping {rejected_category} slot '{slot}': "
+                            f"{rejected_item.get('item_id', '?')[:8]} → {replacement['item_id'][:8]}")
+
+                _sem = replacement.get('semantic_data') or {}
+                _name = (
+                    _sem.get('display_name')
+                    or (_sem.get('semantics') or {}).get('display_name')
+                    or f"{replacement.get('color', '')} {rejected_category}".strip()
+                    or rejected_category
+                )
+                return await self._apply_item_swap(
+                    current_outfit, rejected_category,
+                    replacement['item_id'],
+                    _name,
+                    old_item=rejected_item,
+                )
+
+            logger.info(f"[FAST_REJECT] No alternatives in stored candidates for slot '{slot}', falling through")
 
         # Mark the item as rejected and regenerate
         if rejected_item:
@@ -4565,7 +4774,8 @@ Respond in JSON format:
         )
 
         try:
-            result = self.llm_client.analyze_with_text(
+            result = await asyncio.to_thread(
+                self.llm_client.analyze_with_text,
                 prompt=user_msg,
                 max_tokens=50,
                 temperature=0.7,
@@ -4605,13 +4815,14 @@ Respond in JSON format:
                 "Your response:"
             )
 
-            result = self.llm_client.analyze_with_text(
+            result = await asyncio.to_thread(
+                self.llm_client.analyze_with_text,
                 prompt=user_msg,
                 max_tokens=100,
                 temperature=0.7,
                 system_message=system_msg,
             )
-            
+
             response_text = result.get('response', "I hear you. Want to talk style or just hang?")
 
             return {
@@ -4943,7 +5154,8 @@ Hard-to-pair items: {orphan_desc}.
                     "Your response:"
                 )
 
-            result = self.llm_client.analyze_with_text(
+            result = await asyncio.to_thread(
+                self.llm_client.analyze_with_text,
                 prompt=user_msg,
                 max_tokens=250,
                 temperature=0.7,

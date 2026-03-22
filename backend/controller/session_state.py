@@ -89,6 +89,17 @@ class SessionState:
     }
     """
     
+    last_generation_candidates: Dict = field(default_factory=dict)
+    """Per-slot candidate pool from last generation, for fast refinement/rejection.
+    Structure: {slot_name: [{'item_id': str, 'category': str, 'composite_score': float, ...}, ...]}
+    ~42KB. Cleared on full regeneration.
+    """
+
+    fast_refine_count: int = 0
+    """Consecutive fast-refinement count. Falls through to full regen after 3.
+    Reset to 0 on full regeneration.
+    """
+
     last_suggested_items: List[Dict] = field(default_factory=list)
     """
     Most recent complementary item suggestions.

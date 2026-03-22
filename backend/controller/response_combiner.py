@@ -25,6 +25,8 @@ _COMBINATION_TEMPLATES = {
     ("generate_outfit", "schedule_outfit"): "{0} I've scheduled it for you.",
     ("rate_outfit", "suggest_improvements"): "{0} {1}",
     ("analyze_outfit", "suggest_improvements"): "{0} {1}",
+    ("general_chat", "generate_outfit"): "{0}\n\nOn the outfit front — {1}",
+    ("generate_outfit", "small_talk"): "{1}\n\nOn the outfit front — {0}",
 }
 
 

@@ -82,16 +82,25 @@ class TestRegexFastPathNegatives:
         "got a date on Friday",           # implicit generate — needs LLM
         "I had a bad day",                 # small_talk
         "what colors go with navy",        # fashion_question
-        "something more casual",           # refine_outfit
-        "change the top",                  # reject_item
+        "something more casual",           # refine_outfit (flow_aware, but needs active flow)
         "do my blazer and sneakers go together",  # check_compatibility
-        "what are my most versatile pieces",      # wardrobe_analytics
         "I'm excited for tonight",         # small_talk
         "thanks",                          # handled by classify_chat_type, not regex
     ])
     def test_no_match(self, text):
+        """These inputs should NOT match any regex pattern when flow is idle/None."""
         result = _try_regex_fast_path(text)
         assert result is None
+
+    @pytest.mark.parametrize("text,expected_intent", [
+        ("change the top", "reject_item"),
+        ("what are my most versatile pieces", "wardrobe_analytics"),
+    ])
+    def test_new_idle_patterns_match(self, text, expected_intent):
+        """Inputs that now match regex patterns added for non-generation intents."""
+        result = _try_regex_fast_path(text)
+        assert result is not None
+        assert result[0]['intent'] == expected_intent
 
 
 class TestRegexFastPathFlowBypass:

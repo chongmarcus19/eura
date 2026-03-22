@@ -29,30 +29,116 @@ INTENT_MODEL = os.getenv("INTENT_MODEL", "gpt-4o-mini")
 # Regex fast path — skip LLM for clearly-expressed intents
 # ---------------------------------------------------------------------------
 
+# Each intent has: patterns (list of compiled regex), flow_aware (bool).
+# flow_aware=True: fires even during active flows (unambiguous iteration phrases)
+# flow_aware=False: only fires when current_flow is idle/None (original behavior)
 _REGEX_INTENTS = {
-    'generate_outfit': [
-        re.compile(r'^(make|create|build|put together|suggest|give me)\b.*(outfit|look|ensemble)', re.I),
-        re.compile(r'^what should i wear\b', re.I),
-        re.compile(r'^(style|dress) me\b', re.I),
-    ],
-    'rate_outfit': [
-        re.compile(r'^rate (my|this|the)\b', re.I),
-        re.compile(r'^(give me a |)(score|rating)\b', re.I),
-        re.compile(r'^rate .* out of\b', re.I),
-    ],
-    'show_closet': [
-        re.compile(r'^show (me )?(my )?closet\b', re.I),
-        re.compile(r"^what'?s in my (closet|wardrobe)\b", re.I),
-    ],
-    'analyze_outfit': [
-        re.compile(r'^how do i look\b', re.I),
-        re.compile(r'^what do you think\b', re.I),
-        re.compile(r'^does this (look|work)\b', re.I),
-        re.compile(r'^thoughts on (this|my)\b', re.I),
-    ],
-    'add_to_closet': [
-        re.compile(r'^(add|save) (this|it) to (my )?(closet|wardrobe)\b', re.I),
-    ],
+    # === Flow-aware (fire during active generation/rating flows) ===
+    'refine_outfit': {
+        'flow_aware': True,
+        'patterns': [
+            re.compile(r'^make it (more |less )', re.I),
+            re.compile(r'^(something |try something )(different|else|new)', re.I),
+            re.compile(r'^(more |less )(casual|formal|dressy|professional|relaxed|colorful)', re.I),
+            re.compile(r'^try again\b', re.I),
+            re.compile(r'^another (one|option|outfit|look|suggestion)', re.I),
+            re.compile(r'^next\b$', re.I),
+        ],
+    },
+    'reject_item': {
+        'flow_aware': True,
+        'patterns': [
+            re.compile(r'^(change|swap|replace|switch) the (top|shirt|pants|jeans|shoes|boots|jacket|dress|skirt)', re.I),
+            re.compile(r'^(not|don.t like) (the|that|those) (top|shirt|pants|shoes|jacket)', re.I),
+        ],
+    },
+    'select_previous': {
+        'flow_aware': True,
+        'patterns': [
+            re.compile(r'^(go back|the (first|second|third|previous) one)', re.I),
+            re.compile(r'^(show|bring back) the (first|second|third|previous)', re.I),
+        ],
+    },
+    'add_to_closet': {
+        'flow_aware': True,
+        'patterns': [
+            re.compile(r'^(save|keep) (it|this|that)\b', re.I),
+            re.compile(r'^(add|save) (this|it) to (my )?(closet|wardrobe)\b', re.I),
+        ],
+    },
+    # === Idle-only (original patterns, need flow == idle) ===
+    'generate_outfit': {
+        'flow_aware': False,
+        'patterns': [
+            re.compile(r'^(make|create|build|put together|suggest|give me)\b.*(outfit|look|ensemble)', re.I),
+            re.compile(r'^what should i wear\b', re.I),
+            re.compile(r'^(style|dress) me\b', re.I),
+        ],
+    },
+    'rate_outfit': {
+        'flow_aware': False,
+        'patterns': [
+            re.compile(r'^rate (my|this|the)\b', re.I),
+            re.compile(r'^(give me a |)(score|rating)\b', re.I),
+            re.compile(r'^rate .* out of\b', re.I),
+        ],
+    },
+    'show_closet': {
+        'flow_aware': False,
+        'patterns': [
+            re.compile(r'^show (me )?(my )?closet\b', re.I),
+            re.compile(r"^what'?s in my (closet|wardrobe)\b", re.I),
+        ],
+    },
+    'analyze_outfit': {
+        'flow_aware': False,
+        'patterns': [
+            re.compile(r'^how do i look\b', re.I),
+            re.compile(r'^what do you think\b', re.I),
+            re.compile(r'^does this (look|work)\b', re.I),
+            re.compile(r'^thoughts on (this|my)\b', re.I),
+        ],
+    },
+    # === Additional idle-only intents ===
+    'remove_from_closet': {
+        'flow_aware': False,
+        'patterns': [
+            re.compile(r'^(remove|delete|get rid of)\b', re.I),
+        ],
+    },
+    'find_complementary': {
+        'flow_aware': False,
+        'patterns': [
+            re.compile(r'^what (goes|pairs|looks good) with\b', re.I),
+            re.compile(r'^(find|suggest|show).*(complement|match|pair|goes with)\b', re.I),
+        ],
+    },
+    'get_item_info': {
+        'flow_aware': False,
+        'patterns': [
+            re.compile(r'^tell me (about|more about)\b', re.I),
+            re.compile(r'^(what do you know|info) about (my|the|this)\b', re.I),
+        ],
+    },
+    'schedule_outfit': {
+        'flow_aware': False,
+        'patterns': [
+            re.compile(r'^schedule (this|my|the)\b', re.I),
+        ],
+    },
+    'check_schedule': {
+        'flow_aware': False,
+        'patterns': [
+            re.compile(r'^(what|show).*(schedul|planned|calendar)', re.I),
+            re.compile(r'^(do i have|any)\b.*(schedul|planned)', re.I),
+        ],
+    },
+    'wardrobe_analytics': {
+        'flow_aware': False,
+        'patterns': [
+            re.compile(r'^(what|show).*(most versatile|most worn|least worn)\b', re.I),
+        ],
+    },
 }
 
 
@@ -63,21 +149,23 @@ def _try_regex_fast_path(
     """Match clearly-expressed intents via regex, skipping the LLM call.
 
     Returns None if no high-confidence match — caller falls through to LLM.
-    Only matches unambiguous, single-intent inputs.
+    Single dict with flow_aware flag per intent controls which patterns fire
+    during active flows vs idle-only.
     """
     text = user_input.strip()
-
-    # Don't regex-match during active flows — follow-ups need LLM context
-    if current_flow and current_flow != 'idle':
-        return None
 
     # Bail out on likely multi-intent inputs — let the LLM decompose them
     lower = text.lower()
     if any(sig in lower for sig in (' and ', ' also ', ' then ', ' plus ', ' & ', ', ')):
         return None
 
-    for intent, patterns in _REGEX_INTENTS.items():
-        for pattern in patterns:
+    is_active_flow = current_flow and current_flow != 'idle'
+
+    for intent, config in _REGEX_INTENTS.items():
+        # Skip idle-only patterns during active flows
+        if is_active_flow and not config['flow_aware']:
+            continue
+        for pattern in config['patterns']:
             if pattern.search(text):
                 return [{'intent': intent, 'params': {}, 'priority': 1}]
 
@@ -301,19 +389,26 @@ User's message: "{user_input}" """
             # Already parsed as JSON array — use directly
             intents = response
         elif isinstance(response, dict):
-            response_text = response.get('response', '[]')
+            # Handle structured dict outputs (e.g. {"intents": [...]}) before
+            # falling back to text extraction from {"response": "..."} wrapper
+            if 'intents' in response and isinstance(response['intents'], list):
+                intents = response['intents']
+            elif 'intent' in response and isinstance(response['intent'], str):
+                intents = [response]
+            else:
+                response_text = response.get('response', '[]')
 
-            # Extract JSON from markdown code blocks if present
-            if '```json' in response_text:
-                json_match = re.search(r'```json\s*\n(.*?)\n```', response_text, re.DOTALL)
-                if json_match:
-                    response_text = json_match.group(1)
-            elif '```' in response_text:
-                json_match = re.search(r'```\s*\n(.*?)\n```', response_text, re.DOTALL)
-                if json_match:
-                    response_text = json_match.group(1)
+                # Extract JSON from markdown code blocks if present
+                if '```json' in response_text:
+                    json_match = re.search(r'```json\s*\n(.*?)\n```', response_text, re.DOTALL)
+                    if json_match:
+                        response_text = json_match.group(1)
+                elif '```' in response_text:
+                    json_match = re.search(r'```\s*\n(.*?)\n```', response_text, re.DOTALL)
+                    if json_match:
+                        response_text = json_match.group(1)
 
-            intents = json.loads(response_text.strip())
+                intents = json.loads(response_text.strip())
         else:
             logger.error(f"Unexpected response type: {type(response)}")
             return [{'intent': 'unclear', 'params': {}, 'priority': 1}]

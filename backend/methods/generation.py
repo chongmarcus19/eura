@@ -9,8 +9,12 @@ import numpy as np
 import concurrent.futures
 from typing import List, Dict, Optional, Any, Tuple
 
-# Shared executor for LLM scoring timeout — avoids per-request thread churn
-_SCORING_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="llm_score")
+# Shared executor for LLM scoring timeout — avoids per-request thread churn.
+# Size > 1 prevents queue delay from being counted in the per-call timeout under
+# concurrent requests (e.g. multiple LiveKit sessions sharing one process).
+import os
+_SCORING_MAX_WORKERS = int(os.getenv('SCORING_EXECUTOR_WORKERS', '4'))
+_SCORING_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=_SCORING_MAX_WORKERS, thread_name_prefix="llm_score")
 import itertools
 from pathlib import Path
 import sys
@@ -274,7 +278,6 @@ def vibe_embedding_similarity(vibe1: str, vibe2: str) -> float:
     return max(0.0, sim)  # Clamp negative similarities
 
 # Feature flags
-import os
 import random
 import math
 from datetime import datetime, timedelta
@@ -327,6 +330,200 @@ OUTFIT_SCORING_MODEL = os.getenv('OUTFIT_SCORING_MODEL', 'gpt-4o-mini')
 USE_STYLING_PROFILE = os.getenv('USE_STYLING_PROFILE', 'true').lower() == 'true'
 if USE_STYLING_PROFILE:
     logger.info("[STYLING_PROFILE] Feature enabled: outfit generation will use style dials, color palette, and fit preferences")
+
+# =============================================================================
+# 2.11: FAST-PATH DETERMINISTIC TARGETS
+# =============================================================================
+# Maps occasion keywords → pre-defined target dicts. Eliminates Call #1 for unambiguous requests.
+import re as _re
+import copy as _copy
+import time as _time_mod
+
+FAST_PATH_TARGETS: Dict[str, Dict] = {
+    'casual': {
+        'target_formality': 3, 'target_vibes': ['casual', 'relaxed'],
+        'target_palette': ['navy', 'white', 'gray', 'olive'],
+        'risk_tolerance': 0.2, 'occasion': 'casual', 'season': 'All seasons', 'weather': 'Mild',
+        'anchor_category': None, 'anchor_confidence': 0.0, 'anchor_reason': '',
+        'explicit_color_requested': False,
+    },
+    'work': {
+        'target_formality': 6, 'target_vibes': ['polished', 'professional'],
+        'target_palette': ['navy', 'white', 'gray', 'black'],
+        'risk_tolerance': 0.1, 'occasion': 'work', 'season': 'All seasons', 'weather': 'Mild',
+        'anchor_category': 'top', 'anchor_confidence': 0.5, 'anchor_reason': 'professional_setting',
+        'explicit_color_requested': False,
+    },
+    'date': {
+        'target_formality': 6, 'target_vibes': ['romantic', 'elegant', 'polished'],
+        'target_palette': ['black', 'navy', 'burgundy', 'cream'],
+        'risk_tolerance': 0.4, 'occasion': 'date', 'season': 'All seasons', 'weather': 'Mild',
+        'anchor_category': 'top', 'anchor_confidence': 0.6, 'anchor_reason': 'evening_event',
+        'explicit_color_requested': False,
+    },
+    'gym': {
+        'target_formality': 1, 'target_vibes': ['sporty', 'athletic', 'functional'],
+        'target_palette': ['black', 'gray', 'navy'],
+        'risk_tolerance': 0.1, 'occasion': 'gym', 'season': 'All seasons', 'weather': 'Mild',
+        'anchor_category': None, 'anchor_confidence': 0.0, 'anchor_reason': '',
+        'explicit_color_requested': False,
+    },
+    'dinner': {
+        'target_formality': 7, 'target_vibes': ['elegant', 'sophisticated'],
+        'target_palette': ['black', 'navy', 'cream', 'burgundy'],
+        'risk_tolerance': 0.3, 'occasion': 'dinner', 'season': 'All seasons', 'weather': 'Mild',
+        'anchor_category': 'top', 'anchor_confidence': 0.6, 'anchor_reason': 'evening_dining',
+        'explicit_color_requested': False,
+    },
+    'brunch': {
+        'target_formality': 4, 'target_vibes': ['cute', 'put-together', 'relaxed'],
+        'target_palette': ['white', 'cream', 'light blue', 'olive'],
+        'risk_tolerance': 0.3, 'occasion': 'brunch', 'season': 'All seasons', 'weather': 'Mild',
+        'anchor_category': None, 'anchor_confidence': 0.0, 'anchor_reason': '',
+        'explicit_color_requested': False,
+    },
+    'interview': {
+        'target_formality': 8, 'target_vibes': ['professional', 'polished', 'classic'],
+        'target_palette': ['navy', 'white', 'gray', 'black'],
+        'risk_tolerance': 0.0, 'occasion': 'interview', 'season': 'All seasons', 'weather': 'Mild',
+        'anchor_category': 'top', 'anchor_confidence': 0.7, 'anchor_reason': 'formal_occasion',
+        'explicit_color_requested': False,
+    },
+    'wedding': {
+        'target_formality': 8, 'target_vibes': ['elegant', 'sophisticated', 'polished'],
+        'target_palette': ['navy', 'charcoal', 'burgundy', 'cream'],
+        'risk_tolerance': 0.2, 'occasion': 'wedding', 'season': 'All seasons', 'weather': 'Mild',
+        'anchor_category': 'top', 'anchor_confidence': 0.7, 'anchor_reason': 'formal_occasion',
+        'explicit_color_requested': False,
+    },
+    'travel': {
+        'target_formality': 3, 'target_vibes': ['casual', 'comfortable', 'versatile'],
+        'target_palette': ['navy', 'gray', 'black', 'olive'],
+        'risk_tolerance': 0.2, 'occasion': 'travel', 'season': 'All seasons', 'weather': 'Mild',
+        'anchor_category': None, 'anchor_confidence': 0.0, 'anchor_reason': '',
+        'explicit_color_requested': False,
+    },
+    'party': {
+        'target_formality': 6, 'target_vibes': ['fun', 'bold', 'stylish'],
+        'target_palette': ['black', 'red', 'gold', 'navy'],
+        'risk_tolerance': 0.6, 'occasion': 'party', 'season': 'All seasons', 'weather': 'Mild',
+        'anchor_category': None, 'anchor_confidence': 0.0, 'anchor_reason': '',
+        'explicit_color_requested': False,
+    },
+    'errand': {
+        'target_formality': 2, 'target_vibes': ['casual', 'comfortable'],
+        'target_palette': ['gray', 'navy', 'black', 'white'],
+        'risk_tolerance': 0.1, 'occasion': 'casual', 'season': 'All seasons', 'weather': 'Mild',
+        'anchor_category': None, 'anchor_confidence': 0.0, 'anchor_reason': '',
+        'explicit_color_requested': False,
+    },
+}
+
+# Regex patterns that map to fast-path occasion keys
+# Ordered by specificity — most specific first
+_FAST_PATH_PATTERNS: list = [
+    (_re.compile(r'\b(gym|workouts?|exercise|training|athletic)\b', _re.I), 'gym', None),
+    (_re.compile(r'\b(interview|job interview)\b', _re.I), 'interview', None),
+    (_re.compile(r'\b(wedding|ceremony)\b', _re.I), 'wedding', None),
+    (_re.compile(r'\b(date|date night)\b', _re.I), 'date', None),
+    (_re.compile(r'\b(dinner|restaurant|dining)\b', _re.I), 'dinner', None),
+    (_re.compile(r'\b(brunch|breakfast out|lunch out)\b', _re.I), 'brunch', None),
+    (_re.compile(r'\b(party|club|night out|going out)\b', _re.I), 'party', None),
+    (_re.compile(r'\b(work|office|business)\b', _re.I), 'work', None),
+    (_re.compile(r'\b(travel|airport|flight|road trip)\b', _re.I), 'travel', None),
+    (_re.compile(r'\b(errands?|grocery|shopping)\b', _re.I), 'errand', None),
+    (_re.compile(r'\b(casual|chill|hang|hanging out|relaxed)\b', _re.I), 'casual', None),
+]
+
+# Two-tier color keyword matching:
+# Tier 1: Simple neutrals — can be fast-pathed with palette override
+_SIMPLE_COLOR_OVERRIDES = {
+    'black': ['black', 'charcoal', 'gray'],
+    'white': ['white', 'cream', 'ivory'],
+    'navy': ['navy', 'blue', 'indigo'],
+    'gray': ['gray', 'charcoal', 'black'],
+    'grey': ['gray', 'charcoal', 'black'],
+}
+
+# Tier 2: Complex/subjective colors — need LLM interpretation
+_COMPLEX_COLOR_KEYWORDS = _re.compile(
+    r'\b(red|blue|green|yellow|pink|purple|orange|brown|'
+    r'burgundy|olive|teal|coral|gold|silver|pastel|bright|colorful|monochrome|'
+    r'earth tone|neutral|neon|muted)\b', _re.I
+)
+
+# Tier 1 detection: "black outfit", "all black", "something in navy"
+_SIMPLE_COLOR_PATTERN = _re.compile(
+    r'\b(all\s+)?(black|white|navy|gray|grey)\b', _re.I
+)
+
+# Disqualifier: multi-intent or complex qualifier requests.
+# Note: \band\b catches multi-occasion ("work and dinner") but also false-positives
+# like "gym and workout" or "casual and comfortable". These fall through to the LLM
+# safely — the tradeoff is ~5-10% reduced fast-path coverage for zero quality risk.
+_COMPLEX_QUALIFIER = _re.compile(r'\b(but|however|except|although|and)\b', _re.I)
+
+# --- 2.12: Target inference cache ---
+# Module-level LRU cache instead of session-level cache on MiraController.
+# Achieves same goal (multi-outfit reuse) with lower blast radius.
+class _LRUCacheTTL:
+    """Simple thread-safe LRU cache with TTL expiration for target inference results."""
+    def __init__(self, max_items: int = 100, ttl_seconds: int = 600):
+        self._max = max_items
+        self._ttl = ttl_seconds
+        self._cache: Dict[str, tuple] = {}  # key → (value, timestamp)
+        self._lock = _threading.Lock()
+
+    def get(self, key: str):
+        with self._lock:
+            entry = self._cache.get(key)
+            if entry is None:
+                return None
+            value, ts = entry
+            if _time_mod.monotonic() - ts > self._ttl:
+                del self._cache[key]
+                return None
+            return value
+
+    def put(self, key: str, value):
+        with self._lock:
+            if len(self._cache) >= self._max and key not in self._cache:
+                oldest_key = min(self._cache, key=lambda k: self._cache[k][1])
+                del self._cache[oldest_key]
+            self._cache[key] = (value, _time_mod.monotonic())
+
+_target_cache = _LRUCacheTTL(max_items=100, ttl_seconds=600)
+
+
+def _normalize_occasion(text: str) -> str:
+    """Normalize request text to a canonical cache key."""
+    t = text.lower().strip()
+    t = _re.sub(r'^(make me |give me |put together |i need |i want |create |build )', '', t)
+    t = _re.sub(r'\b(an?|the|some|a)\b', '', t)
+    t = _re.sub(r'\s+', ' ', t).strip()
+    return t
+
+# --- 2.13: Skip LLM scoring for high-confidence results ---
+# Shadow mode: log skip decisions without actually skipping. Set to 'true' after backtest validation.
+SKIP_LLM_SCORING_LIVE = os.getenv('SKIP_LLM_SCORING', 'false').lower() == 'true'
+
+# --- 2.14: Max candidates for LLM scoring ---
+MAX_LLM_SCORING_CANDIDATES = int(os.getenv('MAX_LLM_SCORING_CANDIDATES', '5'))
+
+# --- Token budget for batch LLM scoring (output tokens per candidate) ---
+# Derived from: score_outfit_from_items uses max_tokens=1000 for 1 candidate (via analyze_with_vision).
+# Batch scoring asks for lighter output (~150-180 tokens/candidate observed). 200 provides 25% headroom.
+_BATCH_TOKENS_PER_CANDIDATE = int(os.getenv('BATCH_TOKENS_PER_CANDIDATE', '200'))
+
+# --- LLM scoring timeout (seconds) ---
+_LLM_SCORING_TIMEOUT = float(os.getenv('LLM_SCORING_TIMEOUT', '8.0'))
+
+# --- Semantic retrieval toggle ---
+# CLIP retrieval already fetches visually similar items per slot. The semantic query adds
+# formality/vibe pre-filtering which is redundant with score_item_against_targets().
+# For small-medium closets (<200 items), CLIP and semantic retrieve heavily overlapping sets.
+# Disabling semantic halves DB round-trips from 14 to 7 per generation.
+_USE_SEMANTIC_RETRIEVAL = os.getenv('USE_SEMANTIC_RETRIEVAL', 'false').lower() == 'true'
 
 
 # =============================================================================
@@ -849,6 +1046,114 @@ def infer_vibes_from_semantics(semantic_data: Dict) -> List[str]:
     return list(vibes)[:3] if vibes else ['versatile']
 
 
+# =============================================================================
+# 2.11: Fast-path deterministic target resolution
+# =============================================================================
+
+def _derive_season_from_temp(temp_f: float) -> str:
+    """Derive season from temperature for fast-path targets.
+    Matches the season strings used in closet_items.season column
+    so SQL WHERE season = %s filters work correctly.
+    """
+    if temp_f >= 75:
+        return 'Summer'
+    elif temp_f >= 65:
+        return 'Spring'
+    elif temp_f >= 55:
+        return 'Fall'
+    else:
+        return 'Winter'
+
+
+def try_fast_path_targets(request_text: str, context: Dict) -> Optional[Dict]:
+    """
+    Attempt to resolve outfit targets deterministically from common occasion keywords.
+    Returns None if the request is ambiguous, has complex color requests, or doesn't
+    match any known pattern — caller should fall through to LLM inference.
+
+    Saves ~1-2s by eliminating Call #1 for unambiguous requests.
+
+    NOTE for task 2.15: When taste context injection is added to infer_outfit_targets(),
+    fast-path results will still receive taste personalization via the post-processing
+    steps in create_outfit() (adjust_targets_with_dials, color palette merge).
+    If 2.15 adds taste injection *inside the LLM prompt* only, a
+    _apply_taste_overrides() post-processor should be added to both paths.
+    """
+    text = request_text.strip()
+
+    # Disqualify: complex/subjective color requests need LLM interpretation
+    if _COMPLEX_COLOR_KEYWORDS.search(text):
+        logger.info(f"[FAST_PATH] Skipped: complex color in request")
+        return None
+
+    # Disqualify: multi-intent or complex qualifier requests
+    if _COMPLEX_QUALIFIER.search(text):
+        logger.info(f"[FAST_PATH] Skipped: complex qualifier or multi-intent detected")
+        return None
+
+    # Match against patterns (first match wins — patterns ordered by specificity)
+    matched_occasion = None
+    for pattern, occasion_key, weather_override in _FAST_PATH_PATTERNS:
+        if pattern.search(text):
+            matched_occasion = occasion_key
+            break
+
+    if not matched_occasion:
+        logger.info(f"[FAST_PATH] No occasion match for: '{text[:50]}'")
+        return None
+
+    # Deep-copy the template to avoid mutating the constant
+    targets = _copy.deepcopy(FAST_PATH_TARGETS[matched_occasion])
+
+    # Handle simple color overrides (Tier 1: black, white, navy, gray)
+    simple_color_match = _SIMPLE_COLOR_PATTERN.search(text)
+    if simple_color_match:
+        color = simple_color_match.group(2).lower()
+        if color == 'grey':
+            color = 'gray'
+        override_palette = _SIMPLE_COLOR_OVERRIDES.get(color)
+        if override_palette:
+            targets['target_palette'] = override_palette
+            targets['explicit_color_requested'] = True
+            logger.info(f"[FAST_PATH] Simple color override: {color} -> {override_palette}")
+
+    # Derive weather + season from context
+    from services.clothing_taxonomy import WEATHER_LAYER_RULES
+    weather = targets['weather']
+
+    if context and context.get('weather'):
+        ctx_weather = context['weather']
+        if isinstance(ctx_weather, dict) and 'conditions' in ctx_weather:
+            temp = ctx_weather.get('temp_f')
+            if temp is not None:
+                if temp >= 85: weather = 'Hot'
+                elif temp >= 70: weather = 'Warm'
+                elif temp >= 55: weather = 'Mild'
+                elif temp >= 40: weather = 'Cool'
+                else: weather = 'Cold'
+                targets['weather'] = weather
+                targets['season'] = _derive_season_from_temp(temp)
+        elif isinstance(ctx_weather, str):
+            weather = ctx_weather
+            targets['weather'] = weather
+
+    rules = WEATHER_LAYER_RULES.get(weather, WEATHER_LAYER_RULES['Mild'])
+    all_active = set(rules.get('required', [])) | set(rules.get('suggested', [])) | set(rules.get('pick_one', []))
+    targets['weather_layer_rules'] = rules
+    targets['layers'] = {
+        'top':         any(s in all_active for s in ('base', 'mid', 'under', 'outer')),
+        'bottom':      'bottom' in all_active,
+        'outer':       'outer' in all_active,
+        'shoes':       'feet' in rules.get('required', []),
+        'accessories': 'accent' in all_active,
+    }
+
+    logger.info(f"[FAST_PATH] Resolved '{matched_occasion}' deterministically: "
+                f"formality={targets['target_formality']}, vibes={targets['target_vibes']}, "
+                f"weather={weather}, season={targets['season']}")
+    return targets
+
+
 def infer_outfit_targets(
     user_profile: Dict,
     request_text: str,
@@ -899,8 +1204,22 @@ def infer_outfit_targets(
         This is a pure function with no database access. It only interprets
         the request and returns a spec for downstream filtering/scoring.
     """
+    # 2.11: Try deterministic fast-path before LLM call
+    fast_path_result = try_fast_path_targets(request_text, context)
+    if fast_path_result is not None:
+        return fast_path_result
+
+    # 2.12: Check target inference cache (for LLM results only — fast-path handles common cases)
+    # Include user_id to prevent cross-user cache contamination when taste context is added (2.15)
+    _cache_uid = (context or {}).get('user_id', '')
+    _cache_key = f"{_cache_uid}:{_normalize_occasion(request_text)}:{(context or {}).get('weather', '')}:{(context or {}).get('season', '')}"
+    cached = _target_cache.get(_cache_key)
+    if cached is not None:
+        logger.info(f"[TARGET_CACHE] Hit for key: '{_cache_key[:50]}'")
+        return _copy.deepcopy(cached)
+
     logger.info(f"Inferring outfit targets from request: '{request_text[:50]}...'")
-    
+
     # Build the prompt
     system_prompt = """You are a fashion planner for Mira, an AI personal stylist.
 
@@ -1122,7 +1441,10 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
                        f"weather={targets['weather']}, outer={targets['layers'].get('outer')}, "
                        f"slots_required={targets['weather_layer_rules'].get('required')}, "
                        f"anchor={targets.get('anchor_category')}:{targets.get('anchor_confidence', 0):.2f}")
-            
+
+            # 2.12: Cache successful LLM inference result
+            _target_cache.put(_cache_key, targets)
+
             return targets
             
         else:
@@ -1945,6 +2267,106 @@ def get_fashionclip_model():
         return _fashionclip_cache
 
 
+# =============================================================================
+# 2.13: Skip LLM scoring for high-confidence deterministic results
+# =============================================================================
+
+def _should_skip_llm_scoring(candidates: List[Dict]) -> bool:
+    """
+    Determine if LLM scoring (Call #2) can be skipped.
+
+    Conditions:
+    - Top candidate composite >= 0.85 (high confidence)
+    - Gap to second candidate > 0.15 (clear winner)
+    - At least 2 candidates (single candidate always skips — no ranking needed)
+    - Empty list returns empty (nothing to score)
+    """
+    if not candidates:
+        return True  # Nothing to score — caller handles empty list
+    if len(candidates) == 1:
+        return True
+    scores = [c.get('composite_score', 0) for c in candidates]
+    scores.sort(reverse=True)
+    top, second = scores[0], scores[1]
+    return top >= 0.85 and (top - second) > 0.15
+
+
+def _apply_deterministic_scores(candidates: List[Dict], targets: Dict) -> List[Dict]:
+    """
+    When LLM scoring is skipped, create synthetic score entries matching
+    the expected output format of score_outfits_batch().
+
+    Synthesizes reasoning from pipeline data (occasion, target_scores sub-dimensions)
+    so that downstream consumers (format_reasoning_for_api, future 1.19 voice) get
+    meaningful text, not hardcoded strings.
+    """
+    occasion = targets.get('occasion', 'the occasion')
+    scored = []
+    for i, candidate in enumerate(candidates):
+        composite = candidate.get('composite_score', 0.5)
+        ts = candidate.get('target_scores', {})
+
+        # Find the strongest sub-dimension to highlight
+        sub_dims = {k: v for k, v in ts.items()
+                    if isinstance(v, (int, float)) and k != 'composite_score'}
+        top_dim = max(sub_dims, key=sub_dims.get) if sub_dims else 'overall'
+        top_val = sub_dims.get(top_dim, composite)
+
+        reasoning = (
+            f"Strong match for {occasion} — "
+            f"{top_dim.replace('_', ' ')} scores {top_val:.0%}, "
+            f"overall alignment {composite:.0%}"
+        )
+        strengths = []
+        if ts.get('formality_score', 0) >= 0.7:
+            strengths.append(f"Formality fits {occasion}")
+        if ts.get('vibe_score', 0) >= 0.7:
+            strengths.append(f"Vibe reads {', '.join(targets.get('target_vibes', [])[:2])}")
+        if ts.get('avg_palette_score', 0) >= 0.7:
+            strengths.append('Colors work well together')
+        if not strengths:
+            strengths = ['Strong target alignment']
+
+        scored.append({
+            **candidate,
+            'openai_score': composite * 10.0,  # Scale to 0-10 for compat
+            'reasoning': reasoning,
+            'strengths': strengths,
+            'llm_skipped': True,
+        })
+    return scored
+
+
+def _try_parse_partial_scores(result, expected_count: int) -> Optional[list]:
+    """Extract complete score objects from a possibly-truncated LLM response.
+
+    When the model hits max_tokens, the JSON array may be cut mid-object.
+    Finds all complete {...} blocks, parses each, and validates structure.
+
+    Score objects are mostly flat. The strengths array contains only strings,
+    so {[^{}]*} captures through them. If truncation splits inside a string
+    containing a literal }, the json.loads + field validation catches it.
+    """
+    if isinstance(result, list):
+        return result  # Already parsed successfully
+
+    text = result.get('response', '') if isinstance(result, dict) else str(result)
+
+    partial = []
+    for match in _re.finditer(r'\{[^{}]*\}', text):
+        try:
+            obj = json.loads(match.group())
+            # Validate: must have expected fields with correct types
+            if ('outfit_number' in obj and 'score' in obj
+                    and isinstance(obj.get('score'), (int, float))
+                    and 1 <= obj['score'] <= 10):
+                partial.append(obj)
+        except json.JSONDecodeError:
+            continue
+
+    return partial if partial else None
+
+
 def score_outfits_batch(
     candidates: List[Dict],
     occasion: str,
@@ -2028,7 +2450,7 @@ Return valid JSON array:
         _input_tokens = len(_enc.encode(prompt)) if _enc else len(prompt) // 4
 
         # Single OpenAI call for all candidates (adaptive token budget)
-        _token_budget = min(400, 50 + len(candidates) * 85)
+        _token_budget = min(1200, 100 + len(candidates) * _BATCH_TOKENS_PER_CANDIDATE)
         client = get_openai_client()
         _call2_start = time.time()
 
@@ -2037,11 +2459,17 @@ Return valid JSON array:
                 client.analyze_with_text, prompt,
                 max_tokens=_token_budget, temperature=0.3, model=model,
             )
-            result = _future.result(timeout=8.0)
+            result = _future.result(timeout=_LLM_SCORING_TIMEOUT)
         except concurrent.futures.TimeoutError:
-            logger.warning(f"[CALL2_TIMEOUT] LLM scoring timed out after 8s for "
+            logger.warning(f"[CALL2_TIMEOUT] LLM scoring timed out after {_LLM_SCORING_TIMEOUT}s for "
                            f"{len(candidates)} candidates, deterministic fallback")
             _future.cancel()
+            quality_logger.info(json.dumps({
+                "metric": "batch_score_fallback",
+                "trigger": "timeout",
+                "candidates": len(candidates),
+                "model": model,
+            }))
             for _to in candidates:
                 _tc = _to.get('target_scores', {}).get('composite_score', 0.5)
                 _to['openai_score'] = _tc * 10
@@ -2069,22 +2497,42 @@ Return valid JSON array:
             f"candidates={len(candidates)}"
         )
 
-        # Parse result - could be direct JSON or wrapped in response key
-        if isinstance(result, list):
-            scores = result
-        elif 'response' in result:
-            import json
-            import re
-            response_text = result['response']
-            # Try to extract JSON array from markdown code blocks
-            json_match = re.search(r'```json\s*\n(.*?)\n```', response_text, re.DOTALL)
-            if json_match:
-                scores = json.loads(json_match.group(1))
+        scores = None
+
+        # ── Truncation recovery ──
+        if _finish_reason == 'length':
+            logger.warning(
+                f"[CALL2_TRUNCATED] Response truncated: {len(candidates)} candidates, "
+                f"budget={_token_budget}, output_tokens={_output_tokens}"
+            )
+            quality_logger.info(json.dumps({
+                "metric": "batch_score_fallback",
+                "trigger": "truncation",
+                "candidates": len(candidates),
+                "token_budget": _token_budget,
+                "output_tokens": _output_tokens,
+                "model": model,
+            }))
+            scores = _try_parse_partial_scores(result, len(candidates))
+            if scores:
+                logger.warning(f"[CALL2_TRUNCATED] Recovered {len(scores)}/{len(candidates)} scores")
             else:
-                # Try direct parse
-                scores = json.loads(response_text)
-        else:
-            scores = result
+                logger.warning("[CALL2_TRUNCATED] No scores recoverable, deterministic fallback")
+                return _apply_deterministic_scores(candidates, targets or {})
+
+        # ── Normal parsing (only if truncation recovery didn't set scores) ──
+        if scores is None:
+            if isinstance(result, list):
+                scores = result
+            elif isinstance(result, dict) and 'response' in result:
+                response_text = result['response']
+                json_match = _re.search(r'```json\s*\n(.*?)\n```', response_text, _re.DOTALL)
+                if json_match:
+                    scores = json.loads(json_match.group(1))
+                else:
+                    scores = json.loads(response_text)
+            else:
+                scores = result
         
         # Merge scores back with candidates
         scored_outfits = []
@@ -2112,46 +2560,26 @@ Return valid JSON array:
                     },
                 })
             else:
-                # Fallback if parsing failed
-                logger.warning(f"Could not find score for outfit {i+1}, using default")
-                scored_outfits.append({
-                    **candidate,
-                    'openai_score': 5.0,
-                    'score': 5.0,
-                    'reasoning': 'Batch scoring parse failed',
-                    'strengths': [],
-                    'improvements': []
-                })
+                # Candidate missing from LLM response — use deterministic score
+                logger.warning(f"Could not find score for outfit {i+1}, using deterministic fallback")
+                scored_outfits.append(
+                    _apply_deterministic_scores([candidate], targets or {})[0]
+                )
         
         logger.info(f"Successfully batch scored {len(scored_outfits)} outfits")
         return scored_outfits
         
     except Exception as e:
-        logger.error(f"Batch scoring failed: {e}, falling back to individual scoring")
-        
-        # Fallback: Score individually (with targets for consistent feedback)
-        from methods.rating import score_outfit_from_items
-        scored_outfits = []
-        for i, candidate in enumerate(candidates):
-            score_result = score_outfit_from_items(
-                item_ids=candidate['items'],
-                occasion=occasion,
-                season=season,
-                weather=weather,
-                targets=targets,
-                user_profile=user_profile
-            )
-            scored_outfits.append({
-                **candidate,
-                'openai_score': score_result.get('score', 0),
-                'score': score_result.get('score', 0),
-                'reasoning': score_result.get('reasoning', ''),
-                'strengths': score_result.get('strengths', []),
-                'improvements': score_result.get('improvements', []),
-                'structural_scores': score_result.get('structural_scores')
-            })
-        
-        return scored_outfits
+        logger.error(f"Batch scoring failed: {e}", exc_info=True)
+        quality_logger.info(json.dumps({
+            "metric": "batch_score_fallback",
+            "trigger": "exception",
+            "error_type": type(e).__name__,
+            "error": str(e)[:200],
+            "candidates": len(candidates),
+            "model": model,
+        }))
+        return _apply_deterministic_scores(candidates, targets or {})
 
 
 def _load_prompt(prompt_name: str) -> str:
@@ -3134,6 +3562,12 @@ def get_candidates_for_layer(
     preferred_styles = _get_preferred_styles_for_occasion(occasion_str)
 
     # 1. CLIP embedding retrieval (visual similarity by layer slot)
+    # When semantic retrieval is disabled, bump top_k by 5 to partially compensate
+    # for lost candidate diversity (CLIP fetches more items per slot instead).
+    _clip_top_k = min(top_k + len(excluded_item_ids or []), MAX_TOP_K)
+    if not _USE_SEMANTIC_RETRIEVAL:
+        _clip_top_k = min(_clip_top_k + 5, MAX_TOP_K)
+
     clip_candidates: List[Dict] = []
     if reference_embedding is not None:
         clip_candidates = get_matching_items_by_layer(
@@ -3141,23 +3575,29 @@ def get_candidates_for_layer(
             layer_position=layer_position,
             target_embedding=reference_embedding,
             embedding_type='image',
-            top_k=min(top_k + len(excluded_item_ids or []), MAX_TOP_K),
+            top_k=_clip_top_k,
         )
         for item in clip_candidates:
             item['_retrieval_source'] = 'clip'
 
     # 2. Semantic soft-filter retrieval (formality + vibes by layer slot)
-    semantic_candidates = get_semantic_candidates_by_layer(
-        user_id=user_id,
-        layer_position=layer_position,
-        styles=preferred_styles,
-        vibes=target_vibes,
-        formality_min=max(1, target_formality - 2),
-        formality_max=min(10, target_formality + 2),
-        limit=20,
-    )
-    for item in semantic_candidates:
-        item['_retrieval_source'] = 'semantic'
+    # Gated by _USE_SEMANTIC_RETRIEVAL. When disabled, CLIP-only retrieval halves
+    # DB round-trips from 14 to 7. The scoring step (score_item_against_targets)
+    # already filters on formality/vibe/palette, making this pre-filter redundant
+    # for small-medium closets where CLIP and semantic results overlap heavily.
+    semantic_candidates: List[Dict] = []
+    if _USE_SEMANTIC_RETRIEVAL:
+        semantic_candidates = get_semantic_candidates_by_layer(
+            user_id=user_id,
+            layer_position=layer_position,
+            styles=preferred_styles,
+            vibes=target_vibes,
+            formality_min=max(1, target_formality - 2),
+            formality_max=min(10, target_formality + 2),
+            limit=20,
+        )
+        for item in semantic_candidates:
+            item['_retrieval_source'] = 'semantic'
 
     logger.debug(
         f"[LAYER:{layer_position}] {len(clip_candidates)} clip + "
@@ -3585,7 +4025,7 @@ def create_outfit(
     
     # Step 1: Infer structured targets from user request
     # This replaces the old _extract_outfit_context with richer structured output
-    context = {}
+    context = {'user_id': user_id}  # 2.12: user_id in cache key for target inference
     if reference_images:
         # Extract visual context from reference first
         context['reference_images'] = [
@@ -4492,20 +4932,46 @@ def create_outfit(
 
     top_candidates = _filtered_for_llm
 
-    # Step 6: Use LLM for final ranking refinement and explanations
-    # Pass target context for better reasoning
-    logger.info(f"[USER:{user_id[:8]}] LLM scoring top {len(top_candidates)} candidates")
+    # 2.14: Cap candidates sent to LLM scoring
+    if len(top_candidates) > MAX_LLM_SCORING_CANDIDATES:
+        logger.info(f"[USER:{user_id[:8]}] Reducing candidates from {len(top_candidates)} to {MAX_LLM_SCORING_CANDIDATES}")
+        top_candidates = top_candidates[:MAX_LLM_SCORING_CANDIDATES]
 
-    with PerfTimer("batch_scoring", user_id=user_id, candidates=len(top_candidates)):
-        scored_outfits = score_outfits_batch(
-            candidates=top_candidates,
-            occasion=targets.get('occasion', 'Casual'),
-            season=targets.get('season', 'All seasons'),
-            weather=targets.get('weather', 'Mild'),
-            targets=targets,
-            user_profile=user_profile,
-            model=OUTFIT_SCORING_MODEL,
-        )
+    # Step 6: Use LLM for final ranking refinement and explanations
+    # 2.13: Skip LLM scoring for high-confidence deterministic results (shadow mode)
+    _skip_gate_fired = _should_skip_llm_scoring(top_candidates)
+
+    if _skip_gate_fired and SKIP_LLM_SCORING_LIVE:
+        # LIVE MODE: actually skip the LLM call
+        logger.info(f"[USER:{user_id[:8]}] Skipping LLM scoring (high-confidence, LIVE)")
+        scored_outfits = _apply_deterministic_scores(top_candidates, targets)
+    else:
+        logger.info(f"[USER:{user_id[:8]}] LLM scoring top {len(top_candidates)} candidates")
+        with PerfTimer("batch_scoring", user_id=user_id, candidates=len(top_candidates)):
+            scored_outfits = score_outfits_batch(
+                candidates=top_candidates,
+                occasion=targets.get('occasion', 'Casual'),
+                season=targets.get('season', 'All seasons'),
+                weather=targets.get('weather', 'Mild'),
+                targets=targets,
+                user_profile=user_profile,
+                model=OUTFIT_SCORING_MODEL,
+            )
+
+    # SHADOW LOG: record what would have happened if skip was live (2.13)
+    if _skip_gate_fired and not SKIP_LLM_SCORING_LIVE:
+        _det_top = max(top_candidates, key=lambda c: c.get('composite_score', 0))
+        _llm_top = max(scored_outfits, key=lambda o: o.get('openai_score', 0))
+        _det_pick_id = tuple(i['item_id'] for i in _det_top.get('item_details', []))
+        _llm_pick_id = tuple(i['item_id'] for i in _llm_top.get('item_details', []))
+        quality_logger.info(json.dumps({
+            "metric": "skip_llm_shadow",
+            "user": user_id[:8],
+            "would_skip": True,
+            "det_composite": round(_det_top.get('composite_score', 0), 3),
+            "llm_agreed": _det_pick_id == _llm_pick_id,
+            "llm_top_score": round(_llm_top.get('openai_score', 0), 1),
+        }))
 
     # Capture pre-scorecard winners for re-rank analysis
     _det_winner_idx = None
@@ -4767,6 +5233,19 @@ def create_outfit(
         "ms": round((time.monotonic() - _create_outfit_perf_start) * 1000, 1),
     }))
 
+    # Persist per-slot candidates (stripped of heavy fields) for fast refinement/rejection.
+    # Callers can access via result['_layer_candidates'] to reuse candidates without re-retrieval.
+    best_outfit['_layer_candidates'] = {
+        slot: [
+            {k: c.get(k) for k in (
+                'item_id', 'category', 'subcategory', 'composite_score', 'target_score',
+                'semantic_data', 'color', 'style', 'layer_position', 'formality',
+            )}
+            for c in candidates
+        ]
+        for slot, candidates in layer_candidates.items()
+    }
+
     return best_outfit
 
 
@@ -4839,7 +5318,7 @@ def create_outfit_options(
         targets = infer_outfit_targets(
             user_profile=user_profile or {},
             request_text=user_prompt,
-            context={},
+            context={'user_id': user_id},  # 2.12: user_id in cache key
             llm_client=llm_client
         )
 
@@ -5042,8 +5521,9 @@ def create_outfit_options(
     
     # Step 6: Sort by composite score and take top candidates for LLM scoring
     candidate_outfits.sort(key=lambda x: x['composite_score'], reverse=True)
-    top_candidates = candidate_outfits[:num_options * 2]
-    
+    # 2.14: Cap candidates sent to LLM scoring
+    top_candidates = candidate_outfits[:min(num_options * 2, MAX_LLM_SCORING_CANDIDATES)]
+
     # Step 7: Batch score all candidates (1 OpenAI call)
     logger.info(f"[USER:{user_id[:8]}] Batch scoring top {len(top_candidates)} candidates")
 
@@ -5056,16 +5536,39 @@ def create_outfit_options(
         logger.info(f"[HARD_EXCLUDE] options path: removed {_pre_llm_opt - len(_filtered_opt)}/{_pre_llm_opt}")
     top_candidates = _filtered_opt
 
-    with PerfTimer("batch_scoring", user_id=user_id, candidates=len(top_candidates), path="options"):
-        scored_outfits = score_outfits_batch(
-            candidates=top_candidates,
-            occasion=targets.get('occasion', 'Casual'),
-            season=targets.get('season', 'All seasons'),
-            weather=targets.get('weather', 'Mild'),
-            targets=targets,
-            user_profile=user_profile,
-            model=OUTFIT_SCORING_MODEL,
-        )
+    # 2.13: Skip LLM scoring for high-confidence deterministic results (shadow mode)
+    _skip_gate_fired_opt = _should_skip_llm_scoring(top_candidates)
+
+    if _skip_gate_fired_opt and SKIP_LLM_SCORING_LIVE:
+        logger.info(f"[USER:{user_id[:8]}] Skipping LLM scoring for options (high-confidence, LIVE)")
+        scored_outfits = _apply_deterministic_scores(top_candidates, targets)
+    else:
+        with PerfTimer("batch_scoring", user_id=user_id, candidates=len(top_candidates), path="options"):
+            scored_outfits = score_outfits_batch(
+                candidates=top_candidates,
+                occasion=targets.get('occasion', 'Casual'),
+                season=targets.get('season', 'All seasons'),
+                weather=targets.get('weather', 'Mild'),
+                targets=targets,
+                user_profile=user_profile,
+                model=OUTFIT_SCORING_MODEL,
+            )
+
+    # SHADOW LOG: record what would have happened if skip was live (2.13)
+    if _skip_gate_fired_opt and not SKIP_LLM_SCORING_LIVE:
+        _det_top_opt = max(top_candidates, key=lambda c: c.get('composite_score', 0))
+        _llm_top_opt = max(scored_outfits, key=lambda o: o.get('openai_score', 0))
+        _det_pick_id_opt = tuple(i['item_id'] for i in _det_top_opt.get('item_details', []))
+        _llm_pick_id_opt = tuple(i['item_id'] for i in _llm_top_opt.get('item_details', []))
+        quality_logger.info(json.dumps({
+            "metric": "skip_llm_shadow",
+            "user": user_id[:8],
+            "path": "options",
+            "would_skip": True,
+            "det_composite": round(_det_top_opt.get('composite_score', 0), 3),
+            "llm_agreed": _det_pick_id_opt == _llm_pick_id_opt,
+            "llm_top_score": round(_llm_top_opt.get('openai_score', 0), 1),
+        }))
 
     # Add metadata and compute final scores
     for i, outfit in enumerate(scored_outfits):
@@ -5154,3 +5657,27 @@ def create_outfit_options(
                    f"llm={opt.get('openai_score', 0)}/10, final={opt.get('final_score', 0):.2f}")
     
     return final_options
+
+
+# =============================================================================
+# 2.21: Pre-warm CLIP vibe embeddings on import
+# =============================================================================
+
+def precompute_vibe_embeddings():
+    """
+    Pre-warm CLIP vibe embeddings at module load time.
+    Called at bottom of module to eliminate first-request latency.
+    Thread-safe: uses same lock as _get_vibe_embeddings().
+    """
+    try:
+        result = _get_vibe_embeddings()
+        if result is not None:
+            logger.info(f"[VIBE_PREWARM] Pre-computed {len(result)} vibe embeddings at module load")
+        else:
+            logger.warning("[VIBE_PREWARM] Failed to pre-compute vibe embeddings (model not available)")
+    except Exception as e:
+        logger.warning(f"[VIBE_PREWARM] Pre-warm failed (non-fatal): {e}")
+
+
+# Non-blocking: daemon thread runs concurrently with server startup
+_threading.Thread(target=precompute_vibe_embeddings, daemon=True, name="vibe-prewarm").start()
