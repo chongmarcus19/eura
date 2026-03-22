@@ -583,8 +583,7 @@ export function LiveScreen() {
           <View
             style={{
               position: 'absolute', top: 0, left: 0, right: 0,
-              height: currentOutfit && currentOutfit.length > 0
-                ? (visualizedImage ? '25%' : '50%') : '100%',
+              height: '100%',
             }}
           >
             {(isVideoEnabled || addMode.canCapture) && (
