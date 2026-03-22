@@ -24,7 +24,7 @@ interface MessageBubbleProps {
   message: Message;
   onSuggestionPress?: (label: string) => void;
   onActionPress?: (action: { type: string; label: string; payload: any }) => void;
-  onOutfitAction?: (action: 'save' | 'visualize', items: OutfitItemData[]) => void;
+  onOutfitAction?: (action: 'save' | 'visualize', items: OutfitItemData[], messageId?: string) => void;
   outfitSaveState?: 'idle' | 'saving' | 'saved';
   isVisualizingOutfit?: boolean;
 }
@@ -186,7 +186,7 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
               {/* Inline action buttons */}
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
                 <TouchableOpacity
-                  onPress={() => onOutfitAction?.('save', displayItems)}
+                  onPress={() => onOutfitAction?.('save', displayItems, message.id)}
                   disabled={outfitSaveState !== 'idle'}
                   style={{
                     flex: 1,

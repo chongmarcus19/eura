@@ -68,6 +68,8 @@ export function LiveScreen() {
   const [dailySnapStreak, setDailySnapStreak] = useState(0);
   const [isVisualizingOutfit, setIsVisualizingOutfit] = useState(false);
   const [isSavingOutfit, setIsSavingOutfit] = useState(false);
+  const [savedMessageIds, setSavedMessageIds] = useState<Set<string>>(new Set());
+  const [savingMessageId, setSavingMessageId] = useState<string | null>(null);
   const [visualizedImage, setVisualizedImage] = useState<string | null>(null);
 
   // Interaction mode: voice (camera + LiveKit) or text (chat)
@@ -437,17 +439,21 @@ export function LiveScreen() {
     await sendChatMessage(action.label);
   }, [sendChatMessage, isChatSending]);
 
-  const handleOutfitAction = useCallback(async (action: 'save' | 'visualize', items: any[]) => {
+  const handleOutfitAction = useCallback(async (action: 'save' | 'visualize', items: any[], messageId?: string) => {
     if (!items || items.length === 0) return;
     if (action === 'save') {
       setIsSavingOutfit(true);
+      if (messageId) setSavingMessageId(messageId);
       try {
         const itemIds = items.map((item: any) => item.item_id);
         const outfit = await outfitService.createOutfit({ name: `Eura's ${items[0]?.display_name || 'Outfit'}`, itemIds });
         schedule.setSavedOutfitId(outfit.id);
         schedule.setSaveState('saved');
+        if (messageId) {
+          setSavedMessageIds(prev => new Set(prev).add(messageId));
+        }
       } catch { Alert.alert('Error', 'Failed to save outfit'); }
-      finally { setIsSavingOutfit(false); }
+      finally { setIsSavingOutfit(false); setSavingMessageId(null); }
     } else if (action === 'visualize') {
       setIsVisualizingOutfit(true);
       try {
@@ -462,16 +468,21 @@ export function LiveScreen() {
     }
   }, []);
 
-  const renderChatMessage = useCallback(({ item }: { item: ChatMessage }) => (
-    <MessageBubble
-      message={item}
-      onSuggestionPress={handleSuggestionPress}
-      onActionPress={handleActionPress}
-      onOutfitAction={handleOutfitAction}
-      outfitSaveState={schedule.saveState === 'idle' ? (isSavingOutfit ? 'saving' : 'idle') : schedule.saveState === 'saved' || schedule.saveState === 'scheduled' ? 'saved' : 'idle'}
-      isVisualizingOutfit={isVisualizingOutfit}
-    />
-  ), [handleSuggestionPress, handleActionPress, handleOutfitAction, schedule.saveState, isSavingOutfit, isVisualizingOutfit]);
+  const renderChatMessage = useCallback(({ item }: { item: ChatMessage }) => {
+    const isSaved = savedMessageIds.has(item.id);
+    const isSaving = savingMessageId === item.id;
+    const saveState: 'idle' | 'saving' | 'saved' = isSaved ? 'saved' : isSaving ? 'saving' : 'idle';
+    return (
+      <MessageBubble
+        message={item}
+        onSuggestionPress={handleSuggestionPress}
+        onActionPress={handleActionPress}
+        onOutfitAction={handleOutfitAction}
+        outfitSaveState={saveState}
+        isVisualizingOutfit={isVisualizingOutfit}
+      />
+    );
+  }, [handleSuggestionPress, handleActionPress, handleOutfitAction, savedMessageIds, savingMessageId, isVisualizingOutfit]);
 
   const chatKeyExtractor = useCallback((item: ChatMessage) => item.id, []);
 
