@@ -39,33 +39,33 @@ def _get_model_and_tokenizer():
         return _singleton_model, _singleton_tokenizer  # Fast path — no lock
     with _singleton_lock:
         if _singleton_model is None:  # Double-checked locking
-            _singleton_model, _singleton_tokenizer = load_fashionclip_model()
+            _singleton_model, _singleton_tokenizer = _load_fashionclip_model_fresh()
     return _singleton_model, _singleton_tokenizer
 
-def load_fashionclip_model():
-    """
-    Load Marqo-FashionCLIP model and tokenizer from Hugging Face via OpenCLIP.
-    
-    Uses Marqo/marqo-fashionCLIP which provides:
-    - Better fashion attribute understanding (materials, styles, colors)
-    - Improved semantic search for fashion items
-    - 512-dimensional embeddings (same as previous model)
-    
-    Returns:
-        model: OpenCLIP model (Marqo-FashionCLIP)
-        processor: Tuple of (tokenizer, preprocess_val) for compatibility
-    """
+def _load_fashionclip_model_fresh():
+    """Internal: create a fresh model instance. Use load_fashionclip_model() instead."""
     global _preprocess_val
     try:
         model, preprocess_train, preprocess_val = open_clip.create_model_and_transforms(FASHIONCLIP_MODEL_NAME)
         tokenizer = open_clip.get_tokenizer(FASHIONCLIP_MODEL_NAME)
         _preprocess_val = preprocess_val
-        # Return tokenizer as processor for API compatibility with existing code
-        # The preprocess_val is cached globally for image preprocessing
         return model, tokenizer
-        
     except Exception as e:
         raise Exception(f"Failed to load Marqo-FashionCLIP model: {e}")
+
+
+def load_fashionclip_model():
+    """
+    Load Marqo-FashionCLIP model and tokenizer, using the singleton cache.
+
+    All callers get the same cached model instance. The model is loaded once
+    on first call and reused for all subsequent calls (thread-safe).
+
+    Returns:
+        model: OpenCLIP model (Marqo-FashionCLIP)
+        processor: Tuple of (tokenizer, preprocess_val) for compatibility
+    """
+    return _get_model_and_tokenizer()
 
 def load_and_preprocess_image(image_path: str):
     """

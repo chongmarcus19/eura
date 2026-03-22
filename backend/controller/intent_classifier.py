@@ -71,6 +71,7 @@ _REGEX_INTENTS = {
         'flow_aware': False,
         'patterns': [
             re.compile(r'^(make|create|build|put together|suggest|give me)\b.*(outfit|look|ensemble)', re.I),
+            re.compile(r"^let'?s?\s+(make|create|build|put together)\b.*(outfit|look|ensemble)", re.I),
             re.compile(r'^what should i wear\b', re.I),
             re.compile(r'^(style|dress) me\b', re.I),
         ],

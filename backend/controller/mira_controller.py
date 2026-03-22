@@ -2193,6 +2193,10 @@ class MiraController:
         candidates = self.state.last_generation_candidates
         if candidates and rejected_item:
             slot = rejected_item.get('layer_position', '')
+            # Derive slot from category if layer_position missing
+            if not slot:
+                from services.clothing_taxonomy import CATEGORY_LAYER_DEFAULTS
+                slot = CATEGORY_LAYER_DEFAULTS.get(rejected_item.get('category', ''), '')
             slot_candidates = candidates.get(slot, [])
             current_ids = {it.get('item_id') for it in current_outfit.get('items', [])}
             excluded = set(self.state.get_rejected_item_ids())
