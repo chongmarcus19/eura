@@ -950,18 +950,11 @@ async def delete_item(
                 headers={"X-Error-Code": "ITEM_NOT_FOUND"}
             )
 
-        # 3. Clear stale collage images on affected outfits (item no longer in the collage)
+        # 3. Re-render collage and prune empty outfits
         if affected_outfits:
             affected_ids = [str(o['outfit_id']) for o in affected_outfits]
-            cursor.execute(
-                "UPDATE outfits SET detail_image = NULL, preview_image = NULL "
-                "WHERE outfit_id = ANY(%s::uuid[])",
-                (affected_ids,)
-            )
-            if cursor.rowcount > 0:
-                logger.info(f"Cleared collage images on {cursor.rowcount} affected outfit(s)")
 
-            # 4. Prune outfits that are now empty (0 items remaining)
+            # Prune outfits that are now empty (0 items remaining)
             cursor.execute(
                 "DELETE FROM outfits WHERE user_id = %s "
                 "AND outfit_id NOT IN (SELECT DISTINCT outfit_id FROM outfit_items) "
@@ -971,6 +964,51 @@ async def delete_item(
             empty_count = cursor.rowcount
             if empty_count > 0:
                 logger.info(f"Pruned {empty_count} empty outfit(s) after item deletion")
+
+            # Re-render collage for surviving outfits with remaining items
+            surviving_ids = [oid for oid in affected_ids
+                             if oid not in {str(o['outfit_id']) for o in affected_outfits[:empty_count]}] if empty_count < len(affected_ids) else affected_ids
+            for outfit_id_str in surviving_ids:
+                try:
+                    # Fetch remaining items with images
+                    cursor.execute(
+                        "SELECT ci.item_id, ci.category, ci.subcategory, ci.layer_position, "
+                        "ci.display_image_data, ci.color "
+                        "FROM outfit_items oi "
+                        "JOIN closet_items ci ON ci.item_id = oi.item_id "
+                        "WHERE oi.outfit_id = %s",
+                        (outfit_id_str,)
+                    )
+                    remaining_items = cursor.fetchall()
+                    if remaining_items:
+                        from methods.outfit_preview import generate_outfit_previews
+                        items_data = [
+                            {'item_id': str(r['item_id']), 'category': r['category'],
+                             'subcategory': r.get('subcategory'), 'layer_position': r.get('layer_position'),
+                             'image_data': bytes(r['display_image_data']) if r.get('display_image_data') else None,
+                             'color': r.get('color')}
+                            for r in remaining_items
+                        ]
+                        previews = generate_outfit_previews(items_data)
+                        cursor.execute(
+                            "UPDATE outfits SET preview_image = %s, detail_image = %s "
+                            "WHERE outfit_id = %s",
+                            (previews.get('thumbnail'), previews.get('detail'), outfit_id_str)
+                        )
+                        logger.info(f"Re-rendered collage for outfit {outfit_id_str[:8]} with {len(remaining_items)} remaining items")
+                    else:
+                        # No items left but wasn't pruned (shouldn't happen)
+                        cursor.execute(
+                            "UPDATE outfits SET detail_image = NULL, preview_image = NULL WHERE outfit_id = %s",
+                            (outfit_id_str,)
+                        )
+                except Exception as e:
+                    # Non-fatal: clear the stale image as fallback
+                    logger.warning(f"Could not re-render collage for outfit {outfit_id_str[:8]}: {e}")
+                    cursor.execute(
+                        "UPDATE outfits SET detail_image = NULL, preview_image = NULL WHERE outfit_id = %s",
+                        (outfit_id_str,)
+                    )
 
     # Invalidate caches immediately after mutation commits
     bump_closet_version(current_user["user_id"])
