@@ -2336,8 +2336,8 @@ class MiraController:
         self.state.last_suggested_outfit = updated_outfit
         self.state.add_to_generation_history(updated_outfit, {'swap': True, 'category': category})
 
-        old_name = old_item.get('name', category) if old_item else category
-        new_name = replacement.get('name', new_item_name)
+        old_name = (old_item.get('name') or old_item.get('semantic_data', {}).get('display_name') or category) if old_item else category
+        new_name = replacement.get('name') or replacement.get('semantic_data', {}).get('display_name') or new_item_name or category
         if is_undo:
             response_text = f"Done — I brought back the {old_name}. How's this version?"
         else:
