@@ -950,13 +950,23 @@ async def delete_item(
                 headers={"X-Error-Code": "ITEM_NOT_FOUND"}
             )
 
-        # 3. Prune outfits that are now empty (0 items remaining)
+        # 3. Clear stale collage images on affected outfits (item no longer in the collage)
         if affected_outfits:
+            affected_ids = [str(o['outfit_id']) for o in affected_outfits]
+            cursor.execute(
+                "UPDATE outfits SET detail_image = NULL, preview_image = NULL "
+                "WHERE outfit_id = ANY(%s::uuid[])",
+                (affected_ids,)
+            )
+            if cursor.rowcount > 0:
+                logger.info(f"Cleared collage images on {cursor.rowcount} affected outfit(s)")
+
+            # 4. Prune outfits that are now empty (0 items remaining)
             cursor.execute(
                 "DELETE FROM outfits WHERE user_id = %s "
                 "AND outfit_id NOT IN (SELECT DISTINCT outfit_id FROM outfit_items) "
                 "AND outfit_id = ANY(%s::uuid[])",
-                (current_user["user_id"], [str(o['outfit_id']) for o in affected_outfits])
+                (current_user["user_id"], affected_ids)
             )
             empty_count = cursor.rowcount
             if empty_count > 0:
