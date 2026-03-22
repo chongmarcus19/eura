@@ -2474,7 +2474,7 @@ Return valid JSON array:
                 _tc = _to.get('target_scores', {}).get('composite_score', 0.5)
                 _to['openai_score'] = _tc * 10
                 _to['score'] = round(_tc * 10, 1)
-                _to['reasoning'] = 'Scored by target alignment (LLM timeout)'
+                _to['reasoning'] = ''  # No LLM reasoning available — let response formatter use strengths or default
                 _to['strengths'] = []
                 _to['improvements'] = []
                 _to['llm_sub_scores'] = {

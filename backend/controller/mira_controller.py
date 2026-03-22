@@ -1778,7 +1778,15 @@ class MiraController:
         result['target_scores'] = new_scores
         result['composite_score'] = new_scores['composite_score']
         result['final_score'] = new_scores['composite_score']
-        result['reasoning'] = f"Adjusted for {'more casual' if 'casual' in input_lower else 'your request'}"
+        # Human-readable reasoning — sounds like Eura, not a debug log
+        if 'casual' in input_lower:
+            result['reasoning'] = "I dialed down the formality and swapped in something more relaxed"
+        elif 'formal' in input_lower or 'dressy' in input_lower:
+            result['reasoning'] = "I took it up a notch — a bit more polished and put-together"
+        elif 'colorful' in input_lower:
+            result['reasoning'] = "I brought in more color to liven things up"
+        else:
+            result['reasoning'] = ""
         result['_fast_refined'] = True
 
         self.state.fast_refine_count = _fast_count + 1

@@ -396,9 +396,25 @@ def format_outfit_generation_response(
 
             if anchor_name:
                 if auto_anchor:
-                    anchor_reason = outfit_result.get('anchor_reason', '')
-                    if anchor_reason:
-                        anchor_line = f" I started with the {anchor_name} — {anchor_reason.rstrip('.')}."
+                    anchor_reason_raw = outfit_result.get('anchor_reason', '')
+                    # Map internal anchor reasons to human-readable text
+                    _ANCHOR_REASON_MAP = {
+                        'professional_setting': 'it sets the right tone for a professional setting',
+                        'formal_occasion': 'it anchors the formality you need',
+                        'evening_event': 'it sets the mood for the evening',
+                        'evening_dining': 'it sets the right tone for dinner',
+                    }
+                    # Handle compound keys like "social_occasion:party" → "it's a great starting point for a party"
+                    if ':' in anchor_reason_raw:
+                        _occasion = anchor_reason_raw.split(':')[-1]
+                        anchor_reason_text = f"it's a great starting point for {_occasion}"
+                    else:
+                        anchor_reason_text = _ANCHOR_REASON_MAP.get(
+                            anchor_reason_raw,
+                            'it anchors the look' if anchor_reason_raw else '',
+                        )
+                    if anchor_reason_text:
+                        anchor_line = f" I started with the {anchor_name} — {anchor_reason_text}."
                     else:
                         anchor_line = f" I started with the {anchor_name} as the foundation."
                 else:
