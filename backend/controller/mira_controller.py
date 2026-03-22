@@ -1744,7 +1744,7 @@ class MiraController:
         item_scores = new_scores.get('item_scores', [])
         if item_scores and len(item_scores) == len(items):
             worst_idx = min(range(len(item_scores)),
-                            key=lambda i: item_scores[i].get('composite_score', 1.0))
+                            key=lambda i: item_scores[i].get('composite_score') or 1.0)
             worst_item = items[worst_idx]
             worst_slot = worst_item.get('layer_position', '')
 
@@ -1753,7 +1753,7 @@ class MiraController:
             excluded = set(self.state.get_rejected_item_ids())
 
             best_swap = None
-            best_swap_score = item_scores[worst_idx].get('composite_score', 0)
+            best_swap_score = item_scores[worst_idx].get('composite_score') or 0
             for alt in slot_candidates:
                 if alt['item_id'] in current_ids or alt['item_id'] in excluded:
                     continue
@@ -2208,15 +2208,18 @@ class MiraController:
                             and c.get('item_id') not in excluded]
 
             if alternatives:
-                # Pick the highest-scoring alternative
-                replacement = max(alternatives, key=lambda c: c.get('composite_score', 0))
+                # Pick the highest-scoring alternative (guard against None scores)
+                replacement = max(alternatives, key=lambda c: c.get('composite_score') or 0)
                 logger.info(f"[FAST_REJECT] Swapping {rejected_category} slot '{slot}': "
                             f"{rejected_item.get('item_id', '?')[:8]} → {replacement['item_id'][:8]}")
 
+                # Derive display name — semantic_data may nest under 'semantics'
                 _sem = replacement.get('semantic_data') or {}
+                _inner_sem = _sem.get('semantics') or {}
                 _name = (
                     _sem.get('display_name')
-                    or (_sem.get('semantics') or {}).get('display_name')
+                    or _inner_sem.get('display_name')
+                    or _inner_sem.get('base_type')
                     or f"{replacement.get('color', '')} {rejected_category}".strip()
                     or rejected_category
                 )
