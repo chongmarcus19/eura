@@ -90,6 +90,7 @@ export function LiveScreen() {
   const [chatAttachment, setChatAttachment] = useState<{ uri: string; base64: string } | null>(null);
   const chatListRef = useRef<FlatList>(null);
   const hasStartedConversation = useRef(false);
+  const prevMessageCount = useRef(0);
   const [textModeOutfit, setTextModeOutfit] = useState<OutfitItem[] | null>(null);
   const scrollChatToBottom = useCallback((animated = true) => {
     requestAnimationFrame(() => {
@@ -758,7 +759,13 @@ export function LiveScreen() {
                   </View>
                 ) : null}
                 ListFooterComponent={isChatSending ? <TypingIndicator /> : null}
-                onContentSizeChange={() => scrollChatToBottom(false)}
+                onContentSizeChange={() => {
+                  // Only auto-scroll when new messages are added, not on re-renders (e.g. save state change)
+                  if (chatMessages.length > prevMessageCount.current) {
+                    prevMessageCount.current = chatMessages.length;
+                    scrollChatToBottom(false);
+                  }
+                }}
               />
               <MessageInput
                 value={chatInputText} onChangeText={setChatInputText} onSend={handleChatSend} onAttach={handleChatAttach}
