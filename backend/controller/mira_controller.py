@@ -2316,13 +2316,15 @@ class MiraController:
                     'name': replacement.get('name', new_item_name),
                     'color': replacement.get('color'),
                     'style': replacement.get('style'),
+                    'semantic_data': replacement.get('semantic_data', {}),
+                    'layer_position': replacement.get('layer_position'),
                     'role': 'suggested',
                 }
                 # Add display image if available
                 if replacement.get('display_image_data'):
                     img_data = replacement['display_image_data']
                     if isinstance(img_data, (bytes, memoryview)):
-                        new_entry['display_image'] = base64.b64encode(bytes(img_data)).decode('utf-8')
+                        new_entry['image_base64'] = base64.b64encode(bytes(img_data)).decode('utf-8')
                 updated_items.append(new_entry)
             else:
                 updated_items.append(item)
