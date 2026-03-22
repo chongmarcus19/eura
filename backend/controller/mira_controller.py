@@ -1770,6 +1770,14 @@ class MiraController:
                             f"{worst_item.get('item_id', '?')[:8]} → {best_swap['item_id'][:8]} "
                             f"(score {item_scores[worst_idx].get('composite_score', 0):.3f} → {best_swap_score:.3f})")
 
+        # Check if we actually changed anything
+        prev_item_ids = {it.get('item_id') for it in (prev_outfit.get('items', []) or prev_outfit.get('item_details', []))}
+        new_item_ids = {it.get('item_id') for it in items}
+        if prev_item_ids == new_item_ids:
+            # Same items — fast refine couldn't find alternatives, fall through to full regen
+            logger.info("[FAST_REFINE] No item changes possible, falling through to full regen")
+            return None
+
         # Build result in same shape as create_outfit() return
         result = copy.deepcopy(prev_outfit)
         result['items'] = items

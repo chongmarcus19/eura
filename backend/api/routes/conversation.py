@@ -154,6 +154,9 @@ def _extract_outfit_payload(data: Any) -> Optional[Dict[str, Any]]:
     candidates: List[Dict[str, Any]] = []
     if isinstance(data, dict):
         candidates.append(data)
+        # Also check nested 'outfit' key (from _apply_item_swap responses)
+        if 'outfit' in data and isinstance(data['outfit'], dict):
+            candidates.append(data['outfit'])
     elif isinstance(data, list):
         candidates.extend([d for d in data if isinstance(d, dict)])
 
