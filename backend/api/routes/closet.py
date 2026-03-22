@@ -955,8 +955,8 @@ async def delete_item(
             cursor.execute(
                 "DELETE FROM outfits WHERE user_id = %s "
                 "AND outfit_id NOT IN (SELECT DISTINCT outfit_id FROM outfit_items) "
-                "AND outfit_id = ANY(%s)",
-                (current_user["user_id"], [o['outfit_id'] for o in affected_outfits])
+                "AND outfit_id = ANY(%s::uuid[])",
+                (current_user["user_id"], [str(o['outfit_id']) for o in affected_outfits])
             )
             empty_count = cursor.rowcount
             if empty_count > 0:
