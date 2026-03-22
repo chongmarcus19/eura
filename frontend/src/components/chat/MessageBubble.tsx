@@ -143,7 +143,7 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
                 </ScrollView>
               )}
 
-              <View style={{ flexDirection: 'row', gap: 8 }}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
                 {displayItems.map((item: OutfitItemData, index: number) => (
                   <View
                     key={`${item.item_id}-${index}`}
@@ -181,7 +181,7 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
                     </Text>
                   </View>
                 ))}
-              </View>
+              </ScrollView>
 
               {/* Inline action buttons */}
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
