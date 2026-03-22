@@ -113,7 +113,14 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
         {/* Inline outfit card — multi-outfit with pill tabs or single */}
         {(outfitItems.length > 0 || outfitGroups) && (() => {
           const displayItems = outfitGroups ? outfitGroups[activeTab]?.items || [] : outfitItems;
-          const cardSize = outfitGroups ? { w: 64, h: 80 } : { w: 80, h: 100 };
+          // Dynamic card sizing: fit all items in one row without scrolling
+          // Bubble content width ≈ 280px. Subtract gaps (8px each), divide remaining by item count.
+          const itemCount = displayItems.length || 1;
+          const availableWidth = 280;
+          const gapTotal = (itemCount - 1) * 8;
+          const dynamicW = Math.min(80, Math.floor((availableWidth - gapTotal) / itemCount));
+          const dynamicH = Math.round(dynamicW * 1.25);
+          const cardSize = outfitGroups ? { w: 64, h: 80 } : { w: dynamicW, h: dynamicH };
           return (
             <View style={{ marginTop: message.content ? 12 : 0, flexShrink: 1 }}>
               {/* Pill tabs for multi-outfit */}
@@ -143,7 +150,7 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
                 </ScrollView>
               )}
 
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
                 {displayItems.map((item: OutfitItemData, index: number) => (
                   <View
                     key={`${item.item_id}-${index}`}
@@ -181,7 +188,7 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
                     </Text>
                   </View>
                 ))}
-              </ScrollView>
+              </View>
 
               {/* Inline action buttons */}
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
