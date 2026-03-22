@@ -551,8 +551,11 @@ async def entrypoint(ctx: JobContext):
                                             outfit_items = []
                                     else:
                                         # Single response - handle both 'items' (outfit generation) and 'suggestions' (complementary)
+                                        # Also check nested 'outfit' key (from _apply_item_swap responses)
                                         all_outfits = None
                                         outfit_items = outfit_data.get('items', []) or outfit_data.get('suggestions', [])
+                                        if not outfit_items and 'outfit' in outfit_data and isinstance(outfit_data['outfit'], dict):
+                                            outfit_items = outfit_data['outfit'].get('items', [])
 
                                     # Send outfit images via data channel
                                     if outfit_items and ctx.room.local_participant:
