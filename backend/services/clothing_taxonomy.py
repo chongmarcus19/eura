@@ -421,9 +421,14 @@ def derive_layer_position(category: str, subcategory: str = None) -> str:
         if category in CLOTHING_TAXONOMY:
             try:
                 _cat, _taxo_sub = classify_clothing_item(subcategory)
-                result = LAYER_MAP.get((_cat, _taxo_sub))
-                if result:
-                    return result
+                # Only trust the classification if it maps back to the
+                # same category.  "headwear" → (top, tees) is a
+                # misclassification that would assign accessories to
+                # the 'base' layer — skip it.
+                if _cat == category:
+                    result = LAYER_MAP.get((_cat, _taxo_sub))
+                    if result:
+                        return result
             except Exception:
                 pass
     return CATEGORY_LAYER_DEFAULTS.get(category, 'base')
