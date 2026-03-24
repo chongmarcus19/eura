@@ -1841,9 +1841,13 @@ class MiraController:
             category_keywords = {
                 'top': ['shirt', 'top', 'hoodie', 'sweater', 'blouse', 'tee'],
                 'pants': ['pants', 'jeans', 'trousers', 'shorts', 'bottoms'],
-                'shoes': ['shoes', 'sneakers', 'boots', 'heels', 'sandals', 'loafers'],
+                'shoes': ['shoes', 'sneakers', 'boots', 'heels', 'sandals', 'loafers', 'flats'],
+                'dress': ['dress'],
+                'skirt': ['skirt'],
                 'outerwear': ['coat', 'jacket', 'blazer', 'cardigan'],
-                'accessories': ['hat', 'scarf', 'belt', 'bag', 'watch'],
+                'bag': ['bag', 'handbag', 'purse', 'tote', 'clutch', 'backpack'],
+                'accessories': ['hat', 'cap', 'scarf', 'belt', 'watch', 'jewelry', 'necklace',
+                                'earring', 'sunglasses', 'glasses', 'ring'],
             }
             for cat, keywords in category_keywords.items():
                 if any(kw in input_lower for kw in keywords):
@@ -2170,12 +2174,30 @@ class MiraController:
                 'data': {'awaiting': 'rejected_category'}
             }
 
-        # Find the rejected item in current outfit
+        # Find the rejected item in current outfit.
+        # For accessories, match by item_type/base_type to distinguish belt vs. sunglasses.
         rejected_item = None
-        for item in current_outfit.get('items', []):
-            if item.get('category') == rejected_category:
-                rejected_item = item
-                break
+        if rejected_category == 'accessories':
+            # Try to match the specific accessory type the user mentioned
+            for item in current_outfit.get('items', []):
+                if item.get('category') != 'accessories':
+                    continue
+                item_type = (item.get('item_type') or '').lower()
+                base_type = ((item.get('semantic_data') or {}).get('base_type') or '').lower()
+                if any(kw in input_lower for kw in [item_type, base_type] if kw):
+                    rejected_item = item
+                    break
+            # Fallback: if no specific match, take the first accessory
+            if not rejected_item:
+                for item in current_outfit.get('items', []):
+                    if item.get('category') == 'accessories':
+                        rejected_item = item
+                        break
+        else:
+            for item in current_outfit.get('items', []):
+                if item.get('category') == rejected_category:
+                    rejected_item = item
+                    break
 
         if not rejected_item:
             return {
@@ -2274,10 +2296,14 @@ class MiraController:
         category_keywords = {
             'top': ['shirt', 'top', 'hoodie', 'sweater', 'blouse', 'tee', 't-shirt', 'polo'],
             'pants': ['pants', 'jeans', 'trousers', 'shorts', 'bottoms', 'chinos', 'slacks'],
-            'shoes': ['shoes', 'sneakers', 'boots', 'footwear', 'heels', 'sandals', 'loafers'],
+            'shoes': ['shoes', 'sneakers', 'boots', 'footwear', 'heels', 'sandals', 'loafers', 'flats'],
             'dress': ['dress', 'gown', 'romper', 'jumpsuit'],
+            'skirt': ['skirt'],
             'outerwear': ['coat', 'jacket', 'blazer', 'cardigan', 'parka', 'vest'],
-            'accessories': ['hat', 'scarf', 'belt', 'bag', 'watch', 'jewelry', 'tie', 'glasses']
+            'bag': ['bag', 'handbag', 'purse', 'tote', 'clutch', 'backpack', 'sling bag'],
+            'accessories': ['accessory', 'accessories', 'hat', 'cap', 'scarf', 'belt', 'watch',
+                            'jewelry', 'necklace', 'earring', 'bracelet', 'ring', 'tie',
+                            'glasses', 'sunglasses'],
         }
 
         for category, keywords in category_keywords.items():
