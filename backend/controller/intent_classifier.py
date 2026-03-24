@@ -48,6 +48,7 @@ def _close_intent_client():
             pass
         _intent_client = None
 
+
 # ---------------------------------------------------------------------------
 # Regex fast path — skip LLM for clearly-expressed intents
 # ---------------------------------------------------------------------------

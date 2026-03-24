@@ -699,13 +699,19 @@ def test_outcome_endpoint_access_denied():
 # ============================================
 
 def test_upsert_builds_color_merge_sql():
-    """upsert_taste_extraction generates || merge for color_preferences."""
+    """upsert_taste_extraction reads existing, deep-merges, and writes back."""
     from services.storage.closet_db import ClosetDatabase
 
     db = MagicMock(spec=ClosetDatabase)
     mock_conn = MagicMock()
     mock_cursor = MagicMock()
     mock_cursor.rowcount = 1
+    # Simulate existing row with some color prefs
+    mock_cursor.fetchone = MagicMock(return_value={
+        'style_preferences': {},
+        'color_preferences': {'gravitates_toward': ['earth tones']},
+        'dislikes_constraints': {},
+    })
     mock_conn.__enter__ = MagicMock(return_value=mock_conn)
     mock_conn.__exit__ = MagicMock(return_value=False)
     mock_conn.cursor = MagicMock(return_value=mock_cursor)
@@ -715,12 +721,10 @@ def test_upsert_builds_color_merge_sql():
         'color_preferences': {'gravitates_toward': ['bright colors']}
     })
 
-    # Verify execute was called
-    mock_cursor.execute.assert_called_once()
-    sql = mock_cursor.execute.call_args[0][0]
+    # Two SQL calls: SELECT (read existing) + INSERT/UPDATE (write merged)
+    assert mock_cursor.execute.call_count == 2
+    sql = mock_cursor.execute.call_args_list[1][0][0]
 
-    # SQL must use || merge operator for color_preferences
-    assert 'color_preferences = user_style_dna.color_preferences || %s' in sql
     # SQL must use ON CONFLICT for upsert
     assert 'ON CONFLICT (user_id)' in sql
     assert 'DO UPDATE SET' in sql
@@ -729,63 +733,63 @@ def test_upsert_builds_color_merge_sql():
     assert 'confidence = LEAST(1.0, user_style_dna.confidence + 0.1)' in sql
 
 
-def test_upsert_second_call_passes_newer_values_as_right_operand():
-    """Second upsert passes new values as right operand of ||, so newer wins."""
+def test_upsert_deep_merges_list_fields():
+    """Deep merge appends to list fields (gravitates_toward) instead of replacing."""
     from services.storage.closet_db import ClosetDatabase
     from psycopg2.extras import Json
-    import json
 
     db = MagicMock(spec=ClosetDatabase)
     mock_conn = MagicMock()
     mock_cursor = MagicMock()
     mock_cursor.rowcount = 1
+    # Simulate existing row with prior color preferences
+    mock_cursor.fetchone = MagicMock(return_value={
+        'style_preferences': {},
+        'color_preferences': {'gravitates_toward': ['bright colors']},
+        'dislikes_constraints': {},
+    })
     mock_conn.__enter__ = MagicMock(return_value=mock_conn)
     mock_conn.__exit__ = MagicMock(return_value=False)
     mock_conn.cursor = MagicMock(return_value=mock_cursor)
     db.get_connection = MagicMock(return_value=mock_conn)
 
-    # First extraction: user likes bright colors
-    ClosetDatabase.upsert_taste_extraction(db, 'user-1', {
-        'color_preferences': {'gravitates_toward': ['bright colors']}
-    })
-
-    # Second extraction: user now prefers neutrals (contradiction)
+    # New extraction: user also likes neutrals
     ClosetDatabase.upsert_taste_extraction(db, 'user-1', {
         'color_preferences': {'gravitates_toward': ['neutrals']}
     })
 
-    # Both calls executed SQL
+    # SELECT + INSERT/UPDATE
     assert mock_cursor.execute.call_count == 2
 
-    # Extract the Json objects from the second call's params.
-    # Params: (user_id, init_style, init_color, init_dislikes, merge_color_val)
-    second_call_params = mock_cursor.execute.call_args_list[1][0][1]
+    # Extract Json.adapted values from the upsert call
+    upsert_call_params = mock_cursor.execute.call_args_list[1][0][1]
+    json_adapted = [p.adapted for p in upsert_call_params if isinstance(p, Json)]
 
-    # Json objects store their value in .adapted — extract all Json params
-    json_values = []
-    for param in second_call_params:
-        if isinstance(param, Json):
-            json_values.append(param.adapted)
+    # Find the color_preferences value (dict with 'gravitates_toward' key)
+    color_vals = [v for v in json_adapted
+                  if isinstance(v, dict) and 'gravitates_toward' in v]
+    assert len(color_vals) > 0, f"Expected color_preferences in params, got: {json_adapted}"
 
-    # At least one Json param should contain the newer 'neutrals' value
-    all_json_str = json.dumps(json_values)
-    assert 'neutrals' in all_json_str, (
-        f"Second upsert should pass 'neutrals' as right operand, got: {all_json_str}"
-    )
-    # The older 'bright colors' should NOT appear in the second call
-    assert 'bright colors' not in all_json_str, (
-        f"Second upsert should NOT contain 'bright colors', got: {all_json_str}"
-    )
+    merged_colors = color_vals[0]['gravitates_toward']
+    # Deep merge should preserve BOTH old and new values
+    assert 'neutrals' in merged_colors, f"Should contain 'neutrals', got: {merged_colors}"
+    assert 'bright colors' in merged_colors, f"Should preserve 'bright colors', got: {merged_colors}"
 
 
 def test_upsert_style_preferences_aggregates_multiple_fields():
-    """Multiple style-related fields are aggregated into single style_preferences merge."""
+    """Multiple style-related fields are aggregated into single style_preferences column."""
     from services.storage.closet_db import ClosetDatabase
+    from psycopg2.extras import Json
 
     db = MagicMock(spec=ClosetDatabase)
     mock_conn = MagicMock()
     mock_cursor = MagicMock()
     mock_cursor.rowcount = 1
+    mock_cursor.fetchone = MagicMock(return_value={
+        'style_preferences': {'existing_key': 'existing_val'},
+        'color_preferences': {},
+        'dislikes_constraints': {},
+    })
     mock_conn.__enter__ = MagicMock(return_value=mock_conn)
     mock_conn.__exit__ = MagicMock(return_value=False)
     mock_conn.cursor = MagicMock(return_value=mock_cursor)
@@ -797,20 +801,31 @@ def test_upsert_style_preferences_aggregates_multiple_fields():
         'formality_range': {'low': 'casual', 'high': 'smart_casual'},
     })
 
-    sql = mock_cursor.execute.call_args[0][0]
-    # All three should be merged via style_preferences, not as separate columns
-    assert 'style_preferences = user_style_dna.style_preferences || %s' in sql
-    # Should NOT have separate columns for fit_preference etc.
-    assert 'fit_preference =' not in sql.replace('style_preferences', '')
+    # Extract Json.adapted values from upsert call
+    upsert_params = mock_cursor.execute.call_args_list[1][0][1]
+    json_adapted = [p.adapted for p in upsert_params if isinstance(p, Json)]
+
+    # Find style_preferences value (contains fit_preference, silhouette_preferences, etc.)
+    style_vals = [v for v in json_adapted
+                  if isinstance(v, dict) and 'fit_preference' in v]
+    assert len(style_vals) > 0, f"Expected style_preferences in params, got: {json_adapted}"
+
+    merged_style = style_vals[0]
+    assert merged_style['fit_preference'] == 'relaxed'
+    assert merged_style['silhouette_preferences'] == ['high-waisted']
+    assert merged_style['formality_range'] == {'low': 'casual', 'high': 'smart_casual'}
+    # Existing key should be preserved via deep merge
+    assert merged_style['existing_key'] == 'existing_val'
 
 
 def test_upsert_returns_false_for_empty_extraction():
-    """Empty extraction (no recognized fields) returns False without executing SQL."""
+    """Empty extraction (no recognized fields) returns False after reading existing row."""
     from services.storage.closet_db import ClosetDatabase
 
     db = MagicMock(spec=ClosetDatabase)
     mock_conn = MagicMock()
     mock_cursor = MagicMock()
+    mock_cursor.fetchone = MagicMock(return_value=None)
     mock_conn.__enter__ = MagicMock(return_value=mock_conn)
     mock_conn.__exit__ = MagicMock(return_value=False)
     mock_conn.cursor = MagicMock(return_value=mock_cursor)
@@ -821,7 +836,8 @@ def test_upsert_returns_false_for_empty_extraction():
     })
 
     assert result is False
-    mock_cursor.execute.assert_not_called()
+    # Should only have the SELECT call, no INSERT/UPDATE
+    assert mock_cursor.execute.call_count == 1
 
 
 # ============================================

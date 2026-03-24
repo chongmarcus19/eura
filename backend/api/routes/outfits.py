@@ -877,6 +877,43 @@ async def record_outfit_outcome(
     except Exception as e:
         logger.warning(f"Co-occurrence update from outcome failed (non-blocking): {e}")
 
+    # 6. Extract rejection reasons for taste ledger (rejections with notes only)
+    # Skip bare rejections that carry no extractable signal
+    if (request.outcome == 'rejected' and request.notes):
+        from methods.rejection_extractor import (
+            extract_rejection_reason, CONFIDENCE_TASTE_WRITE_THRESHOLD,
+            CONFIDENCE_AUDIT_ONLY_FLOOR, BARE_REJECTIONS, get_extraction_client,
+        )
+        if request.notes.lower().strip() not in BARE_REJECTIONS:
+            try:
+                llm_client = get_extraction_client()
+
+                # Fetch full item details (name, category, color) for LLM context —
+                # get_outfit_items returns only IDs, which produce garbage prompts.
+                outfit_with_items = db.get_outfit_with_items(outfit_id)
+                if outfit_with_items and outfit_with_items.get("items"):
+                    outfit_items = outfit_with_items["items"]
+                else:
+                    outfit_items = db.get_outfit_items(outfit_id) or []
+
+                taste_str = db.get_taste_context(user_id)
+                rejection_data = await extract_rejection_reason(
+                    llm_client, request.notes,
+                    outfit_context={
+                        "outfit_items": outfit_items,
+                        "occasion": outfit.get("occasion", "") if outfit else "",
+                    },
+                    existing_taste=taste_str,
+                )
+                confidence = rejection_data.get("confidence", 0) if rejection_data else 0
+                if confidence >= CONFIDENCE_AUDIT_ONLY_FLOOR:
+                    db.update_outcome_rejection_reason(user_id, outfit_id, rejection_data)
+                    if (confidence >= CONFIDENCE_TASTE_WRITE_THRESHOLD
+                            and rejection_data.get("taste_signals")):
+                        db.upsert_taste_extraction(user_id, rejection_data["taste_signals"])
+            except Exception as e:
+                logger.warning(f"Rejection extraction failed (non-blocking): {e}")
+
     return {
         "success": True,
         "data": {"outfit_id": outfit_id, "outcome": request.outcome}

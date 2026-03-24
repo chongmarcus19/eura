@@ -250,73 +250,114 @@ class ClosetDatabase:
 
     # ==================== TASTE LEDGER OPERATIONS ====================
 
+    @staticmethod
+    def _deep_merge_taste(existing: dict, incoming: dict) -> dict:
+        """Deep-merge taste data: append to lists (deduplicated), merge dicts.
+
+        Unlike JSONB || which replaces top-level keys, this preserves
+        accumulated list entries (items, attributes, avoids) and merges
+        dict entries (stated_reasons).
+        """
+        result = dict(existing) if existing else {}
+        for key, value in incoming.items():
+            if key not in result:
+                result[key] = value
+            elif isinstance(value, list) and isinstance(result[key], list):
+                # Append and deduplicate, preserving order
+                merged = list(result[key])
+                try:
+                    seen = set(result[key])
+                    for item in value:
+                        if item not in seen:
+                            merged.append(item)
+                            seen.add(item)
+                except TypeError:
+                    # Unhashable items (dicts) — fall back to O(n²) dedup
+                    for item in value:
+                        if item not in merged:
+                            merged.append(item)
+                result[key] = merged
+            elif isinstance(value, dict) and isinstance(result[key], dict):
+                # Recursive merge for nested dicts (e.g. stated_reasons)
+                result[key] = {**result[key], **value}
+            else:
+                # Scalar or type mismatch: incoming wins
+                result[key] = value
+        return result
+
     def upsert_taste_extraction(self, user_id: str, extraction: dict) -> bool:
         """Merge LLM-extracted preferences into user_style_dna.
 
-        Uses JSONB || to merge at the top level of each column. The ||
-        operator is additive for NEW keys (e.g. adding 'avoids' when only
-        'gravitates_toward' existed) but REPLACES existing keys (e.g. a
-        new 'gravitates_toward' array overwrites the old one entirely).
-        This means contradicting preferences naturally replace older ones.
+        Uses read-merge-write with _deep_merge_taste to correctly APPEND
+        to list fields (items, attributes, avoids) and MERGE dict fields
+        (stated_reasons). Plain JSONB || would replace these, causing
+        silent data loss on accumulated taste signals.
 
         Bumps item_count and confidence on each successful upsert.
         """
         with self.get_connection() as conn:
             cursor = conn.cursor()
 
-            # Build per-column merge expressions
-            merge_cols = []
-            merge_vals = []
+            # Read existing row for deep merge (FOR UPDATE prevents concurrent
+            # extraction races from silently overwriting each other's merges)
+            cursor.execute("""
+                SELECT style_preferences, color_preferences, dislikes_constraints
+                FROM user_style_dna WHERE user_id = %s
+                FOR UPDATE
+            """, (user_id,))
+            row = cursor.fetchone()
 
+            existing_style = dict(row['style_preferences']) if row and row['style_preferences'] else {}
+            existing_color = dict(row['color_preferences']) if row and row['color_preferences'] else {}
+            existing_dislikes = dict(row['dislikes_constraints']) if row and row['dislikes_constraints'] else {}
+
+            # Build merged values
+            has_changes = False
+
+            # color_preferences: deep merge (appends to avoids, gravitates_toward)
             if 'color_preferences' in extraction:
-                merge_cols.append(
-                    "color_preferences = user_style_dna.color_preferences || %s"
-                )
-                merge_vals.append(Json(extraction['color_preferences']))
+                merged_color = ClosetDatabase._deep_merge_taste(existing_color, extraction['color_preferences'])
+                has_changes = True
+            else:
+                merged_color = existing_color
 
+            # dislikes_constraints: deep merge (appends to items, attributes; merges stated_reasons)
             if 'dislikes_constraints' in extraction:
-                merge_cols.append(
-                    "dislikes_constraints = user_style_dna.dislikes_constraints || %s"
-                )
-                merge_vals.append(Json(extraction['dislikes_constraints']))
+                merged_dislikes = ClosetDatabase._deep_merge_taste(existing_dislikes, extraction['dislikes_constraints'])
+                has_changes = True
+            else:
+                merged_dislikes = existing_dislikes
 
-            # style_preferences catches silhouette_preferences, formality_range, style_notes
+            # style_preferences: deep merge for nested keys
             style_updates = {}
             for key in ('silhouette_preferences', 'formality_range', 'style_notes',
                         'fit_preference', 'pattern_preferences', 'material_preferences'):
                 if key in extraction:
                     style_updates[key] = extraction[key]
             if style_updates:
-                merge_cols.append(
-                    "style_preferences = user_style_dna.style_preferences || %s"
-                )
-                merge_vals.append(Json(style_updates))
+                merged_style = ClosetDatabase._deep_merge_taste(existing_style, style_updates)
+                has_changes = True
+            else:
+                merged_style = existing_style
 
-            if not merge_cols:
+            if not has_changes:
                 return False
 
-            # Always bump item_count and confidence
-            merge_cols.append("item_count = user_style_dna.item_count + 1")
-            merge_cols.append(
-                "confidence = LEAST(1.0, user_style_dna.confidence + 0.1)"
-            )
-            merge_cols.append("updated_at = CURRENT_TIMESTAMP")
-
-            set_clause = ", ".join(merge_cols)
-
-            # Build initial insert values
-            init_style = Json(style_updates) if style_updates else Json({})
-            init_color = Json(extraction.get('color_preferences', {}))
-            init_dislikes = Json(extraction.get('dislikes_constraints', {}))
-
-            cursor.execute(f"""
+            cursor.execute("""
                 INSERT INTO user_style_dna
                     (user_id, style_preferences, color_preferences,
                      dislikes_constraints, source, item_count, confidence)
                 VALUES (%s, %s, %s, %s, 'conversation', 1, 0.1)
                 ON CONFLICT (user_id)
-                DO UPDATE SET {set_clause}
-            """, (user_id, init_style, init_color, init_dislikes, *merge_vals))
+                DO UPDATE SET
+                    style_preferences = %s,
+                    color_preferences = %s,
+                    dislikes_constraints = %s,
+                    item_count = user_style_dna.item_count + 1,
+                    confidence = LEAST(1.0, user_style_dna.confidence + 0.1),
+                    updated_at = CURRENT_TIMESTAMP
+            """, (user_id, Json(merged_style), Json(merged_color), Json(merged_dislikes),
+                  Json(merged_style), Json(merged_color), Json(merged_dislikes)))
             return cursor.rowcount > 0
 
     def insert_outcome(self, user_id: str, outfit_id: str,
@@ -344,6 +385,28 @@ class ClosetDatabase:
                 logger.warning(f"Failed to rebuild outcomes summary: {e}")
 
         return inserted
+
+    def update_outcome_rejection_reason(self, user_id: str, outfit_id: str,
+                                         rejection_data: dict) -> bool:
+        """Store structured rejection extraction on an existing outcome row.
+
+        Called asynchronously after extraction completes. Scoped by user_id
+        for safety. Returns True if a row was updated.
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE outfit_outcomes
+                SET rejection_reason = %s
+                WHERE ctid = (
+                    SELECT ctid FROM outfit_outcomes
+                    WHERE user_id = %s AND outfit_id = %s
+                      AND outcome = 'rejected'
+                    ORDER BY outcome_date DESC
+                    LIMIT 1
+                )
+            """, (Json(rejection_data), user_id, outfit_id))
+            return cursor.rowcount > 0
 
     def rebuild_outcomes_summary(self, user_id: str) -> None:
         """Rebuild denormalized recent_outcomes_summary in user_style_dna.

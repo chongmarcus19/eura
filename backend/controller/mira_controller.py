@@ -69,6 +69,9 @@ from api.models import UserMemoryModel
 
 logger = logging.getLogger(__name__)
 
+# Import shared bare-rejection set from canonical source
+from methods.rejection_extractor import BARE_REJECTIONS as _BARE_REJECTIONS
+
 # Per-handler execution timeouts (seconds).
 # Prevents a single hung handler from consuming the full 90s global timeout.
 _HANDLER_TIMEOUTS = {
@@ -219,7 +222,8 @@ class MiraController:
                     self.state.last_outcome = outcome  # Track for taste observation triggers (1.22)
                     if self.state.awaiting_outcome_outfit_id:
                         await self._log_voice_outcome(
-                            self.state.awaiting_outcome_outfit_id, outcome
+                            self.state.awaiting_outcome_outfit_id, outcome,
+                            user_input=user_input
                         )
                     response = self._format_outcome_acknowledgement(outcome)
                     self.state.add_to_history(user_input, response, ['outcome_signal'])
@@ -654,22 +658,99 @@ class MiraController:
             return "Noted \u2014 I'll keep that style direction in mind for next time."
         return "Got it. I'll adjust. Want me to try something different?"
 
-    async def _log_voice_outcome(self, outfit_id: str, outcome: str):
+    async def _log_voice_outcome(self, outfit_id: str, outcome: str,
+                                 user_input: str = ""):
         """Log outcome from voice flow. Non-blocking.
 
         Skips DB persistence for non-persisted outfit IDs (generated_* placeholders)
         since they have no FK-backed row in the outfits table.
+
+        For rejections with reason text, fires async extraction to capture
+        rejection signals for the Taste Ledger.
         """
-        if not outfit_id or outfit_id.startswith("generated_"):
+        # Invalidate taste cache IMMEDIATELY (synchronous) so the next
+        # generation won't use stale pre-rejection data, even if extraction
+        # hasn't completed yet.
+        self._taste_context_cache = None
+
+        is_generated = not outfit_id or outfit_id.startswith("generated_")
+        if is_generated:
             logger.info(f"Skipping outcome persistence for non-persisted outfit: {outfit_id}")
-            return
+        else:
+            try:
+                self.db.insert_outcome(self.user_id, outfit_id, outcome)
+                self.db.rebuild_outcomes_summary(self.user_id)
+            except Exception as e:
+                logger.warning(f"Voice outcome logging failed (non-blocking): {e}")
+
+        # Fire-and-forget rejection extraction for rejections with reason text
+        if (outcome == 'rejected' and user_input
+                and user_input.lower().strip() not in _BARE_REJECTIONS):
+            rejection_context = self._get_rejection_context(user_input)
+            asyncio.create_task(self._extract_and_store_rejection(
+                outfit_id, user_input, rejection_context, is_generated
+            ))
+
+    def _get_rejection_context(self, user_input: str) -> dict:
+        """Get outfit context for rejection extraction without changing outcome signal API."""
+        context = {"raw_input": user_input}
+
+        # Use session state for generated outfit context (most voice outfits are generated)
+        if self.state.last_suggested_outfit:
+            outfit = self.state.last_suggested_outfit
+            context["outfit_items"] = outfit.get("items", [])
+            context["occasion"] = outfit.get("occasion", "")
+        elif hasattr(self.state, 'current_session_context'):
+            session_ctx = getattr(self.state, 'current_session_context', None)
+            if isinstance(session_ctx, dict):
+                context["occasion"] = session_ctx.get("occasion", "")
+
+        return context
+
+    async def _extract_and_store_rejection(self, outfit_id: str, user_input: str,
+                                            rejection_context: dict,
+                                            is_generated: bool = False):
+        """Fire-and-forget extraction — runs after response is sent."""
         try:
-            self.db.insert_outcome(self.user_id, outfit_id, outcome)
-            self.db.rebuild_outcomes_summary(self.user_id)
-            # Invalidate taste cache so next prompt picks up new data
-            self._taste_context_cache = None
+            from methods.rejection_extractor import (
+                extract_rejection_reason, CONFIDENCE_TASTE_WRITE_THRESHOLD,
+                CONFIDENCE_AUDIT_ONLY_FLOOR,
+            )
+
+            taste_str = self.db.get_taste_context(self.user_id)
+
+            rejection_data = await extract_rejection_reason(
+                self.llm_client, user_input,
+                outfit_context=rejection_context,
+                existing_taste=taste_str
+            )
+
+            if not rejection_data or rejection_data.get("confidence", 0) == 0.0:
+                return
+
+            confidence = rejection_data.get("confidence", 0)
+
+            # Store structured rejection in DB only above audit floor
+            if not is_generated and confidence >= CONFIDENCE_AUDIT_ONLY_FLOOR:
+                self.db.update_outcome_rejection_reason(
+                    self.user_id, outfit_id, rejection_data
+                )
+
+            # Upsert taste signals only above confidence threshold
+            if (confidence >= CONFIDENCE_TASTE_WRITE_THRESHOLD
+                    and rejection_data.get("taste_signals")):
+                self.db.upsert_taste_extraction(
+                    self.user_id, rejection_data["taste_signals"]
+                )
+                # Invalidate again after new data lands
+                self._taste_context_cache = None
+
+            logger.info(
+                f"Rejection extraction complete: categories={rejection_data.get('categories')}, "
+                f"confidence={rejection_data.get('confidence')}"
+            )
         except Exception as e:
-            logger.warning(f"Voice outcome logging failed (non-blocking): {e}")
+            logger.warning(f"Rejection extraction failed (non-fatal): {e}")
 
     async def process_frame(self, frame: np.ndarray):
         """

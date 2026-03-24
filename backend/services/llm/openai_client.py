@@ -165,6 +165,12 @@ class OpenAIClient:
             self._async_client = AsyncOpenAI(api_key=self.api_key, timeout=_REQUEST_TIMEOUT)
         return self._async_client
 
+    async def close(self):
+        """Close the async client's connection pool. Call during app shutdown."""
+        if self._async_client is not None:
+            await self._async_client.close()
+            self._async_client = None
+
     def _call_with_retry(self, **kwargs) -> object:
         """Call chat.completions.create with retry on transient failures.
 
@@ -305,33 +311,8 @@ Respond with ONLY valid JSON:
         Returns:
             Parsed JSON response from OpenAI
         """
-        # Prepare image content
-        image_content = []
-        for img_data in images:
-            base64_image = self.encode_image(img_data)
-            image_content.append({
-                "type": "image_url",
-                "image_url": {
-                    "url": f"data:image/jpeg;base64,{base64_image}",
-                    "detail": detail,
-                }
-            })
+        messages = self._build_vision_messages(prompt, images, system_message, detail)
 
-        # Add system context + text prompt
-        messages = [
-            {
-                "role": "system",
-                "content": system_message if system_message is not None else self._DEFAULT_VISION_SYSTEM,
-            },
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": prompt},
-                    *image_content
-                ]
-            }
-        ]
-        
         try:
             logger.info(f"Calling OpenAI API with {len(images)} images")
             api_kwargs = dict(
@@ -343,8 +324,7 @@ Respond with ONLY valid JSON:
             if response_format:
                 api_kwargs["response_format"] = response_format
             response = self._call_with_retry(**api_kwargs)
-            
-            # Extract response
+
             finish_reason = response.choices[0].finish_reason
             if finish_reason == "length":
                 logger.warning("OpenAI response truncated (hit max_tokens limit)")
@@ -354,22 +334,8 @@ Respond with ONLY valid JSON:
                 logger.warning("OpenAI returned None content (possibly truncated or refused)")
                 return {"response": ""}
 
-            # Try to parse as JSON (handle markdown code blocks)
-            try:
-                # Remove markdown code blocks if present
-                cleaned_content = content.strip()
-                if cleaned_content.startswith("```json"):
-                    cleaned_content = cleaned_content.replace("```json", "").replace("```", "").strip()
-                elif cleaned_content.startswith("```"):
-                    cleaned_content = cleaned_content.replace("```", "").strip()
-                
-                result = json.loads(cleaned_content)
-                logger.info("Successfully parsed JSON response")
-                return result
-            except json.JSONDecodeError:
-                logger.warning("Response is not valid JSON, returning raw text")
-                return {"response": content}
-                
+            return self._parse_json_response(content)
+
         except Exception as e:
             logger.error(f"OpenAI API call failed: {e}")
             raise
@@ -419,14 +385,11 @@ Respond with ONLY valid JSON:
 
             content = response.choices[0].message.content
 
-            try:
-                result = json.loads(content)
-                if isinstance(result, dict):
-                    result['_finish_reason'] = finish_reason
-                return result
-            except json.JSONDecodeError:
-                return {"response": content, "_finish_reason": finish_reason}
-                
+            result = self._parse_json_response(content)
+            if isinstance(result, dict):
+                result['_finish_reason'] = finish_reason
+            return result
+
         except Exception as e:
             logger.error(f"OpenAI API call failed: {e}")
             raise
@@ -473,140 +436,23 @@ Respond with ONLY valid JSON:
         
         Cost savings: ~60-70% reduction vs separate calls
         """
-        prompt = """Analyze this image comprehensively and return ALL of the following in a single JSON response:
-
-1. IMAGE_TYPE: How is the clothing presented?
-   - "handheld": Being held up by someone (not being worn)
-   - "worn": Being worn on a person's body
-   - "laid_flat": Clothing item laid flat on a surface
-
-2. ITEMS_DETECTED: For EACH visible clothing item, extract:
-   - base_type: Specific type (hoodie, jeans, t-shirt, dress, sneakers, etc.)
-   - display_name: Natural conversational name (e.g., "grey hoodie", "blue jeans")
-   - color: Dominant color
-   - color_secondary: Secondary color if any (or "none")
-   - style: casual, formal, sporty, streetwear, minimalist
-   - season: spring, summer, fall, winter, all-season
-   - material: Best guess (cotton, denim, polyester, wool, leather)
-   - description: Brief 1-sentence description
-   - formality: Integer 1-10 (1=loungewear, 5=smart casual, 7=business casual, 10=formal)
-   - vibes: List of 2-3 aesthetic words (e.g., ["edgy", "urban"], ["preppy", "classic"])
-   - seasonality: "all-season", "summer", "winter", "spring/fall"
-   
-   NOTE: Do NOT determine category (top/pants/dress) - that comes from segmentation.
-
-3. CLIPSEG_PROMPT (only if image_type is "handheld" or "laid_flat"):
-   - Short 5-8 word prompt describing the item for segmentation
-   - Example: "grey hoodie being held up"
-
-Respond with ONLY valid JSON:
-{
-  "image_type": "worn" | "handheld" | "laid_flat",
-  "items_detected": [
-    {
-      "base_type": "...",
-      "display_name": "...",
-      "color": "...",
-      "color_secondary": "...",
-      "style": "...",
-      "season": "...",
-      "material": "...",
-      "description": "...",
-      "formality": 5,
-      "vibes": ["...", "..."],
-      "seasonality": "..."
-    }
-  ],
-  "clipseg_prompt": "..." or null,
-  "item_count": 1
-}"""
-
         try:
             logger.info("Calling OpenAI API (comprehensive frame analysis - BATCHED)")
             result = self.analyze_with_vision(
-                prompt=prompt,
+                prompt=self._COMPREHENSIVE_PROMPT,
                 images=[image_data],
                 max_tokens=800,
                 temperature=0.5
             )
-            
-            # Validate and fill defaults
-            if not isinstance(result, dict):
-                raise ValueError(f"Unexpected response format: {type(result)}")
-            
-            # Handle case where response is wrapped
-            if 'response' in result and isinstance(result['response'], str):
-                try:
-                    result = json.loads(result['response'])
-                except json.JSONDecodeError:
-                    raise ValueError("Could not parse response as JSON")
-            
-            # Ensure required fields
-            if 'image_type' not in result:
-                result['image_type'] = 'worn'  # Default
-            
-            if 'items_detected' not in result or not result['items_detected']:
-                # Create minimal item from any available data
-                result['items_detected'] = [{
-                    'base_type': 'clothing item',
-                    'display_name': 'clothing item',
-                    'color': 'unknown',
-                    'color_secondary': 'none',
-                    'style': 'casual',
-                    'season': 'all-season',
-                    'material': 'cotton',
-                    'description': 'Clothing item',
-                    'formality': 5,
-                    'vibes': ['versatile'],
-                    'seasonality': 'all-season'
-                }]
-            
-            # Fill in missing fields for each item
-            for item in result['items_detected']:
-                defaults = {
-                    'base_type': 'clothing item',
-                    'display_name': f"{item.get('color', '')} {item.get('base_type', 'item')}".strip(),
-                    'color': 'unknown',
-                    'color_secondary': 'none',
-                    'style': 'casual',
-                    'season': 'all-season',
-                    'material': 'cotton',
-                    'description': 'Clothing item',
-                    'formality': 5,
-                    'vibes': ['versatile'],
-                    'seasonality': 'all-season'
-                }
-                for key, default_val in defaults.items():
-                    if key not in item or not item[key]:
-                        item[key] = default_val
-            
-            result['item_count'] = len(result['items_detected'])
-            
-            logger.info(f"✓ Comprehensive analysis: {result['image_type']}, {result['item_count']} item(s)")
+
+            result = self._validate_comprehensive_result(result)
+
+            logger.info(f"Comprehensive analysis: {result['image_type']}, {result['item_count']} item(s)")
             return result
-            
+
         except Exception as e:
             logger.error(f"Comprehensive frame analysis failed: {e}")
-            # Return safe defaults
-            return {
-                'image_type': 'worn',
-                'items_detected': [{
-                    'base_type': 'clothing item',
-                    'display_name': 'clothing item',
-                    'color': 'unknown',
-                    'color_secondary': 'none',
-                    'style': 'casual',
-                    'season': 'all-season',
-                    'material': 'cotton',
-                    'description': 'Clothing item',
-                    'formality': 5,
-                    'vibes': ['versatile'],
-                    'seasonality': 'all-season'
-                }],
-                'clipseg_prompt': 'clothing item being held',
-                'item_count': 1,
-                'error': str(e)
-            }
+            return self._comprehensive_error_fallback(e)
     
     def extract_semantics_safe(self, image_data: bytes) -> Dict:
         """
@@ -801,36 +647,7 @@ Respond with ONLY valid JSON:
                         else:
                             semantics[key] = 'unknown'
             
-            # Build natural language description for text embedding
-            description_parts = []
-            if semantics.get('primary_color'):
-                description_parts.append(semantics['primary_color'])
-            if semantics.get('secondary_color') and semantics['secondary_color'].lower() not in ['none', 'unknown']:
-                description_parts.append(f"and {semantics['secondary_color']}")
-            if semantics.get('pattern'):
-                description_parts.append(semantics['pattern'])
-            if semantics.get('material'):
-                description_parts.append(semantics['material'])
-            if semantics.get('type'):
-                description_parts.append(semantics['type'])
-            if semantics.get('fit'):
-                description_parts.append(f"with {semantics['fit']} fit")
-            if semantics.get('style'):
-                description_parts.append(f"{semantics['style']} style")
-            if semantics.get('feel'):
-                description_parts.append(f"{semantics['feel']} feel")
-            if semantics.get('design_detail'):
-                description_parts.append(semantics['design_detail'])
-            if semantics.get('occasion'):
-                description_parts.append(f"for {semantics['occasion']}")
-            # Add vibes to description for richer text embedding
-            if semantics.get('vibes') and isinstance(semantics['vibes'], list):
-                vibes_str = ", ".join(semantics['vibes'])
-                description_parts.append(f"({vibes_str})")
-            if semantics.get('seasonality') and semantics['seasonality'].lower() not in ['unknown', 'all-season']:
-                description_parts.append(f"suitable for {semantics['seasonality']}")
-            
-            description = " ".join(description_parts)
+            description = self._build_semantics_description(semantics)
             
             # Extract color tone using computer vision
             try:
@@ -847,7 +664,7 @@ Respond with ONLY valid JSON:
                 'success': True,
                 'semantics': semantics,
                 'description': description,
-                'semantic_count': len([v for v in semantics.values() if v and v.lower() not in ['none', 'unknown']])
+                'semantic_count': len([v for v in semantics.values() if v and (not isinstance(v, str) or v.lower() not in ['none', 'unknown'])])
             }
             
         except Exception as e:
@@ -1041,13 +858,10 @@ Respond with ONLY valid JSON:
 
             content = response.choices[0].message.content
 
-            try:
-                result = json.loads(content)
-                if isinstance(result, dict):
-                    result['_finish_reason'] = finish_reason
-                return result
-            except json.JSONDecodeError:
-                return {"response": content, "_finish_reason": finish_reason}
+            result = self._parse_json_response(content)
+            if isinstance(result, dict):
+                result['_finish_reason'] = finish_reason
+            return result
 
         except Exception as e:
             logger.error(f"OpenAI async text call failed: {e}")
@@ -1149,7 +963,7 @@ Respond with ONLY valid JSON:
                 'success': True,
                 'semantics': semantics,
                 'description': description,
-                'semantic_count': len([v for v in semantics.values() if v and v.lower() not in ['none', 'unknown']])
+                'semantic_count': len([v for v in semantics.values() if v and (not isinstance(v, str) or v.lower() not in ['none', 'unknown'])])
             }
 
         except Exception as e:

@@ -38,6 +38,7 @@ def _close_combiner_client():
             pass
         _combiner_client = None
 
+
 # Common multi-intent combos that don't need an LLM call to merge.
 # Keys are sorted intent tuples; values are format strings where {0}, {1}
 # correspond to the handler responses in intent order.
