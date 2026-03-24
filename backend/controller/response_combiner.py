@@ -16,6 +16,28 @@ from services.llm import OpenAIClient
 
 logger = logging.getLogger(__name__)
 
+# Singleton client — avoids creating/destroying httpx connection pools per call.
+# Thread-safety: safe under single-event-loop async (FastAPI/uvicorn default).
+# See intent_classifier.py for rationale.
+_combiner_client = None
+
+def _get_combiner_client() -> OpenAIClient:
+    global _combiner_client
+    if _combiner_client is None:
+        _combiner_client = OpenAIClient(model="gpt-4o-mini")
+    return _combiner_client
+
+
+def _close_combiner_client():
+    """Shutdown hook: close the singleton's httpx connection pools."""
+    global _combiner_client
+    if _combiner_client is not None:
+        try:
+            _combiner_client.client.close()
+        except Exception:
+            pass
+        _combiner_client = None
+
 # Common multi-intent combos that don't need an LLM call to merge.
 # Keys are sorted intent tuples; values are format strings where {0}, {1}
 # correspond to the handler responses in intent order.
@@ -158,8 +180,8 @@ You performed multiple actions and got these results:
 Combine these into ONE natural message. Respond with ONLY the combined message, nothing else:"""
 
     try:
-        client = OpenAIClient(model="gpt-4o-mini")
-        result = client.analyze_with_text(
+        client = _get_combiner_client()
+        result = await client.analyze_with_text_async(
             prompt=prompt,
             max_tokens=200,
             temperature=0.7,

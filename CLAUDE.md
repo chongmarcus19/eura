@@ -21,7 +21,7 @@ FastAPI Backend (port 8000)
     ├── controller/        Intent classification, session state, response formatting
     ├── methods/           Fashion AI logic (generation, rating, retrieval)
     ├── services/storage/  PostgreSQL + pgvector (ThreadedConnectionPool)
-    ├── services/llm/      OpenAI GPT-4o client
+    ├── services/llm/      OpenAI client (sync + AsyncOpenAI for controller/API layer)
     └── services/cv/       FashionCLIP embeddings, FASHN segmentation
 
 LiveKit Voice Agent (livekit/agent.py)

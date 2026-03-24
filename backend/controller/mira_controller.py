@@ -538,8 +538,7 @@ class MiraController:
                 "Return empty objects/arrays if no signal found."
             )
 
-            result = await asyncio.to_thread(
-                self.llm_client.analyze_with_text,
+            result = await self.llm_client.analyze_with_text_async(
                 prompt=extraction_prompt,
                 max_tokens=500,
                 temperature=0.2,
@@ -3447,7 +3446,7 @@ class MiraController:
             }
         """
         logger.info("🔄 Using BATCHED frame analysis (single API call)")
-        return self.llm_client.analyze_frame_comprehensive(
+        return await self.llm_client.analyze_frame_comprehensive_async(
             image_data=frame_bytes,
             include_clipseg_prompt=True
         )
@@ -3470,11 +3469,11 @@ class MiraController:
 Respond with ONLY one word: "handheld", "worn", or "laid_flat"."""
         
         try:
-            result = self.llm_client.analyze_with_vision(
+            result = await self.llm_client.analyze_with_vision_async(
                 prompt=prompt,
                 images=[frame_bytes]
             )
-            
+
             # Extract text from result
             if isinstance(result, dict):
                 classification = result.get('response', '').strip().lower()
@@ -3519,11 +3518,11 @@ Examples:
 Respond with ONLY the prompt, nothing else."""
         
         try:
-            result = self.llm_client.analyze_with_vision(
+            result = await self.llm_client.analyze_with_vision_async(
                 prompt=prompt,
                 images=[frame_bytes]
             )
-            
+
             # Extract text from result
             if isinstance(result, dict):
                 prompt_text = result.get('response', 'clothing item being held up').strip()
@@ -3592,7 +3591,7 @@ Examples of usable_for:
         
         try:
             logger.info("Classifying reference image...")
-            result = self.llm_client.analyze_with_vision(
+            result = await self.llm_client.analyze_with_vision_async(
                 prompt=prompt,
                 images=[image_data],
                 max_tokens=150,
@@ -3684,7 +3683,7 @@ Respond in JSON format:
 }"""
         
         try:
-            result = self.llm_client.analyze_with_vision(
+            result = await self.llm_client.analyze_with_vision_async(
                 prompt=prompt,
                 images=[cutout_bytes]
             )
@@ -4839,8 +4838,7 @@ Respond in JSON format:
         )
 
         try:
-            result = await asyncio.to_thread(
-                self.llm_client.analyze_with_text,
+            result = await self.llm_client.analyze_with_text_async(
                 prompt=user_msg,
                 max_tokens=50,
                 temperature=0.7,
@@ -4880,8 +4878,7 @@ Respond in JSON format:
                 "Your response:"
             )
 
-            result = await asyncio.to_thread(
-                self.llm_client.analyze_with_text,
+            result = await self.llm_client.analyze_with_text_async(
                 prompt=user_msg,
                 max_tokens=100,
                 temperature=0.7,
@@ -5219,8 +5216,7 @@ Hard-to-pair items: {orphan_desc}.
                     "Your response:"
                 )
 
-            result = await asyncio.to_thread(
-                self.llm_client.analyze_with_text,
+            result = await self.llm_client.analyze_with_text_async(
                 prompt=user_msg,
                 max_tokens=250,
                 temperature=0.7,

@@ -5812,18 +5812,18 @@ def create_outfit_options(
     
     # Step 1: Initialize LLM client and infer targets (consistent with create_outfit)
     llm_client = get_openai_client()
-    
+
     with PerfTimer("target_inference", user_id=user_id):
         targets = infer_outfit_targets(
             user_profile=user_profile or {},
             request_text=user_prompt,
             context={'user_id': user_id},  # 2.12: user_id in cache key
-            llm_client=llm_client
+            llm_client=llm_client,
         )
 
     logger.info(f"[USER:{user_id[:8]}] Targets: formality={targets['target_formality']}, "
                f"vibes={targets['target_vibes']}")
-    
+
     # Step 2: Load FashionCLIP model (cached)
     model, processor = get_fashionclip_model()
     

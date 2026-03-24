@@ -1294,10 +1294,10 @@ async def analyze_image(
             prompt = f.read().strip()
         
         # Analyze with vision
-        result = llm_client.analyze_with_vision(
+        result = await llm_client.analyze_with_vision_async(
             prompt=prompt,
-            image_data=contents,
-            response_format="json"
+            images=[contents],
+            response_format={"type": "json_object"},
         )
         
         if not result.get('success'):
@@ -1564,7 +1564,7 @@ async def _enrich_item_metadata(item_id: str, image_data: bytes, category: str):
         from services.computer_vision.fashion_clip import generate_text_embedding
 
         client = OpenAIClient()
-        result = client.analyze_clothing_semantics(image_data)
+        result = await client.analyze_clothing_semantics_async(image_data)
 
         if not result.get('success'):
             logger.warning(f"Enrichment failed for {item_id[:8]}: {result.get('error')}")

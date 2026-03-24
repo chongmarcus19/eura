@@ -25,6 +25,29 @@ logger = logging.getLogger(__name__)
 # Default: gpt-4o-mini (fast, cheap). Set INTENT_MODEL=gpt-4o to upgrade.
 INTENT_MODEL = os.getenv("INTENT_MODEL", "gpt-4o-mini")
 
+# Singleton client — avoids creating/destroying httpx connection pools per call.
+# Thread-safety: safe under single-event-loop async (FastAPI/uvicorn default).
+# The lazy init has no lock, but property access is synchronous and the event
+# loop is single-threaded, so no TOCTOU race in practice.
+_intent_client = None
+
+def _get_intent_client() -> OpenAIClient:
+    global _intent_client
+    if _intent_client is None:
+        _intent_client = OpenAIClient(model=INTENT_MODEL)
+    return _intent_client
+
+
+def _close_intent_client():
+    """Shutdown hook: close the singleton's httpx connection pools."""
+    global _intent_client
+    if _intent_client is not None:
+        try:
+            _intent_client.client.close()
+        except Exception:
+            pass
+        _intent_client = None
+
 # ---------------------------------------------------------------------------
 # Regex fast path — skip LLM for clearly-expressed intents
 # ---------------------------------------------------------------------------
@@ -375,8 +398,8 @@ User's message: "{user_input}" """
 
     try:
         # Call OpenAI with the full classification prompt (taxonomy + user input)
-        client = OpenAIClient(model=INTENT_MODEL)
-        response = client.analyze_with_text(
+        client = _get_intent_client()
+        response = await client.analyze_with_text_async(
             prompt=prompt,
             max_tokens=250,
             temperature=0.2,  # Low temp for more consistent classification

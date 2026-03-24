@@ -417,10 +417,10 @@ def test_extraction_runs_for_style_intent():
     ]
     ctrl.db = MagicMock()
     ctrl.llm_client = MagicMock()
-    ctrl.llm_client.analyze_with_text.return_value = {
+    ctrl.llm_client.analyze_with_text_async = AsyncMock(return_value={
         'taste_signals': {'color_preferences': {'avoids': ['pastels']}},
         'memories': [],
-    }
+    })
     ctrl.user_id = 'test-user'
     ctrl._extraction_turn_counter = 2  # So counter becomes 3, and 3 % 3 == 0 (passes debounce)
 
@@ -434,7 +434,7 @@ def test_extraction_runs_for_style_intent():
         )
     )
 
-    ctrl.llm_client.analyze_with_text.assert_called_once()
+    ctrl.llm_client.analyze_with_text_async.assert_called_once()
     ctrl.db.upsert_taste_extraction.assert_called_once()
 
 
@@ -1147,7 +1147,7 @@ def test_extraction_drops_malformed_dict_fields():
     ctrl._extraction_turn_counter = 2  # So counter becomes 3, and 3 % 3 == 0 (passes debounce)
 
     # LLM returns color_preferences as string (malformed) + valid style_notes
-    ctrl.llm_client.analyze_with_text = MagicMock(return_value={
+    ctrl.llm_client.analyze_with_text_async = AsyncMock(return_value={
         'taste_signals': {
             'color_preferences': 'red',  # Should be dict, not string
             'style_notes': 'likes minimalism',  # Valid scalar
@@ -1385,7 +1385,7 @@ def test_extraction_debounces_every_3_turns():
     ctrl.user_id = 'test-user'
     ctrl.db = MagicMock()
     ctrl.llm_client = MagicMock()
-    ctrl.llm_client.analyze_with_text = MagicMock(return_value={})
+    ctrl.llm_client.analyze_with_text_async = AsyncMock(return_value={})
     ctrl._taste_context_cache = None
     ctrl._extraction_turn_counter = 0
 
@@ -1400,19 +1400,19 @@ def test_extraction_debounces_every_3_turns():
     asyncio.get_event_loop().run_until_complete(
         ctrl._extract_signals_and_memories("t1", "r1", ['fashion_question'])
     )
-    ctrl.llm_client.analyze_with_text.assert_not_called()
+    ctrl.llm_client.analyze_with_text_async.assert_not_called()
 
     # Turn 2: counter becomes 2, 2 % 3 != 0, skipped
     asyncio.get_event_loop().run_until_complete(
         ctrl._extract_signals_and_memories("t2", "r2", ['fashion_question'])
     )
-    ctrl.llm_client.analyze_with_text.assert_not_called()
+    ctrl.llm_client.analyze_with_text_async.assert_not_called()
 
     # Turn 3: counter becomes 3, 3 % 3 == 0, fires
     asyncio.get_event_loop().run_until_complete(
         ctrl._extract_signals_and_memories("t3", "r3", ['fashion_question'])
     )
-    ctrl.llm_client.analyze_with_text.assert_called_once()
+    ctrl.llm_client.analyze_with_text_async.assert_called_once()
 
 
 def test_taste_context_block_fallback_on_db_error():

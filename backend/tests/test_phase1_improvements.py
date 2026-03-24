@@ -112,12 +112,12 @@ class TestConfirmationShortCircuit:
 
         # During active flow, fast-path should be skipped
         with patch('controller.intent_classifier.sanitize_for_prompt', side_effect=lambda x, **kw: x), \
-             patch('controller.intent_classifier.OpenAIClient') as mock_llm_cls:
+             patch('controller.intent_classifier._get_intent_client') as mock_get_client:
             mock_llm = MagicMock()
-            mock_llm.analyze_with_text.return_value = [
+            mock_llm.analyze_with_text_async = AsyncMock(return_value=[
                 {"intent": "generate_outfit", "params": {}, "priority": 1}
-            ]
-            mock_llm_cls.return_value = mock_llm
+            ])
+            mock_get_client.return_value = mock_llm
 
             result = _run(classify_intents(
                 user_input="yes",
@@ -157,12 +157,12 @@ class TestConfirmationShortCircuit:
         from controller.intent_classifier import classify_intents
 
         with patch('controller.intent_classifier.sanitize_for_prompt', side_effect=lambda x, **kw: x), \
-             patch('controller.intent_classifier.OpenAIClient') as mock_llm_cls:
+             patch('controller.intent_classifier._get_intent_client') as mock_get_client:
             mock_llm = MagicMock()
-            mock_llm.analyze_with_text.return_value = [
+            mock_llm.analyze_with_text_async = AsyncMock(return_value=[
                 {"intent": "generate_outfit", "params": {}, "priority": 1}
-            ]
-            mock_llm_cls.return_value = mock_llm
+            ])
+            mock_get_client.return_value = mock_llm
 
             result = _run(classify_intents(user_input="sure", current_flow=flow))
             # Should NOT have been short-circuited to general_chat/confirmation
@@ -595,7 +595,7 @@ class TestCombinedExtraction:
 
         # Mock LLM to return combined response
         ctrl.llm_client = MagicMock()
-        ctrl.llm_client.analyze_with_text.return_value = {
+        ctrl.llm_client.analyze_with_text_async = AsyncMock(return_value={
             'taste_signals': {
                 'color_preferences': {'gravitates_toward': ['earth tones']},
                 'silhouette_preferences': ['oversized'],
@@ -604,7 +604,7 @@ class TestCombinedExtraction:
                 {'type': 'event', 'content': 'Wedding on June 15th',
                  'metadata': {'event_date': '2026-06-15'}},
             ],
-        }
+        })
 
         from api.models import UserMemoryModel
         ctrl._memory_model = MagicMock()
@@ -619,7 +619,7 @@ class TestCombinedExtraction:
         ))
 
         # Single LLM call, not two
-        ctrl.llm_client.analyze_with_text.assert_called_once()
+        ctrl.llm_client.analyze_with_text_async.assert_called_once()
 
         # Taste signals persisted
         ctrl.db.upsert_taste_extraction.assert_called_once()
@@ -648,12 +648,12 @@ class TestCombinedExtraction:
         ctrl._extraction_turn_counter = 2
         ctrl._taste_context_cache = None
         ctrl.llm_client = MagicMock()
-        ctrl.llm_client.analyze_with_text.return_value = {
+        ctrl.llm_client.analyze_with_text_async = AsyncMock(return_value={
             'taste_signals': {
                 'color_preferences': {'avoids': ['pastels']},
             },
             'memories': [],
-        }
+        })
         ctrl._memory_model = MagicMock()
 
         ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
@@ -682,13 +682,13 @@ class TestCombinedExtraction:
         ctrl._extraction_turn_counter = 2
         ctrl._taste_context_cache = None
         ctrl.llm_client = MagicMock()
-        ctrl.llm_client.analyze_with_text.return_value = {
+        ctrl.llm_client.analyze_with_text_async = AsyncMock(return_value={
             'taste_signals': {},
             'memories': [
                 {'type': 'fact', 'content': 'Works in finance'},
                 {'type': 'fact', 'content': "5'10 tall"},
             ],
-        }
+        })
         ctrl._memory_model = MagicMock()
 
         ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
@@ -739,12 +739,12 @@ class TestE2E_ConfirmationDuringGeneration:
 
         # Step 2: Verify "yes" during generation is NOT fast-pathed
         with patch('controller.intent_classifier.sanitize_for_prompt', side_effect=lambda x, **kw: x), \
-             patch('controller.intent_classifier.OpenAIClient') as mock_llm_cls:
+             patch('controller.intent_classifier._get_intent_client') as mock_get_client:
             mock_llm = MagicMock()
-            mock_llm.analyze_with_text.return_value = [
+            mock_llm.analyze_with_text_async = AsyncMock(return_value=[
                 {"intent": "generate_outfit", "params": {"occasion": "wedding"}, "priority": 1}
-            ]
-            mock_llm_cls.return_value = mock_llm
+            ])
+            mock_get_client.return_value = mock_llm
 
             active_result = _run(classify_intents(
                 user_input="yes",
@@ -755,7 +755,7 @@ class TestE2E_ConfirmationDuringGeneration:
             ))
 
             # LLM classifier was invoked (not fast-pathed)
-            mock_llm.analyze_with_text.assert_called_once()
+            mock_llm.analyze_with_text_async.assert_called_once()
 
 
 # ===================================================================
@@ -885,7 +885,7 @@ class TestCombinedExtractionEdgeCases:
         ctrl._extraction_turn_counter = 2
         ctrl._taste_context_cache = None
         ctrl.llm_client = MagicMock()
-        ctrl.llm_client.analyze_with_text.return_value = "not a dict"
+        ctrl.llm_client.analyze_with_text_async = AsyncMock(return_value="not a dict")
         ctrl._memory_model = MagicMock()
 
         ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
@@ -915,10 +915,10 @@ class TestCombinedExtractionEdgeCases:
         ctrl._extraction_turn_counter = 2
         ctrl._taste_context_cache = None
         ctrl.llm_client = MagicMock()
-        ctrl.llm_client.analyze_with_text.return_value = {
+        ctrl.llm_client.analyze_with_text_async = AsyncMock(return_value={
             'taste_signals': {},
             'memories': {"bad": "shape"},  # dict instead of list
-        }
+        })
         ctrl._memory_model = MagicMock()
 
         ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
@@ -946,10 +946,10 @@ class TestCombinedExtractionEdgeCases:
         ctrl._extraction_turn_counter = 2
         ctrl._taste_context_cache = None
         ctrl.llm_client = MagicMock()
-        ctrl.llm_client.analyze_with_text.return_value = {
+        ctrl.llm_client.analyze_with_text_async = AsyncMock(return_value={
             'taste_signals': ["should", "be", "dict"],
             'memories': [],
-        }
+        })
         ctrl._memory_model = MagicMock()
 
         ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
@@ -977,14 +977,14 @@ class TestCombinedExtractionEdgeCases:
         ctrl._extraction_turn_counter = 2
         ctrl._taste_context_cache = None
         ctrl.llm_client = MagicMock()
-        ctrl.llm_client.analyze_with_text.return_value = {
+        ctrl.llm_client.analyze_with_text_async = AsyncMock(return_value={
             'taste_signals': {},
             'memories': [
                 {'type': 'fact', 'content': 'Works in finance'},
                 {'type': 'event', 'content': 'Wedding June 15',
                  'metadata': {'event_date': '2026-06-15'}},
             ],
-        }
+        })
         ctrl._memory_model = MagicMock()
         # First call fails, second succeeds
         ctrl._memory_model.add_memory.side_effect = [

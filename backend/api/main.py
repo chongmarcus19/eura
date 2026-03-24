@@ -235,6 +235,16 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Could not stop wear signal scheduler: {e}")
 
+    # Close singleton LLM clients (release httpx connection pools)
+    try:
+        from controller.intent_classifier import _close_intent_client
+        _close_intent_client()
+        from controller.response_combiner import _close_combiner_client
+        _close_combiner_client()
+        logger.info("Singleton LLM clients closed")
+    except Exception as e:
+        logger.warning(f"Could not close singleton LLM clients: {e}")
+
     # Close database connection pool last
     try:
         from services.storage.closet_db import close_pool
