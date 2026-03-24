@@ -1330,9 +1330,16 @@ class MiraController:
                 if style_data:
                     user_profile['style_preferences'] = style_data.get('style_preferences', {})
                     user_profile['color_preferences'] = style_data.get('color_preferences', {})
+                    user_profile['dislikes_constraints'] = style_data.get('dislikes_constraints') or {}
+                    # 2B: Build taste_profile for score_taste_alignment()
+                    from methods.generation import _taste_ledger_to_profile
+                    _tp = _taste_ledger_to_profile(user_profile)
+                    if _tp:
+                        user_profile['taste_profile'] = _tp
                 else:
                     user_profile['style_preferences'] = {}
                     user_profile['color_preferences'] = {}
+                    user_profile['dislikes_constraints'] = {}
                 logger.info(f"Loaded user profile with style prefs: {user_profile.get('style_preferences', {})}")
 
             # Check if user has set a fit preference yet (deferred onboarding)
@@ -1926,10 +1933,17 @@ class MiraController:
                 if style_data:
                     user_profile['style_preferences'] = style_data.get('style_preferences', {})
                     user_profile['color_preferences'] = style_data.get('color_preferences', {})
+                    user_profile['dislikes_constraints'] = style_data.get('dislikes_constraints') or {}
+                    # 2B: Build taste_profile for score_taste_alignment()
+                    from methods.generation import _taste_ledger_to_profile
+                    _tp = _taste_ledger_to_profile(user_profile)
+                    if _tp:
+                        user_profile['taste_profile'] = _tp
                 else:
                     user_profile['style_preferences'] = {}
                     user_profile['color_preferences'] = {}
-            
+                    user_profile['dislikes_constraints'] = {}
+
             # Use locked items as seeds so they're kept in the new outfit
             seed_items = list(self.state.locked_items) if self.state.locked_items else []
 

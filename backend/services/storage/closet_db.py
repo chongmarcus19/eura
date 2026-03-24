@@ -185,8 +185,9 @@ class ClosetDatabase:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                SELECT style_preferences, color_preferences, source, item_count, confidence
-                FROM user_style_dna 
+                SELECT style_preferences, color_preferences, dislikes_constraints,
+                       source, item_count, confidence
+                FROM user_style_dna
                 WHERE user_id = %s
             """, (user_id,))
             result = cursor.fetchone()
@@ -403,29 +404,76 @@ class ClosetDatabase:
                     updated_at = CURRENT_TIMESTAMP
             """, (user_id, Json(summary), Json(summary)))
 
-    def get_item_outcome_scores(self, user_id: str, lookback_days: int = 30) -> Dict[str, float]:
+    # Occasion family mapping for scoped outcome feedback (task 2.18 / 2C)
+    _OCCASION_FAMILIES = {
+        'work': 'professional', 'interview': 'professional', 'formal': 'professional',
+        'wedding': 'professional', 'presentation': 'professional',
+        'date': 'social', 'dinner': 'social', 'party': 'social', 'brunch': 'social',
+        'concert': 'social', 'bar': 'social', 'night out': 'social',
+        'casual': 'casual', 'errand': 'casual', 'travel': 'casual',
+        'outdoor': 'casual', 'casual outing': 'casual',
+        'gym': 'athletic', 'athletic': 'athletic', 'workout': 'athletic',
+    }
+
+    def get_item_outcome_scores(self, user_id: str, lookback_days: int = 30,
+                                occasion: str = '') -> Dict[str, float]:
         """Get per-item scoring adjustments based on outfit outcome history.
 
         Items from 'wore' outfits get a boost, items from 'rejected'/'discarded'
         outfits get a penalty. Scores decay with age (half-life = 7 days).
 
+        When occasion is provided, only outcomes from the same occasion family
+        are considered. Requires ≥3 data points in the family; otherwise returns
+        empty dict (no adjustment).
+
         Returns: {item_id: adjustment} where adjustment is in [-0.25, +0.15].
         """
         import math
+
+        # Resolve occasion family members for filtering
+        family = self._OCCASION_FAMILIES.get(occasion.lower().strip(), '') if occasion else ''
+        family_members = []
+        if family:
+            family_members = [k for k, v in self._OCCASION_FAMILIES.items() if v == family]
+
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
-                SELECT oi.item_id, oo.outcome, oo.outcome_date
-                FROM outfit_outcomes oo
-                JOIN outfit_items oi ON oi.outfit_id = oo.outfit_id
-                WHERE oo.user_id = %s
-                  AND oo.outcome_date > CURRENT_DATE - (%s * INTERVAL '1 day')
-            """, (user_id, lookback_days))
+            if family_members:
+                # Occasion-scoped: join through outfits.event and filter to family
+                _placeholders = ','.join(['%s'] * len(family_members))
+                cursor.execute(f"""
+                    SELECT oi.item_id, oo.outcome, oo.outcome_date
+                    FROM outfit_outcomes oo
+                    JOIN outfit_items oi ON oi.outfit_id = oo.outfit_id
+                    JOIN outfits o ON o.outfit_id = oo.outfit_id
+                    WHERE oo.user_id = %s
+                      AND oo.outcome_date > CURRENT_DATE - (%s * INTERVAL '1 day')
+                      AND LOWER(COALESCE(o.event, '')) IN ({_placeholders})
+                """, (user_id, lookback_days, *family_members))
+
+                # Require minimum data points for signal strength
+                rows = cursor.fetchall()
+                if len(rows) < 3:
+                    return {}
+            elif occasion:
+                # Occasion provided but not in family map — no adjustment
+                # (avoids cross-occasion bleed from global fallback)
+                return {}
+            else:
+                # No occasion provided at all — global fallback
+                cursor.execute("""
+                    SELECT oi.item_id, oo.outcome, oo.outcome_date
+                    FROM outfit_outcomes oo
+                    JOIN outfit_items oi ON oi.outfit_id = oo.outfit_id
+                    WHERE oo.user_id = %s
+                      AND oo.outcome_date > CURRENT_DATE - (%s * INTERVAL '1 day')
+                """, (user_id, lookback_days))
+                rows = cursor.fetchall()
 
             item_scores: Dict[str, float] = {}
             today = datetime.now().date()
             half_life = 7.0
-            for row in cursor.fetchall():
+            for row in rows:
                 item_id = str(row['item_id'])
                 days_ago = max(0, (today - row['outcome_date']).days)
                 decay = math.exp(-math.log(2) * days_ago / half_life)

@@ -62,6 +62,8 @@ _CANONICAL_VIBES = [
     'fun', 'bold', 'playful', 'chill', 'dressy', 'effortless', 'preppy',
     'streetwear', 'chic', 'rugged', 'feminine', 'masculine', 'retro',
     'glam', 'loungy', 'sophisticated', 'urban', 'artsy',
+    # Breadth fix 4: cover gaps for date/mood/expression aesthetics
+    'sexy', 'sultry', 'confident', 'powerful', 'professional', 'modest',
 ]
 _VIBE_EMBEDDINGS: dict | None = None  # {vibe_name: np.ndarray(512,)}
 _VIBE_EXTRAS: dict = {}  # Non-canonical vibes cached on the fly (capped)
@@ -123,6 +125,16 @@ _VIBE_INCOMPATIBLE = {
     # --- Playful vs. serious ---
     frozenset({'playful', 'polished'}),     # quirky ≠ put-together
     frozenset({'fun', 'sophisticated'}),    # carefree ≠ refined
+
+    # --- Breadth fix 4: new vibe incompatibilities ---
+    frozenset({'sexy', 'modest'}),          # opposites
+    frozenset({'sexy', 'cozy'}),            # allure ≠ comfort
+    frozenset({'sexy', 'sporty'}),          # allure ≠ athletic
+    frozenset({'sultry', 'sporty'}),        # allure ≠ athletic
+    frozenset({'sultry', 'cozy'}),          # allure ≠ comfort
+    frozenset({'professional', 'loungy'}),  # work ≠ loungewear
+    frozenset({'professional', 'sporty'}),  # work ≠ athletic
+    frozenset({'modest', 'bold'}),          # covered ≠ statement
 }
 
 # Non-canonical vibes that GPT assigns but carry no discriminative signal.
@@ -311,6 +323,10 @@ ACCENT_DIP_TOLERANCE = float(os.getenv('ACCENT_DIP_TOLERANCE', '0.02'))
 FORMAL_OCCASIONS: frozenset = frozenset({'formal', 'interview', 'wedding', 'gala'})
 # Cap on top_k inflation from excluded_item_ids to prevent retrieval explosion
 MAX_TOP_K = int(os.getenv('MAX_CANDIDATE_TOP_K', '30'))
+# Neutral colors score 0.0 via CIEDE2000 against any chromatic palette (e.g., black
+# vs red → de>50 → similarity=0.0). These are universal mixing agents and should
+# never be penalised below 0.5 on the palette dimension.
+NEUTRAL_COLORS = frozenset({'black', 'white', 'grey', 'gray', 'cream', 'beige', 'tan', 'navy'})
 # Optional: Set seed for reproducible debugging (e.g., VARIABILITY_SEED=42)
 VARIABILITY_SEED = os.getenv('VARIABILITY_SEED')
 if VARIABILITY_SEED:
@@ -503,6 +519,127 @@ def _normalize_occasion(text: str) -> str:
     t = _re.sub(r'\s+', ' ', t).strip()
     return t
 
+
+# --- 2.15: Taste context for target inference ---
+_EXPLORATION_KEYWORDS = _re.compile(
+    r'\b(surprise me|something different|switch it up|try something new|'
+    r'something unexpected|change it up|mix it up|out of my comfort)\b',
+    _re.IGNORECASE,
+)
+
+def _build_taste_prior(user_profile: Dict, request_text: str = '') -> str:
+    """Build a compact taste context block for target inference prompts.
+
+    Returns a prompt fragment (~50-80 tokens) that provides soft style priors.
+    Returns empty string if no taste data is available, or if the request is
+    an exploration request ("surprise me", "something different").
+
+    The block is framed as a SOFT PRIOR that the request always overrides.
+    """
+    if not user_profile:
+        return ''
+
+    # Exploration bypass: suppress taste for "surprise me" requests
+    # BUT preserve formality range (occasion constraints > taste)
+    is_exploration = bool(_EXPLORATION_KEYWORDS.search(request_text))
+
+    style_prefs = user_profile.get('style_preferences') or {}
+    color_prefs = user_profile.get('color_preferences') or {}
+
+    parts = []
+
+    # Vibes / style (skip for exploration)
+    if not is_exploration:
+        preferred_vibes = style_prefs.get('preferred_vibes') or style_prefs.get('pattern_preferences') or []
+        if isinstance(preferred_vibes, list) and preferred_vibes:
+            parts.append(f"- Preferred vibes: {', '.join(preferred_vibes[:4])}")
+
+        fit = style_prefs.get('fit_preference')
+        if fit:
+            parts.append(f"- Fit preference: {fit}")
+
+    # Color preferences (skip for exploration)
+    if not is_exploration:
+        gravitates = color_prefs.get('gravitates_toward') or []
+        if isinstance(gravitates, list) and gravitates:
+            parts.append(f"- Preferred colors: {', '.join(gravitates[:4])}")
+
+        avoids = color_prefs.get('avoids') or []
+        if isinstance(avoids, list) and avoids:
+            parts.append(f"- Avoid these colors: {', '.join(avoids[:3])}")
+
+    # Formality range (ALWAYS include, even for exploration — occasion > taste)
+    formality_range = style_prefs.get('formality_range') or {}
+    if formality_range:
+        low = formality_range.get('low', '')
+        high = formality_range.get('high', '')
+        if low or high:
+            parts.append(f"- Formality sweet spot: {low} to {high}")
+
+    if not parts:
+        return ''
+
+    header = ("USER STYLE CONTEXT (soft prior — the user's request ALWAYS overrides this. "
+              "If the request specifies a color, occasion, or formality, use those exactly. "
+              "This context only fills in gaps when the request is vague):")
+    return header + '\n' + '\n'.join(parts)
+
+
+# --- 2.17 / 2B: Adapter to transform taste ledger format → score_taste_alignment() input ---
+_FORMALITY_LABEL_MAP = {
+    'very_casual': 1, 'gym': 2, 'casual': 3, 'smart_casual': 5,
+    'business_casual': 5, 'dressy': 6, 'formal': 7, 'business_formal': 8,
+    'black_tie': 9, 'gala': 10,
+}
+
+def _taste_ledger_to_profile(user_profile: Dict) -> Optional[Dict]:
+    """Transform taste ledger data into score_taste_alignment() input format.
+
+    Taste ledger (user_style_dna):
+        color_preferences: {gravitates_toward: [...], avoids: [...]}
+        style_preferences: {fit_preference, formality_range: {low, high}, ...}
+
+    score_taste_alignment() expects:
+        {colors: [{name, count}], vibes: [{name, percentage}], formality: {min, max, avg}}
+
+    Returns None if insufficient data for meaningful scoring.
+    """
+    if not user_profile:
+        return None
+
+    color_prefs = user_profile.get('color_preferences') or {}
+    style_prefs = user_profile.get('style_preferences') or {}
+
+    gravitates = color_prefs.get('gravitates_toward') or []
+    formality_range = style_prefs.get('formality_range') or {}
+
+    # Need at least colors OR formality to be useful
+    if not gravitates and not formality_range:
+        return None
+
+    # Map colors: use count=3 (moderate weight — not as strong as Pinterest frequency)
+    colors = [{"name": c, "count": 3} for c in gravitates[:8]]
+
+    # Map vibes from preferred_vibes or pattern_preferences
+    preferred_vibes = style_prefs.get('preferred_vibes') or style_prefs.get('pattern_preferences') or []
+    vibes = [{"name": v, "percentage": 30} for v in preferred_vibes[:5]]
+
+    # Map formality: string labels → int 1-10
+    f_low = _FORMALITY_LABEL_MAP.get(formality_range.get('low', ''), 3)
+    f_high = _FORMALITY_LABEL_MAP.get(formality_range.get('high', ''), 5)
+    formality = {"min": f_low, "max": f_high, "avg": (f_low + f_high) / 2}
+
+    _mapped = sum(1 for x in [colors, vibes, formality_range] if x)
+    _total = 3
+    logger.debug(f"[TASTE_ADAPTER] mapped {_mapped}/{_total} fields")
+
+    return {
+        "colors": colors,
+        "vibes": vibes,
+        "formality": formality,
+    }
+
+
 # --- 2.13: Skip LLM scoring for high-confidence results ---
 # Shadow mode: log skip decisions without actually skipping. Set to 'true' after backtest validation.
 SKIP_LLM_SCORING_LIVE = os.getenv('SKIP_LLM_SCORING', 'false').lower() == 'true'
@@ -523,7 +660,20 @@ _LLM_SCORING_TIMEOUT = float(os.getenv('LLM_SCORING_TIMEOUT', '8.0'))
 # formality/vibe pre-filtering which is redundant with score_item_against_targets().
 # For small-medium closets (<200 items), CLIP and semantic retrieve heavily overlapping sets.
 # Disabling semantic halves DB round-trips from 14 to 7 per generation.
-_USE_SEMANTIC_RETRIEVAL = os.getenv('USE_SEMANTIC_RETRIEVAL', 'false').lower() == 'true'
+_USE_SEMANTIC_RETRIEVAL = os.getenv('USE_SEMANTIC_RETRIEVAL', 'true').lower() == 'true'
+
+# --- 3A: Post-selection scorecard audit (sync, logging-only) ---
+# When enabled, runs OutfitScorecard.evaluate() on the winning outfit after selection.
+# Adds ~2s latency (GPT-4o call). Off by default — enable for quality data collection.
+_ENABLE_SCORECARD_AUDIT = os.getenv('ENABLE_SCORECARD_AUDIT', 'false').lower() == 'true'
+
+# --- Feature flags for scoring changes (Waves 1-3) ---
+# Enable binary-search regression debugging by flipping individual flags.
+# Remove these post-TestFlight once changes are validated.
+_ENABLE_NEUTRAL_FLOOR = True          # 1D: neutrals score min 0.5 on palette
+_ENABLE_TONE_ALL_PAIRS = True         # 1C: set-based warm/cool check
+_ENABLE_COLOR_HARMONY_PENALTY = True  # 2D: penalize 3+ non-neutral colors
+_ENABLE_COHERENCE_REWARDS = True      # 3B: fitted+wide, tonal, accent bonuses
 
 
 # =============================================================================
@@ -1091,6 +1241,21 @@ def try_fast_path_targets(request_text: str, context: Dict) -> Optional[Dict]:
         logger.info(f"[FAST_PATH] Skipped: complex qualifier or multi-intent detected")
         return None
 
+    # Disqualify: negative constraints, time pressure, layering, gender expression
+    # These need LLM interpretation (rules 7-11 in the prompt)
+    _needs_llm = _re.search(
+        r"\b(don'?t want|no (pants|dress|skirt|sneakers|heels|jeans|shorts)|"
+        r"not wear|without (pants|dress)|"
+        r"20 minutes|running late|in a rush|no time|quick|"
+        r"layers|layered|peel off|removable|"
+        r"feminine|masculine|masc\b|androgynous|gender|"
+        r"sexy|sultry|edgy|bold today)\b",
+        text, _re.IGNORECASE
+    )
+    if _needs_llm:
+        logger.info(f"[FAST_PATH] Skipped: needs LLM rules ({_needs_llm.group()[:30]})")
+        return None
+
     # Match against patterns (first match wins — patterns ordered by specificity)
     matched_occasion = None
     for pattern, occasion_key, weather_override in _FAST_PATH_PATTERNS:
@@ -1235,7 +1400,8 @@ CRITICAL RULES:
    - "warm outfit" / "cozy outfit" / "cold weather" → weather: "Cold"
    - "cool/breezy outfit" → weather: "Cool"
    - "summer outfit" / "light outfit" → weather: "Hot"
-   
+   - "light layers" / "something I can take off" in warm weather → weather: "Mild" (NOT Hot — user wants removable layers)
+
 3. OCCASION/FORMALITY → Set target_formality correctly
    - "gym/workout/athletic" → 1-2, vibes: ["sporty", "athletic", "functional"]
    - "casual/lounging/errands" → 2-4
@@ -1244,14 +1410,44 @@ CRITICAL RULES:
    - "work/business casual" → 5-6
    - "formal/interview/wedding" → 7-9
    - "black tie" → 10
-   
+
 4. GYM/ATHLETIC requests MUST have sporty vibes, low formality:
    - "gym outfit" → formality=1-2, vibes=["sporty", "athletic"], NOT "romantic" or "elegant"
-   
+
 5. DATE requests MUST have romantic/elegant vibes, moderate-high formality:
    - "date outfit" → formality=5-7, vibes=["romantic", "elegant", "polished"], NOT "sporty"
 
-6. For VAGUE requests ("make me an outfit"), use neutral defaults"""
+6. For VAGUE requests ("make me an outfit"), use neutral defaults
+
+7. NEGATIVE CONSTRAINTS → If the user says they DON'T want a specific clothing type:
+   - "no pants" / "don't want pants" → excluded_categories: ["pants", "trousers", "track pants", "joggers", "shorts"]
+   - "no dresses" → excluded_categories: ["dress"]
+   - "no skirts" → excluded_categories: ["skirt"]
+   - "no sneakers" → excluded_categories: ["sneakers"]
+   - If no negative constraints mentioned → excluded_categories: []
+
+8. TIME PRESSURE → "20 minutes", "quick", "running late", "in a rush", "just make it work":
+   - Lower formality by 1-2 points from what the occasion would normally call for
+   - Prefer vibes like "effortless" and "minimal"
+   - EXCEPTION: if a formal occasion is also mentioned ("running late to my interview"), keep formal formality
+
+9. LAYERING → "layers", "layered", "peel off", "removable", "throw on a jacket":
+   - Set layering_requested=true
+   - The outfit MUST include at least a mid-layer (cardigan, light jacket) or outer layer
+
+10. GENDER/STYLE DIRECTION:
+   - Feminine cues ("feminine", "girly", "flowy") → preferred_categories: ["dress", "skirt", "blouse"]
+   - Masculine cues ("masc", "masculine", "sharp") → preferred_categories: ["blazer", "shirt", "trousers"]
+   - Androgynous cues ("androgynous", "gender-neutral") → preferred_categories: ["oversized tops", "straight-leg pants"]
+   - No direction → preferred_categories: []
+
+11. STYLE SPECIFICITY → When the user gives a specific style direction, that word MUST appear in target_vibes:
+   - "sexy" → include "sexy" (not just "romantic")
+   - "edgy" → include "edgy" (not just "minimal")
+   - "bold" → include "bold" (not just "classic")
+   - "cozy" → include "cozy" (not just "comfortable")
+   - "professional but not boring" → include BOTH "professional" AND one risk element like "bold" or "creative"
+   - Do NOT replace the user's actual words with safer synonyms"""
 
     # Helper to serialize datetime objects
     def json_serializer(obj):
@@ -1259,8 +1455,8 @@ CRITICAL RULES:
             return obj.isoformat()
         raise TypeError(f'Object of type {type(obj).__name__} is not JSON serializable')
 
-    # TEMPORARILY: Don't pass user_profile to avoid it overriding explicit requests
-    # TODO: Re-enable once preference learning is properly implemented
+    # 2.15: Inject taste context as soft prior (replaces TEMPORARILY disabled user_profile)
+    _taste_block = _build_taste_prior(user_profile, request_text)
     user_content = toon_encode({
         "request": request_text,
         "context": context or {}
@@ -1277,12 +1473,16 @@ CRITICAL RULES:
   "anchor_category": "<'top' | 'pants' | null - which category should anchor this outfit?",
   "anchor_confidence": <float 0.0-1.0 - how confident? 0.7-0.9=strong contextual clue, 0.4-0.6=weak, <0.4=no preference>,
   "anchor_reason": "<brief explanation like 'formal_occasion', 'athletic_activity'>",
-  "explicit_color_requested": <bool - true ONLY if the user explicitly mentioned a specific color in their request, e.g. "red outfit", "something in blue", "all black". False if colors are just inferred from occasion/style.>
+  "explicit_color_requested": <bool - true ONLY if the user explicitly mentioned a specific color in their request, e.g. "red outfit", "something in blue", "all black". False if colors are just inferred from occasion/style.>,
+  "excluded_categories": [<list of clothing types the user explicitly doesn't want, e.g. ["pants", "trousers"]. Empty list [] if no exclusions.>],
+  "layering_requested": <bool - true if user explicitly asks for layers or removable pieces. False otherwise.>,
+  "preferred_categories": [<list of clothing categories to prioritize, e.g. ["dress", "skirt", "blouse"] for feminine requests. Empty list [] if no preference.>]
 }
 
 NOTE: For anchor_category, suggest 'top' if tops/shirts should define the look, 'pants' if bottoms should define the look, or null if no clear preference. Do NOT try to detect explicit garment mentions (e.g., 'jeans', 'sweater') - that's handled separately."""
 
-    full_prompt = f"""{system_prompt}
+    _taste_section = f"\n\n{_taste_block}" if _taste_block else ""
+    full_prompt = f"""{system_prompt}{_taste_section}
 
 USER REQUEST AND CONTEXT:
 {user_content}
@@ -1308,7 +1508,10 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
         "risk_tolerance": 0.3,
         "occasion": "casual",
         "season": "All seasons",
-        "weather": "Mild"
+        "weather": "Mild",
+        "excluded_categories": [],
+        "layering_requested": False,
+        "preferred_categories": [],
     }
     
     # Instrumentation: optional tiktoken for token counting
@@ -1435,6 +1638,33 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
 
             # Explicit color request detection (from LLM, not palette heuristic)
             targets['explicit_color_requested'] = bool(result.get('explicit_color_requested', False))
+
+            # New target fields — type-coerce to guard against LLM returning wrong types
+            # (e.g., string instead of list, int instead of bool)
+            _exc = result.get('excluded_categories', [])
+            targets.setdefault('excluded_categories', _exc if isinstance(_exc, list) else [])
+            _lay = result.get('layering_requested', False)
+            targets.setdefault('layering_requested', bool(_lay))
+            _pref = result.get('preferred_categories', [])
+            targets.setdefault('preferred_categories', _pref if isinstance(_pref, list) else [])
+
+            # Deterministic fallback: parse negative constraints when LLM missed them
+            if not targets.get('excluded_categories'):
+                _neg_map = {
+                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?pants": ['pants', 'trousers', 'track pants', 'joggers', 'wide-leg pants'],
+                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?(?:a\s+)?dress": ['dress'],
+                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?(?:a\s+)?skirt": ['skirt'],
+                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?sneakers": ['sneakers'],
+                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?jeans": ['jeans'],
+                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?shorts": ['shorts'],
+                }
+                _excluded = []
+                for _pat, _cats in _neg_map.items():
+                    if _re.search(_pat, request_text, _re.IGNORECASE):
+                        _excluded.extend(_cats)
+                if _excluded:
+                    targets['excluded_categories'] = _excluded
+                    logger.info(f"[NEGATIVE] Parsed excluded categories from request: {_excluded}")
 
             logger.info(f"Inferred targets: formality={targets['target_formality']}, "
                        f"vibes={targets['target_vibes']}, risk={targets['risk_tolerance']}, "
@@ -1679,6 +1909,10 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
                 if target_color in item_color_secondary:
                     palette_score = min(1.0, palette_score + 0.2)
                     break
+
+        # Neutral color floor: universal mixing agents should never score below 0.5
+        if _ENABLE_NEUTRAL_FLOOR and palette_score < 0.5 and item_color in NEUTRAL_COLORS:
+            palette_score = 0.5
     else:
         palette_score = 0.5  # Neutral if no target palette
     
@@ -1861,7 +2095,6 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
     
     # BOOST palette weight for explicit color requests
     # Detection is done by the LLM in infer_outfit_targets (not palette heuristics)
-    neutral_colors = {'black', 'white', 'grey', 'gray', 'cream', 'beige', 'tan', 'navy'}
     primary_color = target_palette[0].lower() if target_palette else ''
     explicit_color_request = targets.get('explicit_color_requested', False)
 
@@ -1908,7 +2141,7 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
     # PRIMARY COLOR MULTIPLIER: When user explicitly asks for a color,
     # items that match that color get a boost, others get a penalty
     # This ensures "red outfit" actually selects red items
-    if explicit_color_request and primary_color and primary_color not in neutral_colors:
+    if explicit_color_request and primary_color and primary_color not in NEUTRAL_COLORS:
         # Check if this item matches the primary color
         if palette_score >= 0.9:  # Perfect/near-perfect match to primary color
             primary_color_multiplier = 1.2  # 20% boost
@@ -1958,6 +2191,18 @@ def score_item_against_targets(item: Dict, targets: Dict, user_profile: Dict = N
             )
             base_composite *= taste_multiplier
             personalization_applied = True
+
+        # 2B: Penalise items with avoided colors/vibes from taste ledger.
+        # score_taste_alignment() only scores positive affinity — avoided signals
+        # need an explicit penalty path.
+        _avoided_colors = (user_profile.get('color_preferences') or {}).get('avoids') or []
+        _avoided_vibes = (user_profile.get('style_preferences') or {}).get('avoided_vibes') or []
+        _item_color = (semantic.get('color') or '').lower()
+        _item_vibes = {v.lower() for v in (semantic.get('vibes') or [])}
+        if _item_color and any(ac.lower() in _item_color for ac in _avoided_colors):
+            base_composite *= 0.88  # Hard penalty for avoided colors
+        if _item_vibes and _item_vibes & {v.lower() for v in _avoided_vibes}:
+            base_composite *= 0.90  # Penalty for avoided vibes
 
         # Color palette also counts as personalization
         if user_profile.get('color_palette'):
@@ -2094,16 +2339,26 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
     if formality_spread > 3:
         coherence_score -= 0.3  # Penalty for mismatched formality
     
-    # Check tone compatibility
-    tones = []
-    for item in outfit_items:
-        tone = item.get('semantic_data', {}).get('tone', 'neutral')
-        tones.append(tone)
-    
-    if len(tones) >= 2:
-        if not tones_compatible(tones[0], tones[1] if len(tones) > 1 else tones[0]):
-            coherence_score -= 0.2
-    
+    # Check tone compatibility — set-based: any warm+cool clash triggers penalty
+    tones = [item.get('semantic_data', {}).get('tone', 'neutral') for item in outfit_items]
+    _non_neutral_tones = {t for t in tones if t and t != 'neutral'}
+    if _ENABLE_TONE_ALL_PAIRS and 'warm' in _non_neutral_tones and 'cool' in _non_neutral_tones:
+        coherence_score -= 0.2
+
+    # Color harmony: penalize outfits with too many non-neutral saturated colors.
+    # 3 non-neutrals = busy, 4+ = rainbow. Skip for intentionally colorful requests.
+    _colorful_vibes = {'colorful', 'vibrant', 'bold'}
+    _target_vibes_set = {v.lower() for v in targets.get('target_vibes', [])}
+    if _ENABLE_COLOR_HARMONY_PENALTY and not (_target_vibes_set & _colorful_vibes):
+        _item_colors = {(item.get('semantic_data') or {}).get('color', '').lower()
+                        for item in outfit_items}
+        _item_colors.discard('')
+        _unique_non_neutral = {c for c in _item_colors if c not in NEUTRAL_COLORS}
+        if len(_unique_non_neutral) >= 4:
+            coherence_score -= 0.10  # Rainbow outfit
+        elif len(_unique_non_neutral) >= 3:
+            coherence_score -= 0.05  # Busy
+
     # Check pattern compatibility (max 1 patterned item).
     # Pattern field is often empty — infer from description when missing.
     _pat_keywords = {
@@ -2183,6 +2438,30 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
 
     if _statement_count == 1:
         coherence_score += 0.05
+
+    # --- Coherence rewards (3B): reward well-styled combinations ---
+    if _ENABLE_COHERENCE_REWARDS:
+        # Proportion play: fitted top + wide bottom (or vice versa) is intentional styling
+        _fitted_fits = {'fitted', 'slim', 'tailored', 'skinny'}
+        _wide_fits = {'wide', 'oversized', 'relaxed', 'loose', 'baggy'}
+        if top_fit and bottom_fit:
+            _has_fitted = top_fit in _fitted_fits or bottom_fit in _fitted_fits
+            _has_wide = top_fit in _wide_fits or bottom_fit in _wide_fits
+            if _has_fitted and _has_wide:
+                coherence_score += 0.08
+
+        # Tonal dressing: ≥3 items with explicit non-neutral tones that all match
+        _explicit_tones = [t for t in tones if t and t != 'neutral']
+        if len(_explicit_tones) >= 3 and len(set(_explicit_tones)) == 1:
+            coherence_score += 0.06
+
+        # Accent completion: outfit includes an accessory (already passed attachment gates)
+        if any(
+            (item.get('layer_position') or '').lower() == 'accent'
+            or (item.get('category') or '').lower() in ('accessories', 'bag')
+            for item in outfit_items
+        ):
+            coherence_score += 0.05
 
     coherence_score = max(0.0, coherence_score)
     
@@ -2450,7 +2729,8 @@ Return valid JSON array:
         _input_tokens = len(_enc.encode(prompt)) if _enc else len(prompt) // 4
 
         # Single OpenAI call for all candidates (adaptive token budget)
-        _token_budget = min(1200, 100 + len(candidates) * _BATCH_TOKENS_PER_CANDIDATE)
+        # 4D: Bumped from 1200 to 1800 to accommodate enriched item fields
+        _token_budget = min(1800, 100 + len(candidates) * _BATCH_TOKENS_PER_CANDIDATE)
         client = get_openai_client()
         _call2_start = time.time()
 
@@ -3611,6 +3891,33 @@ def get_candidates_for_layer(
         outcome_item_scores=outcome_item_scores,
     )
 
+    # ---- Dislike enforcement: filter items matching user's dislikes_constraints ----
+    _disliked_items = ((user_profile or {}).get('dislikes_constraints') or {}).get('items') or []
+    if _disliked_items and candidate_pool:
+        _norm_dislikes = {d.lower().strip().replace('_', ' ').replace('-', ' ') for d in _disliked_items}
+        def _matches_dislike(item: Dict) -> bool:
+            sd = item.get('semantic_data') or {}
+            fields = [
+                (sd.get('base_type') or '').lower().strip(),
+                (item.get('item_type') or '').lower().strip(),
+            ]
+            for field_val in fields:
+                if not field_val:
+                    continue
+                for dl in _norm_dislikes:
+                    if dl in field_val:
+                        return True
+            return False
+        _filtered = [c for c in candidate_pool if not _matches_dislike(c)]
+        # Pool preservation: never reduce to fewer than 2 candidates
+        if len(_filtered) >= 2:
+            if len(_filtered) < len(candidate_pool):
+                logger.info(
+                    f"[LAYER:{layer_position}] Dislike filter: {len(candidate_pool)} → {len(_filtered)} "
+                    f"(removed {len(candidate_pool) - len(_filtered)} disliked items)"
+                )
+            candidate_pool = _filtered
+
     # ---- Compatibility graph boost (applied when anchor items are locked) ----
     if locked_items and candidate_pool:
         try:
@@ -4065,6 +4372,20 @@ def create_outfit(
             f"palette={targets['target_palette']}"
         )
     
+    # Fix: Explicit color requests shouldn't have taste-shifted formality.
+    # "All-black outfit" is about color, not casualness — if taste dragged formality
+    # below the neutral default (5), reset it. High-formality color requests
+    # ("formal all-black") are preserved because we use max().
+    _taste_was_active = bool(_build_taste_prior(user_profile or {}, user_prompt))
+    if targets.get('explicit_color_requested') and _taste_was_active:
+        _original_f = targets.get('target_formality', 5)
+        if _original_f < 5:
+            targets['target_formality'] = 5
+            logger.info(
+                f"[USER:{user_id[:8]}] Formality reset {_original_f} → 5 "
+                f"(explicit color request — taste formality prior suppressed)"
+            )
+
     # Merge user color preferences into target_palette when not an explicit color request.
     # The LLM infers palette from the prompt alone — if the user has stated color preferences
     # (via onboarding/profile), weave them into the palette so scoring rewards them.
@@ -4072,6 +4393,7 @@ def create_outfit(
         _user_colors = (
             (user_profile.get('color_preferences') or {}).get('best_colors')
             or (user_profile.get('color_preferences') or {}).get('palette')
+            or (user_profile.get('color_preferences') or {}).get('gravitates_toward')
             or []
         )
         if _user_colors:
@@ -4095,7 +4417,9 @@ def create_outfit(
     # Step 1.4: Load outcome-based item scoring adjustments (wore = boost, rejected = penalty)
     outcome_item_scores = {}
     try:
-        outcome_item_scores = _get_compat_db().get_item_outcome_scores(user_id, lookback_days=30)
+        outcome_item_scores = _get_compat_db().get_item_outcome_scores(
+            user_id, lookback_days=30, occasion=targets.get('occasion', '')
+        )
         if outcome_item_scores:
             logger.info(f"[USER:{user_id[:8]}] Loaded outcome scores for {len(outcome_item_scores)} items")
     except Exception as e:
@@ -4458,6 +4782,18 @@ def create_outfit(
     if 'full' not in _locked_layer_slots and 'full' not in layer_candidates:
         _slots_to_fetch.add('full')
 
+    # --- Breadth fixes: excluded categories, layering, preferred categories ---
+    _raw_exc = targets.get('excluded_categories', [])
+    _excluded_categories = {c.lower().replace('_', ' ') for c in _raw_exc} if isinstance(_raw_exc, list) else set()
+    _layering_requested = bool(targets.get('layering_requested', False))
+    _raw_pref = targets.get('preferred_categories', [])
+    _preferred_categories = {c.lower() for c in _raw_pref} if isinstance(_raw_pref, list) else set()
+
+    # Layering: promote mid to suggested if user explicitly asks for layers
+    if _layering_requested and 'mid' not in _required_slots and 'mid' not in _suggested_slots:
+        _suggested_slots.append('mid')
+        logger.info("[LAYERING] Promoted 'mid' to suggested slots (user requested layers)")
+
     _anchor_for_scoring = _resolved_anchor_item or anchor
     anchor_direction = _anchor_for_scoring.get('direction', 'elevated') if anchor else 'elevated'
     anchor_boldness  = calculate_item_boldness(_anchor_for_scoring) if _resolved_anchor_item else None
@@ -4479,6 +4815,35 @@ def create_outfit(
             user_profile=user_profile,
             outcome_item_scores=outcome_item_scores,
         )
+
+        # Excluded category filter (Fix 1: "no pants" → remove pants from bottom slot)
+        # Unlike dislike filtering, category exclusions are HARD — user explicitly said "no pants"
+        # so we remove ALL matching items even if it empties the slot (full-body track can take over)
+        if _excluded_categories and pool:
+            _pre = len(pool)
+            _cat_filtered = [
+                c for c in pool
+                if (c.get('category') or '').lower() not in _excluded_categories
+                and ((c.get('semantic_data') or {}).get('base_type') or '').lower() not in _excluded_categories
+            ]
+            pool = _cat_filtered  # Hard filter — may empty the slot
+            if len(pool) < _pre:
+                logger.info(f"[LAYER:{_slot}] Category exclusion: {_pre} → {len(pool)}")
+
+        # Preferred category boost (Fix 5: feminine/masc retrieval)
+        # Use a temporary sort key to avoid permanently mutating composite_score,
+        # which would inflate scores for items shared across slot pools via flex.
+        if _preferred_categories and pool:
+            for _item in pool:
+                _cat = (_item.get('category') or '').lower()
+                _bt = ((_item.get('semantic_data') or {}).get('base_type') or '').lower()
+                if _cat in _preferred_categories or _bt in _preferred_categories:
+                    _item['_pref_boost'] = round(
+                        min(1.0, _item.get('composite_score', 0.5) * 1.15), 4
+                    )
+                else:
+                    _item['_pref_boost'] = _item.get('composite_score', 0.5)
+            pool.sort(key=lambda x: x.get('_pref_boost', x.get('composite_score', 0.0)), reverse=True)
 
         # Annotate with anchor-type / boldness for direction-based filtering
         for _item in pool:
@@ -4542,12 +4907,91 @@ def create_outfit(
                 if _preferred:  # Soft filter: keep full pool as fallback
                     pool = _preferred
 
+            # Fix 6: Cap formality ceiling — caps/beanies are inappropriate at f>=5
+            _target_f = targets.get('target_formality', 5)
+            if _target_f >= 5:
+                _cap_keywords = {'cap', 'baseball', 'beanie', 'bucket hat', 'snapback'}
+                _no_caps = [
+                    c for c in pool
+                    if not any(
+                        kw in ((c.get('semantic_data') or {}).get('base_type') or '').lower()
+                        or kw in (c.get('item_type') or '').lower()
+                        for kw in _cap_keywords
+                    )
+                ]
+                if _no_caps:
+                    pool = _no_caps
+
+            # Fix 7: Jewelry injection — ensure jewelry gets into the accent pool
+            # at formal occasions even when CLIP retrieval doesn't surface it
+            if _target_f >= 5:
+                _jewelry_kw = {'necklace', 'earring', 'earrings', 'bracelet', 'ring', 'pendant', 'chain', 'hoop', 'stud'}
+                _has_jewelry = any(
+                    any(kw in ((c.get('semantic_data') or {}).get('base_type') or '').lower() for kw in _jewelry_kw)
+                    for c in pool
+                )
+                if not _has_jewelry:
+                    # Fetch jewelry from the full accent retrieval with a targeted query
+                    try:
+                        from methods.retrieval import get_closet_items
+                        _all_accent = get_closet_items(user_id, category='accessories')
+                        _jewelry = [
+                            i for i in _all_accent
+                            if any(kw in ((i.get('semantic_data') or {}).get('base_type') or i.get('item_type') or '').lower()
+                                   for kw in _jewelry_kw)
+                        ]
+                        if _jewelry:
+                            # Score and inject the best jewelry item
+                            for j in _jewelry:
+                                j['target_score'] = score_item_against_targets(j, targets, user_profile or {})
+                                j['composite_score'] = j['target_score']['composite_score']
+                            _best_j = max(_jewelry, key=lambda x: x.get('composite_score', 0))
+                            pool.append(_best_j)
+                            logger.info(f"[ACCENT] Injected jewelry: {_best_j.get('item_type', '?')} (score={_best_j['composite_score']:.2f})")
+                    except Exception as e:
+                        logger.debug(f"[ACCENT] Jewelry injection failed (non-blocking): {e}")
+
         # Gap recovery: if pool empty, try flex candidates from adjacent slots
         if not pool:
             logger.warning(f"[GAP] No candidates for slot '{_slot}' — trying flex recovery")
             pool = get_flex_candidates(user_id, _slot, targets, reference_embedding, user_profile, outcome_item_scores=outcome_item_scores, excluded_item_ids=excluded_item_ids)
             if not pool:
                 logger.warning(f"[GAP] Slot '{_slot}' unresolvable — outfit may be missing this layer")
+
+        # 4A-lite: Ensure top-3 candidates have color + type diversity.
+        # Without this, the cross-product tries 3 variations of the same item
+        # (e.g., 3 khaki jeans) producing near-identical outfits.
+        if _slot != 'accent' and len(pool) > 3:
+            _diverse = [pool[0]]  # Best candidate always included
+            _seen_colors = {((pool[0].get('semantic_data') or {}).get('color') or '').lower()}
+            _seen_types = {((pool[0].get('semantic_data') or {}).get('base_type') or '').lower()}
+
+            for _c in pool[1:]:
+                if len(_diverse) >= 3:
+                    break
+                _c_color = ((_c.get('semantic_data') or {}).get('color') or '').lower()
+                _c_type = ((_c.get('semantic_data') or {}).get('base_type') or '').lower()
+                # For feet slot: require different base_type (not just color)
+                # For other slots: require different color
+                if _slot == 'feet':
+                    if _c_type not in _seen_types:
+                        _diverse.append(_c)
+                        _seen_types.add(_c_type)
+                        _seen_colors.add(_c_color)
+                else:
+                    if _c_color not in _seen_colors:
+                        _diverse.append(_c)
+                        _seen_colors.add(_c_color)
+                        _seen_types.add(_c_type)
+
+            # Backfill if not enough diverse candidates
+            for _c in pool[1:]:
+                if len(_diverse) >= 3:
+                    break
+                if _c not in _diverse:
+                    _diverse.append(_c)
+
+            pool = _diverse + [c for c in pool if c not in _diverse]
 
         # Variability sampling: top-7 weighted sample → keep 3
         # Accent is exempt — stochastic sampling can randomly drop the only above-floor
@@ -4770,59 +5214,68 @@ def create_outfit(
                 in ('tights', 'stockings', 'leggings')
             ]
 
+        # 3C: Cross-product dress with top-2 outer × top-2 feet for competitive coverage.
+        # With 3 dresses × 2 outers × 2 feet = 12 candidates (vs. old 3).
+        _top_outers = sorted(
+            layer_candidates.get('outer', []),
+            key=lambda x: x.get('composite_score', 0), reverse=True
+        )[:2] if layer_candidates.get('outer') else [None]
+        _top_feet = sorted(
+            layer_candidates.get('feet', []),
+            key=lambda x: x.get('composite_score', 0), reverse=True
+        )[:2] if layer_candidates.get('feet') else [None]
+        _best_accent = None
+        if layer_candidates.get('accent'):
+            _acc_sorted = sorted(
+                layer_candidates['accent'],
+                key=lambda x: x.get('composite_score', 0), reverse=True
+            )
+            if _acc_sorted and _acc_sorted[0].get('composite_score', 0) >= ACCENT_INCLUSION_FLOOR:
+                _best_accent = _acc_sorted[0]
+
         for _dress in layer_candidates['full']:
-            _dress_items: List[Dict] = [_dress]
-            _dress_roles: Dict[str, str] = {_dress['item_id']: 'full'}
+            for _outer in _top_outers:
+                for _feet in _top_feet:
+                    _dress_items: List[Dict] = [_dress]
+                    _dress_roles: Dict[str, str] = {_dress['item_id']: 'full'}
 
-            # outer: optional layer on top of the dress
-            if layer_candidates.get('outer'):
-                _best_outer = max(
-                    layer_candidates['outer'], key=lambda x: x.get('composite_score', 0)
-                )
-                _dress_items.append(_best_outer)
-                _dress_roles[_best_outer['item_id']] = 'outer'
+                    if _outer is not None:
+                        _dress_items.append(_outer)
+                        _dress_roles[_outer['item_id']] = 'outer'
 
-            # bottom_under: tights/leggings in cool/cold weather
-            if _tights_pool:
-                _dress_items.append(_tights_pool[0])
-                _dress_roles[_tights_pool[0]['item_id']] = 'bottom_under'
+                    # bottom_under: tights/leggings in cool/cold weather
+                    if _tights_pool:
+                        _dress_items.append(_tights_pool[0])
+                        _dress_roles[_tights_pool[0]['item_id']] = 'bottom_under'
 
-            # feet: required
-            if layer_candidates.get('feet'):
-                _best_feet = max(
-                    layer_candidates['feet'], key=lambda x: x.get('composite_score', 0)
-                )
-                _dress_items.append(_best_feet)
-                _dress_roles[_best_feet['item_id']] = 'feet'
+                    if _feet is not None:
+                        _dress_items.append(_feet)
+                        _dress_roles[_feet['item_id']] = 'feet'
 
-            # accent: absolute-floor inclusion (same logic as separates track)
-            if layer_candidates.get('accent'):
-                _best_accent = max(
-                    layer_candidates['accent'], key=lambda x: x.get('composite_score', 0)
-                )
-                if _best_accent.get('composite_score', 0) >= ACCENT_INCLUSION_FLOOR:
-                    _score_with = score_outfit_against_targets(
-                        _dress_items + [_best_accent], targets, user_profile
-                    )
-                    _score_without = score_outfit_against_targets(_dress_items, targets, user_profile)
-                    if _score_with['composite_score'] >= _score_without['composite_score'] - ACCENT_DIP_TOLERANCE:
-                        _dress_items.append(_best_accent)
-                        _dress_roles[_best_accent['item_id']] = 'accent'
+                    # accent: absolute-floor inclusion
+                    if _best_accent:
+                        _score_with = score_outfit_against_targets(
+                            _dress_items + [_best_accent], targets, user_profile
+                        )
+                        _score_without = score_outfit_against_targets(_dress_items, targets, user_profile)
+                        if _score_with['composite_score'] >= _score_without['composite_score'] - ACCENT_DIP_TOLERANCE:
+                            _dress_items.append(_best_accent)
+                            _dress_roles[_best_accent['item_id']] = 'accent'
 
-            _dress_final = score_outfit_against_targets(_dress_items, targets, user_profile)
-            candidate_outfits.append({
-                'items':           [i['item_id'] for i in _dress_items],
-                'item_details':    _dress_items,
-                'layer_roles':     _dress_roles,
-                'target_scores':   _dress_final,
-                'composite_score': _dress_final['composite_score'],
-                'tones': '+'.join(
-                    (i.get('semantic_data') or {}).get('tone', 'neutral')
-                    for i in _dress_items
-                ),
-                '_gap_slots':      _gap_slots,
-                '_outfit_track':   'full',
-            })
+                    _dress_final = score_outfit_against_targets(_dress_items, targets, user_profile)
+                    candidate_outfits.append({
+                        'items':           [i['item_id'] for i in _dress_items],
+                        'item_details':    _dress_items,
+                        'layer_roles':     _dress_roles,
+                        'target_scores':   _dress_final,
+                        'composite_score': _dress_final['composite_score'],
+                        'tones': '+'.join(
+                            (i.get('semantic_data') or {}).get('tone', 'neutral')
+                            for i in _dress_items
+                        ),
+                        '_gap_slots':      _gap_slots,
+                        '_outfit_track':   'full',
+                    })
         logger.info(
             f"[LAYER:full] Added {len(layer_candidates['full'])} dress outfit(s) "
             f"to candidate pool"
@@ -5158,10 +5611,56 @@ def create_outfit(
                         ]
                         # Recalculate final_score
                         _llm_score = best_outfit.get('openai_score', 5) / 10.0
-                        best_outfit['final_score'] = (0.6 * _swap_score['composite_score']) + (0.4 * _llm_score)
+                        best_outfit['final_score'] = _adaptive_blend(_swap_score['composite_score'], _llm_score)
                         best_outfit['_floor_swap'] = True
                     else:
                         logger.info(f"[FLOOR] Swap did not improve score, keeping original")
+
+    # 3A: Post-selection scorecard audit (logging only, flag-gated)
+    if _ENABLE_SCORECARD_AUDIT:
+        try:
+            from methods.outfit_scorecard import OutfitScorecard
+            import asyncio
+
+            _sc = OutfitScorecard()
+            _audit_items = best_outfit.get('item_details') or best_outfit.get('items', [])
+
+            # score_outfit_against_targets returns sync; OutfitScorecard.evaluate is async
+            # Run in a new event loop since create_outfit is sync
+            async def _run_audit():
+                return await _sc.evaluate(_audit_items, targets=targets)
+
+            try:
+                _loop = asyncio.get_running_loop()
+                # Already in an async context — can't nest, skip audit
+                logger.debug("[SCORECARD_AUDIT] Skipped — already in async context")
+                _audit_result = None
+            except RuntimeError:
+                _audit_result = asyncio.run(_run_audit())
+
+            if _audit_result:
+                quality_logger.info(json.dumps({
+                    "metric": "scorecard_audit",
+                    "user": user_id[:8],
+                    "track": best_outfit.get('_outfit_track', 'separates'),
+                    "target_composite": round(best_outfit.get('target_scores', {}).get('composite_score', 0), 3),
+                    "final_score": round(best_outfit.get('final_score', 0), 3),
+                    "scorecard_overall": round(getattr(_audit_result, 'overall', 0), 2),
+                    "context_fit": round(getattr(_audit_result, 'context_fit', 0), 2),
+                    "silhouette_balance": round(getattr(_audit_result, 'silhouette_balance', 0), 2),
+                    "cohesion": round(getattr(_audit_result, 'cohesion', 0), 2),
+                    "item_count": len(_audit_items),
+                    "occasion": targets.get('occasion', ''),
+                    "floor_swap": best_outfit.get('_floor_swap', False),
+                }))
+                logger.info(
+                    f"[SCORECARD_AUDIT] overall={getattr(_audit_result, 'overall', 0):.1f} "
+                    f"context_fit={getattr(_audit_result, 'context_fit', 0):.1f} "
+                    f"silhouette={getattr(_audit_result, 'silhouette_balance', 0):.1f} "
+                    f"cohesion={getattr(_audit_result, 'cohesion', 0):.1f}"
+                )
+        except Exception as e:
+            logger.warning(f"[SCORECARD_AUDIT] Failed (non-blocking): {e}")
 
     # Add anchor metadata to response
     best_outfit['anchor_used'] = None

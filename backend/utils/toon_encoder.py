@@ -104,6 +104,24 @@ def format_outfit_candidates_toon(candidates: List[Dict], occasion: str, season:
                 "style": semantic.get('style', 'casual'),
                 "tone": semantic.get('tone', 'neutral'),
             }
+            # 4D: Enrich with material, fit, formality, vibes for better LLM judgment
+            _material = semantic.get('material', '')
+            if _material and isinstance(_material, list):
+                _material = _material[0] if _material else ''
+            if _material and _material.lower() not in ('unknown', 'none', ''):
+                entry["material"] = _material
+            _fit = semantic.get('fit', '')
+            if _fit and _fit.lower() not in ('unknown', 'none', ''):
+                entry["fit"] = _fit
+            _formality = semantic.get('formality')
+            if _formality is not None:
+                try:
+                    entry["formality"] = int(_formality)
+                except (ValueError, TypeError):
+                    pass  # Skip malformed formality (e.g., "unknown", "7.0")
+            _vibes = semantic.get('vibes', [])
+            if _vibes and isinstance(_vibes, list):
+                entry["vibes"] = _vibes[:2]
             pattern = semantic.get('pattern', '')
             if pattern and pattern.lower() not in ('plain', 'solid', 'none'):
                 entry["pattern"] = pattern
