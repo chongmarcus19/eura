@@ -59,6 +59,7 @@ export default {
       "expo-camera",
       "expo-av",
       "expo-web-browser",
+      "@sentry/react-native",
       [
         "expo-build-properties",
         {
