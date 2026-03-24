@@ -181,7 +181,7 @@ def _try_regex_fast_path(
 
     # Bail out on likely multi-intent inputs — let the LLM decompose them
     lower = text.lower()
-    if any(sig in lower for sig in (' and ', ' also ', ' then ', ' plus ', ' & ', ', ')):
+    if any(sig in lower for sig in (' and ', ' also ', ' then ', ' plus ', ' & ', ', and ', ', then ')):
         return None
 
     is_active_flow = current_flow and current_flow != 'idle'
