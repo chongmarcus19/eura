@@ -130,10 +130,19 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
 
     setPhotos((prev) => [...prev, newPhoto]);
 
-    // Fire-and-forget grading
+    // Fire-and-forget: normalize to JPEG then grade
     (async () => {
       try {
-        const base64 = await FileSystem.readAsStringAsync(uri, {
+        // Normalize to JPEG — gallery images may be HEIC which the backend can't decode.
+        // Also caps resolution at 1500px so grading base64 payloads stay reasonable.
+        const normalizedUri = await resizeForUpload(uri);
+        if (normalizedUri !== uri) {
+          setPhotos((prev) =>
+            prev.map((p) => (p.id === photoId ? { ...p, uri: normalizedUri } : p))
+          );
+        }
+
+        const base64 = await FileSystem.readAsStringAsync(normalizedUri, {
           encoding: FileSystem.EncodingType.Base64,
         });
         const gradeResult = await gradePhoto(base64);
