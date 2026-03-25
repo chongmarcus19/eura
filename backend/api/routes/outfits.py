@@ -1015,18 +1015,13 @@ async def generate_outfit(
                 
                 user_prompt = " ".join(prompt_parts) if prompt_parts else "casual outfit"
                 
-                # Use existing generation method (synchronous, run in thread pool)
-                import asyncio
-                loop = asyncio.get_event_loop()
-                result = await loop.run_in_executor(
-                    None,
-                    lambda: create_outfit(
-                        user_id=current_user["user_id"],
-                        user_prompt=user_prompt,
-                        seed_items=include_ids or [],
-                        top_n_candidates=3,
-                        user_profile=base_profile
-                    )
+                # Use existing generation method (now native async)
+                result = await create_outfit(
+                    user_id=current_user["user_id"],
+                    user_prompt=user_prompt,
+                    seed_items=include_ids or [],
+                    top_n_candidates=3,
+                    user_profile=base_profile
                 )
                 
                 if result and not result.get('error') and result.get('items'):

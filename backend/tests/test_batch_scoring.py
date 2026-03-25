@@ -1,7 +1,8 @@
 """Tests for score_outfits_batch token budget and fallback paths."""
 import json
 import pytest
-from unittest.mock import patch, MagicMock
+import asyncio
+from unittest.mock import patch, MagicMock, AsyncMock
 
 
 class TestTokenBudget:
@@ -98,7 +99,8 @@ class TestTruncationDetection:
 class TestFallbackPath:
     """The serial score_outfit_from_items loop should never fire."""
 
-    def test_exception_uses_deterministic_not_serial(self):
+    @pytest.mark.asyncio
+    async def test_exception_uses_deterministic_not_serial(self):
         """When batch scoring raises, fallback should be instant (deterministic),
         not serial LLM calls via score_outfit_from_items."""
         from methods.generation import score_outfits_batch
@@ -114,8 +116,8 @@ class TestFallbackPath:
         targets = {'occasion': 'casual', 'target_vibes': ['casual']}
 
         with patch('methods.generation.get_openai_client') as mock_client:
-            mock_client.return_value.analyze_with_text.side_effect = Exception("API down")
-            result = score_outfits_batch(
+            mock_client.return_value.analyze_with_text_async = AsyncMock(side_effect=Exception("API down"))
+            result = await score_outfits_batch(
                 mock_candidates, 'casual', 'All seasons', 'Mild', targets=targets
             )
 
@@ -123,7 +125,8 @@ class TestFallbackPath:
         assert result[0]['llm_skipped'] is True
         assert result[0]['openai_score'] == 0.75 * 10.0
 
-    def test_circuit_open_uses_deterministic_not_serial(self):
+    @pytest.mark.asyncio
+    async def test_circuit_open_uses_deterministic_not_serial(self):
         """When circuit breaker is open, score_outfits_batch falls back to deterministic."""
         from methods.generation import score_outfits_batch
         from services.llm.openai_client import CircuitOpenError
@@ -139,8 +142,8 @@ class TestFallbackPath:
         targets = {'occasion': 'work', 'target_vibes': ['professional']}
 
         with patch('methods.generation.get_openai_client') as mock_client:
-            mock_client.return_value.analyze_with_text.side_effect = CircuitOpenError("Circuit open")
-            result = score_outfits_batch(
+            mock_client.return_value.analyze_with_text_async = AsyncMock(side_effect=CircuitOpenError("Circuit open"))
+            result = await score_outfits_batch(
                 mock_candidates, 'work', 'All seasons', 'Mild', targets=targets
             )
 

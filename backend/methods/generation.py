@@ -6,15 +6,10 @@ Provides outfit creation and complementary item suggestions.
 import json
 import logging
 import numpy as np
-import concurrent.futures
+import asyncio
 from typing import List, Dict, Optional, Any, Tuple
 
-# Shared executor for LLM scoring timeout — avoids per-request thread churn.
-# Size > 1 prevents queue delay from being counted in the per-call timeout under
-# concurrent requests (e.g. multiple LiveKit sessions sharing one process).
 import os
-_SCORING_MAX_WORKERS = int(os.getenv('SCORING_EXECUTOR_WORKERS', '4'))
-_SCORING_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=_SCORING_MAX_WORKERS, thread_name_prefix="llm_score")
 import itertools
 from pathlib import Path
 import sys
@@ -1319,7 +1314,7 @@ def try_fast_path_targets(request_text: str, context: Dict) -> Optional[Dict]:
     return targets
 
 
-def infer_outfit_targets(
+async def infer_outfit_targets(
     user_profile: Dict,
     request_text: str,
     context: Dict,
@@ -1531,7 +1526,7 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
         _call1_model = OUTFIT_TARGET_MODEL
         _call1_start = _time.time()
 
-        result = llm_client.analyze_with_text(
+        result = await llm_client.analyze_with_text_async(
             prompt=full_prompt,
             max_tokens=300,
             temperature=0.3,  # Low temperature for consistent structured output
@@ -2646,7 +2641,7 @@ def _try_parse_partial_scores(result, expected_count: int) -> Optional[list]:
     return partial if partial else None
 
 
-def score_outfits_batch(
+async def score_outfits_batch(
     candidates: List[Dict],
     occasion: str,
     season: str,
@@ -2735,15 +2730,15 @@ Return valid JSON array:
         _call2_start = time.time()
 
         try:
-            _future = _SCORING_EXECUTOR.submit(
-                client.analyze_with_text, prompt,
-                max_tokens=_token_budget, temperature=0.3, model=model,
+            result = await asyncio.wait_for(
+                client.analyze_with_text_async(
+                    prompt, max_tokens=_token_budget, temperature=0.3, model=model,
+                ),
+                timeout=_LLM_SCORING_TIMEOUT,
             )
-            result = _future.result(timeout=_LLM_SCORING_TIMEOUT)
-        except concurrent.futures.TimeoutError:
+        except asyncio.TimeoutError:
             logger.warning(f"[CALL2_TIMEOUT] LLM scoring timed out after {_LLM_SCORING_TIMEOUT}s for "
                            f"{len(candidates)} candidates, deterministic fallback")
-            _future.cancel()
             quality_logger.info(json.dumps({
                 "metric": "batch_score_fallback",
                 "trigger": "timeout",
@@ -4241,7 +4236,7 @@ def build_gaps_detected(gap_slots: List[str], weather: str) -> List[Dict]:
 # OUTFIT GENERATION
 # =============================================================================
 
-def create_outfit(
+async def create_outfit(
     user_id: str,
     user_prompt: str,
     seed_items: Optional[List[str]] = None,
@@ -4341,21 +4336,16 @@ def create_outfit(
         ]
     
     # Run target inference (LLM call) concurrently with user outfit history fetch
-    from concurrent.futures import ThreadPoolExecutor, as_completed
     with PerfTimer("target_inference", user_id=user_id):
-        with ThreadPoolExecutor(max_workers=2) as _pool:
-            _targets_future = _pool.submit(
-                infer_outfit_targets,
+        targets, user_outfits = await asyncio.gather(
+            infer_outfit_targets(
                 user_profile=user_profile or {},
                 request_text=user_prompt,
                 context=context,
                 llm_client=llm_client,
-            )
-            _outfits_future = _pool.submit(
-                get_user_outfits, user_id, 20,
-            )
-            targets = _targets_future.result()
-            user_outfits = _outfits_future.result()
+            ),
+            asyncio.to_thread(get_user_outfits, user_id, 20),
+        )
     
     # Phase 2: Post-process targets using user's style dials
     if USE_STYLING_PROFILE and user_profile and user_profile.get('style_dials'):
@@ -5008,20 +4998,21 @@ def create_outfit(
 
     # Fetch all slots concurrently (each makes 2 independent DB round-trips)
     with PerfTimer("layer_retrieval", user_id=user_id, slots=len(_slots_to_fetch)):
-        with ThreadPoolExecutor(max_workers=min(len(_slots_to_fetch), 5)) as _slot_pool:
-            _slot_futures = [_slot_pool.submit(_fetch_and_score_slot, s) for s in sorted(_slots_to_fetch)]
-            for _fut in as_completed(_slot_futures):
-                try:
-                    _slot, _candidates = _fut.result()
-                except Exception as _slot_err:
-                    logger.error(f"[SLOT_FETCH] Slot fetch failed: {_slot_err}")
-                    continue
-                layer_candidates[_slot] = _candidates
-                if _candidates:
-                    logger.info(
-                        f"[LAYER:{_slot}] {len(_candidates)} candidates "
-                        f"(top score: {_candidates[0].get('composite_score', 0):.3f})"
-                    )
+        _slot_results = await asyncio.gather(
+            *[asyncio.to_thread(_fetch_and_score_slot, s) for s in sorted(_slots_to_fetch)],
+            return_exceptions=True,
+        )
+        for _res in _slot_results:
+            if isinstance(_res, Exception):
+                logger.error(f"[SLOT_FETCH] Slot fetch failed: {_res}")
+                continue
+            _slot, _candidates = _res
+            layer_candidates[_slot] = _candidates
+            if _candidates:
+                logger.info(
+                    f"[LAYER:{_slot}] {len(_candidates)} candidates "
+                    f"(top score: {_candidates[0].get('composite_score', 0):.3f})"
+                )
 
     # Handle pick_one slots — select the single best slot, discard others
     if _pick_one_slots:
@@ -5053,7 +5044,7 @@ def create_outfit(
         )
 
     # Full-body probe: now included in the parallel slot batch above (added to
-    # _slots_to_fetch before the ThreadPoolExecutor block). No sequential fetch needed.
+    # _slots_to_fetch before the asyncio.gather block). No sequential fetch needed.
 
     # Step 5: 2-Phase layer-aware composition
     # -----------------------------------------------------------------------
@@ -5401,7 +5392,7 @@ def create_outfit(
     else:
         logger.info(f"[USER:{user_id[:8]}] LLM scoring top {len(top_candidates)} candidates")
         with PerfTimer("batch_scoring", user_id=user_id, candidates=len(top_candidates)):
-            scored_outfits = score_outfits_batch(
+            scored_outfits = await score_outfits_batch(
                 candidates=top_candidates,
                 occasion=targets.get('occasion', 'Casual'),
                 season=targets.get('season', 'All seasons'),
@@ -5620,23 +5611,11 @@ def create_outfit(
     if _ENABLE_SCORECARD_AUDIT:
         try:
             from methods.outfit_scorecard import OutfitScorecard
-            import asyncio
 
             _sc = OutfitScorecard()
             _audit_items = best_outfit.get('item_details') or best_outfit.get('items', [])
 
-            # score_outfit_against_targets returns sync; OutfitScorecard.evaluate is async
-            # Run in a new event loop since create_outfit is sync
-            async def _run_audit():
-                return await _sc.evaluate(_audit_items, targets=targets)
-
-            try:
-                _loop = asyncio.get_running_loop()
-                # Already in an async context — can't nest, skip audit
-                logger.debug("[SCORECARD_AUDIT] Skipped — already in async context")
-                _audit_result = None
-            except RuntimeError:
-                _audit_result = asyncio.run(_run_audit())
+            _audit_result = await _sc.evaluate(_audit_items, targets=targets)
 
             if _audit_result:
                 quality_logger.info(json.dumps({
@@ -5748,7 +5727,7 @@ def create_outfit(
     return best_outfit
 
 
-def create_outfit_options(
+async def create_outfit_options(
     user_id: str,
     user_prompt: str,
     num_options: int = 3,
@@ -5814,7 +5793,7 @@ def create_outfit_options(
     llm_client = get_openai_client()
 
     with PerfTimer("target_inference", user_id=user_id):
-        targets = infer_outfit_targets(
+        targets = await infer_outfit_targets(
             user_profile=user_profile or {},
             request_text=user_prompt,
             context={'user_id': user_id},  # 2.12: user_id in cache key
@@ -6043,7 +6022,7 @@ def create_outfit_options(
         scored_outfits = _apply_deterministic_scores(top_candidates, targets)
     else:
         with PerfTimer("batch_scoring", user_id=user_id, candidates=len(top_candidates), path="options"):
-            scored_outfits = score_outfits_batch(
+            scored_outfits = await score_outfits_batch(
                 candidates=top_candidates,
                 occasion=targets.get('occasion', 'Casual'),
                 season=targets.get('season', 'All seasons'),

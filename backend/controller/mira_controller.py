@@ -1142,8 +1142,7 @@ class MiraController:
             user_profile = self._get_cached_user_profile()
 
             # Use the same structured rating pipeline
-            score_result = await asyncio.to_thread(
-                score_outfit_from_photo,
+            score_result = await score_outfit_from_photo(
                 image_data=self.state.current_frame,
                 occasion=occasion,
                 season=season,
@@ -1262,8 +1261,7 @@ class MiraController:
                     user_profile['color_preferences'] = {}
             
             # Call rating method
-            score_result = await asyncio.to_thread(
-                score_outfit_from_photo,
+            score_result = await score_outfit_from_photo(
                 image_data=self.state.current_frame,
                 occasion=occasion,
                 season=season,
@@ -1272,7 +1270,7 @@ class MiraController:
                 comparison_mode=should_compare,
                 user_profile=user_profile,
             )
-            
+
             # Compute reasoning tier based on score, session velocity, and user intent
             why_keywords = ['why', 'explain', 'teach', 'how come', 'tell me more']
             user_asked_why = any(kw in user_input.lower() for kw in why_keywords)
@@ -1485,8 +1483,7 @@ class MiraController:
                 }
 
             # Single outfit generation
-            outfit_result = await asyncio.to_thread(
-                create_outfit,
+            outfit_result = await create_outfit(
                 user_id=self.user_id,
                 user_prompt=prompt,
                 seed_items=seed_items,
@@ -1620,7 +1617,7 @@ class MiraController:
                     {'type': ref.get('type'), 'description': ref.get('description')}
                     for ref in references
                 ]
-            targets = infer_outfit_targets(
+            targets = await infer_outfit_targets(
                 user_profile=user_profile or {},
                 request_text=prompt,
                 context=context,
@@ -1680,8 +1677,7 @@ class MiraController:
             if not selected_anchors:
                 # Fallback: no viable anchors, run single generation
                 logger.warning("[MULTI-GEN] No anchor candidates found, falling back to single outfit")
-                outfit = await asyncio.to_thread(
-                    create_outfit,
+                outfit = await create_outfit(
                     user_id=self.user_id,
                     user_prompt=prompt,
                     seed_items=seed_items or [],
@@ -1695,8 +1691,7 @@ class MiraController:
 
             # Step 6: Dispatch parallel create_outfit calls, each with a forced anchor
             tasks = [
-                asyncio.to_thread(
-                    create_outfit,
+                create_outfit(
                     user_id=self.user_id,
                     user_prompt=prompt,
                     seed_items=seed_items or [],
@@ -2032,8 +2027,7 @@ class MiraController:
             seed_items = list(self.state.locked_items) if self.state.locked_items else []
 
             # Regenerate with exclusions
-            outfit_result = await asyncio.to_thread(
-                create_outfit,
+            outfit_result = await create_outfit(
                 user_id=self.user_id,
                 user_prompt=prompt,
                 seed_items=seed_items,

@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from api.auth import get_current_user
 from api.models import StyleSignalModel, SIGNAL_CAP_PER_USER
 from services.pinterest.signal_extractor import (
-    extract_signal_attributes_sync,
+    extract_signal_attributes,
     compress_thumbnail,
 )
 from services.pinterest.profile_computer import compute_taste_profile
@@ -111,8 +111,8 @@ async def upload_signal(
             detail="Only image files (JPEG, PNG) are accepted.",
         )
 
-    # Extract attributes via GPT-4V (run sync call in thread)
-    attributes = await asyncio.to_thread(extract_signal_attributes_sync, image_data)
+    # Extract attributes via GPT-4V (native async)
+    attributes = await extract_signal_attributes(image_data)
     if attributes is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

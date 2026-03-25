@@ -17,6 +17,7 @@ import sys
 import os
 import json
 import time
+import asyncio
 import argparse
 from pathlib import Path
 from collections import defaultdict
@@ -146,7 +147,7 @@ def is_gender_violation(item_gender_tag: str, requested_gender: str) -> bool:
     return False
 
 
-def run_single_test(
+async def run_single_test(
     gender: str,
     aesthetics: List[str],
     palette: ColorPalette,
@@ -174,7 +175,7 @@ def run_single_test(
     }
 
     try:
-        result = create_outfit(
+        result = await create_outfit(
             user_id=MOCK_CLOSET_USER_ID,
             user_prompt=prompt,
             seed_items=[],
@@ -268,7 +269,7 @@ def run_single_test(
     }
 
 
-def run_all_tests(combos: List[Dict] = TEST_COMBOS) -> List[Dict]:
+async def run_all_tests(combos: List[Dict] = TEST_COMBOS) -> List[Dict]:
     """Run all test combinations and return results."""
     results = []
     total = len(combos)
@@ -281,7 +282,7 @@ def run_all_tests(combos: List[Dict] = TEST_COMBOS) -> List[Dict]:
 
         print(f"[{i}/{total}] Testing: gender={gender}, aesthetics={aesthetics}...", end=" ", flush=True)
 
-        result = run_single_test(gender, aesthetics, palette, occasion)
+        result = await run_single_test(gender, aesthetics, palette, occasion)
         results.append(result)
 
         status = result["status"]
@@ -539,10 +540,10 @@ def print_report(results: List[Dict]):
 # Pytest-compatible test functions
 # ---------------------------------------------------------------------------
 
-def test_menswear_no_womens_items():
+async def test_menswear_no_womens_items():
     """Menswear outfits should never include women-tagged items."""
     for aesthetic in ["streetwear", "minimalist", "classic"]:
-        result = run_single_test("menswear", [aesthetic], SAMPLE_PALETTE)
+        result = await run_single_test("menswear", [aesthetic], SAMPLE_PALETTE)
         assert result["status"] != "ERROR", f"Generation error: {result.get('error')}"
         assert result["status"] != "FAILED", f"Generation failed: {result.get('error')}"
         for item in result.get("items", []):
@@ -552,10 +553,10 @@ def test_menswear_no_womens_items():
             )
 
 
-def test_womenswear_no_mens_items():
+async def test_womenswear_no_mens_items():
     """Womenswear outfits should never include men-tagged items."""
     for aesthetic in ["minimalist", "classic", "streetwear"]:
-        result = run_single_test("womenswear", [aesthetic], SAMPLE_PALETTE)
+        result = await run_single_test("womenswear", [aesthetic], SAMPLE_PALETTE)
         assert result["status"] != "ERROR", f"Generation error: {result.get('error')}"
         assert result["status"] != "FAILED", f"Generation failed: {result.get('error')}"
         for item in result.get("items", []):
@@ -565,24 +566,24 @@ def test_womenswear_no_mens_items():
             )
 
 
-def test_both_fluid_allows_all():
+async def test_both_fluid_allows_all():
     """Both-fluid outfits can include items from any gender tag."""
-    result = run_single_test("both-fluid", ["minimalist"], SAMPLE_PALETTE)
+    result = await run_single_test("both-fluid", ["minimalist"], SAMPLE_PALETTE)
     assert result["status"] != "ERROR", f"Generation error: {result.get('error')}"
     assert result["violation_count"] == 0, "both-fluid should have no violations"
 
 
-def test_empty_palette_still_generates():
+async def test_empty_palette_still_generates():
     """Outfits should generate even with empty palette (skipped color analysis)."""
-    result = run_single_test("menswear", ["streetwear"], EMPTY_PALETTE)
+    result = await run_single_test("menswear", ["streetwear"], EMPTY_PALETTE)
     assert result["status"] != "ERROR", f"Generation error: {result.get('error')}"
     assert result["status"] != "FAILED", f"Generation failed: {result.get('error')}"
     assert result.get("item_count", 0) >= 2, "Should generate at least 2 items"
 
 
-def test_outfit_has_minimum_layers():
+async def test_outfit_has_minimum_layers():
     """Each outfit should have at least a top and bottom (or full-body piece)."""
-    result = run_single_test("womenswear", ["classic"], SAMPLE_PALETTE)
+    result = await run_single_test("womenswear", ["classic"], SAMPLE_PALETTE)
     assert result["status"] not in ("ERROR", "FAILED")
     layers = set(result.get("layers", []))
     categories = set(result.get("categories", []))
@@ -641,7 +642,7 @@ if __name__ == "__main__":
         ]
 
     print(f"Running {len(combos)} bridge outfit generation tests...\n")
-    results = run_all_tests(combos)
+    results = asyncio.run(run_all_tests(combos))
 
     if args.json:
         # Write JSON report

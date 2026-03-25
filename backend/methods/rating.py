@@ -356,7 +356,7 @@ def _build_style_preferences_context(user_profile: Optional[Dict]) -> str:
     return "\n\nUSER'S PERSONAL STYLE (from their Pinterest):\n" + "\n".join(f"- {p}" for p in style_parts) + "\n\nConsider how well this outfit aligns with their personal style preferences."
 
 
-def score_outfit_from_photo(
+async def score_outfit_from_photo(
     image_data: bytes,
     occasion: str = "Casual",
     season: str = "All seasons",
@@ -464,7 +464,7 @@ def score_outfit_from_photo(
         try:
             client = _get_openai_client()
             images = [image_data, ref['data']]
-            result = client.analyze_with_vision(prompt, images, system_message=comp_system_msg)
+            result = await client.analyze_with_vision_async(prompt, images, system_message=comp_system_msg)
             # Normalize structured reasoning fields for comparison result
             result = _normalize_and_merge(result)
             elapsed = time.time() - start_time
@@ -501,7 +501,7 @@ def score_outfit_from_photo(
         # Call OpenAI Vision API
         try:
             client = _get_openai_client()
-            result = client.analyze_with_vision(prompt, [image_data], system_message=system_msg)
+            result = await client.analyze_with_vision_async(prompt, [image_data], system_message=system_msg)
 
             # Normalize structured reasoning fields
             result = _normalize_and_merge(result)
@@ -521,7 +521,7 @@ def score_outfit_from_photo(
             }
 
 
-def score_outfit_from_items(
+async def score_outfit_from_items(
     item_ids: List[str],
     occasion: str = "Casual",
     season: str = "All seasons",
@@ -660,7 +660,7 @@ Instead of "6-point formality spread", say something like "the t-shirt feels mor
     # Call OpenAI Vision API
     try:
         client = _get_openai_client()
-        result = client.analyze_with_vision(prompt, images, detail="low")
+        result = await client.analyze_with_vision_async(prompt, images, detail="low")
         raw_score = result.get('score', 0)
         
         # Apply scorecard adjustments (gated by feature flag)
@@ -744,7 +744,7 @@ Instead of "6-point formality spread", say something like "the t-shirt feels mor
         }
 
 
-def rate_item_for_occasion(
+async def rate_item_for_occasion(
     item_id: str,
     occasion: str
 ) -> Dict:
@@ -827,8 +827,8 @@ def rate_item_for_occasion(
     # Call OpenAI Vision API
     try:
         client = _get_openai_client()
-        result = client.analyze_with_vision(prompt, [image_data])
-        
+        result = await client.analyze_with_vision_async(prompt, [image_data])
+
         elapsed = time.time() - start_time
         logger.info(f"✓ Item rated: {result.get('score', 0)}/10 for {occasion} in {elapsed:.2f}s")
         return result
@@ -843,7 +843,7 @@ def rate_item_for_occasion(
         }
 
 
-def check_compatibility_visual(
+async def check_compatibility_visual(
     item1_id: str,
     item2_id: str
 ) -> Dict:
@@ -941,8 +941,8 @@ def check_compatibility_visual(
     # Call OpenAI Vision API with both images
     try:
         client = _get_openai_client()
-        result = client.analyze_with_vision(prompt, [image1, image2])
-        
+        result = await client.analyze_with_vision_async(prompt, [image1, image2])
+
         elapsed = time.time() - start_time
         logger.info(f"✓ Compatibility checked: {result.get('score', 0)}/10 in {elapsed:.2f}s")
         return result
@@ -958,7 +958,7 @@ def check_compatibility_visual(
 
 
 # Convenience wrapper for backward compatibility
-def score_outfit(
+async def score_outfit(
     item_ids_or_image: any,
     occasion: str = "Casual",
     season: str = "All seasons",
@@ -967,36 +967,36 @@ def score_outfit(
 ) -> Dict:
     """
     Smart wrapper that routes to appropriate scoring function.
-    
+
     Args:
         item_ids_or_image: Either List[str] of item IDs, or bytes of image data
         occasion: Event or occasion
         season: Season context
         weather: Weather conditions
         user_context: Optional user context (only used for photo scoring)
-    
+
     Returns:
         Rating dictionary with score, reasoning, strengths, improvements
-    
+
     Example:
         # Score from photo
-        score_outfit(image_bytes, "Office", "Winter")
-        
+        await score_outfit(image_bytes, "Office", "Winter")
+
         # Score from closet items
-        score_outfit(["item-id-1", "item-id-2"], "Date Night")
+        await score_outfit(["item-id-1", "item-id-2"], "Date Night")
     """
     if isinstance(item_ids_or_image, bytes):
         # Photo workflow
-        return score_outfit_from_photo(
-            item_ids_or_image, 
-            occasion, 
-            season, 
-            weather, 
+        return await score_outfit_from_photo(
+            item_ids_or_image,
+            occasion,
+            season,
+            weather,
             user_context
         )
     elif isinstance(item_ids_or_image, list):
         # Item IDs workflow
-        return score_outfit_from_items(
+        return await score_outfit_from_items(
             item_ids_or_image,
             occasion,
             season,
@@ -1055,8 +1055,8 @@ async def score_outfit_with_scorecard_shadow(
     if not targets:
         targets = build_canonical_targets(occasion, season, weather)
     
-    # 3. Compute OLD score (what we return) - SYNC function
-    old_result = score_outfit_from_items(
+    # 3. Compute OLD score (what we return)
+    old_result = await score_outfit_from_items(
         item_ids=item_ids,
         occasion=occasion,
         season=season,
@@ -1071,9 +1071,8 @@ async def score_outfit_with_scorecard_shadow(
         try:
             # Reuse existing OpenAI client (dependency injection)
             if openai_client is None:
-                from services.llm import OpenAIClient
-                openai_client = OpenAIClient().async_client
-                
+                openai_client = _get_openai_client().async_client
+
             scorecard = OutfitScorecard(openai_client=openai_client)
             scorecard_result = await scorecard.evaluate(items, targets, include_fix=True)
             new_result = scorecard_to_legacy_response(scorecard_result)
@@ -1140,8 +1139,7 @@ async def score_outfit_with_scorecard(
     
     # 3. Run scorecard
     if openai_client is None:
-        from services.llm import OpenAIClient
-        openai_client = OpenAIClient().async_client
+        openai_client = _get_openai_client().async_client
         
     scorecard = OutfitScorecard(openai_client=openai_client)
     scorecard_result = await scorecard.evaluate(items, targets, include_fix=True)

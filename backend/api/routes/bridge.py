@@ -316,17 +316,13 @@ async def generate_bridge_outfit(
             f"{len(excluded_ids)} total excluded"
         )
 
-        loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(
-            None,
-            lambda: create_outfit(
-                user_id=MOCK_CLOSET_USER_ID,
-                user_prompt=prompt,
-                seed_items=[],
-                top_n_candidates=3,
-                user_profile=user_profile,
-                excluded_item_ids=excluded_ids,
-            ),
+        result = await create_outfit(
+            user_id=MOCK_CLOSET_USER_ID,
+            user_prompt=prompt,
+            seed_items=[],
+            top_n_candidates=3,
+            user_profile=user_profile,
+            excluded_item_ids=excluded_ids,
         )
 
         if not result or result.get("error") or not result.get("items"):

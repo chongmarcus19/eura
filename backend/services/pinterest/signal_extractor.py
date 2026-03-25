@@ -132,10 +132,46 @@ def extract_signal_attributes_sync(image_data: bytes, openai_client=None) -> Opt
 
 async def extract_signal_attributes(image_data: bytes, openai_client=None) -> Optional[Dict]:
     """
-    Async wrapper around extract_signal_attributes_sync.
-    Runs the synchronous OpenAI call in a thread to avoid blocking the event loop.
+    Native async signal extraction using AsyncOpenAI.
     """
-    return await asyncio.to_thread(extract_signal_attributes_sync, image_data, openai_client)
+    if openai_client is None:
+        try:
+            from services.llm import OpenAIClient
+            openai_client = OpenAIClient()
+        except Exception as e:
+            logger.error(f"Failed to create OpenAI client: {e}")
+            return None
+
+    try:
+        result = await openai_client.analyze_with_vision_async(
+            prompt=SIGNAL_EXTRACTION_PROMPT,
+            images=[image_data],
+            max_tokens=400,
+            temperature=0.3,
+        )
+
+        if not isinstance(result, dict):
+            logger.warning(f"Unexpected response type: {type(result)}")
+            return None
+
+        if 'response' in result and isinstance(result['response'], str):
+            try:
+                result = json.loads(result['response'])
+            except json.JSONDecodeError:
+                logger.warning("GPT-4V returned non-JSON text for signal extraction")
+                return None
+
+        validated = _validate_signal_attributes(result)
+        if validated:
+            logger.info(
+                f"Signal extracted: {validated.get('vibes', [])}, "
+                f"formality={validated.get('formality')}"
+            )
+        return validated
+
+    except Exception as e:
+        logger.error(f"Signal extraction failed: {e}")
+        return None
 
 
 def _validate_signal_attributes(attrs: Dict) -> Optional[Dict]:
