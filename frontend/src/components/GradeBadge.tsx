@@ -1,6 +1,6 @@
 import React from 'react';
-import { View, Text, ActivityIndicator } from 'react-native';
-import { Check, AlertTriangle, AlertCircle } from 'lucide-react-native';
+import { View, Text } from 'react-native';
+import { AlertCircle } from 'lucide-react-native';
 
 interface GradeBadgeProps {
   tier: 'good' | 'okay' | 'poor' | null;
@@ -9,35 +9,8 @@ interface GradeBadgeProps {
 }
 
 export function GradeBadge({ tier, label, isGrading }: GradeBadgeProps) {
-  if (isGrading) {
-    return (
-      <View
-        style={{
-          position: 'absolute',
-          top: 4,
-          right: 4,
-          width: 20,
-          height: 20,
-          borderRadius: 10,
-          backgroundColor: 'rgba(0, 0, 0, 0.5)',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <ActivityIndicator size="small" color="#FFFFFF" />
-      </View>
-    );
-  }
-
-  if (tier === null) return null;
-
-  const colors = {
-    good: '#22C55E',
-    okay: '#F59E0B',
-    poor: '#EF4444',
-  };
-
-  const bgColor = colors[tier];
+  // Only show badge for poor quality photos — good/okay need no indicator
+  if (isGrading || tier !== 'poor') return null;
 
   return (
     <>
@@ -49,16 +22,14 @@ export function GradeBadge({ tier, label, isGrading }: GradeBadgeProps) {
           width: 20,
           height: 20,
           borderRadius: 10,
-          backgroundColor: bgColor,
+          backgroundColor: '#EF4444',
           alignItems: 'center',
           justifyContent: 'center',
         }}
       >
-        {tier === 'good' && <Check size={12} color="#FFFFFF" />}
-        {tier === 'okay' && <AlertTriangle size={12} color="#FFFFFF" />}
-        {tier === 'poor' && <AlertCircle size={12} color="#FFFFFF" />}
+        <AlertCircle size={12} color="#FFFFFF" />
       </View>
-      {tier === 'poor' && label && (
+      {label && (
         <View
           style={{
             position: 'absolute',

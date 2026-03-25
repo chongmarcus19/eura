@@ -84,7 +84,7 @@ export interface UseAddModeReturn {
   photos: CapturedPhoto[];
   canCapture: boolean;
   remainingSlots: number;
-  addPhoto: (uri: string) => void;
+  addPhoto: (uri: string, options?: { skipGrading?: boolean }) => void;
   addPhotoFromBase64: (base64Image: string, originalBase64?: string, captureId?: string, metadata?: { embedding?: number[]; category?: string }) => void;
   updateOriginal: (captureId: string, originalBase64: string) => void;
   updateOriginalFromUri: (captureId: string, originalUri: string) => void;
@@ -117,11 +117,9 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
   const manualPhotoCount = photos.filter((p) => !p.captureId).length;
   const canCapture = manualPhotoCount < MAX_PHOTOS && !backgroundProcessing.isActive;
 
-  // Serialize grading requests so batch gallery picks don't overwhelm the backend
-  const gradeQueueRef = useRef<Promise<void>>(Promise.resolve());
-
-  const addPhoto = useCallback((uri: string) => {
+  const addPhoto = useCallback((uri: string, options?: { skipGrading?: boolean }) => {
     const photoId = `photo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const shouldGrade = !options?.skipGrading;
 
     const newPhoto: CapturedPhoto = {
       id: photoId,
@@ -129,13 +127,12 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
       gradeScore: null,
       gradeLabel: null,
       gradeTier: null,
-      isGrading: true,
+      isGrading: shouldGrade,
     };
 
     setPhotos((prev) => [...prev, newPhoto]);
 
-    // Queue grading sequentially — each waits for the previous to finish
-    gradeQueueRef.current = gradeQueueRef.current.then(async () => {
+    (async () => {
       try {
         // Normalize to JPEG — gallery images may be HEIC which the backend can't decode.
         // Also caps resolution at 1500px so grading base64 payloads stay reasonable.
@@ -145,6 +142,8 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
             prev.map((p) => (p.id === photoId ? { ...p, uri: normalizedUri } : p))
           );
         }
+
+        if (!shouldGrade) return;
 
         const base64 = await FileSystem.readAsStringAsync(normalizedUri, {
           encoding: FileSystem.EncodingType.Base64,
@@ -171,7 +170,7 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
           prev.map((p) => (p.id === photoId ? { ...p, isGrading: false } : p))
         );
       }
-    });
+    })();
   }, []);
 
   const addPhotoFromBase64 = useCallback((base64Image: string, originalBase64?: string, captureId?: string, metadata?: { embedding?: number[]; category?: string }) => {

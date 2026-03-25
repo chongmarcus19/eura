@@ -422,7 +422,7 @@ export function LiveScreen() {
       if (result.canceled) return;
       const assets = result.assets ?? [];
       for (const asset of assets) {
-        if (asset?.uri) addMode.addPhoto(asset.uri);
+        if (asset?.uri) addMode.addPhoto(asset.uri, { skipGrading: true });
       }
     } catch { setChatError('Could not open photo library — check permissions'); }
   }, [addMode.canCapture, addMode.remainingSlots, addMode.addPhoto, setChatError]);
