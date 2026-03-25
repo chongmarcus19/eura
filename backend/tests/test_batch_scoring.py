@@ -179,4 +179,5 @@ class TestFallbackPath:
         assert len(result) == 1
         assert result[0]['openai_score'] == 0.70 * 10.0
         assert result[0]['reasoning'] == ''
+        assert result[0]['llm_skipped'] is True
         assert result[0]['llm_sub_scores']['occasion_fit'] is None

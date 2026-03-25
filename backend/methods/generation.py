@@ -2753,6 +2753,7 @@ Return valid JSON array:
                 _to['reasoning'] = ''  # No LLM reasoning available — let response formatter use strengths or default
                 _to['strengths'] = []
                 _to['improvements'] = []
+                _to['llm_skipped'] = True
                 _to['llm_sub_scores'] = {
                     'occasion_fit': None, 'color_harmony': None, 'style_coherence': None,
                 }
