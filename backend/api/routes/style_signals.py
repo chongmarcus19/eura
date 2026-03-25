@@ -111,7 +111,7 @@ async def upload_signal(
             detail="Only image files (JPEG, PNG) are accepted.",
         )
 
-    # Extract attributes via GPT-4V (native async)
+    # Extract attributes via GPT-4V
     attributes = await extract_signal_attributes(image_data)
     if attributes is None:
         raise HTTPException(

@@ -1015,7 +1015,7 @@ async def generate_outfit(
                 
                 user_prompt = " ".join(prompt_parts) if prompt_parts else "casual outfit"
                 
-                # Use existing generation method (now native async)
+                # Generate outfit from prompt
                 result = await create_outfit(
                     user_id=current_user["user_id"],
                     user_prompt=user_prompt,

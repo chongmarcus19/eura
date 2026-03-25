@@ -10,6 +10,7 @@ import asyncio
 from typing import List, Dict, Optional, Any, Tuple
 
 import os
+_SLOT_FETCH_CONCURRENCY = 5  # Cap concurrent DB-hitting threads for slot fetching
 import itertools
 from pathlib import Path
 import sys
@@ -4997,9 +4998,15 @@ async def create_outfit(
         return _slot, result
 
     # Fetch all slots concurrently (each makes 2 independent DB round-trips)
+    _slot_sem = asyncio.Semaphore(_SLOT_FETCH_CONCURRENCY)
+
+    async def _fetch_slot_bounded(s):
+        async with _slot_sem:
+            return await asyncio.to_thread(_fetch_and_score_slot, s)
+
     with PerfTimer("layer_retrieval", user_id=user_id, slots=len(_slots_to_fetch)):
         _slot_results = await asyncio.gather(
-            *[asyncio.to_thread(_fetch_and_score_slot, s) for s in sorted(_slots_to_fetch)],
+            *[_fetch_slot_bounded(s) for s in sorted(_slots_to_fetch)],
             return_exceptions=True,
         )
         for _res in _slot_results:
