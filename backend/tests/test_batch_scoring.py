@@ -150,3 +150,33 @@ class TestFallbackPath:
         assert len(result) == 1
         assert result[0]['llm_skipped'] is True
         assert result[0]['openai_score'] == 0.82 * 10.0
+
+    @pytest.mark.asyncio
+    async def test_timeout_uses_deterministic_fallback(self):
+        """When LLM scoring exceeds timeout, fallback should be deterministic."""
+        from methods.generation import score_outfits_batch, _LLM_SCORING_TIMEOUT
+
+        mock_candidates = [
+            {
+                'items': ['a', 'b'],
+                'item_details': [{'item_id': 'a'}, {'item_id': 'b'}],
+                'composite_score': 0.70,
+                'target_scores': {'composite_score': 0.70, 'formality_score': 0.7},
+            }
+        ]
+        targets = {'occasion': 'brunch', 'target_vibes': ['casual']}
+
+        async def _slow_llm(*args, **kwargs):
+            await asyncio.sleep(_LLM_SCORING_TIMEOUT + 1)
+            return {}
+
+        with patch('methods.generation.get_openai_client') as mock_client:
+            mock_client.return_value.analyze_with_text_async = _slow_llm
+            result = await score_outfits_batch(
+                mock_candidates, 'brunch', 'All seasons', 'Mild', targets=targets
+            )
+
+        assert len(result) == 1
+        assert result[0]['openai_score'] == 0.70 * 10.0
+        assert result[0]['reasoning'] == ''
+        assert result[0]['llm_sub_scores']['occasion_fit'] is None

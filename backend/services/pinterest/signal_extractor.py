@@ -117,10 +117,9 @@ async def extract_signal_attributes(image_data: bytes, openai_client=None) -> Op
         Dict with { colors, formality, vibes, tone, season, patterns, aesthetic_notes }
         or None on failure
     """
-    if openai_client is None:
-        openai_client = _get_signal_client()
-
     try:
+        if openai_client is None:
+            openai_client = _get_signal_client()
         result = await openai_client.analyze_with_vision_async(
             prompt=SIGNAL_EXTRACTION_PROMPT,
             images=[image_data],

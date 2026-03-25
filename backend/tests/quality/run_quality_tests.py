@@ -16,6 +16,7 @@ Modes:
 """
 import sys
 import os
+import asyncio
 import json
 import time
 import argparse
@@ -98,7 +99,7 @@ def _extract_item_detail(item: dict) -> dict:
     }
 
 
-def run_single_test(prompt_config: dict, user_profile: dict, mode: str) -> dict:
+async def run_single_test(prompt_config: dict, user_profile: dict, mode: str) -> dict:
     """Run a single generation test and capture structured output."""
     from methods.generation import create_outfit
 
@@ -116,7 +117,7 @@ def run_single_test(prompt_config: dict, user_profile: dict, mode: str) -> dict:
     start = time.monotonic()
 
     try:
-        result = create_outfit(
+        result = await create_outfit(
             user_id=TEST_USER_ID,
             user_prompt=prompt,
             user_profile=user_profile,
@@ -242,7 +243,7 @@ def run_single_test(prompt_config: dict, user_profile: dict, mode: str) -> dict:
     return output
 
 
-def run_all_tests(mode: str, test_ids: list = None) -> dict:
+async def run_all_tests(mode: str, test_ids: list = None) -> dict:
     """Run all (or selected) test prompts and aggregate results."""
     user_profile = _build_user_profile(mode)
 
@@ -257,7 +258,7 @@ def run_all_tests(mode: str, test_ids: list = None) -> dict:
 
     results = []
     for prompt_config in prompts:
-        result = run_single_test(prompt_config, user_profile, mode)
+        result = await run_single_test(prompt_config, user_profile, mode)
         results.append(result)
 
     # Aggregate stats
@@ -425,7 +426,7 @@ def main():
         test_ids = [tid.strip() for tid in args.ids.split(",")]
 
     # Run
-    data = run_all_tests(args.mode, test_ids)
+    data = asyncio.run(run_all_tests(args.mode, test_ids))
 
     if not data:
         print("No results generated.")

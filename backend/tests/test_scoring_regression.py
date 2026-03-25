@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import asyncio
 import os
 import time
 from collections import Counter
@@ -281,7 +282,7 @@ TEST_CASES = [
 ]
 
 
-def run_harness():
+async def run_harness():
     results = []
     total_gpt4o_time = 0
     total_mini_time = 0
@@ -293,7 +294,7 @@ def run_harness():
 
         for run in range(3):  # 3 runs per model for majority vote (odd number)
             t0 = time.time()
-            r = score_outfits_batch(
+            r = await score_outfits_batch(
                 tc['candidates'], tc['occasion'], tc['season'], tc['weather'],
                 model="gpt-4o",
             )
@@ -302,7 +303,7 @@ def run_harness():
             gpt4o_results.append(r)
 
             t0 = time.time()
-            r = score_outfits_batch(
+            r = await score_outfits_batch(
                 tc['candidates'], tc['occasion'], tc['season'], tc['weather'],
                 model="gpt-4o-mini",
             )
@@ -397,9 +398,9 @@ def run_harness():
 
 
 @live
-def test_scoring_regression_winner_agreement():
+async def test_scoring_regression_winner_agreement():
     """gpt-4o vs gpt-4o-mini must agree on >= 85% of winners."""
-    results = run_harness()
+    results = await run_harness()
     agreed_count = sum(1 for r in results if r['agreed'])
     total = len(results)
     pct = agreed_count / total * 100
@@ -412,4 +413,4 @@ def test_scoring_regression_winner_agreement():
 if __name__ == '__main__':
     print("Call #2 Scoring Regression: gpt-4o vs gpt-4o-mini")
     print("=" * 60)
-    run_harness()
+    asyncio.run(run_harness())

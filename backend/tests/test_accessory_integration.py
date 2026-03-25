@@ -16,6 +16,7 @@ Produces a detailed markdown report at tests/outfit_quality_report.md
 
 import sys
 import os
+import asyncio
 import json
 import time
 import logging
@@ -385,7 +386,7 @@ class ScenarioResult:
     coherence_score: float = 0.0
 
 
-def run_scenario(scenario: Scenario) -> ScenarioResult:
+async def run_scenario(scenario: Scenario) -> ScenarioResult:
     """Run a single scenario through create_outfit and analyze results."""
     result = ScenarioResult(scenario=scenario, success=False)
 
@@ -397,7 +398,7 @@ def run_scenario(scenario: Scenario) -> ScenarioResult:
     start = time.time()
 
     try:
-        outfit = create_outfit(
+        outfit = await create_outfit(
             user_id=MOCK_CLOSET_USER_ID,
             user_prompt=scenario.prompt,
             user_profile=user_profile,
@@ -837,7 +838,7 @@ def generate_report(results: List[ScenarioResult]) -> str:
 
 # ── Main ───────────────────────────────────────────────────────────────────
 
-def main():
+async def main():
     print("=" * 70)
     print("OUTFIT GENERATION QUALITY TEST SUITE")
     print(f"Scenarios: {len(SCENARIOS)} | Mock Closet: {MOCK_CLOSET_USER_ID}")
@@ -847,7 +848,7 @@ def main():
     results = []
     for i, scenario in enumerate(SCENARIOS, 1):
         print(f"[{i}/{len(SCENARIOS)}] {scenario.name}")
-        result = run_scenario(scenario)
+        result = await run_scenario(scenario)
         results.append(result)
         print()
 
@@ -877,4 +878,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
