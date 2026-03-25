@@ -23,7 +23,7 @@ backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
 from methods.retrieval import get_items_by_ids, get_item_by_id, get_matching_items
-from services.llm import OpenAIClient
+from services.llm import OpenAIClient, get_openai_client
 from api.schemas import normalize_outfit_reasoning
 
 # Import structural scoring from generation module (lazy to avoid circular imports)
@@ -54,18 +54,13 @@ def _load_env():
 # Load environment on module import
 _load_env()
 
-# Lazy-loaded OpenAI client
-_openai_client = None
-
 # Prompt cache to avoid repeated disk reads
 _prompt_cache = {}
 
+
 def _get_openai_client():
-    """Get or create OpenAI client"""
-    global _openai_client
-    if _openai_client is None:
-        _openai_client = OpenAIClient(model="gpt-4o-mini")
-    return _openai_client
+    """Get cached OpenAI client for rating (gpt-4o-mini)."""
+    return get_openai_client(model="gpt-4o-mini")
 
 
 def _default_structured_fields() -> Dict:

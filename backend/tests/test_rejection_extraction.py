@@ -372,7 +372,7 @@ async def test_log_voice_outcome_fires_extraction_for_rejection_with_reason():
     ctrl._get_rejection_context = MiraController._get_rejection_context.__get__(ctrl)
     ctrl._extract_and_store_rejection = AsyncMock()
 
-    with patch('controller.mira_controller.asyncio') as mock_asyncio:
+    with patch('controller.taste_context.asyncio') as mock_asyncio:
         mock_asyncio.create_task = MagicMock()
         await MiraController._log_voice_outcome(
             ctrl, "outfit-123", "rejected", "that's way too formal"
@@ -396,7 +396,7 @@ async def test_log_voice_outcome_skips_extraction_for_bare_pass():
     ctrl.state = MagicMock()
     ctrl.state.last_suggested_outfit = None
 
-    with patch('controller.mira_controller.asyncio') as mock_asyncio:
+    with patch('controller.taste_context.asyncio') as mock_asyncio:
         mock_asyncio.create_task = MagicMock()
         await MiraController._log_voice_outcome(
             ctrl, "outfit-123", "rejected", "pass"
@@ -420,7 +420,7 @@ async def test_log_voice_outcome_skips_db_for_generated_outfits():
     ctrl._get_rejection_context = MiraController._get_rejection_context.__get__(ctrl)
     ctrl._extract_and_store_rejection = AsyncMock()
 
-    with patch('controller.mira_controller.asyncio') as mock_asyncio:
+    with patch('controller.taste_context.asyncio') as mock_asyncio:
         mock_asyncio.create_task = MagicMock()
         await MiraController._log_voice_outcome(
             ctrl, "generated_abc123", "rejected", "too formal"
