@@ -28,7 +28,6 @@ from api.models import ScheduledOutfitModel, UserModel
 from services.storage.closet_db import ClosetDatabase
 from methods.generation import create_outfit, suggest_complementary_items, USE_STYLING_PROFILE
 from services.styling_profile import load_styling_profile
-from methods.rating import score_outfit_from_items
 from methods.visualization import visualize_outfit
 
 logger = logging.getLogger(__name__)

@@ -10,7 +10,6 @@ import asyncio
 from typing import List, Dict, Optional, Any, Tuple
 
 import os
-_SLOT_FETCH_CONCURRENCY = 5  # Cap concurrent DB-hitting threads for slot fetching
 import itertools
 from pathlib import Path
 import sys
@@ -21,7 +20,6 @@ backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
 from methods.retrieval import get_matching_items, get_semantic_candidates, get_item_by_id, get_closet_items, get_user_outfits, count_active_items
-from methods.rating import score_outfit_from_items
 from services.llm import OpenAIClient
 from services.computer_vision import tones_compatible, load_fashionclip_model, generate_text_embedding
 from services.styling_profile.scoring import (
@@ -650,6 +648,9 @@ _BATCH_TOKENS_PER_CANDIDATE = int(os.getenv('BATCH_TOKENS_PER_CANDIDATE', '200')
 
 # --- LLM scoring timeout (seconds) ---
 _LLM_SCORING_TIMEOUT = float(os.getenv('LLM_SCORING_TIMEOUT', '8.0'))
+
+# --- Concurrency cap for DB-hitting slot fetch threads ---
+_SLOT_FETCH_CONCURRENCY = 5
 
 # --- Semantic retrieval toggle ---
 # CLIP retrieval already fetches visually similar items per slot. The semantic query adds
