@@ -1488,14 +1488,20 @@ async def analyze_and_add_items(
         # Convert to numpy array (RGB)
         nparr = np.frombuffer(image_data, np.uint8)
         frame_bgr = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-        
+
         if frame_bgr is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Could not decode image",
-                headers={"X-Error-Code": "IMAGE_DECODE_ERROR"}
-            )
-        
+            # cv2 can't decode this format — try PIL (handles HEIC, WebP, etc.)
+            try:
+                from PIL import Image as PILImage
+                pil_img = PILImage.open(io.BytesIO(image_data)).convert('RGB')
+                frame_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+            except Exception:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Could not decode image",
+                    headers={"X-Error-Code": "IMAGE_DECODE_ERROR"}
+                )
+
         # Convert BGR to RGB for processing
         frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         
