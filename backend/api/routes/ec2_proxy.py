@@ -39,14 +39,18 @@ _EXACT_ROUTES = {
     "/bridge/swap-item",
 }
 
-# Prefix-based routes (e.g. /conversation/{id}/message)
-_PREFIX_ROUTES = (
-    "/conversation/",
-)
+# Prefix-based routes — only conversation message sends need ML
+# (start, history, and GET endpoints are lightweight DB/OpenAI calls)
+_PREFIX_ROUTES = ()
+
+def _is_conversation_message(path: str) -> bool:
+    """Match /conversation/{id}/message but not /conversation/start or /conversation/history."""
+    parts = path.strip("/").split("/")
+    return len(parts) == 3 and parts[0] == "conversation" and parts[2] == "message"
 
 
 def is_proxied_route(path: str) -> bool:
-    return path in _EXACT_ROUTES or path.startswith(_PREFIX_ROUTES)
+    return path in _EXACT_ROUTES or _is_conversation_message(path)
 
 
 def is_proxy_enabled() -> bool:
