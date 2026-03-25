@@ -411,13 +411,21 @@ export function LiveScreen() {
   const handlePickFromGallery = useCallback(async () => {
     if (!addMode.canCapture) return;
     try {
-      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+      const remaining = addMode.remainingSlots;
+      if (remaining <= 0) return;
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+        allowsMultipleSelection: true,
+        selectionLimit: remaining,
+      });
       if (result.canceled) return;
-      const asset = result.assets?.[0];
-      if (!asset?.uri) return;
-      addMode.addPhoto(asset.uri);
+      const assets = result.assets ?? [];
+      for (const asset of assets) {
+        if (asset?.uri) addMode.addPhoto(asset.uri);
+      }
     } catch { setChatError('Could not open photo library — check permissions'); }
-  }, [addMode.canCapture, addMode.addPhoto, setChatError]);
+  }, [addMode.canCapture, addMode.remainingSlots, addMode.addPhoto, setChatError]);
 
   const handleChatAttach = useCallback(async () => {
     try {

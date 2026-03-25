@@ -83,6 +83,7 @@ function getGradeTier(score: number): 'good' | 'okay' | 'poor' {
 export interface UseAddModeReturn {
   photos: CapturedPhoto[];
   canCapture: boolean;
+  remainingSlots: number;
   addPhoto: (uri: string) => void;
   addPhotoFromBase64: (base64Image: string, originalBase64?: string, captureId?: string, metadata?: { embedding?: number[]; category?: string }) => void;
   updateOriginal: (captureId: string, originalBase64: string) => void;
@@ -474,6 +475,7 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
   return {
     photos,
     canCapture,
+    remainingSlots: MAX_PHOTOS - manualPhotoCount,
     addPhoto,
     addPhotoFromBase64,
     updateOriginal,
