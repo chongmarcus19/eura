@@ -138,11 +138,21 @@ class ClosetDatabase:
             yield conn
             conn.commit()
         except Exception as e:
-            conn.rollback()
+            try:
+                conn.rollback()
+            except Exception:
+                pass  # Connection already dead — discard it below
             raise e
         finally:
-            _conn_last_used[id(conn)] = time.monotonic()
-            pool.putconn(conn)
+            if conn.closed:
+                _conn_last_used.pop(id(conn), None)
+                try:
+                    pool.putconn(conn, close=True)
+                except Exception:
+                    pass
+            else:
+                _conn_last_used[id(conn)] = time.monotonic()
+                pool.putconn(conn)
     
     # ==================== USER OPERATIONS ====================
     
