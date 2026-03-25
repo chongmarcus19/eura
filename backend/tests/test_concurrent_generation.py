@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import concurrent.futures
+import asyncio
 import os
 import time
 
@@ -28,33 +28,31 @@ live = pytest.mark.skipif(
 )
 
 
-def run_one(prompt):
+async def run_one(prompt):
     t0 = time.time()
-    r = create_outfit(user_id=USER_ID, user_prompt=prompt, user_profile={})
+    r = await create_outfit(user_id=USER_ID, user_prompt=prompt, user_profile={})
     elapsed = time.time() - t0
     ok = isinstance(r, dict) and 'error' not in r
     return prompt, elapsed, ok
 
 
-def run_round(round_num):
+async def run_round(round_num):
     print(f"\n--- Round {round_num} ---")
+    results = await asyncio.gather(*[run_one(p) for p in PROMPTS])
     times = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        futures = [pool.submit(run_one, p) for p in PROMPTS]
-        for f in concurrent.futures.as_completed(futures):
-            prompt, elapsed, ok = f.result()
-            times.append(elapsed)
-            status = 'OK' if ok else 'FAIL'
-            print(f"  [{status}] {prompt:30s} {elapsed:.1f}s")
+    for prompt, elapsed, ok in results:
+        times.append(elapsed)
+        status = 'OK' if ok else 'FAIL'
+        print(f"  [{status}] {prompt:30s} {elapsed:.1f}s")
     return times
 
 
 @live
-def test_concurrent_generation_degradation():
+async def test_concurrent_generation_degradation():
     """3 concurrent generations x 3 rounds — checks degradation stays < 2x baseline."""
     all_times = []
     for r in range(1, NUM_ROUNDS + 1):
-        round_times = run_round(r)
+        round_times = await run_round(r)
         all_times.extend(round_times)
 
     avg = sum(all_times) / len(all_times)
@@ -83,10 +81,15 @@ def test_concurrent_generation_degradation():
 # Standalone runner for manual execution
 if __name__ == '__main__':
     os.environ['RUN_LIVE_TESTS'] = '1'
-    all_times = []
-    for r in range(1, NUM_ROUNDS + 1):
-        round_times = run_round(r)
-        all_times.extend(round_times)
+
+    async def _main():
+        all_times = []
+        for r in range(1, NUM_ROUNDS + 1):
+            round_times = await run_round(r)
+            all_times.extend(round_times)
+        return all_times
+
+    all_times = asyncio.run(_main())
 
     avg = sum(all_times) / len(all_times)
     peak = max(all_times)

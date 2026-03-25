@@ -481,7 +481,7 @@ class OutfitScenarioTester:
             
             # Generate outfit
             logger.info(f"Generating outfit with prompt: '{user_prompt}'")
-            outfit_data = create_outfit(
+            outfit_data = await create_outfit(
                 user_id=self.test_user_id,
                 user_prompt=user_prompt
             )

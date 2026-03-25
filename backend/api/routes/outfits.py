@@ -28,7 +28,6 @@ from api.models import ScheduledOutfitModel, UserModel
 from services.storage.closet_db import ClosetDatabase
 from methods.generation import create_outfit, suggest_complementary_items, USE_STYLING_PROFILE
 from services.styling_profile import load_styling_profile
-from methods.rating import score_outfit_from_items
 from methods.visualization import visualize_outfit
 
 logger = logging.getLogger(__name__)
@@ -1015,18 +1014,13 @@ async def generate_outfit(
                 
                 user_prompt = " ".join(prompt_parts) if prompt_parts else "casual outfit"
                 
-                # Use existing generation method (synchronous, run in thread pool)
-                import asyncio
-                loop = asyncio.get_event_loop()
-                result = await loop.run_in_executor(
-                    None,
-                    lambda: create_outfit(
-                        user_id=current_user["user_id"],
-                        user_prompt=user_prompt,
-                        seed_items=include_ids or [],
-                        top_n_candidates=3,
-                        user_profile=base_profile
-                    )
+                # Generate outfit from prompt
+                result = await create_outfit(
+                    user_id=current_user["user_id"],
+                    user_prompt=user_prompt,
+                    seed_items=include_ids or [],
+                    top_n_candidates=3,
+                    user_profile=base_profile
                 )
                 
                 if result and not result.get('error') and result.get('items'):
