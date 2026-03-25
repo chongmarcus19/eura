@@ -357,10 +357,16 @@ class TestAsyncCVOps:
         """_decode_frame_sync is a static method for thread offloading."""
         from controller.mira_controller import MiraController
 
-        assert isinstance(
-            MiraController.__dict__['_decode_frame_sync'],
-            staticmethod
-        ), "_decode_frame_sync should be @staticmethod"
+        # Check the MRO — the method may live on a mixin class
+        for klass in MiraController.__mro__:
+            if '_decode_frame_sync' in klass.__dict__:
+                assert isinstance(
+                    klass.__dict__['_decode_frame_sync'],
+                    staticmethod
+                ), "_decode_frame_sync should be @staticmethod"
+                break
+        else:
+            raise AssertionError("_decode_frame_sync not found in MRO")
 
     def test_decode_frame_sync_produces_valid_array(self):
         """_decode_frame_sync correctly decodes JPEG bytes to numpy array."""
@@ -514,7 +520,7 @@ class TestDBInsertRetry:
         mock_open.__exit__ = MagicMock(return_value=False)
 
         with patch('builtins.open', return_value=mock_open), \
-             patch('controller.mira_controller.asyncio.sleep', new_callable=AsyncMock) as mock_sleep:
+             patch('controller.image_processing.asyncio.sleep', new_callable=AsyncMock) as mock_sleep:
             result = _run(ctrl.add_item_from_upload(b"\x89PNG_fake"))
 
         # Should have called add_item twice (first fail + retry)

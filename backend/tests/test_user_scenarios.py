@@ -667,14 +667,14 @@ class TestVibeEmbeddingSimilarity:
     def test_different_vibes_returns_zero_without_model(self):
         """Non-identical vibes return 0.0 when embedding model is unavailable."""
         from methods.generation import vibe_embedding_similarity
-        with patch("methods.generation._get_vibe_embeddings", return_value=None):
+        with patch("methods.generation.vibes._get_vibe_embeddings", return_value=None):
             result = vibe_embedding_similarity("preppy", "sporty")
             assert result == 0.0
 
     def test_fallback_returns_zero_when_embeddings_unavailable(self):
         """When embedding model fails to load, should return 0.0 not crash."""
         from methods.generation import vibe_embedding_similarity
-        with patch("methods.generation._get_vibe_embeddings", return_value=None):
+        with patch("methods.generation.vibes._get_vibe_embeddings", return_value=None):
             result = vibe_embedding_similarity("bohemian", "streetwear")
             assert result == 0.0
 
