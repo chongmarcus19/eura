@@ -271,17 +271,10 @@ export function ClosetScreen() {
           onPress: async () => {
             setIsDeletingItem(true);
             try {
-              const result = await closetService.deleteItem(selectedItem.id);
+              await closetService.deleteItem(selectedItem.id);
               setShowItemDetailDialog(false);
               setSelectedItem(null);
               await fetchItems();
-              const outfitCount = result?.affected_outfits ?? 0;
-              Alert.alert(
-                'Success',
-                outfitCount > 0
-                  ? `Item deleted. It was removed from ${outfitCount} outfit${outfitCount > 1 ? 's' : ''}.`
-                  : 'Item deleted successfully'
-              );
             } catch (err: any) {
               console.error('Error deleting item:', err);
               Alert.alert('Error', 'Failed to delete item');
