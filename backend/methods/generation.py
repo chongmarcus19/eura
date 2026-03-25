@@ -4409,7 +4409,8 @@ async def create_outfit(
     # Step 1.4: Load outcome-based item scoring adjustments (wore = boost, rejected = penalty)
     outcome_item_scores = {}
     try:
-        outcome_item_scores = _get_compat_db().get_item_outcome_scores(
+        outcome_item_scores = await asyncio.to_thread(
+            _get_compat_db().get_item_outcome_scores,
             user_id, lookback_days=30, occasion=targets.get('occasion', '')
         )
         if outcome_item_scores:
@@ -4439,12 +4440,12 @@ async def create_outfit(
                        f"(source={anchor_source}, confidence={anchor_confidence:.2f})")
     
     # Step 2: Load FashionCLIP model (cached after first call)
-    model, processor = get_fashionclip_model()
+    model, processor = await asyncio.to_thread(get_fashionclip_model)
     
     # Step 3: Get reference embedding for similarity search
     # Use target vibes/palette to generate text embedding if no seed items
     if seed_items:
-        seed_item = get_item_by_id(seed_items[0], include_embedding=True)
+        seed_item = await asyncio.to_thread(get_item_by_id, seed_items[0], False, True)
         if not seed_item:
             return {'error': 'Seed item not found'}
         reference_embedding = seed_item['image_embedding']
@@ -4460,11 +4461,11 @@ async def create_outfit(
             'Hot': 'light breathable summer'
         }
         weather_modifier = weather_terms.get(weather, '')
-        
+
         context_text = f"{weather_modifier} {' '.join(targets['target_vibes'])} {targets['occasion']} outfit"
         if targets['target_palette']:
             context_text += f" in {', '.join(targets['target_palette'][:2])} colors"
-        reference_embedding = generate_text_embedding(context_text, model, processor)
+        reference_embedding = await asyncio.to_thread(generate_text_embedding, context_text, model, processor)
         if hasattr(reference_embedding, 'tolist'):
             reference_embedding = reference_embedding.tolist()
         logger.info(f"Generated embedding from targets: '{context_text}'")
@@ -4475,7 +4476,7 @@ async def create_outfit(
     resolved_anchor_item_id = None
     resolved_anchor_category = None
     anchor_type = None  # Track the type of anchor selected (statement/base/identity)
-    
+
     if anchor:
         if anchor.get("type") == "item":
             # HARD ANCHOR: Fetch and lock specific item
@@ -5062,234 +5063,239 @@ async def create_outfit(
     # Determine what's "required" to combine (includes feet/shoes as required)
     _all_required_for_cross = _required_slots[:]  # already excludes anchor slot (updated earlier)
 
-    # Cross product required slots → outfit cores
-    import time as _comp_time
-    _comp_start = _comp_time.time()
-    _composition_perf_start = time.monotonic()
-
-    outfit_cores = cross_product_required(
-        required_slots=_all_required_for_cross,
-        layer_candidates=layer_candidates,
-        targets=targets,
-        user_profile=user_profile,
-        max_per_slot=3,
-    )
-    _xprod_elapsed = _comp_time.time() - _comp_start
-
-    # Fallback: if no cores (all required slots empty / user closet very sparse)
-    # build a degenerate core from whatever slots we have
-    if not outfit_cores and layer_candidates:
-        _any_slot = next(iter(layer_candidates))
-        _pool = layer_candidates[_any_slot]
-        if _pool:
-            outfit_cores = [{
-                'items':         [_pool[0]['item_id']],
-                'item_details':  [_pool[0]],
-                'layer_roles':   {_pool[0]['item_id']: _any_slot},
-                'composite_score': _pool[0].get('composite_score', 0.5),
-                'target_scores':  {},
-                '_filled_slots':  [_any_slot],
-                '_missing_slots': [s for s in _all_required_for_cross if s != _any_slot],
-            }]
-
-    # Keep top 10 cores for Phase 2
-    top_cores = outfit_cores[:10]
-
-    # Phase 2: greedy attach suggested + optional slots to each core
-    _attach_slots = [s for s in (_suggested_slots + _optional_slots)
-                     if s not in _locked_layer_slots
-                     and layer_candidates.get(s)
-                     and s not in _all_required_for_cross]
-    _suggested_slots_set = set(_suggested_slots)
-
-    candidate_outfits: List[Dict] = []
-    for core in top_cores:
-        current_items = list(core['item_details'])
-        current_layer_roles = dict(core.get('layer_roles', {}))
-        current_score = core['composite_score']
-
-        # Track which layer_positions are already occupied (to block flex duplicates)
-        _occupied_positions: set = {
-            item.get('layer_position') for item in current_items
-            if item.get('layer_position')
-        }
-
-        for _slot in _attach_slots:
-            # Accent uses absolute-floor inclusion, not delta improvement.
-            # The floor gates entry; the dip tolerance gates harm. Both must pass.
-            # Accent slot bypassed here via absolute-floor logic — do not double-process
-            # with the generic delta path below.
-            if _slot == 'accent' and 'accent' not in _occupied_positions:
-                slot_pool = layer_candidates.get(_slot, [])
-                if slot_pool:
-                    _best_accent = max(slot_pool, key=lambda x: x.get('composite_score', 0))
-                    _accent_comp = _best_accent.get('composite_score', 0)
-                    logger.info(
-                        f"[ACCENT] Pool: {len(slot_pool)} candidates, "
-                        f"best={_accent_comp:.3f} (floor={ACCENT_INCLUSION_FLOOR}), "
-                        f"item={str(_best_accent.get('item_id', '?'))[:8]} "
-                        f"cat={_best_accent.get('category')}/{_best_accent.get('subcategory')} "
-                        f"color={_best_accent.get('color')}"
-                    )
-                    if _accent_comp >= ACCENT_INCLUSION_FLOOR:
-                        trial = current_items + [_best_accent]
-                        trial_result = score_outfit_against_targets(trial, targets, user_profile)
-                        _dip = current_score - trial_result['composite_score']
-                        if trial_result['composite_score'] >= current_score - ACCENT_DIP_TOLERANCE:
-                            current_items.append(_best_accent)
-                            current_layer_roles[_best_accent['item_id']] = 'accent'
-                            current_score = trial_result['composite_score']
-                            _occupied_positions.add('accent')
-                            logger.info(f"[ACCENT] ATTACHED: dip={_dip:.3f} (tolerance={ACCENT_DIP_TOLERANCE})")
-                        else:
-                            logger.info(f"[ACCENT] REJECTED: dip={_dip:.3f} exceeds tolerance={ACCENT_DIP_TOLERANCE}")
-                    else:
-                        logger.info(f"[ACCENT] SKIPPED: best score {_accent_comp:.3f} below floor {ACCENT_INCLUSION_FLOOR}")
-                else:
-                    logger.info(f"[ACCENT] No accent candidates in pool")
-                continue
-
-            # Suggested slots use lower delta (0.01) — weather rules already determined
-            # these are appropriate. Optional slots keep the standard 0.03 bar.
-            _delta = 0.01 if _slot in _suggested_slots_set else PHASE2_ATTACH_MIN_DELTA
-
-            slot_pool = layer_candidates.get(_slot, [])
-            best_addon: Optional[Dict] = None
-            # Use category-specific delta threshold (accessories need higher bar)
-            slot_delta = PHASE2_CATEGORY_DELTAS.get(_slot, _delta)
-            best_addon_score: float = current_score + slot_delta
-            for _addon in slot_pool:
-                # Skip if this item's actual layer_position is already in the outfit
-                # (can happen when flex recovery returns items from an adjacent slot)
-                _addon_pos = _addon.get('layer_position') or _addon.get('_flex_from')
-                if _addon_pos and _addon_pos in _occupied_positions:
-                    continue
-                trial = current_items + [_addon]
-                trial_score = score_outfit_against_targets(trial, targets, user_profile)
-                if trial_score['composite_score'] > best_addon_score:
-                    best_addon = _addon
-                    best_addon_score = trial_score['composite_score']
-            if best_addon:
-                current_items.append(best_addon)
-                current_layer_roles[best_addon['item_id']] = _slot
-                current_score = best_addon_score
-                _addon_pos = best_addon.get('layer_position') or best_addon.get('_flex_from')
-                if _addon_pos:
-                    _occupied_positions.add(_addon_pos)
-
-        # Final outfit: re-score complete set
-        final_score = score_outfit_against_targets(current_items, targets, user_profile)
-        candidate_outfits.append({
-            'items':         [i['item_id'] for i in current_items],
-            'item_details':  current_items,
-            'layer_roles':   current_layer_roles,
-            'target_scores': final_score,
-            'composite_score': final_score['composite_score'],
-            'tones': '+'.join(
-                (i.get('semantic_data') or {}).get('tone', 'neutral')
-                for i in current_items
-            ),
-            '_gap_slots': _gap_slots,
-        })
-
-    _total_comp_elapsed = _comp_time.time() - _comp_start
-    _greedy_elapsed = _total_comp_elapsed - _xprod_elapsed
-    logger.info(
-        f"[COMPOSITION] cross_product={len(outfit_cores)} cores in {_xprod_elapsed:.3f}s "
-        f"greedy+gate={_greedy_elapsed:.3f}s total={_total_comp_elapsed:.3f}s "
-        f"slots={len(_all_required_for_cross)} max_per_slot=3"
-    )
-
-    # --- Full-body (dress/jumpsuit) composition track ---
-    # Builds outfits independently of the separates track and merges into
-    # candidate_outfits so they compete on the same composite_score axis.
-    if layer_candidates.get('full'):
-        # Tights probe: only for Cool/Cold weather
-        _tights_pool: List[Dict] = []
-        if _weather in ('Cool', 'Cold') and layer_candidates.get('bottom'):
-            _tights_pool = [
-                i for i in layer_candidates['bottom']
-                if (i.get('semantic_data') or {}).get('base_type', '')
-                in ('tights', 'stockings', 'leggings')
-            ]
-
-        # 3C: Cross-product dress with top-2 outer × top-2 feet for competitive coverage.
-        # With 3 dresses × 2 outers × 2 feet = 12 candidates (vs. old 3).
-        _top_outers = sorted(
-            layer_candidates.get('outer', []),
-            key=lambda x: x.get('composite_score', 0), reverse=True
-        )[:2] if layer_candidates.get('outer') else [None]
-        _top_feet = sorted(
-            layer_candidates.get('feet', []),
-            key=lambda x: x.get('composite_score', 0), reverse=True
-        )[:2] if layer_candidates.get('feet') else [None]
-        _best_accent = None
-        if layer_candidates.get('accent'):
-            _acc_sorted = sorted(
-                layer_candidates['accent'],
-                key=lambda x: x.get('composite_score', 0), reverse=True
-            )
-            if _acc_sorted and _acc_sorted[0].get('composite_score', 0) >= ACCENT_INCLUSION_FLOOR:
-                _best_accent = _acc_sorted[0]
-
-        for _dress in layer_candidates['full']:
-            for _outer in _top_outers:
-                for _feet in _top_feet:
-                    _dress_items: List[Dict] = [_dress]
-                    _dress_roles: Dict[str, str] = {_dress['item_id']: 'full'}
-
-                    if _outer is not None:
-                        _dress_items.append(_outer)
-                        _dress_roles[_outer['item_id']] = 'outer'
-
-                    # bottom_under: tights/leggings in cool/cold weather
-                    if _tights_pool:
-                        _dress_items.append(_tights_pool[0])
-                        _dress_roles[_tights_pool[0]['item_id']] = 'bottom_under'
-
-                    if _feet is not None:
-                        _dress_items.append(_feet)
-                        _dress_roles[_feet['item_id']] = 'feet'
-
-                    # accent: absolute-floor inclusion
-                    if _best_accent:
-                        _score_with = score_outfit_against_targets(
-                            _dress_items + [_best_accent], targets, user_profile
-                        )
-                        _score_without = score_outfit_against_targets(_dress_items, targets, user_profile)
-                        if _score_with['composite_score'] >= _score_without['composite_score'] - ACCENT_DIP_TOLERANCE:
-                            _dress_items.append(_best_accent)
-                            _dress_roles[_best_accent['item_id']] = 'accent'
-
-                    _dress_final = score_outfit_against_targets(_dress_items, targets, user_profile)
-                    candidate_outfits.append({
-                        'items':           [i['item_id'] for i in _dress_items],
-                        'item_details':    _dress_items,
-                        'layer_roles':     _dress_roles,
-                        'target_scores':   _dress_final,
-                        'composite_score': _dress_final['composite_score'],
-                        'tones': '+'.join(
-                            (i.get('semantic_data') or {}).get('tone', 'neutral')
-                            for i in _dress_items
-                        ),
-                        '_gap_slots':      _gap_slots,
-                        '_outfit_track':   'full',
-                    })
-        logger.info(
-            f"[LAYER:full] Added {len(layer_candidates['full'])} dress outfit(s) "
-            f"to candidate pool"
+    # CPU-heavy: 100-150 scoring calls — offload to thread
+    def _compose_candidates():
+        # Cross product required slots → outfit cores
+        import time as _comp_time
+        _comp_start = _comp_time.time()
+        _composition_perf_start = time.monotonic()
+    
+        outfit_cores = cross_product_required(
+            required_slots=_all_required_for_cross,
+            layer_candidates=layer_candidates,
+            targets=targets,
+            user_profile=user_profile,
+            max_per_slot=3,
         )
+        _xprod_elapsed = _comp_time.time() - _comp_start
+    
+        # Fallback: if no cores (all required slots empty / user closet very sparse)
+        # build a degenerate core from whatever slots we have
+        if not outfit_cores and layer_candidates:
+            _any_slot = next(iter(layer_candidates))
+            _pool = layer_candidates[_any_slot]
+            if _pool:
+                outfit_cores = [{
+                    'items':         [_pool[0]['item_id']],
+                    'item_details':  [_pool[0]],
+                    'layer_roles':   {_pool[0]['item_id']: _any_slot},
+                    'composite_score': _pool[0].get('composite_score', 0.5),
+                    'target_scores':  {},
+                    '_filled_slots':  [_any_slot],
+                    '_missing_slots': [s for s in _all_required_for_cross if s != _any_slot],
+                }]
+    
+        # Keep top 10 cores for Phase 2
+        top_cores = outfit_cores[:10]
+    
+        # Phase 2: greedy attach suggested + optional slots to each core
+        _attach_slots = [s for s in (_suggested_slots + _optional_slots)
+                         if s not in _locked_layer_slots
+                         and layer_candidates.get(s)
+                         and s not in _all_required_for_cross]
+        _suggested_slots_set = set(_suggested_slots)
+    
+        candidate_outfits: List[Dict] = []
+        for core in top_cores:
+            current_items = list(core['item_details'])
+            current_layer_roles = dict(core.get('layer_roles', {}))
+            current_score = core['composite_score']
+    
+            # Track which layer_positions are already occupied (to block flex duplicates)
+            _occupied_positions: set = {
+                item.get('layer_position') for item in current_items
+                if item.get('layer_position')
+            }
+    
+            for _slot in _attach_slots:
+                # Accent uses absolute-floor inclusion, not delta improvement.
+                # The floor gates entry; the dip tolerance gates harm. Both must pass.
+                # Accent slot bypassed here via absolute-floor logic — do not double-process
+                # with the generic delta path below.
+                if _slot == 'accent' and 'accent' not in _occupied_positions:
+                    slot_pool = layer_candidates.get(_slot, [])
+                    if slot_pool:
+                        _best_accent = max(slot_pool, key=lambda x: x.get('composite_score', 0))
+                        _accent_comp = _best_accent.get('composite_score', 0)
+                        logger.info(
+                            f"[ACCENT] Pool: {len(slot_pool)} candidates, "
+                            f"best={_accent_comp:.3f} (floor={ACCENT_INCLUSION_FLOOR}), "
+                            f"item={str(_best_accent.get('item_id', '?'))[:8]} "
+                            f"cat={_best_accent.get('category')}/{_best_accent.get('subcategory')} "
+                            f"color={_best_accent.get('color')}"
+                        )
+                        if _accent_comp >= ACCENT_INCLUSION_FLOOR:
+                            trial = current_items + [_best_accent]
+                            trial_result = score_outfit_against_targets(trial, targets, user_profile)
+                            _dip = current_score - trial_result['composite_score']
+                            if trial_result['composite_score'] >= current_score - ACCENT_DIP_TOLERANCE:
+                                current_items.append(_best_accent)
+                                current_layer_roles[_best_accent['item_id']] = 'accent'
+                                current_score = trial_result['composite_score']
+                                _occupied_positions.add('accent')
+                                logger.info(f"[ACCENT] ATTACHED: dip={_dip:.3f} (tolerance={ACCENT_DIP_TOLERANCE})")
+                            else:
+                                logger.info(f"[ACCENT] REJECTED: dip={_dip:.3f} exceeds tolerance={ACCENT_DIP_TOLERANCE}")
+                        else:
+                            logger.info(f"[ACCENT] SKIPPED: best score {_accent_comp:.3f} below floor {ACCENT_INCLUSION_FLOOR}")
+                    else:
+                        logger.info(f"[ACCENT] No accent candidates in pool")
+                    continue
+    
+                # Suggested slots use lower delta (0.01) — weather rules already determined
+                # these are appropriate. Optional slots keep the standard 0.03 bar.
+                _delta = 0.01 if _slot in _suggested_slots_set else PHASE2_ATTACH_MIN_DELTA
+    
+                slot_pool = layer_candidates.get(_slot, [])
+                best_addon: Optional[Dict] = None
+                # Use category-specific delta threshold (accessories need higher bar)
+                slot_delta = PHASE2_CATEGORY_DELTAS.get(_slot, _delta)
+                best_addon_score: float = current_score + slot_delta
+                for _addon in slot_pool:
+                    # Skip if this item's actual layer_position is already in the outfit
+                    # (can happen when flex recovery returns items from an adjacent slot)
+                    _addon_pos = _addon.get('layer_position') or _addon.get('_flex_from')
+                    if _addon_pos and _addon_pos in _occupied_positions:
+                        continue
+                    trial = current_items + [_addon]
+                    trial_score = score_outfit_against_targets(trial, targets, user_profile)
+                    if trial_score['composite_score'] > best_addon_score:
+                        best_addon = _addon
+                        best_addon_score = trial_score['composite_score']
+                if best_addon:
+                    current_items.append(best_addon)
+                    current_layer_roles[best_addon['item_id']] = _slot
+                    current_score = best_addon_score
+                    _addon_pos = best_addon.get('layer_position') or best_addon.get('_flex_from')
+                    if _addon_pos:
+                        _occupied_positions.add(_addon_pos)
+    
+            # Final outfit: re-score complete set
+            final_score = score_outfit_against_targets(current_items, targets, user_profile)
+            candidate_outfits.append({
+                'items':         [i['item_id'] for i in current_items],
+                'item_details':  current_items,
+                'layer_roles':   current_layer_roles,
+                'target_scores': final_score,
+                'composite_score': final_score['composite_score'],
+                'tones': '+'.join(
+                    (i.get('semantic_data') or {}).get('tone', 'neutral')
+                    for i in current_items
+                ),
+                '_gap_slots': _gap_slots,
+            })
+    
+        _total_comp_elapsed = _comp_time.time() - _comp_start
+        _greedy_elapsed = _total_comp_elapsed - _xprod_elapsed
+        logger.info(
+            f"[COMPOSITION] cross_product={len(outfit_cores)} cores in {_xprod_elapsed:.3f}s "
+            f"greedy+gate={_greedy_elapsed:.3f}s total={_total_comp_elapsed:.3f}s "
+            f"slots={len(_all_required_for_cross)} max_per_slot=3"
+        )
+    
+        # --- Full-body (dress/jumpsuit) composition track ---
+        # Builds outfits independently of the separates track and merges into
+        # candidate_outfits so they compete on the same composite_score axis.
+        if layer_candidates.get('full'):
+            # Tights probe: only for Cool/Cold weather
+            _tights_pool: List[Dict] = []
+            if _weather in ('Cool', 'Cold') and layer_candidates.get('bottom'):
+                _tights_pool = [
+                    i for i in layer_candidates['bottom']
+                    if (i.get('semantic_data') or {}).get('base_type', '')
+                    in ('tights', 'stockings', 'leggings')
+                ]
+    
+            # 3C: Cross-product dress with top-2 outer × top-2 feet for competitive coverage.
+            # With 3 dresses × 2 outers × 2 feet = 12 candidates (vs. old 3).
+            _top_outers = sorted(
+                layer_candidates.get('outer', []),
+                key=lambda x: x.get('composite_score', 0), reverse=True
+            )[:2] if layer_candidates.get('outer') else [None]
+            _top_feet = sorted(
+                layer_candidates.get('feet', []),
+                key=lambda x: x.get('composite_score', 0), reverse=True
+            )[:2] if layer_candidates.get('feet') else [None]
+            _best_accent = None
+            if layer_candidates.get('accent'):
+                _acc_sorted = sorted(
+                    layer_candidates['accent'],
+                    key=lambda x: x.get('composite_score', 0), reverse=True
+                )
+                if _acc_sorted and _acc_sorted[0].get('composite_score', 0) >= ACCENT_INCLUSION_FLOOR:
+                    _best_accent = _acc_sorted[0]
+    
+            for _dress in layer_candidates['full']:
+                for _outer in _top_outers:
+                    for _feet in _top_feet:
+                        _dress_items: List[Dict] = [_dress]
+                        _dress_roles: Dict[str, str] = {_dress['item_id']: 'full'}
+    
+                        if _outer is not None:
+                            _dress_items.append(_outer)
+                            _dress_roles[_outer['item_id']] = 'outer'
+    
+                        # bottom_under: tights/leggings in cool/cold weather
+                        if _tights_pool:
+                            _dress_items.append(_tights_pool[0])
+                            _dress_roles[_tights_pool[0]['item_id']] = 'bottom_under'
+    
+                        if _feet is not None:
+                            _dress_items.append(_feet)
+                            _dress_roles[_feet['item_id']] = 'feet'
+    
+                        # accent: absolute-floor inclusion
+                        if _best_accent:
+                            _score_with = score_outfit_against_targets(
+                                _dress_items + [_best_accent], targets, user_profile
+                            )
+                            _score_without = score_outfit_against_targets(_dress_items, targets, user_profile)
+                            if _score_with['composite_score'] >= _score_without['composite_score'] - ACCENT_DIP_TOLERANCE:
+                                _dress_items.append(_best_accent)
+                                _dress_roles[_best_accent['item_id']] = 'accent'
+    
+                        _dress_final = score_outfit_against_targets(_dress_items, targets, user_profile)
+                        candidate_outfits.append({
+                            'items':           [i['item_id'] for i in _dress_items],
+                            'item_details':    _dress_items,
+                            'layer_roles':     _dress_roles,
+                            'target_scores':   _dress_final,
+                            'composite_score': _dress_final['composite_score'],
+                            'tones': '+'.join(
+                                (i.get('semantic_data') or {}).get('tone', 'neutral')
+                                for i in _dress_items
+                            ),
+                            '_gap_slots':      _gap_slots,
+                            '_outfit_track':   'full',
+                        })
+            logger.info(
+                f"[LAYER:full] Added {len(layer_candidates['full'])} dress outfit(s) "
+                f"to candidate pool"
+            )
+    
+        perf_logger.info(json.dumps({
+            "op": "composition", "user": user_id[:8],
+            "ms": round((time.monotonic() - _composition_perf_start) * 1000, 1),
+        }))
+    
+        logger.info(
+            f"[USER:{user_id[:8]}] {len(candidate_outfits)} layered outfit candidates "
+            f"(weather={_weather}, required={_required_slots}, suggested={_suggested_slots}, "
+            f"gaps={_gap_slots})"
+        )
+        return candidate_outfits
 
-    perf_logger.info(json.dumps({
-        "op": "composition", "user": user_id[:8],
-        "ms": round((time.monotonic() - _composition_perf_start) * 1000, 1),
-    }))
-
-    logger.info(
-        f"[USER:{user_id[:8]}] {len(candidate_outfits)} layered outfit candidates "
-        f"(weather={_weather}, required={_required_slots}, suggested={_suggested_slots}, "
-        f"gaps={_gap_slots})"
-    )
+    candidate_outfits = await asyncio.to_thread(_compose_candidates)
 
     if not candidate_outfits:
         logger.warning("No compatible outfit combinations found")
@@ -5812,11 +5818,11 @@ async def create_outfit_options(
                f"vibes={targets['target_vibes']}")
 
     # Step 2: Load FashionCLIP model (cached)
-    model, processor = get_fashionclip_model()
-    
+    model, processor = await asyncio.to_thread(get_fashionclip_model)
+
     # Step 3: Get reference embedding from targets
     if seed_items:
-        seed_item = get_item_by_id(seed_items[0], include_embedding=True)
+        seed_item = await asyncio.to_thread(get_item_by_id, seed_items[0], False, True)
         if not seed_item:
             return [{'error': 'Seed item not found'}]
         reference_embedding = seed_item['image_embedding']
@@ -5824,10 +5830,10 @@ async def create_outfit_options(
         context_text = f"{' '.join(targets['target_vibes'])} {targets['occasion']} outfit"
         if targets['target_palette']:
             context_text += f" in {', '.join(targets['target_palette'][:2])} colors"
-        reference_embedding = generate_text_embedding(context_text, model, processor)
+        reference_embedding = await asyncio.to_thread(generate_text_embedding, context_text, model, processor)
         if hasattr(reference_embedding, 'tolist'):
             reference_embedding = reference_embedding.tolist()
-    
+
     # Step 4: Get candidate items per layer slot (layer-aware generation)
     from services.clothing_taxonomy import WEATHER_LAYER_RULES as _WLR_OPT
     _opt_weather = targets.get('weather', 'Mild')
@@ -5846,22 +5852,39 @@ async def create_outfit_options(
     exclude_colors   = set(c.lower() for c in filters.get('exclude_colors', [])) if filters else set()
 
     layer_candidates_opt: Dict[str, List[Dict]] = {}
-    for _slot in sorted(_opt_all_slots):
+
+    def _fetch_opt_slot(slot):
         pool = get_candidates_for_layer(
             user_id=user_id,
-            layer_position=_slot,
+            layer_position=slot,
             targets=targets,
             reference_embedding=reference_embedding,
             top_k=items_per_category * 2,
             excluded_item_ids=list(exclude_item_ids),
             user_profile=user_profile,
         )
-        # Apply colour exclusion filter
         if exclude_colors:
             pool = [i for i in pool
                     if i.get('color', '').lower() not in exclude_colors]
         pool.sort(key=lambda x: x.get('composite_score', 0.0), reverse=True)
-        layer_candidates_opt[_slot] = pool[:items_per_category]
+        return slot, pool[:items_per_category]
+
+    _opt_sem = asyncio.Semaphore(_SLOT_FETCH_CONCURRENCY)
+
+    async def _fetch_opt_slot_bounded(slot):
+        async with _opt_sem:
+            return await asyncio.to_thread(_fetch_opt_slot, slot)
+
+    _opt_slot_results = await asyncio.gather(
+        *[_fetch_opt_slot_bounded(s) for s in sorted(_opt_all_slots)],
+        return_exceptions=True,
+    )
+    for _res in _opt_slot_results:
+        if isinstance(_res, Exception):
+            logger.error(f"[SLOT_FETCH_OPT] Slot fetch failed: {_res}")
+            continue
+        _slot, _candidates = _res
+        layer_candidates_opt[_slot] = _candidates
 
     # Handle pick_one slots
     if _opt_pick_one:
@@ -5899,104 +5922,109 @@ async def create_outfit_options(
             f"[GAP_SIGNAL] Options path — required slots with no candidates: {_opt_gap_slots}"
         )
 
-    # Step 5: 2-phase layer-aware composition
-    outfit_cores_opt = cross_product_required(
-        required_slots=_opt_required,
-        layer_candidates=layer_candidates_opt,
-        targets=targets,
-        user_profile=user_profile,
-        max_per_slot=min(3, items_per_category),
-    )
-
-    _attach_opt = [s for s in (_opt_suggested + _opt_optional)
-                   if layer_candidates_opt.get(s) and s not in _opt_required]
-
-    candidate_outfits = []
-    for _core in outfit_cores_opt[:max(num_options * 3, 12)]:
-        _curr_items = list(_core['item_details'])
-        _curr_roles = dict(_core.get('layer_roles', {}))
-        _curr_score = _core['composite_score']
-        _occ_pos: set = {i.get('layer_position') for i in _curr_items if i.get('layer_position')}
-        for _add_slot in _attach_opt:
-            for _addon in layer_candidates_opt.get(_add_slot, []):
-                _addon_pos = _addon.get('layer_position') or _addon.get('_flex_from')
-                if _addon_pos and _addon_pos in _occ_pos:
-                    continue
-                _trial = _curr_items + [_addon]
-                _ts = score_outfit_against_targets(_trial, targets, user_profile)
-                if _ts['composite_score'] > _curr_score:
-                    _curr_items.append(_addon)
-                    _curr_roles[_addon['item_id']] = _add_slot
-                    _curr_score = _ts['composite_score']
-                    if _addon_pos:
-                        _occ_pos.add(_addon_pos)
-                    break  # one best addon per slot
-
-        _final_score = score_outfit_against_targets(_curr_items, targets, user_profile)
-        if _final_score['coherence_score'] < 0.5:
-            continue
-        candidate_outfits.append({
-            'items':         [i['item_id'] for i in _curr_items],
-            'item_details':  _curr_items,
-            'layer_roles':   _curr_roles,
-            'target_scores': _final_score,
-            'composite_score': _final_score['composite_score'],
-            'tones': '+'.join(
-                (i.get('semantic_data') or {}).get('tone', 'neutral') for i in _curr_items
-            ),
-        })
-
-    # --- Full-body (dress/jumpsuit) composition track (options path) ---
-    if layer_candidates_opt.get('full'):
-        _tights_pool_opt: List[Dict] = []
-        if _opt_weather in ('Cool', 'Cold') and layer_candidates_opt.get('bottom'):
-            _tights_pool_opt = [
-                i for i in layer_candidates_opt['bottom']
-                if (i.get('semantic_data') or {}).get('base_type', '')
-                in ('tights', 'stockings', 'leggings')
-            ]
-
-        for _dress_opt in layer_candidates_opt['full']:
-            _do_items: List[Dict] = [_dress_opt]
-            _do_roles: Dict[str, str] = {_dress_opt['item_id']: 'full'}
-
-            if layer_candidates_opt.get('outer'):
-                _do_outer = max(
-                    layer_candidates_opt['outer'], key=lambda x: x.get('composite_score', 0)
-                )
-                _do_items.append(_do_outer)
-                _do_roles[_do_outer['item_id']] = 'outer'
-
-            if _tights_pool_opt:
-                _do_items.append(_tights_pool_opt[0])
-                _do_roles[_tights_pool_opt[0]['item_id']] = 'bottom_under'
-
-            if layer_candidates_opt.get('feet'):
-                _do_feet = max(
-                    layer_candidates_opt['feet'], key=lambda x: x.get('composite_score', 0)
-                )
-                _do_items.append(_do_feet)
-                _do_roles[_do_feet['item_id']] = 'feet'
-
-            _do_final = score_outfit_against_targets(_do_items, targets, user_profile)
-            if _do_final['coherence_score'] < 0.5:
+    # CPU-heavy composition — offload to thread
+    def _compose_opt_candidates():
+        # Step 5: 2-phase layer-aware composition
+        outfit_cores_opt = cross_product_required(
+            required_slots=_opt_required,
+            layer_candidates=layer_candidates_opt,
+            targets=targets,
+            user_profile=user_profile,
+            max_per_slot=min(3, items_per_category),
+        )
+    
+        _attach_opt = [s for s in (_opt_suggested + _opt_optional)
+                       if layer_candidates_opt.get(s) and s not in _opt_required]
+    
+        candidate_outfits = []
+        for _core in outfit_cores_opt[:max(num_options * 3, 12)]:
+            _curr_items = list(_core['item_details'])
+            _curr_roles = dict(_core.get('layer_roles', {}))
+            _curr_score = _core['composite_score']
+            _occ_pos: set = {i.get('layer_position') for i in _curr_items if i.get('layer_position')}
+            for _add_slot in _attach_opt:
+                for _addon in layer_candidates_opt.get(_add_slot, []):
+                    _addon_pos = _addon.get('layer_position') or _addon.get('_flex_from')
+                    if _addon_pos and _addon_pos in _occ_pos:
+                        continue
+                    _trial = _curr_items + [_addon]
+                    _ts = score_outfit_against_targets(_trial, targets, user_profile)
+                    if _ts['composite_score'] > _curr_score:
+                        _curr_items.append(_addon)
+                        _curr_roles[_addon['item_id']] = _add_slot
+                        _curr_score = _ts['composite_score']
+                        if _addon_pos:
+                            _occ_pos.add(_addon_pos)
+                        break  # one best addon per slot
+    
+            _final_score = score_outfit_against_targets(_curr_items, targets, user_profile)
+            if _final_score['coherence_score'] < 0.5:
                 continue
             candidate_outfits.append({
-                'items':           [i['item_id'] for i in _do_items],
-                'item_details':    _do_items,
-                'layer_roles':     _do_roles,
-                'target_scores':   _do_final,
-                'composite_score': _do_final['composite_score'],
+                'items':         [i['item_id'] for i in _curr_items],
+                'item_details':  _curr_items,
+                'layer_roles':   _curr_roles,
+                'target_scores': _final_score,
+                'composite_score': _final_score['composite_score'],
                 'tones': '+'.join(
-                    (i.get('semantic_data') or {}).get('tone', 'neutral') for i in _do_items
+                    (i.get('semantic_data') or {}).get('tone', 'neutral') for i in _curr_items
                 ),
-                '_outfit_track': 'full',
             })
+    
+        # --- Full-body (dress/jumpsuit) composition track (options path) ---
+        if layer_candidates_opt.get('full'):
+            _tights_pool_opt: List[Dict] = []
+            if _opt_weather in ('Cool', 'Cold') and layer_candidates_opt.get('bottom'):
+                _tights_pool_opt = [
+                    i for i in layer_candidates_opt['bottom']
+                    if (i.get('semantic_data') or {}).get('base_type', '')
+                    in ('tights', 'stockings', 'leggings')
+                ]
+    
+            for _dress_opt in layer_candidates_opt['full']:
+                _do_items: List[Dict] = [_dress_opt]
+                _do_roles: Dict[str, str] = {_dress_opt['item_id']: 'full'}
+    
+                if layer_candidates_opt.get('outer'):
+                    _do_outer = max(
+                        layer_candidates_opt['outer'], key=lambda x: x.get('composite_score', 0)
+                    )
+                    _do_items.append(_do_outer)
+                    _do_roles[_do_outer['item_id']] = 'outer'
+    
+                if _tights_pool_opt:
+                    _do_items.append(_tights_pool_opt[0])
+                    _do_roles[_tights_pool_opt[0]['item_id']] = 'bottom_under'
+    
+                if layer_candidates_opt.get('feet'):
+                    _do_feet = max(
+                        layer_candidates_opt['feet'], key=lambda x: x.get('composite_score', 0)
+                    )
+                    _do_items.append(_do_feet)
+                    _do_roles[_do_feet['item_id']] = 'feet'
+    
+                _do_final = score_outfit_against_targets(_do_items, targets, user_profile)
+                if _do_final['coherence_score'] < 0.5:
+                    continue
+                candidate_outfits.append({
+                    'items':           [i['item_id'] for i in _do_items],
+                    'item_details':    _do_items,
+                    'layer_roles':     _do_roles,
+                    'target_scores':   _do_final,
+                    'composite_score': _do_final['composite_score'],
+                    'tones': '+'.join(
+                        (i.get('semantic_data') or {}).get('tone', 'neutral') for i in _do_items
+                    ),
+                    '_outfit_track': 'full',
+                })
+    
+        logger.info(
+            f"[USER:{user_id[:8]}] {len(candidate_outfits)} layered outfit options "
+            f"(weather={_opt_weather}, required={_opt_required})"
+        )
+        return candidate_outfits
 
-    logger.info(
-        f"[USER:{user_id[:8]}] {len(candidate_outfits)} layered outfit options "
-        f"(weather={_opt_weather}, required={_opt_required})"
-    )
+    candidate_outfits = await asyncio.to_thread(_compose_opt_candidates)
 
     if not candidate_outfits:
         logger.warning("No compatible outfit combinations found")
