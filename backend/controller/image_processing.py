@@ -23,6 +23,7 @@ from services.computer_vision import (
     generate_text_embedding,
 )
 from utils.config import get_cv_config, CV_NONWORN_MODEL
+from controller.constants import JEWELRY_TYPES, ALLOWED_CATEGORIES, EXCLUDED_BASE_TYPES
 
 logger = logging.getLogger(__name__)
 
@@ -183,7 +184,6 @@ class ImageProcessingMixin:
             # Step 2: Route to appropriate pipeline (using pre-computed data)
             # Jewelry: handheld/laid_flat only (CLIPSeg). Worn jewelry silently ignored.
             # Hats: FASHN handles both worn and handheld (dedicated FASHN_HAT class).
-            JEWELRY_TYPES = {'necklace', 'rings', 'bracelet', 'watch', 'jewelry', 'earrings', 'ring', 'chain'}
             detected_types = {item.get('base_type', '').lower() for item in batched_analysis.get('items_detected', [])}
             is_jewelry_only = detected_types and detected_types.issubset(JEWELRY_TYPES)
 
@@ -219,9 +219,6 @@ class ImageProcessingMixin:
                 }
 
             # Step 3: Save ALL items (for worn items, this includes top + pants)
-            # Filter: Only allow tops, pants/bottoms, shoes, and accessories (hats, jewelry)
-            ALLOWED_CATEGORIES = {'top', 'pants', 'shoes', 'accessories'}
-            EXCLUDED_BASE_TYPES = {'bag', 'tights', 'clothing item', 'accessory', 'scarf', 'belt'}
 
             from PIL import Image
             import io

@@ -15,6 +15,8 @@ from controller.response_formatter import (
     format_error_response,
 )
 from controller.session_state import ConversationFlow
+from controller.constants import CATEGORY_KEYWORDS
+from controller.handlers import attach_display_images
 from methods.generation import suggest_complementary_items
 from methods.retrieval import get_item_by_id, get_closet_items, get_matching_items
 
@@ -70,14 +72,7 @@ class SelectionHandlersMixin:
             }
 
         # Add images to outfit items
-        outfit_items = outfit.get('items', [])
-        for item in outfit_items:
-            try:
-                image_data = self.db.get_item_display_image(item['item_id'])
-                if image_data:
-                    item['image_base64'] = base64.b64encode(image_data).decode('utf-8')
-            except Exception as e:
-                logger.warning(f"Could not load image for item {item['item_id'][:8]}: {e}")
+        attach_display_images(self.db, outfit.get('items', []))
 
         # Format response
         ordinal = ['first', 'second', 'third', 'fourth', 'fifth'][index] if index < 5 else f"#{index+1}"
@@ -299,20 +294,7 @@ class SelectionHandlersMixin:
         if rejected_category:
             return rejected_category
 
-        category_keywords = {
-            'top': ['shirt', 'top', 'hoodie', 'sweater', 'blouse', 'tee', 't-shirt', 'polo'],
-            'pants': ['pants', 'jeans', 'trousers', 'shorts', 'bottoms', 'chinos', 'slacks'],
-            'shoes': ['shoes', 'sneakers', 'boots', 'footwear', 'heels', 'sandals', 'loafers', 'flats'],
-            'dress': ['dress', 'gown', 'romper', 'jumpsuit'],
-            'skirt': ['skirt'],
-            'outerwear': ['coat', 'jacket', 'blazer', 'cardigan', 'parka', 'vest'],
-            'bag': ['bag', 'handbag', 'purse', 'tote', 'clutch', 'backpack', 'sling bag'],
-            'accessories': ['accessory', 'accessories', 'hat', 'cap', 'scarf', 'belt', 'watch',
-                            'jewelry', 'necklace', 'earring', 'bracelet', 'ring', 'tie',
-                            'glasses', 'sunglasses'],
-        }
-
-        for category, keywords in category_keywords.items():
+        for category, keywords in CATEGORY_KEYWORDS.items():
             if any(kw in input_lower for kw in keywords):
                 return category
         return None
@@ -639,17 +621,7 @@ class SelectionHandlersMixin:
                 }
 
             # Add images to suggestions
-            suggestions = result.get('suggestions', [])
-            for item in suggestions:
-                try:
-                    # Fetch display image for frontend (JPG with blurred background)
-                    image_data = self.db.get_item_display_image(item['item_id'])
-                    if image_data:
-                        item['image_base64'] = base64.b64encode(image_data).decode('utf-8')
-                    else:
-                        logger.warning(f"No display image found for suggestion {item['item_id'][:8]}")
-                except Exception as e:
-                    logger.warning(f"Could not load image for suggestion {item['item_id'][:8]}: {e}")
+            attach_display_images(self.db, result.get('suggestions', []))
 
             # Format response
             response_text = format_complementary_response(result)

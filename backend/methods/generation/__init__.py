@@ -76,119 +76,28 @@ def _get_compat_db():
 from utils.perf import PerfTimer, perf_logger
 
 # =============================================================================
-# Re-exports from sub-modules
+# Re-exports from sub-modules (public API + externally-used symbols only)
+# For internal symbols, import directly from the sub-module:
+#   from methods.generation.vibes import _CANONICAL_VIBES
 # =============================================================================
 
-# vibes.py
-from .vibes import (
-    _CANONICAL_VIBES,
-    _VIBE_INCOMPATIBLE,
-    _VIBE_TOO_GENERIC,
-    _get_vibe_embeddings,
-    vibe_embedding_similarity,
-    precompute_vibe_embeddings,
-)
+# Public API
+from .core import create_outfit, create_outfit_options
+from .complementary import suggest_complementary_items
+from .scoring import score_item_against_targets, score_outfit_against_targets, score_outfits_batch
+from .targets import infer_outfit_targets, infer_formality_from_semantics, try_fast_path_targets
+from .anchor import calculate_item_boldness, get_overall_boldness, determine_anchor
+from .vibes import vibe_embedding_similarity
 
-# profiles.py
-from .profiles import (
-    _normalize_occasion,
-    _build_taste_prior,
-    _taste_ledger_to_profile,
-    _EXPLORATION_KEYWORDS,
-    OCCASION_WEIGHT_PROFILES,
-    OCCASION_TO_PROFILE,
-    blend_weight_profiles,
-    get_occasion_weight_profile,
-    _get_preferred_styles_for_occasion,
-    OCCASION_STYLES,
-    weighted_sample,
-    compute_adaptive_half_life,
-    calculate_item_recency_penalty,
-)
+# Used by controller/handlers (semi-public)
+from .profiles import _taste_ledger_to_profile
 
-# targets.py
-from .targets import (
-    FAST_PATH_TARGETS,
-    _LRUCacheTTL,
-    _target_cache,
-    filter_candidates_with_scorecard,
-    infer_formality_from_semantics,
-    infer_vibes_from_semantics,
-    _derive_season_from_temp,
-    try_fast_path_targets,
-    infer_outfit_targets,
-)
-
-# scoring.py
+# Used by tests via `from methods.generation import ...` (backward compat)
+from .vibes import _CANONICAL_VIBES, _VIBE_INCOMPATIBLE, _get_vibe_embeddings, precompute_vibe_embeddings
+from .targets import FAST_PATH_TARGETS, _LRUCacheTTL, _target_cache, filter_candidates_with_scorecard
 from .scoring import (
-    _adaptive_blend,
-    _hard_exclude,
-    SKIP_LLM_SCORING_LIVE,
-    MAX_LLM_SCORING_CANDIDATES,
-    _BATCH_TOKENS_PER_CANDIDATE,
-    _LLM_SCORING_TIMEOUT,
-    _SLOT_FETCH_CONCURRENCY,
-    _USE_SEMANTIC_RETRIEVAL,
-    _ENABLE_SCORECARD_AUDIT,
-    _ENABLE_NEUTRAL_FLOOR,
-    _ENABLE_TONE_ALL_PAIRS,
-    _ENABLE_COLOR_HARMONY_PENALTY,
-    _ENABLE_COHERENCE_REWARDS,
-    get_fashionclip_model,
-    _should_skip_llm_scoring,
-    _apply_deterministic_scores,
-    _try_parse_partial_scores,
-    score_item_against_targets,
-    score_outfit_against_targets,
-    score_outfits_batch,
+    _adaptive_blend, _hard_exclude, _should_skip_llm_scoring,
+    _apply_deterministic_scores, _try_parse_partial_scores,
+    _BATCH_TOKENS_PER_CANDIDATE, _LLM_SCORING_TIMEOUT,
 )
-
-# complementary.py
-from .complementary import (
-    suggest_complementary_items,
-    _get_reference_embedding,
-    _get_candidate_items,
-)
-
-# anchor.py
-from .anchor import (
-    PANTS_PATTERN,
-    UPPER_PATTERN,
-    ACTIVITY_PANTS_OCCASIONS,
-    SOCIAL_UPPER_OCCASIONS,
-    ANCHOR_CONFIDENCE_THRESHOLD,
-    STATEMENT_COLORS,
-    STATEMENT_PATTERNS,
-    STATEMENT_VIBES,
-    BASE_COLORS,
-    BASE_PATTERNS,
-    BASE_VIBES,
-    classify_anchor_type,
-    calculate_item_boldness,
-    get_overall_boldness,
-    calculate_tension_score,
-    determine_anchor_direction,
-    detect_too_many_anchors,
-    _check_explicit_keywords,
-    _fallback_policy,
-    determine_anchor,
-    _infer_preferred_anchor_type,
-    merge_and_score_candidates,
-    get_candidates_for_layer,
-    resolve_pick_one,
-    resolve_anchor_with_layers,
-)
-
-# composition.py
-from .composition import (
-    cross_product_required,
-    get_flex_candidates,
-    _GAP_SLOT_META,
-    build_gaps_detected,
-)
-
-# core.py
-from .core import (
-    create_outfit,
-    create_outfit_options,
-)
+from .profiles import _normalize_occasion

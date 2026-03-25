@@ -16,8 +16,8 @@ from controller.response_formatter import (
 from controller.session_state import ConversationFlow
 from methods.retrieval import get_closet_items, get_matching_items
 from services.clothing_taxonomy import derive_layer_position, classify_clothing_item
-from services.computer_vision import load_fashionclip_model, generate_text_embedding
 from utils.config import CV_NONWORN_MODEL
+from controller.constants import JEWELRY_TYPES, ALLOWED_CATEGORIES, EXCLUDED_BASE_TYPES, CATEGORY_KEYWORDS
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +61,6 @@ class ClosetHandlersMixin:
             # 2. Process based on type (using pre-computed data)
             # Jewelry: handheld/laid_flat only (CLIPSeg). Worn jewelry silently ignored.
             # Hats: FASHN handles both worn and handheld (dedicated FASHN_HAT class).
-            JEWELRY_TYPES = {'necklace', 'rings', 'bracelet', 'watch', 'jewelry', 'earrings', 'ring', 'chain'}
             detected_types = {item.get('base_type', '').lower() for item in batched_analysis.get('items_detected', [])}
             is_jewelry_only = detected_types and detected_types.issubset(JEWELRY_TYPES)
 
@@ -111,9 +110,6 @@ class ClosetHandlersMixin:
                 }
 
             # 3. Save each item to database
-            # Filter: Only allow tops, pants/bottoms, shoes, and accessories (hats, jewelry)
-            ALLOWED_CATEGORIES = {'top', 'pants', 'shoes', 'accessories'}
-            EXCLUDED_BASE_TYPES = {'bag', 'tights', 'clothing item', 'accessory', 'scarf', 'belt'}
 
             saved_items = []
             for i, item in enumerate(processed_items, 1):
@@ -402,6 +398,7 @@ class ClosetHandlersMixin:
         Uses category inference to avoid cross-category mismatches
         (e.g., "navy blazer" matching "navy pants" instead of a jacket).
         """
+        from services.computer_vision import load_fashionclip_model, generate_text_embedding
         results = []
         model, processor = load_fashionclip_model()
 

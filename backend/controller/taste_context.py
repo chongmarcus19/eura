@@ -68,8 +68,8 @@ class TasteContextMixin:
     def _get_cached_user_profile(self) -> Optional[Dict]:
         """Return user profile with style preferences, cached for the session.
 
-        Mirrors _get_taste_context_block pattern — loads once, reused across turns.
-        Profile doesn't change within a session (no user-facing edit flow).
+        Includes dislikes_constraints and taste_profile so generation/rating
+        handlers don't need to re-fetch and enrich separately.
 
         Sync method: first call hits DB (~100ms), subsequent calls return cache.
         Use ensure_user_profile_cached() on the async path to pre-warm before
@@ -82,9 +82,16 @@ class TasteContextMixin:
                 if style_data:
                     user['style_preferences'] = style_data.get('style_preferences', {})
                     user['color_preferences'] = style_data.get('color_preferences', {})
+                    user['dislikes_constraints'] = style_data.get('dislikes_constraints') or {}
                 else:
                     user['style_preferences'] = {}
                     user['color_preferences'] = {}
+                    user['dislikes_constraints'] = {}
+                # Build taste_profile for score_taste_alignment()
+                from methods.generation import _taste_ledger_to_profile
+                tp = _taste_ledger_to_profile(user)
+                if tp:
+                    user['taste_profile'] = tp
             self._user_profile_cache = user
         return self._user_profile_cache
 

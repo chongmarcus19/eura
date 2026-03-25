@@ -6,7 +6,6 @@ Covers single/multi outfit creation, refinement, and fast-refine swap.
 import logging
 import asyncio
 import random
-import base64
 from typing import Dict, List, Optional
 
 import numpy as np
@@ -16,6 +15,8 @@ from controller.response_formatter import (
     format_error_response,
 )
 from controller.session_state import ConversationFlow
+from controller.constants import GENERATION_COMPARISON_KEYWORDS, CATEGORY_KEYWORDS
+from controller.handlers import attach_display_images
 from methods.generation import create_outfit, suggest_complementary_items
 from methods.retrieval import get_closet_items, get_matching_items
 
@@ -86,9 +87,8 @@ class GenerationHandlersMixin:
                         logger.info(f"Seed item matched: {item.get('name')} ({item['item_id'][:8]})")
                         break
 
-            # NEW: Check for comparison/inspiration intent
-            comparison_keywords = ['like this', 'similar to', 'match this', 'inspired by', 'like the', 'from this', 'based on', 'matching']
-            should_use_reference = any(kw in user_input.lower() for kw in comparison_keywords)
+            # Check for comparison/inspiration intent
+            should_use_reference = any(kw in user_input.lower() for kw in GENERATION_COMPARISON_KEYWORDS)
 
             # NEW: Get usable references if requested
             references = None
@@ -104,25 +104,9 @@ class GenerationHandlersMixin:
                 if references:
                     logger.info(f"Using {len(references)} reference(s) for outfit generation")
 
-            # Fetch user profile for personalized scoring
-            user_profile = self.db.get_user(self.user_id)
-            if user_profile:
-                # Add style preferences from user_style_dna table
-                style_data = self.db.get_user_style_preferences(self.user_id)
-                if style_data:
-                    user_profile['style_preferences'] = style_data.get('style_preferences', {})
-                    user_profile['color_preferences'] = style_data.get('color_preferences', {})
-                    user_profile['dislikes_constraints'] = style_data.get('dislikes_constraints') or {}
-                    # 2B: Build taste_profile for score_taste_alignment()
-                    from methods.generation import _taste_ledger_to_profile
-                    _tp = _taste_ledger_to_profile(user_profile)
-                    if _tp:
-                        user_profile['taste_profile'] = _tp
-                else:
-                    user_profile['style_preferences'] = {}
-                    user_profile['color_preferences'] = {}
-                    user_profile['dislikes_constraints'] = {}
-                logger.info(f"Loaded user profile with style prefs: {user_profile.get('style_preferences', {})}")
+            # Fetch user profile (cached for session — includes dislikes + taste_profile)
+            await self._ensure_user_profile_cached()
+            user_profile = self._get_cached_user_profile()
 
             # Check if user has set a fit preference yet (deferred onboarding)
             fit_preference = user_profile.get('style_preferences', {}).get('fit_preference') if user_profile else None
@@ -204,17 +188,7 @@ class GenerationHandlersMixin:
                 }
 
             # Add images to outfit items
-            outfit_items = outfit_result.get('items', [])
-            for item in outfit_items:
-                try:
-                    # Fetch display image for frontend (JPG with blurred background)
-                    image_data = self.db.get_item_display_image(item['item_id'])
-                    if image_data:
-                        item['image_base64'] = base64.b64encode(image_data).decode('utf-8')
-                    else:
-                        logger.warning(f"No display image found for outfit item {item['item_id'][:8]}")
-                except Exception as e:
-                    logger.warning(f"Could not load image for outfit item {item['item_id'][:8]}: {e}")
+            attach_display_images(self.db, outfit_result.get('items', []))
 
             # Format response — count fresh generations (non-rejected) for verbosity
             _fresh_gen_count = sum(1 for h in self.state.generation_history
@@ -439,13 +413,7 @@ class GenerationHandlersMixin:
 
             # Add display images to each outfit
             for outfit in outfits:
-                for item in outfit.get('items', []):
-                    try:
-                        image_data = self.db.get_item_display_image(item['item_id'])
-                        if image_data:
-                            item['image_base64'] = base64.b64encode(image_data).decode('utf-8')
-                    except Exception as e:
-                        logger.warning(f"Image load failed for {item['item_id'][:8]}: {e}")
+                attach_display_images(self.db, outfit.get('items', []))
 
             return outfits
 
@@ -611,18 +579,7 @@ class GenerationHandlersMixin:
             or ("don't change the " in input_lower or "do not change the " in input_lower)
         )
         if current_outfit and has_lock:
-            category_keywords = {
-                'top': ['shirt', 'top', 'hoodie', 'sweater', 'blouse', 'tee'],
-                'pants': ['pants', 'jeans', 'trousers', 'shorts', 'bottoms'],
-                'shoes': ['shoes', 'sneakers', 'boots', 'heels', 'sandals', 'loafers', 'flats'],
-                'dress': ['dress'],
-                'skirt': ['skirt'],
-                'outerwear': ['coat', 'jacket', 'blazer', 'cardigan'],
-                'bag': ['bag', 'handbag', 'purse', 'tote', 'clutch', 'backpack'],
-                'accessories': ['hat', 'cap', 'scarf', 'belt', 'watch', 'jewelry', 'necklace',
-                                'earring', 'sunglasses', 'glasses', 'ring'],
-            }
-            for cat, keywords in category_keywords.items():
+            for cat, keywords in CATEGORY_KEYWORDS.items():
                 if any(kw in input_lower for kw in keywords):
                     for item in current_outfit.get('items', []):
                         if item.get('category') == cat:
@@ -639,13 +596,7 @@ class GenerationHandlersMixin:
         # Fast refinement: adjust targets + swap weakest item from stored candidates
         fast_result = await self._try_fast_refine(params, user_input)
         if fast_result is not None:
-            for item in fast_result.get('items', []):
-                try:
-                    image_data = self.db.get_item_display_image(item['item_id'])
-                    if image_data:
-                        item['image_base64'] = base64.b64encode(image_data).decode('utf-8')
-                except Exception as e:
-                    logger.warning(f"Could not load image for item {item['item_id'][:8]}: {e}")
+            attach_display_images(self.db, fast_result.get('items', []))
 
             _fresh_gen_count = sum(1 for h in self.state.generation_history
                                    if not h.get('rejected'))
@@ -701,24 +652,9 @@ class GenerationHandlersMixin:
             elif formality_adj == 'more_formal':
                 prompt = f"{prompt} (more formal/dressy)"
 
-            # Fetch user profile
-            user_profile = self.db.get_user(self.user_id)
-            if user_profile:
-                # Add style preferences from user_style_dna table
-                style_data = self.db.get_user_style_preferences(self.user_id)
-                if style_data:
-                    user_profile['style_preferences'] = style_data.get('style_preferences', {})
-                    user_profile['color_preferences'] = style_data.get('color_preferences', {})
-                    user_profile['dislikes_constraints'] = style_data.get('dislikes_constraints') or {}
-                    # 2B: Build taste_profile for score_taste_alignment()
-                    from methods.generation import _taste_ledger_to_profile
-                    _tp = _taste_ledger_to_profile(user_profile)
-                    if _tp:
-                        user_profile['taste_profile'] = _tp
-                else:
-                    user_profile['style_preferences'] = {}
-                    user_profile['color_preferences'] = {}
-                    user_profile['dislikes_constraints'] = {}
+            # Fetch user profile (cached for session — includes dislikes + taste_profile)
+            await self._ensure_user_profile_cached()
+            user_profile = self._get_cached_user_profile()
 
             # Use locked items as seeds so they're kept in the new outfit
             seed_items = list(self.state.locked_items) if self.state.locked_items else []
@@ -741,14 +677,7 @@ class GenerationHandlersMixin:
                 }
 
             # Add images to outfit items
-            outfit_items = outfit_result.get('items', [])
-            for item in outfit_items:
-                try:
-                    image_data = self.db.get_item_display_image(item['item_id'])
-                    if image_data:
-                        item['image_base64'] = base64.b64encode(image_data).decode('utf-8')
-                except Exception as e:
-                    logger.warning(f"Could not load image for item {item['item_id'][:8]}: {e}")
+            attach_display_images(self.db, outfit_result.get('items', []))
 
             # Format response with refinement context
             _fresh_gen_count = sum(1 for h in self.state.generation_history
