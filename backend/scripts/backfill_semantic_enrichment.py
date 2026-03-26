@@ -201,7 +201,7 @@ async def main():
         with db.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT item_id, image_data FROM closet_items WHERE item_id = ANY(%s)",
+                "SELECT item_id, image_data FROM closet_items WHERE item_id = ANY(%s::uuid[])",
                 (sparse_ids,)
             )
             image_map = {str(r['item_id']): r['image_data'] for r in cursor.fetchall()}
