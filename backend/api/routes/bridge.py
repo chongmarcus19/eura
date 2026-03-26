@@ -153,7 +153,7 @@ def _get_excluded_ids_for_gender(gender: str) -> List[str]:
     if gender == "both-fluid":
         return []
 
-    target = "men" if gender == "menswear" else "women"
+    target = "male" if gender == "menswear" else "female"
     all_items = db.get_user_items(MOCK_CLOSET_USER_ID)
     excluded = []
     for item in all_items:

@@ -2,6 +2,7 @@
 PostgreSQL database client for Mira closet management.
 Provides CRUD operations for users, closet items, and outfits.
 """
+import os
 import psycopg2
 import psycopg2.pool
 from psycopg2.extras import RealDictCursor, Json
@@ -677,49 +678,57 @@ class ClosetDatabase:
                  item_type: str = None, layer_position: str = None) -> str:
         """
         Add clothing item to user's closet with image and embeddings.
-        
-        Args:
-            compress: If True, compress image before storing (default False for optimized cutouts)
-            compression_quality: JPEG quality 1-100 (default 85)
-        
-        Note:
-            Compression is disabled by default because Mira's segmentation pipeline 
-            produces already-optimized JPEG cutouts. Enable compress=True only if 
-            storing large/unoptimized images (e.g., direct user uploads).
+
+        Images are uploaded to S3 when configured (S3_BUCKET_NAME env var).
+        Only lightweight URL references are stored in the database.
         """
+        import uuid as _uuid
+
+        # Compress image if provided and compression enabled
+        if image_data and compress:
+            original_size = len(image_data)
+            image_data = compress_image(image_data, quality=compression_quality)
+            compressed_size = len(image_data)
+            savings = ((original_size - compressed_size) / original_size) * 100
+            if semantic_data is None:
+                semantic_data = {}
+            semantic_data['compression'] = {
+                'original_bytes': original_size,
+                'compressed_bytes': compressed_size,
+                'savings_percent': round(savings, 1),
+                'quality': compression_quality
+            }
+
+        # Upload images to S3 if configured — store URLs, not bytes
+        image_url = None
+        display_image_url = None
+        item_id = str(_uuid.uuid4())
+        if os.getenv("S3_BUCKET_NAME"):
+            from services.storage.s3_storage import upload_image as s3_upload
+            if image_data:
+                image_url = s3_upload(image_data, user_id, item_id, "original")
+            if display_image_data:
+                display_image_url = s3_upload(display_image_data, user_id, item_id, "display")
+            # Don't store bytes in DB — save disk space
+            image_data = None
+            display_image_data = None
+
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            
-            # Compress image if provided and compression enabled
-            if image_data and compress:
-                original_size = len(image_data)
-                image_data = compress_image(image_data, quality=compression_quality)
-                compressed_size = len(image_data)
-                savings = ((original_size - compressed_size) / original_size) * 100
-                
-                # Add compression info to semantic data
-                if semantic_data is None:
-                    semantic_data = {}
-                semantic_data['compression'] = {
-                    'original_bytes': original_size,
-                    'compressed_bytes': compressed_size,
-                    'savings_percent': round(savings, 1),
-                    'quality': compression_quality
-                }
-            
-            # Convert embeddings to PostgreSQL array format if provided
             img_emb = image_embedding if image_embedding else None
             txt_emb = text_embedding if text_embedding else None
-            
+
             cursor.execute("""
-                INSERT INTO closet_items 
-                (user_id, category, color, style, season, material, 
-                 image_data, display_image_data, image_embedding, text_embedding, semantic_data,
+                INSERT INTO closet_items
+                (item_id, user_id, category, color, style, season, material,
+                 image_data, display_image_data, image_url, display_image_url,
+                 image_embedding, text_embedding, semantic_data,
                  subcategory, formality, item_type, layer_position)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING item_id
-            """, (user_id, category, color, style, season, material,
-                  image_data, display_image_data, img_emb, txt_emb, Json(semantic_data or {}),
+            """, (item_id, user_id, category, color, style, season, material,
+                  image_data, display_image_data, image_url, display_image_url,
+                  img_emb, txt_emb, Json(semantic_data or {}),
                   subcategory, formality, item_type, layer_position))
             return str(cursor.fetchone()['item_id'])
     
@@ -730,7 +739,7 @@ class ClosetDatabase:
         "color, style, season, material, brand, size, semantic_data, "
         "purchase_date, purchase_price, wear_count, last_worn_date, is_favorite, "
         "layer_position, lifecycle_state, is_signature_candidate, signature_confidence, "
-        "signature_source, notes, tags, created_at, updated_at"
+        "signature_source, notes, tags, image_url, display_image_url, created_at, updated_at"
     )
     # Light cols + embeddings, without heavy image BYTEA columns.
     _EMB_COLS = _LIGHT_COLS + ", image_embedding, text_embedding"

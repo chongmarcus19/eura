@@ -180,8 +180,8 @@ def item_to_response(item: Dict, base_url: str = "") -> Dict:
         "material": item.get('material') or semantic_data.get('material'),
         "occasions": semantic_data.get('occasions', []) if isinstance(semantic_data.get('occasions'), list) else [semantic_data.get('occasion', '')] if semantic_data.get('occasion') else [],
         "seasons": [item.get('season')] if item.get('season') else semantic_data.get('seasons', []),
-        "imageUrl": f"{base_url}/closet/items/{item['item_id']}/image?v={int(item['updated_at'].timestamp()) if item.get('updated_at') else 0}",
-        "thumbnailUrl": f"{base_url}/closet/items/{item['item_id']}/thumbnail",
+        "imageUrl": item.get('display_image_url') or f"{base_url}/closet/items/{item['item_id']}/image?v={int(item['updated_at'].timestamp()) if item.get('updated_at') else 0}",
+        "thumbnailUrl": item.get('display_image_url') or f"{base_url}/closet/items/{item['item_id']}/thumbnail",
         "purchaseDate": str(item['purchase_date']) if item.get('purchase_date') else None,
         "purchasePrice": float(item['purchase_price']) if item.get('purchase_price') else None,
         "notes": item.get('notes'),
@@ -409,7 +409,12 @@ async def get_item_image(
             detail="Access denied"
         )
 
-    # Get display image or fallback to regular image
+    # Redirect to S3 if URL available, otherwise serve from DB
+    s3_url = item.get('display_image_url') or item.get('image_url')
+    if s3_url:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url=s3_url, status_code=302)
+
     image_data = db.get_item_display_image(item_id) or db.get_item_image(item_id)
 
     if not image_data:
@@ -418,8 +423,6 @@ async def get_item_image(
             detail="Image not found"
         )
 
-    # Build ETag from item's updated_at timestamp (safe to cache long-term
-    # because image URLs use ?v=timestamp for cache busting)
     updated_at = item.get('updated_at')
     etag = f'"{item_id}-{int(updated_at.timestamp()) if updated_at else 0}"'
 
@@ -448,6 +451,11 @@ async def get_item_thumbnail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
     if str(item['user_id']) != current_user["user_id"]:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    s3_url = item.get('display_image_url') or item.get('image_url')
+    if s3_url:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url=s3_url, status_code=302)
 
     image_data = db.get_item_display_image(item_id) or db.get_item_image(item_id)
     if not image_data:
