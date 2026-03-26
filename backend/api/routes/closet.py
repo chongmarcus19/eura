@@ -6,6 +6,7 @@ Handles CRUD operations for clothing items and image analysis.
 from fastapi import APIRouter, HTTPException, status, Depends, Query, UploadFile, File, Form, Request
 from typing import Dict, Any, Optional, List
 from datetime import datetime, date, timezone
+import asyncio
 import logging
 import base64
 import io
@@ -601,6 +602,12 @@ async def create_item(
     except Exception as e:
         logger.warning(f"Edge computation failed (non-blocking): {e}")
 
+    # Background enrichment — GPT-4V semantic analysis (fire-and-forget).
+    # Fills gaps in user-provided semantic_data (vibes, formality, fit, warmth, etc.)
+    # without overwriting fields the user explicitly supplied.
+    if image_data:
+        asyncio.create_task(_enrich_item_metadata(item_id, image_data, internal_category))
+
     return {
         "success": True,
         "data": item_to_response(item, base_url),
@@ -747,6 +754,12 @@ async def upload_item(
             logger.info(f"Computed {len(edges)} compatibility edges for item {item_id[:8]}")
     except Exception as e:
         logger.warning(f"Edge computation failed (non-blocking): {e}")
+
+    # Background enrichment — GPT-4V semantic analysis (fire-and-forget).
+    # Upload path has minimal semantic_data (color + type only); enrichment fills
+    # vibes, formality, fit, warmth, material, etc.
+    if contents:
+        asyncio.create_task(_enrich_item_metadata(item_id, contents, internal_category))
 
     return {
         "success": True,
@@ -1564,7 +1577,13 @@ async def analyze_and_add_items(
 # =============================================================================
 
 async def _enrich_item_metadata(item_id: str, image_data: bytes, category: str):
-    """Background task: run GPT-4V semantic analysis on a direct-add item."""
+    """Background task: run GPT-4V semantic analysis and merge into existing metadata.
+
+    Merge strategy: enriched fields fill gaps but never overwrite user-provided
+    values (occasions, seasons, tags, description, etc.).  This lets the
+    structured-form path (POST /closet/items) benefit from vision enrichment
+    without losing data the user explicitly supplied.
+    """
     try:
         from services.llm.openai_client import OpenAIClient
         from services.computer_vision.fashion_clip import generate_text_embedding
@@ -1579,38 +1598,62 @@ async def _enrich_item_metadata(item_id: str, image_data: bytes, category: str):
         semantics = result.get('semantics', {})
         description = result.get('description', '')
 
-        # Generate text embedding from description
+        # Generate text embedding from enriched description
         text_embedding = None
         if description:
             text_embedding = generate_text_embedding(description)
 
-        # Update the item with enriched metadata
-        update_fields = {'semantic_data': semantics}
+        # ── Merge: preserve user-provided semantic_data, fill gaps only ──
+        from utils.semantic_utils import merge_semantic_data
+
+        # Narrow read: only fetch semantic_data, tags, user_id — skip image blobs
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT user_id, semantic_data, tags, color, material, formality, subcategory "
+                "FROM closet_items WHERE item_id = %s", (item_id,)
+            )
+            existing_item = cursor.fetchone() or {}
+        existing_sd = existing_item.get('semantic_data') or {}
+
+        merged = merge_semantic_data(semantics, existing_sd)
+
+        update_fields = {'semantic_data': merged}
         if text_embedding is not None:
             update_fields['text_embedding'] = text_embedding.tolist() if hasattr(text_embedding, 'tolist') else text_embedding
 
-        # Also update color/style/material from semantics
-        color = semantics.get('primary_color')
-        style = semantics.get('pattern')
-        material = semantics.get('material')
-        formality = semantics.get('formality', 5)
-
         db.update_item(item_id, **update_fields)
 
-        # Update additional fields via direct SQL
+        # Fix #1: Only update top-level columns when existing value is null/empty.
+        # Prevents enrichment from overwriting user-provided formality/color/material.
         with db.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
                 UPDATE closet_items
-                SET color = COALESCE(%s, color),
-                    style = COALESCE(%s, style),
-                    material = COALESCE(%s, material),
-                    formality = %s,
-                    subcategory = COALESCE(%s, subcategory)
+                SET color = CASE WHEN color IS NULL OR color = '' THEN %s ELSE color END,
+                    style = CASE WHEN style IS NULL OR style = '' THEN %s ELSE style END,
+                    material = CASE WHEN material IS NULL OR material = '' THEN %s ELSE material END,
+                    formality = CASE WHEN formality IS NULL OR formality = 5 THEN %s ELSE formality END,
+                    subcategory = CASE WHEN subcategory IS NULL OR subcategory = '' THEN %s ELSE subcategory END
                 WHERE item_id = %s
-            """, (color, style, material, formality, semantics.get('type'), item_id))
+            """, (
+                semantics.get('primary_color'),
+                semantics.get('pattern'),
+                semantics.get('material'),
+                semantics.get('formality', 5),
+                semantics.get('type'),
+                item_id,
+            ))
 
-        logger.info(f"✅ Enriched item {item_id[:8]} with GPT-4V metadata (color={color}, formality={formality})")
+        # Fix #2: Union semantic-derived tags with existing tags (don't replace)
+        existing_tags = set(existing_item.get('tags') or [])
+        from utils.semantic_utils import tags_from_semantic_data
+        enriched_tags = tags_from_semantic_data(merged)
+        combined_tags = sorted(existing_tags | enriched_tags)
+        if combined_tags:
+            db.update_item_tags(item_id, combined_tags, user_id=existing_item.get('user_id'))
+
+        logger.info(f"Enriched item {item_id[:8]} with GPT-4V metadata (color={semantics.get('primary_color')}, formality={semantics.get('formality')})")
 
     except Exception as e:
         logger.warning(f"Background enrichment failed for {item_id[:8]}: {e}")

@@ -5,6 +5,7 @@ import logging
 import os
 import re as _re
 import asyncio
+from itertools import combinations
 import threading
 from pathlib import Path
 from typing import List, Dict, Optional
@@ -141,6 +142,7 @@ _ENABLE_NEUTRAL_FLOOR = True          # 1D: neutrals score min 0.5 on palette
 _ENABLE_TONE_ALL_PAIRS = True         # 1C: set-based warm/cool check
 _ENABLE_COLOR_HARMONY_PENALTY = True  # 2D: penalize 3+ non-neutral colors
 _ENABLE_COHERENCE_REWARDS = True      # 3B: fitted+wide, tonal, accent bonuses
+_ENABLE_PAIRWISE_COMPATIBILITY = os.getenv('ENABLE_PAIRWISE_COMPATIBILITY', 'true').lower() == 'true'  # 5: per-pair tone, vibe conflict, formality outlier
 
 
 # Global cache for FashionCLIP model (loaded once, reused across all calls)
@@ -816,9 +818,23 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
         coherence_score -= 0.3
 
     tones = [item.get('semantic_data', {}).get('tone', 'neutral') for item in outfit_items]
-    _non_neutral_tones = {t for t in tones if t and t != 'neutral'}
-    if _ENABLE_TONE_ALL_PAIRS and 'warm' in _non_neutral_tones and 'cool' in _non_neutral_tones:
-        coherence_score -= 0.2
+    if _ENABLE_PAIRWISE_COMPATIBILITY:
+        # Per-pair tone check: penalty scales with how many pairs actually clash,
+        # instead of a flat -0.2 when ANY warm+cool coexist. This stops
+        # over-penalizing outfits like rust+camel+navy (1 mild clash, not a problem).
+        _tone_clash_pairs = 0
+        for t1, t2 in combinations(tones, 2):
+            if t1 in ('warm', 'cool') and t2 in ('warm', 'cool') and t1 != t2:
+                _tone_clash_pairs += 1
+        if _tone_clash_pairs > 0:
+            # Scale: 1 clash = -0.08, 2 = -0.16, 3+ = -0.24 (capped)
+            _tone_penalty = min(0.24, _tone_clash_pairs * 0.08)
+            coherence_score -= _tone_penalty
+    else:
+        # Legacy set-based fallback (1C)
+        _non_neutral_tones = {t for t in tones if t and t != 'neutral'}
+        if _ENABLE_TONE_ALL_PAIRS and 'warm' in _non_neutral_tones and 'cool' in _non_neutral_tones:
+            coherence_score -= 0.2
 
     from . import NEUTRAL_COLORS
     _colorful_vibes = {'colorful', 'vibrant', 'bold'}
@@ -886,6 +902,35 @@ def score_outfit_against_targets(outfit_items: List[Dict], targets: Dict, user_p
         bottom_loose = bottom_fit in loose_fits
         if top_loose and bottom_loose:
             coherence_score -= 0.25
+
+    # --- Pairwise compatibility checks (Phase 5) ---
+    if _ENABLE_PAIRWISE_COMPATIBILITY:
+        # Vibe conflict: penalize item pairs whose vibes are known-incompatible.
+        # Reuses the _VIBE_INCOMPATIBLE frozen-set map (32 pairs like sporty↔elegant).
+        def _get_vibes_lower(item):
+            vibes = (item.get('semantic_data') or {}).get('vibes', [])
+            if isinstance(vibes, str):
+                vibes = [vibes]
+            return {v.lower() for v in (vibes or [])}
+
+        _vibe_conflict_count = 0
+        for item_a, item_b in combinations(outfit_items, 2):
+            vibes_a, vibes_b = _get_vibes_lower(item_a), _get_vibes_lower(item_b)
+            if any(frozenset({va, vb}) in _VIBE_INCOMPATIBLE
+                   for va in vibes_a for vb in vibes_b):
+                _vibe_conflict_count += 1
+        if _vibe_conflict_count > 0:
+            _vibe_penalty = min(0.30, _vibe_conflict_count * 0.15)
+            coherence_score -= _vibe_penalty
+
+        # Formality outlier: flag items that clash with >50% of their outfit partners.
+        # Catches [5,5,5,2] where spread=3 doesn't trigger the spread penalty but the
+        # formality-2 item is clearly wrong.
+        for _i, _form_i in enumerate(formalities):
+            _clash_count = sum(1 for _j, _form_j in enumerate(formalities)
+                               if _i != _j and abs(_form_i - _form_j) >= 3)
+            if len(formalities) > 1 and _clash_count > len(formalities) / 2:
+                coherence_score -= 0.10
 
     _statement_count = 0
     for _item in outfit_items:

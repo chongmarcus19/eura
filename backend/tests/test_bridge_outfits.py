@@ -99,7 +99,18 @@ EMPTY_PALETTE = ColorPalette(
 # Test runner
 # ---------------------------------------------------------------------------
 
-db = ClosetDatabase()
+import pytest
+
+try:
+    db = ClosetDatabase()
+    with db.get_connection() as _conn:
+        _conn.cursor().execute("SELECT 1")
+    _DB_AVAILABLE = True
+except Exception:
+    db = None
+    _DB_AVAILABLE = False
+
+requires_db = pytest.mark.skipif(not _DB_AVAILABLE, reason="Database unavailable")
 
 
 def get_item_gender_tag(item_id: str) -> str:
@@ -540,6 +551,7 @@ def print_report(results: List[Dict]):
 # Pytest-compatible test functions
 # ---------------------------------------------------------------------------
 
+@requires_db
 async def test_menswear_no_womens_items():
     """Menswear outfits should never include women-tagged items."""
     for aesthetic in ["streetwear", "minimalist", "classic"]:
@@ -553,6 +565,7 @@ async def test_menswear_no_womens_items():
             )
 
 
+@requires_db
 async def test_womenswear_no_mens_items():
     """Womenswear outfits should never include men-tagged items."""
     for aesthetic in ["minimalist", "classic", "streetwear"]:
@@ -566,6 +579,7 @@ async def test_womenswear_no_mens_items():
             )
 
 
+@requires_db
 async def test_both_fluid_allows_all():
     """Both-fluid outfits can include items from any gender tag."""
     result = await run_single_test("both-fluid", ["minimalist"], SAMPLE_PALETTE)
@@ -573,6 +587,7 @@ async def test_both_fluid_allows_all():
     assert result["violation_count"] == 0, "both-fluid should have no violations"
 
 
+@requires_db
 async def test_empty_palette_still_generates():
     """Outfits should generate even with empty palette (skipped color analysis)."""
     result = await run_single_test("menswear", ["streetwear"], EMPTY_PALETTE)
@@ -581,6 +596,7 @@ async def test_empty_palette_still_generates():
     assert result.get("item_count", 0) >= 2, "Should generate at least 2 items"
 
 
+@requires_db
 async def test_outfit_has_minimum_layers():
     """Each outfit should have at least a top and bottom (or full-body piece)."""
     result = await run_single_test("womenswear", ["classic"], SAMPLE_PALETTE)
@@ -592,6 +608,7 @@ async def test_outfit_has_minimum_layers():
     assert has_top or has_bottom, f"Outfit missing essential layers. Layers: {layers}, Categories: {categories}"
 
 
+@requires_db
 def test_excluded_ids_correctness():
     """Verify that _get_excluded_ids_for_gender returns correct exclusions."""
     men_excluded = set(_get_excluded_ids_for_gender("menswear"))

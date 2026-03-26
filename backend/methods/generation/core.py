@@ -83,7 +83,7 @@ async def create_outfit(
         USE_STYLING_PROFILE, USE_SCORECARD_GENERATION,
         USE_OUTFIT_VARIABILITY, VARIABILITY_LOOKBACK_DAYS,
         PHASE2_ATTACH_MIN_DELTA, PHASE2_CATEGORY_DELTAS,
-        ACCENT_INCLUSION_FLOOR, ACCENT_DIP_TOLERANCE,
+        ACCENT_INCLUSION_FLOOR, ACCENT_DIP_TOLERANCE, _effective_accent_floor,
         FORMAL_OCCASIONS, MAX_TOP_K,
         OUTFIT_SCORING_MODEL,
         get_openai_client, _get_compat_db,
@@ -793,14 +793,15 @@ async def create_outfit(
                     if slot_pool:
                         _best_accent = max(slot_pool, key=lambda x: x.get('composite_score', 0))
                         _accent_comp = _best_accent.get('composite_score', 0)
+                        _floor = _effective_accent_floor(len(slot_pool))
                         logger.info(
                             f"[ACCENT] Pool: {len(slot_pool)} candidates, "
-                            f"best={_accent_comp:.3f} (floor={ACCENT_INCLUSION_FLOOR}), "
+                            f"best={_accent_comp:.3f} (floor={_floor:.2f}), "
                             f"item={str(_best_accent.get('item_id', '?'))[:8]} "
                             f"cat={_best_accent.get('category')}/{_best_accent.get('subcategory')} "
                             f"color={_best_accent.get('color')}"
                         )
-                        if _accent_comp >= ACCENT_INCLUSION_FLOOR:
+                        if _accent_comp >= _floor:
                             trial = current_items + [_best_accent]
                             trial_result = score_outfit_against_targets(trial, targets, user_profile)
                             _dip = current_score - trial_result['composite_score']
@@ -813,7 +814,7 @@ async def create_outfit(
                             else:
                                 logger.info(f"[ACCENT] REJECTED: dip={_dip:.3f} exceeds tolerance={ACCENT_DIP_TOLERANCE}")
                         else:
-                            logger.info(f"[ACCENT] SKIPPED: best score {_accent_comp:.3f} below floor {ACCENT_INCLUSION_FLOOR}")
+                            logger.info(f"[ACCENT] SKIPPED: best score {_accent_comp:.3f} below floor {_floor:.2f}")
                     else:
                         logger.info(f"[ACCENT] No accent candidates in pool")
                     continue
@@ -887,7 +888,8 @@ async def create_outfit(
                     layer_candidates['accent'],
                     key=lambda x: x.get('composite_score', 0), reverse=True
                 )
-                if _acc_sorted and _acc_sorted[0].get('composite_score', 0) >= ACCENT_INCLUSION_FLOOR:
+                _dress_accent_floor = _effective_accent_floor(len(_acc_sorted))
+                if _acc_sorted and _acc_sorted[0].get('composite_score', 0) >= _dress_accent_floor:
                     _best_accent = _acc_sorted[0]
 
             for _dress in layer_candidates['full']:
