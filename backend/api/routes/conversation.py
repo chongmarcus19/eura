@@ -212,6 +212,8 @@ def _backfill_outfit_images(data: Any, user_id: str = None) -> None:
         items_batch = db.get_items_batch(item_ids, include_images=True, user_id=user_id)
         logger.info(f"[TextMode] DB batch returned {len(items_batch)} items for {len(item_ids)} IDs")
 
+        from utils.image_utils import get_image_bytes_from_item
+
         backfilled = 0
         for item in needs_image:
             item_id_str = str(item["item_id"])
@@ -219,12 +221,13 @@ def _backfill_outfit_images(data: Any, user_id: str = None) -> None:
             if not db_item:
                 logger.warning(f"[TextMode] Item {item_id_str[:8]} not found in DB batch")
                 continue
-            img = db_item.get("display_image_data") or db_item.get("image_data")
+            # Prefer S3 URL, fall back to DB blob
+            img = get_image_bytes_from_item(db_item)
             if img:
                 item["image_base64"] = base64.b64encode(img if isinstance(img, bytes) else bytes(img)).decode("utf-8")
                 backfilled += 1
             else:
-                logger.warning(f"[TextMode] Item {item_id_str[:8]} has no image data in DB")
+                logger.warning(f"[TextMode] Item {item_id_str[:8]} has no image data in DB or S3")
 
         logger.info(f"[TextMode] Backfilled {backfilled}/{len(needs_image)} items with images")
     except Exception as e:

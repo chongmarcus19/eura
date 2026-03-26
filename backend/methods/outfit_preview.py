@@ -14,9 +14,15 @@ DETAIL_SIZE = (900, 1200)     # 3:4 ratio, for detail views
 
 def _build_collage_items(items_data: List[dict]) -> List[dict]:
     """Build items list for collage renderer, preferring transparent PNG."""
+    from utils.image_utils import get_image_bytes_from_item
+
     collage_items = []
     for item in items_data:
-        image_data = item.get('image_data') or item.get('display_image_data')
+        # Prefer S3 URL (original transparent PNG), fall back to DB blob
+        image_data = get_image_bytes_from_item(item, prefer_original=True)
+        if not image_data:
+            # Final fallback: check raw DB fields directly
+            image_data = item.get('image_data') or item.get('display_image_data')
         if not image_data:
             logger.warning(f"Item {item.get('item_id')} has no image data, skipping")
             continue

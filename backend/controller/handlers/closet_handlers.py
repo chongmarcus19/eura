@@ -341,10 +341,12 @@ class ClosetHandlersMixin:
                 }
 
             # Encode images as base64
+            from utils.image_utils import get_image_bytes_from_item
+
             for item in items:
                 try:
-                    # Use display image (JPG with blurred background) for frontend
-                    display_image_data = item.get('display_image_data')
+                    # Prefer S3 URL, fall back to DB blob
+                    display_image_data = get_image_bytes_from_item(item)
                     if display_image_data:
                         item['image_base64'] = base64.b64encode(display_image_data).decode('utf-8')
                         # Remove binary data to keep response clean

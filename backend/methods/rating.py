@@ -639,9 +639,14 @@ Instead of "6-point formality spread", say something like "the t-shirt feels mor
             structural_context + "\n\nRespond in JSON format:"
         )
     
-    # Extract images
-    images = [item['image_data'] for item in items if item.get('image_data')]
-    
+    # Extract images — prefer S3 URL, fall back to DB blob
+    from utils.image_utils import get_image_bytes_from_item
+    images = []
+    for item in items:
+        img = get_image_bytes_from_item(item, prefer_original=True) or item.get('image_data')
+        if img:
+            images.append(img)
+
     if not images:
         logger.warning("No images available for items")
         return {
@@ -808,8 +813,9 @@ async def rate_item_for_occasion(
         occasion=occasion
     )
     
-    # Get image
-    image_data = item.get('image_data')
+    # Get image — prefer S3 URL, fall back to DB blob
+    from utils.image_utils import get_image_bytes_from_item
+    image_data = get_image_bytes_from_item(item, prefer_original=True) or item.get('image_data')
     if not image_data:
         logger.warning("No image available for item")
         return {
@@ -818,7 +824,7 @@ async def rate_item_for_occasion(
             'reasoning': "No image available for analysis",
             'suggestions': ""
         }
-    
+
     # Call OpenAI Vision API
     try:
         client = _get_openai_client()
@@ -920,10 +926,11 @@ async def check_compatibility_visual(
         item2=item2_text
     )
     
-    # Get images
-    image1 = item1.get('image_data')
-    image2 = item2.get('image_data')
-    
+    # Get images — prefer S3 URL, fall back to DB blob
+    from utils.image_utils import get_image_bytes_from_item
+    image1 = get_image_bytes_from_item(item1, prefer_original=True) or item1.get('image_data')
+    image2 = get_image_bytes_from_item(item2, prefer_original=True) or item2.get('image_data')
+
     if not image1 or not image2:
         logger.warning("Missing images for one or both items")
         return {

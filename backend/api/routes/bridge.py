@@ -738,7 +738,11 @@ async def visualize_bridge_outfit(
                 continue
 
             # Use raw segmented image (PNG with transparency) for best compositing
-            image_bytes = db.get_item_image(item_id)
+            # Prefer S3 URL, fall back to DB blob
+            from utils.image_utils import get_image_bytes_from_item
+            image_bytes = get_image_bytes_from_item(item, prefer_original=True)
+            if not image_bytes:
+                image_bytes = db.get_item_image(item_id)
             if not image_bytes:
                 image_bytes = db.get_item_display_image(item_id)
             if not image_bytes:

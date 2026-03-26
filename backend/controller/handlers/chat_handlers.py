@@ -277,8 +277,11 @@ Hard-to-pair items: {orphan_desc}.
                 item_descriptions.append(f"{name} \u2014 pairs with {edge_count} items")
 
                 # Encode image for frontend
+                from utils.image_utils import get_image_bytes_from_item
+
                 item_copy = dict(item)
-                display_img = item_copy.get('display_image_data')
+                # Prefer S3 URL, fall back to DB blob
+                display_img = get_image_bytes_from_item(item_copy)
                 if display_img:
                     item_copy['image_base64'] = base64.b64encode(display_img).decode('utf-8')
                     item_copy.pop('display_image_data', None)

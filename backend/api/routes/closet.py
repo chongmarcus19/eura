@@ -978,10 +978,10 @@ async def delete_item(
                              if oid not in {str(o['outfit_id']) for o in affected_outfits[:empty_count]}] if empty_count < len(affected_ids) else affected_ids
             for outfit_id_str in surviving_ids:
                 try:
-                    # Fetch remaining items with images
+                    # Fetch remaining items with images (include S3 URL columns for fallback)
                     cursor.execute(
                         "SELECT ci.item_id, ci.category, ci.subcategory, ci.layer_position, "
-                        "ci.display_image_data, ci.color "
+                        "ci.display_image_data, ci.image_url, ci.display_image_url, ci.color "
                         "FROM outfit_items oi "
                         "JOIN closet_items ci ON ci.item_id = oi.item_id "
                         "WHERE oi.outfit_id = %s",
@@ -990,13 +990,20 @@ async def delete_item(
                     remaining_items = cursor.fetchall()
                     if remaining_items:
                         from methods.outfit_preview import generate_outfit_previews
-                        items_data = [
-                            {'item_id': str(r['item_id']), 'category': r['category'],
-                             'subcategory': r.get('subcategory'), 'layer_position': r.get('layer_position'),
-                             'image_data': bytes(r['display_image_data']) if r.get('display_image_data') else None,
-                             'color': r.get('color')}
-                            for r in remaining_items
-                        ]
+                        from utils.image_utils import get_image_bytes_from_item
+                        items_data = []
+                        for r in remaining_items:
+                            row_dict = dict(r)
+                            # Prefer S3 URL, fall back to DB blob
+                            img = get_image_bytes_from_item(row_dict) or (
+                                bytes(r['display_image_data']) if r.get('display_image_data') else None
+                            )
+                            items_data.append({
+                                'item_id': str(r['item_id']), 'category': r['category'],
+                                'subcategory': r.get('subcategory'), 'layer_position': r.get('layer_position'),
+                                'image_data': img,
+                                'color': r.get('color'),
+                            })
                         previews = generate_outfit_previews(items_data)
                         cursor.execute(
                             "UPDATE outfits SET preview_image = %s, detail_image = %s "

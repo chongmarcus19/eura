@@ -10,6 +10,33 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def get_image_bytes_from_item(item: dict, prefer_original: bool = False) -> Optional[bytes]:
+    """Get image bytes from S3 URL or DB blob.
+
+    Args:
+        item: Dict with item data (from DB query).
+        prefer_original: If True, prefer image_url (transparent PNG) over
+                         display_image_url (JPG with background).
+
+    Returns:
+        Image bytes, or None if unavailable.
+    """
+    if prefer_original:
+        url = item.get('image_url') or item.get('display_image_url')
+    else:
+        url = item.get('display_image_url') or item.get('image_url')
+    if url:
+        try:
+            import requests as _req
+            resp = _req.get(url, timeout=10)
+            resp.raise_for_status()
+            return resp.content
+        except Exception:
+            pass
+    # Fallback to DB blob
+    return item.get('display_image_data') or item.get('image_data')
+
+
 # Category-aware content box config for display image normalization.
 # width/height: fraction of canvas the item should fit within.
 # anchor_y: vertical center placement (0.0=top, 0.5=center, 1.0=bottom).

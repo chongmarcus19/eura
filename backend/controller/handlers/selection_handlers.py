@@ -347,9 +347,10 @@ class SelectionHandlersMixin:
                     'layer_position': replacement.get('layer_position'),
                     'role': 'suggested',
                 }
-                # Add display image if available
-                if replacement.get('display_image_data'):
-                    img_data = replacement['display_image_data']
+                # Add display image if available — prefer S3 URL, fall back to DB blob
+                from utils.image_utils import get_image_bytes_from_item
+                img_data = get_image_bytes_from_item(replacement)
+                if img_data:
                     if isinstance(img_data, (bytes, memoryview)):
                         new_entry['image_base64'] = base64.b64encode(bytes(img_data)).decode('utf-8')
                 updated_items.append(new_entry)
@@ -710,10 +711,13 @@ class SelectionHandlersMixin:
                 verdict = f"I don't have compatibility data for your {item_a_name} and {item_b_name} yet. Try wearing them together and I'll learn!"
 
             # Encode images for frontend
+            from utils.image_utils import get_image_bytes_from_item
+
             items_data = []
             for item in [item_a, item_b]:
                 item_copy = dict(item)
-                display_img = item_copy.get('display_image_data')
+                # Prefer S3 URL, fall back to DB blob
+                display_img = get_image_bytes_from_item(item_copy)
                 if display_img:
                     item_copy['image_base64'] = base64.b64encode(display_img).decode('utf-8')
                     item_copy.pop('display_image_data', None)
