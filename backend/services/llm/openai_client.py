@@ -561,22 +561,47 @@ Respond with ONLY valid JSON:
             '_error': error
         }
     
+    @staticmethod
+    def _normalize_taxonomy_response(raw: Dict) -> Dict:
+        """Map taxonomy prompt keys to the legacy semantic keys used downstream."""
+        return {
+            'type': raw.get('base_type', raw.get('type', 'unknown')),
+            'primary_color': raw.get('color', raw.get('color_primary', raw.get('primary_color', 'unknown'))),
+            'secondary_color': raw.get('color_secondary', raw.get('secondary_color')),
+            'material': raw.get('material', 'unknown'),
+            'pattern': raw.get('pattern', 'unknown'),
+            'fit': raw.get('fit', 'unknown'),
+            'style': raw.get('style', 'unknown'),
+            'feel': raw.get('feel', raw.get('style', 'unknown')),
+            'design_detail': raw.get('design_detail', 'unknown'),
+            'occasion': raw.get('occasion', 'unknown'),
+            'formality': raw.get('formality', 5),
+            'vibes': raw.get('vibes', ['versatile']),
+            'seasonality': raw.get('seasonality', raw.get('season', 'all-season')),
+            'base_type': raw.get('base_type'),
+            'base_category': raw.get('base_category'),
+            'display_name': raw.get('display_name'),
+            'description': raw.get('description', ''),
+            'warmth_rating': raw.get('warmth_rating'),
+            'condition': raw.get('condition'),
+        }
+
     def analyze_clothing_semantics(self, image_path_or_data) -> Dict:
         """
-        Analyze clothing item and extract 10 semantic descriptors
-        
+        Analyze clothing item and extract semantic descriptors.
+
         Args:
             image_path_or_data: Path to image file (str/Path) or raw image bytes
-            
+
         Returns:
             Dict with:
                 - success: bool
-                - semantics: Dict with 10 semantic keys
+                - semantics: Dict with semantic keys
                 - description: Natural language description for text embedding
                 - error: Error message if failed
         """
         # Load prompt template
-        prompt_path = Path(__file__).parent / "prompts" / "analyze_clothing_semantics.txt"
+        prompt_path = Path(__file__).parent / "prompts" / "analyze_clothing_with_taxonomy.txt"
         try:
             with open(prompt_path, 'r') as f:
                 prompt = f.read().strip()
@@ -586,7 +611,7 @@ Respond with ONLY valid JSON:
                 'success': False,
                 'error': f"Prompt template not found: {prompt_path}"
             }
-        
+
         # Load image data
         try:
             if isinstance(image_path_or_data, (str, Path)):
@@ -600,65 +625,44 @@ Respond with ONLY valid JSON:
                 'success': False,
                 'error': f"Failed to load image: {e}"
             }
-        
+
         # Call OpenAI Vision API
         try:
             response = self.analyze_with_vision(
                 prompt=prompt,
                 images=[image_data],
-                max_tokens=300,
-                temperature=0.7,
+                max_tokens=500,
+                temperature=0.3,
                 detail="low",
             )
-            
+
             # Extract semantics from response
             if isinstance(response, dict):
-                if 'type' in response:
-                    # Direct JSON response with semantic keys
-                    semantics = response
+                if 'base_type' in response or 'type' in response:
+                    raw = response
                 elif 'response' in response:
-                    # Wrapped response - try to parse as JSON
                     try:
                         import json
-                        semantics = json.loads(response['response'])
+                        raw = json.loads(response['response'])
                     except (json.JSONDecodeError, TypeError):
-                        semantics = {}
+                        raw = {}
                 else:
-                    semantics = {}
+                    raw = {}
             else:
-                semantics = {}
-            
-            # Validate we got the expected keys
-            expected_keys = ['type', 'primary_color', 'secondary_color', 'material', 
-                           'pattern', 'fit', 'style', 'feel', 'design_detail', 'occasion',
-                           'formality', 'vibes', 'seasonality']
-            
-            if not all(key in semantics for key in expected_keys):
-                logger.warning("Response missing some semantic keys")
-                # Fill in missing keys with defaults
-                for key in expected_keys:
-                    if key not in semantics:
-                        if key == 'formality':
-                            semantics[key] = 5  # Default middle formality
-                        elif key == 'vibes':
-                            semantics[key] = ['versatile']  # Default neutral vibes
-                        elif key == 'seasonality':
-                            semantics[key] = 'all-season'  # Default all-season
-                        else:
-                            semantics[key] = 'unknown'
-            
-            description = self._build_semantics_description(semantics)
-            
+                raw = {}
+
+            semantics = self._normalize_taxonomy_response(raw)
+            description = semantics.get('description') or self._build_semantics_description(semantics)
+
             # Extract color tone using computer vision
             try:
                 from services.computer_vision import get_color_tone
                 tone = get_color_tone(image_data)
                 semantics['tone'] = tone
-                logger.info(f"Color tone extracted: {tone}")
             except Exception as e:
                 logger.warning(f"Failed to extract color tone: {e}")
-                semantics['tone'] = 'neutral'  # Default to neutral
-            
+                semantics['tone'] = 'neutral'
+
             logger.info(f"Successfully extracted semantics: {description}")
             return {
                 'success': True,
@@ -666,7 +670,7 @@ Respond with ONLY valid JSON:
                 'description': description,
                 'semantic_count': len([v for v in semantics.values() if v and (not isinstance(v, str) or v.lower() not in ['none', 'unknown'])])
             }
-            
+
         except Exception as e:
             logger.error(f"Semantic analysis failed: {e}")
             return {
@@ -891,7 +895,7 @@ Respond with ONLY valid JSON:
 
     async def analyze_clothing_semantics_async(self, image_path_or_data) -> Dict:
         """Async version of analyze_clothing_semantics. Uses AsyncOpenAI client."""
-        prompt_path = Path(__file__).parent / "prompts" / "analyze_clothing_semantics.txt"
+        prompt_path = Path(__file__).parent / "prompts" / "analyze_clothing_with_taxonomy.txt"
         try:
             with open(prompt_path, 'r') as f:
                 prompt = f.read().strip()
@@ -913,42 +917,26 @@ Respond with ONLY valid JSON:
             response = await self.analyze_with_vision_async(
                 prompt=prompt,
                 images=[image_data],
-                max_tokens=300,
-                temperature=0.7,
+                max_tokens=500,
+                temperature=0.3,
                 detail="low",
             )
 
             if isinstance(response, dict):
-                if 'type' in response:
-                    semantics = response
+                if 'base_type' in response or 'type' in response:
+                    raw = response
                 elif 'response' in response:
                     try:
-                        semantics = json.loads(response['response'])
+                        raw = json.loads(response['response'])
                     except (json.JSONDecodeError, TypeError):
-                        semantics = {}
+                        raw = {}
                 else:
-                    semantics = {}
+                    raw = {}
             else:
-                semantics = {}
+                raw = {}
 
-            expected_keys = ['type', 'primary_color', 'secondary_color', 'material',
-                           'pattern', 'fit', 'style', 'feel', 'design_detail', 'occasion',
-                           'formality', 'vibes', 'seasonality']
-
-            if not all(key in semantics for key in expected_keys):
-                logger.warning("Async response missing some semantic keys")
-                for key in expected_keys:
-                    if key not in semantics:
-                        if key == 'formality':
-                            semantics[key] = 5
-                        elif key == 'vibes':
-                            semantics[key] = ['versatile']
-                        elif key == 'seasonality':
-                            semantics[key] = 'all-season'
-                        else:
-                            semantics[key] = 'unknown'
-
-            description = self._build_semantics_description(semantics)
+            semantics = self._normalize_taxonomy_response(raw)
+            description = semantics.get('description') or self._build_semantics_description(semantics)
 
             try:
                 from services.computer_vision import get_color_tone
