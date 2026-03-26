@@ -38,6 +38,19 @@ PHASE2_CATEGORY_DELTAS = {
 }
 ACCENT_INCLUSION_FLOOR = float(os.getenv('ACCENT_INCLUSION_FLOOR', '0.4'))
 ACCENT_DIP_TOLERANCE = float(os.getenv('ACCENT_DIP_TOLERANCE', '0.02'))
+
+def _effective_accent_floor(pool_size: int) -> float:
+    """Lower the accent inclusion floor for small accessory collections.
+
+    Users with few accessories shouldn't get zero accessories in every outfit
+    just because their items score below the default floor. The dip tolerance
+    check remains the real safety valve.
+    """
+    if pool_size <= 3:
+        return 0.15
+    if pool_size <= 5:
+        return 0.20
+    return ACCENT_INCLUSION_FLOOR
 FORMAL_OCCASIONS: frozenset = frozenset({'formal', 'interview', 'wedding', 'gala'})
 MAX_TOP_K = int(os.getenv('MAX_CANDIDATE_TOP_K', '30'))
 NEUTRAL_COLORS = frozenset({'black', 'white', 'grey', 'gray', 'cream', 'beige', 'tan', 'navy'})

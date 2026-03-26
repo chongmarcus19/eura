@@ -125,6 +125,17 @@ def format_outfit_candidates_toon(candidates: List[Dict], occasion: str, season:
             pattern = semantic.get('pattern', '')
             if pattern and pattern.lower() not in ('plain', 'solid', 'none'):
                 entry["pattern"] = pattern
+            # Thermal warmth + seasonality: lets the LLM reason about weather fit.
+            # Key is "thermal_warmth" (not "warmth") to avoid confusion with color tone warmth.
+            _warmth = semantic.get('warmth_rating')
+            if _warmth is not None:
+                try:
+                    entry["thermal_warmth"] = int(_warmth)
+                except (ValueError, TypeError):
+                    pass
+            _seasonality = semantic.get('seasonality', '')
+            if _seasonality and str(_seasonality).lower() not in ('all-season', 'all', 'unknown', 'none', ''):
+                entry["season"] = _seasonality
             outfit_items.append(entry)
         outfits.append({
             "outfit_number": i,
