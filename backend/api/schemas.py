@@ -188,6 +188,34 @@ class AuthResponse(BaseModel):
         populate_by_name = True
 
 
+class GoogleAuthRequest(BaseModel):
+    """Google Sign-In request"""
+    id_token: str = Field(..., alias="idToken")
+
+    class Config:
+        populate_by_name = True
+
+
+class AppleAuthRequest(BaseModel):
+    """Apple Sign-In request"""
+    identity_token: str = Field(..., alias="identityToken")
+    full_name: Optional[str] = Field(None, alias="fullName")
+
+    class Config:
+        populate_by_name = True
+
+
+class SocialAuthResponse(BaseModel):
+    """Social authentication response with tokens and new-user flag"""
+    user: UserResponse
+    access_token: str = Field(alias="accessToken")
+    refresh_token: str = Field(alias="refreshToken")
+    is_new_user: bool = Field(alias="isNewUser")
+
+    class Config:
+        populate_by_name = True
+
+
 # ============================================
 # USER MANAGEMENT SCHEMAS
 # ============================================

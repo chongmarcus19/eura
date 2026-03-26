@@ -129,6 +129,100 @@ class UserModel:
                 return self._row_to_user_dict(row)
             return None
     
+    def get_user_by_google_id(self, google_id: str) -> Optional[Dict]:
+        """Get user by Google sub ID."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT user_id, email, password_hash, name, avatar,
+                       preferences, created_at, updated_at
+                FROM users WHERE google_id = %s
+            """, (google_id,))
+            row = cursor.fetchone()
+            if row:
+                return self._row_to_user_dict(row, include_password=True)
+            return None
+
+    def get_user_by_apple_id(self, apple_id: str) -> Optional[Dict]:
+        """Get user by Apple sub ID."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT user_id, email, password_hash, name, avatar,
+                       preferences, created_at, updated_at
+                FROM users WHERE apple_id = %s
+            """, (apple_id,))
+            row = cursor.fetchone()
+            if row:
+                return self._row_to_user_dict(row, include_password=True)
+            return None
+
+    def create_social_user(
+        self,
+        email: Optional[str],
+        name: Optional[str],
+        google_id: Optional[str] = None,
+        apple_id: Optional[str] = None,
+    ) -> Optional[Dict]:
+        """Create a new user from a social login (no password)."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+
+            # If email provided, check for existing account
+            if email:
+                cursor.execute("SELECT user_id FROM users WHERE email = %s", (email,))
+                if cursor.fetchone():
+                    return None  # caller should link instead
+
+            user_id = str(uuid.uuid4())
+            now = datetime.now(timezone.utc)
+            default_preferences = {
+                "notifications": True,
+                "darkMode": False,
+                "language": "en",
+                "measurementUnit": "metric",
+            }
+
+            cursor.execute("""
+                INSERT INTO users (
+                    user_id, email, name, preferences,
+                    google_id, apple_id,
+                    created_at, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING user_id, email, name, avatar, preferences, created_at, updated_at
+            """, (
+                user_id, email, name or "User",
+                json.dumps(default_preferences),
+                google_id, apple_id,
+                now, now,
+            ))
+
+            row = cursor.fetchone()
+            conn.commit()
+
+        if row:
+            return self._row_to_user_dict(row)
+        return None
+
+    def link_google_id(self, user_id: str, google_id: str) -> None:
+        """Link a Google account to an existing user."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE users SET google_id = %s, updated_at = %s WHERE user_id = %s",
+                (google_id, datetime.now(timezone.utc), user_id),
+            )
+
+    def link_apple_id(self, user_id: str, apple_id: str) -> None:
+        """Link an Apple account to an existing user."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE users SET apple_id = %s, updated_at = %s WHERE user_id = %s",
+                (apple_id, datetime.now(timezone.utc), user_id),
+            )
+
     def update_user(
         self,
         user_id: str,

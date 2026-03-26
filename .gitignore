@@ -292,6 +292,9 @@ frontend/ios/build/
 frontend/node_modules/
 frontend/package-lock.json
 
+# Google Services config (contains API keys — obtain from Google Cloud Console)
+frontend/GoogleService-Info.plist
+
 # Testing outputs
 backend/methods/tests/
 .vscode/

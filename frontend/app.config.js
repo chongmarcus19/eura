@@ -21,6 +21,8 @@ export default {
     ios: {
       supportsTablet: false,
       bundleIdentifier: "com.mirafashionai.mira",
+      googleServicesFile: process.env.GOOGLE_SERVICES_PLIST || "./GoogleService-Info.plist",
+      usesAppleSignIn: true,
       infoPlist: {
         NSCameraUsageDescription: "Mira needs access to your camera to help you visualize and analyze your outfits.",
         NSMicrophoneUsageDescription: "Mira uses your microphone for voice commands and 'Hey Mira' wake word detection.",
@@ -59,6 +61,8 @@ export default {
       "expo-camera",
       "expo-av",
       "expo-web-browser",
+      "expo-apple-authentication",
+      "@react-native-google-signin/google-signin",
       "@sentry/react-native",
       [
         "expo-build-properties",

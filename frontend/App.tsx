@@ -10,6 +10,7 @@ import { AuthProvider } from './src/contexts/AuthContext';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import * as pinterestService from './src/services/api/pinterest.service';
+import { GoogleSignin } from '@react-native-google-signin/google-signin';
 
 const SENTRY_DSN = process.env.EXPO_PUBLIC_SENTRY_DSN;
 if (SENTRY_DSN) {
@@ -20,6 +21,11 @@ if (SENTRY_DSN) {
     enabled: !__DEV__,
   });
 }
+
+// Configure Google Sign-In at app startup
+GoogleSignin.configure({
+  iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
+});
 
 // Note: LiveKit WebRTC polyfills are handled in the useLiveKit hook
 // to ensure compatibility with Expo Go

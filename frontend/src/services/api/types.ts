@@ -90,6 +90,13 @@ export interface AuthResponse {
   refreshToken: string;
 }
 
+export interface SocialAuthResponse {
+  user: User;
+  accessToken: string;
+  refreshToken: string;
+  isNewUser: boolean;
+}
+
 // ============================================
 // Layer Types
 // ============================================

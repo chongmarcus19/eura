@@ -7,7 +7,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { authService } from '../services/api/auth.service';
 import { resetPrefetch } from '../services/api/mart.service';
-import { User, LoginRequest, RegisterRequest, StyleProfile } from '../services/api/types';
+import { User, LoginRequest, RegisterRequest, StyleProfile, SocialAuthResponse } from '../services/api/types';
 
 // DEBUG: Set to true to always show onboarding on app launch (for testing)
 export const DEBUG_ALWAYS_SHOW_ONBOARDING = false;
@@ -21,6 +21,8 @@ interface AuthContextType {
   setHasCompletedOnboarding: (value: boolean) => void;
   login: (data: LoginRequest) => Promise<void>;
   register: (data: RegisterRequest) => Promise<void>;
+  signInWithGoogle: (idToken: string) => Promise<SocialAuthResponse>;
+  signInWithApple: (identityToken: string, fullName?: string | null) => Promise<SocialAuthResponse>;
   logout: () => Promise<void>;
   updateProfile: (data: Partial<User>) => Promise<void>;
   updateStyleProfile: (styleProfile: StyleProfile) => Promise<void>;
@@ -143,6 +145,51 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const signInWithGoogle = useCallback(async (idToken: string): Promise<SocialAuthResponse> => {
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const response = await authService.signInWithGoogle(idToken);
+      if (response.isNewUser) {
+        await AsyncStorage.removeItem('hasCompletedOnboarding');
+        setHasCompletedOnboardingState(false);
+      }
+      setUser(response.user);
+      return response;
+    } catch (err: any) {
+      const message = err.message || 'Google sign-in failed';
+      setError(message);
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const signInWithApple = useCallback(async (
+    identityToken: string,
+    fullName?: string | null,
+  ): Promise<SocialAuthResponse> => {
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const response = await authService.signInWithApple(identityToken, fullName);
+      if (response.isNewUser) {
+        await AsyncStorage.removeItem('hasCompletedOnboarding');
+        setHasCompletedOnboardingState(false);
+      }
+      setUser(response.user);
+      return response;
+    } catch (err: any) {
+      const message = err.message || 'Apple sign-in failed';
+      setError(message);
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
   const logout = useCallback(async () => {
     setIsLoading(true);
 
@@ -211,6 +258,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setHasCompletedOnboarding,
     login,
     register,
+    signInWithGoogle,
+    signInWithApple,
     logout,
     updateProfile,
     updateStyleProfile,

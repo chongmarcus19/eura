@@ -131,6 +131,7 @@ async def lifespan(app: FastAPI):
                 '023_add_rejection_reason.sql',
                 '024_add_image_urls.sql',
                 '025_add_style_dna_missing_columns.sql',
+                '026_add_social_auth_columns.sql',
             ]
             
             with db.get_connection() as conn:

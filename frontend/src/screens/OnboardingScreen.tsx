@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, Alert, ActivityIndicator, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Animated, { FadeInRight, FadeOutLeft, FadeIn } from 'react-native-reanimated';
 import { ChevronLeft } from 'lucide-react-native';
+import { GoogleSignin } from '@react-native-google-signin/google-signin';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { MiraOrb } from '../components/MiraOrb';
@@ -30,7 +32,7 @@ type OnboardingNavigationProp = NativeStackNavigationProp<RootStackParamList, 'O
  */
 export function OnboardingScreen() {
   const navigation = useNavigation<OnboardingNavigationProp>();
-  const { login, register, isLoading: authLoading, isAuthenticated, setHasCompletedOnboarding } = useAuth();
+  const { login, register, signInWithGoogle, signInWithApple, isLoading: authLoading, isAuthenticated, setHasCompletedOnboarding } = useAuth();
   const { colors } = useTheme();
 
   // Auth state
@@ -138,6 +140,69 @@ export function OnboardingScreen() {
       setCurrentStep(1); // New users always enter onboarding
     } catch (err: any) {
       Alert.alert('Registration Failed', err.message || 'Could not create account');
+    }
+  };
+
+  // --- Social auth helpers ---
+
+  const handleSocialAuthSuccess = async (isNewUser: boolean) => {
+    if (isNewUser) {
+      setCurrentStep(1); // New users always enter onboarding
+    } else {
+      // Returning user — check onboarding status
+      if (!DEBUG_ALWAYS_SHOW_ONBOARDING) {
+        try {
+          const status = await onboardingService.getOnboardingStatus();
+          if (status.onboarding_completed) {
+            await setHasCompletedOnboarding(true);
+            navigation.replace('Main', { screen: 'Live' });
+            return;
+          }
+        } catch {
+          // If status check fails, show onboarding anyway
+        }
+      }
+      setCurrentStep(1);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    try {
+      await GoogleSignin.hasPlayServices();
+      const signInResult = await GoogleSignin.signIn();
+      const idToken = signInResult.data?.idToken;
+      if (!idToken) {
+        Alert.alert('Error', 'Could not get Google ID token');
+        return;
+      }
+      const response = await signInWithGoogle(idToken);
+      await handleSocialAuthSuccess(response.isNewUser);
+    } catch (err: any) {
+      // User cancelled — don't show error
+      if (err.code === 'SIGN_IN_CANCELLED' || err.code === '12501') return;
+      Alert.alert('Google Sign-In Failed', err.message || 'Something went wrong');
+    }
+  };
+
+  const handleAppleSignIn = async () => {
+    try {
+      const credential = await AppleAuthentication.signInAsync({
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
+      });
+      if (!credential.identityToken) {
+        Alert.alert('Error', 'Could not get Apple identity token');
+        return;
+      }
+      const fullName = credential.fullName?.givenName ?? null;
+      const response = await signInWithApple(credential.identityToken, fullName);
+      await handleSocialAuthSuccess(response.isNewUser);
+    } catch (err: any) {
+      // User cancelled — code 1001
+      if (err.code === 'ERR_REQUEST_CANCELED') return;
+      Alert.alert('Apple Sign-In Failed', err.message || 'Something went wrong');
     }
   };
 
@@ -343,22 +408,48 @@ export function OnboardingScreen() {
             </Text>
 
             <View className="w-full gap-3">
+              {/* Social login buttons */}
               <Button
-                onPress={() => setAuthMode('login')}
+                onPress={handleGoogleSignIn}
                 className="rounded-full h-12"
-                style={{ backgroundColor: colors.primary }}
-                accessibilityLabel="Sign In"
+                style={{ backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
+                disabled={authLoading}
+                accessibilityLabel="Continue with Google"
               >
-                <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">Sign In</Text>
+                <Text style={{ color: colors.foreground }} className="font-semibold text-base">Continue with Google</Text>
               </Button>
+
+              {Platform.OS === 'ios' && (
+                <AppleAuthentication.AppleAuthenticationButton
+                  buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+                  buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                  cornerRadius={9999}
+                  style={{ height: 48, width: '100%' }}
+                  onPress={handleAppleSignIn}
+                />
+              )}
+
+              {/* Divider */}
+              <View className="flex-row items-center my-1">
+                <View className="flex-1 h-px" style={{ backgroundColor: colors.border }} />
+                <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="mx-4 text-sm">or</Text>
+                <View className="flex-1 h-px" style={{ backgroundColor: colors.border }} />
+              </View>
+
+              {/* Email auth buttons */}
               <Button
                 onPress={() => setAuthMode('register')}
-                className="bg-transparent rounded-full h-12"
-                style={{ borderWidth: 2, borderColor: colors.primary }}
+                className="rounded-full h-12"
+                style={{ backgroundColor: colors.primary }}
                 accessibilityLabel="Create Account"
               >
-                <Text style={{ color: colors.primary }} className="font-semibold text-base">Create Account</Text>
+                <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">Create Account</Text>
               </Button>
+              <TouchableOpacity onPress={() => setAuthMode('login')} className="mt-1" accessibilityRole="link" accessibilityLabel="Already have an account? Log In">
+                <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-center">
+                  Already have an account? <Text style={{ color: colors.primary }} className="font-medium">Log In</Text>
+                </Text>
+              </TouchableOpacity>
             </View>
           </View>
         );

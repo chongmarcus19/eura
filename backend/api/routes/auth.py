@@ -10,7 +10,8 @@ import logging
 
 from api.schemas import (
     ApiResponse, RegisterRequest, LoginRequest, RefreshTokenRequest,
-    ForgotPasswordRequest, ResetPasswordRequest, AuthResponse, UserResponse
+    ForgotPasswordRequest, ResetPasswordRequest, AuthResponse, UserResponse,
+    GoogleAuthRequest, AppleAuthRequest, SocialAuthResponse,
 )
 from api.auth import (
     hash_password, verify_password, create_access_token, create_refresh_token,
@@ -385,4 +386,244 @@ async def reset_password(request: ResetPasswordRequest) -> Dict[str, Any]:
     return {
         "success": True,
         "message": "Password reset successfully"
+    }
+
+
+# ============================================
+# SOCIAL AUTH ENDPOINTS
+# ============================================
+
+import os
+
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
+APPLE_CLIENT_ID = os.getenv("APPLE_CLIENT_ID", "")
+
+
+@router.post("/google", response_model=ApiResponse, status_code=status.HTTP_200_OK)
+async def google_auth(request: GoogleAuthRequest) -> Dict[str, Any]:
+    """
+    Authenticate via Google Sign-In.
+
+    Verifies the Google id_token, upserts the user (linking by google_id
+    first, then falling back to email), and returns JWT tokens.
+    """
+    # Rate limiting: 10 per minute per token prefix
+    token_prefix = request.id_token[:16] if len(request.id_token) > 16 else request.id_token
+    is_limited, remaining, reset_time = rate_limiter.is_rate_limited(
+        f"google_auth:{token_prefix}", limit=10, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many authentication attempts",
+            headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset_time)},
+        )
+
+    if not GOOGLE_CLIENT_ID:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google Sign-In is not configured",
+        )
+
+    # 1. Verify Google id_token
+    try:
+        from google.oauth2 import id_token as google_id_token
+        from google.auth.transport import requests as google_requests
+
+        id_info = google_id_token.verify_oauth2_token(
+            request.id_token,
+            google_requests.Request(),
+            GOOGLE_CLIENT_ID,
+        )
+    except ValueError as e:
+        logger.warning(f"Google token verification failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Google token",
+            headers={"X-Error-Code": "AUTH_GOOGLE_TOKEN_INVALID"},
+        )
+
+    google_sub = id_info["sub"]
+    email = id_info.get("email")
+    name = id_info.get("name")
+
+    try:
+        # 2. Upsert — match on google_id first, then fall back to email
+        user = user_model.get_user_by_google_id(google_sub)
+        is_new_user = False
+
+        if not user and email:
+            user = user_model.get_user_by_email(email)
+            if user:
+                # Link Google to existing email account
+                user_model.link_google_id(user["id"], google_sub)
+                user.pop("password_hash", None)
+
+        if not user:
+            user = user_model.create_social_user(
+                email=email, name=name, google_id=google_sub,
+            )
+            is_new_user = True
+
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Account with this email already exists",
+                headers={"X-Error-Code": "USER_ALREADY_EXISTS"},
+            )
+
+        # Remove password hash if present
+        user.pop("password_hash", None)
+
+        # 3. Generate tokens
+        access_token = create_access_token(user["id"], user["email"] or "")
+        refresh_token, expires_at, token_hash = create_refresh_token(user["id"])
+        token_model.store_refresh_token(user["id"], token_hash, expires_at)
+
+        stats = user_model.get_user_stats(user["id"])
+        user["stats"] = stats
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Google auth failed for sub={google_sub}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Service temporarily unavailable",
+        )
+
+    logger.info(f"Google auth {'new' if is_new_user else 'existing'} user: {user.get('email')}")
+
+    return {
+        "success": True,
+        "data": {
+            "user": user,
+            "accessToken": access_token,
+            "refreshToken": refresh_token,
+            "isNewUser": is_new_user,
+        },
+    }
+
+
+@router.post("/apple", response_model=ApiResponse, status_code=status.HTTP_200_OK)
+async def apple_auth(request: AppleAuthRequest) -> Dict[str, Any]:
+    """
+    Authenticate via Apple Sign-In.
+
+    Verifies the Apple identity_token, upserts the user (linking by apple_id
+    first, then falling back to email), and returns JWT tokens.
+    Apple only returns email on the very first sign-in — store it then.
+    """
+    # Rate limiting
+    token_prefix = request.identity_token[:16] if len(request.identity_token) > 16 else request.identity_token
+    is_limited, remaining, reset_time = rate_limiter.is_rate_limited(
+        f"apple_auth:{token_prefix}", limit=10, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many authentication attempts",
+            headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset_time)},
+        )
+
+    if not APPLE_CLIENT_ID:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Apple Sign-In is not configured",
+        )
+
+    # 1. Verify Apple identity_token
+    try:
+        import jwt as pyjwt
+        from jwt.algorithms import RSAAlgorithm
+        import requests as http_requests
+
+        apple_keys_response = http_requests.get(
+            "https://appleid.apple.com/auth/keys", timeout=10,
+        )
+        apple_keys_response.raise_for_status()
+        apple_keys = apple_keys_response.json()
+
+        unverified_header = pyjwt.get_unverified_header(request.identity_token)
+        matching_key = next(
+            (k for k in apple_keys["keys"] if k["kid"] == unverified_header["kid"]),
+            None,
+        )
+        if not matching_key:
+            raise ValueError("No matching Apple public key found")
+
+        public_key = RSAAlgorithm.from_jwk(matching_key)
+
+        payload = pyjwt.decode(
+            request.identity_token,
+            public_key,
+            algorithms=["RS256"],
+            audience=APPLE_CLIENT_ID,
+        )
+    except (ValueError, pyjwt.InvalidTokenError, Exception) as e:
+        logger.warning(f"Apple token verification failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Apple token",
+            headers={"X-Error-Code": "AUTH_APPLE_TOKEN_INVALID"},
+        )
+
+    apple_sub = payload["sub"]
+    email = payload.get("email")  # only present on first sign-in
+
+    try:
+        # 2. Upsert
+        user = user_model.get_user_by_apple_id(apple_sub)
+        is_new_user = False
+
+        if not user and email:
+            user = user_model.get_user_by_email(email)
+            if user:
+                # Link Apple to existing email account
+                user_model.link_apple_id(user["id"], apple_sub)
+                user.pop("password_hash", None)
+
+        if not user:
+            user = user_model.create_social_user(
+                email=email,
+                name=request.full_name,
+                apple_id=apple_sub,
+            )
+            is_new_user = True
+
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Account with this email already exists",
+                headers={"X-Error-Code": "USER_ALREADY_EXISTS"},
+            )
+
+        # Remove password hash if present
+        user.pop("password_hash", None)
+
+        # 3. Generate tokens
+        access_token = create_access_token(user["id"], user["email"] or "")
+        refresh_token, expires_at, token_hash = create_refresh_token(user["id"])
+        token_model.store_refresh_token(user["id"], token_hash, expires_at)
+
+        stats = user_model.get_user_stats(user["id"])
+        user["stats"] = stats
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Apple auth failed for sub={apple_sub}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Service temporarily unavailable",
+        )
+
+    logger.info(f"Apple auth {'new' if is_new_user else 'existing'} user: {user.get('email')}")
+
+    return {
+        "success": True,
+        "data": {
+            "user": user,
+            "accessToken": access_token,
+            "refreshToken": refresh_token,
+            "isNewUser": is_new_user,
+        },
     }

@@ -10,6 +10,7 @@ import { getSecureItem } from './secureStorage';
 import {
   User,
   AuthResponse,
+  SocialAuthResponse,
   LoginRequest,
   RegisterRequest,
   StyleProfile,
@@ -72,6 +73,39 @@ export async function login(data: LoginRequest): Promise<AuthResponse> {
   await setTokens(response.accessToken, response.refreshToken);
   await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(response.user));
   
+  return response;
+}
+
+/**
+ * Sign in with Google.
+ * Sends the Google id_token to the backend for verification.
+ */
+export async function signInWithGoogle(idToken: string): Promise<SocialAuthResponse> {
+  const response = await http.post<SocialAuthResponse>('/auth/google', { idToken }, false);
+
+  await setTokens(response.accessToken, response.refreshToken);
+  await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(response.user));
+
+  return response;
+}
+
+/**
+ * Sign in with Apple.
+ * Sends the Apple identity_token (and optional full name) to the backend.
+ */
+export async function signInWithApple(
+  identityToken: string,
+  fullName?: string | null,
+): Promise<SocialAuthResponse> {
+  const response = await http.post<SocialAuthResponse>(
+    '/auth/apple',
+    { identityToken, fullName: fullName ?? null },
+    false,
+  );
+
+  await setTokens(response.accessToken, response.refreshToken);
+  await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(response.user));
+
   return response;
 }
 
@@ -263,6 +297,8 @@ export const authService = {
   initAuth,
   register,
   login,
+  signInWithGoogle,
+  signInWithApple,
   logout,
   getProfile,
   updateProfile,
