@@ -584,19 +584,28 @@ async def get_bridge_item_image(
     if str(item["user_id"]) != MOCK_CLOSET_USER_ID:
         raise HTTPException(status_code=403, detail="Access denied")
 
+    # Redirect to S3 if URL available
     if transparent:
-        # Serve original segmented PNG (transparent background from rembg)
+        s3_url = item.get("image_url")
+    else:
+        s3_url = item.get("display_image_url") or item.get("image_url")
+
+    if s3_url:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url=s3_url, status_code=302)
+
+    # Fallback to DB blobs (legacy items without S3)
+    if transparent:
         image_data = db.get_item_image(item_id)
         media_type = "image/png"
     else:
-        # Serve display image (JPEG with dark blurred background) or fallback to raw PNG
         display = db.get_item_display_image(item_id)
         if display:
             image_data = display
             media_type = "image/jpeg"
         else:
             image_data = db.get_item_image(item_id)
-            media_type = "image/png"  # Raw segmented image is PNG
+            media_type = "image/png"
 
     if not image_data:
         raise HTTPException(status_code=404, detail="Image not found")
