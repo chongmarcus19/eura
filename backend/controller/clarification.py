@@ -245,6 +245,9 @@ class ClarificationMixin:
         # Save fit preference to user's style preferences
         self.db.update_style_preferences(self.user_id, {'fit_preference': fit_value})
 
+        # Invalidate cached profile so generation re-reads the updated fit_preference
+        self._user_profile_cache = None
+
         # Pull pending generation context from session state
         original_request = self.state.original_request
         pending_context = self.state.clarification_context or {}
