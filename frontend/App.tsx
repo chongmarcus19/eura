@@ -22,13 +22,6 @@ if (SENTRY_DSN) {
   });
 }
 
-// Configure Google Sign-In at app startup
-const googleClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
-console.log('[Auth] Google iosClientId:', googleClientId ? `${googleClientId.substring(0, 20)}...` : 'MISSING');
-GoogleSignin.configure({
-  iosClientId: googleClientId,
-});
-
 // Note: LiveKit WebRTC polyfills are handled in the useLiveKit hook
 // to ensure compatibility with Expo Go
 
@@ -80,6 +73,14 @@ function AppContent() {
 }
 
 export default function App() {
+  useEffect(() => {
+    const iosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
+    console.log('[Auth] Configuring Google Sign-In, iosClientId:', iosClientId ? `${iosClientId.substring(0, 20)}...` : 'MISSING');
+    GoogleSignin.configure({
+      iosClientId,
+    });
+  }, []);
+
   return (
     <ErrorBoundary>
       <ThemeProvider>
