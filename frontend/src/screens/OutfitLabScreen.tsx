@@ -738,11 +738,9 @@ export function OutfitLabScreen() {
                         >
                           {item.imageUrl ? (
                             <Image
-                              source={{ 
+                              source={{
                                 uri: item.imageUrl,
-                                headers: {
-                                  Authorization: `Bearer ${getAccessToken()}`
-                                }
+                                ...(item.imageUrl?.includes('s3.') ? {} : { headers: { Authorization: `Bearer ${getAccessToken()}` } }),
                               }}
                               style={{ width: '100%', height: '100%' }}
                               contentFit="cover"
@@ -787,7 +785,7 @@ export function OutfitLabScreen() {
                                 <Image
                                   source={{
                                     uri: item.imageUrl,
-                                    headers: { Authorization: `Bearer ${getAccessToken()}` },
+                                    ...(item.imageUrl?.includes('s3.') ? {} : { headers: { Authorization: `Bearer ${getAccessToken()}` } }),
                                   }}
                                   style={{ width: '100%', height: '100%' }}
                                   contentFit="cover"
@@ -863,11 +861,9 @@ export function OutfitLabScreen() {
                           >
                             {item.imageUrl ? (
                               <Image
-                                source={{ 
+                                source={{
                                   uri: item.imageUrl,
-                                  headers: {
-                                    Authorization: `Bearer ${getAccessToken()}`
-                                  }
+                                  ...(item.imageUrl?.includes('s3.') ? {} : { headers: { Authorization: `Bearer ${getAccessToken()}` } }),
                                 }}
                                 style={{ width: '100%', height: '100%' }}
                                 contentFit="cover"
@@ -953,7 +949,7 @@ export function OutfitLabScreen() {
                                     <Image
                                       source={{
                                         uri: item.imageUrl,
-                                        headers: { Authorization: `Bearer ${getAccessToken()}` },
+                                        ...(item.imageUrl?.includes('s3.') ? {} : { headers: { Authorization: `Bearer ${getAccessToken()}` } }),
                                       }}
                                       style={{ width: '100%', height: '100%' }}
                                       contentFit="cover"
@@ -1083,11 +1079,9 @@ export function OutfitLabScreen() {
                           className="w-24 h-32 rounded-xl overflow-hidden"
                         >
                           <Image
-                            source={{ 
+                            source={{
                               uri: outfit.previewImageUrl,
-                              headers: {
-                                Authorization: `Bearer ${getAccessToken()}`
-                              }
+                              ...(outfit.previewImageUrl?.includes('s3.') ? {} : { headers: { Authorization: `Bearer ${getAccessToken()}` } }),
                             }}
                             style={{ width: '100%', height: '100%' }}
                             contentFit="cover"
@@ -1106,11 +1100,9 @@ export function OutfitLabScreen() {
                             >
                               {item.imageUrl ? (
                                 <Image
-                                  source={{ 
+                                  source={{
                                     uri: item.imageUrl,
-                                    headers: {
-                                      Authorization: `Bearer ${getAccessToken()}`
-                                    }
+                                    ...(item.imageUrl?.includes('s3.') ? {} : { headers: { Authorization: `Bearer ${getAccessToken()}` } }),
                                   }}
                                   style={{ width: '100%', height: '100%' }}
                                   contentFit="cover"
@@ -1233,7 +1225,7 @@ export function OutfitLabScreen() {
                   <Image
                     source={{
                       uri: selectedOutfit.detailImageUrl || selectedOutfit.previewImageUrl,
-                      headers: { Authorization: `Bearer ${getAccessToken()}` },
+                      ...((selectedOutfit.detailImageUrl || selectedOutfit.previewImageUrl)?.includes('s3.') ? {} : { headers: { Authorization: `Bearer ${getAccessToken()}` } }),
                     }}
                     style={{ width: '100%', height: '100%' }}
                     contentFit="contain"
@@ -1252,7 +1244,7 @@ export function OutfitLabScreen() {
                         <Image
                           source={{
                             uri: item.imageUrl,
-                            headers: { Authorization: `Bearer ${getAccessToken()}` },
+                            ...(item.imageUrl?.includes('s3.') ? {} : { headers: { Authorization: `Bearer ${getAccessToken()}` } }),
                           }}
                           style={{ width: '100%', height: '100%' }}
                           contentFit="cover"
@@ -1352,7 +1344,7 @@ export function OutfitLabScreen() {
                         <Image
                           source={{
                             uri: outfit.items[0].imageUrl,
-                            headers: { Authorization: `Bearer ${getAccessToken()}` },
+                            ...(outfit.items[0].imageUrl?.includes('s3.') ? {} : { headers: { Authorization: `Bearer ${getAccessToken()}` } }),
                           }}
                           style={{ width: 48, height: 48 }}
                           contentFit="cover"

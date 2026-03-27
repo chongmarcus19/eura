@@ -121,9 +121,7 @@ function ItemTile({
             <Image
               source={{
                 uri: imageUrl,
-                headers: {
-                  Authorization: `Bearer ${getAccessToken() ?? ''}`,
-                },
+                ...(imageUrl?.includes('s3.') ? {} : { headers: { Authorization: `Bearer ${getAccessToken() ?? ''}` } }),
               }}
               style={{
                 width: tileSize.width,

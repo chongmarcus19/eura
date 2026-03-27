@@ -1301,7 +1301,7 @@ export function MartScreen() {
                                           <Image
                                             source={{
                                               uri: imageUri,
-                                              headers: { Authorization: `Bearer ${getAccessToken()}` },
+                                              ...(imageUri?.includes('s3.') ? {} : { headers: { Authorization: `Bearer ${getAccessToken()}` } }),
                                             }}
                                             style={{ width: 56, height: 56 }}
                                             contentFit="cover"

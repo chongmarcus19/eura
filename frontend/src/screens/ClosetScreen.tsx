@@ -554,11 +554,9 @@ export function ClosetScreen() {
                     >
                       {item.imageUrl ? (
                         <Image
-                          source={{ 
+                          source={{
                             uri: item.imageUrl,
-                            headers: {
-                              Authorization: `Bearer ${getAccessToken()}`
-                            }
+                            ...(item.imageUrl?.includes('s3.') ? {} : { headers: { Authorization: `Bearer ${getAccessToken()}` } }),
                           }}
                           style={{ width: '100%', height: '100%' }}
                           contentFit="cover"
@@ -850,11 +848,9 @@ export function ClosetScreen() {
                   >
                     {selectedItem.imageUrl ? (
                       <Image
-                        source={{ 
+                        source={{
                           uri: selectedItem.imageUrl,
-                          headers: {
-                            Authorization: `Bearer ${getAccessToken()}`
-                          }
+                          ...(selectedItem.imageUrl?.includes('s3.') ? {} : { headers: { Authorization: `Bearer ${getAccessToken()}` } }),
                         }}
                         style={{ width: '100%', height: '100%' }}
                         contentFit="cover"
