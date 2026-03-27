@@ -10,7 +10,7 @@ import { AuthProvider } from './src/contexts/AuthContext';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import * as pinterestService from './src/services/api/pinterest.service';
-import { GoogleSignin } from '@react-native-google-signin/google-signin';
+
 
 const SENTRY_DSN = process.env.EXPO_PUBLIC_SENTRY_DSN;
 if (SENTRY_DSN) {
@@ -73,14 +73,6 @@ function AppContent() {
 }
 
 export default function App() {
-  useEffect(() => {
-    const iosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
-    console.log('[Auth] Configuring Google Sign-In, iosClientId:', iosClientId ? `${iosClientId.substring(0, 20)}...` : 'MISSING');
-    GoogleSignin.configure({
-      iosClientId,
-    });
-  }, []);
-
   return (
     <ErrorBoundary>
       <ThemeProvider>
