@@ -167,20 +167,11 @@ export function OnboardingScreen() {
   };
 
   const handleGoogleSignIn = async () => {
+    if (authLoading) return;
     try {
-      const clientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
-      console.log('[GoogleSignIn] About to configure, clientId type:', typeof clientId, 'length:', clientId?.length);
-      try {
-        GoogleSignin.configure({ iosClientId: clientId });
-        console.log('[GoogleSignIn] configure() called successfully');
-      } catch (configErr: any) {
-        console.error('[GoogleSignIn] configure() FAILED:', configErr.message);
-        Alert.alert('Config Error', configErr.message);
-        return;
-      }
-      // Small delay to ensure native configure completes
-      await new Promise(resolve => setTimeout(resolve, 500));
-      console.log('[GoogleSignIn] Calling signIn()...');
+      GoogleSignin.configure({
+        iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
+      });
       const signInResult = await GoogleSignin.signIn();
       const idToken = signInResult.data?.idToken;
       if (!idToken) {
@@ -190,9 +181,8 @@ export function OnboardingScreen() {
       const response = await signInWithGoogle(idToken);
       await handleSocialAuthSuccess(response.isNewUser);
     } catch (err: any) {
-      console.error('[GoogleSignIn] Error:', JSON.stringify({ code: err.code, message: err.message, stack: err.stack?.substring(0, 200) }));
       if (err.code === 'SIGN_IN_CANCELLED' || err.code === '12501') return;
-      Alert.alert('Google Sign-In Failed', `${err.message || 'Something went wrong'}\n\nCode: ${err.code || 'none'}`);
+      Alert.alert('Google Sign-In Failed', err.message || 'Something went wrong');
     }
   };
 
