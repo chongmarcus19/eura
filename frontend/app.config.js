@@ -35,6 +35,9 @@ export default {
         CFBundleURLTypes: [
           {
             CFBundleURLSchemes: ["mira"]
+          },
+          {
+            CFBundleURLSchemes: ["com.googleusercontent.apps.987869880702-fs19h7vhrbe6c0snd63r5f962suu4cc8"]
           }
         ]
       }
