@@ -23,8 +23,10 @@ if (SENTRY_DSN) {
 }
 
 // Configure Google Sign-In at app startup
+const googleClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
+console.log('[Auth] Google iosClientId:', googleClientId ? `${googleClientId.substring(0, 20)}...` : 'MISSING');
 GoogleSignin.configure({
-  iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
+  iosClientId: googleClientId,
 });
 
 // Note: LiveKit WebRTC polyfills are handled in the useLiveKit hook

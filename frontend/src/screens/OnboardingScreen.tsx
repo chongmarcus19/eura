@@ -178,9 +178,10 @@ export function OnboardingScreen() {
       const response = await signInWithGoogle(idToken);
       await handleSocialAuthSuccess(response.isNewUser);
     } catch (err: any) {
+      console.error('[GoogleSignIn] Error:', JSON.stringify({ code: err.code, message: err.message }));
       // User cancelled — don't show error
       if (err.code === 'SIGN_IN_CANCELLED' || err.code === '12501') return;
-      Alert.alert('Google Sign-In Failed', err.message || 'Something went wrong');
+      Alert.alert('Google Sign-In Failed', `${err.message || 'Something went wrong'}\n\nCode: ${err.code || 'none'}`);
     }
   };
 
