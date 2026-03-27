@@ -65,7 +65,9 @@ export default {
       "expo-av",
       "expo-web-browser",
       "expo-apple-authentication",
-      "@react-native-google-signin/google-signin",
+      ["@react-native-google-signin/google-signin", {
+        iosUrlScheme: "com.googleusercontent.apps.987869880702-fs19h7vhrbe6c0snd63r5f962suu4cc8"
+      }],
       "@sentry/react-native",
       [
         "expo-build-properties",
