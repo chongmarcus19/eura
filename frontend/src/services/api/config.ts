@@ -37,6 +37,3 @@ export const STORAGE_KEYS = {
   USER: 'mira_user',
 } as const;
 
-// Example configuration for LiveKit
-export const LIVEKIT_SERVER_URL = 'wss://your-livekit-server-url'; // Replace with your LiveKit server URL
-export const LIVEKIT_ACCESS_TOKEN = 'your-access-token'; // Replace with a valid access token

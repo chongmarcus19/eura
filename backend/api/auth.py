@@ -349,15 +349,23 @@ class RateLimiter:
             remaining = max(0, limit - current_count - 1)
             return False, remaining, window_seconds
 
+    # Max distinct keys before forcing a full cleanup pass
+    _MEM_MAX_KEYS = 10_000
+
     def _mem_check(self, key: str, limit: int, window_seconds: int) -> Tuple[bool, int, int]:
         """In-memory fallback."""
         now = datetime.now(timezone.utc)
         window_start = now - timedelta(seconds=window_seconds)
 
-        if (now - self._last_cleanup).total_seconds() >= 300:
-            stale = [k for k, v in self._mem_requests.items() if not v]
+        if (now - self._last_cleanup).total_seconds() >= 300 or len(self._mem_requests) > self._MEM_MAX_KEYS:
+            stale = [k for k, v in self._mem_requests.items() if not v or max(v) < window_start]
             for k in stale:
                 del self._mem_requests[k]
+            # Hard cap: if still over limit after stale cleanup, evict oldest active keys
+            if len(self._mem_requests) > self._MEM_MAX_KEYS:
+                by_age = sorted(self._mem_requests, key=lambda k: max(self._mem_requests[k]))
+                for k in by_age[:len(self._mem_requests) - self._MEM_MAX_KEYS]:
+                    del self._mem_requests[k]
             self._last_cleanup = now
 
         if key in self._mem_requests:

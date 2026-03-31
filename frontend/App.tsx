@@ -36,13 +36,18 @@ function AppContent() {
       
       // Handle Pinterest callback
       if (url.includes('pinterest-success') || url.includes('pinterest-error')) {
-        const result = pinterestService.handlePinterestCallback(url);
-        
-        if (result.success) {
-          console.log('[App] Pinterest OAuth successful');
-          // No Alert — TasteProfileScreen and PinterestStep handle the callback UX
-        } else {
-          Alert.alert('Pinterest Error', result.message);
+        try {
+          const result = pinterestService.handlePinterestCallback(url);
+
+          if (result.success) {
+            console.log('[App] Pinterest OAuth successful');
+            // No Alert — TasteProfileScreen and PinterestStep handle the callback UX
+          } else {
+            Alert.alert('Pinterest Error', result.message);
+          }
+        } catch (error) {
+          console.error('[App] Pinterest callback error:', error);
+          Alert.alert('Error', 'Failed to process Pinterest callback. Please try again.');
         }
       }
     };
@@ -51,11 +56,15 @@ function AppContent() {
     const subscription = Linking.addEventListener('url', handleDeepLink);
 
     // Check if app was opened with a deep link
-    Linking.getInitialURL().then((url) => {
-      if (url) {
-        handleDeepLink({ url });
-      }
-    });
+    Linking.getInitialURL()
+      .then((url) => {
+        if (url) {
+          handleDeepLink({ url });
+        }
+      })
+      .catch((err) => {
+        console.error('[App] Failed to get initial URL:', err);
+      });
 
     return () => {
       subscription.remove();

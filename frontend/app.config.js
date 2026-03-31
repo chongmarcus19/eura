@@ -21,12 +21,14 @@ export default {
     ios: {
       supportsTablet: false,
       bundleIdentifier: "com.mirafashionai.mira",
+      buildNumber: process.env.BUILD_NUMBER || "1",
       googleServicesFile: process.env.GOOGLE_SERVICES_PLIST || "./GoogleService-Info.plist",
       usesAppleSignIn: true,
       infoPlist: {
-        NSCameraUsageDescription: "Mira needs access to your camera to help you visualize and analyze your outfits.",
-        NSMicrophoneUsageDescription: "Mira uses your microphone for voice commands and 'Hey Mira' wake word detection.",
-        NSSpeechRecognitionUsageDescription: "Mira uses speech recognition to understand your styling requests and questions.",
+        NSCameraUsageDescription: "Eura needs access to your camera to help you visualize and analyze your outfits.",
+        NSMicrophoneUsageDescription: "Eura uses your microphone for voice interaction.",
+        NSSpeechRecognitionUsageDescription: "Eura uses speech recognition to understand your styling requests and questions.",
+        NSPhotoLibraryUsageDescription: "Eura needs access to your photo library to add clothing items to your closet.",
         UIBackgroundModes: ['audio'],
         ITSAppUsesNonExemptEncryption: false,
         NSAppTransportSecurity: {

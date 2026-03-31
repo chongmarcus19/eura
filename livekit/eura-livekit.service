@@ -1,0 +1,17 @@
+[Unit]
+Description=Eura LiveKit Voice Agent
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/production/Mira/livekit
+ExecStart=/usr/bin/python3 agent.py start
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

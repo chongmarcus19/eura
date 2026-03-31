@@ -35,6 +35,13 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# Add rotating file handler to prevent unbounded log growth
+from logging.handlers import RotatingFileHandler
+_log_file = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend.log')
+_file_handler = RotatingFileHandler(_log_file, maxBytes=50*1024*1024, backupCount=5)
+_file_handler.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
+logging.getLogger().addHandler(_file_handler)
+
 # Initialize Sentry (after logging so we can see the confirmation)
 import sentry_sdk
 
@@ -173,8 +180,11 @@ async def lifespan(app: FastAPI):
                 conn.commit()
                 logger.info("All database migrations applied successfully")
     except Exception as e:
+        if os.getenv("ENVIRONMENT", "").lower() == "production":
+            logger.error(f"Migration failed in production: {e}")
+            raise
         logger.warning(f"Could not run migrations: {e}")
-    
+
     # Start background schedulers (disabled on Railway to avoid duplicate jobs with EC2)
     if os.getenv("DISABLE_SCHEDULERS", "").lower() != "true":
         try:
@@ -443,6 +453,6 @@ if __name__ == "__main__":
         "api.main:app",
         host=host,
         port=port,
-        reload=True,
+        reload=(os.getenv("ENVIRONMENT", "").lower() != "production"),
         log_level="info"
     )

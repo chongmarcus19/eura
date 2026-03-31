@@ -83,7 +83,7 @@ start_backend() {
     else
         echo -e "${GREEN}🚀 Starting backend server...${NC}"
         cd "$BACKEND_DIR"
-        nohup uvicorn api.main:app --host 0.0.0.0 --port 8000 > backend.log 2>&1 &
+        nohup uvicorn api.main:app --host 0.0.0.0 --port 8001 > backend.log 2>&1 &
         sleep 3
         if is_running "uvicorn.*main:app"; then
             echo -e "${GREEN}✅ Backend server started (PID: $(pgrep -f 'uvicorn.*main:app'))${NC}"
@@ -169,7 +169,7 @@ check_status() {
     if is_running "uvicorn.*main:app"; then
         echo -e "${GREEN}✅ Backend Server: RUNNING${NC}"
         echo "   PID: $(pgrep -f 'uvicorn.*main:app')"
-        echo "   URL: http://203.0.113.10:8000"
+        echo "   URL: http://203.0.113.10:8001"
     else
         echo -e "${RED}❌ Backend Server: STOPPED${NC}"
     fi

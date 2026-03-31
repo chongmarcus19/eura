@@ -9,8 +9,8 @@ import { authService } from '../services/api/auth.service';
 import { resetPrefetch } from '../services/api/mart.service';
 import { User, LoginRequest, RegisterRequest, StyleProfile, SocialAuthResponse } from '../services/api/types';
 
-// DEBUG: Set to true to always show onboarding on app launch (for testing)
-export const DEBUG_ALWAYS_SHOW_ONBOARDING = false;
+// Debug onboarding flag — only active in dev builds, never in production
+const DEBUG_ALWAYS_SHOW_ONBOARDING = __DEV__ && false;
 
 interface AuthContextType {
   user: User | null;

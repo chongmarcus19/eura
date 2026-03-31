@@ -11,7 +11,7 @@ import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { MiraOrb } from '../components/MiraOrb';
 import { RootStackParamList } from '../types/navigation';
-import { useAuth, DEBUG_ALWAYS_SHOW_ONBOARDING } from '../contexts/AuthContext';
+import { useAuth } from '../contexts/AuthContext';
 import { authService } from '../services/api/auth.service';
 import { onboardingService } from '../services/api/onboarding.service';
 import { ColorPaletteStep } from '../components/onboarding/ColorPaletteStep';
@@ -111,18 +111,16 @@ export function OnboardingScreen() {
     }
     try {
       await login({ email: authEmail, password: authPassword });
-      // Check server-side onboarding status (skip in debug mode)
-      if (!DEBUG_ALWAYS_SHOW_ONBOARDING) {
-        try {
-          const status = await onboardingService.getOnboardingStatus();
-          if (status.onboarding_completed) {
-            await setHasCompletedOnboarding(true);
-            navigation.replace('Main', { screen: 'Live' });
-            return;
-          }
-        } catch {
-          // If status check fails, show onboarding anyway
+      // Check server-side onboarding status
+      try {
+        const status = await onboardingService.getOnboardingStatus();
+        if (status.onboarding_completed) {
+          await setHasCompletedOnboarding(true);
+          navigation.replace('Main', { screen: 'Live' });
+          return;
         }
+      } catch {
+        // If status check fails, show onboarding anyway
       }
       setCurrentStep(1); // Proceed to color palette step
     } catch (err: any) {
@@ -150,17 +148,15 @@ export function OnboardingScreen() {
       setCurrentStep(1); // New users always enter onboarding
     } else {
       // Returning user — check onboarding status
-      if (!DEBUG_ALWAYS_SHOW_ONBOARDING) {
-        try {
-          const status = await onboardingService.getOnboardingStatus();
-          if (status.onboarding_completed) {
-            await setHasCompletedOnboarding(true);
-            navigation.replace('Main', { screen: 'Live' });
-            return;
-          }
-        } catch {
-          // If status check fails, show onboarding anyway
+      try {
+        const status = await onboardingService.getOnboardingStatus();
+        if (status.onboarding_completed) {
+          await setHasCompletedOnboarding(true);
+          navigation.replace('Main', { screen: 'Live' });
+          return;
         }
+      } catch {
+        // If status check fails, show onboarding anyway
       }
       setCurrentStep(1);
     }
