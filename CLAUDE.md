@@ -1,16 +1,19 @@
 # Mira (Eura) - AI Fashion Assistant
-<!-- Last verified: 2026-03-03 -->
+<!-- Last verified: 2026-04-04 -->
 
 Mira is the internal codebase name. The product is branded **Eura** in all user-facing contexts.
 
 ## Do Not Modify Without Explicit Ask
 These files are high-risk and affect multiple systems. Never edit as a side effect of adjacent work:
-- `backend/controller/mira_controller.py` (~3384 lines — orchestration hub)
-- `backend/methods/generation.py` (~4234 lines — outfit generation core)
+- `backend/controller/mira_controller.py` (398 lines — thin orchestration router)
+- `backend/controller/handlers/` (7 handler mixins, ~2,775 lines — all handler logic lives here)
+- `backend/methods/generation/` (directory, 9 modules, ~5,750 lines — outfit generation core)
+- `backend/methods/outfit_scorecard.py` (566 lines — outfit quality evaluation)
 - `backend/api/auth.py` (JWT auth, password hashing, rate limiter)
 - `backend/services/storage/closet_db.py` (ThreadedConnectionPool, all DB access)
 - `backend/scripts/schema.sql` (canonical DB schema)
 - `backend/migrations/*.sql` (applied migrations)
+- `livekit/agent.py` (~1,265 lines — voice pipeline, multiple N-plan tracks modify this sequentially)
 
 ## Architecture
 ```
@@ -125,6 +128,11 @@ cd frontend && npx tsc --noEmit                                    # Type check
 - Instrument before optimizing — add logging before changing thresholds
 - Try a better prompt before a more expensive model (gpt-4o is 15-20x more expensive than mini)
 - Taste Ledger extraction is explicitly conservative — never infer preferences from occasion requests
-- Two separate scoring paths exist in generation.py: `score_outfits_batch()` (gpt-4o-mini, env-configurable) and `OutfitScorecard.evaluate_batch()` (gpt-4o, hardcoded). Changes to one do NOT apply to the other
-- The blend ratio uses `_adaptive_blend(target_composite, llm_score)` at TWO locations in generation.py: `create_outfit()` (~4539) and `create_outfit_options()` (~5055) — update both or neither
+- **Dual scoring paths** (TO BE UNIFIED — see N9 in EURA_CLAUDE_CODE_PLAN.md):
+  - `generation/scoring.py` → `score_outfits_batch()` (gpt-4o-mini, env-configurable)
+  - `backend/methods/outfit_scorecard.py` → `OutfitScorecard.evaluate_batch()` (gpt-4o, hardcoded)
+  - Toggled by `USE_SCORECARD_GENERATION` flag in `generation/__init__.py:23`
+  - Changes to one do NOT apply to the other — unify before adding model routing
+- The blend ratio uses `_adaptive_blend()` (defined in `generation/scoring.py:41-61`) at **THREE** locations in `generation/core.py`: lines 1113, 1238, and 1691 — update all three or none
 - Voice layer changes must ship with session-position verbosity awareness (first outfit = full explanation, subsequent = abbreviated, rapid iteration = minimal)
+- `agent.py` is modified by 5 N-plan tracks (N0.2, N1, N2, N7, N10) — these MUST be sequential, never parallel
