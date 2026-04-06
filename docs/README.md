@@ -1,6 +1,6 @@
 # Eura Documentation
 
-**Last updated:** April 4, 2026
+**Last updated:** April 5, 2026
 
 Start with `CLAUDE.md` in the Mira root for dev conventions. This folder is organized by purpose:
 
@@ -13,6 +13,7 @@ Start with `CLAUDE.md` in the Mira root for dev conventions. This folder is orga
 | **EURA_CLAUDE_CODE_PLAN.md** | Active | The main plan. N0-N10 tracks: Modal, Cartesia, FSM, parallel CV, data layer, research, coaching prompt, inspo feed, DJ mode, passive learning, research tools. |
 | **EURA_MASTER_PLAN.md** | Active (23/58 done) | Pipeline quality tasks from March audit. Remaining: scoring improvements, prompt quality, latency optimization. Do N9 (scoring unification) before touching these. |
 | **EURA_STRATEGY_APRIL2026.md** | Active | Product strategy for TestFlight launch. |
+| **FASHION_REASONING_ARCHITECTURE.md** | Active | How coaching scoring works. Lightweight scorer extracted from scoring.py, session outfit state, fashion reasoning prompt as center of gravity. Inspo card model (hybrid receipt/vision, async generation, Mart stand-ins). Conversational closet design. |
 | **auth_social_login_plan.md** | Active | Google + Apple Sign-In implementation. DB columns exist (migration 026), routes partially built. |
 
 ---

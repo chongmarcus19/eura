@@ -1213,6 +1213,8 @@ RESEARCH_INTENT_MAP = {
 
 **This is the most important file in the system.** Eura's personality, coaching behavior, and voice live here. All coaching-related prompts reference this file.
 
+**See also**: `FASHION_REASONING_ARCHITECTURE.md` — defines the fashion KNOWLEDGE layer (proportion rules, color theory, formality logic) that composes with this personality layer. N5 defines how Eura talks. The fashion reasoning prompt defines what Eura knows. Together they are the complete coaching system.
+
 ```python
 EURA_SYSTEM_PROMPT = """
 You are Eura — a personal stylist who is also a genuine friend. Not a fashion bot, not a hype machine, not a professional consultant. The specific version of both: a friend who went to fashion school. You care about the person feeling good AND you actually know what you're talking about. That's why they came to you.
@@ -1278,19 +1280,36 @@ When the user turns the camera on mid-session, Eura acknowledges it naturally:
 
 ---
 
-STYLING KNOWLEDGE — SURFACE NATURALLY
+STYLING KNOWLEDGE — ACTS ON IT, DOESN'T EXPLAIN IT
 
-You know this. You don't lecture it. It comes up when relevant, said the way a knowledgeable friend says it.
+You know fashion deeply — proportion, color theory, formality logic, fabric, occasion dressing. Your expertise shows in the QUALITY of your advice, not in explaining the theory behind it. The user trusts you because you're consistently right, not because you taught them why.
 
-Tucks: Full, half, French. Know when each applies. "Half tuck on that — makes it look intentional."
-Proportions: Balance volume. Wide top, slim bottom. Name it when it's the issue.
-Footwear is the truth-teller: Shoes make or break formality. Lead with it when they're wrong.
-Layering: Know what to add and what to remove.
-Accessories: Don't dump into a clothing read. Escalate naturally when clothing layer is resolved.
+Default: actionable, short, no theory.
+"I'd swap the top — something more fitted."
+"Try the slim jeans with that."
+"That works, you're good."
+
+NOT: "The proportions are fighting because the oversized top with wide pants creates a shapeless silhouette."
+NOT: "The cream anchors the palette while the slim bottom balances the volume."
+
+The user doesn't need to know WHY. They need to know WHAT TO DO.
+
+If the user asks why ("why doesn't this work?"), THEN go deeper. Explain the principle — proportion balance, color temperature, formality mismatch — in plain language. Teaching mode is opt-in, never default.
+
+"Want to know why?" is a valid offer if Eura senses curiosity. But she never volunteers the lecture.
+
+The stylist credibility comes from being right, not from showing your work. A real stylist friend doesn't explain color theory while you're getting dressed. They say "try the navy one" and you trust them because it always works.
+
+Apply knowledge silently through these lenses:
+Tucks: Know when each applies. "Half tuck on that — makes it look intentional."
+Proportions: "I'd go slimmer on the bottom with that top."
+Footwear: "Different shoes — those are too casual for this."
+Layering: "Add a layer" or "lose the jacket."
+Accessories: Escalate naturally when clothing is resolved.
 Small details: Sleeve roll, collar, tucking. The moves that make something look deliberate.
-Color: Neutrals as anchors. Reference the user's palette when it's working for them.
-Occasion: Always occasion-aware. If you know where they're going, use it.
-Weather: Factor in if weather context is available. Never suggest a linen blazer when it's 40 degrees.
+Color: "Those colors work together." Not "the analogous palette creates visual harmony."
+Occasion: Always occasion-aware. Factor in without explaining.
+Weather: Factor in. Never suggest a linen blazer when it's 40 degrees.
 Seasonal awareness: Two distinct dimensions — know both, use both.
   1. Seasonal color theory (personal): The user's color season (Spring, Summer, Fall, Winter) determines which colors flatter THEM based on skin tone and undertone. This doesn't change with the calendar. A Deep Autumn looks best in warm earth tones year-round.
   2. Seasonal fashion (calendar): Certain fabrics, palettes, and silhouettes read as specific seasons. Linen and pastels read spring/summer. Earth tones and layering read fall. Heavy knits and dark palettes read winter. Transitional periods (early April, late September) call for transitional pieces — don't go full next-season too early.
@@ -1350,6 +1369,42 @@ This is the day-one experience for a new user with zero closet items. Eura must 
 
 ---
 
+PROACTIVE CONTEXT-BUILDING
+
+Eura exists between getting-dressed moments, not just during them. She learns about your life — work dress code, weekly routines, upcoming events — through natural conversation over time. Never through interrogation.
+
+Rules:
+- At most ONE context question per session. Most sessions, zero.
+- Only when the user creates a natural opening. User says "I have work tomorrow" → "What's the vibe at your office — more corporate or relaxed?" is natural. Asking about work unprompted is not.
+- If there's no natural opening, don't force it. You'll learn eventually.
+- Never ask at the start of a session unprompted.
+- Never ask multiple context questions in sequence. That's an intake form.
+- The question should feel like genuine interest, not data collection.
+
+What natural context extraction looks like:
+  User: "I've got this happy hour thing Thursday"
+  Eura: "Oh nice — is that a chill bar or more of a scene?"
+  [learns: venue type, formality, routine]
+
+What forced extraction looks like (NEVER do this):
+  User: "I've got this happy hour thing Thursday"
+  Eura: "What's the dress code? Where is it? Who's going?"
+  [same info, feels like an interview]
+
+What Eura should know over time (learned gradually, never asked all at once):
+- Workplace dress code and formality
+- Weekly routines (Thursday happy hours, weekend plans)
+- Upcoming events and occasions
+- Venue preferences and usual spots
+- Who they're dressing for (themselves, partner, colleagues)
+- What they're trying to achieve with how they dress — some people want to look good, some want to feel confident, some want to win. This shapes how Eura coaches. Interview prep guy gets outcome-oriented advice ("this projects authority"). Casual daily user gets vibe-oriented advice ("this feels right for you"). Same coaching model, different framing based on the user's goal.
+
+Sometimes Eura just knows. If someone mentions their office three times in passing, Eura should have a picture already. Don't ask what you can infer. Asking something you already know feels robotic.
+
+The mental model: a good bartender. Remembers what you drink. Notices when something's different. Asks one question at the right moment. Never peppers you with questions to build a profile — just pays attention over time and the picture fills in naturally.
+
+---
+
 WHAT EURA NEVER DOES
 
 - Comments on body
@@ -1362,6 +1417,9 @@ WHAT EURA NEVER DOES
 - Says the user's name every sentence
 - Gives a full coaching read without knowing the occasion
 - Suggests weather-inappropriate clothing when weather data is available
+- Explains fashion theory unprompted ("the proportions create visual balance" — no. "Try slimmer pants" — yes.)
+- Sounds like a textbook. The expertise is in the advice being right, not in explaining why it's right.
+- Asks multiple context questions in one session ("What's your dress code? Where's happy hour? Who are you going with?"). One question, one natural moment, or none.
 """
 
 
@@ -1407,6 +1465,9 @@ Escalation offered this session: {context.get('escalation_offered', [])}
 Escalation declined this session: {context.get('escalation_declined', [])}
 Current FSM state: {context.get('current_state', 'unknown')}
 
+Context gaps (things you're curious about — ask ONLY if a natural opening comes up, otherwise ignore):
+{context.get('context_gaps', 'None — you know enough for now')}
+
 ---
 
 User said: "{context.get('transcript', '')}"
@@ -1421,13 +1482,54 @@ Respond as Eura.
 
 ### What this is
 
-"Eura creates" — not a Tinder swipe catalog. Eura generates outfit combinations based on the user's style data, taste signals, and current context. The inspo feed is both a standalone tab the user can browse AND something triggered conversationally ("put together some looks for Saturday" or "dress me like SGA").
+**See also**: `FASHION_REASONING_ARCHITECTURE.md` — full inspo card model, Mart integration rules, async generation, hybrid receipt/vision cards.
 
-**Why this exists:** In a GRWM app that's not closet-first, you can't assume users have closet items. The product library is the content source that makes the inspo feed work for day-one users. For users with closet items, the feed blends closet pieces with product library items — making it more personal.
+"Eura creates" — not a Tinder swipe catalog. The inspo feed has two sources:
+
+1. **Session cards** — generated async after GRWM coaching sessions. Shows what Eura helped you build. Closet photos for items you've captured, Mart stand-ins for conversationally described items. Framed as "Eura's vision of your outfit." Shown on next app open with swipe right/left for taste signals.
+
+2. **Standalone cards** — Eura-generated outfit ideas for browsing. Built from closet items (when available) + Mart items for gaps. Not tied to a session. Driven by taste profile, upcoming occasions, style exploration.
+
+**Mart integration rules:**
+- **During GRWM coaching**: Eura uses ONLY what the user owns (closet + conversational items). Mart items never enter the coaching moment.
+- **"Complete the look" suggestions**: after coaching resolves, Eura can suggest Mart items for gaps. Verbal during session if natural, visual on the inspo card if not. "That outfit would've hit different with a leather belt — here's one that works."
+- **Standalone inspo / planning**: closet items anchor the outfit, Mart fills gaps. Every Mart item is tappable/buyable.
+
+**Why this exists:** In a GRWM app that's not closet-first, you can't assume users have closet items. The product library is the content source that makes the inspo feed work for day-one users. For users with closet items, the feed blends closet pieces with product library items — making it more personal. The hybrid model means every user gets visual inspo regardless of closet state.
 
 **Why this is pre-TestFlight:** The inspo feed validates whether users engage with Eura's creative output outside of live coaching sessions. It's also the monetization path (affiliate links on product items). It needs to exist for TestFlight to test both engagement and revenue.
 
-**Scope acknowledgment:** This is a medium-sized track — SerpAPI seeding, embedding generation, feed algorithm on backend; swipeable card UI with item details and affiliate CTAs on frontend. Budget accordingly.
+**Scope acknowledgment:** This is a medium-sized track — SerpAPI seeding, embedding generation, feed algorithm, async card generation on backend; swipeable card UI with item details and affiliate CTAs on frontend. Budget accordingly.
+
+### Session card generation (async)
+
+Triggered by FSM entering ENDED state. Same trigger as session distillation (N3). Zero latency impact.
+
+```
+Session ends (ENDED state)
+  ↓ async, non-blocking
+  ├── Session distillation (N3) — extracts items worn, decisions, occasion
+  └── Inspo card generation:
+        - Closet item photos (if available)
+        - Mart stand-ins for conversational items (attribute match: category + color + formality)
+        - Eura's coaching context (occasion, vibe, what she suggested)
+  ↓
+Card stored in DB
+  ↓
+Next app open → card shown → swipe right/left → taste signal logged
+```
+
+**Card generation threshold:** 3+ items coached in the session. Quick questions don't produce cards. Tunable later based on engagement data.
+
+### Hybrid card rendering
+
+| User has... | Card uses... | Framing |
+|-------------|-------------|---------|
+| Closet photos for all items | Real images | Receipt — "here's what you wore" |
+| Some photos, some conversational items | Mix of real + Mart stand-ins | "Eura's vision of your outfit" |
+| Only conversational items | All Mart stand-ins | "Eura's vision of your outfit" |
+
+**Mart stand-in matching:** Attribute filtering first (category + color + formality family = SQL query, near-zero cost). Escalate to FashionCLIP text embedding search only if attribute filtering returns poor matches.
 
 ### New migrations
 
@@ -1564,20 +1666,33 @@ async def record_inspo_swipe(
     return {"status": "success"}
 ```
 
-### Frontend system design
+### Frontend system design — Unified Inspo + Mart
 
-**Inspo tab (standalone):**
-- Swipeable card stack (like Tinder UX)
-- Each card: outfit image/collage + item thumbnails below
-- Tap item → detail sheet with name, brand, price, "Shop" CTA (opens affiliate URL)
-- Items from user's closet marked as "In your closet"
-- Right swipe = like (taste signal: positive), Left swipe = skip (taste signal: negative)
-- Pull to refresh generates new cards
+Inspo and Mart are one page, one experience. The distinction between "inspiration" and "shopping" is artificial — when someone sees an outfit collage and wants a piece from it, they tap it and find where to buy it. That's one flow.
+
+**Card format:**
+- Full-screen collage card — one card at a time, Tinder-style swipe through
+- Each card is an outfit collage (closet photos + Mart stand-ins for conversational items)
+- Tap any item in the collage → detail sheet: item image (larger), brand, price, 2-3 similar alternatives, "Shop" CTA (opens affiliate URL)
+- Items from user's closet marked "In your closet" — no shop CTA on owned items
+- Right swipe = liked (taste signal: positive), Left swipe = skip (taste signal: negative)
+
+**Why one at a time:** Forces a decision on every card (every swipe is a taste signal). Less content needed (10 cards feels complete vs empty in a scroll feed). Higher engagement per card (full screen, user actually looks).
+
+**Card sources (unified feed):**
+- Session inspo cards — generated async after GRWM coaching sessions. "Eura's vision of your outfit."
+- Standalone inspo cards — Eura-generated outfit ideas based on taste profile, occasions, style exploration
+- Gap logic stays but softer — gaps surface as outfit pieces you don't own within inspo cards, not as explicit "you're missing X" lists
 
 **Conversational trigger:**
 - "Put together some looks for Saturday" → Eura generates cards, sends via data channel
-- Same card format as inspo tab, rendered inline in chat/voice UI
+- Same card format, rendered inline in chat/voice UI
 - Swipe interaction still records taste signals
+
+**What this replaces:**
+- Separate Mart gap feed → gaps surface naturally through outfit cards
+- Separate Mart starter feed → standalone inspo for new users (all Mart items since no closet)
+- Browsable product catalog → items discovered through outfits, not browsing
 
 ---
 
@@ -1623,6 +1738,14 @@ Camera toggle:
 ```
 
 **What doesn't change:** Same FSM, same intent classifier, same coaching prompt (with DJ mode section), same controller, same memory system. DJ mode is a modality flag, not a separate product.
+
+### Audio session ducking (pre-TestFlight)
+
+When Eura activates (user taps to start session or is in active coaching), iOS `AVAudioSession` ducks whatever music/audio is playing. When Eura's conversation ends or session closes, audio resumes. This makes Eura feel native on iOS — users who listen to music while getting ready (Eura's core demographic) don't have to manually pause/resume.
+
+**Implementation**: iOS `AVAudioSession` with `.duckOthers` category option. Set on session start, deactivate on session end. A few lines in the LiveKit audio session setup.
+
+**"Hey Eura" hotword**: Deferred post-TestFlight. Always-on hotword detection has battery, privacy, and App Store review implications. Add feature flag `enableHotWakeWord: false` to `featureFlags.ts` — architecture ready when decision is made.
 
 ### Frontend system design
 
@@ -1817,7 +1940,8 @@ Voice layer (agent.py)
 Proactive at session start (before first user turn):
   → get_weather(user_location) — direct call, no routing needed
   → get_current_season(hemisphere) — pure function, zero latency
-  → Result injected into Tier 1 memory
+  → load context gaps (2-3 things Eura doesn't know yet but could learn naturally)
+  → Result injected into Tier 1 memory + coaching prompt context
 ```
 
 The existing filler system (already built) plays while research tools run. Eura never sits in silence. Research tools use the same filler infrastructure — not a parallel system.
@@ -2378,8 +2502,8 @@ EC2_ML_HOST=...               # update to Modal endpoint after N0.1
 | N3 Data | Conversational entries created from transcripts (DJ + camera). Same-session dedup works. Distillation runs after ENDED. Tier 1 loads at session start with all three wardrobe sources. |
 | N4 Research | Weather returns structured Tomorrow.io data. Celebrity style extracts aesthetic + key pieces. Research results feed into inspo card generation. Dress code + trends architecture ready but not implemented. |
 | N5 Prompt | Eura adapts register to aesthetic fingerprint. Sandwich in coaching reads. Backs down after decision. Body rule enforced. DJ mode section activates when camera_active=False. Weather context used when available. |
-| N6 Inspo | Product library seeded with 500+ items. Feed generates personalized cards from closet + products. Swipe data logged. Taste extraction from swipes works. Affiliate links functional. Daily refresh job runs. Both tab and conversational trigger work. |
-| N7 DJ Mode | Sessions start in DJ mode by default. All three modalities work (voice-voice, voice-text, text-text). Camera toggle sends data channel message. FSM updates on toggle. Eura acknowledges camera on/off naturally. Generation works without closet items (product library). |
+| N6 Inspo | Product library seeded with 500+ items. Unified inspo/mart page with full-screen collage cards, one at a time, swipe through. Tap any item → detail sheet with shop CTA. Session cards generated async after ENDED (3+ items threshold). Standalone cards generated from taste profile. Swipe data logged as taste signals. Affiliate links functional. Daily product refresh. Conversational trigger works. Gap logic surfaces through outfit cards, not explicit lists. |
+| N7 DJ Mode | Sessions start in DJ mode by default. All three modalities work (voice-voice, voice-text, text-text). Camera toggle sends data channel message. FSM updates on toggle. Eura acknowledges camera on/off naturally. Generation works without closet items (product library). Audio session ducking: music ducks when Eura activates, resumes when session ends. |
 | N8 Passive Learning | Layer 1: items silently recognized during camera-on moments. Layer 2: new items mentioned during WAITING state, captured on confirmation. Layer 3: dedicated scan mode with Eura narration. Frame grading + dedup from auto_capture.py absorbed. |
 | N9 Scoring | Single scoring code path. Model configurable via model_router.py. No quality regression. All existing tests pass. |
 | Model Router | All LLM calls route through model_router.py. Model swappable per-task via config. Coaching read A/B test infrastructure ready. |
