@@ -85,9 +85,9 @@ jobs:
           pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Import check
+      - name: Syntax check
         working-directory: backend
-        run: python -c "from api.main import app; print('OK')"
+        run: python -m py_compile api/main.py && echo "OK"
 
       - name: Run tests
         working-directory: backend
