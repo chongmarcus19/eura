@@ -60,6 +60,7 @@ jobs:
       LIVEKIT_API_KEY: fake
       LIVEKIT_API_SECRET: fake
       LIVEKIT_URL: wss://fake.livekit.cloud
+      JWT_SECRET_KEY: test-secret-key-for-ci
       SENTRY_DSN: ""
       DISABLE_SCHEDULERS: "true"
 
