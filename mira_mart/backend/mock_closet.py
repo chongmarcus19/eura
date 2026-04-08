@@ -20,7 +20,7 @@ MOCK_CLOSET_ITEMS = [
         "material": "denim",
         "brand": "Levi's",
         "description": "Blue denim jeans",
-        "image_url": "https://via.placeholder.com/300x400/4169E1/FFFFFF?text=Blue+Jeans"
+        "image_url": "https://via.placeholder.com/300x400/4169E1/FFFFFF?text=Blue+Jeans",
     },
     {
         "item_id": str(uuid.uuid4()),
@@ -32,7 +32,7 @@ MOCK_CLOSET_ITEMS = [
         "material": "wool",
         "brand": "Calvin Klein",
         "description": "Black blazer",
-        "image_url": "https://via.placeholder.com/300x400/000000/FFFFFF?text=Black+Blazer"
+        "image_url": "https://via.placeholder.com/300x400/000000/FFFFFF?text=Black+Blazer",
     },
     {
         "item_id": str(uuid.uuid4()),
@@ -44,7 +44,7 @@ MOCK_CLOSET_ITEMS = [
         "material": "leather",
         "brand": "Clarks",
         "description": "Brown leather boots",
-        "image_url": "https://via.placeholder.com/300x400/8B4513/FFFFFF?text=Brown+Boots"
+        "image_url": "https://via.placeholder.com/300x400/8B4513/FFFFFF?text=Brown+Boots",
     },
     {
         "item_id": str(uuid.uuid4()),
@@ -56,7 +56,7 @@ MOCK_CLOSET_ITEMS = [
         "material": "cotton",
         "brand": "Uniqlo",
         "description": "Navy dress shirt",
-        "image_url": "https://via.placeholder.com/300x400/000080/FFFFFF?text=Navy+Shirt"
+        "image_url": "https://via.placeholder.com/300x400/000080/FFFFFF?text=Navy+Shirt",
     },
     {
         "item_id": str(uuid.uuid4()),
@@ -68,7 +68,7 @@ MOCK_CLOSET_ITEMS = [
         "material": "cotton",
         "brand": "Nike",
         "description": "Gray sweatpants",
-        "image_url": "https://via.placeholder.com/300x400/808080/FFFFFF?text=Gray+Sweatpants"
+        "image_url": "https://via.placeholder.com/300x400/808080/FFFFFF?text=Gray+Sweatpants",
     },
     {
         "item_id": str(uuid.uuid4()),
@@ -80,7 +80,7 @@ MOCK_CLOSET_ITEMS = [
         "material": "polyester",
         "brand": "The North Face",
         "description": "Navy puffer jacket",
-        "image_url": "https://via.placeholder.com/300x400/000080/FFFFFF?text=Navy+Jacket"
+        "image_url": "https://via.placeholder.com/300x400/000080/FFFFFF?text=Navy+Jacket",
     },
     {
         "item_id": str(uuid.uuid4()),
@@ -92,7 +92,7 @@ MOCK_CLOSET_ITEMS = [
         "material": "leather",
         "brand": "Cole Haan",
         "description": "Black dress shoes",
-        "image_url": "https://via.placeholder.com/300x400/000000/FFFFFF?text=Black+Shoes"
+        "image_url": "https://via.placeholder.com/300x400/000000/FFFFFF?text=Black+Shoes",
     },
     {
         "item_id": str(uuid.uuid4()),
@@ -104,7 +104,7 @@ MOCK_CLOSET_ITEMS = [
         "material": "leather",
         "brand": "Fossil",
         "description": "Black leather belt",
-        "image_url": "https://via.placeholder.com/300x400/000000/FFFFFF?text=Black+Belt"
+        "image_url": "https://via.placeholder.com/300x400/000000/FFFFFF?text=Black+Belt",
     },
     {
         "item_id": str(uuid.uuid4()),
@@ -116,7 +116,7 @@ MOCK_CLOSET_ITEMS = [
         "material": "cotton",
         "brand": "Dockers",
         "description": "Beige khaki shorts",
-        "image_url": "https://via.placeholder.com/300x400/F5F5DC/000000?text=Khaki+Shorts"
+        "image_url": "https://via.placeholder.com/300x400/F5F5DC/000000?text=Khaki+Shorts",
     },
     {
         "item_id": str(uuid.uuid4()),
@@ -128,8 +128,8 @@ MOCK_CLOSET_ITEMS = [
         "material": "cotton",
         "brand": "H&M",
         "description": "Gray v-neck t-shirt",
-        "image_url": "https://via.placeholder.com/300x400/808080/FFFFFF?text=Gray+Tee"
-    }
+        "image_url": "https://via.placeholder.com/300x400/808080/FFFFFF?text=Gray+Tee",
+    },
 ]
 
 

@@ -6,7 +6,11 @@ from typing import Dict, List, Any
 from flask import jsonify, request
 
 try:
-    from .gap_mapper import map_gap_to_query, gap_to_hypothetical, get_starter_essentials
+    from .gap_mapper import (
+        map_gap_to_query,
+        gap_to_hypothetical,
+        get_starter_essentials,
+    )
     from .mira_client import MiraClient
     from .search_service import SearchService
 except ImportError:
@@ -33,7 +37,9 @@ def determine_mode(client: MiraClient) -> tuple:
     return mode, count
 
 
-def build_starter_feed(client: MiraClient, max_per_essential: int = 3) -> Dict[str, Any]:
+def build_starter_feed(
+    client: MiraClient, max_per_essential: int = 3
+) -> Dict[str, Any]:
     gap_report = client.get_gaps()
     next_purchases = gap_report.get("nextPurchases", [])
     gender = gap_report.get("stats", {}).get("gender", "male")
@@ -43,8 +49,7 @@ def build_starter_feed(client: MiraClient, max_per_essential: int = 3) -> Dict[s
 
     for essential in essentials:
         products = search.search_products(
-            query=essential["query"],
-            max_results=max_per_essential
+            query=essential["query"], max_results=max_per_essential
         )
         for product in products:
             product["gap_id"] = essential["label"].lower().replace(" ", "-")
@@ -60,11 +65,13 @@ def build_starter_feed(client: MiraClient, max_per_essential: int = 3) -> Dict[s
         "item_count": len(items),
         "closet_size": gap_report.get("stats", {}).get("totalItems", 0),
         "items": items,
-        "message": "Build your foundation — these essentials go with everything"
+        "message": "Build your foundation — these essentials go with everything",
     }
 
 
-def build_gap_feed(client: MiraClient, max_per_gap: int = 3, score_top_n: int = 2) -> Dict[str, Any]:
+def build_gap_feed(
+    client: MiraClient, max_per_gap: int = 3, score_top_n: int = 2
+) -> Dict[str, Any]:
     enriched = client.get_enriched_gaps()
     gaps = enriched.get("gaps", [])
     stats = enriched.get("stats", {})
@@ -89,9 +96,13 @@ def build_gap_feed(client: MiraClient, max_per_gap: int = 3, score_top_n: int = 
                     product["integration_score"] = score_result.get("integrationScore")
                     product["viable_outfits"] = score_result.get("viableOutfitCount")
                     product["verdict"] = score_result.get("verdict")
-                    product["best_pairings"] = score_result.get("previewOutfits", [])[:3]
+                    product["best_pairings"] = score_result.get("previewOutfits", [])[
+                        :3
+                    ]
                 except Exception as e:
-                    logger.warning(f"Integration scoring failed for gap {gap.get('type')}: {e}")
+                    logger.warning(
+                        f"Integration scoring failed for gap {gap.get('type')}: {e}"
+                    )
                     product["integration_score"] = None
                     product["best_pairings"] = []
             else:
@@ -99,7 +110,7 @@ def build_gap_feed(client: MiraClient, max_per_gap: int = 3, score_top_n: int = 
                 product["best_pairings"] = []
 
         items.extend(products)
-            
+
     return {
         "mode": "gap",
         "item_count": len(items),
@@ -107,7 +118,7 @@ def build_gap_feed(client: MiraClient, max_per_gap: int = 3, score_top_n: int = 
         "gap_count": len(gaps),
         "overall_score": enriched.get("overallScore", 0),
         "items": items,
-        "message": f"Found {len(gaps)} gaps to strengthen your wardrobe"
+        "message": f"Found {len(gaps)} gaps to strengthen your wardrobe",
     }
 
 
@@ -128,7 +139,7 @@ def get_item_detail(client: MiraClient, product: dict, gap: dict) -> Dict[str, A
 def register_feed_routes(app):
     """Register feed-related routes with Flask app."""
 
-    @app.route('/api/feed', methods=['GET'])
+    @app.route("/api/feed", methods=["GET"])
     def api_get_feed():
         try:
             token = get_auth_token()
@@ -136,7 +147,7 @@ def register_feed_routes(app):
                 return jsonify({"error": "Authentication required"}), 401
 
             client = MiraClient(token)
-            max_per_gap = request.args.get('max_per_gap', 3, type=int)
+            max_per_gap = request.args.get("max_per_gap", 3, type=int)
             mode, _ = determine_mode(client)
 
             if mode == "starter":
@@ -148,8 +159,8 @@ def register_feed_routes(app):
         except Exception as e:
             logger.error(f"Error getting feed: {e}")
             return jsonify({"success": False, "error": str(e)}), 500
-    
-    @app.route('/api/feed/item/<product_id>', methods=['GET'])
+
+    @app.route("/api/feed/item/<product_id>", methods=["GET"])
     def api_get_feed_item(product_id):
         try:
             token = get_auth_token()
@@ -162,7 +173,9 @@ def register_feed_routes(app):
             if mode == "starter":
                 feed = build_starter_feed(client)
                 items = feed.get("items", [])
-                item = next((i for i in items if i.get("product_id") == product_id), None)
+                item = next(
+                    (i for i in items if i.get("product_id") == product_id), None
+                )
                 if not item:
                     return jsonify({"success": False, "error": "Item not found"}), 404
                 return jsonify({"success": True, "data": item})
@@ -173,7 +186,9 @@ def register_feed_routes(app):
             for gap in gaps[:8]:
                 query = map_gap_to_query(gap)
                 products = search.search_products(query=query, max_results=5)
-                item = next((i for i in products if i.get("product_id") == product_id), None)
+                item = next(
+                    (i for i in products if i.get("product_id") == product_id), None
+                )
                 if item:
                     item["gap_id"] = gap.get("type", "unknown")
                     item["gap_title"] = gap.get("description", "")[:60]

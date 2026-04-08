@@ -117,10 +117,26 @@ cd livekit && python agent.py start    # Production
 - Data sent to frontend via `publish_data()` as JSON with types: `transcript`, `agent_state`, `outfit_header`, `outfit_item`, `fit_preference_prompt`
 - Changes to `MiraController.process_user_request()` signature will break the agent
 
-## Pre-Commit Checks (No CI/CD)
+## CI/CD
+GitHub Actions workflow at `.github/workflows/ci.yml`. Runs on push/PR to `main` (4 parallel jobs):
+- **Backend Lint**: `ruff format --check` (fails on unformatted) + `ruff check` (warnings only)
+- **Backend Tests**: Python 3.11, PostgreSQL + pgvector, `pytest tests/` (909+ tests, excludes `eval/`)
+- **Frontend Lint**: `prettier --check` (fails on unformatted) + `eslint` (warnings only)
+- **Frontend Type Check**: Node 20, `npx tsc --noEmit`
+
+Local checks:
 ```bash
+# Backend
+cd backend && ruff format --check .                                # Format check
+cd backend && ruff check .                                         # Lint
+cd backend && ruff format .                                        # Auto-format
+cd backend && pytest tests/                                        # Tests
 cd backend && python -c "from api.main import app; print('OK')"   # Import check
-cd backend && pytest tests/                                        # Backend tests
+
+# Frontend
+cd frontend && npm run format:check                                # Format check
+cd frontend && npm run lint                                        # Lint
+cd frontend && npm run format                                      # Auto-format
 cd frontend && npx tsc --noEmit                                    # Type check
 ```
 

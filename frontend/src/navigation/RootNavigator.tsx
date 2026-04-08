@@ -1,16 +1,16 @@
-import React, { useState, useEffect, createContext, useContext, useRef } from 'react';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { useNavigation } from '@react-navigation/native';
-import { View, Text, ActivityIndicator } from 'react-native';
-import { GestureDetector, Gesture } from 'react-native-gesture-handler';
-import { runOnJS } from 'react-native-reanimated';
-import { Sparkles, Grid, Calendar, ShoppingBag, User } from 'lucide-react-native';
-import type { MainTabParamList, RootStackParamList } from '../types/navigation';
-import { useTheme } from '../theme/ThemeContext';
-import { useAuth } from '../contexts/AuthContext';
-import { Sidebar } from '../components/Sidebar';
-import { prefetchFeed } from '../services/api/mart.service';
+import React, { useState, useEffect, createContext, useContext, useRef } from "react";
+import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import { useNavigation } from "@react-navigation/native";
+import { View, Text, ActivityIndicator } from "react-native";
+import { GestureDetector, Gesture } from "react-native-gesture-handler";
+import { runOnJS } from "react-native-reanimated";
+import { Sparkles, Grid, Calendar, ShoppingBag, User } from "lucide-react-native";
+import type { MainTabParamList, RootStackParamList } from "../types/navigation";
+import { useTheme } from "../theme/ThemeContext";
+import { useAuth } from "../contexts/AuthContext";
+import { Sidebar } from "../components/Sidebar";
+import { prefetchFeed } from "../services/api/mart.service";
 
 // Import screens
 import {
@@ -22,7 +22,7 @@ import {
   OnboardingScreen,
   TasteProfileScreen,
   ColorPaletteScreen,
-} from '../screens';
+} from "../screens";
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -41,7 +41,7 @@ interface SidebarContextType {
 const SidebarContext = createContext<SidebarContextType>({
   sidebarVisible: false,
   setSidebarVisible: () => {},
-  activeScreen: 'Live',
+  activeScreen: "Live",
   setActiveScreen: () => {},
   navigation: { navigate: () => {} },
   martGap: null,
@@ -54,23 +54,25 @@ export const useSidebar = () => useContext(SidebarContext);
 function TabsWrapper({ children }: { children: React.ReactNode }) {
   const navigation = useNavigation();
   const { setNavigationRef } = useContext(InternalContext);
-  
+
   useEffect(() => {
     setNavigationRef(navigation);
   }, [navigation, setNavigationRef]);
-  
+
   return <>{children}</>;
 }
 
 // Internal context to pass navigation ref
-const InternalContext = createContext<{ navigationRef: any; setNavigationRef: (nav: any) => void }>({
-  navigationRef: null,
-  setNavigationRef: () => {},
-});
+const InternalContext = createContext<{ navigationRef: any; setNavigationRef: (nav: any) => void }>(
+  {
+    navigationRef: null,
+    setNavigationRef: () => {},
+  },
+);
 
 function MainNavigator() {
   const [sidebarVisible, setSidebarVisible] = useState(false);
-  const [activeScreen, setActiveScreen] = useState('Live');
+  const [activeScreen, setActiveScreen] = useState("Live");
   const [navigationRef, setNavigationRef] = useState<any>(null);
   const [martGap, setMartGap] = useState<{ label: string; examples: string } | null>(null);
 
@@ -81,17 +83,16 @@ function MainNavigator() {
     }
   };
 
-  useEffect(() => {
-  }, [sidebarVisible]);
+  useEffect(() => {}, [sidebarVisible]);
 
   // Track if gesture started from edge
   const swipeStartX = useRef(0);
 
   // Edge swipe gesture from left to open sidebar (ChatGPT-style)
   const edgeSwipe = Gesture.Pan()
-    .activeOffsetX(15)  // Start recognizing after 15px horizontal movement to the right
-    .failOffsetX(-5)    // Fail if swiping left
-    .failOffsetY([-20, 20])  // Fail if significant vertical movement (scrolling)
+    .activeOffsetX(15) // Start recognizing after 15px horizontal movement to the right
+    .failOffsetX(-5) // Fail if swiping left
+    .failOffsetY([-20, 20]) // Fail if significant vertical movement (scrolling)
     .onBegin((event) => {
       // Capture the START position when gesture begins
       swipeStartX.current = event.x;
@@ -110,7 +111,7 @@ function MainNavigator() {
       const startedFromEdge = swipeStartX.current < 30;
       const sufficientDistance = event.translationX >= 80;
       const sufficientVelocity = event.velocityX >= 500;
-      
+
       if (startedFromEdge && (sufficientDistance || sufficientVelocity)) {
         runOnJS(setSidebarVisible)(true);
       }
@@ -119,98 +120,96 @@ function MainNavigator() {
   return (
     <InternalContext.Provider value={{ navigationRef, setNavigationRef }}>
       <SidebarContext.Provider
-        value={{ sidebarVisible, setSidebarVisible, activeScreen, setActiveScreen, navigation: { navigate: handleNavigate }, martGap, setMartGap }}
+        value={{
+          sidebarVisible,
+          setSidebarVisible,
+          activeScreen,
+          setActiveScreen,
+          navigation: { navigate: handleNavigate },
+          martGap,
+          setMartGap,
+        }}
       >
         <GestureDetector gesture={edgeSwipe}>
-        <View style={{ flex: 1 }}>
-        <Tab.Navigator
-          screenOptions={{
-            headerShown: false,
-            tabBarStyle: {
-              display: 'none',
-            },
-          }}
-        >
-        <Tab.Screen
-          name="Live"
-          options={{
-            tabBarIcon: ({ color, size }) => (
-              <Sparkles color={color} size={size} />
-            ),
-          }}
-        >
-          {() => (
-            <TabsWrapper>
-              <LiveScreen />
-            </TabsWrapper>
-          )}
-        </Tab.Screen>
-        <Tab.Screen
-          name="Closet"
-          options={{
-            tabBarIcon: ({ color, size }) => (
-              <Grid color={color} size={size} />
-            ),
-          }}
-        >
-          {() => (
-            <TabsWrapper>
-              <ClosetScreen />
-            </TabsWrapper>
-          )}
-        </Tab.Screen>
-        <Tab.Screen
-          name="OutfitLab"
-          options={{
-            title: 'Outfit Lab',
-            tabBarIcon: ({ color, size }) => (
-              <Calendar color={color} size={size} />
-            ),
-          }}
-        >
-          {() => (
-            <TabsWrapper>
-              <OutfitLabScreen />
-            </TabsWrapper>
-          )}
-        </Tab.Screen>
-        <Tab.Screen
-          name="Mart"
-          options={{
-            title: 'Eura Mart',
-            tabBarIcon: ({ color, size }) => (
-              <ShoppingBag color={color} size={size} />
-            ),
-          }}
-        >
-          {() => (
-            <TabsWrapper>
-              <MartScreen />
-            </TabsWrapper>
-          )}
-        </Tab.Screen>
-        <Tab.Screen
-          name="Profile"
-          options={{
-            tabBarIcon: ({ color, size }) => (
-              <User color={color} size={size} />
-            ),
-          }}
-        >
-          {() => (
-            <TabsWrapper>
-              <ProfileScreen />
-            </TabsWrapper>
-          )}
-        </Tab.Screen>
-        </Tab.Navigator>
-        <Sidebar
-          visible={sidebarVisible}
-          onClose={() => setSidebarVisible(false)}
-          activeView={activeScreen}
-          onNavigate={handleNavigate}
-        />
-        </View>
+          <View style={{ flex: 1 }}>
+            <Tab.Navigator
+              screenOptions={{
+                headerShown: false,
+                tabBarStyle: {
+                  display: "none",
+                },
+              }}
+            >
+              <Tab.Screen
+                name="Live"
+                options={{
+                  tabBarIcon: ({ color, size }) => <Sparkles color={color} size={size} />,
+                }}
+              >
+                {() => (
+                  <TabsWrapper>
+                    <LiveScreen />
+                  </TabsWrapper>
+                )}
+              </Tab.Screen>
+              <Tab.Screen
+                name="Closet"
+                options={{
+                  tabBarIcon: ({ color, size }) => <Grid color={color} size={size} />,
+                }}
+              >
+                {() => (
+                  <TabsWrapper>
+                    <ClosetScreen />
+                  </TabsWrapper>
+                )}
+              </Tab.Screen>
+              <Tab.Screen
+                name="OutfitLab"
+                options={{
+                  title: "Outfit Lab",
+                  tabBarIcon: ({ color, size }) => <Calendar color={color} size={size} />,
+                }}
+              >
+                {() => (
+                  <TabsWrapper>
+                    <OutfitLabScreen />
+                  </TabsWrapper>
+                )}
+              </Tab.Screen>
+              <Tab.Screen
+                name="Mart"
+                options={{
+                  title: "Eura Mart",
+                  tabBarIcon: ({ color, size }) => <ShoppingBag color={color} size={size} />,
+                }}
+              >
+                {() => (
+                  <TabsWrapper>
+                    <MartScreen />
+                  </TabsWrapper>
+                )}
+              </Tab.Screen>
+              <Tab.Screen
+                name="Profile"
+                options={{
+                  tabBarIcon: ({ color, size }) => <User color={color} size={size} />,
+                }}
+              >
+                {() => (
+                  <TabsWrapper>
+                    <ProfileScreen />
+                  </TabsWrapper>
+                )}
+              </Tab.Screen>
+            </Tab.Navigator>
+            <Sidebar
+              visible={sidebarVisible}
+              onClose={() => setSidebarVisible(false)}
+              activeView={activeScreen}
+              onNavigate={handleNavigate}
+            />
+          </View>
         </GestureDetector>
       </SidebarContext.Provider>
     </InternalContext.Provider>
@@ -231,14 +230,21 @@ export function RootNavigator() {
   // Show loading screen while checking auth status
   if (isLoading) {
     return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.background }}>
+      <View
+        style={{
+          flex: 1,
+          justifyContent: "center",
+          alignItems: "center",
+          backgroundColor: colors.background,
+        }}
+      >
         <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   }
 
   // Determine initial route: show onboarding if not authenticated OR if authenticated but hasn't completed onboarding
-  const initialRoute = isAuthenticated && hasCompletedOnboarding ? 'Main' : 'Onboarding';
+  const initialRoute = isAuthenticated && hasCompletedOnboarding ? "Main" : "Onboarding";
 
   return (
     <Stack.Navigator
@@ -251,7 +257,7 @@ export function RootNavigator() {
       <Stack.Screen name="Main" component={MainNavigator} />
       <Stack.Screen name="TasteProfile" component={TasteProfileScreen} />
       <Stack.Screen name="ColorPalette" component={ColorPaletteScreen} />
-      <Stack.Group screenOptions={{ presentation: 'modal' }}>
+      <Stack.Group screenOptions={{ presentation: "modal" }}>
         <Stack.Screen name="AddItemDialog" component={PlaceholderScreen} />
         <Stack.Screen name="FilterDialog" component={PlaceholderScreen} />
       </Stack.Group>
@@ -263,7 +269,10 @@ export function RootNavigator() {
 function PlaceholderScreen() {
   const { colors } = useTheme();
   return (
-    <View className="flex-1 items-center justify-center" style={{ backgroundColor: colors.background }}>
+    <View
+      className="flex-1 items-center justify-center"
+      style={{ backgroundColor: colors.background }}
+    >
       <Text style={{ color: colors.foreground }}>Coming Soon</Text>
     </View>
   );

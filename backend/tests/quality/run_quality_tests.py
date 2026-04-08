@@ -14,25 +14,28 @@ Modes:
     baseline: No taste context injected. Tests current pipeline behavior.
     enhanced: Full taste context injected via mock profile. Tests Wave 2+.
 """
-import sys
-import os
+
+import argparse
 import asyncio
 import json
-import time
-import argparse
 import logging
-from pathlib import Path
+import os
+import sys
+import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 # Add backend to path
 backend_path = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(backend_path))
 
 from tests.quality.config import (
-    TEST_USER_ID, TEST_USER_PROFILE, DETERMINISTIC_ENV, TEST_TASTE_CONTEXT,
+    DETERMINISTIC_ENV,
+    TEST_USER_ID,
+    TEST_USER_PROFILE,
 )
-from tests.quality.test_prompts import PROMPTS
 from tests.quality.rubric import score_generation
+from tests.quality.test_prompts import PROMPTS
 
 logger = logging.getLogger("quality_test")
 
@@ -52,14 +55,15 @@ def _build_user_profile(mode: str) -> dict:
     """
     # Load dislikes from DB (same as controller does post-1A)
     from services.storage.closet_db import ClosetDatabase
+
     db = ClosetDatabase()
     style_data = db.get_user_style_preferences(TEST_USER_ID)
-    dislikes = (style_data.get('dislikes_constraints') or {}) if style_data else {}
+    dislikes = (style_data.get("dislikes_constraints") or {}) if style_data else {}
 
     if mode == "enhanced":
         profile = dict(TEST_USER_PROFILE)
         # Overlay DB dislikes (DB is source of truth)
-        profile['dislikes_constraints'] = dislikes
+        profile["dislikes_constraints"] = dislikes
         return profile
     else:
         # Baseline: minimal profile with dislikes from DB
@@ -113,7 +117,7 @@ async def run_single_test(prompt_config: dict, user_profile: dict, mode: str) ->
     if prompt_config.get("anchor_item"):
         seed_items = [prompt_config["anchor_item"]]
 
-    logger.info(f"[{test_id}] Running: \"{prompt}\" (mode={mode})")
+    logger.info(f'[{test_id}] Running: "{prompt}" (mode={mode})')
     start = time.monotonic()
 
     try:
@@ -181,8 +185,7 @@ async def run_single_test(prompt_config: dict, user_profile: dict, mode: str) ->
 
     # Build evaluation data
     item_colors = [(item.get("semantic_data") or {}).get("color", "") for item in items]
-    neutral_set = {'black', 'white', 'grey', 'gray', 'cream', 'beige', 'tan', 'navy',
-                   'dark blue', 'light grey'}
+    neutral_set = {"black", "white", "grey", "gray", "cream", "beige", "tan", "navy", "dark blue", "light grey"}
     non_neutral = {c.lower() for c in item_colors if c and c.lower() not in neutral_set}
 
     formalities = []
@@ -224,8 +227,7 @@ async def run_single_test(prompt_config: dict, user_profile: dict, mode: str) ->
 
     # Auto-score against rubric
     rubric_result = score_generation(
-        {"outfit": {"items": items, "score": outfit_data["score"]},
-         "targets": targets, "scoring": scoring_data},
+        {"outfit": {"items": items, "score": outfit_data["score"]}, "targets": targets, "scoring": scoring_data},
         prompt_config,
     )
     output["rubric"] = rubric_result
@@ -269,18 +271,9 @@ async def run_all_tests(mode: str, test_ids: list = None) -> dict:
     pass_rates = [r["rubric"]["pass_rate"] for r in successful if r.get("rubric")]
     times = [r["generation_time_ms"] for r in results]
 
-    trap_violations = sum(
-        1 for r in successful
-        if r.get("rubric", {}).get("_trap_violations")
-    )
-    missing_shoes = sum(
-        1 for r in successful
-        if not r.get("rubric", {}).get("has_shoes", True)
-    )
-    missing_accessories = sum(
-        1 for r in successful
-        if not r.get("rubric", {}).get("has_accessory", True)
-    )
+    trap_violations = sum(1 for r in successful if r.get("rubric", {}).get("_trap_violations"))
+    missing_shoes = sum(1 for r in successful if not r.get("rubric", {}).get("has_shoes", True))
+    missing_accessories = sum(1 for r in successful if not r.get("rubric", {}).get("has_accessory", True))
 
     # Per-category breakdown
     categories = {}
@@ -319,7 +312,9 @@ async def run_all_tests(mode: str, test_ids: list = None) -> dict:
             cat: {
                 "count": data["count"],
                 "avg_score": round(sum(data["scores"]) / len(data["scores"]), 3) if data["scores"] else 0,
-                "avg_pass_rate": round(sum(data["pass_rates"]) / len(data["pass_rates"]), 3) if data["pass_rates"] else 0,
+                "avg_pass_rate": round(sum(data["pass_rates"]) / len(data["pass_rates"]), 3)
+                if data["pass_rates"]
+                else 0,
             }
             for cat, data in categories.items()
         },
@@ -336,11 +331,11 @@ def print_summary(data: dict):
     """Print human-readable summary to console."""
     s = data.get("summary", {})
     print(f"\n{'=' * 60}")
-    print(f"EURA GENERATION QUALITY REPORT")
+    print("EURA GENERATION QUALITY REPORT")
     print(f"{'=' * 60}")
     print(f"Mode: {s.get('mode')} | Date: {s.get('timestamp', '')[:10]} | User: {s.get('user_id')}")
     print()
-    print(f"OVERALL:")
+    print("OVERALL:")
     print(f"  Tests run:           {s.get('tests_run')}")
     print(f"  Successful:          {s.get('tests_successful')}")
     print(f"  Errors:              {s.get('tests_errored')}")
@@ -352,12 +347,14 @@ def print_summary(data: dict):
     print(f"  Missing accessories: {s.get('missing_accessories')}/{s.get('tests_run')}")
     print()
 
-    print(f"BY CATEGORY:")
+    print("BY CATEGORY:")
     for cat, data in s.get("categories", {}).items():
-        print(f"  {cat:20s} ({data['count']}): avg_score={data['avg_score']:.3f}  pass_rate={data['avg_pass_rate']:.0%}")
+        print(
+            f"  {cat:20s} ({data['count']}): avg_score={data['avg_score']:.3f}  pass_rate={data['avg_pass_rate']:.0%}"
+        )
     print()
 
-    print(f"TOP ITEMS (by frequency):")
+    print("TOP ITEMS (by frequency):")
     for item_name, count in s.get("top_items", []):
         print(f"  {item_name:35s} — {count}/{s.get('tests_successful')} outfits")
     print()
@@ -368,10 +365,14 @@ def print_summary(data: dict):
     if successful:
         best = max(successful, key=lambda r: r["rubric"]["pass_rate"])
         worst = min(successful, key=lambda r: r["rubric"]["pass_rate"])
-        print(f"BEST:  {best['test_id']} \"{best['prompt'][:40]}\" — "
-              f"score={best['outfit']['score']:.2f} pass_rate={best['rubric']['pass_rate']:.0%}")
-        print(f"WORST: {worst['test_id']} \"{worst['prompt'][:40]}\" — "
-              f"score={worst['outfit']['score']:.2f} pass_rate={worst['rubric']['pass_rate']:.0%}")
+        print(
+            f'BEST:  {best["test_id"]} "{best["prompt"][:40]}" — '
+            f"score={best['outfit']['score']:.2f} pass_rate={best['rubric']['pass_rate']:.0%}"
+        )
+        print(
+            f'WORST: {worst["test_id"]} "{worst["prompt"][:40]}" — '
+            f"score={worst['outfit']['score']:.2f} pass_rate={worst['rubric']['pass_rate']:.0%}"
+        )
 
     # Failures detail
     failures = [r for r in successful if r["rubric"]["pass_rate"] < 0.7]
@@ -399,14 +400,17 @@ def print_summary(data: dict):
 
 def main():
     parser = argparse.ArgumentParser(description="Eura Generation Quality Test Runner")
-    parser.add_argument("--mode", choices=["baseline", "enhanced"], default="baseline",
-                        help="Test mode: baseline (no taste) or enhanced (with taste)")
-    parser.add_argument("--output", "-o", type=str, default=None,
-                        help="Output JSON file path (default: auto-named in results/)")
-    parser.add_argument("--ids", type=str, default=None,
-                        help="Comma-separated test IDs to run (e.g., GEN-01,GEN-05)")
-    parser.add_argument("--quiet", "-q", action="store_true",
-                        help="Suppress per-test logging")
+    parser.add_argument(
+        "--mode",
+        choices=["baseline", "enhanced"],
+        default="baseline",
+        help="Test mode: baseline (no taste) or enhanced (with taste)",
+    )
+    parser.add_argument(
+        "--output", "-o", type=str, default=None, help="Output JSON file path (default: auto-named in results/)"
+    )
+    parser.add_argument("--ids", type=str, default=None, help="Comma-separated test IDs to run (e.g., GEN-01,GEN-05)")
+    parser.add_argument("--quiet", "-q", action="store_true", help="Suppress per-test logging")
     args = parser.parse_args()
 
     # Set up logging

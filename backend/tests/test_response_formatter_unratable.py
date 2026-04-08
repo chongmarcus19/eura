@@ -28,14 +28,11 @@ def _make_score_result(score=7, confidence_note=None):
         "score": score,
         "verdict": "The navy blazer reads sharp against the white tee.",
         "reasons": [
-            {"factor": "color_harmony", "direction": "positive",
-             "detail": "Navy and white create a clean contrast."},
-            {"factor": "formality_alignment", "direction": "negative",
-             "detail": "Sneakers drag the formality down."},
+            {"factor": "color_harmony", "direction": "positive", "detail": "Navy and white create a clean contrast."},
+            {"factor": "formality_alignment", "direction": "negative", "detail": "Sneakers drag the formality down."},
         ],
         "teaching_moment": {"principle": "tonal dressing", "category": "color"},
-        "fix": {"action": "swap", "target_item": "sneakers",
-                "suggestion": "Try a clean leather shoe."},
+        "fix": {"action": "swap", "target_item": "sneakers", "suggestion": "Try a clean leather shoe."},
         "reasoning": "Good bones, footwear lets it down.",
         "strengths": ["Color contrast", "Fit"],
         "improvements": ["Upgrade footwear", "Add a belt"],
@@ -46,6 +43,7 @@ def _make_score_result(score=7, confidence_note=None):
 # ---------------------------------------------------------------------------
 # _is_unratable — phrase-level matching
 # ---------------------------------------------------------------------------
+
 
 class TestIsUnratable:
     """Verify that only genuine inability signals trigger unratable."""
@@ -107,6 +105,7 @@ class TestIsUnratable:
 # ---------------------------------------------------------------------------
 # format_rating_response — confidence_note handling
 # ---------------------------------------------------------------------------
+
 
 class TestFormatRatingConfidenceNote:
     """Verify confidence_note flows correctly through the formatter."""
@@ -171,9 +170,9 @@ if __name__ == "__main__":
             except Exception as e:
                 print(f"  FAIL: {cls.__name__}.{name} — {type(e).__name__}: {e}")
                 failed += 1
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"  {passed + failed} tests: {passed} passed, {failed} failed")
     if failed == 0:
         print("  ALL TESTS PASSED")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
     exit(0 if failed == 0 else 1)

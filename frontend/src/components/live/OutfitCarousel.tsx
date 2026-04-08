@@ -1,4 +1,4 @@
-import React from 'react';
+import React from "react";
 import {
   View,
   Text,
@@ -7,16 +7,16 @@ import {
   ScrollView,
   FlatList,
   useWindowDimensions,
-} from 'react-native';
-import { Image } from 'expo-image';
-import Animated, { SlideInDown, SlideOutDown } from 'react-native-reanimated';
-import { GestureDetector, Gesture } from 'react-native-gesture-handler';
-import { runOnJS } from 'react-native-reanimated';
-import { X, Calendar } from 'lucide-react-native';
-import { format } from 'date-fns';
-import { useTheme } from '../../theme/ThemeContext';
-import { CalendarGrid } from '../CalendarGrid';
-import type { OutfitItem, OutfitGroup } from '../../hooks/useLiveKit';
+} from "react-native";
+import { Image } from "expo-image";
+import Animated, { SlideInDown, SlideOutDown } from "react-native-reanimated";
+import { GestureDetector, Gesture } from "react-native-gesture-handler";
+import { runOnJS } from "react-native-reanimated";
+import { X, Calendar } from "lucide-react-native";
+import { format } from "date-fns";
+import { useTheme } from "../../theme/ThemeContext";
+import { CalendarGrid } from "../CalendarGrid";
+import type { OutfitItem, OutfitGroup } from "../../hooks/useLiveKit";
 
 export interface OutfitCarouselProps {
   /** The currently displayed outfit items (single-outfit mode) */
@@ -30,7 +30,7 @@ export interface OutfitCarouselProps {
   /** Current outfit from LiveKit (used to gate loading indicator) */
   currentOutfit: OutfitItem[] | null;
   /** Interaction mode */
-  interactionMode: 'voice' | 'text';
+  interactionMode: "voice" | "text";
 
   // Multi-outfit
   isMultiOutfit: boolean;
@@ -39,7 +39,7 @@ export interface OutfitCarouselProps {
   setActiveOutfitIndex: (index: number) => void;
 
   // Save state machine
-  effectiveSaveState: 'idle' | 'saved' | 'scheduled';
+  effectiveSaveState: "idle" | "saved" | "scheduled";
   effectiveSavedOutfitId: string | null;
   effectiveVisualizedImage: string | null;
   effectiveScheduledDate: string | null;
@@ -53,7 +53,7 @@ export interface OutfitCarouselProps {
   onSaveOutfit: () => void;
   onScheduleToday: () => void;
   onScheduleDate: (date: Date) => void;
-  onOutcome: (outcome: 'wore' | 'tweaked' | 'rejected') => void;
+  onOutcome: (outcome: "wore" | "tweaked" | "rejected") => void;
   onDismiss: () => void;
   onRetryGeneration?: () => void;
 
@@ -111,17 +111,20 @@ export function OutfitCarousel({
 
   const hasOutfit =
     (displayedOutfit && displayedOutfit.length > 0) ||
-    (isMultiOutfit && outfitGroups && outfitGroups.length > 0 && outfitGroups.some(g => g.items.length > 0));
+    (isMultiOutfit &&
+      outfitGroups &&
+      outfitGroups.length > 0 &&
+      outfitGroups.some((g) => g.items.length > 0));
 
   return (
     <>
       {/* Outfit Loading State */}
-      {interactionMode === 'voice' && isOutfitLoading && !currentOutfit && (
+      {interactionMode === "voice" && isOutfitLoading && !currentOutfit && (
         <Animated.View
           entering={SlideInDown.duration(400)}
           exiting={SlideOutDown.duration(300)}
           style={{
-            position: 'absolute',
+            position: "absolute",
             bottom: 0,
             left: 0,
             right: 0,
@@ -132,13 +135,13 @@ export function OutfitCarousel({
             paddingBottom: 60,
             paddingHorizontal: 20,
             zIndex: 30,
-            shadowColor: '#000',
+            shadowColor: "#000",
             shadowOffset: { width: 0, height: -4 },
             shadowOpacity: 0.3,
             shadowRadius: 12,
             elevation: 10,
-            alignItems: 'center',
-            justifyContent: 'center',
+            alignItems: "center",
+            justifyContent: "center",
           }}
         >
           <ActivityIndicator size="large" color={colors.foreground} />
@@ -156,16 +159,34 @@ export function OutfitCarousel({
 
       {/* Timeout notice — shown when outfit loading timed out */}
       {outfitLoadingTimedOut && (
-        <View style={{ position: 'absolute', bottom: hasOutfit ? 0 : '40%', left: 0, right: 0, zIndex: 40, alignItems: 'center', paddingBottom: 4 }}>
+        <View
+          style={{
+            position: "absolute",
+            bottom: hasOutfit ? 0 : "40%",
+            left: 0,
+            right: 0,
+            zIndex: 40,
+            alignItems: "center",
+            paddingBottom: 4,
+          }}
+        >
           <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-            {hasOutfit ? 'Some outfit options couldn\'t be loaded' : 'Outfit generation timed out'}
+            {hasOutfit ? "Some outfit options couldn't be loaded" : "Outfit generation timed out"}
           </Text>
           {!hasOutfit && onRetryGeneration && (
             <TouchableOpacity
               onPress={onRetryGeneration}
-              style={{ marginTop: 12, backgroundColor: colors.primary, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 20 }}
+              style={{
+                marginTop: 12,
+                backgroundColor: colors.primary,
+                paddingHorizontal: 20,
+                paddingVertical: 10,
+                borderRadius: 20,
+              }}
             >
-              <Text style={{ color: colors.primaryForeground, fontWeight: '600', fontSize: 14 }}>Try Again</Text>
+              <Text style={{ color: colors.primaryForeground, fontWeight: "600", fontSize: 14 }}>
+                Try Again
+              </Text>
             </TouchableOpacity>
           )}
         </View>
@@ -177,7 +198,7 @@ export function OutfitCarousel({
           entering={SlideInDown.duration(400)}
           exiting={SlideOutDown.duration(300)}
           style={{
-            position: 'absolute',
+            position: "absolute",
             bottom: 0,
             left: 0,
             right: 0,
@@ -187,7 +208,7 @@ export function OutfitCarousel({
             paddingTop: 0,
             paddingBottom: 40,
             zIndex: 30,
-            shadowColor: '#000',
+            shadowColor: "#000",
             shadowOffset: { width: 0, height: -4 },
             shadowOpacity: 0.3,
             shadowRadius: 12,
@@ -196,7 +217,7 @@ export function OutfitCarousel({
         >
           {/* Drag Handle */}
           <GestureDetector gesture={swipeDown}>
-            <View style={{ alignItems: 'center', paddingVertical: 12 }}>
+            <View style={{ alignItems: "center", paddingVertical: 12 }}>
               <View
                 style={{
                   width: 40,
@@ -212,15 +233,15 @@ export function OutfitCarousel({
           <TouchableOpacity
             onPress={onDismiss}
             style={{
-              position: 'absolute',
+              position: "absolute",
               top: 16,
               right: 16,
               width: 32,
               height: 32,
               borderRadius: 16,
               backgroundColor: colors.secondary,
-              alignItems: 'center',
-              justifyContent: 'center',
+              alignItems: "center",
+              justifyContent: "center",
               zIndex: 10,
             }}
             accessibilityRole="button"
@@ -233,22 +254,22 @@ export function OutfitCarousel({
             style={{
               color: colors.foreground,
               fontSize: 18,
-              fontWeight: '600',
+              fontWeight: "600",
               marginBottom: isMultiOutfit ? 8 : 16,
               paddingHorizontal: 20,
             }}
           >
             {isMultiOutfit && outfitGroups
-              ? outfitGroups[activeOutfitIndex]?.label || 'Your Outfit'
-              : 'Your Outfit'}
+              ? outfitGroups[activeOutfitIndex]?.label || "Your Outfit"
+              : "Your Outfit"}
           </Text>
 
           {/* Dot indicators for multi-outfit */}
           {isMultiOutfit && outfitGroups && (
             <View
               style={{
-                flexDirection: 'row',
-                justifyContent: 'center',
+                flexDirection: "row",
+                justifyContent: "center",
                 gap: 8,
                 marginBottom: 12,
               }}
@@ -261,14 +282,8 @@ export function OutfitCarousel({
                     height: 8,
                     borderRadius: 4,
                     backgroundColor:
-                      i === activeOutfitIndex
-                        ? colors.primary
-                        : colors.mutedForeground,
-                    opacity: group.isComplete
-                      ? i === activeOutfitIndex
-                        ? 1
-                        : 0.4
-                      : 0.2,
+                      i === activeOutfitIndex ? colors.primary : colors.mutedForeground,
+                    opacity: group.isComplete ? (i === activeOutfitIndex ? 1 : 0.4) : 0.2,
                   }}
                 />
               ))}
@@ -373,13 +388,8 @@ function MultiOutfitPager({
       keyExtractor={(_, i) => `outfit-page-${i}`}
       style={{ marginBottom: 20 }}
       onScroll={(e) => {
-        const index = Math.round(
-          e.nativeEvent.contentOffset.x / screenWidth,
-        );
-        const clamped = Math.max(
-          0,
-          Math.min(index, outfitGroups.length - 1),
-        );
+        const index = Math.round(e.nativeEvent.contentOffset.x / screenWidth);
+        const clamped = Math.max(0, Math.min(index, outfitGroups.length - 1));
         if (clamped !== activeOutfitIndex) {
           setActiveOutfitIndex(clamped);
         }
@@ -393,61 +403,53 @@ function MultiOutfitPager({
       renderItem={({ item: group }) => (
         <View style={{ width: screenWidth, paddingHorizontal: 20 }}>
           {group.isComplete ? (
-            <View style={{ flexDirection: 'row', gap: 12 }}>
+            <View style={{ flexDirection: "row", gap: 12 }}>
               {group.items.map((item, idx) => (
-                <OutfitItemCard
-                  key={`${item.item_id}-${idx}`}
-                  item={item}
-                />
+                <OutfitItemCard key={`${item.item_id}-${idx}`} item={item} />
               ))}
             </View>
           ) : (
-            <View style={{ flexDirection: 'row', gap: 12 }}>
-              {Array.from({ length: group.items.length || 3 }).map(
-                (_, idx) => {
-                  const loadedItem = group.items[idx];
-                  return (
-                    <View key={idx} style={{ flex: 1, alignItems: 'center' }}>
-                      <View
-                        style={{
-                          width: '100%',
-                          aspectRatio: 3 / 4,
-                          borderRadius: 16,
-                          backgroundColor: colors.secondary,
-                          overflow: 'hidden',
-                          marginBottom: 8,
-                        }}
-                      >
-                        {loadedItem?.image ? (
-                          <Image
-                            source={{
-                              uri: `data:image/jpeg;base64,${loadedItem.image}`,
-                            }}
-                            style={{ width: '100%', height: '100%' }}
-                            contentFit="cover"
-                          />
-                        ) : (
-                          <ActivityIndicator
-                            color={colors.mutedForeground}
-                            style={{ flex: 1 }}
-                          />
-                        )}
-                      </View>
-                      <Text
-                        style={{
-                          color: colors.foreground,
-                          fontSize: 13,
-                          fontWeight: '500',
-                          textAlign: 'center',
-                        }}
-                        numberOfLines={2}
-                      >
-                        {loadedItem?.display_name || ''}
-                      </Text>
+            <View style={{ flexDirection: "row", gap: 12 }}>
+              {Array.from({ length: group.items.length || 3 }).map((_, idx) => {
+                const loadedItem = group.items[idx];
+                return (
+                  <View key={idx} style={{ flex: 1, alignItems: "center" }}>
+                    <View
+                      style={{
+                        width: "100%",
+                        aspectRatio: 3 / 4,
+                        borderRadius: 16,
+                        backgroundColor: colors.secondary,
+                        overflow: "hidden",
+                        marginBottom: 8,
+                      }}
+                    >
+                      {loadedItem?.image ? (
+                        <Image
+                          source={{
+                            uri: `data:image/jpeg;base64,${loadedItem.image}`,
+                          }}
+                          style={{ width: "100%", height: "100%" }}
+                          contentFit="cover"
+                        />
+                      ) : (
+                        <ActivityIndicator color={colors.mutedForeground} style={{ flex: 1 }} />
+                      )}
                     </View>
-                  );
-                },
-              )}
+                    <Text
+                      style={{
+                        color: colors.foreground,
+                        fontSize: 13,
+                        fontWeight: "500",
+                        textAlign: "center",
+                      }}
+                      numberOfLines={2}
+                    >
+                      {loadedItem?.display_name || ""}
+                    </Text>
+                  </View>
+                );
+              })}
             </View>
           )}
         </View>
@@ -460,29 +462,32 @@ function OutfitItemCard({ item }: { item: OutfitItem }) {
   const { colors } = useTheme();
 
   return (
-    <View style={{ flex: 1, alignItems: 'center' }} accessibilityLabel={item.display_name || 'Outfit item'}>
+    <View
+      style={{ flex: 1, alignItems: "center" }}
+      accessibilityLabel={item.display_name || "Outfit item"}
+    >
       <View
         style={{
-          width: '100%',
+          width: "100%",
           aspectRatio: 3 / 4,
           borderRadius: 16,
           backgroundColor: colors.secondary,
-          overflow: 'hidden',
+          overflow: "hidden",
           marginBottom: 8,
         }}
       >
         {item.image ? (
           <Image
             source={{ uri: `data:image/jpeg;base64,${item.image}` }}
-            style={{ width: '100%', height: '100%' }}
+            style={{ width: "100%", height: "100%" }}
             contentFit="cover"
           />
         ) : (
           <View
             style={{
               flex: 1,
-              alignItems: 'center',
-              justifyContent: 'center',
+              alignItems: "center",
+              justifyContent: "center",
               padding: 8,
             }}
           >
@@ -490,7 +495,7 @@ function OutfitItemCard({ item }: { item: OutfitItem }) {
               style={{
                 color: colors.mutedForeground,
                 fontSize: 12,
-                textAlign: 'center',
+                textAlign: "center",
               }}
               numberOfLines={3}
             >
@@ -503,8 +508,8 @@ function OutfitItemCard({ item }: { item: OutfitItem }) {
         style={{
           color: colors.foreground,
           fontSize: 13,
-          fontWeight: '500',
-          textAlign: 'center',
+          fontWeight: "500",
+          textAlign: "center",
         }}
         numberOfLines={2}
       >
@@ -518,7 +523,7 @@ function SingleOutfitGrid({ items }: { items: OutfitItem[] | null }) {
   const { colors } = useTheme();
 
   return (
-    <View style={{ flexDirection: 'row', gap: 12, marginBottom: 20 }}>
+    <View style={{ flexDirection: "row", gap: 12, marginBottom: 20 }}>
       {(items || []).map((item, index) => (
         <OutfitItemCard key={`${item.item_id}-${index}`} item={item} />
       ))}
@@ -535,7 +540,7 @@ function VisualizedImageDisplay({ image }: { image: string }) {
         style={{
           color: colors.foreground,
           fontSize: 16,
-          fontWeight: '600',
+          fontWeight: "600",
           marginBottom: 12,
         }}
         accessibilityRole="header"
@@ -544,16 +549,16 @@ function VisualizedImageDisplay({ image }: { image: string }) {
       </Text>
       <View
         style={{
-          width: '100%',
+          width: "100%",
           aspectRatio: 3 / 4,
           borderRadius: 20,
           backgroundColor: colors.secondary,
-          overflow: 'hidden',
+          overflow: "hidden",
         }}
       >
         <Image
           source={{ uri: `data:image/png;base64,${image}` }}
-          style={{ width: '100%', height: '100%' }}
+          style={{ width: "100%", height: "100%" }}
           contentFit="contain"
         />
       </View>
@@ -575,14 +580,14 @@ function OutfitActions({
   setShowDatePicker,
   clearAutoDismissTimer,
 }: {
-  effectiveSaveState: 'idle' | 'saved' | 'scheduled';
+  effectiveSaveState: "idle" | "saved" | "scheduled";
   effectiveScheduledDate: string | null;
   effectiveOutcomeRecorded: string | null;
   isSavingOutfit: boolean;
   isScheduling: boolean;
   onSaveOutfit: () => void;
   onScheduleToday: () => void;
-  onOutcome: (outcome: 'wore' | 'tweaked' | 'rejected') => void;
+  onOutcome: (outcome: "wore" | "tweaked" | "rejected") => void;
   onDismiss: () => void;
   showDatePicker: boolean;
   setShowDatePicker: (show: boolean) => void;
@@ -592,8 +597,8 @@ function OutfitActions({
 
   return (
     <>
-      {effectiveSaveState === 'idle' && (
-        <View style={{ flexDirection: 'row', gap: 10 }}>
+      {effectiveSaveState === "idle" && (
+        <View style={{ flexDirection: "row", gap: 10 }}>
           <TouchableOpacity
             onPress={onSaveOutfit}
             disabled={isSavingOutfit}
@@ -602,13 +607,13 @@ function OutfitActions({
               backgroundColor: colors.secondary,
               paddingVertical: 14,
               borderRadius: 12,
-              alignItems: 'center',
+              alignItems: "center",
               opacity: isSavingOutfit ? 0.6 : 1,
-              flexDirection: 'row',
-              justifyContent: 'center',
+              flexDirection: "row",
+              justifyContent: "center",
             }}
             accessibilityRole="button"
-            accessibilityLabel={isSavingOutfit ? 'Saving outfit' : 'Save outfit'}
+            accessibilityLabel={isSavingOutfit ? "Saving outfit" : "Save outfit"}
           >
             {isSavingOutfit && (
               <ActivityIndicator
@@ -620,29 +625,29 @@ function OutfitActions({
             <Text
               style={{
                 color: colors.foreground,
-                fontWeight: '600',
+                fontWeight: "600",
                 fontSize: 15,
               }}
             >
-              {isSavingOutfit ? 'Saving...' : 'Save'}
+              {isSavingOutfit ? "Saving..." : "Save"}
             </Text>
           </TouchableOpacity>
         </View>
       )}
 
-      {effectiveSaveState === 'saved' && (
+      {effectiveSaveState === "saved" && (
         <View style={{ gap: 12 }}>
           <Text
             style={{
               color: colors.foreground,
-              fontWeight: '600',
+              fontWeight: "600",
               fontSize: 16,
-              textAlign: 'center',
+              textAlign: "center",
             }}
           >
-            {'\u2713'} Saved
+            {"\u2713"} Saved
           </Text>
-          <View style={{ flexDirection: 'row', gap: 10 }}>
+          <View style={{ flexDirection: "row", gap: 10 }}>
             <TouchableOpacity
               onPress={onScheduleToday}
               disabled={isScheduling}
@@ -651,31 +656,28 @@ function OutfitActions({
                 backgroundColor: colors.primary,
                 paddingVertical: 14,
                 borderRadius: 12,
-                alignItems: 'center',
-                flexDirection: 'row',
-                justifyContent: 'center',
+                alignItems: "center",
+                flexDirection: "row",
+                justifyContent: "center",
                 gap: 8,
                 opacity: isScheduling ? 0.6 : 1,
               }}
               accessibilityRole="button"
-              accessibilityLabel={isScheduling ? 'Scheduling outfit' : 'Schedule outfit for today'}
+              accessibilityLabel={isScheduling ? "Scheduling outfit" : "Schedule outfit for today"}
             >
               {isScheduling ? (
-                <ActivityIndicator
-                  size="small"
-                  color={colors.primaryForeground}
-                />
+                <ActivityIndicator size="small" color={colors.primaryForeground} />
               ) : (
                 <Calendar size={18} color={colors.primaryForeground} />
               )}
               <Text
                 style={{
                   color: colors.primaryForeground,
-                  fontWeight: '600',
+                  fontWeight: "600",
                   fontSize: 15,
                 }}
               >
-                {isScheduling ? 'Scheduling...' : 'Schedule'}
+                {isScheduling ? "Scheduling..." : "Schedule"}
               </Text>
             </TouchableOpacity>
 
@@ -686,7 +688,7 @@ function OutfitActions({
                 backgroundColor: colors.secondary,
                 paddingVertical: 14,
                 borderRadius: 12,
-                alignItems: 'center',
+                alignItems: "center",
               }}
               accessibilityRole="button"
               accessibilityLabel="Done"
@@ -694,7 +696,7 @@ function OutfitActions({
               <Text
                 style={{
                   color: colors.foreground,
-                  fontWeight: '600',
+                  fontWeight: "600",
                   fontSize: 15,
                 }}
               >
@@ -709,24 +711,24 @@ function OutfitActions({
               style={{
                 color: colors.mutedForeground,
                 fontSize: 13,
-                textAlign: 'center',
+                textAlign: "center",
               }}
             >
-              {effectiveOutcomeRecorded === 'wore'
-                ? 'Marked as worn'
-                : effectiveOutcomeRecorded === 'tweaked'
-                  ? 'Marked as tweaked'
-                  : 'Passed'}
+              {effectiveOutcomeRecorded === "wore"
+                ? "Marked as worn"
+                : effectiveOutcomeRecorded === "tweaked"
+                  ? "Marked as tweaked"
+                  : "Passed"}
             </Text>
           ) : (
             <View
               style={{
-                flexDirection: 'row',
+                flexDirection: "row",
                 gap: 8,
-                justifyContent: 'center',
+                justifyContent: "center",
               }}
             >
-              {(['wore', 'tweaked', 'rejected'] as const).map((outcome) => (
+              {(["wore", "tweaked", "rejected"] as const).map((outcome) => (
                 <TouchableOpacity
                   key={outcome}
                   onPress={() => onOutcome(outcome)}
@@ -738,14 +740,12 @@ function OutfitActions({
                     borderColor: colors.border,
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel={outcome === 'wore' ? 'Wore it' : outcome === 'tweaked' ? 'Tweaked it' : 'Pass'}
+                  accessibilityLabel={
+                    outcome === "wore" ? "Wore it" : outcome === "tweaked" ? "Tweaked it" : "Pass"
+                  }
                 >
                   <Text style={{ color: colors.foreground, fontSize: 13 }}>
-                    {outcome === 'wore'
-                      ? 'Wore it'
-                      : outcome === 'tweaked'
-                        ? 'Tweaked it'
-                        : 'Pass'}
+                    {outcome === "wore" ? "Wore it" : outcome === "tweaked" ? "Tweaked it" : "Pass"}
                   </Text>
                 </TouchableOpacity>
               ))}
@@ -754,32 +754,29 @@ function OutfitActions({
         </View>
       )}
 
-      {effectiveSaveState === 'scheduled' && (
-        <View style={{ gap: 8, alignItems: 'center' }}>
+      {effectiveSaveState === "scheduled" && (
+        <View style={{ gap: 8, alignItems: "center" }}>
           <Text
             style={{
               color: colors.foreground,
-              fontWeight: '600',
+              fontWeight: "600",
               fontSize: 16,
             }}
           >
-            {'\u2713'} Scheduled for
+            {"\u2713"} Scheduled for
           </Text>
           <Text
             style={{
               color: colors.primary,
-              fontWeight: '600',
+              fontWeight: "600",
               fontSize: 16,
             }}
           >
-            {effectiveScheduledDate === format(new Date(), 'yyyy-MM-dd')
-              ? `Today, ${format(new Date(), 'MMM d')}`
+            {effectiveScheduledDate === format(new Date(), "yyyy-MM-dd")
+              ? `Today, ${format(new Date(), "MMM d")}`
               : effectiveScheduledDate
-                ? format(
-                    new Date(effectiveScheduledDate + 'T12:00:00'),
-                    'EEE, MMM d',
-                  )
-                : ''}
+                ? format(new Date(effectiveScheduledDate + "T12:00:00"), "EEE, MMM d")
+                : ""}
           </Text>
           <TouchableOpacity
             onPress={() => {
@@ -794,7 +791,7 @@ function OutfitActions({
               style={{
                 color: colors.mutedForeground,
                 fontSize: 14,
-                textDecorationLine: 'underline',
+                textDecorationLine: "underline",
               }}
             >
               Change Date

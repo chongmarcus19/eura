@@ -5,8 +5,10 @@ Requires live OpenAI API + database. Skipped by default in pytest.
 Run explicitly: pytest tests/test_concurrent_generation.py -k test_concurrent --run-live
 Or standalone:  python3 tests/test_concurrent_generation.py
 """
+
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import asyncio
@@ -17,13 +19,13 @@ import pytest
 
 from methods.generation import create_outfit
 
-USER_ID = '53aecb24-7674-4459-9901-82e2e87841e5'
-PROMPTS = ['casual date outfit', 'gym outfit', 'interview look']
+USER_ID = "53aecb24-7674-4459-9901-82e2e87841e5"
+PROMPTS = ["casual date outfit", "gym outfit", "interview look"]
 NUM_ROUNDS = 3
 BASELINE = 11.0  # Single-user average from Phase A+B testing
 
 live = pytest.mark.skipif(
-    os.getenv('RUN_LIVE_TESTS', '').lower() not in ('1', 'true'),
+    os.getenv("RUN_LIVE_TESTS", "").lower() not in ("1", "true"),
     reason="Live API test — set RUN_LIVE_TESTS=1 to run",
 )
 
@@ -32,7 +34,7 @@ async def run_one(prompt):
     t0 = time.time()
     r = await create_outfit(user_id=USER_ID, user_prompt=prompt, user_profile={})
     elapsed = time.time() - t0
-    ok = isinstance(r, dict) and 'error' not in r
+    ok = isinstance(r, dict) and "error" not in r
     return prompt, elapsed, ok
 
 
@@ -42,7 +44,7 @@ async def run_round(round_num):
     times = []
     for prompt, elapsed, ok in results:
         times.append(elapsed)
-        status = 'OK' if ok else 'FAIL'
+        status = "OK" if ok else "FAIL"
         print(f"  [{status}] {prompt:30s} {elapsed:.1f}s")
     return times
 
@@ -61,11 +63,11 @@ async def test_concurrent_generation_degradation():
     print(f"\nSingle-user baseline: ~{BASELINE}s")
     print(f"Concurrent avg ({len(all_times)} runs): {avg:.1f}s")
     print(f"Concurrent max: {peak:.1f}s")
-    print(f"Degradation: {peak/BASELINE:.1f}x")
+    print(f"Degradation: {peak / BASELINE:.1f}x")
 
     # Hard assertion: degradation must stay below 3x (generous for CI flakiness)
     assert peak / BASELINE < 3.0, (
-        f"Concurrent degradation {peak/BASELINE:.1f}x exceeds 3x threshold — "
+        f"Concurrent degradation {peak / BASELINE:.1f}x exceeds 3x threshold — "
         f"likely DB pool contention. Consider reducing slot max_workers from 5 to 3."
     )
 
@@ -79,8 +81,8 @@ async def test_concurrent_generation_degradation():
 
 
 # Standalone runner for manual execution
-if __name__ == '__main__':
-    os.environ['RUN_LIVE_TESTS'] = '1'
+if __name__ == "__main__":
+    os.environ["RUN_LIVE_TESTS"] = "1"
 
     async def _main():
         all_times = []
@@ -97,7 +99,7 @@ if __name__ == '__main__':
     print(f"\nSingle-user baseline: ~{BASELINE}s")
     print(f"Concurrent avg ({len(all_times)} runs): {avg:.1f}s")
     print(f"Concurrent max: {peak:.1f}s")
-    print(f"Degradation: {peak/BASELINE:.1f}x")
+    print(f"Degradation: {peak / BASELINE:.1f}x")
 
     if peak / BASELINE > 2.0:
         print("\nWARNING: >2x degradation -- likely DB pool contention.")

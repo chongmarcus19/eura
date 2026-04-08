@@ -3,14 +3,14 @@
  * Only shown when matchScore >= 60.
  */
 
-import React from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
-import Animated, { FadeIn, FadeInUp } from 'react-native-reanimated';
-import { useTheme } from '../theme/ThemeContext';
+import React from "react";
+import { View, Text, TouchableOpacity } from "react-native";
+import Animated, { FadeIn, FadeInUp } from "react-native-reanimated";
+import { useTheme } from "../theme/ThemeContext";
 
 interface BridgeOutcomePromptProps {
   matchScore: number;
-  onOutcome: (outcome: 'wore' | 'saved' | 'rejected' | 'tweaked') => void;
+  onOutcome: (outcome: "wore" | "saved" | "rejected" | "tweaked") => void;
 }
 
 export function BridgeOutcomePrompt({ matchScore, onOutcome }: BridgeOutcomePromptProps) {
@@ -20,10 +20,7 @@ export function BridgeOutcomePrompt({ matchScore, onOutcome }: BridgeOutcomeProm
   if (matchScore < 60) return null;
 
   return (
-    <Animated.View
-      entering={FadeIn.duration(500)}
-      className="px-6 py-4"
-    >
+    <Animated.View entering={FadeIn.duration(500)} className="px-6 py-4">
       <Animated.Text
         entering={FadeInUp.duration(400).delay(200)}
         className="text-lg text-center mb-6"
@@ -34,21 +31,18 @@ export function BridgeOutcomePrompt({ matchScore, onOutcome }: BridgeOutcomeProm
 
       <View className="flex-row justify-center gap-3">
         <TouchableOpacity
-          onPress={() => onOutcome('wore')}
+          onPress={() => onOutcome("wore")}
           className="rounded-full px-5 py-2.5"
           style={{ backgroundColor: colors.primary }}
           activeOpacity={0.8}
         >
-          <Text
-            className="text-sm font-medium"
-            style={{ color: colors.primaryForeground }}
-          >
+          <Text className="text-sm font-medium" style={{ color: colors.primaryForeground }}>
             I'd wear this
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          onPress={() => onOutcome('saved')}
+          onPress={() => onOutcome("saved")}
           className="rounded-full px-5 py-2.5"
           style={{
             backgroundColor: colors.secondary,
@@ -57,16 +51,13 @@ export function BridgeOutcomePrompt({ matchScore, onOutcome }: BridgeOutcomeProm
           }}
           activeOpacity={0.7}
         >
-          <Text
-            className="text-sm font-medium"
-            style={{ color: colors.foreground }}
-          >
+          <Text className="text-sm font-medium" style={{ color: colors.foreground }}>
             Save for later
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          onPress={() => onOutcome('rejected')}
+          onPress={() => onOutcome("rejected")}
           className="rounded-full px-5 py-2.5"
           style={{
             backgroundColor: colors.secondary,
@@ -75,10 +66,7 @@ export function BridgeOutcomePrompt({ matchScore, onOutcome }: BridgeOutcomeProm
           }}
           activeOpacity={0.7}
         >
-          <Text
-            className="text-sm font-medium"
-            style={{ color: colors.mutedForeground }}
-          >
+          <Text className="text-sm font-medium" style={{ color: colors.mutedForeground }}>
             Not for me
           </Text>
         </TouchableOpacity>

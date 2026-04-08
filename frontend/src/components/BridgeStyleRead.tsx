@@ -4,10 +4,10 @@
  * Minimum 4 seconds on screen regardless of outfit readiness.
  */
 
-import React, { useEffect, useState } from 'react';
-import { View, Text } from 'react-native';
-import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
-import { useTheme } from '../theme/ThemeContext';
+import React, { useEffect, useState } from "react";
+import { View, Text } from "react-native";
+import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
+import { useTheme } from "../theme/ThemeContext";
 
 interface BridgeStyleReadProps {
   text: string;
@@ -18,9 +18,7 @@ export function BridgeStyleRead({ text }: BridgeStyleReadProps) {
   const [visibleSentences, setVisibleSentences] = useState(0);
 
   // Split into sentences
-  const sentences = text
-    .split(/(?<=[.!?])\s+/)
-    .filter(s => s.trim().length > 0);
+  const sentences = text.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 0);
 
   // Reveal sentences one by one
   useEffect(() => {
@@ -28,21 +26,15 @@ export function BridgeStyleRead({ text }: BridgeStyleReadProps) {
 
     const delay = visibleSentences === 0 ? 400 : 1200;
     const timer = setTimeout(() => {
-      setVisibleSentences(prev => prev + 1);
+      setVisibleSentences((prev) => prev + 1);
     }, delay);
 
     return () => clearTimeout(timer);
   }, [visibleSentences, sentences.length]);
 
   return (
-    <Animated.View
-      entering={FadeIn.duration(600)}
-      className="flex-1 justify-center px-8"
-    >
-      <View
-        className="rounded-2xl p-6"
-        style={{ backgroundColor: colors.secondary }}
-      >
+    <Animated.View entering={FadeIn.duration(600)} className="flex-1 justify-center px-8">
+      <View className="rounded-2xl p-6" style={{ backgroundColor: colors.secondary }}>
         {sentences.map((sentence, i) =>
           i < visibleSentences ? (
             <Animated.Text
@@ -53,7 +45,7 @@ export function BridgeStyleRead({ text }: BridgeStyleReadProps) {
             >
               {sentence}
             </Animated.Text>
-          ) : null
+          ) : null,
         )}
 
         {visibleSentences >= sentences.length && (
@@ -65,10 +57,7 @@ export function BridgeStyleRead({ text }: BridgeStyleReadProps) {
               className="w-2 h-2 rounded-full mr-2"
               style={{ backgroundColor: colors.primary }}
             />
-            <Text
-              className="text-sm"
-              style={{ color: colors.mutedForeground, opacity: 0.7 }}
-            >
+            <Text className="text-sm" style={{ color: colors.mutedForeground, opacity: 0.7 }}>
               Putting together your first look...
             </Text>
           </Animated.View>

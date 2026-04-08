@@ -3,11 +3,17 @@
  * Provides global authentication state management
  */
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { authService } from '../services/api/auth.service';
-import { resetPrefetch } from '../services/api/mart.service';
-import { User, LoginRequest, RegisterRequest, StyleProfile, SocialAuthResponse } from '../services/api/types';
+import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { authService } from "../services/api/auth.service";
+import { resetPrefetch } from "../services/api/mart.service";
+import {
+  User,
+  LoginRequest,
+  RegisterRequest,
+  StyleProfile,
+  SocialAuthResponse,
+} from "../services/api/types";
 
 // Debug onboarding flag — only active in dev builds, never in production
 const DEBUG_ALWAYS_SHOW_ONBOARDING = __DEV__ && false;
@@ -40,7 +46,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const setHasCompletedOnboarding = useCallback(async (value: boolean) => {
     setHasCompletedOnboardingState(value);
-    await AsyncStorage.setItem('hasCompletedOnboarding', JSON.stringify(value));
+    await AsyncStorage.setItem("hasCompletedOnboarding", JSON.stringify(value));
   }, []);
 
   // Initialize auth state on mount
@@ -59,12 +65,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (DEBUG_ALWAYS_SHOW_ONBOARDING) {
             // Debug mode: always show onboarding
             setHasCompletedOnboardingState(false);
-            await AsyncStorage.setItem('hasCompletedOnboarding', 'false');
+            await AsyncStorage.setItem("hasCompletedOnboarding", "false");
           } else {
             try {
-              const { onboardingService } = await import('../services/api/onboarding.service');
-              const localOnboarding = await AsyncStorage.getItem('hasCompletedOnboarding');
-              const localCompleted = localOnboarding === 'true';
+              const { onboardingService } = await import("../services/api/onboarding.service");
+              const localOnboarding = await AsyncStorage.getItem("hasCompletedOnboarding");
+              const localCompleted = localOnboarding === "true";
               const serverStatus = await onboardingService.getOnboardingStatus();
 
               if (localCompleted && !serverStatus.onboarding_completed) {
@@ -74,13 +80,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               } else if (mounted) {
                 setHasCompletedOnboardingState(serverStatus.onboarding_completed);
                 await AsyncStorage.setItem(
-                  'hasCompletedOnboarding',
-                  JSON.stringify(serverStatus.onboarding_completed)
+                  "hasCompletedOnboarding",
+                  JSON.stringify(serverStatus.onboarding_completed),
                 );
               }
             } catch {
               // Fall back to local storage if server check fails
-              const onboardingStatus = await AsyncStorage.getItem('hasCompletedOnboarding');
+              const onboardingStatus = await AsyncStorage.getItem("hasCompletedOnboarding");
               if (mounted && onboardingStatus) {
                 setHasCompletedOnboardingState(JSON.parse(onboardingStatus));
               }
@@ -88,13 +94,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         } else {
           // Not authenticated — load from local storage
-          const onboardingStatus = await AsyncStorage.getItem('hasCompletedOnboarding');
+          const onboardingStatus = await AsyncStorage.getItem("hasCompletedOnboarding");
           if (mounted && onboardingStatus) {
             setHasCompletedOnboardingState(JSON.parse(onboardingStatus));
           }
         }
       } catch (err) {
-        console.error('Auth initialization error:', err);
+        console.error("Auth initialization error:", err);
       } finally {
         if (mounted) {
           setIsLoading(false);
@@ -117,7 +123,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const response = await authService.login(data);
       setUser(response.user);
     } catch (err: any) {
-      const message = err.message || 'Login failed';
+      const message = err.message || "Login failed";
       setError(message);
       throw err;
     } finally {
@@ -133,11 +139,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const response = await authService.register(data);
       // New account — always reset onboarding flag so stale AsyncStorage
       // from a previous account on this device doesn't skip onboarding.
-      await AsyncStorage.removeItem('hasCompletedOnboarding');
+      await AsyncStorage.removeItem("hasCompletedOnboarding");
       setHasCompletedOnboardingState(false);
       setUser(response.user);
     } catch (err: any) {
-      const message = err.message || 'Registration failed';
+      const message = err.message || "Registration failed";
       setError(message);
       throw err;
     } finally {
@@ -152,13 +158,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const response = await authService.signInWithGoogle(idToken);
       if (response.isNewUser) {
-        await AsyncStorage.removeItem('hasCompletedOnboarding');
+        await AsyncStorage.removeItem("hasCompletedOnboarding");
         setHasCompletedOnboardingState(false);
       }
       setUser(response.user);
       return response;
     } catch (err: any) {
-      const message = err.message || 'Google sign-in failed';
+      const message = err.message || "Google sign-in failed";
       setError(message);
       throw err;
     } finally {
@@ -166,41 +172,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const signInWithApple = useCallback(async (
-    identityToken: string,
-    fullName?: string | null,
-  ): Promise<SocialAuthResponse> => {
-    setIsLoading(true);
-    setError(null);
+  const signInWithApple = useCallback(
+    async (identityToken: string, fullName?: string | null): Promise<SocialAuthResponse> => {
+      setIsLoading(true);
+      setError(null);
 
-    try {
-      const response = await authService.signInWithApple(identityToken, fullName);
-      if (response.isNewUser) {
-        await AsyncStorage.removeItem('hasCompletedOnboarding');
-        setHasCompletedOnboardingState(false);
+      try {
+        const response = await authService.signInWithApple(identityToken, fullName);
+        if (response.isNewUser) {
+          await AsyncStorage.removeItem("hasCompletedOnboarding");
+          setHasCompletedOnboardingState(false);
+        }
+        setUser(response.user);
+        return response;
+      } catch (err: any) {
+        const message = err.message || "Apple sign-in failed";
+        setError(message);
+        throw err;
+      } finally {
+        setIsLoading(false);
       }
-      setUser(response.user);
-      return response;
-    } catch (err: any) {
-      const message = err.message || 'Apple sign-in failed';
-      setError(message);
-      throw err;
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    },
+    [],
+  );
 
   const logout = useCallback(async () => {
     setIsLoading(true);
 
     try {
       await authService.logout();
-      await AsyncStorage.removeItem('hasCompletedOnboarding');
+      await AsyncStorage.removeItem("hasCompletedOnboarding");
       setHasCompletedOnboardingState(false);
       resetPrefetch();
       setUser(null);
     } catch (err: any) {
-      console.error('Logout error:', err);
+      console.error("Logout error:", err);
     } finally {
       setIsLoading(false);
     }
@@ -213,7 +219,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const updatedUser = await authService.updateProfile(data);
       setUser(updatedUser);
     } catch (err: any) {
-      const message = err.message || 'Profile update failed';
+      const message = err.message || "Profile update failed";
       setError(message);
       throw err;
     }
@@ -228,7 +234,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const updatedUser = await authService.getProfile();
       setUser(updatedUser);
     } catch (err: any) {
-      const message = err.message || 'Style profile update failed';
+      const message = err.message || "Style profile update failed";
       setError(message);
       throw err;
     }
@@ -241,7 +247,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const currentUser = await authService.getProfile();
       setUser(currentUser);
     } catch (err: any) {
-      console.error('Error refreshing user:', err);
+      console.error("Error refreshing user:", err);
     }
   }, []);
 
@@ -273,7 +279,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 export function useAuth() {
   const context = useContext(AuthContext);
   if (context === undefined) {
-    throw new Error('useAuth must be used within an AuthProvider');
+    throw new Error("useAuth must be used within an AuthProvider");
   }
   return context;
 }

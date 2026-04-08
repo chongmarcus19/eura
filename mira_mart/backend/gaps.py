@@ -11,16 +11,16 @@ def get_gap_by_id(gap_id):
 
 class GapDefinition:
     """Represents a wardrobe gap"""
-    
+
     def __init__(
-        self, 
+        self,
         gap_id: str,
         title: str,
         description: str,
         keywords: List[str],
         color: str = None,
         category: str = None,
-        brands: List[str] = None
+        brands: List[str] = None,
     ):
         self.gap_id = gap_id
         self.title = title
@@ -29,7 +29,7 @@ class GapDefinition:
         self.color = color
         self.category = category
         self.brands = brands or []
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for API responses"""
         return {
@@ -39,18 +39,18 @@ class GapDefinition:
             "keywords": self.keywords,
             "color": self.color,
             "category": self.category,
-            "brands": self.brands
+            "brands": self.brands,
         }
-    
+
     def get_search_query(self) -> str:
         """Generate search query for this gap"""
         query_parts = [self.title]
-        
+
         # Add brand preference if specified
         if self.brands:
             brand_filter = " OR ".join(self.brands)
             query_parts.append(f"({brand_filter})")
-        
+
         return " ".join(query_parts)
 
 
@@ -65,9 +65,8 @@ WARDROBE_GAPS = [
         keywords=["white t shirt", "crew neck", "cotton", "basic tee"],
         color="white",
         category="tops",
-        brands=["Uniqlo"]  # "Calvin Klein", "Nike"
+        brands=["Uniqlo"],  # "Calvin Klein", "Nike"
     )
-    
     # DISABLED FOR TESTING - Uncomment to add more gaps
     # GapDefinition(
     #     gap_id="black-jeans",
@@ -78,7 +77,7 @@ WARDROBE_GAPS = [
     #     category="bottoms",
     #     brands=["Levi's"]
     # ),
-    # 
+    #
     # GapDefinition(
     #     gap_id="everyday-sneakers",
     #     title="Everyday Sneakers",

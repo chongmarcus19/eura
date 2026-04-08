@@ -29,7 +29,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 # Initialize Flask app
-app = Flask(__name__, static_folder='../static', static_url_path='/static')
+app = Flask(__name__, static_folder="../static", static_url_path="/static")
 CORS(app)
 
 # Register feed routes
@@ -44,13 +44,13 @@ def get_auth_token():
     return None
 
 
-@app.route('/')
+@app.route("/")
 def home():
     """Serve the main HTML page"""
-    return send_from_directory('..', 'index.html')
+    return send_from_directory("..", "index.html")
 
 
-@app.route('/api/closet/count')
+@app.route("/api/closet/count")
 def api_get_closet_count():
     token = get_auth_token()
     if not token:
@@ -64,7 +64,7 @@ def api_get_closet_count():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-@app.route('/api/gaps', methods=['GET'])
+@app.route("/api/gaps", methods=["GET"])
 def api_get_gaps():
     token = get_auth_token()
     if not token:
@@ -78,21 +78,19 @@ def api_get_gaps():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-@app.route('/health', methods=['GET'])
+@app.route("/health", methods=["GET"])
 def health_check():
     """Health check endpoint"""
-    return jsonify({
-        "status": "healthy",
-        "service": "Mira Mart API",
-        "version": "1.0.0"
-    })
+    return jsonify(
+        {"status": "healthy", "service": "Mira Mart API", "version": "1.0.0"}
+    )
 
 
-if __name__ == '__main__':
-    port = int(os.getenv('PORT', 5001))
-    debug = os.getenv('FLASK_ENV') == 'development'
-    
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", 5001))
+    debug = os.getenv("FLASK_ENV") == "development"
+
     logger.info(f"Starting Mira Mart API on port {port}")
     logger.info(f"Debug mode: {debug}")
-    
-    app.run(host='0.0.0.0', port=port, debug=debug)
+
+    app.run(host="0.0.0.0", port=port, debug=debug)

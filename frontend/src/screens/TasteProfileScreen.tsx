@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -9,27 +9,27 @@ import {
   RefreshControl,
   Linking,
   Modal,
-} from 'react-native';
-import { Image } from 'expo-image';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
-import { ArrowLeft, RefreshCw, Unplug, Info, X } from 'lucide-react-native';
-import type { RootStackParamList } from '../types/navigation';
-import { useTheme } from '../theme/ThemeContext';
-import { withAlpha } from '../utils/withAlpha';
-import { FeatureFlags } from '../config/featureFlags';
-import * as pinterestService from '../services/api/pinterest.service';
+} from "react-native";
+import { Image } from "expo-image";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
+import { ArrowLeft, RefreshCw, Unplug, Info, X } from "lucide-react-native";
+import type { RootStackParamList } from "../types/navigation";
+import { useTheme } from "../theme/ThemeContext";
+import { withAlpha } from "../utils/withAlpha";
+import { FeatureFlags } from "../config/featureFlags";
+import * as pinterestService from "../services/api/pinterest.service";
 import type {
   PinterestStatus,
   TasteProfile,
   StyleSignal,
   Board,
-} from '../services/api/pinterest.service';
+} from "../services/api/pinterest.service";
 
 export function TasteProfileScreen() {
   const { colors } = useTheme();
   const navigation = useNavigation();
-  const route = useRoute<RouteProp<RootStackParamList, 'TasteProfile'>>();
+  const route = useRoute<RouteProp<RootStackParamList, "TasteProfile">>();
   const autoConnect = route.params?.autoConnect;
 
   const [profile, setProfile] = useState<TasteProfile | null>(null);
@@ -104,7 +104,7 @@ export function TasteProfileScreen() {
 
   // Auto-start polling when navigating here mid-scan (e.g. from onboarding)
   useEffect(() => {
-    if (pinterestStatus?.onboarding_status === 'scanning' && !pollRef.current) {
+    if (pinterestStatus?.onboarding_status === "scanning" && !pollRef.current) {
       startPolling();
     }
   }, [pinterestStatus?.onboarding_status]);
@@ -112,7 +112,12 @@ export function TasteProfileScreen() {
   // Auto-trigger connect flow when navigated here with autoConnect param
   const autoConnectTriggered = useRef(false);
   useEffect(() => {
-    if (autoConnect && !autoConnectTriggered.current && pinterestStatus !== null && !pinterestStatus.has_pinterest_data) {
+    if (
+      autoConnect &&
+      !autoConnectTriggered.current &&
+      pinterestStatus !== null &&
+      !pinterestStatus.has_pinterest_data
+    ) {
       autoConnectTriggered.current = true;
       handleReconnect();
     }
@@ -140,7 +145,7 @@ export function TasteProfileScreen() {
     stopPolling();
     pollRef.current = setInterval(async () => {
       const status = await fetchStatus();
-      if (status && status.onboarding_status !== 'scanning') {
+      if (status && status.onboarding_status !== "scanning") {
         stopPolling();
         setSyncing(false);
         // Refresh data after sync completes
@@ -182,16 +187,19 @@ export function TasteProfileScreen() {
         } else if (status?.failure_reason || attempts > 20) {
           clearInterval(checkBoard);
           setCreatingBoard(false);
-          if (status?.failure_reason === 'insufficient_scopes') {
-            Alert.alert('Permission Needed', 'Eura needs write access to create boards. Try disconnecting and reconnecting Pinterest.');
+          if (status?.failure_reason === "insufficient_scopes") {
+            Alert.alert(
+              "Permission Needed",
+              "Eura needs write access to create boards. Try disconnecting and reconnecting Pinterest.",
+            );
           } else if (status?.failure_reason) {
-            Alert.alert('Error', 'Failed to create the style board. Please try again later.');
+            Alert.alert("Error", "Failed to create the style board. Please try again later.");
           }
         }
       }, 3000);
     } catch (error: any) {
       setCreatingBoard(false);
-      Alert.alert('Error', error?.message || 'Failed to start board creation');
+      Alert.alert("Error", error?.message || "Failed to start board creation");
     }
   };
 
@@ -203,29 +211,29 @@ export function TasteProfileScreen() {
     } catch (error: any) {
       setSyncing(false);
       if (error?.response?.status === 409) {
-        Alert.alert('Sync In Progress', 'A sync is already running. Please wait.');
+        Alert.alert("Sync In Progress", "A sync is already running. Please wait.");
         startPolling();
       } else {
-        Alert.alert('Error', error?.message || 'Failed to start sync');
+        Alert.alert("Error", error?.message || "Failed to start sync");
       }
     }
   };
 
   const handleDeleteSignal = (signal: StyleSignal) => {
     Alert.alert(
-      'Remove Reference',
-      'Remove this style reference? This will affect your taste profile.',
+      "Remove Reference",
+      "Remove this style reference? This will affect your taste profile.",
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: "Cancel", style: "cancel" },
         {
-          text: 'Remove',
-          style: 'destructive',
+          text: "Remove",
+          style: "destructive",
           onPress: async () => {
             try {
               await pinterestService.deleteStyleSignal(signal.signal_id);
               await Promise.all([fetchSignals(), fetchProfile()]);
             } catch (error: any) {
-              Alert.alert('Error', error?.message || 'Failed to remove signal');
+              Alert.alert("Error", error?.message || "Failed to remove signal");
             }
           },
         },
@@ -235,19 +243,19 @@ export function TasteProfileScreen() {
 
   const handleDisconnect = () => {
     Alert.alert(
-      'Disconnect Pinterest',
-      'This will remove all Pinterest style references. Upload references will be preserved.',
+      "Disconnect Pinterest",
+      "This will remove all Pinterest style references. Upload references will be preserved.",
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: "Cancel", style: "cancel" },
         {
-          text: 'Disconnect',
-          style: 'destructive',
+          text: "Disconnect",
+          style: "destructive",
           onPress: async () => {
             try {
               await pinterestService.disconnectPinterest();
               navigation.goBack();
             } catch (error: any) {
-              Alert.alert('Error', error?.message || 'Failed to disconnect');
+              Alert.alert("Error", error?.message || "Failed to disconnect");
             }
           },
         },
@@ -261,12 +269,12 @@ export function TasteProfileScreen() {
       linkingSubRef.current?.remove();
 
       // Listen for OAuth callback deep link BEFORE opening browser
-      linkingSubRef.current = Linking.addEventListener('url', async (event) => {
-        if (!event.url.includes('pinterest')) return;
+      linkingSubRef.current = Linking.addEventListener("url", async (event) => {
+        if (!event.url.includes("pinterest")) return;
         linkingSubRef.current?.remove();
         linkingSubRef.current = null;
 
-        if (event.url.includes('pinterest-error')) {
+        if (event.url.includes("pinterest-error")) {
           setSyncing(false);
           return;
         }
@@ -288,7 +296,7 @@ export function TasteProfileScreen() {
           setPickerSelectedIds(preSelected);
         } catch {
           setShowBoardPicker(false);
-          Alert.alert('Error', 'Failed to load Pinterest boards.');
+          Alert.alert("Error", "Failed to load Pinterest boards.");
         } finally {
           setLoadingBoards(false);
         }
@@ -298,7 +306,7 @@ export function TasteProfileScreen() {
       setSyncing(true);
     } catch (error: any) {
       setSyncing(false);
-      Alert.alert('Error', error?.message || 'Failed to open Pinterest authorization');
+      Alert.alert("Error", error?.message || "Failed to open Pinterest authorization");
     }
   };
 
@@ -324,7 +332,7 @@ export function TasteProfileScreen() {
       startPolling();
     } catch {
       setSyncing(false);
-      Alert.alert('Error', 'Failed to start Pinterest analysis.');
+      Alert.alert("Error", "Failed to start Pinterest analysis.");
     }
   };
 
@@ -336,7 +344,7 @@ export function TasteProfileScreen() {
 
   // ── Derived state ─────────────────────────────────────────────────
 
-  const isSyncing = syncing || pinterestStatus?.onboarding_status === 'scanning';
+  const isSyncing = syncing || pinterestStatus?.onboarding_status === "scanning";
   const failureReason = pinterestStatus?.failure_reason;
   const lastSynced = pinterestStatus?.last_synced_at;
   const isConnected = pinterestStatus?.has_pinterest_data ?? false;
@@ -399,10 +407,7 @@ export function TasteProfileScreen() {
                     }}
                     className="rounded-2xl p-4 mb-5"
                   >
-                    <Text
-                      style={{ color: colors.foreground, lineHeight: 22 }}
-                      className="text-sm"
-                    >
+                    <Text style={{ color: colors.foreground, lineHeight: 22 }} className="text-sm">
                       {profile.summary}
                     </Text>
                   </View>
@@ -455,7 +460,7 @@ export function TasteProfileScreen() {
                         >
                           <Text style={{ color: colors.primary }} className="text-sm">
                             {v.name}
-                            {v.percentage > 0 ? ` ${v.percentage}%` : ''}
+                            {v.percentage > 0 ? ` ${v.percentage}%` : ""}
                           </Text>
                         </View>
                       ))}
@@ -502,17 +507,19 @@ export function TasteProfileScreen() {
                     style={{ color: colors.mutedForeground }}
                     className="text-xs text-center mt-1"
                   >
-                    {profile.formality.min} — {profile.formality.max} (avg{' '}
-                    {profile.formality.avg})
+                    {profile.formality.min} — {profile.formality.max} (avg {profile.formality.avg})
                   </Text>
                 </View>
 
                 {/* Stats */}
-                <Text style={{ color: colors.mutedForeground }} className="text-xs text-center mb-5">
+                <Text
+                  style={{ color: colors.mutedForeground }}
+                  className="text-xs text-center mb-5"
+                >
                   Based on {profile.stats.signal_count} references
                   {profile.stats.closet_items > 0
                     ? ` + ${profile.stats.closet_items} closet items`
-                    : ''}
+                    : ""}
                 </Text>
               </>
             ) : isSyncing ? (
@@ -535,11 +542,9 @@ export function TasteProfileScreen() {
                 >
                   Analyzing your Pinterest boards...
                 </Text>
-                <Text
-                  style={{ color: colors.mutedForeground }}
-                  className="text-sm text-center"
-                >
-                  Your taste profile will appear here once the analysis is complete. This usually takes 2–5 minutes.
+                <Text style={{ color: colors.mutedForeground }} className="text-sm text-center">
+                  Your taste profile will appear here once the analysis is complete. This usually
+                  takes 2–5 minutes.
                 </Text>
               </View>
             ) : (
@@ -551,10 +556,7 @@ export function TasteProfileScreen() {
                 }}
                 className="rounded-2xl p-6 mb-5 items-center"
               >
-                <Text
-                  style={{ color: colors.mutedForeground }}
-                  className="text-sm text-center"
-                >
+                <Text style={{ color: colors.mutedForeground }} className="text-sm text-center">
                   No taste profile yet. Connect Pinterest or upload reference images to get started.
                 </Text>
               </View>
@@ -577,12 +579,12 @@ export function TasteProfileScreen() {
                       key={signal.signal_id}
                       onLongPress={() => handleDeleteSignal(signal)}
                       style={{
-                        width: '23%',
-                        marginHorizontal: '1%',
+                        width: "23%",
+                        marginHorizontal: "1%",
                         marginBottom: 8,
                         aspectRatio: 1,
                         borderRadius: 12,
-                        overflow: 'hidden',
+                        overflow: "hidden",
                         backgroundColor: colors.secondary,
                         borderWidth: 1,
                         borderColor: colors.border,
@@ -591,13 +593,13 @@ export function TasteProfileScreen() {
                       {signal.thumbnail ? (
                         <Image
                           source={{ uri: signal.thumbnail }}
-                          style={{ width: '100%', height: '100%' }}
+                          style={{ width: "100%", height: "100%" }}
                           contentFit="cover"
                         />
                       ) : (
                         <View className="flex-1 items-center justify-center">
                           <Text style={{ color: colors.mutedForeground }} className="text-xs">
-                            {(signal.attributes?.vibes?.[0] as string) || 'ref'}
+                            {(signal.attributes?.vibes?.[0] as string) || "ref"}
                           </Text>
                         </View>
                       )}
@@ -642,14 +644,17 @@ export function TasteProfileScreen() {
                 ) : hasMiraBoard ? (
                   <Text style={{ color: colors.mutedForeground }} className="text-xs leading-4">
                     Eura created a private "Eura Style" board on your Pinterest with your top style
-                    references. Add or remove pins from that board, then tap Sync Now to update
-                    your taste profile.
+                    references. Add or remove pins from that board, then tap Sync Now to update your
+                    taste profile.
                   </Text>
                 ) : (
                   <View>
-                    <Text style={{ color: colors.mutedForeground }} className="text-xs leading-4 mb-2">
-                      Eura will create a private "Eura Style" board on your Pinterest seeded with your
-                      top references. You can then add or remove pins to refine your style.
+                    <Text
+                      style={{ color: colors.mutedForeground }}
+                      className="text-xs leading-4 mb-2"
+                    >
+                      Eura will create a private "Eura Style" board on your Pinterest seeded with
+                      your top references. You can then add or remove pins to refine your style.
                     </Text>
                     <TouchableOpacity
                       onPress={handleCreateBoard}
@@ -682,7 +687,7 @@ export function TasteProfileScreen() {
                   Pinterest
                 </Text>
                 <Text style={{ color: colors.mutedForeground }} className="text-sm">
-                  {isConnected ? 'Connected' : 'Not connected'}
+                  {isConnected ? "Connected" : "Not connected"}
                 </Text>
               </View>
 
@@ -716,7 +721,7 @@ export function TasteProfileScreen() {
                   }}
                   className="rounded-xl p-3 mb-3"
                 >
-                  {failureReason === 'insufficient_scopes' ? (
+                  {failureReason === "insufficient_scopes" ? (
                     <>
                       <Text
                         style={{ color: colors.destructive }}
@@ -739,9 +744,9 @@ export function TasteProfileScreen() {
                     </>
                   ) : (
                     <Text style={{ color: colors.destructive }} className="text-sm">
-                      {failureReason === 'board_deleted'
-                        ? 'Eura Style board was deleted on Pinterest. Tap Sync to re-create it.'
-                        : 'Sync encountered an error. Please try again.'}
+                      {failureReason === "board_deleted"
+                        ? "Eura Style board was deleted on Pinterest. Tap Sync to re-create it."
+                        : "Sync encountered an error. Please try again."}
                     </Text>
                   )}
                 </View>
@@ -773,10 +778,7 @@ export function TasteProfileScreen() {
                     className="flex-1 rounded-xl py-3 flex-row items-center justify-center gap-2"
                   >
                     <Unplug size={16} color={colors.destructive} />
-                    <Text
-                      style={{ color: colors.destructive }}
-                      className="font-medium text-sm"
-                    >
+                    <Text style={{ color: colors.destructive }} className="font-medium text-sm">
                       Disconnect
                     </Text>
                   </TouchableOpacity>
@@ -789,10 +791,7 @@ export function TasteProfileScreen() {
                   style={{ backgroundColor: colors.primary }}
                   className="rounded-xl py-3 items-center"
                 >
-                  <Text
-                    style={{ color: colors.primaryForeground }}
-                    className="font-semibold"
-                  >
+                  <Text style={{ color: colors.primaryForeground }} className="font-semibold">
                     Connect Pinterest
                   </Text>
                 </TouchableOpacity>
@@ -832,20 +831,14 @@ export function TasteProfileScreen() {
             </View>
 
             <ScrollView className="flex-1 px-5 pt-4">
-              <Text
-                style={{ color: colors.mutedForeground }}
-                className="text-sm mb-5"
-              >
+              <Text style={{ color: colors.mutedForeground }} className="text-sm mb-5">
                 Eura highlighted boards that look fashion-related. Select up to 5.
               </Text>
 
               {loadingBoards ? (
                 <View className="items-center py-12">
                   <ActivityIndicator color={colors.primary} size="large" />
-                  <Text
-                    style={{ color: colors.mutedForeground }}
-                    className="text-sm mt-3"
-                  >
+                  <Text style={{ color: colors.mutedForeground }} className="text-sm mt-3">
                     Loading your boards...
                   </Text>
                 </View>
@@ -885,7 +878,7 @@ export function TasteProfileScreen() {
                             {board.cover_image_url ? (
                               <Image
                                 source={{ uri: board.cover_image_url }}
-                                style={{ width: '100%', height: '100%' }}
+                                style={{ width: "100%", height: "100%" }}
                                 contentFit="cover"
                               />
                             ) : (
@@ -944,7 +937,7 @@ export function TasteProfileScreen() {
                       className="font-semibold text-base"
                     >
                       Continue with {pickerSelectedIds.size} board
-                      {pickerSelectedIds.size !== 1 ? 's' : ''}
+                      {pickerSelectedIds.size !== 1 ? "s" : ""}
                     </Text>
                   </TouchableOpacity>
                 </>
@@ -966,7 +959,7 @@ function formatRelativeTime(isoString: string): string {
     const diffMs = now.getTime() - date.getTime();
     const diffMins = Math.floor(diffMs / 60000);
 
-    if (diffMins < 1) return 'Just now';
+    if (diffMins < 1) return "Just now";
     if (diffMins < 60) return `${diffMins}m ago`;
     const diffHours = Math.floor(diffMins / 60);
     if (diffHours < 24) return `${diffHours}h ago`;

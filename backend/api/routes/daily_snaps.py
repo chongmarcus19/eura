@@ -4,13 +4,14 @@ Tracks "What are you wearing today?" prompt completions and streaks.
 Uses 24-hour cooldown from last snap instead of calendar date.
 """
 
-from fastapi import APIRouter, Depends
-from typing import Dict, Any
-from datetime import datetime, timedelta, timezone
 import logging
+from datetime import datetime, timezone
+from typing import Any
 
-from api.schemas import ApiResponse
+from fastapi import APIRouter, Depends
+
 from api.auth import get_current_user
+from api.schemas import ApiResponse
 from services.storage.closet_db import ClosetDatabase
 
 logger = logging.getLogger(__name__)
@@ -26,7 +27,7 @@ STREAK_BUFFER_HOURS = 48  # Snap within 48h of previous to keep streak
 @router.get("/status", response_model=ApiResponse)
 async def get_daily_snap_status(
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Check if 24h have passed since last snap and return streak."""
     user_id = current_user["user_id"]
     now = datetime.now(timezone.utc)
@@ -63,7 +64,7 @@ async def get_daily_snap_status(
 @router.post("", response_model=ApiResponse, status_code=201)
 async def log_daily_snap(
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Log a daily snap. Creates a new row each time (not date-based upsert)."""
     user_id = current_user["user_id"]
 

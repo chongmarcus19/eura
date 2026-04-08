@@ -1,6 +1,5 @@
 """Tests for auth module — bcrypt hash/verify round-trip and edge cases."""
 
-import pytest
 from api.auth import hash_password, verify_password
 
 

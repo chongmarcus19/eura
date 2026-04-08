@@ -12,7 +12,7 @@ Tiered flow:
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict
+from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
@@ -60,8 +60,9 @@ def _get_season_colors(season: str) -> list[str]:
 
 # --- Endpoints ---
 
+
 @router.get("/capture-guidance")
-async def get_capture_guidance() -> Dict[str, Any]:
+async def get_capture_guidance() -> dict[str, Any]:
     """
     Return selfie capture tips to show BEFORE the user takes a photo.
     Call this when the user opens the color analysis screen.
@@ -73,8 +74,8 @@ async def get_capture_guidance() -> Dict[str, Any]:
 @router.post("/analyze", response_model=ApiResponse)
 async def analyze_color(
     file: UploadFile = File(...),
-    current_user: Dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+    current_user: dict = Depends(get_current_user),
+) -> dict[str, Any]:
     """
     Tiered flow: grade selfie -> analyze colors -> adjust confidence -> return results.
 
@@ -123,11 +124,14 @@ async def analyze_color(
 
     # -- RED tier: unanalyzable, hard reject --
     if grade.is_red:
-        rejection_info = REJECTION_MESSAGES.get(grade.issue, {
-            "title": "Photo issue detected",
-            "message": "Please try a different photo.",
-            "action": "Retake photo",
-        })
+        rejection_info = REJECTION_MESSAGES.get(
+            grade.issue,
+            {
+                "title": "Photo issue detected",
+                "message": "Please try a different photo.",
+                "action": "Retake photo",
+            },
+        )
         return {
             "success": True,
             "data": {
@@ -163,7 +167,7 @@ async def analyze_color(
 
     # -- Step 4: Build response data --
     analyzed_at = datetime.now(timezone.utc).isoformat()
-    response_data: Dict[str, Any] = {
+    response_data: dict[str, Any] = {
         "status": "success",
         "tier": grade.tier.value,
         "season": analysis["season"],

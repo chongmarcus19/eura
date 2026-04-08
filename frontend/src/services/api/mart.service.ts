@@ -3,13 +3,9 @@
  * Handles all Mira Mart shopping feed operations
  */
 
-import { Image } from 'expo-image';
-import { http } from './client';
-import {
-  MartProduct,
-  MartFeedResponse,
-  Brand,
-} from './mart.types';
+import { Image } from "expo-image";
+import { http } from "./client";
+import { MartProduct, MartFeedResponse, Brand } from "./mart.types";
 
 /**
  * Get the product feed (auto-detects starter vs gap mode)
@@ -18,7 +14,7 @@ export async function getFeed(maxPerGap?: number, page?: number): Promise<MartFe
   const params: Record<string, any> = {};
   if (maxPerGap) params.max_per_gap = maxPerGap;
   if (page) params.page = page;
-  return http.get<MartFeedResponse>('/mart/feed', params);
+  return http.get<MartFeedResponse>("/mart/feed", params);
 }
 
 /**
@@ -41,7 +37,7 @@ export async function getItemDetail(
  * Add a product to bookmarks
  */
 export async function addBookmark(product: MartProduct): Promise<void> {
-  await http.post('/mart/bookmarks', {
+  await http.post("/mart/bookmarks", {
     product_id: product.product_id,
     product_data: product,
   });
@@ -58,14 +54,14 @@ export async function removeBookmark(productId: string): Promise<void> {
  * Get bookmarked product IDs (lightweight, for UI state)
  */
 export async function getBookmarkIds(): Promise<string[]> {
-  return http.get<string[]>('/mart/bookmarks/ids');
+  return http.get<string[]>("/mart/bookmarks/ids");
 }
 
 /**
  * Get full bookmarked products (for Saved view)
  */
 export async function getBookmarks(): Promise<MartProduct[]> {
-  const res = await http.get<{ bookmarks: MartProduct[]; count: number }>('/mart/bookmarks');
+  const res = await http.get<{ bookmarks: MartProduct[]; count: number }>("/mart/bookmarks");
   return res.bookmarks;
 }
 
@@ -73,21 +69,21 @@ export async function getBookmarks(): Promise<MartProduct[]> {
  * Search the shared brand catalog
  */
 export async function searchBrands(query: string): Promise<Brand[]> {
-  return http.get<Brand[]>('/mart/brands', { q: query });
+  return http.get<Brand[]>("/mart/brands", { q: query });
 }
 
 /**
  * Get user's favorite brands
  */
 export async function getFavoriteBrands(): Promise<Brand[]> {
-  return http.get<Brand[]>('/mart/brands/favorites');
+  return http.get<Brand[]>("/mart/brands/favorites");
 }
 
 /**
  * Add a brand to favorites
  */
 export async function addFavoriteBrand(brandId: string): Promise<void> {
-  await http.post('/mart/brands/favorites', { brand_id: brandId });
+  await http.post("/mart/brands/favorites", { brand_id: brandId });
 }
 
 /**
@@ -110,12 +106,12 @@ export async function prefetchFeed(): Promise<void> {
   _prefetched = true;
   try {
     const response = await getFeed(3, 1);
-    const urls = response.items.map(i => i.image_url).filter(Boolean);
+    const urls = response.items.map((i) => i.image_url).filter(Boolean);
     if (urls.length > 0) {
       Image.prefetch(urls);
     }
   } catch (e) {
-    console.warn('[Mart] prefetchFeed failed:', e);
+    console.warn("[Mart] prefetchFeed failed:", e);
     _prefetched = false; // allow retry on next app foreground
   }
 }

@@ -1,11 +1,11 @@
-import React from 'react';
-import { Modal, View, Pressable, Text, ModalProps, TouchableOpacity } from 'react-native';
-import { BlurView } from '@react-native-community/blur';
-import { X } from 'lucide-react-native';
-import { cn } from '../../utils/cn';
-import { useTheme } from '../../theme/ThemeContext';
+import React from "react";
+import { Modal, View, Pressable, Text, ModalProps, TouchableOpacity } from "react-native";
+import { BlurView } from "@react-native-community/blur";
+import { X } from "lucide-react-native";
+import { cn } from "../../utils/cn";
+import { useTheme } from "../../theme/ThemeContext";
 
-interface DialogProps extends Omit<ModalProps, 'children'> {
+interface DialogProps extends Omit<ModalProps, "children"> {
   visible: boolean;
   onClose: () => void;
   title?: string;
@@ -26,25 +26,16 @@ export function Dialog({
   const { colors } = useTheme();
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-      {...props}
-    >
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} {...props}>
       <Pressable
         className="flex-1 items-center justify-center"
-        style={{ backgroundColor: 'rgba(0,0,0,0.6)' }}
+        style={{ backgroundColor: "rgba(0,0,0,0.6)" }}
         onPress={onClose}
       >
         <Pressable
           accessibilityRole="none"
           accessibilityViewIsModal={true}
-          className={cn(
-            'w-11/12 max-w-lg rounded-3xl p-8 shadow-2xl',
-            className
-          )}
+          className={cn("w-11/12 max-w-lg rounded-3xl p-8 shadow-2xl", className)}
           style={{
             backgroundColor: colors.popover,
             borderWidth: 1,
@@ -55,7 +46,11 @@ export function Dialog({
           <View className="flex-row items-center justify-between mb-4">
             <View className="flex-1">
               {title && (
-                <Text accessibilityRole="header" style={{ color: colors.popoverForeground }} className="text-2xl font-medium">
+                <Text
+                  accessibilityRole="header"
+                  style={{ color: colors.popoverForeground }}
+                  className="text-2xl font-medium"
+                >
                   {title}
                 </Text>
               )}

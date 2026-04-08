@@ -1,11 +1,11 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, FlatList, StyleSheet } from 'react-native';
-import { Image } from 'expo-image';
-import Animated, { FadeIn, FadeOut, FadeInDown } from 'react-native-reanimated';
-import { X, Plus } from 'lucide-react-native';
-import { CapturedPhoto } from '../hooks/useAddMode';
-import { GradeBadge } from './GradeBadge';
-import { CaptureShutter } from './CaptureShutter';
+import React from "react";
+import { View, Text, TouchableOpacity, FlatList, StyleSheet } from "react-native";
+import { Image } from "expo-image";
+import Animated, { FadeIn, FadeOut, FadeInDown } from "react-native-reanimated";
+import { X, Plus } from "lucide-react-native";
+import { CapturedPhoto } from "../hooks/useAddMode";
+import { GradeBadge } from "./GradeBadge";
+import { CaptureShutter } from "./CaptureShutter";
 
 const MAX_PHOTOS = 10;
 
@@ -17,21 +17,11 @@ interface AddModeOverlayProps {
   onClose: () => void;
 }
 
-function PhotoThumbnail({
-  photo,
-  onRemove,
-}: {
-  photo: CapturedPhoto;
-  onRemove: () => void;
-}) {
+function PhotoThumbnail({ photo, onRemove }: { photo: CapturedPhoto; onRemove: () => void }) {
   return (
     <Animated.View entering={FadeInDown.duration(200)} style={styles.thumbnailContainer}>
       <Image source={{ uri: photo.uri }} style={styles.thumbnailImage} />
-      <GradeBadge
-        tier={photo.gradeTier}
-        label={photo.gradeLabel}
-        isGrading={photo.isGrading}
-      />
+      <GradeBadge tier={photo.gradeTier} label={photo.gradeLabel} isGrading={photo.isGrading} />
       <TouchableOpacity onPress={onRemove} style={styles.removeButton}>
         <X size={12} color="#FFFFFF" />
       </TouchableOpacity>
@@ -57,7 +47,9 @@ export function AddModeOverlay({
       {/* Top Bar */}
       <View style={styles.topBar}>
         <Text style={styles.title}>Add Items</Text>
-        <Text style={styles.counter}>{photos.length}/{MAX_PHOTOS}</Text>
+        <Text style={styles.counter}>
+          {photos.length}/{MAX_PHOTOS}
+        </Text>
         <TouchableOpacity onPress={onClose} style={styles.closeButton}>
           <X size={20} color="#F7F6F3" />
         </TouchableOpacity>
@@ -83,10 +75,7 @@ export function AddModeOverlay({
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.filmstripContent}
             renderItem={({ item }) => (
-              <PhotoThumbnail
-                photo={item}
-                onRemove={() => onRemovePhoto(item.id)}
-              />
+              <PhotoThumbnail photo={item} onRemove={() => onRemovePhoto(item.id)} />
             )}
           />
         </View>
@@ -117,42 +106,42 @@ const styles = StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 50,
-    backgroundColor: 'transparent',
+    backgroundColor: "transparent",
   },
   topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     paddingTop: 70,
     paddingHorizontal: 20,
   },
   title: {
-    color: '#F7F6F3',
+    color: "#F7F6F3",
     fontSize: 20,
-    fontWeight: '600',
+    fontWeight: "600",
     flex: 1,
   },
   counter: {
-    color: 'rgba(247, 246, 243, 0.6)',
+    color: "rgba(247, 246, 243, 0.6)",
     fontSize: 14,
-    fontWeight: '500',
+    fontWeight: "500",
     marginRight: 12,
   },
   closeButton: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(13, 13, 15, 0.5)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(13, 13, 15, 0.5)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   hintContainer: {
     paddingHorizontal: 20,
     paddingTop: 12,
   },
   hintText: {
-    color: 'rgba(247, 246, 243, 0.5)',
+    color: "rgba(247, 246, 243, 0.5)",
     fontSize: 13,
-    textAlign: 'center',
+    textAlign: "center",
   },
   filmstripContainer: {
     marginBottom: 20,
@@ -165,27 +154,27 @@ const styles = StyleSheet.create({
     width: 64,
     height: 86,
     borderRadius: 10,
-    overflow: 'hidden',
-    position: 'relative',
+    overflow: "hidden",
+    position: "relative",
     marginBottom: 20,
   },
   thumbnailImage: {
-    width: '100%',
-    height: '100%',
+    width: "100%",
+    height: "100%",
   },
   removeButton: {
-    position: 'absolute',
+    position: "absolute",
     top: 4,
     left: 4,
     width: 18,
     height: 18,
     borderRadius: 9,
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(0, 0, 0, 0.6)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   shutterContainer: {
-    alignItems: 'center',
+    alignItems: "center",
     marginBottom: 16,
   },
   commitContainer: {
@@ -193,17 +182,17 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   commitButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#A2A7F2',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#A2A7F2",
     paddingVertical: 14,
     borderRadius: 30,
     gap: 8,
   },
   commitText: {
-    color: '#F7F6F3',
+    color: "#F7F6F3",
     fontSize: 16,
-    fontWeight: '600',
+    fontWeight: "600",
   },
 });

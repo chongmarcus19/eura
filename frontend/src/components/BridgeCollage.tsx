@@ -3,18 +3,18 @@
  * Displayed after user taps "This is the look" to commit the outfit.
  */
 
-import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, Image, ActivityIndicator, Dimensions } from 'react-native';
-import Animated, { FadeIn, FadeInUp } from 'react-native-reanimated';
-import { useTheme } from '../theme/ThemeContext';
-import { visualizeBridgeOutfit } from '../services/api/bridge.service';
+import React, { useState, useEffect, useRef } from "react";
+import { View, Text, Image, ActivityIndicator, Dimensions } from "react-native";
+import Animated, { FadeIn, FadeInUp } from "react-native-reanimated";
+import { useTheme } from "../theme/ThemeContext";
+import { visualizeBridgeOutfit } from "../services/api/bridge.service";
 
 interface BridgeCollageProps {
   itemIds: string[];
   gender: string;
 }
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const COLLAGE_SIZE = SCREEN_WIDTH - 64;
 
 export function BridgeCollage({ itemIds, gender }: BridgeCollageProps) {
@@ -23,7 +23,7 @@ export function BridgeCollage({ itemIds, gender }: BridgeCollageProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Stabilize itemIds to avoid re-firing on every render (array reference changes)
-  const itemIdsKey = itemIds.join(',');
+  const itemIdsKey = itemIds.join(",");
   const hasStarted = useRef(false);
 
   useEffect(() => {
@@ -34,24 +34,29 @@ export function BridgeCollage({ itemIds, gender }: BridgeCollageProps) {
 
     async function fetchCollage() {
       try {
-        console.log('[BridgeCollage] Fetching collage for', itemIds.length, 'items');
+        console.log("[BridgeCollage] Fetching collage for", itemIds.length, "items");
         const result = await visualizeBridgeOutfit({ itemIds, gender });
-        console.log('[BridgeCollage] Result:', result ? `image length: ${result.image?.length}` : 'null');
+        console.log(
+          "[BridgeCollage] Result:",
+          result ? `image length: ${result.image?.length}` : "null",
+        );
         if (!cancelled) {
           setImageBase64(result.image);
           setIsLoading(false);
         }
       } catch (err) {
-        console.error('[BridgeCollage] Collage fetch failed:', err);
+        console.error("[BridgeCollage] Collage fetch failed:", err);
         if (!cancelled) {
-          setError('Could not generate the look');
+          setError("Could not generate the look");
           setIsLoading(false);
         }
       }
     }
 
     fetchCollage();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [itemIdsKey, gender]);
 
   if (isLoading) {
@@ -66,10 +71,7 @@ export function BridgeCollage({ itemIds, gender }: BridgeCollageProps) {
           }}
         >
           <ActivityIndicator size="large" color={colors.primary} />
-          <Text
-            className="text-sm mt-3"
-            style={{ color: colors.mutedForeground }}
-          >
+          <Text className="text-sm mt-3" style={{ color: colors.mutedForeground }}>
             Putting your look together...
           </Text>
         </View>
@@ -81,7 +83,7 @@ export function BridgeCollage({ itemIds, gender }: BridgeCollageProps) {
     return (
       <Animated.View entering={FadeIn.duration(300)} className="items-center py-4">
         <Text className="text-sm" style={{ color: colors.mutedForeground }}>
-          {error || 'Something went wrong'}
+          {error || "Something went wrong"}
         </Text>
       </Animated.View>
     );
@@ -89,10 +91,7 @@ export function BridgeCollage({ itemIds, gender }: BridgeCollageProps) {
 
   return (
     <Animated.View entering={FadeInUp.duration(500)} className="items-center py-4">
-      <View
-        className="rounded-2xl overflow-hidden"
-        style={{ backgroundColor: colors.secondary }}
-      >
+      <View className="rounded-2xl overflow-hidden" style={{ backgroundColor: colors.secondary }}>
         <Image
           source={{ uri: `data:image/png;base64,${imageBase64}` }}
           style={{

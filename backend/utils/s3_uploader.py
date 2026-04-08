@@ -5,12 +5,12 @@ Uploads images to S3 and generates short-lived presigned URLs for reverse search
 Images are automatically set to expire and can be deleted after use.
 """
 
-import os
-import boto3
 import logging
-from typing import Optional
-from datetime import datetime, timezone
+import os
 import uuid
+from datetime import datetime, timezone
+
+import boto3
 from botocore.exceptions import ClientError, NoCredentialsError
 
 logger = logging.getLogger(__name__)
@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 # Load environment variables
 try:
     from dotenv import load_dotenv
+
     load_dotenv()
 except ImportError:
     pass
@@ -26,29 +27,25 @@ except ImportError:
 class S3Uploader:
     """
     Upload images to S3 and generate presigned URLs.
-    
+
     Supports both IAM instance roles (recommended for EC2) and explicit credentials.
-    
+
     Usage:
         uploader = S3Uploader(bucket_name="mira-temp-images")
-        
+
         # Upload and get URL
         url = uploader.upload_image(image_bytes, expires_in=300)
-        
+
         # Optional: Delete after use
         uploader.delete_image(url)
     """
-    
+
     def __init__(
-        self,
-        bucket_name: str = None,
-        region: str = None,
-        aws_access_key: str = None,
-        aws_secret_key: str = None
+        self, bucket_name: str = None, region: str = None, aws_access_key: str = None, aws_secret_key: str = None
     ):
         """
         Initialize S3 uploader.
-        
+
         Args:
             bucket_name: S3 bucket name (defaults to AWS_S3_BUCKET env var)
             region: AWS region (defaults to AWS_REGION or us-east-1)
@@ -57,42 +54,37 @@ class S3Uploader:
         """
         self.bucket_name = bucket_name or os.getenv("AWS_S3_BUCKET")
         self.region = region or os.getenv("AWS_REGION", "us-east-1")
-        
+
         if not self.bucket_name:
             raise ValueError("S3 bucket name required. Set AWS_S3_BUCKET env var or pass bucket_name")
-        
+
         # Initialize S3 client
         # If no credentials provided, boto3 will use IAM instance role automatically
         session_kwargs = {"region_name": self.region}
-        
+
         if aws_access_key and aws_secret_key:
             session_kwargs["aws_access_key_id"] = aws_access_key
             session_kwargs["aws_secret_access_key"] = aws_secret_key
         elif os.getenv("AWS_ACCESS_KEY_ID") and os.getenv("AWS_SECRET_ACCESS_KEY"):
             session_kwargs["aws_access_key_id"] = os.getenv("AWS_ACCESS_KEY_ID")
             session_kwargs["aws_secret_access_key"] = os.getenv("AWS_SECRET_ACCESS_KEY")
-        
+
         try:
-            self.s3_client = boto3.client('s3', **session_kwargs)
+            self.s3_client = boto3.client("s3", **session_kwargs)
             logger.info(f"S3 client initialized for bucket: {self.bucket_name}")
         except NoCredentialsError:
             logger.error("No AWS credentials found. Set AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY or use IAM role")
             raise
-    
-    def upload_image(
-        self, 
-        image_bytes: bytes, 
-        expires_in: int = 300,
-        content_type: str = "image/jpeg"
-    ) -> str:
+
+    def upload_image(self, image_bytes: bytes, expires_in: int = 300, content_type: str = "image/jpeg") -> str:
         """
         Upload image to S3 and return presigned URL.
-        
+
         Args:
             image_bytes: Image data as bytes
             expires_in: URL expiration time in seconds (default: 5 minutes)
             content_type: MIME type of image
-            
+
         Returns:
             Presigned URL (public for expires_in seconds)
         """
@@ -100,74 +92,63 @@ class S3Uploader:
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         unique_id = uuid.uuid4().hex[:8]
         filename = f"reverse-search/{timestamp}_{unique_id}.jpg"
-        
+
         try:
             # Upload to S3
             logger.info(f"Uploading image to s3://{self.bucket_name}/{filename}")
-            
+
             self.s3_client.put_object(
                 Bucket=self.bucket_name,
                 Key=filename,
                 Body=image_bytes,
                 ContentType=content_type,
                 # Auto-delete after 1 hour (lifecycle rules can also handle this)
-                Metadata={
-                    'uploaded-at': timestamp,
-                    'purpose': 'reverse-search-temp'
-                }
+                Metadata={"uploaded-at": timestamp, "purpose": "reverse-search-temp"},
             )
-            
+
             # Generate presigned URL
             url = self.s3_client.generate_presigned_url(
-                'get_object',
-                Params={
-                    'Bucket': self.bucket_name,
-                    'Key': filename
-                },
-                ExpiresIn=expires_in
+                "get_object", Params={"Bucket": self.bucket_name, "Key": filename}, ExpiresIn=expires_in
             )
-            
+
             logger.info(f"Image uploaded. Presigned URL expires in {expires_in}s")
             return url
-            
+
         except ClientError as e:
             logger.error(f"Failed to upload to S3: {e}")
             raise
-    
+
     def delete_image(self, presigned_url: str) -> bool:
         """
         Delete image from S3 using presigned URL.
-        
+
         Args:
             presigned_url: The presigned URL returned from upload_image
-            
+
         Returns:
             True if deleted successfully
         """
         try:
             # Extract key from presigned URL
             # Format: https://bucket.s3.region.amazonaws.com/key?params
-            url_parts = presigned_url.split('?')[0]  # Remove query params
-            key = url_parts.split(f"{self.bucket_name}.s3")[-1].split('amazonaws.com/')[-1]
-            
+            url_parts = presigned_url.split("?")[0]  # Remove query params
+            key = url_parts.split(f"{self.bucket_name}.s3")[-1].split("amazonaws.com/")[-1]
+
             logger.info(f"Deleting s3://{self.bucket_name}/{key}")
-            
-            self.s3_client.delete_object(
-                Bucket=self.bucket_name,
-                Key=key
-            )
-            
+
+            self.s3_client.delete_object(Bucket=self.bucket_name, Key=key)
+
             logger.info("Image deleted successfully")
             return True
-            
+
         except ClientError as e:
             logger.error(f"Failed to delete from S3: {e}")
             return False
-    
+
     def test_connection(self) -> bool:
         """
         Test S3 connection and bucket access.
-        
+
         Returns:
             True if can access bucket
         """
@@ -176,10 +157,10 @@ class S3Uploader:
             logger.info(f"✅ Successfully connected to S3 bucket: {self.bucket_name}")
             return True
         except ClientError as e:
-            error_code = e.response['Error']['Code']
-            if error_code == '404':
+            error_code = e.response["Error"]["Code"]
+            if error_code == "404":
                 logger.error(f"❌ Bucket {self.bucket_name} does not exist")
-            elif error_code == '403':
+            elif error_code == "403":
                 logger.error(f"❌ Access denied to bucket {self.bucket_name}")
             else:
                 logger.error(f"❌ S3 error: {e}")
@@ -190,11 +171,11 @@ class S3Uploader:
 def upload_temp_image(image_bytes: bytes, expires_in: int = 300) -> str:
     """
     Quick upload function using default configuration.
-    
+
     Args:
         image_bytes: Image data
         expires_in: URL expiration in seconds
-        
+
     Returns:
         Presigned URL
     """

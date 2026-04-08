@@ -10,8 +10,8 @@ ensuring proxied routes are intercepted regardless of specific route handlers.
 Activated only when EC2_ML_HOST is set in environment variables.
 """
 
-import os
 import logging
+import os
 
 import httpx
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -42,6 +42,7 @@ _EXACT_ROUTES = {
 # Prefix-based routes — only conversation message sends need ML
 # (start, history, and GET endpoints are lightweight DB/OpenAI calls)
 _PREFIX_ROUTES = ()
+
 
 def _is_conversation_message(path: str) -> bool:
     """Match /conversation/{id}/message but not /conversation/start or /conversation/history."""

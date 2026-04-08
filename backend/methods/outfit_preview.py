@@ -4,15 +4,14 @@ Generates composite images for outfit previews using the deterministic collage r
 """
 
 import logging
-from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-THUMBNAIL_SIZE = (400, 533)   # 3:4 ratio, for list views
-DETAIL_SIZE = (900, 1200)     # 3:4 ratio, for detail views
+THUMBNAIL_SIZE = (400, 533)  # 3:4 ratio, for list views
+DETAIL_SIZE = (900, 1200)  # 3:4 ratio, for detail views
 
 
-def _build_collage_items(items_data: List[dict]) -> List[dict]:
+def _build_collage_items(items_data: list[dict]) -> list[dict]:
     """Build items list for collage renderer, preferring transparent PNG."""
     from utils.image_utils import get_image_bytes_from_item
 
@@ -22,25 +21,27 @@ def _build_collage_items(items_data: List[dict]) -> List[dict]:
         image_data = get_image_bytes_from_item(item, prefer_original=True)
         if not image_data:
             # Final fallback: check raw DB fields directly
-            image_data = item.get('image_data') or item.get('display_image_data')
+            image_data = item.get("image_data") or item.get("display_image_data")
         if not image_data:
             logger.warning(f"Item {item.get('item_id')} has no image data, skipping")
             continue
 
-        collage_items.append({
-            'image_data': bytes(image_data),
-            'category': item.get('category', 'top'),
-            'subcategory': item.get('subcategory'),
-            'layer_position': item.get('layer_position'),
-        })
+        collage_items.append(
+            {
+                "image_data": bytes(image_data),
+                "category": item.get("category", "top"),
+                "subcategory": item.get("subcategory"),
+                "layer_position": item.get("layer_position"),
+            }
+        )
     return collage_items
 
 
 def generate_outfit_preview(
-    items_data: List[dict],
-    output_size: Tuple[int, int] = THUMBNAIL_SIZE,
-    background_color: Tuple[int, int, int, int] = (250, 250, 248, 255)
-) -> Optional[bytes]:
+    items_data: list[dict],
+    output_size: tuple[int, int] = THUMBNAIL_SIZE,
+    background_color: tuple[int, int, int, int] = (250, 250, 248, 255),
+) -> bytes | None:
     """
     Generate a flat-lay collage preview from clothing items (thumbnail size).
 
@@ -63,6 +64,7 @@ def generate_outfit_preview(
             return None
 
         from services.visualization.collage import generate_collage
+
         preview_bytes = generate_collage(collage_items, canvas_size=output_size)
 
         logger.info(f"Generated outfit preview: {len(preview_bytes)} bytes")
@@ -74,8 +76,8 @@ def generate_outfit_preview(
 
 
 def generate_outfit_previews(
-    items_data: List[dict],
-) -> Dict[str, Optional[bytes]]:
+    items_data: list[dict],
+) -> dict[str, bytes | None]:
     """
     Generate both thumbnail and detail collage previews.
 
@@ -85,19 +87,20 @@ def generate_outfit_previews(
     """
     try:
         if not items_data:
-            return {'thumbnail': None, 'detail': None}
+            return {"thumbnail": None, "detail": None}
 
         collage_items = _build_collage_items(items_data)
         if not collage_items:
-            return {'thumbnail': None, 'detail': None}
+            return {"thumbnail": None, "detail": None}
 
         from services.visualization.collage import generate_collage
+
         thumbnail = generate_collage(collage_items, canvas_size=THUMBNAIL_SIZE)
         detail = generate_collage(collage_items, canvas_size=DETAIL_SIZE)
 
         logger.info(f"Generated outfit previews: thumb={len(thumbnail)}B, detail={len(detail)}B")
-        return {'thumbnail': thumbnail, 'detail': detail}
+        return {"thumbnail": thumbnail, "detail": detail}
 
     except Exception as e:
         logger.error(f"Error generating outfit previews: {e}", exc_info=True)
-        return {'thumbnail': None, 'detail': None}
+        return {"thumbnail": None, "detail": None}

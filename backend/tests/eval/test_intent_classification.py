@@ -18,18 +18,16 @@ The harness does NOT mock LLM calls — it tests real classification accuracy.
 Mark this as slow/integration in CI if needed.
 """
 
-import asyncio
 import json
 import logging
 import sys
 from pathlib import Path
-from typing import Dict, List
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pytest
 
-from controller.intent_classifier import classify_intents, classify_chat_type
+from controller.intent_classifier import classify_intents
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +38,7 @@ logger = logging.getLogger(__name__)
 FIXTURES_PATH = Path(__file__).parent.parent / "fixtures" / "intent_test_cases.json"
 
 
-def _load_test_cases() -> List[Dict]:
+def _load_test_cases() -> list[dict]:
     with open(FIXTURES_PATH) as f:
         return json.load(f)
 
@@ -48,7 +46,7 @@ def _load_test_cases() -> List[Dict]:
 _ALL_CASES = _load_test_cases()
 
 # Accuracy tracking — filled during the test run, reported in the summary fixture.
-_results: List[Dict] = []
+_results: list[dict] = []
 
 
 # ---------------------------------------------------------------------------
@@ -56,7 +54,7 @@ _results: List[Dict] = []
 # ---------------------------------------------------------------------------
 
 
-def _case_id(case: Dict) -> str:
+def _case_id(case: dict) -> str:
     """Human-readable test ID: 'clear__generate_outfit__make_me_a_casual_outfit'."""
     slug = case["input"][:40].replace(" ", "_").replace("'", "")
     return f"{case['category']}__{case['expected_intent']}__{slug}"
@@ -64,7 +62,7 @@ def _case_id(case: Dict) -> str:
 
 @pytest.mark.parametrize("case", _ALL_CASES, ids=[_case_id(c) for c in _ALL_CASES])
 @pytest.mark.asyncio
-async def test_intent_classification(case: Dict):
+async def test_intent_classification(case: dict):
     """Classify a single test case and check the primary intent matches."""
     user_input = case["input"]
     expected = case["expected_intent"]
@@ -82,17 +80,19 @@ async def test_intent_classification(case: Dict):
     primary_intent = intents[0]["intent"] if intents else "unclear"
     passed = primary_intent == expected
 
-    _results.append({
-        "input": user_input,
-        "expected": expected,
-        "actual": primary_intent,
-        "category": category,
-        "passed": passed,
-    })
+    _results.append(
+        {
+            "input": user_input,
+            "expected": expected,
+            "actual": primary_intent,
+            "category": category,
+            "passed": passed,
+        }
+    )
 
     assert passed, (
         f"Expected '{expected}' but got '{primary_intent}' "
-        f"for input: \"{user_input}\" (category={category}, flow={current_flow})"
+        f'for input: "{user_input}" (category={category}, flow={current_flow})'
     )
 
 
@@ -113,7 +113,7 @@ def print_accuracy_summary(request):
     passed = sum(1 for r in _results if r["passed"])
 
     # By category
-    categories: Dict[str, Dict] = {}
+    categories: dict[str, dict] = {}
     for r in _results:
         cat = r["category"]
         if cat not in categories:
@@ -123,7 +123,7 @@ def print_accuracy_summary(request):
             categories[cat]["passed"] += 1
 
     # By intent
-    intents: Dict[str, Dict] = {}
+    intents: dict[str, dict] = {}
     for r in _results:
         intent = r["expected"]
         if intent not in intents:
@@ -133,7 +133,7 @@ def print_accuracy_summary(request):
             intents[intent]["passed"] += 1
 
     print("\n" + "=" * 60)
-    print(f"INTENT CLASSIFICATION EVAL — {passed}/{total} ({100*passed/total:.0f}%)")
+    print(f"INTENT CLASSIFICATION EVAL — {passed}/{total} ({100 * passed / total:.0f}%)")
     print("=" * 60)
 
     print("\nBy category:")
@@ -152,5 +152,5 @@ def print_accuracy_summary(request):
     if failures:
         print(f"\nFailures ({len(failures)}):")
         for f in failures:
-            print(f"  \"{f['input']}\" — expected {f['expected']}, got {f['actual']}")
+            print(f'  "{f["input"]}" — expected {f["expected"]}, got {f["actual"]}')
     print()

@@ -11,20 +11,18 @@ Endpoints:
 - GET  /style/profile      — Canonical taste profile (from all signals + closet)
 """
 
-import asyncio
 import logging
-from typing import Dict, Any, Optional
+from typing import Any
 
-from fastapi import APIRouter, HTTPException, status, Depends, UploadFile, File
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
 from api.auth import get_current_user
-from api.models import StyleSignalModel, SIGNAL_CAP_PER_USER
-from services.pinterest.signal_extractor import (
-    extract_signal_attributes,
-    compress_thumbnail,
-)
+from api.models import SIGNAL_CAP_PER_USER, StyleSignalModel
 from services.pinterest.profile_computer import compute_taste_profile
+from services.pinterest.signal_extractor import (
+    compress_thumbnail,
+    extract_signal_attributes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +33,11 @@ router = APIRouter(prefix="/style", tags=["Style Signals & Profile"])
 # Routes
 # =============================================================================
 
+
 @router.get("/signals")
 async def list_signals(
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     List all style signals for the current user.
 
@@ -49,6 +48,7 @@ async def list_signals(
     user_id = current_user["user_id"]
 
     from services.storage.closet_db import ClosetDatabase
+
     db = ClosetDatabase()
     signal_model = StyleSignalModel(db)
 
@@ -70,7 +70,7 @@ async def list_signals(
 async def upload_signal(
     file: UploadFile = File(..., description="Reference image (JPEG/PNG)"),
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Upload a reference image and create a style signal.
 
@@ -84,6 +84,7 @@ async def upload_signal(
     user_id = current_user["user_id"]
 
     from services.storage.closet_db import ClosetDatabase
+
     db = ClosetDatabase()
     signal_model = StyleSignalModel(db)
 
@@ -128,7 +129,7 @@ async def upload_signal(
     # Store signal
     result = signal_model.create_signal(
         user_id=user_id,
-        source='upload',
+        source="upload",
         attributes=attributes,
         thumbnail=thumbnail,
     )
@@ -151,11 +152,12 @@ async def upload_signal(
 async def delete_signal(
     signal_id: str,
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Delete a style signal by ID. Only the owning user can delete."""
     user_id = current_user["user_id"]
 
     from services.storage.closet_db import ClosetDatabase
+
     db = ClosetDatabase()
     signal_model = StyleSignalModel(db)
 
@@ -173,7 +175,7 @@ async def delete_signal(
 @router.get("/profile")
 async def get_taste_profile(
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Canonical taste profile endpoint.
 
@@ -193,6 +195,7 @@ async def get_taste_profile(
     user_id = current_user["user_id"]
 
     from services.storage.closet_db import ClosetDatabase
+
     db = ClosetDatabase()
 
     profile = compute_taste_profile(user_id, db)

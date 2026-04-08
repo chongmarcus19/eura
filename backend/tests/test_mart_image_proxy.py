@@ -5,14 +5,13 @@ Uses a minimal FastAPI app (mart router only) to avoid full app lifespan."""
 
 import sys
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -40,12 +39,13 @@ def _make_streaming_response(
 # Fixtures
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture()
 def client(tmp_path):
     """Create a TestClient with a minimal app (mart router only)."""
     from api.auth import get_current_user
-    from api.routes.mart import router as mart_router
     from api.routes import mart as mart_module
+    from api.routes.mart import router as mart_router
 
     app = FastAPI()
     app.include_router(mart_router)
@@ -65,13 +65,16 @@ def client(tmp_path):
 # 1. Happy path
 # ---------------------------------------------------------------------------
 
+
 class TestImageProxyHappyPath:
     @patch("api.routes.mart.http_requests.get")
     @patch("api.routes.mart._is_safe_url", return_value=True)
     def test_valid_url_returns_image(self, _mock_safe, mock_get, client):
         body = b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
         mock_get.return_value = _make_streaming_response(
-            status_code=200, content_type="image/png", body=body,
+            status_code=200,
+            content_type="image/png",
+            body=body,
         )
         resp = client.get("/mart/image-proxy", params={"url": "https://example.com/img.png"})
         assert resp.status_code == 200
@@ -82,7 +85,8 @@ class TestImageProxyHappyPath:
     @patch("api.routes.mart._is_safe_url", return_value=True)
     def test_content_type_charset_stripped(self, _mock_safe, mock_get, client):
         mock_get.return_value = _make_streaming_response(
-            content_type="image/jpeg; charset=utf-8", body=b"\xff\xd8" * 50,
+            content_type="image/jpeg; charset=utf-8",
+            body=b"\xff\xd8" * 50,
         )
         resp = client.get("/mart/image-proxy", params={"url": "https://example.com/photo.jpg"})
         assert resp.status_code == 200
@@ -92,6 +96,7 @@ class TestImageProxyHappyPath:
 # ---------------------------------------------------------------------------
 # 2. SSRF guard
 # ---------------------------------------------------------------------------
+
 
 class TestSSRFGuard:
     @patch("api.routes.mart._is_safe_url", return_value=False)
@@ -118,6 +123,7 @@ class TestSSRFGuard:
 # 3. Bad content-type
 # ---------------------------------------------------------------------------
 
+
 class TestBadContentType:
     @patch("api.routes.mart.http_requests.get")
     @patch("api.routes.mart._is_safe_url", return_value=True)
@@ -129,7 +135,7 @@ class TestBadContentType:
     @patch("api.routes.mart.http_requests.get")
     @patch("api.routes.mart._is_safe_url", return_value=True)
     def test_json_rejected(self, _mock_safe, mock_get, client):
-        mock_get.return_value = _make_streaming_response(content_type="application/json", body=b'{}')
+        mock_get.return_value = _make_streaming_response(content_type="application/json", body=b"{}")
         resp = client.get("/mart/image-proxy", params={"url": "https://example.com/api"})
         assert resp.status_code == 400
 
@@ -138,11 +144,13 @@ class TestBadContentType:
 # 4. Oversized image
 # ---------------------------------------------------------------------------
 
+
 class TestOversizedImage:
     @patch("api.routes.mart.http_requests.get")
     @patch("api.routes.mart._is_safe_url", return_value=True)
     def test_exceeds_max_returns_413(self, _mock_safe, mock_get, client):
         from api.routes.mart import MAX_IMAGE_BYTES
+
         oversized = b"\x00" * (MAX_IMAGE_BYTES + 1)
         mock_get.return_value = _make_streaming_response(content_type="image/jpeg", body=oversized)
         resp = client.get("/mart/image-proxy", params={"url": "https://example.com/huge.jpg"})
@@ -152,6 +160,7 @@ class TestOversizedImage:
 # ---------------------------------------------------------------------------
 # 5. Upstream error
 # ---------------------------------------------------------------------------
+
 
 class TestUpstreamError:
     @patch("api.routes.mart.http_requests.get")
@@ -172,6 +181,7 @@ class TestUpstreamError:
 # ---------------------------------------------------------------------------
 # 6. Missing URL
 # ---------------------------------------------------------------------------
+
 
 class TestMissingURL:
     def test_no_url_param_returns_422(self, client):

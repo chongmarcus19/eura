@@ -1,13 +1,22 @@
-import React, { useState, useEffect } from 'react';
-import { View, FlatList, TouchableOpacity, Text, StyleSheet, Modal, Dimensions, Pressable } from 'react-native';
-import { Image } from 'expo-image';
-import { X, ShoppingBag, ChevronUp, MessageCircle, Trash2 } from 'lucide-react-native';
-import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from 'react-native-reanimated';
-import { GradeBadge } from './GradeBadge';
-import type { CapturedPhoto } from '../hooks/useAddMode';
+import React, { useState, useEffect } from "react";
+import {
+  View,
+  FlatList,
+  TouchableOpacity,
+  Text,
+  StyleSheet,
+  Modal,
+  Dimensions,
+  Pressable,
+} from "react-native";
+import { Image } from "expo-image";
+import { X, ShoppingBag, ChevronUp, MessageCircle, Trash2 } from "lucide-react-native";
+import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from "react-native-reanimated";
+import { GradeBadge } from "./GradeBadge";
+import type { CapturedPhoto } from "../hooks/useAddMode";
 
 const MAX_PHOTOS = 10;
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const PREVIEW_SIZE = SCREEN_WIDTH * 0.8;
 
 interface PhotoFilmstripProps {
@@ -19,7 +28,14 @@ interface PhotoFilmstripProps {
   isAutoStable?: boolean;
 }
 
-export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, onClear, isAutoStable }: PhotoFilmstripProps) {
+export function PhotoFilmstrip({
+  photos,
+  onRemovePhoto,
+  onCommit,
+  onShowEura,
+  onClear,
+  isAutoStable,
+}: PhotoFilmstripProps) {
   const [expanded, setExpanded] = useState(false);
   const [previewPhoto, setPreviewPhoto] = useState<CapturedPhoto | null>(null);
 
@@ -32,7 +48,7 @@ export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, on
 
   // Dismiss preview if the photo was removed
   useEffect(() => {
-    if (previewPhoto && !photos.find(p => p.id === previewPhoto.id)) {
+    if (previewPhoto && !photos.find((p) => p.id === previewPhoto.id)) {
       setPreviewPhoto(null);
     }
   }, [photos, previewPhoto]);
@@ -73,7 +89,9 @@ export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, on
       >
         {/* Header */}
         <View style={styles.panelHeader}>
-          <Text style={styles.counter}>{photos.length}/{MAX_PHOTOS}</Text>
+          <Text style={styles.counter}>
+            {photos.length}/{MAX_PHOTOS}
+          </Text>
           <View style={styles.headerActions}>
             <TouchableOpacity onPress={onClear} style={styles.clearButton}>
               <Text style={styles.clearText}>Clear</Text>
@@ -124,7 +142,10 @@ export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, on
 
         {/* Destination buttons */}
         <View style={styles.destinationRow}>
-          <TouchableOpacity onPress={onCommit} style={[styles.commitButton, isAutoStable && styles.commitButtonHighlight]}>
+          <TouchableOpacity
+            onPress={onCommit}
+            style={[styles.commitButton, isAutoStable && styles.commitButtonHighlight]}
+          >
             <ShoppingBag color="#F7F6F3" size={16} />
             <Text style={styles.commitText}>Add to Closet</Text>
           </TouchableOpacity>
@@ -143,10 +164,7 @@ export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, on
         onRequestClose={() => setPreviewPhoto(null)}
       >
         <Pressable style={styles.previewBackdrop} onPress={() => setPreviewPhoto(null)}>
-          <Animated.View
-            entering={FadeIn.duration(150)}
-            style={styles.previewContainer}
-          >
+          <Animated.View entering={FadeIn.duration(150)} style={styles.previewContainer}>
             <Pressable onPress={(e) => e.stopPropagation()}>
               {previewPhoto && (
                 <>
@@ -157,9 +175,7 @@ export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, on
                   />
                   {previewPhoto.autoCategory && (
                     <View style={styles.previewLabel}>
-                      <Text style={styles.previewLabelText}>
-                        {previewPhoto.autoCategory}
-                      </Text>
+                      <Text style={styles.previewLabelText}>{previewPhoto.autoCategory}</Text>
                     </View>
                   )}
                   <TouchableOpacity
@@ -185,7 +201,7 @@ export function PhotoFilmstrip({ photos, onRemovePhoto, onCommit, onShowEura, on
 const styles = StyleSheet.create({
   // Collapsed badge
   badge: {
-    position: 'absolute',
+    position: "absolute",
     top: 120,
     right: 16,
     zIndex: 60,
@@ -194,11 +210,11 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: '#F5F5F5',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "#F5F5F5",
+    alignItems: "center",
+    justifyContent: "center",
     borderWidth: 1.5,
-    borderColor: 'rgba(162, 167, 242, 0.5)',
+    borderColor: "rgba(162, 167, 242, 0.5)",
   },
   badgeThumbnail: {
     width: 44,
@@ -206,51 +222,51 @@ const styles = StyleSheet.create({
     borderRadius: 22,
   },
   badgeCountContainer: {
-    position: 'absolute',
+    position: "absolute",
     top: -4,
     right: -4,
     minWidth: 20,
     height: 20,
     borderRadius: 10,
-    backgroundColor: 'rgba(162, 167, 242, 0.95)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(162, 167, 242, 0.95)",
+    alignItems: "center",
+    justifyContent: "center",
     paddingHorizontal: 5,
   },
   badgeCount: {
-    color: '#F7F6F3',
+    color: "#F7F6F3",
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
 
   // Expanded panel
   panel: {
-    position: 'absolute',
+    position: "absolute",
     top: 120,
     left: 16,
     right: 16,
     zIndex: 60,
-    backgroundColor: 'rgba(13, 13, 15, 0.75)',
+    backgroundColor: "rgba(13, 13, 15, 0.75)",
     borderRadius: 16,
     padding: 12,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderColor: "rgba(255, 255, 255, 0.1)",
   },
   panelHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     marginBottom: 8,
   },
   counter: {
-    color: '#F7F6F3',
+    color: "#F7F6F3",
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
     opacity: 0.7,
   },
   headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
   },
   clearButton: {
@@ -258,17 +274,17 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   clearText: {
-    color: 'rgba(247, 246, 243, 0.6)',
+    color: "rgba(247, 246, 243, 0.6)",
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: "500",
   },
   collapseButton: {
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(255, 255, 255, 0.1)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   filmstrip: {
     gap: 8,
@@ -281,112 +297,112 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 10,
-    overflow: 'hidden',
+    overflow: "hidden",
     borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
-    backgroundColor: '#F5F5F5',
+    borderColor: "rgba(255, 255, 255, 0.2)",
+    backgroundColor: "#F5F5F5",
   },
   thumbnail: {
-    width: '100%',
-    height: '100%',
+    width: "100%",
+    height: "100%",
   },
   removeButton: {
-    position: 'absolute',
+    position: "absolute",
     top: 2,
     left: 2,
     width: 18,
     height: 18,
     borderRadius: 9,
-    backgroundColor: 'rgba(13, 13, 15, 0.7)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(13, 13, 15, 0.7)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   destinationRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 8,
     marginTop: 8,
   },
   commitButton: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: 6,
-    backgroundColor: 'rgba(162, 167, 242, 0.9)',
+    backgroundColor: "rgba(162, 167, 242, 0.9)",
     borderRadius: 12,
     paddingVertical: 10,
   },
   showEuraButton: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    backgroundColor: "rgba(255, 255, 255, 0.15)",
     borderRadius: 12,
     paddingVertical: 10,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
+    borderColor: "rgba(255, 255, 255, 0.2)",
   },
   commitText: {
-    color: '#F7F6F3',
+    color: "#F7F6F3",
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   stablePrompt: {
-    alignItems: 'center',
+    alignItems: "center",
     paddingVertical: 4,
   },
   stableText: {
-    color: 'rgba(162, 167, 242, 0.9)',
+    color: "rgba(162, 167, 242, 0.9)",
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   commitButtonHighlight: {
-    backgroundColor: 'rgba(162, 167, 242, 1)',
+    backgroundColor: "rgba(162, 167, 242, 1)",
   },
 
   // Preview modal
   previewBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.85)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(0, 0, 0, 0.85)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   previewContainer: {
-    alignItems: 'center',
+    alignItems: "center",
     gap: 16,
   },
   previewImage: {
     width: PREVIEW_SIZE,
     height: PREVIEW_SIZE,
     borderRadius: 16,
-    backgroundColor: '#1a1a1a',
+    backgroundColor: "#1a1a1a",
   },
   previewLabel: {
-    backgroundColor: 'rgba(162, 167, 242, 0.9)',
+    backgroundColor: "rgba(162, 167, 242, 0.9)",
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 20,
   },
   previewLabelText: {
-    color: '#F7F6F3',
+    color: "#F7F6F3",
     fontSize: 13,
-    fontWeight: '600',
-    textTransform: 'capitalize',
+    fontWeight: "600",
+    textTransform: "capitalize",
   },
   previewRemove: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 6,
-    backgroundColor: 'rgba(255, 59, 48, 0.9)',
+    backgroundColor: "rgba(255, 59, 48, 0.9)",
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 12,
   },
   previewRemoveText: {
-    color: '#F7F6F3',
+    color: "#F7F6F3",
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: "600",
   },
 });

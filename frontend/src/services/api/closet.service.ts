@@ -3,7 +3,7 @@
  * Handles all closet/clothing item operations
  */
 
-import { http } from './client';
+import { http } from "./client";
 import {
   ClothingItem,
   CreateClothingItemRequest,
@@ -11,17 +11,17 @@ import {
   ClosetFilters,
   CategorySummary,
   PaginatedResponse,
-} from './types';
+} from "./types";
 
 /**
  * Get paginated list of closet items
  */
 export async function getItems(filters?: ClosetFilters): Promise<{
   items: ClothingItem[];
-  pagination: PaginatedResponse<ClothingItem>['pagination'];
+  pagination: PaginatedResponse<ClothingItem>["pagination"];
 }> {
-  const response = await http.get<PaginatedResponse<ClothingItem>>('/closet/items', filters);
-  
+  const response = await http.get<PaginatedResponse<ClothingItem>>("/closet/items", filters);
+
   // Handle both wrapped and unwrapped responses
   if (Array.isArray(response)) {
     return {
@@ -35,7 +35,7 @@ export async function getItems(filters?: ClosetFilters): Promise<{
       },
     };
   }
-  
+
   return {
     items: response.data || [],
     pagination: response.pagination || {
@@ -59,13 +59,16 @@ export async function getItem(id: string): Promise<ClothingItem> {
  * Create a new closet item
  */
 export async function createItem(data: CreateClothingItemRequest): Promise<ClothingItem> {
-  return http.post<ClothingItem>('/closet/items', data);
+  return http.post<ClothingItem>("/closet/items", data);
 }
 
 /**
  * Update an existing closet item
  */
-export async function updateItem(id: string, data: UpdateClothingItemRequest): Promise<ClothingItem> {
+export async function updateItem(
+  id: string,
+  data: UpdateClothingItemRequest,
+): Promise<ClothingItem> {
   return http.put<ClothingItem>(`/closet/items/${id}`, data);
 }
 
@@ -95,7 +98,7 @@ export async function recordWear(id: string, date?: string): Promise<ClothingIte
  * Get category summary with counts
  */
 export async function getCategories(): Promise<CategorySummary[]> {
-  return http.get<CategorySummary[]>('/closet/categories');
+  return http.get<CategorySummary[]>("/closet/categories");
 }
 
 /**
@@ -113,7 +116,7 @@ export async function analyzeImage(imageBase64: string): Promise<{
   suggestedSeasons: string[];
   confidence: number;
 }> {
-  return http.post('/closet/analyze-image', { image: imageBase64 });
+  return http.post("/closet/analyze-image", { image: imageBase64 });
 }
 
 /**
@@ -126,18 +129,18 @@ export async function analyzeAndAddItems(imageBase64OrUri: string): Promise<{
   message: string;
 }> {
   // If it looks like a file URI, send as multipart/form-data
-  if (imageBase64OrUri.startsWith('file://') || imageBase64OrUri.startsWith('content://')) {
+  if (imageBase64OrUri.startsWith("file://") || imageBase64OrUri.startsWith("content://")) {
     const formData = new FormData();
-    formData.append('image_file', {
+    formData.append("image_file", {
       uri: imageBase64OrUri,
-      name: 'photo.jpg',
-      type: 'image/jpeg',
+      name: "photo.jpg",
+      type: "image/jpeg",
     } as any);
     return http.postForm<{
       items: ClothingItem[];
       count: number;
       message: string;
-    }>('/closet/items/analyze', formData);
+    }>("/closet/items/analyze", formData);
   }
 
   // Legacy base64 path
@@ -145,7 +148,7 @@ export async function analyzeAndAddItems(imageBase64OrUri: string): Promise<{
     items: ClothingItem[];
     count: number;
     message: string;
-  }>('/closet/items/analyze', { image: imageBase64OrUri });
+  }>("/closet/items/analyze", { image: imageBase64OrUri });
   return response;
 }
 
@@ -155,7 +158,8 @@ export async function analyzeAndAddItems(imageBase64OrUri: string): Promise<{
  */
 export async function getClosetCount(): Promise<number> {
   const response = await http.get<{ items: any[]; pagination: { total: number } }>(
-    '/closet/items', { page: 1, limit: 1 }
+    "/closet/items",
+    { page: 1, limit: 1 },
   );
   return response.pagination?.total ?? 0;
 }
@@ -172,7 +176,7 @@ export async function directAddItem(
     items: ClothingItem[];
     count: number;
     message: string;
-  }>('/closet/items/direct-add', { image: imageBase64, category, embedding });
+  }>("/closet/items/direct-add", { image: imageBase64, category, embedding });
   return response;
 }
 

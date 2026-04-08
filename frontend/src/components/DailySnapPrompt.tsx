@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Text, TouchableOpacity } from 'react-native';
-import Animated, { FadeIn, FadeOut, SlideInUp, SlideOutUp } from 'react-native-reanimated';
-import { Camera, Flame } from 'lucide-react-native';
-import { useTheme } from '../theme/ThemeContext';
-import { getDailySnapStatus } from '../services/api/dailySnap.service';
+import React, { useState, useEffect, useRef } from "react";
+import { Text, TouchableOpacity } from "react-native";
+import Animated, { FadeIn, FadeOut, SlideInUp, SlideOutUp } from "react-native-reanimated";
+import { Camera, Flame } from "lucide-react-native";
+import { useTheme } from "../theme/ThemeContext";
+import { getDailySnapStatus } from "../services/api/dailySnap.service";
 
 const AUTO_DISMISS_MS = 5000;
 
@@ -57,9 +57,9 @@ export function DailySnapPill({ onPress, onStatusLoaded }: DailySnapPillProps) {
       entering={SlideInUp.duration(300).springify().damping(18)}
       exiting={SlideOutUp.duration(200)}
       style={{
-        position: 'absolute',
+        position: "absolute",
         top: 115,
-        alignSelf: 'center',
+        alignSelf: "center",
         zIndex: 9998,
       }}
     >
@@ -67,9 +67,9 @@ export function DailySnapPill({ onPress, onStatusLoaded }: DailySnapPillProps) {
         onPress={handlePress}
         activeOpacity={0.8}
         style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          backgroundColor: 'rgba(13, 13, 15, 0.75)',
+          flexDirection: "row",
+          alignItems: "center",
+          backgroundColor: "rgba(13, 13, 15, 0.75)",
           paddingHorizontal: 16,
           paddingVertical: 10,
           borderRadius: 24,
@@ -77,16 +77,14 @@ export function DailySnapPill({ onPress, onStatusLoaded }: DailySnapPillProps) {
         }}
       >
         <Camera size={16} color="#F7F6F3" />
-        <Text style={{ color: '#F7F6F3', fontSize: 14, fontWeight: '500' }}>
+        <Text style={{ color: "#F7F6F3", fontSize: 14, fontWeight: "500" }}>
           What are you wearing?
         </Text>
         {streak > 0 && (
           <>
-            <Text style={{ color: 'rgba(247, 246, 243, 0.3)', fontSize: 14 }}>|</Text>
+            <Text style={{ color: "rgba(247, 246, 243, 0.3)", fontSize: 14 }}>|</Text>
             <Flame size={14} color={colors.primary} />
-            <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '600' }}>
-              {streak}
-            </Text>
+            <Text style={{ color: colors.primary, fontSize: 13, fontWeight: "600" }}>{streak}</Text>
           </>
         )}
       </TouchableOpacity>

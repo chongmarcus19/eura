@@ -6,13 +6,12 @@ batch insertion, and basic happy-path.
 """
 
 import sys
+from datetime import date
 from pathlib import Path
-from datetime import date, datetime, timezone
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import pytest
 from services.wear_signal_scheduler import WearSignalScheduler
 
 
@@ -33,24 +32,26 @@ def _make_db_mock(rows):
 
 
 class TestProcessScheduledWears:
-
     @patch("services.wear_signal_scheduler.execute_values")
     def test_happy_path_creates_wear_records(self, mock_exec_values):
         """Scheduled outfits with items produce wear records via batch insert."""
         import uuid
+
         uid = uuid.uuid4()
         oid = uuid.uuid4()
         sid = uuid.uuid4()
         iid = uuid.uuid4()
 
-        rows = [{
-            'schedule_id': sid,
-            'user_id': uid,
-            'outfit_id': oid,
-            'scheduled_date': date(2026, 3, 10),
-            'occasion': 'work',
-            'item_ids': [iid],
-        }]
+        rows = [
+            {
+                "schedule_id": sid,
+                "user_id": uid,
+                "outfit_id": oid,
+                "scheduled_date": date(2026, 3, 10),
+                "occasion": "work",
+                "item_ids": [iid],
+            }
+        ]
 
         db, conn, cursor = _make_db_mock(rows)
         scheduler = WearSignalScheduler(db)
@@ -67,14 +68,16 @@ class TestProcessScheduledWears:
         """Rows with empty item_ids are skipped, no batch insert occurs."""
         import uuid
 
-        rows = [{
-            'schedule_id': uuid.uuid4(),
-            'user_id': uuid.uuid4(),
-            'outfit_id': uuid.uuid4(),
-            'scheduled_date': date(2026, 3, 10),
-            'occasion': None,
-            'item_ids': [],
-        }]
+        rows = [
+            {
+                "schedule_id": uuid.uuid4(),
+                "user_id": uuid.uuid4(),
+                "outfit_id": uuid.uuid4(),
+                "scheduled_date": date(2026, 3, 10),
+                "occasion": None,
+                "item_ids": [],
+            }
+        ]
 
         db, conn, cursor = _make_db_mock(rows)
         scheduler = WearSignalScheduler(db)
@@ -137,12 +140,12 @@ class TestProcessScheduledWears:
 
         rows = [
             {
-                'schedule_id': uuid.uuid4(),
-                'user_id': uuid.uuid4(),
-                'outfit_id': uuid.uuid4(),
-                'scheduled_date': date(2026, 3, d),
-                'occasion': None,
-                'item_ids': [uuid.uuid4()],
+                "schedule_id": uuid.uuid4(),
+                "user_id": uuid.uuid4(),
+                "outfit_id": uuid.uuid4(),
+                "scheduled_date": date(2026, 3, d),
+                "occasion": None,
+                "item_ids": [uuid.uuid4()],
             }
             for d in range(10, 15)
         ]
@@ -166,16 +169,17 @@ class TestProcessScheduledWears:
     def test_occasion_included_in_context_when_present(self, mock_exec_values):
         """When occasion is set, it appears in the generation_context JSON."""
         import uuid
-        from psycopg2.extras import Json
 
-        rows = [{
-            'schedule_id': uuid.uuid4(),
-            'user_id': uuid.uuid4(),
-            'outfit_id': uuid.uuid4(),
-            'scheduled_date': date(2026, 3, 10),
-            'occasion': 'date night',
-            'item_ids': [uuid.uuid4()],
-        }]
+        rows = [
+            {
+                "schedule_id": uuid.uuid4(),
+                "user_id": uuid.uuid4(),
+                "outfit_id": uuid.uuid4(),
+                "scheduled_date": date(2026, 3, 10),
+                "occasion": "date night",
+                "item_ids": [uuid.uuid4()],
+            }
+        ]
 
         db, conn, cursor = _make_db_mock(rows)
         scheduler = WearSignalScheduler(db)
@@ -195,28 +199,28 @@ class TestProcessScheduledWears:
 
         rows = [
             {
-                'schedule_id': uuid.uuid4(),
-                'user_id': uuid.uuid4(),
-                'outfit_id': uuid.uuid4(),
-                'scheduled_date': date(2026, 3, 10),
-                'occasion': None,
-                'item_ids': [uuid.uuid4()],
+                "schedule_id": uuid.uuid4(),
+                "user_id": uuid.uuid4(),
+                "outfit_id": uuid.uuid4(),
+                "scheduled_date": date(2026, 3, 10),
+                "occasion": None,
+                "item_ids": [uuid.uuid4()],
             },
             {
-                'schedule_id': uuid.uuid4(),
-                'user_id': uuid.uuid4(),
-                'outfit_id': uuid.uuid4(),
-                'scheduled_date': date(2026, 3, 11),
-                'occasion': None,
-                'item_ids': [],  # empty — should be skipped
+                "schedule_id": uuid.uuid4(),
+                "user_id": uuid.uuid4(),
+                "outfit_id": uuid.uuid4(),
+                "scheduled_date": date(2026, 3, 11),
+                "occasion": None,
+                "item_ids": [],  # empty — should be skipped
             },
             {
-                'schedule_id': uuid.uuid4(),
-                'user_id': uuid.uuid4(),
-                'outfit_id': uuid.uuid4(),
-                'scheduled_date': date(2026, 3, 12),
-                'occasion': None,
-                'item_ids': [uuid.uuid4()],
+                "schedule_id": uuid.uuid4(),
+                "user_id": uuid.uuid4(),
+                "outfit_id": uuid.uuid4(),
+                "scheduled_date": date(2026, 3, 12),
+                "occasion": None,
+                "item_ids": [uuid.uuid4()],
             },
         ]
 

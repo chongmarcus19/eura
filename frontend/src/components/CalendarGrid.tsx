@@ -8,8 +8,8 @@
  * Uses date-fns for all date math. Week starts on Monday.
  */
 
-import React, { useMemo } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import React, { useMemo } from "react";
+import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
 import {
   startOfMonth,
   endOfMonth,
@@ -22,9 +22,9 @@ import {
   format,
   addMonths,
   subMonths,
-} from 'date-fns';
-import { ChevronLeft, ChevronRight } from 'lucide-react-native';
-import { useTheme } from '../theme/ThemeContext';
+} from "date-fns";
+import { ChevronLeft, ChevronRight } from "lucide-react-native";
+import { useTheme } from "../theme/ThemeContext";
 
 // ---- Types ----
 
@@ -46,7 +46,7 @@ export interface CalendarGridProps {
 // ---- Constants ----
 
 const WEEK_STARTS_ON = 1; // Monday
-const DAY_HEADERS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+const DAY_HEADERS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 // ---- Component ----
 
@@ -85,7 +85,7 @@ export function CalendarGrid({
         )}
 
         <Text style={[styles.monthLabel, { color: colors.foreground }]}>
-          {format(currentMonth, 'MMMM yyyy')}
+          {format(currentMonth, "MMMM yyyy")}
         </Text>
 
         {showNavigation ? (
@@ -105,9 +105,7 @@ export function CalendarGrid({
       <View style={styles.row}>
         {DAY_HEADERS.map((d) => (
           <View key={d} style={styles.cell}>
-            <Text style={[styles.dayHeader, { color: colors.mutedForeground }]}>
-              {d}
-            </Text>
+            <Text style={[styles.dayHeader, { color: colors.mutedForeground }]}>{d}</Text>
           </View>
         ))}
       </View>
@@ -119,11 +117,11 @@ export function CalendarGrid({
             const inMonth = isSameMonth(day, currentMonth);
             const selected = selectedDate != null && isSameDay(day, selectedDate);
             const today = isToday(day);
-            const dateKey = format(day, 'yyyy-MM-dd');
+            const dateKey = format(day, "yyyy-MM-dd");
             const hasOutfit = datesWithOutfits?.has(dateKey) ?? false;
 
-            let a11yLabel = format(day, 'EEEE, MMMM d, yyyy');
-            if (hasOutfit) a11yLabel += ' - has scheduled outfits';
+            let a11yLabel = format(day, "EEEE, MMMM d, yyyy");
+            if (hasOutfit) a11yLabel += " - has scheduled outfits";
 
             return (
               <TouchableOpacity
@@ -138,10 +136,11 @@ export function CalendarGrid({
                   style={[
                     styles.dayCircle,
                     selected && { backgroundColor: colors.primary },
-                    today && !selected && {
-                      borderWidth: 1.5,
-                      borderColor: colors.primary,
-                    },
+                    today &&
+                      !selected && {
+                        borderWidth: 1.5,
+                        borderColor: colors.primary,
+                      },
                   ]}
                 >
                   <Text
@@ -152,7 +151,7 @@ export function CalendarGrid({
                       selected && { color: colors.primaryForeground },
                     ]}
                   >
-                    {format(day, 'd')}
+                    {format(day, "d")}
                   </Text>
                 </View>
 
@@ -178,39 +177,39 @@ export function CalendarGrid({
 
 const styles = StyleSheet.create({
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 4,
     marginBottom: 12,
   },
   monthLabel: {
     fontSize: 16,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   row: {
-    flexDirection: 'row',
+    flexDirection: "row",
   },
   cell: {
     flex: 1,
-    alignItems: 'center',
+    alignItems: "center",
     paddingVertical: 4,
   },
   dayHeader: {
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: "500",
     marginBottom: 4,
   },
   dayCircle: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   dayText: {
     fontSize: 14,
-    fontWeight: '500',
+    fontWeight: "500",
   },
   dot: {
     width: 6,
@@ -219,4 +218,3 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
 });
-

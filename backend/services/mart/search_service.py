@@ -5,38 +5,39 @@ Uses SerpAPI Google Shopping to fetch real product results.
 Designed to be easily replaceable with other search providers.
 """
 
-import os
-import requests
-from typing import List, Dict, Any, Optional
 import logging
+import os
 from pathlib import Path
+from typing import Any
+
+import requests
 
 logger = logging.getLogger(__name__)
 
 # Load environment variables from .env file
 try:
-    from dotenv import load_dotenv, find_dotenv
-    
+    from dotenv import find_dotenv, load_dotenv
+
     # Try to find .env automatically (searches up directory tree)
     dotenv_path = find_dotenv(usecwd=True)
-    
+
     # Fallback to common locations if not found
     if not dotenv_path:
         possible_paths = [
-            Path(__file__).parent.parent.parent / '.env',  # /akanbiwa/Mira/.env
-            Path(__file__).parent.parent.parent / 'backend' / '.env',  # /Mira/backend/.env
+            Path(__file__).parent.parent.parent / ".env",  # /akanbiwa/Mira/.env
+            Path(__file__).parent.parent.parent / "backend" / ".env",  # /Mira/backend/.env
         ]
         for path in possible_paths:
             if path.exists():
                 dotenv_path = str(path)
                 break
-    
+
     if dotenv_path:
         load_dotenv(dotenv_path)
         logger.info(f"Loaded .env from {dotenv_path}")
     else:
         logger.warning("No .env file found")
-        
+
 except ImportError:
     # python-dotenv not installed, will use system environment
     logger.warning("python-dotenv not installed, using system environment variables")
@@ -45,35 +46,35 @@ except ImportError:
 
 class SearchService:
     """Product search using SerpAPI"""
-    
+
     def __init__(self, api_key: str = None):
         """
         Initialize search service.
-        
+
         Args:
             api_key: SerpAPI key (defaults to SERPAPI_KEY env var)
         """
         self.api_key = api_key or os.getenv("SERPAPI_KEY")
         if not self.api_key:
             logger.warning("No SerpAPI key provided - search will fail")
-        
+
         self.base_url = "https://serpapi.com/search"
-    
+
     def search_products(
         self,
         query: str,
-        brands: List[str] = None,
+        brands: list[str] = None,
         max_results: int = 10,
         start: int = 0,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Search for products using Google Shopping.
-        
+
         Args:
             query: Search query (e.g., "white t-shirt")
             brands: Preferred brands to prioritize
             max_results: Maximum number of results to return
-        
+
         Returns:
             List of product dictionaries with:
                 - product_id
@@ -95,7 +96,7 @@ class SearchService:
         if brands:
             brand_filter = " OR ".join([f'"{brand}"' for brand in brands])
             search_query = f"{query} ({brand_filter})"
-        
+
         params = {
             "q": search_query,
             "tbm": "shop",  # Google Shopping
@@ -104,41 +105,41 @@ class SearchService:
         }
         if start > 0:
             params["start"] = start
-        
+
         try:
             response = requests.get(self.base_url, params=params, timeout=3)
             response.raise_for_status()
             data = response.json()
-            
+
             # Parse shopping results
             products = []
             shopping_results = data.get("shopping_results", [])
-            
+
             for result in shopping_results[:max_results]:
                 product = self._parse_product(result)
                 if product:
                     products.append(product)
-            
+
             logger.info(f"Found {len(products)} products for query: {query}")
             return products
-        
+
         except requests.exceptions.RequestException as e:
             logger.error(f"Search API error: {e}")
             return self._get_mock_results(query, start)
 
-    def _parse_product(self, result: Dict) -> Optional[Dict[str, Any]]:
+    def _parse_product(self, result: dict) -> dict[str, Any] | None:
         """Parse a single SerpAPI shopping result"""
         try:
             # Extract brand from title or source
             title = result.get("title", "")
             source = result.get("source", "")
-            
+
             # Try to extract brand from known patterns
             brand = self._extract_brand(title, source)
-            
+
             # Use Google Shopping link - it has a "Visit site" button that goes to the actual product
             product_url = result.get("product_link", "")
-            
+
             return {
                 "product_id": result.get("product_id", ""),
                 "title": title,
@@ -149,32 +150,48 @@ class SearchService:
                 "product_url": product_url,  # Google Shopping link with "Visit site" option
                 "source": source,
                 "rating": result.get("rating"),
-                "reviews": result.get("reviews")
+                "reviews": result.get("reviews"),
             }
         except Exception as e:
             logger.error(f"Error parsing product: {e}")
             return None
-    
+
     def _extract_brand(self, title: str, source: str) -> str:
         """Extract brand name from title or source"""
         # Common brand names to look for
         known_brands = [
-            "Nike", "Adidas", "Uniqlo", "Levi's", "Calvin Klein",
-            "H&M", "Zara", "Gap", "Old Navy", "Banana Republic",
-            "J.Crew", "Macy's", "Nordstrom", "Champion", "Converse",
-            "Vans", "Puma", "Reebok", "Under Armour", "The North Face"
+            "Nike",
+            "Adidas",
+            "Uniqlo",
+            "Levi's",
+            "Calvin Klein",
+            "H&M",
+            "Zara",
+            "Gap",
+            "Old Navy",
+            "Banana Republic",
+            "J.Crew",
+            "Macy's",
+            "Nordstrom",
+            "Champion",
+            "Converse",
+            "Vans",
+            "Puma",
+            "Reebok",
+            "Under Armour",
+            "The North Face",
         ]
-        
+
         # Check title first
         title_lower = title.lower()
         for brand in known_brands:
             if brand.lower() in title_lower:
                 return brand
-        
+
         # Fallback to source
         return source or "Unknown"
-    
-    def _get_mock_results(self, query: str, start: int = 0) -> List[Dict[str, Any]]:
+
+    def _get_mock_results(self, query: str, start: int = 0) -> list[dict[str, Any]]:
         """Return mock results when API is unavailable"""
         logger.info(f"Returning mock results for: {query} (start={start})")
 
@@ -191,7 +208,7 @@ class SearchService:
                 "product_url": "https://www.nike.com",
                 "source": "nike.com",
                 "rating": 4.5,
-                "reviews": 120
+                "reviews": 120,
             },
             {
                 "product_id": f"mock-{start}-2",
@@ -203,7 +220,7 @@ class SearchService:
                 "product_url": "https://www.uniqlo.com",
                 "source": "uniqlo.com",
                 "rating": 4.3,
-                "reviews": 85
+                "reviews": 85,
             },
             {
                 "product_id": f"mock-{start}-3",
@@ -215,28 +232,24 @@ class SearchService:
                 "product_url": "https://www.calvinklein.com",
                 "source": "calvinklein.com",
                 "rating": 4.7,
-                "reviews": 200
-            }
+                "reviews": 200,
+            },
         ]
 
         return mock_products
 
 
 # Convenience function
-def search_gap_products(gap, max_results: int = 10) -> List[Dict[str, Any]]:
+def search_gap_products(gap, max_results: int = 10) -> list[dict[str, Any]]:
     """
     Search for products matching a gap definition.
-    
+
     Args:
         gap: GapDefinition object
         max_results: Maximum results to return
-    
+
     Returns:
         List of product dictionaries
     """
     service = SearchService()
-    return service.search_products(
-        query=gap.get_search_query(),
-        brands=gap.brands,
-        max_results=max_results
-    )
+    return service.search_products(query=gap.get_search_query(), brands=gap.brands, max_results=max_results)

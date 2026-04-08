@@ -1,6 +1,6 @@
-import React from 'react';
-import { DailySnapPill } from '../DailySnapPrompt';
-import { DailySnapScreen } from '../../screens/DailySnapScreen';
+import React from "react";
+import { DailySnapPill } from "../DailySnapPrompt";
+import { DailySnapScreen } from "../../screens/DailySnapScreen";
 
 export interface DailySnapOverlayProps {
   /** Whether the bridge is in progress (suppresses daily snap) */
@@ -26,10 +26,7 @@ export function DailySnapOverlay({
 
   return (
     <>
-      <DailySnapPill
-        onPress={() => setDailySnapVisible(true)}
-        onStatusLoaded={onStatusLoaded}
-      />
+      <DailySnapPill onPress={() => setDailySnapVisible(true)} onStatusLoaded={onStatusLoaded} />
       <DailySnapScreen
         visible={dailySnapVisible}
         onClose={() => setDailySnapVisible(false)}

@@ -12,10 +12,10 @@ Scenarios:
 """
 
 import sys
-from pathlib import Path
-from unittest.mock import patch, MagicMock
-from datetime import datetime, timezone
 import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -68,6 +68,7 @@ def _make_user_model():
 # Fixtures
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture()
 def client():
     from api.auth import get_current_user
@@ -79,8 +80,7 @@ def client():
 
     mock_user_model = _make_user_model()
 
-    with patch("api.routes.profile.user_model", mock_user_model), \
-         patch("api.routes.profile.rate_limiter") as mock_rl:
+    with patch("api.routes.profile.user_model", mock_user_model), patch("api.routes.profile.rate_limiter") as mock_rl:
         mock_rl.is_rate_limited.return_value = (False, 29, 0)
         with TestClient(app) as c:
             yield c, mock_user_model, mock_rl
@@ -91,6 +91,7 @@ def client():
 # ---------------------------------------------------------------------------
 # GET /profile/style-dials
 # ---------------------------------------------------------------------------
+
 
 class TestGetStyleDials:
     def test_get_dials_success(self, client):
@@ -112,16 +113,20 @@ class TestGetStyleDials:
 # PUT /profile/style-dials
 # ---------------------------------------------------------------------------
 
+
 class TestUpdateStyleDials:
     def test_update_dials_success(self, client):
         c, user_model, rl = client
-        resp = c.put("/profile/style-dials", json={
-            "structured_relaxed": 7.0,
-            "minimal_maximal": 4.0,
-            "quiet_loud": 3.0,
-            "classic_experimental": 8.0,
-            "contrast": 5.0,
-        })
+        resp = c.put(
+            "/profile/style-dials",
+            json={
+                "structured_relaxed": 7.0,
+                "minimal_maximal": 4.0,
+                "quiet_loud": 3.0,
+                "classic_experimental": 8.0,
+                "contrast": 5.0,
+            },
+        )
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is True
@@ -132,39 +137,49 @@ class TestUpdateStyleDials:
 
     def test_update_dials_out_of_range_422(self, client):
         c, user_model, rl = client
-        resp = c.put("/profile/style-dials", json={
-            "structured_relaxed": 15.0,  # > 10
-            "minimal_maximal": 4.0,
-            "quiet_loud": 3.0,
-            "classic_experimental": 8.0,
-            "contrast": 5.0,
-        })
+        resp = c.put(
+            "/profile/style-dials",
+            json={
+                "structured_relaxed": 15.0,  # > 10
+                "minimal_maximal": 4.0,
+                "quiet_loud": 3.0,
+                "classic_experimental": 8.0,
+                "contrast": 5.0,
+            },
+        )
         assert resp.status_code == 422
 
     def test_update_dials_missing_field_422(self, client):
         c, user_model, rl = client
-        resp = c.put("/profile/style-dials", json={
-            "structured_relaxed": 5.0,
-            # Missing other required fields
-        })
+        resp = c.put(
+            "/profile/style-dials",
+            json={
+                "structured_relaxed": 5.0,
+                # Missing other required fields
+            },
+        )
         assert resp.status_code == 422
 
     def test_update_dials_rate_limited(self, client):
         c, user_model, rl = client
         rl.is_rate_limited.return_value = (True, 0, 60)
-        resp = c.put("/profile/style-dials", json={
-            "structured_relaxed": 5.0,
-            "minimal_maximal": 5.0,
-            "quiet_loud": 5.0,
-            "classic_experimental": 5.0,
-            "contrast": 5.0,
-        })
+        resp = c.put(
+            "/profile/style-dials",
+            json={
+                "structured_relaxed": 5.0,
+                "minimal_maximal": 5.0,
+                "quiet_loud": 5.0,
+                "classic_experimental": 5.0,
+                "contrast": 5.0,
+            },
+        )
         assert resp.status_code == 429
 
 
 # ---------------------------------------------------------------------------
 # GET /profile/color-palette
 # ---------------------------------------------------------------------------
+
 
 class TestGetColorPalette:
     def test_get_palette_success(self, client):
@@ -189,15 +204,19 @@ class TestGetColorPalette:
 # PUT /profile/color-palette
 # ---------------------------------------------------------------------------
 
+
 class TestUpdateColorPalette:
     def test_update_palette_success(self, client):
         c, user_model, rl = client
-        resp = c.put("/profile/color-palette", json={
-            "season": "winter",
-            "best_colors": ["black", "white", "red"],
-            "avoid_colors": ["orange"],
-            "undertone": "cool",
-        })
+        resp = c.put(
+            "/profile/color-palette",
+            json={
+                "season": "winter",
+                "best_colors": ["black", "white", "red"],
+                "avoid_colors": ["orange"],
+                "undertone": "cool",
+            },
+        )
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is True
@@ -206,17 +225,21 @@ class TestUpdateColorPalette:
     def test_update_palette_rate_limited(self, client):
         c, user_model, rl = client
         rl.is_rate_limited.return_value = (True, 0, 60)
-        resp = c.put("/profile/color-palette", json={
-            "season": "spring",
-            "best_colors": [],
-            "avoid_colors": [],
-        })
+        resp = c.put(
+            "/profile/color-palette",
+            json={
+                "season": "spring",
+                "best_colors": [],
+                "avoid_colors": [],
+            },
+        )
         assert resp.status_code == 429
 
 
 # ---------------------------------------------------------------------------
 # GET /profile/colors-i-like
 # ---------------------------------------------------------------------------
+
 
 class TestGetColorsILike:
     def test_get_colors_success(self, client):
@@ -240,12 +263,16 @@ class TestGetColorsILike:
 # PUT /profile/colors-i-like
 # ---------------------------------------------------------------------------
 
+
 class TestUpdateColorsILike:
     def test_update_colors_success(self, client):
         c, user_model, rl = client
-        resp = c.put("/profile/colors-i-like", json={
-            "colors": ["burgundy", "sage", "cream"],
-        })
+        resp = c.put(
+            "/profile/colors-i-like",
+            json={
+                "colors": ["burgundy", "sage", "cream"],
+            },
+        )
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is True
@@ -254,15 +281,19 @@ class TestUpdateColorsILike:
     def test_update_colors_user_not_found(self, client):
         c, user_model, rl = client
         user_model.update_colors_i_like.return_value = False
-        resp = c.put("/profile/colors-i-like", json={
-            "colors": ["red"],
-        })
+        resp = c.put(
+            "/profile/colors-i-like",
+            json={
+                "colors": ["red"],
+            },
+        )
         assert resp.status_code == 404
 
 
 # ---------------------------------------------------------------------------
 # GET /profile/complete
 # ---------------------------------------------------------------------------
+
 
 class TestCompleteProfile:
     def test_complete_profile_success(self, client):

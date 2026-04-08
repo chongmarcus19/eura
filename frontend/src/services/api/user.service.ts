@@ -1,4 +1,4 @@
-import { http } from './client';
+import { http } from "./client";
 
 export interface StyleSummary {
   pinterestPins: number;
@@ -21,12 +21,12 @@ export interface UserStats {
  * Get comprehensive style summary combining all data sources
  */
 export const getStyleSummary = async (): Promise<StyleSummary> => {
-  return await http.get<StyleSummary>('/user/style-summary');
+  return await http.get<StyleSummary>("/user/style-summary");
 };
 
 /**
  * Get user statistics (items, outfits, favorites)
  */
 export const getUserStats = async (): Promise<UserStats> => {
-  return await http.get<UserStats>('/user/stats');
+  return await http.get<UserStats>("/user/stats");
 };

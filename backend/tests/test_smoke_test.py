@@ -1,17 +1,18 @@
 """Tests for smoke_test.py — verify _warn / _check branching and status-code handling."""
 
-import types
-import pytest
+import os
 
 # Import the SmokeTest class from scripts/
-import sys, os
+import sys
+import types
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 from smoke_test import SmokeTest, safe_json
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _fake_response(status_code: int, body: str = "", json_obj=None):
     """Create a minimal fake response object for unit tests."""
@@ -28,6 +29,7 @@ def _fake_response(status_code: int, body: str = "", json_obj=None):
 # ---------------------------------------------------------------------------
 # safe_json
 # ---------------------------------------------------------------------------
+
 
 class TestSafeJson:
     def test_returns_dict(self):
@@ -55,6 +57,7 @@ class TestSafeJson:
 # _warn — strict mode vs --allow-degraded-ai
 # ---------------------------------------------------------------------------
 
+
 class TestWarnBehavior:
     def test_warn_strict_mode_increments_failed(self):
         """In strict mode (default), _warn should count as a failure."""
@@ -80,6 +83,7 @@ class TestWarnBehavior:
 # ---------------------------------------------------------------------------
 # _check — status code matching
 # ---------------------------------------------------------------------------
+
 
 class TestCheckBehavior:
     def test_check_pass(self):
@@ -107,6 +111,7 @@ class TestCheckBehavior:
 # ---------------------------------------------------------------------------
 # generate outfit — 400 vs 500/502 handling
 # ---------------------------------------------------------------------------
+
 
 class TestGenerateOutfitStatusCodes:
     """Verify that 400 (business logic) is NOT routed through _warn,
@@ -158,6 +163,7 @@ class TestGenerateOutfitStatusCodes:
 # ---------------------------------------------------------------------------
 # send message — 502 handling
 # ---------------------------------------------------------------------------
+
 
 class TestSendMessageStatusCodes:
     def _run_message(self, status_code: int, allow_degraded: bool = False):

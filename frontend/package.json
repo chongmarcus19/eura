@@ -14,7 +14,11 @@
     "run:android": "expo run:android",
     "build:development": "eas build --profile development --platform ios",
     "build:preview": "eas build --profile preview --platform ios",
-    "build:production": "eas build --profile production --platform ios"
+    "build:production": "eas build --profile production --platform ios",
+    "lint": "eslint src/ --ext .ts,.tsx",
+    "lint:fix": "eslint src/ --ext .ts,.tsx --fix",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx}\"",
+    "format": "prettier --write \"src/**/*.{ts,tsx}\""
   },
   "dependencies": {
     "@livekit/react-native": "^2.9.5",
@@ -64,9 +68,16 @@
   },
   "devDependencies": {
     "@types/react": "~19.1.0",
+    "@typescript-eslint/eslint-plugin": "^8.58.0",
+    "@typescript-eslint/parser": "^8.58.0",
     "babel-plugin-transform-remove-console": "^6.9.4",
     "babel-preset-expo": "^54.0.7",
     "eas-cli": "^16.28.0",
+    "eslint": "^8.57.1",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "prettier": "^3.8.1",
     "typescript": "~5.9.2"
   },
   "private": true

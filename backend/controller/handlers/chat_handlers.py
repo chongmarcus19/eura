@@ -3,15 +3,13 @@ Chat handler mixin — general chat, small talk, fashion questions, unclear, war
 Covers general conversation, fashion Q&A, and wardrobe analytics.
 """
 
+import base64
 import logging
 import random
-import base64
-from typing import Dict
 
 from controller.intent_classifier import classify_chat_type
 from controller.response_formatter import (
     format_general_chat_response,
-    format_error_response,
 )
 from methods.retrieval import get_closet_items
 
@@ -21,12 +19,7 @@ logger = logging.getLogger(__name__)
 class ChatHandlersMixin:
     """Mixin providing chat/question handler methods for MiraController."""
 
-    async def _handle_general_chat(
-        self,
-        params: Dict,
-        user_input: str,
-        context: Dict
-    ) -> Dict:
+    async def _handle_general_chat(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: Greetings, thanks, casual conversation"""
 
         chat_type = classify_chat_type(user_input)
@@ -34,19 +27,19 @@ class ChatHandlersMixin:
         # For simple greetings/thanks/goodbye, use quick hardcoded responses
         # These are so common that LLM would be overkill
         quick_responses = {
-            'greeting': "Hey! What are we working on today?",
-            'goodbye': "See you! Your closet's not going anywhere.",
+            "greeting": "Hey! What are we working on today?",
+            "goodbye": "See you! Your closet's not going anywhere.",
         }
 
         if chat_type in quick_responses:
-            return {
-                'response': quick_responses[chat_type],
-                'data': None
-            }
+            return {"response": quick_responses[chat_type], "data": None}
 
         # For thanks, confirmations, and unknown - use LLM for natural response
         from controller.eura_persona import get_system_prompt
-        system_msg = get_system_prompt("general_chat", self.modality, user_context_block=self._get_taste_context_block())
+
+        system_msg = get_system_prompt(
+            "general_chat", self.modality, user_context_block=self._get_taste_context_block()
+        )
         user_msg = (
             f'The user just said: "{user_input[:2000]}"\n\n'
             "Respond naturally and briefly (1 sentence max).\n"
@@ -65,7 +58,7 @@ class ChatHandlersMixin:
             )
             # analyze_with_text returns {"response": content} for non-JSON
             if isinstance(result, dict):
-                response_text = result.get('response', str(result))
+                response_text = result.get("response", str(result))
             else:
                 response_text = str(result)
             response_text = response_text.strip().strip('"')
@@ -73,23 +66,18 @@ class ChatHandlersMixin:
             logger.warning(f"LLM failed for general_chat, using fallback: {e}")
             response_text = format_general_chat_response(chat_type)
 
-        return {
-            'response': response_text,
-            'data': None
-        }
+        return {"response": response_text, "data": None}
 
-    async def _handle_small_talk(
-        self,
-        params: Dict,
-        user_input: str,
-        context: Dict
-    ) -> Dict:
+    async def _handle_small_talk(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: Casual conversation, emotional sharing, personal updates"""
 
         try:
             # Use OpenAI for empathetic, context-aware responses
             from controller.eura_persona import get_system_prompt
-            system_msg = get_system_prompt("small_talk", self.modality, user_context_block=self._get_taste_context_block())
+
+            system_msg = get_system_prompt(
+                "small_talk", self.modality, user_context_block=self._get_taste_context_block()
+            )
             user_msg = (
                 f'The user just said: "{user_input[:2000]}"\n\n'
                 "Respond warmly and empathetically. Keep it brief (1-2 sentences). "
@@ -104,27 +92,16 @@ class ChatHandlersMixin:
                 system_message=system_msg,
             )
 
-            response_text = result.get('response', "I hear you. Want to talk style or just hang?")
+            response_text = result.get("response", "I hear you. Want to talk style or just hang?")
 
-            return {
-                'response': response_text,
-                'data': None
-            }
+            return {"response": response_text, "data": None}
 
         except Exception as e:
             logger.error(f"Small talk handler failed: {e}")
             # Fallback response
-            return {
-                'response': "I hear you. Want to talk style or just hang?",
-                'data': None
-            }
+            return {"response": "I hear you. Want to talk style or just hang?", "data": None}
 
-    async def _handle_fashion_question(
-        self,
-        params: Dict,
-        user_input: str,
-        context: Dict
-    ) -> Dict:
+    async def _handle_fashion_question(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: General fashion questions, styling advice, fashion knowledge — with closet awareness"""
 
         try:
@@ -132,12 +109,27 @@ class ChatHandlersMixin:
             # that don't reference the user's wardrobe
             input_lower = user_input.lower()
             input_words = set(input_lower.split())
-            needs_closet = bool(input_words & {'my', 'mine', 'closet', 'wardrobe', 'own', 'outfit', 'wear', 'wearing'}) or \
-                           any(phrase in input_lower for phrase in (
-                               'i own', 'i bought', 'i wear', 'my clothes', 'my items',
-                               'i have', 'i got', 'pair with', 'go with', 'match with',
-                               'style my', 'dress for', 'what to wear', 'what should i wear',
-                           ))
+            needs_closet = bool(
+                input_words & {"my", "mine", "closet", "wardrobe", "own", "outfit", "wear", "wearing"}
+            ) or any(
+                phrase in input_lower
+                for phrase in (
+                    "i own",
+                    "i bought",
+                    "i wear",
+                    "my clothes",
+                    "my items",
+                    "i have",
+                    "i got",
+                    "pair with",
+                    "go with",
+                    "match with",
+                    "style my",
+                    "dress for",
+                    "what to wear",
+                    "what should i wear",
+                )
+            )
 
             # Build closet context for personalized answers
             closet_context = ""
@@ -145,30 +137,35 @@ class ChatHandlersMixin:
                 logger.info("Skipping closet context for generic fashion question")
             else:
                 try:
-                    from services.compatibility import get_connectivity_stats, get_orphan_items
                     from collections import Counter
+
+                    from services.compatibility import get_connectivity_stats, get_orphan_items
 
                     items = get_closet_items(self.user_id)
                     if items:
                         # Category breakdown
-                        categories = Counter(item.get('category', 'unknown') for item in items)
+                        categories = Counter(item.get("category", "unknown") for item in items)
                         cat_summary = ", ".join(f"{count} {cat}" for cat, count in categories.most_common(6))
 
                         # Top colors
-                        colors = Counter(item.get('color', '').lower() for item in items if item.get('color'))
+                        colors = Counter(item.get("color", "").lower() for item in items if item.get("color"))
                         color_summary = ", ".join(color for color, _ in colors.most_common(5))
 
                         # Graph stats
                         stats = get_connectivity_stats(self.user_id, self.db)
-                        avg_compat = stats.get('avg_score', 0)
+                        avg_compat = stats.get("avg_score", 0)
 
                         # Orphan items (hard to pair)
                         orphan_ids = get_orphan_items(self.user_id, self.db, threshold=0.3)
                         orphan_items = self.db.get_items_batch(orphan_ids) if orphan_ids else {}
-                        orphan_desc = ", ".join(
-                            f"{item.get('name') or (item.get('color', '') + ' ' + item.get('category', '')).strip()}"
-                            for item in list(orphan_items.values())[:3]
-                        ) if orphan_items else "none identified"
+                        orphan_desc = (
+                            ", ".join(
+                                f"{item.get('name') or (item.get('color', '') + ' ' + item.get('category', '')).strip()}"
+                                for item in list(orphan_items.values())[:3]
+                            )
+                            if orphan_items
+                            else "none identified"
+                        )
 
                         closet_context = f"""
 The user's closet has {len(items)} items: {cat_summary}.
@@ -181,6 +178,7 @@ Hard-to-pair items: {orphan_desc}.
 
             # Use OpenAI to answer with closet context
             from controller.eura_persona import get_system_prompt
+
             # Prepend taste context before closet context so priority frame
             # sits closer to the identity block
             taste_block = self._get_taste_context_block()
@@ -210,27 +208,21 @@ Hard-to-pair items: {orphan_desc}.
                 system_message=system_msg,
             )
 
-            response_text = result.get('response', "Good question \u2014 can you give me a bit more detail so I can be specific?")
+            response_text = result.get(
+                "response", "Good question \u2014 can you give me a bit more detail so I can be specific?"
+            )
 
-            return {
-                'response': response_text,
-                'data': {'question': user_input}
-            }
+            return {"response": response_text, "data": {"question": user_input}}
 
         except Exception as e:
             logger.error(f"Fashion question handler failed: {e}")
             # Fallback response
             return {
-                'response': "Good question \u2014 can you give me a bit more detail so I can be specific?",
-                'data': None
+                "response": "Good question \u2014 can you give me a bit more detail so I can be specific?",
+                "data": None,
             }
 
-    async def _handle_unclear_request(
-        self,
-        params: Dict,
-        user_input: str,
-        context: Dict
-    ) -> Dict:
+    async def _handle_unclear_request(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: Cannot understand what user wants - ABSOLUTE LAST RESORT"""
 
         # Short, natural responses - rotate to feel less robotic
@@ -241,18 +233,10 @@ Hard-to-pair items: {orphan_desc}.
             "Could you say that differently? I want to make sure I understand.",
         ]
 
-        return {
-            'response': random.choice(responses),
-            'data': None
-        }
+        return {"response": random.choice(responses), "data": None}
 
-    async def _handle_wardrobe_analytics(
-        self,
-        params: Dict,
-        user_input: str,
-        context: Dict
-    ) -> Dict:
-        """Handle: 'What are my most versatile pieces?' """
+    async def _handle_wardrobe_analytics(self, params: dict, user_input: str, context: dict) -> dict:
+        """Handle: 'What are my most versatile pieces?'"""
         try:
             from services.compatibility import get_most_versatile_items
 
@@ -261,8 +245,8 @@ Hard-to-pair items: {orphan_desc}.
 
             if not versatile:
                 return {
-                    'response': "I don't have enough data yet to identify your most versatile pieces. Keep building outfits and I'll learn which pieces work best!",
-                    'data': None
+                    "response": "I don't have enough data yet to identify your most versatile pieces. Keep building outfits and I'll learn which pieces work best!",
+                    "data": None,
                 }
 
             # Build response
@@ -270,9 +254,9 @@ Hard-to-pair items: {orphan_desc}.
             item_descriptions = []
 
             for i, item in enumerate(versatile, 1):
-                name = item.get('name') or f"{item.get('color', '')} {item.get('category', '')}".strip()
-                edge_count = item.get('_edge_count', 0)
-                avg_score = item.get('_avg_compatibility', 0)
+                name = item.get("name") or f"{item.get('color', '')} {item.get('category', '')}".strip()
+                edge_count = item.get("_edge_count", 0)
+                avg_score = item.get("_avg_compatibility", 0)
 
                 item_descriptions.append(f"{name} \u2014 pairs with {edge_count} items")
 
@@ -283,29 +267,25 @@ Hard-to-pair items: {orphan_desc}.
                 # Prefer S3 URL, fall back to DB blob
                 display_img = get_image_bytes_from_item(item_copy)
                 if display_img:
-                    item_copy['image_base64'] = base64.b64encode(display_img).decode('utf-8')
-                    item_copy.pop('display_image_data', None)
-                item_copy.pop('image_data', None)
-                item_copy.pop('image_embedding', None)
-                item_copy.pop('text_embedding', None)
+                    item_copy["image_base64"] = base64.b64encode(display_img).decode("utf-8")
+                    item_copy.pop("display_image_data", None)
+                item_copy.pop("image_data", None)
+                item_copy.pop("image_embedding", None)
+                item_copy.pop("text_embedding", None)
                 items_data.append(item_copy)
 
             # Natural voice-friendly response
-            top_name = versatile[0].get('name') or f"{versatile[0].get('color', '')} {versatile[0].get('category', '')}".strip()
+            top_name = (
+                versatile[0].get("name")
+                or f"{versatile[0].get('color', '')} {versatile[0].get('category', '')}".strip()
+            )
             response = f"Your most versatile piece is your {top_name}! Here are your top {len(versatile)} wardrobe workhorses: {', '.join(item_descriptions)}."
 
             return {
-                'response': response,
-                'data': {
-                    'items': items_data,
-                    'count': len(items_data),
-                    'analytics_type': 'versatile_pieces'
-                }
+                "response": response,
+                "data": {"items": items_data, "count": len(items_data), "analytics_type": "versatile_pieces"},
             }
 
         except Exception as e:
             logger.error(f"Wardrobe analytics handler failed: {e}")
-            return {
-                'response': "I had trouble analyzing your wardrobe. Let me try again later!",
-                'data': None
-            }
+            return {"response": "I had trouble analyzing your wardrobe. Let me try again later!", "data": None}

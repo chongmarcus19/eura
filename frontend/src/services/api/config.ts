@@ -2,7 +2,7 @@
  * API Configuration for Mira Backend
  */
 
-import { Platform } from 'react-native';
+import { Platform } from "react-native";
 
 // Determine the API base URL based on environment
 const getApiBaseUrl = (): string => {
@@ -13,7 +13,7 @@ const getApiBaseUrl = (): string => {
   }
 
   // Default to Railway production backend
-  const defaultUrl = 'https://api.eura.style';
+  const defaultUrl = "https://api.eura.style";
   return defaultUrl;
 };
 
@@ -25,15 +25,14 @@ export const API_TIMEOUT = 60000;
 
 // Default headers for API requests
 export const DEFAULT_HEADERS = {
-  'Content-Type': 'application/json',
-  'Accept': 'application/json',
-  'ngrok-skip-browser-warning': 'true', // Skip ngrok browser warning
+  "Content-Type": "application/json",
+  Accept: "application/json",
+  "ngrok-skip-browser-warning": "true", // Skip ngrok browser warning
 };
 
 // Storage keys for persisting auth tokens
 export const STORAGE_KEYS = {
-  ACCESS_TOKEN: 'mira_access_token',
-  REFRESH_TOKEN: 'mira_refresh_token',
-  USER: 'mira_user',
+  ACCESS_TOKEN: "mira_access_token",
+  REFRESH_TOKEN: "mira_refresh_token",
+  USER: "mira_user",
 } as const;
-

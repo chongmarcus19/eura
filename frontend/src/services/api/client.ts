@@ -3,10 +3,15 @@
  * Handles all HTTP requests with authentication and error handling
  */
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import axios from 'axios';
-import { API_BASE_URL, API_TIMEOUT, DEFAULT_HEADERS, STORAGE_KEYS } from './config';
-import { getSecureItem, setSecureItem, removeSecureItem, migrateTokensIfNeeded } from './secureStorage';
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import axios from "axios";
+import { API_BASE_URL, API_TIMEOUT, DEFAULT_HEADERS, STORAGE_KEYS } from "./config";
+import {
+  getSecureItem,
+  setSecureItem,
+  removeSecureItem,
+  migrateTokensIfNeeded,
+} from "./secureStorage";
 
 // Create axios instance
 const axiosClient = axios.create({
@@ -29,7 +34,7 @@ export async function initializeTokens(): Promise<void> {
     await migrateTokensIfNeeded();
     accessToken = await getSecureItem(STORAGE_KEYS.ACCESS_TOKEN);
   } catch (error) {
-    console.error('Error loading tokens:', error);
+    console.error("Error loading tokens:", error);
   }
 }
 
@@ -42,7 +47,7 @@ export async function setTokens(access: string, refresh: string): Promise<void> 
     await setSecureItem(STORAGE_KEYS.ACCESS_TOKEN, access);
     await setSecureItem(STORAGE_KEYS.REFRESH_TOKEN, refresh);
   } catch (error) {
-    console.error('Error saving tokens:', error);
+    console.error("Error saving tokens:", error);
   }
 }
 
@@ -56,7 +61,7 @@ export async function clearTokens(): Promise<void> {
     await removeSecureItem(STORAGE_KEYS.REFRESH_TOKEN);
     await AsyncStorage.removeItem(STORAGE_KEYS.USER);
   } catch (error) {
-    console.error('Error clearing tokens:', error);
+    console.error("Error clearing tokens:", error);
   }
 }
 
@@ -82,10 +87,10 @@ export class ApiError extends Error {
     message: string,
     public statusCode: number,
     public code?: string,
-    public details?: any
+    public details?: any,
   ) {
     super(message);
-    this.name = 'ApiError';
+    this.name = "ApiError";
   }
 }
 
@@ -95,12 +100,12 @@ export class ApiError extends Error {
 function buildQueryString(params: Record<string, any>): string {
   const searchParams = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== '') {
+    if (value !== undefined && value !== null && value !== "") {
       searchParams.append(key, String(value));
     }
   });
   const queryString = searchParams.toString();
-  return queryString ? `?${queryString}` : '';
+  return queryString ? `?${queryString}` : "";
 }
 
 /**
@@ -114,11 +119,11 @@ async function request<T>(
     params?: Record<string, any>;
     headers?: Record<string, string>;
     requireAuth?: boolean;
-  } = {}
+  } = {},
 ): Promise<T> {
   const { body, params, headers = {}, requireAuth = true } = options;
 
-  const url = `${endpoint}${params ? buildQueryString(params) : ''}`;
+  const url = `${endpoint}${params ? buildQueryString(params) : ""}`;
 
   const requestHeaders: Record<string, string> = {
     ...headers,
@@ -126,11 +131,10 @@ async function request<T>(
 
   // Add authorization header if required and token exists
   if (requireAuth && accessToken) {
-    requestHeaders['Authorization'] = `Bearer ${accessToken}`;
+    requestHeaders["Authorization"] = `Bearer ${accessToken}`;
   }
 
   try {
-
     const response = await axiosClient.request({
       method,
       url,
@@ -141,22 +145,22 @@ async function request<T>(
     const data = response.data;
 
     // Return the data directly (backend wraps in success/data structure)
-    if (data && typeof data === 'object' && 'data' in data) {
+    if (data && typeof data === "object" && "data" in data) {
       // Preserve pagination when present (paginated endpoints)
-      if ('pagination' in data && data.pagination) {
+      if ("pagination" in data && data.pagination) {
         return { data: data.data, pagination: data.pagination } as T;
       }
       return data.data as T;
     }
     return data as T;
-
   } catch (error: any) {
     console.error(`[API] Request error:`, error?.message);
 
     // Handle axios error responses (4xx, 5xx)
     if (error.response) {
       const data = error.response.data;
-      const errorMessage = data?.detail || data?.error || data?.message || `HTTP ${error.response.status}`;
+      const errorMessage =
+        data?.detail || data?.error || data?.message || `HTTP ${error.response.status}`;
       const errorCode = data?.code;
 
       // Handle 401 Unauthorized - token might be expired
@@ -166,15 +170,23 @@ async function request<T>(
         if (!refreshPromise) {
           refreshPromise = (async () => {
             try {
-              const { refreshAccessToken } = await import('./auth.service');
+              const { refreshAccessToken } = await import("./auth.service");
               const ok = await refreshAccessToken();
               if (!ok) {
-                throw new ApiError('Session expired. Please log in again.', 401, 'AUTH_SESSION_EXPIRED');
+                throw new ApiError(
+                  "Session expired. Please log in again.",
+                  401,
+                  "AUTH_SESSION_EXPIRED",
+                );
               }
               const token = getAccessToken();
               if (!token) {
                 await clearTokens();
-                throw new ApiError('Token refresh succeeded but token not persisted.', 401, 'AUTH_TOKEN_PERSIST_FAILED');
+                throw new ApiError(
+                  "Token refresh succeeded but token not persisted.",
+                  401,
+                  "AUTH_TOKEN_PERSIST_FAILED",
+                );
               }
               return token;
             } catch (e) {
@@ -193,7 +205,7 @@ async function request<T>(
           newToken = await refreshPromise;
         } catch (refreshError) {
           if (refreshError instanceof ApiError) throw refreshError;
-          throw new ApiError('Session expired. Please log in again.', 401, 'AUTH_SESSION_EXPIRED');
+          throw new ApiError("Session expired. Please log in again.", 401, "AUTH_SESSION_EXPIRED");
         }
 
         // Refresh succeeded — retry the original request with new token
@@ -201,11 +213,11 @@ async function request<T>(
           method,
           url,
           data: body,
-          headers: { ...requestHeaders, 'Authorization': `Bearer ${newToken}` },
+          headers: { ...requestHeaders, Authorization: `Bearer ${newToken}` },
         });
         const retryData = retryResponse.data;
-        if (retryData && typeof retryData === 'object' && 'data' in retryData) {
-          if ('pagination' in retryData && retryData.pagination) {
+        if (retryData && typeof retryData === "object" && "data" in retryData) {
+          if ("pagination" in retryData && retryData.pagination) {
             return { data: retryData.data, pagination: retryData.pagination } as T;
           }
           return retryData.data as T;
@@ -221,11 +233,7 @@ async function request<T>(
       throw error;
     }
 
-    throw new ApiError(
-      error.message || 'Network request failed',
-      0,
-      'NETWORK_ERROR'
-    );
+    throw new ApiError(error.message || "Network request failed", 0, "NETWORK_ERROR");
   }
 }
 
@@ -234,31 +242,35 @@ async function request<T>(
  */
 export const http = {
   get: <T>(endpoint: string, params?: Record<string, any>, requireAuth = true) =>
-    request<T>('GET', endpoint, { params, requireAuth }),
+    request<T>("GET", endpoint, { params, requireAuth }),
 
   post: <T>(endpoint: string, body?: any, requireAuth = true) =>
-    request<T>('POST', endpoint, { body, requireAuth }),
+    request<T>("POST", endpoint, { body, requireAuth }),
 
   /** POST with multipart/form-data (for file uploads). */
   postForm: <T>(endpoint: string, formData: FormData, requireAuth = true) =>
-    request<T>('POST', endpoint, {
+    request<T>("POST", endpoint, {
       body: formData,
-      headers: { 'Content-Type': 'multipart/form-data' },
+      headers: { "Content-Type": "multipart/form-data" },
       requireAuth,
     }),
 
   /** POST with explicit headers (e.g. manual Authorization). */
-  postWithHeaders: <T>(endpoint: string, body: any, headers: Record<string, string>, requireAuth = true) =>
-    request<T>('POST', endpoint, { body, headers, requireAuth }),
+  postWithHeaders: <T>(
+    endpoint: string,
+    body: any,
+    headers: Record<string, string>,
+    requireAuth = true,
+  ) => request<T>("POST", endpoint, { body, headers, requireAuth }),
 
   put: <T>(endpoint: string, body?: any, requireAuth = true) =>
-    request<T>('PUT', endpoint, { body, requireAuth }),
+    request<T>("PUT", endpoint, { body, requireAuth }),
 
   patch: <T>(endpoint: string, body?: any, requireAuth = true) =>
-    request<T>('PATCH', endpoint, { body, requireAuth }),
+    request<T>("PATCH", endpoint, { body, requireAuth }),
 
   delete: <T>(endpoint: string, requireAuth = true) =>
-    request<T>('DELETE', endpoint, { requireAuth }),
+    request<T>("DELETE", endpoint, { requireAuth }),
 };
 
 export default http;

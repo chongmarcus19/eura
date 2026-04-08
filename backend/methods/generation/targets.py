@@ -3,20 +3,16 @@
 import copy as _copy
 import json
 import logging
-import os
 import re as _re
-import time as _time_mod
 import threading as _threading
-import asyncio
-from typing import List, Dict, Optional, Any
+import time as _time_mod
+from typing import Any
 
 from utils.toon_encoder import toon_encode
 
 from .profiles import (
-    _normalize_occasion,
     _build_taste_prior,
-    _get_preferred_styles_for_occasion,
-    OCCASION_TO_PROFILE,
+    _normalize_occasion,
 )
 
 logger = logging.getLogger(__name__)
@@ -26,139 +22,206 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 # Maps occasion keywords → pre-defined target dicts. Eliminates Call #1 for unambiguous requests.
 
-FAST_PATH_TARGETS: Dict[str, Dict] = {
-    'casual': {
-        'target_formality': 3, 'target_vibes': ['casual', 'relaxed'],
-        'target_palette': ['navy', 'white', 'gray', 'olive'],
-        'risk_tolerance': 0.2, 'occasion': 'casual', 'season': 'All seasons', 'weather': 'Mild',
-        'anchor_category': None, 'anchor_confidence': 0.0, 'anchor_reason': '',
-        'explicit_color_requested': False,
+FAST_PATH_TARGETS: dict[str, dict] = {
+    "casual": {
+        "target_formality": 3,
+        "target_vibes": ["casual", "relaxed"],
+        "target_palette": ["navy", "white", "gray", "olive"],
+        "risk_tolerance": 0.2,
+        "occasion": "casual",
+        "season": "All seasons",
+        "weather": "Mild",
+        "anchor_category": None,
+        "anchor_confidence": 0.0,
+        "anchor_reason": "",
+        "explicit_color_requested": False,
     },
-    'work': {
-        'target_formality': 6, 'target_vibes': ['polished', 'professional'],
-        'target_palette': ['navy', 'white', 'gray', 'black'],
-        'risk_tolerance': 0.1, 'occasion': 'work', 'season': 'All seasons', 'weather': 'Mild',
-        'anchor_category': 'top', 'anchor_confidence': 0.5, 'anchor_reason': 'professional_setting',
-        'explicit_color_requested': False,
+    "work": {
+        "target_formality": 6,
+        "target_vibes": ["polished", "professional"],
+        "target_palette": ["navy", "white", "gray", "black"],
+        "risk_tolerance": 0.1,
+        "occasion": "work",
+        "season": "All seasons",
+        "weather": "Mild",
+        "anchor_category": "top",
+        "anchor_confidence": 0.5,
+        "anchor_reason": "professional_setting",
+        "explicit_color_requested": False,
     },
-    'date': {
-        'target_formality': 6, 'target_vibes': ['romantic', 'elegant', 'polished'],
-        'target_palette': ['black', 'navy', 'burgundy', 'cream'],
-        'risk_tolerance': 0.4, 'occasion': 'date', 'season': 'All seasons', 'weather': 'Mild',
-        'anchor_category': 'top', 'anchor_confidence': 0.6, 'anchor_reason': 'evening_event',
-        'explicit_color_requested': False,
+    "date": {
+        "target_formality": 6,
+        "target_vibes": ["romantic", "elegant", "polished"],
+        "target_palette": ["black", "navy", "burgundy", "cream"],
+        "risk_tolerance": 0.4,
+        "occasion": "date",
+        "season": "All seasons",
+        "weather": "Mild",
+        "anchor_category": "top",
+        "anchor_confidence": 0.6,
+        "anchor_reason": "evening_event",
+        "explicit_color_requested": False,
     },
-    'gym': {
-        'target_formality': 1, 'target_vibes': ['sporty', 'athletic', 'functional'],
-        'target_palette': ['black', 'gray', 'navy'],
-        'risk_tolerance': 0.1, 'occasion': 'gym', 'season': 'All seasons', 'weather': 'Mild',
-        'anchor_category': None, 'anchor_confidence': 0.0, 'anchor_reason': '',
-        'explicit_color_requested': False,
+    "gym": {
+        "target_formality": 1,
+        "target_vibes": ["sporty", "athletic", "functional"],
+        "target_palette": ["black", "gray", "navy"],
+        "risk_tolerance": 0.1,
+        "occasion": "gym",
+        "season": "All seasons",
+        "weather": "Mild",
+        "anchor_category": None,
+        "anchor_confidence": 0.0,
+        "anchor_reason": "",
+        "explicit_color_requested": False,
     },
-    'dinner': {
-        'target_formality': 7, 'target_vibes': ['elegant', 'sophisticated'],
-        'target_palette': ['black', 'navy', 'cream', 'burgundy'],
-        'risk_tolerance': 0.3, 'occasion': 'dinner', 'season': 'All seasons', 'weather': 'Mild',
-        'anchor_category': 'top', 'anchor_confidence': 0.6, 'anchor_reason': 'evening_dining',
-        'explicit_color_requested': False,
+    "dinner": {
+        "target_formality": 7,
+        "target_vibes": ["elegant", "sophisticated"],
+        "target_palette": ["black", "navy", "cream", "burgundy"],
+        "risk_tolerance": 0.3,
+        "occasion": "dinner",
+        "season": "All seasons",
+        "weather": "Mild",
+        "anchor_category": "top",
+        "anchor_confidence": 0.6,
+        "anchor_reason": "evening_dining",
+        "explicit_color_requested": False,
     },
-    'brunch': {
-        'target_formality': 4, 'target_vibes': ['cute', 'put-together', 'relaxed'],
-        'target_palette': ['white', 'cream', 'light blue', 'olive'],
-        'risk_tolerance': 0.3, 'occasion': 'brunch', 'season': 'All seasons', 'weather': 'Mild',
-        'anchor_category': None, 'anchor_confidence': 0.0, 'anchor_reason': '',
-        'explicit_color_requested': False,
+    "brunch": {
+        "target_formality": 4,
+        "target_vibes": ["cute", "put-together", "relaxed"],
+        "target_palette": ["white", "cream", "light blue", "olive"],
+        "risk_tolerance": 0.3,
+        "occasion": "brunch",
+        "season": "All seasons",
+        "weather": "Mild",
+        "anchor_category": None,
+        "anchor_confidence": 0.0,
+        "anchor_reason": "",
+        "explicit_color_requested": False,
     },
-    'interview': {
-        'target_formality': 8, 'target_vibes': ['professional', 'polished', 'classic'],
-        'target_palette': ['navy', 'white', 'gray', 'black'],
-        'risk_tolerance': 0.0, 'occasion': 'interview', 'season': 'All seasons', 'weather': 'Mild',
-        'anchor_category': 'top', 'anchor_confidence': 0.7, 'anchor_reason': 'formal_occasion',
-        'explicit_color_requested': False,
+    "interview": {
+        "target_formality": 8,
+        "target_vibes": ["professional", "polished", "classic"],
+        "target_palette": ["navy", "white", "gray", "black"],
+        "risk_tolerance": 0.0,
+        "occasion": "interview",
+        "season": "All seasons",
+        "weather": "Mild",
+        "anchor_category": "top",
+        "anchor_confidence": 0.7,
+        "anchor_reason": "formal_occasion",
+        "explicit_color_requested": False,
     },
-    'wedding': {
-        'target_formality': 8, 'target_vibes': ['elegant', 'sophisticated', 'polished'],
-        'target_palette': ['navy', 'charcoal', 'burgundy', 'cream'],
-        'risk_tolerance': 0.2, 'occasion': 'wedding', 'season': 'All seasons', 'weather': 'Mild',
-        'anchor_category': 'top', 'anchor_confidence': 0.7, 'anchor_reason': 'formal_occasion',
-        'explicit_color_requested': False,
+    "wedding": {
+        "target_formality": 8,
+        "target_vibes": ["elegant", "sophisticated", "polished"],
+        "target_palette": ["navy", "charcoal", "burgundy", "cream"],
+        "risk_tolerance": 0.2,
+        "occasion": "wedding",
+        "season": "All seasons",
+        "weather": "Mild",
+        "anchor_category": "top",
+        "anchor_confidence": 0.7,
+        "anchor_reason": "formal_occasion",
+        "explicit_color_requested": False,
     },
-    'travel': {
-        'target_formality': 3, 'target_vibes': ['casual', 'comfortable', 'versatile'],
-        'target_palette': ['navy', 'gray', 'black', 'olive'],
-        'risk_tolerance': 0.2, 'occasion': 'travel', 'season': 'All seasons', 'weather': 'Mild',
-        'anchor_category': None, 'anchor_confidence': 0.0, 'anchor_reason': '',
-        'explicit_color_requested': False,
+    "travel": {
+        "target_formality": 3,
+        "target_vibes": ["casual", "comfortable", "versatile"],
+        "target_palette": ["navy", "gray", "black", "olive"],
+        "risk_tolerance": 0.2,
+        "occasion": "travel",
+        "season": "All seasons",
+        "weather": "Mild",
+        "anchor_category": None,
+        "anchor_confidence": 0.0,
+        "anchor_reason": "",
+        "explicit_color_requested": False,
     },
-    'party': {
-        'target_formality': 6, 'target_vibes': ['fun', 'bold', 'stylish'],
-        'target_palette': ['black', 'red', 'gold', 'navy'],
-        'risk_tolerance': 0.6, 'occasion': 'party', 'season': 'All seasons', 'weather': 'Mild',
-        'anchor_category': None, 'anchor_confidence': 0.0, 'anchor_reason': '',
-        'explicit_color_requested': False,
+    "party": {
+        "target_formality": 6,
+        "target_vibes": ["fun", "bold", "stylish"],
+        "target_palette": ["black", "red", "gold", "navy"],
+        "risk_tolerance": 0.6,
+        "occasion": "party",
+        "season": "All seasons",
+        "weather": "Mild",
+        "anchor_category": None,
+        "anchor_confidence": 0.0,
+        "anchor_reason": "",
+        "explicit_color_requested": False,
     },
-    'errand': {
-        'target_formality': 2, 'target_vibes': ['casual', 'comfortable'],
-        'target_palette': ['gray', 'navy', 'black', 'white'],
-        'risk_tolerance': 0.1, 'occasion': 'casual', 'season': 'All seasons', 'weather': 'Mild',
-        'anchor_category': None, 'anchor_confidence': 0.0, 'anchor_reason': '',
-        'explicit_color_requested': False,
+    "errand": {
+        "target_formality": 2,
+        "target_vibes": ["casual", "comfortable"],
+        "target_palette": ["gray", "navy", "black", "white"],
+        "risk_tolerance": 0.1,
+        "occasion": "casual",
+        "season": "All seasons",
+        "weather": "Mild",
+        "anchor_category": None,
+        "anchor_confidence": 0.0,
+        "anchor_reason": "",
+        "explicit_color_requested": False,
     },
 }
 
 # Regex patterns that map to fast-path occasion keys
 # Ordered by specificity — most specific first
 _FAST_PATH_PATTERNS: list = [
-    (_re.compile(r'\b(gym|workouts?|exercise|training|athletic)\b', _re.I), 'gym', None),
-    (_re.compile(r'\b(interview|job interview)\b', _re.I), 'interview', None),
-    (_re.compile(r'\b(wedding|ceremony)\b', _re.I), 'wedding', None),
-    (_re.compile(r'\b(date|date night)\b', _re.I), 'date', None),
-    (_re.compile(r'\b(dinner|restaurant|dining)\b', _re.I), 'dinner', None),
-    (_re.compile(r'\b(brunch|breakfast out|lunch out)\b', _re.I), 'brunch', None),
-    (_re.compile(r'\b(party|club|night out|going out)\b', _re.I), 'party', None),
-    (_re.compile(r'\b(work|office|business)\b', _re.I), 'work', None),
-    (_re.compile(r'\b(travel|airport|flight|road trip)\b', _re.I), 'travel', None),
-    (_re.compile(r'\b(errands?|grocery|shopping)\b', _re.I), 'errand', None),
-    (_re.compile(r'\b(casual|chill|hang|hanging out|relaxed)\b', _re.I), 'casual', None),
+    (_re.compile(r"\b(gym|workouts?|exercise|training|athletic)\b", _re.I), "gym", None),
+    (_re.compile(r"\b(interview|job interview)\b", _re.I), "interview", None),
+    (_re.compile(r"\b(wedding|ceremony)\b", _re.I), "wedding", None),
+    (_re.compile(r"\b(date|date night)\b", _re.I), "date", None),
+    (_re.compile(r"\b(dinner|restaurant|dining)\b", _re.I), "dinner", None),
+    (_re.compile(r"\b(brunch|breakfast out|lunch out)\b", _re.I), "brunch", None),
+    (_re.compile(r"\b(party|club|night out|going out)\b", _re.I), "party", None),
+    (_re.compile(r"\b(work|office|business)\b", _re.I), "work", None),
+    (_re.compile(r"\b(travel|airport|flight|road trip)\b", _re.I), "travel", None),
+    (_re.compile(r"\b(errands?|grocery|shopping)\b", _re.I), "errand", None),
+    (_re.compile(r"\b(casual|chill|hang|hanging out|relaxed)\b", _re.I), "casual", None),
 ]
 
 # Two-tier color keyword matching:
 # Tier 1: Simple neutrals — can be fast-pathed with palette override
 _SIMPLE_COLOR_OVERRIDES = {
-    'black': ['black', 'charcoal', 'gray'],
-    'white': ['white', 'cream', 'ivory'],
-    'navy': ['navy', 'blue', 'indigo'],
-    'gray': ['gray', 'charcoal', 'black'],
-    'grey': ['gray', 'charcoal', 'black'],
+    "black": ["black", "charcoal", "gray"],
+    "white": ["white", "cream", "ivory"],
+    "navy": ["navy", "blue", "indigo"],
+    "gray": ["gray", "charcoal", "black"],
+    "grey": ["gray", "charcoal", "black"],
 }
 
 # Tier 2: Complex/subjective colors — need LLM interpretation
 _COMPLEX_COLOR_KEYWORDS = _re.compile(
-    r'\b(red|blue|green|yellow|pink|purple|orange|brown|'
-    r'burgundy|olive|teal|coral|gold|silver|pastel|bright|colorful|monochrome|'
-    r'earth tone|neutral|neon|muted)\b', _re.I
+    r"\b(red|blue|green|yellow|pink|purple|orange|brown|"
+    r"burgundy|olive|teal|coral|gold|silver|pastel|bright|colorful|monochrome|"
+    r"earth tone|neutral|neon|muted)\b",
+    _re.I,
 )
 
 # Tier 1 detection: "black outfit", "all black", "something in navy"
-_SIMPLE_COLOR_PATTERN = _re.compile(
-    r'\b(all\s+)?(black|white|navy|gray|grey)\b', _re.I
-)
+_SIMPLE_COLOR_PATTERN = _re.compile(r"\b(all\s+)?(black|white|navy|gray|grey)\b", _re.I)
 
 # Disqualifier: multi-intent or complex qualifier requests.
 # Note: \band\b catches multi-occasion ("work and dinner") but also false-positives
 # like "gym and workout" or "casual and comfortable". These fall through to the LLM
 # safely — the tradeoff is ~5-10% reduced fast-path coverage for zero quality risk.
-_COMPLEX_QUALIFIER = _re.compile(r'\b(but|however|except|although|and)\b', _re.I)
+_COMPLEX_QUALIFIER = _re.compile(r"\b(but|however|except|although|and)\b", _re.I)
+
 
 # --- 2.12: Target inference cache ---
 # Module-level LRU cache instead of session-level cache on MiraController.
 # Achieves same goal (multi-outfit reuse) with lower blast radius.
 class _LRUCacheTTL:
     """Simple thread-safe LRU cache with TTL expiration for target inference results."""
+
     def __init__(self, max_items: int = 100, ttl_seconds: int = 600):
         self._max = max_items
         self._ttl = ttl_seconds
-        self._cache: Dict[str, tuple] = {}  # key → (value, timestamp)
+        self._cache: dict[str, tuple] = {}  # key → (value, timestamp)
         self._lock = _threading.Lock()
 
     def get(self, key: str):
@@ -179,6 +242,7 @@ class _LRUCacheTTL:
                 del self._cache[oldest_key]
             self._cache[key] = (value, _time_mod.monotonic())
 
+
 _target_cache = _LRUCacheTTL(max_items=100, ttl_seconds=600)
 
 
@@ -186,14 +250,15 @@ _target_cache = _LRUCacheTTL(max_items=100, ttl_seconds=600)
 # SCORECARD INTEGRATION
 # =============================================================================
 
+
 def filter_candidates_with_scorecard(
-    candidates: List[Dict],
-    targets: Dict,
-    min_gate_cap: float = 3.5,   # Tightened: was 3.0 (off-by-one meant gates at 3.0 never filtered)
-    max_penalty: float = 4.0,    # Start loose, tighten based on metrics
+    candidates: list[dict],
+    targets: dict,
+    min_gate_cap: float = 3.5,  # Tightened: was 3.0 (off-by-one meant gates at 3.0 never filtered)
+    max_penalty: float = 4.0,  # Start loose, tighten based on metrics
     recent_outfit_item_ids: set = None,  # For recency penalty
-    anchor_item_ids: set = None          # Exempt from recency penalty
-) -> List[Dict]:
+    anchor_item_ids: set = None,  # Exempt from recency penalty
+) -> list[dict]:
     """
     Fast deterministic filtering using gates + penalties.
 
@@ -208,17 +273,17 @@ def filter_candidates_with_scorecard(
     ⚠️ If filter_rate > 70%, thresholds are too strict!
     """
     try:
+        from methods.scorecard_adapter import normalize_outfit
         from methods.scorecard_gates import ScorecardGates
         from methods.scorecard_penalties import ScorecardPenalties
-        from methods.scorecard_adapter import normalize_outfit
     except ImportError as e:
         logger.warning(f"Scorecard modules not available: {e}. Skipping filter.")
         return candidates
 
     # Ensure targets has 'formality' on 1-10 scale for scorecard gates
     scorecard_targets = dict(targets)  # Copy to avoid mutation
-    if 'formality' not in scorecard_targets and 'target_formality' in scorecard_targets:
-        scorecard_targets['formality'] = scorecard_targets['target_formality']  # Already 1-10
+    if "formality" not in scorecard_targets and "target_formality" in scorecard_targets:
+        scorecard_targets["formality"] = scorecard_targets["target_formality"]  # Already 1-10
 
     gates = ScorecardGates()
     penalties = ScorecardPenalties()
@@ -226,7 +291,7 @@ def filter_candidates_with_scorecard(
     filtered = []
     for idx, candidate in enumerate(candidates):
         try:
-            items = normalize_outfit(candidate['item_details'])
+            items = normalize_outfit(candidate["item_details"])
         except (ValueError, KeyError) as e:
             logger.error(f"Scorecard normalization failed for candidate {idx}: {e}")
             logger.error(f"  Item details keys: {[list(item.keys()) for item in candidate['item_details']]}")
@@ -234,14 +299,16 @@ def filter_candidates_with_scorecard(
             continue
         except Exception as e:
             # Catch Pydantic ValidationError and other exceptions - show FULL error
-            import traceback
+
             logger.error(f"Scorecard normalization error for candidate {idx}:")
             logger.error(f"  Error type: {type(e).__name__}")
-            logger.error(f"  Full message: {str(e)}")
+            logger.error(f"  Full message: {e!s}")
             # Log first item's actual values for debugging
-            if candidate.get('item_details'):
-                first_item = candidate['item_details'][0]
-                logger.error(f"  First item sample: item_id={first_item.get('item_id')}, category={first_item.get('category')}, semantic_data type={type(first_item.get('semantic_data'))}")
+            if candidate.get("item_details"):
+                first_item = candidate["item_details"][0]
+                logger.error(
+                    f"  First item sample: item_id={first_item.get('item_id')}, category={first_item.get('category')}, semantic_data type={type(first_item.get('semantic_data'))}"
+                )
             # Skip this candidate but continue with others
             continue
 
@@ -252,7 +319,9 @@ def filter_candidates_with_scorecard(
         # Log gate details for debugging
         triggered_gates = [g for g in gate_results if g.triggered]
         if triggered_gates:
-            logger.info(f"[SCORECARD] Candidate {idx}: gates triggered: {[(g.gate_name.value, g.score_cap) for g in triggered_gates]}")
+            logger.info(
+                f"[SCORECARD] Candidate {idx}: gates triggered: {[(g.gate_name.value, g.score_cap) for g in triggered_gates]}"
+            )
 
         # Skip if hard gate triggered with low cap
         if gate_cap <= min_gate_cap:
@@ -261,10 +330,7 @@ def filter_candidates_with_scorecard(
 
         # Check penalties (including recency penalty for variability)
         penalty_results = penalties.check_all_penalties(
-            items,
-            scorecard_targets,
-            recent_outfit_item_ids=recent_outfit_item_ids,
-            anchor_item_ids=anchor_item_ids
+            items, scorecard_targets, recent_outfit_item_ids=recent_outfit_item_ids, anchor_item_ids=anchor_item_ids
         )
         total_penalty = sum(p.penalty_amount for p in penalty_results if p.triggered)
 
@@ -274,18 +340,20 @@ def filter_candidates_with_scorecard(
             continue
 
         # Store for ranking later
-        candidate['_gate_cap'] = gate_cap
-        candidate['_total_penalty'] = total_penalty
+        candidate["_gate_cap"] = gate_cap
+        candidate["_total_penalty"] = total_penalty
         filtered.append(candidate)
 
     # Telemetry for threshold tuning - use WARNING to ensure visibility
     filter_rate = 1 - len(filtered) / len(candidates) if candidates else 0
     if filtered:
-        avg_gate_cap = sum(c['_gate_cap'] for c in filtered) / len(filtered)
-        logger.warning(f"[FILTER_STATS] total={len(candidates)} "
-                       f"filtered={len(candidates)-len(filtered)} "
-                       f"filter_rate={filter_rate:.1%} "
-                       f"avg_gate_cap={avg_gate_cap:.1f}")
+        avg_gate_cap = sum(c["_gate_cap"] for c in filtered) / len(filtered)
+        logger.warning(
+            f"[FILTER_STATS] total={len(candidates)} "
+            f"filtered={len(candidates) - len(filtered)} "
+            f"filter_rate={filter_rate:.1%} "
+            f"avg_gate_cap={avg_gate_cap:.1f}"
+        )
     else:
         logger.warning(f"[FILTER_STATS] total={len(candidates)}, ALL FILTERED OUT!")
 
@@ -298,40 +366,70 @@ def filter_candidates_with_scorecard(
 
 # Formality mappings for inferring from existing semantic data
 _STYLE_TO_FORMALITY = {
-    'formal': 8, 'business': 7, 'professional': 7, 'elegant': 8,
-    'smart casual': 6, 'smart': 6, 'polished': 6,
-    'casual': 4, 'relaxed': 3, 'comfortable': 3,
-    'athletic': 2, 'sporty': 2, 'activewear': 2,
-    'lounge': 1, 'sleepwear': 1,
-    'streetwear': 4, 'urban': 4, 'vintage': 5, 'bohemian': 4,
-    'preppy': 6, 'classic': 6, 'minimalist': 5,
+    "formal": 8,
+    "business": 7,
+    "professional": 7,
+    "elegant": 8,
+    "smart casual": 6,
+    "smart": 6,
+    "polished": 6,
+    "casual": 4,
+    "relaxed": 3,
+    "comfortable": 3,
+    "athletic": 2,
+    "sporty": 2,
+    "activewear": 2,
+    "lounge": 1,
+    "sleepwear": 1,
+    "streetwear": 4,
+    "urban": 4,
+    "vintage": 5,
+    "bohemian": 4,
+    "preppy": 6,
+    "classic": 6,
+    "minimalist": 5,
 }
 
 _OCCASION_TO_FORMALITY = {
-    'black tie': 10, 'gala': 10, 'wedding': 8, 'formal event': 9,
-    'office': 7, 'business': 7, 'interview': 7, 'meeting': 7,
-    'date': 6, 'dinner': 6, 'brunch': 5,
-    'everyday': 4, 'casual': 4, 'weekend': 3,
-    'outdoor': 3, 'travel': 4, 'errands': 3,
-    'gym': 2, 'workout': 2, 'lounge': 1, 'home': 1,
+    "black tie": 10,
+    "gala": 10,
+    "wedding": 8,
+    "formal event": 9,
+    "office": 7,
+    "business": 7,
+    "interview": 7,
+    "meeting": 7,
+    "date": 6,
+    "dinner": 6,
+    "brunch": 5,
+    "everyday": 4,
+    "casual": 4,
+    "weekend": 3,
+    "outdoor": 3,
+    "travel": 4,
+    "errands": 3,
+    "gym": 2,
+    "workout": 2,
+    "lounge": 1,
+    "home": 1,
 }
 
 _FEEL_TO_VIBES = {
-    'edgy': ['edgy', 'bold'],
-    'cozy': ['cozy', 'comfortable'],
-    'smart': ['polished', 'put-together'],
-    'professional': ['professional', 'clean'],
-    'summer-ready': ['fresh', 'light'],
-    'relaxed': ['relaxed', 'easy'],
-    'elegant': ['elegant', 'refined'],
-    'sporty': ['athletic', 'active'],
-    'vintage': ['vintage', 'retro'],
-    'minimalist': ['minimal', 'clean'],
-    'bold': ['bold', 'statement'],
+    "edgy": ["edgy", "bold"],
+    "cozy": ["cozy", "comfortable"],
+    "smart": ["polished", "put-together"],
+    "professional": ["professional", "clean"],
+    "summer-ready": ["fresh", "light"],
+    "relaxed": ["relaxed", "easy"],
+    "elegant": ["elegant", "refined"],
+    "sporty": ["athletic", "active"],
+    "vintage": ["vintage", "retro"],
+    "minimalist": ["minimal", "clean"],
+    "bold": ["bold", "statement"],
 }
 
 
-def infer_formality_from_semantics(semantic_data: Dict) -> int:
+def infer_formality_from_semantics(semantic_data: dict) -> int:
     """
     Derive formality score (1-10) from existing semantic fields.
 
@@ -350,26 +448,26 @@ def infer_formality_from_semantics(semantic_data: Dict) -> int:
     scores = []
 
     # Check style field
-    style = semantic_data.get('style', '').lower()
+    style = semantic_data.get("style", "").lower()
     for key, formality in _STYLE_TO_FORMALITY.items():
         if key in style:
             scores.append(formality)
             break
 
     # Check occasion field
-    occasion = semantic_data.get('occasion', '').lower()
+    occasion = semantic_data.get("occasion", "").lower()
     for key, formality in _OCCASION_TO_FORMALITY.items():
         if key in occasion:
             scores.append(formality)
             break
 
     # Check feel field for hints
-    feel = semantic_data.get('feel', '').lower()
-    if 'professional' in feel or 'elegant' in feel:
+    feel = semantic_data.get("feel", "").lower()
+    if "professional" in feel or "elegant" in feel:
         scores.append(7)
-    elif 'cozy' in feel or 'relaxed' in feel:
+    elif "cozy" in feel or "relaxed" in feel:
         scores.append(3)
-    elif 'edgy' in feel:
+    elif "edgy" in feel:
         scores.append(4)
 
     if scores:
@@ -377,7 +475,7 @@ def infer_formality_from_semantics(semantic_data: Dict) -> int:
     return 5  # Default middle
 
 
-def infer_vibes_from_semantics(semantic_data: Dict) -> List[str]:
+def infer_vibes_from_semantics(semantic_data: dict) -> list[str]:
     """
     Derive vibe tags from existing semantic fields.
 
@@ -391,39 +489,40 @@ def infer_vibes_from_semantics(semantic_data: Dict) -> List[str]:
         List of 1-3 vibe strings (e.g., ["minimal", "clean"])
     """
     if not semantic_data:
-        return ['versatile']
+        return ["versatile"]
 
     vibes = set()
 
     # Map feel to vibes
-    feel = semantic_data.get('feel', '').lower()
+    feel = semantic_data.get("feel", "").lower()
     for key, vibe_list in _FEEL_TO_VIBES.items():
         if key in feel:
             vibes.update(vibe_list)
 
     # Map style to vibes
-    style = semantic_data.get('style', '').lower()
+    style = semantic_data.get("style", "").lower()
     if style:
         vibes.add(style)
 
     # Add material-based vibes
-    material = (semantic_data.get('material') or '').lower()
-    if material in ['leather', 'denim']:
-        vibes.add('edgy')
-    elif material in ['silk', 'satin', 'velvet']:
-        vibes.add('elegant')
-    elif material in ['cotton', 'linen']:
-        vibes.add('casual')
-    elif material in ['wool', 'cashmere']:
-        vibes.add('cozy')
+    material = (semantic_data.get("material") or "").lower()
+    if material in ["leather", "denim"]:
+        vibes.add("edgy")
+    elif material in ["silk", "satin", "velvet"]:
+        vibes.add("elegant")
+    elif material in ["cotton", "linen"]:
+        vibes.add("casual")
+    elif material in ["wool", "cashmere"]:
+        vibes.add("cozy")
 
     # Limit to 3 vibes
-    return list(vibes)[:3] if vibes else ['versatile']
+    return list(vibes)[:3] if vibes else ["versatile"]
 
 
 # =============================================================================
 # 2.11: Fast-path deterministic target resolution
 # =============================================================================
+
 
 def _derive_season_from_temp(temp_f: float) -> str:
     """Derive season from temperature for fast-path targets.
@@ -431,16 +530,16 @@ def _derive_season_from_temp(temp_f: float) -> str:
     so SQL WHERE season = %s filters work correctly.
     """
     if temp_f >= 75:
-        return 'Summer'
+        return "Summer"
     elif temp_f >= 65:
-        return 'Spring'
+        return "Spring"
     elif temp_f >= 55:
-        return 'Fall'
+        return "Fall"
     else:
-        return 'Winter'
+        return "Winter"
 
 
-def try_fast_path_targets(request_text: str, context: Dict) -> Optional[Dict]:
+def try_fast_path_targets(request_text: str, context: dict) -> dict | None:
     """
     Attempt to resolve outfit targets deterministically from common occasion keywords.
     Returns None if the request is ambiguous, has complex color requests, or doesn't
@@ -458,12 +557,12 @@ def try_fast_path_targets(request_text: str, context: Dict) -> Optional[Dict]:
 
     # Disqualify: complex/subjective color requests need LLM interpretation
     if _COMPLEX_COLOR_KEYWORDS.search(text):
-        logger.info(f"[FAST_PATH] Skipped: complex color in request")
+        logger.info("[FAST_PATH] Skipped: complex color in request")
         return None
 
     # Disqualify: multi-intent or complex qualifier requests
     if _COMPLEX_QUALIFIER.search(text):
-        logger.info(f"[FAST_PATH] Skipped: complex qualifier or multi-intent detected")
+        logger.info("[FAST_PATH] Skipped: complex qualifier or multi-intent detected")
         return None
 
     # Disqualify: negative constraints, time pressure, layering, gender expression
@@ -475,7 +574,8 @@ def try_fast_path_targets(request_text: str, context: Dict) -> Optional[Dict]:
         r"layers|layered|peel off|removable|"
         r"feminine|masculine|masc\b|androgynous|gender|"
         r"sexy|sultry|edgy|bold today)\b",
-        text, _re.IGNORECASE
+        text,
+        _re.IGNORECASE,
     )
     if _needs_llm:
         logger.info(f"[FAST_PATH] Skipped: needs LLM rules ({_needs_llm.group()[:30]})")
@@ -499,57 +599,60 @@ def try_fast_path_targets(request_text: str, context: Dict) -> Optional[Dict]:
     simple_color_match = _SIMPLE_COLOR_PATTERN.search(text)
     if simple_color_match:
         color = simple_color_match.group(2).lower()
-        if color == 'grey':
-            color = 'gray'
+        if color == "grey":
+            color = "gray"
         override_palette = _SIMPLE_COLOR_OVERRIDES.get(color)
         if override_palette:
-            targets['target_palette'] = override_palette
-            targets['explicit_color_requested'] = True
+            targets["target_palette"] = override_palette
+            targets["explicit_color_requested"] = True
             logger.info(f"[FAST_PATH] Simple color override: {color} -> {override_palette}")
 
     # Derive weather + season from context
     from services.clothing_taxonomy import WEATHER_LAYER_RULES
-    weather = targets['weather']
 
-    if context and context.get('weather'):
-        ctx_weather = context['weather']
-        if isinstance(ctx_weather, dict) and 'conditions' in ctx_weather:
-            temp = ctx_weather.get('temp_f')
+    weather = targets["weather"]
+
+    if context and context.get("weather"):
+        ctx_weather = context["weather"]
+        if isinstance(ctx_weather, dict) and "conditions" in ctx_weather:
+            temp = ctx_weather.get("temp_f")
             if temp is not None:
-                if temp >= 85: weather = 'Hot'
-                elif temp >= 70: weather = 'Warm'
-                elif temp >= 55: weather = 'Mild'
-                elif temp >= 40: weather = 'Cool'
-                else: weather = 'Cold'
-                targets['weather'] = weather
-                targets['season'] = _derive_season_from_temp(temp)
+                if temp >= 85:
+                    weather = "Hot"
+                elif temp >= 70:
+                    weather = "Warm"
+                elif temp >= 55:
+                    weather = "Mild"
+                elif temp >= 40:
+                    weather = "Cool"
+                else:
+                    weather = "Cold"
+                targets["weather"] = weather
+                targets["season"] = _derive_season_from_temp(temp)
         elif isinstance(ctx_weather, str):
             weather = ctx_weather
-            targets['weather'] = weather
+            targets["weather"] = weather
 
-    rules = WEATHER_LAYER_RULES.get(weather, WEATHER_LAYER_RULES['Mild'])
-    all_active = set(rules.get('required', [])) | set(rules.get('suggested', [])) | set(rules.get('pick_one', []))
-    targets['weather_layer_rules'] = rules
-    targets['layers'] = {
-        'top':         any(s in all_active for s in ('base', 'mid', 'under', 'outer')),
-        'bottom':      'bottom' in all_active,
-        'outer':       'outer' in all_active,
-        'shoes':       'feet' in rules.get('required', []),
-        'accessories': 'accent' in all_active,
+    rules = WEATHER_LAYER_RULES.get(weather, WEATHER_LAYER_RULES["Mild"])
+    all_active = set(rules.get("required", [])) | set(rules.get("suggested", [])) | set(rules.get("pick_one", []))
+    targets["weather_layer_rules"] = rules
+    targets["layers"] = {
+        "top": any(s in all_active for s in ("base", "mid", "under", "outer")),
+        "bottom": "bottom" in all_active,
+        "outer": "outer" in all_active,
+        "shoes": "feet" in rules.get("required", []),
+        "accessories": "accent" in all_active,
     }
 
-    logger.info(f"[FAST_PATH] Resolved '{matched_occasion}' deterministically: "
-                f"formality={targets['target_formality']}, vibes={targets['target_vibes']}, "
-                f"weather={weather}, season={targets['season']}")
+    logger.info(
+        f"[FAST_PATH] Resolved '{matched_occasion}' deterministically: "
+        f"formality={targets['target_formality']}, vibes={targets['target_vibes']}, "
+        f"weather={weather}, season={targets['season']}"
+    )
     return targets
 
 
-async def infer_outfit_targets(
-    user_profile: Dict,
-    request_text: str,
-    context: Dict,
-    llm_client: Any
-) -> Dict:
+async def infer_outfit_targets(user_profile: dict, request_text: str, context: dict, llm_client: Any) -> dict:
     """
     Convert user's free-text request + profile + context into a structured target outfit spec.
 
@@ -604,7 +707,7 @@ async def infer_outfit_targets(
 
     # 2.12: Check target inference cache (for LLM results only — fast-path handles common cases)
     # Include user_id to prevent cross-user cache contamination when taste context is added (2.15)
-    _cache_uid = (context or {}).get('user_id', '')
+    _cache_uid = (context or {}).get("user_id", "")
     _cache_key = f"{_cache_uid}:{_normalize_occasion(request_text)}:{(context or {}).get('weather', '')}:{(context or {}).get('season', '')}"
     cached = _target_cache.get(_cache_key)
     if cached is not None:
@@ -679,16 +782,13 @@ CRITICAL RULES:
 
     # Helper to serialize datetime objects
     def json_serializer(obj):
-        if hasattr(obj, 'isoformat'):
+        if hasattr(obj, "isoformat"):
             return obj.isoformat()
-        raise TypeError(f'Object of type {type(obj).__name__} is not JSON serializable')
+        raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
     # 2.15: Inject taste context as soft prior (replaces TEMPORARILY disabled user_profile)
     _taste_block = _build_taste_prior(user_profile, request_text)
-    user_content = toon_encode({
-        "request": request_text,
-        "context": context or {}
-    })
+    user_content = toon_encode({"request": request_text, "context": context or {}})
 
     response_schema = """{
   "target_formality": <int 1-10, where 1=very casual/loungewear, 5=smart casual, 10=black tie>,
@@ -720,19 +820,14 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
 
     # Default fallback values (Mild weather rules as baseline)
     from services.clothing_taxonomy import WEATHER_LAYER_RULES as _WLR
-    _mild_rules = _WLR['Mild']
+
+    _mild_rules = _WLR["Mild"]
     defaults = {
         "target_formality": 5,
         "target_vibes": ["versatile", "put-together"],
         "target_palette": ["navy", "white", "gray"],
         "weather_layer_rules": _mild_rules,
-        "layers": {
-            "top": True,
-            "bottom": True,
-            "outer": False,
-            "shoes": True,
-            "accessories": False
-        },
+        "layers": {"top": True, "bottom": True, "outer": False, "shoes": True, "accessories": False},
         "risk_tolerance": 0.3,
         "occasion": "casual",
         "season": "All seasons",
@@ -745,6 +840,7 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
     # Instrumentation: optional tiktoken for token counting
     try:
         import tiktoken as _tiktoken
+
         _enc = _tiktoken.encoding_for_model(OUTFIT_TARGET_MODEL)
     except Exception:
         _tiktoken = None
@@ -770,7 +866,7 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
         _output_text = str(result)
         _output_tokens = len(_enc.encode(_output_text)) if _enc else len(_output_text) // 4
 
-        _finish_reason = result.pop('_finish_reason', 'unknown') if isinstance(result, dict) else 'unknown'
+        _finish_reason = result.pop("_finish_reason", "unknown") if isinstance(result, dict) else "unknown"
 
         logger.info(
             f"[CALL1_PERF] model={_call1_model} input_tokens={_input_tokens} "
@@ -781,13 +877,14 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
 
         # Handle response format
         if isinstance(result, dict):
-            if 'response' in result:
+            if "response" in result:
                 # Raw text response - try to parse JSON
                 try:
                     import re
-                    response_text = result['response']
+
+                    response_text = result["response"]
                     # Try to extract JSON from markdown code blocks
-                    json_match = re.search(r'```json\s*\n?(.*?)\n?```', response_text, re.DOTALL)
+                    json_match = re.search(r"```json\s*\n?(.*?)\n?```", response_text, re.DOTALL)
                     if json_match:
                         parsed = json.loads(json_match.group(1))
                     else:
@@ -801,104 +898,115 @@ Respond with ONLY valid JSON matching this exact schema (no additional text):
             targets = {}
 
             # target_formality: int 1-10
-            formality = result.get('target_formality')
+            formality = result.get("target_formality")
             if isinstance(formality, (int, float)) and 1 <= formality <= 10:
-                targets['target_formality'] = int(formality)
+                targets["target_formality"] = int(formality)
             else:
-                targets['target_formality'] = defaults['target_formality']
+                targets["target_formality"] = defaults["target_formality"]
 
             # target_vibes: list of strings
-            vibes = result.get('target_vibes')
+            vibes = result.get("target_vibes")
             if isinstance(vibes, list) and all(isinstance(v, str) for v in vibes):
-                targets['target_vibes'] = vibes[:4]  # Max 4 vibes
+                targets["target_vibes"] = vibes[:4]  # Max 4 vibes
             else:
-                targets['target_vibes'] = defaults['target_vibes']
+                targets["target_vibes"] = defaults["target_vibes"]
 
             # target_palette: list of colors
-            palette = result.get('target_palette')
+            palette = result.get("target_palette")
             if isinstance(palette, list) and all(isinstance(c, str) for c in palette):
-                targets['target_palette'] = palette[:4]  # Max 4 colors
+                targets["target_palette"] = palette[:4]  # Max 4 colors
             else:
-                targets['target_palette'] = defaults['target_palette']
+                targets["target_palette"] = defaults["target_palette"]
 
             # risk_tolerance: float 0-1
-            risk = result.get('risk_tolerance')
+            risk = result.get("risk_tolerance")
             if isinstance(risk, (int, float)) and 0 <= risk <= 1:
-                targets['risk_tolerance'] = float(risk)
+                targets["risk_tolerance"] = float(risk)
             else:
-                targets['risk_tolerance'] = defaults['risk_tolerance']
+                targets["risk_tolerance"] = defaults["risk_tolerance"]
 
             # Backward compatibility fields
-            targets['occasion'] = result.get('occasion', defaults['occasion'])
-            targets['season'] = result.get('season', defaults['season'])
-            targets['weather'] = result.get('weather', defaults['weather'])
+            targets["occasion"] = result.get("occasion", defaults["occasion"])
+            targets["season"] = result.get("season", defaults["season"])
+            targets["weather"] = result.get("weather", defaults["weather"])
 
             # Derive layer slots from weather via WEATHER_LAYER_RULES (replaces LLM-controlled layers)
             # The old flat `layers` dict is kept for backward compat with Step 4 (to be removed Day 4)
             from services.clothing_taxonomy import WEATHER_LAYER_RULES
-            _weather = targets['weather']
-            _rules = WEATHER_LAYER_RULES.get(_weather, WEATHER_LAYER_RULES['Mild'])
-            _all_active = set(_rules.get('required', [])) | set(_rules.get('suggested', [])) | set(_rules.get('pick_one', []))
-            targets['weather_layer_rules'] = _rules  # new: full rules dict for Day 4 Step 4 rewrite
-            targets['layers'] = {
+
+            _weather = targets["weather"]
+            _rules = WEATHER_LAYER_RULES.get(_weather, WEATHER_LAYER_RULES["Mild"])
+            _all_active = (
+                set(_rules.get("required", [])) | set(_rules.get("suggested", [])) | set(_rules.get("pick_one", []))
+            )
+            targets["weather_layer_rules"] = _rules  # new: full rules dict for Day 4 Step 4 rewrite
+            targets["layers"] = {
                 # Map layer slots back to old bool flags for backward compat
-                'top':         any(s in _all_active for s in ('base', 'mid', 'under', 'outer')),
-                'bottom':      'bottom' in _all_active,
-                'outer':       'outer' in _all_active,
-                'shoes':       'feet' in _rules.get('required', []),
-                'accessories': 'accent' in _all_active,
+                "top": any(s in _all_active for s in ("base", "mid", "under", "outer")),
+                "bottom": "bottom" in _all_active,
+                "outer": "outer" in _all_active,
+                "shoes": "feet" in _rules.get("required", []),
+                "accessories": "accent" in _all_active,
             }
 
             # Auto-anchor fields (V1.5)
-            anchor_category = result.get('anchor_category')
-            if anchor_category in ['top', 'pants']:
-                targets['anchor_category'] = anchor_category
+            anchor_category = result.get("anchor_category")
+            if anchor_category in ["top", "pants"]:
+                targets["anchor_category"] = anchor_category
             else:
-                targets['anchor_category'] = None
+                targets["anchor_category"] = None
 
-            anchor_confidence = result.get('anchor_confidence')
+            anchor_confidence = result.get("anchor_confidence")
             if isinstance(anchor_confidence, (int, float)) and 0 <= anchor_confidence <= 1:
-                targets['anchor_confidence'] = float(anchor_confidence)
+                targets["anchor_confidence"] = float(anchor_confidence)
             else:
-                targets['anchor_confidence'] = 0.0
+                targets["anchor_confidence"] = 0.0
 
-            targets['anchor_reason'] = result.get('anchor_reason', '')
+            targets["anchor_reason"] = result.get("anchor_reason", "")
 
             # Explicit color request detection (from LLM, not palette heuristic)
-            targets['explicit_color_requested'] = bool(result.get('explicit_color_requested', False))
+            targets["explicit_color_requested"] = bool(result.get("explicit_color_requested", False))
 
             # New target fields — type-coerce to guard against LLM returning wrong types
             # (e.g., string instead of list, int instead of bool)
-            _exc = result.get('excluded_categories', [])
-            targets.setdefault('excluded_categories', _exc if isinstance(_exc, list) else [])
-            _lay = result.get('layering_requested', False)
-            targets.setdefault('layering_requested', bool(_lay))
-            _pref = result.get('preferred_categories', [])
-            targets.setdefault('preferred_categories', _pref if isinstance(_pref, list) else [])
+            _exc = result.get("excluded_categories", [])
+            targets.setdefault("excluded_categories", _exc if isinstance(_exc, list) else [])
+            _lay = result.get("layering_requested", False)
+            targets.setdefault("layering_requested", bool(_lay))
+            _pref = result.get("preferred_categories", [])
+            targets.setdefault("preferred_categories", _pref if isinstance(_pref, list) else [])
 
             # Deterministic fallback: parse negative constraints when LLM missed them
-            if not targets.get('excluded_categories'):
+            if not targets.get("excluded_categories"):
                 _neg_map = {
-                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?pants": ['pants', 'trousers', 'track pants', 'joggers', 'wide-leg pants'],
-                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?(?:a\s+)?dress": ['dress'],
-                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?(?:a\s+)?skirt": ['skirt'],
-                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?sneakers": ['sneakers'],
-                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?jeans": ['jeans'],
-                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?shorts": ['shorts'],
+                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?pants": [
+                        "pants",
+                        "trousers",
+                        "track pants",
+                        "joggers",
+                        "wide-leg pants",
+                    ],
+                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?(?:a\s+)?dress": ["dress"],
+                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?(?:a\s+)?skirt": ["skirt"],
+                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?sneakers": ["sneakers"],
+                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?jeans": ["jeans"],
+                    r"(?:don'?t|no|not)\s+(?:want\s+)?(?:to\s+wear\s+)?shorts": ["shorts"],
                 }
                 _excluded = []
                 for _pat, _cats in _neg_map.items():
                     if _re.search(_pat, request_text, _re.IGNORECASE):
                         _excluded.extend(_cats)
                 if _excluded:
-                    targets['excluded_categories'] = _excluded
+                    targets["excluded_categories"] = _excluded
                     logger.info(f"[NEGATIVE] Parsed excluded categories from request: {_excluded}")
 
-            logger.info(f"Inferred targets: formality={targets['target_formality']}, "
-                       f"vibes={targets['target_vibes']}, risk={targets['risk_tolerance']}, "
-                       f"weather={targets['weather']}, outer={targets['layers'].get('outer')}, "
-                       f"slots_required={targets['weather_layer_rules'].get('required')}, "
-                       f"anchor={targets.get('anchor_category')}:{targets.get('anchor_confidence', 0):.2f}")
+            logger.info(
+                f"Inferred targets: formality={targets['target_formality']}, "
+                f"vibes={targets['target_vibes']}, risk={targets['risk_tolerance']}, "
+                f"weather={targets['weather']}, outer={targets['layers'].get('outer')}, "
+                f"slots_required={targets['weather_layer_rules'].get('required')}, "
+                f"anchor={targets.get('anchor_category')}:{targets.get('anchor_confidence', 0):.2f}"
+            )
 
             # 2.12: Cache successful LLM inference result
             _target_cache.put(_cache_key, targets)

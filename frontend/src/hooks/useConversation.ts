@@ -2,9 +2,9 @@
  * useConversation — manages chat state for Text Mode
  */
 
-import { useState, useCallback, useRef } from 'react';
-import { conversationService } from '../services/api/conversation.service';
-import type { Message, MessageAttachment } from '../services/api/types';
+import { useState, useCallback, useRef } from "react";
+import { conversationService } from "../services/api/conversation.service";
+import type { Message, MessageAttachment } from "../services/api/types";
 
 interface UseConversationReturn {
   conversationId: string | null;
@@ -47,16 +47,18 @@ export function useConversation(): UseConversationReturn {
       const initialMessages: Message[] = conv.messages?.length
         ? conv.messages
         : greeting
-          ? [{
-              id: `greeting-${Date.now()}`,
-              role: 'assistant' as const,
-              content: greeting,
-              timestamp: new Date().toISOString(),
-            }]
+          ? [
+              {
+                id: `greeting-${Date.now()}`,
+                role: "assistant" as const,
+                content: greeting,
+                timestamp: new Date().toISOString(),
+              },
+            ]
           : [];
       setMessages(initialMessages);
     } catch (e: any) {
-      setError(e.message || 'Failed to start conversation');
+      setError(e.message || "Failed to start conversation");
     } finally {
       setIsLoading(false);
       startingRef.current = false;
@@ -72,23 +74,20 @@ export function useConversation(): UseConversationReturn {
       setConversationId(conv.id);
       setMessages(conv.messages || []);
     } catch (e: any) {
-      setError(e.message || 'Failed to load conversation');
+      setError(e.message || "Failed to load conversation");
     } finally {
       setIsLoading(false);
     }
   }, []);
 
-  const sendMessage = useCallback(async (
-    content: string,
-    attachments?: MessageAttachment[],
-  ) => {
+  const sendMessage = useCallback(async (content: string, attachments?: MessageAttachment[]) => {
     if (startingRef.current) {
-      setError('Conversation is still starting — please wait');
+      setError("Conversation is still starting — please wait");
       return;
     }
     const currentId = conversationIdRef.current;
     if (!currentId) {
-      setError('No active conversation');
+      setError("No active conversation");
       return;
     }
 
@@ -96,12 +95,12 @@ export function useConversation(): UseConversationReturn {
     const tempId = `temp-${Date.now()}`;
     const tempUserMsg: Message = {
       id: tempId,
-      role: 'user',
+      role: "user",
       content,
       timestamp: new Date().toISOString(),
       attachments: attachments || undefined,
     };
-    setMessages(prev => [...prev, tempUserMsg]);
+    setMessages((prev) => [...prev, tempUserMsg]);
     setIsSending(true);
     setError(null);
 
@@ -111,8 +110,8 @@ export function useConversation(): UseConversationReturn {
         attachments,
       });
       // Replace temp user message with real one, add assistant message(s)
-      setMessages(prev => {
-        const withoutTemp = prev.filter(m => m.id !== tempId);
+      setMessages((prev) => {
+        const withoutTemp = prev.filter((m) => m.id !== tempId);
         const msgs = [result.userMessage, result.assistantMessage];
         if (result.extraMessages) {
           msgs.push(...result.extraMessages);
@@ -120,7 +119,7 @@ export function useConversation(): UseConversationReturn {
         return [...withoutTemp, ...msgs];
       });
     } catch (e: any) {
-      setError(e.message || 'Failed to send message');
+      setError(e.message || "Failed to send message");
       // Keep the user message visible so they know what failed
     } finally {
       setIsSending(false);
