@@ -37,7 +37,11 @@ from fastapi.responses import StreamingResponse
 
 load_dotenv()
 
-app = FastAPI(title="Eura CLM Server", description="Hume EVI Custom Language Model endpoint")
+app = FastAPI(title="Eura CLM Server", description="Hume EVI Custom Language Model + WebSocket sidecar")
+
+# Mount the WebSocket sidecar
+from sidecar import router as sidecar_router, sessions
+app.include_router(sidecar_router)
 
 CLM_API_KEY = ""  # Disabled for sandbox testing — Hume doesn't send auth in playground
 
