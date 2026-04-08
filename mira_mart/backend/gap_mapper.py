@@ -12,8 +12,8 @@ STARTER_ESSENTIALS = [
             "tone": "neutral",
             "pattern": "solid",
             "material": "cotton",
-            "baseType": "t-shirt"
-        }
+            "baseType": "t-shirt",
+        },
     },
     {
         "label": "Black Pants",
@@ -26,8 +26,8 @@ STARTER_ESSENTIALS = [
             "tone": "neutral",
             "pattern": "solid",
             "material": "cotton",
-            "baseType": "pants"
-        }
+            "baseType": "pants",
+        },
     },
     {
         "label": "Jeans",
@@ -40,8 +40,8 @@ STARTER_ESSENTIALS = [
             "tone": "cool",
             "pattern": "solid",
             "material": "denim",
-            "baseType": "jeans"
-        }
+            "baseType": "jeans",
+        },
     },
     {
         "label": "Versatile Sneakers",
@@ -54,8 +54,8 @@ STARTER_ESSENTIALS = [
             "tone": "neutral",
             "pattern": "solid",
             "material": "leather",
-            "baseType": "sneakers"
-        }
+            "baseType": "sneakers",
+        },
     },
     {
         "label": "Neutral Jacket",
@@ -68,9 +68,9 @@ STARTER_ESSENTIALS = [
             "tone": "cool",
             "pattern": "solid",
             "material": "polyester",
-            "baseType": "jacket"
-        }
-    }
+            "baseType": "jacket",
+        },
+    },
 ]
 
 
@@ -109,7 +109,7 @@ def gap_to_hypothetical(gap: dict) -> dict:
         "top": "top",
         "pants": "pants",
         "shoes": "shoes",
-        "dress": "dress"
+        "dress": "dress",
     }
     mapped_cat = cat_map.get(category, "top")
 
@@ -121,7 +121,7 @@ def gap_to_hypothetical(gap: dict) -> dict:
         "tone": "neutral",
         "pattern": "solid",
         "material": "cotton",
-        "baseType": first_rec.split()[-1] if first_rec else mapped_cat
+        "baseType": first_rec.split()[-1] if first_rec else mapped_cat,
     }
 
 

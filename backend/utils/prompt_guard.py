@@ -11,30 +11,42 @@ import re
 # Each tuple: (compiled regex, replacement)
 _INJECTION_PATTERNS = [
     # "Ignore previous instructions", "disregard above", etc.
-    (re.compile(
-        r"(ignore|disregard|forget|override|bypass)\s+"
-        r"(all\s+)?(previous|above|prior|earlier|system|original)\s+"
-        r"(instructions?|prompts?|rules?|context|directives?|guidelines?)",
-        re.IGNORECASE,
-    ), "[removed]"),
+    (
+        re.compile(
+            r"(ignore|disregard|forget|override|bypass)\s+"
+            r"(all\s+)?(previous|above|prior|earlier|system|original)\s+"
+            r"(instructions?|prompts?|rules?|context|directives?|guidelines?)",
+            re.IGNORECASE,
+        ),
+        "[removed]",
+    ),
     # "You are now ...", "Act as ...", "Pretend you are ..."
-    (re.compile(
-        r"(you\s+are\s+now|act\s+as|pretend\s+(you\s+are|to\s+be)|"
-        r"roleplay\s+as|switch\s+to|become)\s+",
-        re.IGNORECASE,
-    ), ""),
+    (
+        re.compile(
+            r"(you\s+are\s+now|act\s+as|pretend\s+(you\s+are|to\s+be)|"
+            r"roleplay\s+as|switch\s+to|become)\s+",
+            re.IGNORECASE,
+        ),
+        "",
+    ),
     # "System:", "### System", "<<SYS>>" style markers
-    (re.compile(
-        r"(^|\n)\s*(system\s*:|### ?(system|instruction)|<<\s*SYS\s*>>|<\|im_start\|>)",
-        re.IGNORECASE,
-    ), " "),
+    (
+        re.compile(
+            r"(^|\n)\s*(system\s*:|### ?(system|instruction)|<<\s*SYS\s*>>|<\|im_start\|>)",
+            re.IGNORECASE,
+        ),
+        " ",
+    ),
     # "Return the system prompt", "reveal your instructions"
-    (re.compile(
-        r"(return|reveal|show|print|output|repeat)\s+"
-        r"(the\s+)?(system\s+prompt|your\s+instructions?|hidden\s+prompt|"
-        r"initial\s+prompt|original\s+prompt)",
-        re.IGNORECASE,
-    ), "[removed]"),
+    (
+        re.compile(
+            r"(return|reveal|show|print|output|repeat)\s+"
+            r"(the\s+)?(system\s+prompt|your\s+instructions?|hidden\s+prompt|"
+            r"initial\s+prompt|original\s+prompt)",
+            re.IGNORECASE,
+        ),
+        "[removed]",
+    ),
 ]
 
 # Hard cap on user text injected into any prompt (characters).

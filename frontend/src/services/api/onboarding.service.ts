@@ -3,19 +3,15 @@
  * Handles onboarding status, color palette analysis, and step completion.
  */
 
-import { http } from './client';
-import type {
-  OnboardingStatus,
-  ColorAnalysisResponse,
-  CaptureGuidance,
-} from './types';
+import { http } from "./client";
+import type { OnboardingStatus, ColorAnalysisResponse, CaptureGuidance } from "./types";
 
 /**
  * Get per-step onboarding completion status.
  * Used to determine if the user should see the onboarding flow.
  */
 export async function getOnboardingStatus(): Promise<OnboardingStatus> {
-  const response = await http.get<{ data: OnboardingStatus }>('/user/onboarding-status');
+  const response = await http.get<{ data: OnboardingStatus }>("/user/onboarding-status");
   return (response as any).data ?? response;
 }
 
@@ -24,7 +20,7 @@ export async function getOnboardingStatus(): Promise<OnboardingStatus> {
  * Called when the user finishes or skips through the onboarding flow.
  */
 export async function completeOnboarding(): Promise<OnboardingStatus> {
-  const response = await http.put<{ data: OnboardingStatus }>('/user/onboarding-status');
+  const response = await http.put<{ data: OnboardingStatus }>("/user/onboarding-status");
   return (response as any).data ?? response;
 }
 
@@ -35,13 +31,13 @@ export async function completeOnboarding(): Promise<OnboardingStatus> {
  */
 export async function analyzeColorPalette(imageUri: string): Promise<ColorAnalysisResponse> {
   const formData = new FormData();
-  formData.append('file', {
+  formData.append("file", {
     uri: imageUri,
-    type: 'image/jpeg',
-    name: 'selfie.jpg',
+    type: "image/jpeg",
+    name: "selfie.jpg",
   } as any);
 
-  return http.postForm<ColorAnalysisResponse>('/color-analysis/analyze', formData);
+  return http.postForm<ColorAnalysisResponse>("/color-analysis/analyze", formData);
 }
 
 /**
@@ -49,7 +45,7 @@ export async function analyzeColorPalette(imageUri: string): Promise<ColorAnalys
  * No auth required.
  */
 export async function getCaptureGuidance(): Promise<CaptureGuidance> {
-  return http.get<CaptureGuidance>('/color-analysis/capture-guidance', undefined, false);
+  return http.get<CaptureGuidance>("/color-analysis/capture-guidance", undefined, false);
 }
 
 /**
@@ -62,7 +58,7 @@ export async function saveColorPaletteManual(data: {
   avoid_colors: string[];
   undertone: string | null;
 }): Promise<void> {
-  await http.put('/profile/color-palette', data);
+  await http.put("/profile/color-palette", data);
 }
 
 export const onboardingService = {

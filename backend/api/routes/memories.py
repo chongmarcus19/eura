@@ -3,13 +3,14 @@ User memory routes for Eura.
 Persistent cross-session memory: preferences, events, feedback, facts.
 """
 
-from fastapi import APIRouter, HTTPException, status, Depends, Query
-from typing import Dict, Any, Optional
 import logging
+from typing import Any
 
-from api.schemas import ApiResponse, AddMemoryRequest, UpdateMemoryRequest
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
 from api.auth import get_current_user
 from api.models import UserMemoryModel
+from api.schemas import AddMemoryRequest, ApiResponse, UpdateMemoryRequest
 
 logger = logging.getLogger(__name__)
 
@@ -20,10 +21,10 @@ memory_model = UserMemoryModel()
 
 @router.get("", response_model=ApiResponse)
 async def get_memories(
-    memory_type: Optional[str] = Query(None, description="Filter by type: preference, event, feedback, fact"),
+    memory_type: str | None = Query(None, description="Filter by type: preference, event, feedback, fact"),
     limit: int = Query(50, ge=1, le=200),
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Get user's stored memories."""
     if memory_type and memory_type not in UserMemoryModel.VALID_TYPES:
         raise HTTPException(
@@ -44,7 +45,7 @@ async def get_memories(
 async def add_memory(
     request: AddMemoryRequest,
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Add a memory (explicit user action or system extraction)."""
     try:
         memory = memory_model.add_memory(
@@ -72,7 +73,7 @@ async def update_memory(
     memory_id: str,
     request: UpdateMemoryRequest,
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Update an existing memory's content, confidence, or metadata."""
     if request.content is None and request.confidence is None and request.metadata is None:
         raise HTTPException(
@@ -101,7 +102,7 @@ async def update_memory(
 async def delete_memory(
     memory_id: str,
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Delete a specific memory."""
     deleted = memory_model.delete_memory(memory_id, current_user["user_id"])
 
@@ -118,7 +119,7 @@ async def delete_memory(
 async def delete_memories_by_type(
     memory_type: str = Query(..., description="Delete all memories of this type"),
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Delete all memories of a given type."""
     if memory_type not in UserMemoryModel.VALID_TYPES:
         raise HTTPException(

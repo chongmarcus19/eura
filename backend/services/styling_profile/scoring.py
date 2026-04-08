@@ -8,9 +8,7 @@ Phase 2: Scoring Integration
 Phase 2.5: Taste Profile Integration (Pinterest onboarding signals)
 """
 
-from typing import Dict, Optional, List
 from .color_utils import colors_similar
-
 
 # =============================================================================
 # SEASON CONSTRAINT TABLES
@@ -54,16 +52,13 @@ SEASON_CONTRAST = {
 # KEYWORD SETS (aligned with DialInitializer for consistency)
 # =============================================================================
 
-STRUCTURED_ITEM_SIGNALS = {'tailored', 'fitted', 'slim', 'formal', 'blazer', 'structured'}
-RELAXED_ITEM_SIGNALS = {'oversized', 'relaxed', 'loose', 'casual', 'comfortable', 'slouchy'}
+STRUCTURED_ITEM_SIGNALS = {"tailored", "fitted", "slim", "formal", "blazer", "structured"}
+RELAXED_ITEM_SIGNALS = {"oversized", "relaxed", "loose", "casual", "comfortable", "slouchy"}
 
-CLASSIC_ITEM_VIBES = {'classic', 'timeless', 'traditional', 'elegant', 'preppy', 'heritage'}
-EXPERIMENTAL_ITEM_VIBES = {'streetwear', 'edgy', 'avant-garde', 'statement', 'trendy', 'modern'}
+CLASSIC_ITEM_VIBES = {"classic", "timeless", "traditional", "elegant", "preppy", "heritage"}
+EXPERIMENTAL_ITEM_VIBES = {"streetwear", "edgy", "avant-garde", "statement", "trendy", "modern"}
 
-NEUTRAL_COLORS = {
-    'black', 'white', 'gray', 'grey', 'navy', 'beige', 
-    'cream', 'tan', 'brown', 'charcoal', 'ivory'
-}
+NEUTRAL_COLORS = {"black", "white", "gray", "grey", "navy", "beige", "cream", "tan", "brown", "charcoal", "ivory"}
 
 # =============================================================================
 # FIT PREFERENCE SCORING
@@ -72,40 +67,53 @@ NEUTRAL_COLORS = {
 # Category to fit group mapping
 CATEGORY_TO_FIT_GROUP = {
     # Tops
-    'top': 'tops', 'shirt': 'tops', 'blouse': 'tops',
-    't-shirt': 'tops', 'tee': 'tops', 'sweater': 'tops',
-    'hoodie': 'tops', 'polo': 'tops', 'henley': 'tops',
-    'tank': 'tops', 'cardigan': 'tops',
-    'jacket': 'tops', 'blazer': 'tops', 'coat': 'tops',
+    "top": "tops",
+    "shirt": "tops",
+    "blouse": "tops",
+    "t-shirt": "tops",
+    "tee": "tops",
+    "sweater": "tops",
+    "hoodie": "tops",
+    "polo": "tops",
+    "henley": "tops",
+    "tank": "tops",
+    "cardigan": "tops",
+    "jacket": "tops",
+    "blazer": "tops",
+    "coat": "tops",
     # Bottoms
-    'pants': 'bottoms', 'jeans': 'bottoms', 'trousers': 'bottoms',
-    'shorts': 'bottoms', 'skirt': 'bottoms', 'chinos': 'bottoms',
-    'bottoms': 'bottoms',
+    "pants": "bottoms",
+    "jeans": "bottoms",
+    "trousers": "bottoms",
+    "shorts": "bottoms",
+    "skirt": "bottoms",
+    "chinos": "bottoms",
+    "bottoms": "bottoms",
 }
 
 # Fit conflict matrix: (preferred, actual) -> score
 FIT_SCORES = {
-    ('slim', 'slim'): 1.0,
-    ('slim', 'fitted'): 1.0,       # fitted ≈ slim
-    ('slim', 'tailored'): 1.0,     # tailored ≈ slim
-    ('slim', 'regular'): 0.7,      # one step away
-    ('slim', 'oversized'): 0.3,    # strong conflict
-    ('slim', 'relaxed'): 0.3,      # strong conflict
-    ('slim', 'loose'): 0.3,        # strong conflict
-    ('regular', 'slim'): 0.7,
-    ('regular', 'fitted'): 0.7,
-    ('regular', 'tailored'): 0.7,
-    ('regular', 'regular'): 1.0,
-    ('regular', 'oversized'): 0.7,
-    ('regular', 'relaxed'): 0.7,
-    ('regular', 'loose'): 0.7,
-    ('oversized', 'slim'): 0.3,    # strong conflict
-    ('oversized', 'fitted'): 0.3,  # strong conflict
-    ('oversized', 'tailored'): 0.3,
-    ('oversized', 'regular'): 0.7, # one step away
-    ('oversized', 'oversized'): 1.0,
-    ('oversized', 'relaxed'): 1.0, # relaxed ≈ oversized
-    ('oversized', 'loose'): 1.0,   # loose ≈ oversized
+    ("slim", "slim"): 1.0,
+    ("slim", "fitted"): 1.0,  # fitted ≈ slim
+    ("slim", "tailored"): 1.0,  # tailored ≈ slim
+    ("slim", "regular"): 0.7,  # one step away
+    ("slim", "oversized"): 0.3,  # strong conflict
+    ("slim", "relaxed"): 0.3,  # strong conflict
+    ("slim", "loose"): 0.3,  # strong conflict
+    ("regular", "slim"): 0.7,
+    ("regular", "fitted"): 0.7,
+    ("regular", "tailored"): 0.7,
+    ("regular", "regular"): 1.0,
+    ("regular", "oversized"): 0.7,
+    ("regular", "relaxed"): 0.7,
+    ("regular", "loose"): 0.7,
+    ("oversized", "slim"): 0.3,  # strong conflict
+    ("oversized", "fitted"): 0.3,  # strong conflict
+    ("oversized", "tailored"): 0.3,
+    ("oversized", "regular"): 0.7,  # one step away
+    ("oversized", "oversized"): 1.0,
+    ("oversized", "relaxed"): 1.0,  # relaxed ≈ oversized
+    ("oversized", "loose"): 1.0,  # loose ≈ oversized
 }
 
 
@@ -113,10 +121,8 @@ FIT_SCORES = {
 # SCORING FUNCTIONS
 # =============================================================================
 
-def score_personal_color_palette(
-    item_semantic_data: Dict,
-    color_palette: Dict
-) -> float:
+
+def score_personal_color_palette(item_semantic_data: dict, color_palette: dict) -> float:
     """
     Score 0.0-1.0: how well item color matches user's biological color palette.
 
@@ -150,44 +156,44 @@ def score_personal_color_palette(
     # Graceful: no palette
     if not color_palette:
         return 0.5
-    
+
     # Extract item colors
-    item_color = item_semantic_data.get('color', '').lower().strip()
-    item_secondary = item_semantic_data.get('secondary_color', '').lower().strip()
-    item_tone = item_semantic_data.get('tone', '').lower().strip()
-    
+    item_color = item_semantic_data.get("color", "").lower().strip()
+    item_secondary = item_semantic_data.get("secondary_color", "").lower().strip()
+    item_tone = item_semantic_data.get("tone", "").lower().strip()
+
     # Graceful: no item color
     if not item_color:
         return 0.5
-    
+
     # Extract palette data
-    best_colors = [c.lower().strip() for c in color_palette.get('best_colors', [])]
-    avoid_colors = [c.lower().strip() for c in color_palette.get('avoid_colors', [])]
-    palette_undertone = color_palette.get('undertone', '').lower().strip()
-    season = color_palette.get('season', '')
-    
+    best_colors = [c.lower().strip() for c in color_palette.get("best_colors", [])]
+    avoid_colors = [c.lower().strip() for c in color_palette.get("avoid_colors", [])]
+    palette_undertone = color_palette.get("undertone", "").lower().strip()
+    season = color_palette.get("season", "")
+
     # Graceful: empty palette
     if not best_colors and not avoid_colors:
         return 0.5
-    
+
     # 1. Check exact match in best_colors
     if item_color in best_colors:
         return 1.0
-    
+
     # 2. Check color family match with best_colors
     for best in best_colors:
         if colors_similar(item_color, best):
             return 0.85
-    
+
     # 3. Check exact match in avoid_colors
     if item_color in avoid_colors:
         return 0.1
-    
+
     # 4. Check color family match with avoid_colors
     for avoid in avoid_colors:
         if colors_similar(item_color, avoid):
             return 0.2
-    
+
     # 5. Check if it's a safe neutral color
     if item_color in NEUTRAL_COLORS:
         # Some seasons can't wear pure black/white well
@@ -195,23 +201,19 @@ def score_personal_color_palette(
             return 0.5  # Not ideal but acceptable
         else:
             return 0.65  # Generally safe neutral
-    
+
     # 6. Tone matching (when no specific color match found)
     if item_tone and palette_undertone:
         if item_tone == palette_undertone:
             return 0.6  # Tone alignment is good
-        elif item_tone != 'neutral' and palette_undertone != 'neutral':
+        elif item_tone != "neutral" and palette_undertone != "neutral":
             return 0.35  # Tone conflict (warm item + cool undertone)
-    
+
     # 7. Unknown/no match
     return 0.5
 
 
-def score_fit_preference(
-    item_semantic_data: Dict,
-    item_category: str,
-    fit_preferences: Dict
-) -> float:
+def score_fit_preference(item_semantic_data: dict, item_category: str, fit_preferences: dict) -> float:
     """
     Multiplier 0.3-1.0: how well item fit matches user's preference.
 
@@ -239,43 +241,40 @@ def score_fit_preference(
     # Graceful: no fit preferences
     if not fit_preferences:
         return 1.0
-    
+
     # Extract item fit
-    item_fit = item_semantic_data.get('fit', '').lower().strip()
-    
+    item_fit = item_semantic_data.get("fit", "").lower().strip()
+
     # Graceful: no fit on item
     if not item_fit:
         return 1.0
-    
+
     # Map category to fit group
     category_lower = item_category.lower().strip()
     fit_group = CATEGORY_TO_FIT_GROUP.get(category_lower)
-    
+
     # Graceful: category doesn't map to top/bottom
     if not fit_group:
         return 1.0
-    
+
     # Get user's preferred fit for this group
-    preferred_fit = fit_preferences.get(fit_group, '').lower().strip()
-    
+    preferred_fit = fit_preferences.get(fit_group, "").lower().strip()
+
     # Graceful: no preference for this group
     if not preferred_fit:
         return 1.0
-    
+
     # Look up score in fit matrix
     score = FIT_SCORES.get((preferred_fit, item_fit))
-    
+
     # If exact combination not in matrix, return neutral
     if score is None:
         return 1.0
-    
+
     return score
 
 
-def score_dial_alignment(
-    item_semantic_data: Dict,
-    style_dials: Dict
-) -> float:
+def score_dial_alignment(item_semantic_data: dict, style_dials: dict) -> float:
     """
     Multiplier 0.85-1.15: how well item aligns with user's style dials.
 
@@ -318,23 +317,23 @@ def score_dial_alignment(
     # Graceful: no style dials
     if not style_dials:
         return 1.0
-    
+
     adjustments = []
-    
+
     # Extract item attributes
-    item_pattern = item_semantic_data.get('pattern', '').lower().strip()
-    item_color = item_semantic_data.get('color', '').lower().strip()
-    item_style = item_semantic_data.get('style', '').lower().strip()
-    item_fit = item_semantic_data.get('fit', '').lower().strip()
-    item_base_type = item_semantic_data.get('base_type', '').lower().strip()
-    item_vibes_list = item_semantic_data.get('vibes', [])
+    item_pattern = item_semantic_data.get("pattern", "").lower().strip()
+    item_color = item_semantic_data.get("color", "").lower().strip()
+    item_style = item_semantic_data.get("style", "").lower().strip()
+    item_fit = item_semantic_data.get("fit", "").lower().strip()
+    item_base_type = item_semantic_data.get("base_type", "").lower().strip()
+    item_vibes_list = item_semantic_data.get("vibes", [])
     item_vibes = set(v.lower().strip() for v in item_vibes_list)
-    
+
     # 1. MINIMAL/MAXIMAL DIAL
-    minimal_dial = style_dials.get('minimal_maximal')
+    minimal_dial = style_dials.get("minimal_maximal")
     if minimal_dial is not None and item_pattern is not None:
-        item_is_minimal = item_pattern in ('solid', 'plain', 'none', '')
-        
+        item_is_minimal = item_pattern in ("solid", "plain", "none", "")
+
         if minimal_dial < 4:  # Minimal user
             if item_is_minimal:
                 adjustments.append(1.12)  # Boost
@@ -345,12 +344,12 @@ def score_dial_alignment(
                 adjustments.append(1.12)  # Boost
             else:
                 adjustments.append(0.88)  # Penalty
-    
+
     # 2. QUIET/LOUD DIAL
-    quiet_dial = style_dials.get('quiet_loud')
+    quiet_dial = style_dials.get("quiet_loud")
     if quiet_dial is not None and item_color:
         item_is_quiet = item_color in NEUTRAL_COLORS
-        
+
         if quiet_dial < 4:  # Quiet user
             if item_is_quiet:
                 adjustments.append(1.10)  # Boost
@@ -361,14 +360,14 @@ def score_dial_alignment(
                 adjustments.append(1.10)  # Boost
             else:
                 adjustments.append(0.90)  # Penalty
-    
+
     # 3. STRUCTURED/RELAXED DIAL
-    structured_dial = style_dials.get('structured_relaxed')
+    structured_dial = style_dials.get("structured_relaxed")
     if structured_dial is not None and (item_style or item_fit or item_base_type):
         combined_style = f"{item_style} {item_fit} {item_base_type}"
         item_is_structured = any(s in combined_style for s in STRUCTURED_ITEM_SIGNALS)
         item_is_relaxed = any(s in combined_style for s in RELAXED_ITEM_SIGNALS)
-        
+
         if structured_dial < 4:  # Structured user
             if item_is_structured:
                 adjustments.append(1.10)  # Boost
@@ -379,13 +378,13 @@ def score_dial_alignment(
                 adjustments.append(1.10)  # Boost
             elif item_is_structured:
                 adjustments.append(0.90)  # Penalty
-    
+
     # 4. CLASSIC/EXPERIMENTAL DIAL
-    classic_dial = style_dials.get('classic_experimental')
+    classic_dial = style_dials.get("classic_experimental")
     if classic_dial is not None and item_vibes:
         item_is_classic = bool(item_vibes & CLASSIC_ITEM_VIBES)
         item_is_experimental = bool(item_vibes & EXPERIMENTAL_ITEM_VIBES)
-        
+
         if classic_dial < 4:  # Classic user
             if item_is_classic:
                 adjustments.append(1.05)  # Boost
@@ -396,7 +395,7 @@ def score_dial_alignment(
                 adjustments.append(1.05)  # Boost
             elif item_is_classic:
                 adjustments.append(0.95)  # Penalty
-    
+
     # Average all applicable adjustments.
     # Design choice: averaging prevents any single dial from dominating.
     # Trade-off: more applicable dials dilute each other's effect.
@@ -408,11 +407,7 @@ def score_dial_alignment(
         return 1.0  # No adjustments = neutral
 
 
-def adjust_targets_with_dials(
-    base_targets: Dict,
-    style_dials: Dict,
-    color_palette: Optional[Dict] = None
-) -> Dict:
+def adjust_targets_with_dials(base_targets: dict, style_dials: dict, color_palette: dict | None = None) -> dict:
     """
     Post-process LLM-inferred targets using user's style dials.
     Returns a NEW dict (never mutates input).
@@ -451,95 +446,104 @@ def adjust_targets_with_dials(
     """
     # CRITICAL: Create a deep copy to avoid mutating input
     import copy
+
     targets = copy.deepcopy(base_targets)
-    
+
     # Graceful: no dials
     if not style_dials:
         return targets
-    
+
     # 1. STRUCTURED/RELAXED → Adjust formality
-    structured_dial = style_dials.get('structured_relaxed')
+    structured_dial = style_dials.get("structured_relaxed")
     if structured_dial is not None:
-        current_formality = targets.get('target_formality', 5)
-        
+        current_formality = targets.get("target_formality", 5)
+
         if structured_dial < 4:  # Structured user
-            targets['target_formality'] = min(10, current_formality + 1)
+            targets["target_formality"] = min(10, current_formality + 1)
         elif structured_dial > 7:  # Relaxed user
-            targets['target_formality'] = max(1, current_formality - 1)
-    
+            targets["target_formality"] = max(1, current_formality - 1)
+
     # 2. MINIMAL/MAXIMAL → Adjust vibes
-    minimal_dial = style_dials.get('minimal_maximal')
+    minimal_dial = style_dials.get("minimal_maximal")
     if minimal_dial is not None:
-        target_vibes = targets.get('target_vibes', [])
-        
+        target_vibes = targets.get("target_vibes", [])
+
         if minimal_dial < 4:  # Minimal user
-            if 'clean' not in target_vibes:
-                target_vibes.append('clean')
-            if 'simple' not in target_vibes:
-                target_vibes.append('simple')
+            if "clean" not in target_vibes:
+                target_vibes.append("clean")
+            if "simple" not in target_vibes:
+                target_vibes.append("simple")
         elif minimal_dial > 7:  # Maximal user
-            if 'layered' not in target_vibes:
-                target_vibes.append('layered')
-            if 'textured' not in target_vibes:
-                target_vibes.append('textured')
-        
-        targets['target_vibes'] = target_vibes
-    
+            if "layered" not in target_vibes:
+                target_vibes.append("layered")
+            if "textured" not in target_vibes:
+                target_vibes.append("textured")
+
+        targets["target_vibes"] = target_vibes
+
     # 3. QUIET/LOUD → Nudge palette (if not explicit color request)
-    quiet_loud_dial = style_dials.get('quiet_loud')
-    target_palette = targets.get('target_palette', [])
-    
+    quiet_loud_dial = style_dials.get("quiet_loud")
+    target_palette = targets.get("target_palette", [])
+
     # Only nudge when LLM chose generic palette (3+ colors = not explicit request)
     if quiet_loud_dial is not None and len(target_palette) >= 3:
         effective_loud = quiet_loud_dial
-        
+
         # Constrain by season if available
-        if color_palette and color_palette.get('season'):
-            season = color_palette['season']
+        if color_palette and color_palette.get("season"):
+            season = color_palette["season"]
             min_loud, max_loud = SEASON_LOUDNESS_RANGE.get(season, (0, 10))
             effective_loud = max(min_loud, min(max_loud, effective_loud))
-        
+
         if effective_loud < 4:  # Quiet user
             # Nudge toward muted: replace bold colors with neutral alternatives
             BOLD_TO_MUTED = {
-                'red': 'burgundy', 'blue': 'navy', 'green': 'olive',
-                'yellow': 'mustard', 'orange': 'rust', 'pink': 'blush',
-                'purple': 'plum',
+                "red": "burgundy",
+                "blue": "navy",
+                "green": "olive",
+                "yellow": "mustard",
+                "orange": "rust",
+                "pink": "blush",
+                "purple": "plum",
             }
             adjusted_palette = []
             for color in target_palette:
                 adjusted_palette.append(BOLD_TO_MUTED.get(color.lower(), color))
-            targets['target_palette'] = adjusted_palette
-        
+            targets["target_palette"] = adjusted_palette
+
         elif effective_loud > 7:  # Loud user
             # Nudge toward bold: replace muted colors with saturated alternatives
             MUTED_TO_BOLD = {
-                'beige': 'camel', 'gray': 'charcoal', 'navy': 'cobalt',
-                'olive': 'emerald', 'tan': 'rust', 'cream': 'white',
-                'blush': 'coral',
+                "beige": "camel",
+                "gray": "charcoal",
+                "navy": "cobalt",
+                "olive": "emerald",
+                "tan": "rust",
+                "cream": "white",
+                "blush": "coral",
             }
             adjusted_palette = []
             for color in target_palette:
                 adjusted_palette.append(MUTED_TO_BOLD.get(color.lower(), color))
-            targets['target_palette'] = adjusted_palette
-    
+            targets["target_palette"] = adjusted_palette
+
     # 4. CLASSIC/EXPERIMENTAL → Adjust vibes
-    classic_dial = style_dials.get('classic_experimental')
+    classic_dial = style_dials.get("classic_experimental")
     if classic_dial is not None:
-        target_vibes = targets.get('target_vibes', [])
-        
+        target_vibes = targets.get("target_vibes", [])
+
         if classic_dial < 4:  # Classic user
-            if 'classic' not in target_vibes:
-                target_vibes.append('classic')
-            if 'timeless' not in target_vibes:
-                target_vibes.append('timeless')
+            if "classic" not in target_vibes:
+                target_vibes.append("classic")
+            if "timeless" not in target_vibes:
+                target_vibes.append("timeless")
         elif classic_dial > 7:  # Experimental user
-            if 'modern' not in target_vibes:
-                target_vibes.append('modern')
-            if 'fashion-forward' not in target_vibes:
-                target_vibes.append('fashion-forward')
-        
-        targets['target_vibes'] = target_vibes
+            if "modern" not in target_vibes:
+                target_vibes.append("modern")
+            if "fashion-forward" not in target_vibes:
+                target_vibes.append("fashion-forward")
+
+        targets["target_vibes"] = target_vibes
 
     return targets
 
@@ -548,10 +552,8 @@ def adjust_targets_with_dials(
 # TASTE PROFILE SCORING (Phase 2.5 — Pinterest onboarding signals)
 # =============================================================================
 
-def score_taste_alignment(
-    item_semantic_data: Dict,
-    taste_profile: Dict
-) -> float:
+
+def score_taste_alignment(item_semantic_data: dict, taste_profile: dict) -> float:
     """
     Multiplier 0.85-1.15: how well an item aligns with the user's taste profile
     from Pinterest onboarding and uploaded reference images.
@@ -596,9 +598,9 @@ def score_taste_alignment(
     if not taste_profile:
         return 1.0
 
-    taste_colors = taste_profile.get('colors', [])
-    taste_vibes = taste_profile.get('vibes', [])
-    taste_formality = taste_profile.get('formality', {})
+    taste_colors = taste_profile.get("colors", [])
+    taste_vibes = taste_profile.get("vibes", [])
+    taste_formality = taste_profile.get("formality", {})
 
     # Nothing to score against
     if not taste_colors and not taste_vibes and not taste_formality:
@@ -607,10 +609,10 @@ def score_taste_alignment(
     adjustments = []
 
     # ── 1. COLOR MATCH ──────────────────────────────────────────────────────
-    item_color = item_semantic_data.get('color', '').lower().strip()
+    item_color = item_semantic_data.get("color", "").lower().strip()
     if item_color and taste_colors:
         # Extract taste color names, ranked by frequency
-        taste_color_names = [c['name'].lower().strip() for c in taste_colors if c.get('name')]
+        taste_color_names = [c["name"].lower().strip() for c in taste_colors if c.get("name")]
 
         # Top 3 = strong preference, rest = mild preference
         top_taste_colors = taste_color_names[:3]
@@ -645,23 +647,23 @@ def score_taste_alignment(
             adjustments.append(1.0)
 
     # ── 2. VIBE MATCH ───────────────────────────────────────────────────────
-    item_vibes_list = item_semantic_data.get('vibes', [])
+    item_vibes_list = item_semantic_data.get("vibes", [])
     item_vibes = set(v.lower().strip() for v in item_vibes_list)
 
     if item_vibes and taste_vibes:
-        taste_vibe_names = set(v['name'].lower().strip() for v in taste_vibes if v.get('name'))
+        taste_vibe_names = set(v["name"].lower().strip() for v in taste_vibes if v.get("name"))
 
         # Also check expanded vibe synonyms for fuzzy matching
         vibe_synonyms = {
-            'classic': {'classic', 'timeless', 'traditional', 'elegant'},
-            'casual': {'casual', 'relaxed', 'everyday', 'laid-back'},
-            'polished': {'polished', 'sophisticated', 'refined', 'put-together'},
-            'edgy': {'edgy', 'bold', 'streetwear', 'urban'},
-            'minimalist': {'minimalist', 'minimal', 'clean', 'simple'},
-            'bohemian': {'bohemian', 'boho', 'artsy', 'eclectic'},
-            'sporty': {'sporty', 'athletic', 'activewear'},
-            'cozy': {'cozy', 'comfortable', 'warm', 'soft'},
-            'romantic': {'romantic', 'feminine', 'soft', 'delicate'},
+            "classic": {"classic", "timeless", "traditional", "elegant"},
+            "casual": {"casual", "relaxed", "everyday", "laid-back"},
+            "polished": {"polished", "sophisticated", "refined", "put-together"},
+            "edgy": {"edgy", "bold", "streetwear", "urban"},
+            "minimalist": {"minimalist", "minimal", "clean", "simple"},
+            "bohemian": {"bohemian", "boho", "artsy", "eclectic"},
+            "sporty": {"sporty", "athletic", "activewear"},
+            "cozy": {"cozy", "comfortable", "warm", "soft"},
+            "romantic": {"romantic", "feminine", "soft", "delicate"},
         }
 
         # Expand taste vibes with synonyms
@@ -680,9 +682,9 @@ def score_taste_alignment(
         overlap_ratio = len(overlap) / max(1, len(taste_vibe_names))
 
         if overlap_ratio >= 0.5:
-            adjustments.append(1.10)   # Strong vibe alignment
+            adjustments.append(1.10)  # Strong vibe alignment
         elif overlap_ratio > 0:
-            adjustments.append(1.05)   # Partial vibe alignment
+            adjustments.append(1.05)  # Partial vibe alignment
         else:
             # No overlap — mild penalty only if taste vibes are specific (3+)
             if len(taste_vibe_names) >= 3:
@@ -691,12 +693,12 @@ def score_taste_alignment(
                 adjustments.append(1.0)
 
     # ── 3. FORMALITY FIT ────────────────────────────────────────────────────
-    item_formality = item_semantic_data.get('formality')
+    item_formality = item_semantic_data.get("formality")
     if item_formality is not None and taste_formality:
         try:
             item_f = int(item_formality)
-            f_min = int(taste_formality.get('min', 1))
-            f_max = int(taste_formality.get('max', 10))
+            f_min = int(taste_formality.get("min", 1))
+            f_max = int(taste_formality.get("max", 10))
 
             if f_min <= item_f <= f_max:
                 # Inside the user's comfort zone → boost

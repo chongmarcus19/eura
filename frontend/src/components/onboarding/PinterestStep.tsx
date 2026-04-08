@@ -1,24 +1,24 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator } from 'react-native';
-import { Image } from 'expo-image';
-import { ScrollView } from 'react-native';
-import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
-import * as pinterestService from '../../services/api/pinterest.service';
-import type { Board } from '../../services/api/pinterest.service';
-import { useTheme } from '../../theme/ThemeContext';
+import React, { useState, useEffect, useRef } from "react";
+import { View, Text, TouchableOpacity, ActivityIndicator } from "react-native";
+import { Image } from "expo-image";
+import { ScrollView } from "react-native";
+import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
+import * as pinterestService from "../../services/api/pinterest.service";
+import type { Board } from "../../services/api/pinterest.service";
+import { useTheme } from "../../theme/ThemeContext";
 
 interface PinterestStepProps {
   onComplete: () => void;
   onSkip: () => void;
 }
 
-type SubStep = 'connect' | 'boards';
+type SubStep = "connect" | "boards";
 
 const MAX_BOARDS = 5;
 
 export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
   const { colors } = useTheme();
-  const [subStep, setSubStep] = useState<SubStep>('connect');
+  const [subStep, setSubStep] = useState<SubStep>("connect");
   const [isConnecting, setIsConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,16 +44,16 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
     try {
       const status = await pinterestService.getPinterestStatus();
 
-      if (status.onboarding_completed || status.onboarding_status === 'scanning') {
+      if (status.onboarding_completed || status.onboarding_status === "scanning") {
         // Already done or scan in progress — proceed immediately
         onComplete();
         return;
       }
 
-      if (status.has_pinterest_data && status.onboarding_status === 'pending') {
+      if (status.has_pinterest_data && status.onboarding_status === "pending") {
         // Connected but hasn't started scan — go to board selection
         await loadBoards();
-        setSubStep('boards');
+        setSubStep("boards");
       }
     } catch {
       // Not connected, start from connect step
@@ -71,7 +71,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
       // We poll status to detect when callback has stored the token.
       waitForConnection();
     } catch (err: any) {
-      setError(err.message || 'Failed to connect. Please try again.');
+      setError(err.message || "Failed to connect. Please try again.");
       setIsConnecting(false);
     }
   };
@@ -85,7 +85,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
           if (connectionPollRef.current) clearInterval(connectionPollRef.current);
           setIsConnecting(false);
           await loadBoards();
-          setSubStep('boards');
+          setSubStep("boards");
         }
       } catch {
         // keep polling
@@ -116,7 +116,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
       }
       setSelectedBoardIds(preSelected);
     } catch (err: any) {
-      setError(err.message || 'Failed to load boards.');
+      setError(err.message || "Failed to load boards.");
     } finally {
       setLoadingBoards(false);
     }
@@ -143,7 +143,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
       // Scan runs in background (202) — proceed immediately, don't wait
       onComplete();
     } catch (err: any) {
-      setError(err.message || 'Failed to start scan.');
+      setError(err.message || "Failed to start scan.");
     }
   };
 
@@ -152,7 +152,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
   // ═══════════════════════════════════════════════════════════════
 
   // ── Step: Connect ─────────────────────────────────────────────
-  if (subStep === 'connect') {
+  if (subStep === "connect") {
     return (
       <ScrollView className="flex-1 px-6 pt-8" contentContainerStyle={{ flexGrow: 1 }}>
         <Animated.View entering={FadeIn.duration(500)}>
@@ -170,8 +170,13 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
               className="rounded-2xl p-6 items-center mb-6"
               style={{ backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
             >
-              <View className="w-16 h-16 rounded-full items-center justify-center mb-4" style={{ backgroundColor: 'rgba(230, 0, 35, 0.1)' }}>
-                <Text className="text-2xl font-bold" style={{ color: '#E60023' }}>P</Text>
+              <View
+                className="w-16 h-16 rounded-full items-center justify-center mb-4"
+                style={{ backgroundColor: "rgba(230, 0, 35, 0.1)" }}
+              >
+                <Text className="text-2xl font-bold" style={{ color: "#E60023" }}>
+                  P
+                </Text>
               </View>
               {isConnecting ? (
                 <ActivityIndicator color="#E60023" />
@@ -180,7 +185,10 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
                   <Text style={{ color: colors.foreground }} className="text-lg font-semibold mb-1">
                     Connect Pinterest
                   </Text>
-                  <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-sm text-center">
+                  <Text
+                    style={{ color: colors.mutedForeground, opacity: 0.6 }}
+                    className="text-sm text-center"
+                  >
                     We'll analyze your style from your saved pins
                   </Text>
                 </>
@@ -194,12 +202,17 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
             </View>
           )}
 
-          <Text style={{ color: colors.mutedForeground, opacity: 0.5 }} className="text-sm text-center mb-4">
+          <Text
+            style={{ color: colors.mutedForeground, opacity: 0.5 }}
+            className="text-sm text-center mb-4"
+          >
             You can always connect later in your Profile
           </Text>
 
           <TouchableOpacity onPress={onSkip}>
-            <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-center">Skip for now</Text>
+            <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-center">
+              Skip for now
+            </Text>
           </TouchableOpacity>
         </Animated.View>
       </ScrollView>
@@ -207,7 +220,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
   }
 
   // ── Step: Board Selection ─────────────────────────────────────
-  if (subStep === 'boards') {
+  if (subStep === "boards") {
     return (
       <ScrollView className="flex-1 px-6 pt-8" contentContainerStyle={{ flexGrow: 1 }}>
         <Animated.View entering={FadeIn.duration(500)}>
@@ -221,15 +234,25 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
           {loadingBoards ? (
             <View className="items-center py-12">
               <ActivityIndicator color={colors.primary} size="large" />
-              <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-sm mt-3">Loading your boards...</Text>
+              <Text
+                style={{ color: colors.mutedForeground, opacity: 0.6 }}
+                className="text-sm mt-3"
+              >
+                Loading your boards...
+              </Text>
             </View>
           ) : boards.length === 0 ? (
             <View className="items-center py-12">
-              <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base text-center mb-4">
+              <Text
+                style={{ color: colors.mutedForeground, opacity: 0.7 }}
+                className="text-base text-center mb-4"
+              >
                 No boards found on your Pinterest account.
               </Text>
               <TouchableOpacity onPress={onSkip}>
-                <Text style={{ color: colors.primary }} className="font-medium">Skip this step</Text>
+                <Text style={{ color: colors.primary }} className="font-medium">
+                  Skip this step
+                </Text>
               </TouchableOpacity>
             </View>
           ) : (
@@ -243,23 +266,42 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
                       key={board.id}
                       onPress={() => toggleBoard(board.id)}
                       className="w-[48%] mb-3 rounded-2xl overflow-hidden"
-                      style={{ borderWidth: 2, borderColor: isSelected ? colors.primary : colors.border }}
+                      style={{
+                        borderWidth: 2,
+                        borderColor: isSelected ? colors.primary : colors.border,
+                      }}
                     >
                       {/* Cover image or placeholder */}
-                      <View className="h-24 items-center justify-center" style={{ backgroundColor: colors.secondary }}>
+                      <View
+                        className="h-24 items-center justify-center"
+                        style={{ backgroundColor: colors.secondary }}
+                      >
                         {board.cover_image_url ? (
                           <Image
                             source={{ uri: board.cover_image_url }}
-                            style={{ width: '100%', height: '100%' }}
+                            style={{ width: "100%", height: "100%" }}
                             contentFit="cover"
                           />
                         ) : (
-                          <Text style={{ color: colors.mutedForeground, opacity: 0.2 }} className="text-3xl">P</Text>
+                          <Text
+                            style={{ color: colors.mutedForeground, opacity: 0.2 }}
+                            className="text-3xl"
+                          >
+                            P
+                          </Text>
                         )}
                         {/* Selection checkmark */}
                         {isSelected && (
-                          <View className="absolute top-2 right-2 w-6 h-6 rounded-full items-center justify-center" style={{ backgroundColor: colors.primary }}>
-                            <Text className="text-xs font-bold" style={{ color: colors.primaryForeground }}>&#10003;</Text>
+                          <View
+                            className="absolute top-2 right-2 w-6 h-6 rounded-full items-center justify-center"
+                            style={{ backgroundColor: colors.primary }}
+                          >
+                            <Text
+                              className="text-xs font-bold"
+                              style={{ color: colors.primaryForeground }}
+                            >
+                              &#10003;
+                            </Text>
                           </View>
                         )}
                       </View>
@@ -271,7 +313,10 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
                         >
                           {board.name}
                         </Text>
-                        <Text style={{ color: colors.mutedForeground, opacity: 0.5 }} className="text-xs">
+                        <Text
+                          style={{ color: colors.mutedForeground, opacity: 0.5 }}
+                          className="text-xs"
+                        >
                           {board.pin_count} pins
                         </Text>
                       </View>
@@ -291,15 +336,27 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
                 onPress={handleStartScan}
                 disabled={selectedBoardIds.size === 0}
                 className="rounded-full h-12 w-full items-center justify-center mb-4"
-                style={{ backgroundColor: colors.primary, opacity: selectedBoardIds.size > 0 ? 1 : 0.4 }}
+                style={{
+                  backgroundColor: colors.primary,
+                  opacity: selectedBoardIds.size > 0 ? 1 : 0.4,
+                }}
               >
-                <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">
-                  Continue with {selectedBoardIds.size} board{selectedBoardIds.size !== 1 ? 's' : ''}
+                <Text
+                  style={{ color: colors.primaryForeground }}
+                  className="font-semibold text-base"
+                >
+                  Continue with {selectedBoardIds.size} board
+                  {selectedBoardIds.size !== 1 ? "s" : ""}
                 </Text>
               </TouchableOpacity>
 
               <TouchableOpacity onPress={onSkip}>
-                <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-center mb-4">Skip for now</Text>
+                <Text
+                  style={{ color: colors.mutedForeground, opacity: 0.6 }}
+                  className="text-center mb-4"
+                >
+                  Skip for now
+                </Text>
               </TouchableOpacity>
             </>
           )}

@@ -8,11 +8,11 @@ Tests cover:
 - _handle_check_schedule: single day found, single day empty, week view
 """
 
-import sys
-from pathlib import Path
-from datetime import date, timedelta
-from unittest.mock import patch, MagicMock, AsyncMock
 import asyncio
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 # Add backend to path
 backend_path = Path(__file__).parent.parent
@@ -24,10 +24,12 @@ sys.path.insert(0, str(backend_path))
 # instance methods without needing a real DB / user.
 # ---------------------------------------------------------------------------
 
+
 def _make_controller():
     """Return a MiraController whose __init__ is bypassed."""
     with patch("controller.mira_controller.MiraController.__init__", return_value=None):
         from controller.mira_controller import MiraController
+
         ctrl = MiraController()  # __init__ is a no-op
     return ctrl
 
@@ -35,6 +37,7 @@ def _make_controller():
 # ============================================
 # _parse_natural_date tests
 # ============================================
+
 
 def test_parse_natural_date_saturday():
     """'Saturday' returns the next Saturday from today."""
@@ -114,6 +117,7 @@ def test_parse_natural_date_iso():
 # _detect_multi_outfit_count tests
 # ============================================
 
+
 def test_detect_multi_outfit_count_explicit_number():
     """'give me 3 options' returns 3."""
     ctrl = _make_controller()
@@ -166,6 +170,7 @@ def test_detect_multi_outfit_count_one():
 # _handle_schedule_outfit tests
 # ============================================
 
+
 def _make_controller_with_state(**overrides):
     """Build a controller with mocked state for handler tests."""
     ctrl = _make_controller()
@@ -174,7 +179,7 @@ def _make_controller_with_state(**overrides):
 
     # Mock state
     state = MagicMock()
-    state.last_suggested_outfit = overrides.get("outfit", None)
+    state.last_suggested_outfit = overrides.get("outfit")
     ctrl.state = state
 
     return ctrl
@@ -183,31 +188,25 @@ def _make_controller_with_state(**overrides):
 def test_schedule_outfit_no_outfit():
     """No active outfit returns prompt to create one."""
     ctrl = _make_controller_with_state(outfit=None)
-    result = asyncio.get_event_loop().run_until_complete(
-        ctrl._handle_schedule_outfit({}, "save this for Saturday", {})
-    )
-    assert result['data'] is None
-    assert "don't have an outfit" in result['response']
+    result = asyncio.get_event_loop().run_until_complete(ctrl._handle_schedule_outfit({}, "save this for Saturday", {}))
+    assert result["data"] is None
+    assert "don't have an outfit" in result["response"]
 
 
 def test_schedule_outfit_no_outfit_id():
     """Outfit without outfit_id returns prompt to save first."""
     ctrl = _make_controller_with_state(outfit={"items": []})
-    result = asyncio.get_event_loop().run_until_complete(
-        ctrl._handle_schedule_outfit({}, "save this for Saturday", {})
-    )
-    assert result['data'] is None
-    assert "saved yet" in result['response']
+    result = asyncio.get_event_loop().run_until_complete(ctrl._handle_schedule_outfit({}, "save this for Saturday", {}))
+    assert result["data"] is None
+    assert "saved yet" in result["response"]
 
 
 def test_schedule_outfit_no_date():
     """No parseable date returns prompt asking for date."""
     ctrl = _make_controller_with_state(outfit={"outfit_id": "abc", "items": []})
-    result = asyncio.get_event_loop().run_until_complete(
-        ctrl._handle_schedule_outfit({}, "save this", {})
-    )
-    assert result['data'] == {'awaiting': 'schedule_date'}
-    assert "What date" in result['response']
+    result = asyncio.get_event_loop().run_until_complete(ctrl._handle_schedule_outfit({}, "save this", {}))
+    assert result["data"] == {"awaiting": "schedule_date"}
+    assert "What date" in result["response"]
 
 
 @patch("api.models.ScheduledOutfitModel")
@@ -219,13 +218,11 @@ def test_schedule_outfit_success(mock_model_cls):
 
     ctrl = _make_controller_with_state(outfit={"outfit_id": "abc-123", "items": []})
     result = asyncio.get_event_loop().run_until_complete(
-        ctrl._handle_schedule_outfit(
-            {"schedule_date": "Saturday"}, "save this for Saturday", {}
-        )
+        ctrl._handle_schedule_outfit({"schedule_date": "Saturday"}, "save this for Saturday", {})
     )
-    assert result['data'] is not None
-    assert "scheduled" in result['data'] or "date" in result['data']
-    assert "Done" in result['response'] or "saved" in result['response']
+    assert result["data"] is not None
+    assert "scheduled" in result["data"] or "date" in result["data"]
+    assert "Done" in result["response"] or "saved" in result["response"]
     mock_instance.schedule_outfit.assert_called_once()
 
 
@@ -238,17 +235,16 @@ def test_schedule_outfit_model_failure(mock_model_cls):
 
     ctrl = _make_controller_with_state(outfit={"outfit_id": "abc-123", "items": []})
     result = asyncio.get_event_loop().run_until_complete(
-        ctrl._handle_schedule_outfit(
-            {"schedule_date": "Saturday"}, "save this for Saturday", {}
-        )
+        ctrl._handle_schedule_outfit({"schedule_date": "Saturday"}, "save this for Saturday", {})
     )
-    assert result['data'] is None
-    assert "couldn't" in result['response'].lower() or "try again" in result['response'].lower()
+    assert result["data"] is None
+    assert "couldn't" in result["response"].lower() or "try again" in result["response"].lower()
 
 
 # ============================================
 # _handle_check_schedule tests
 # ============================================
+
 
 @patch("api.models.ScheduledOutfitModel")
 def test_check_schedule_single_day_found(mock_model_cls):
@@ -261,13 +257,11 @@ def test_check_schedule_single_day_found(mock_model_cls):
 
     ctrl = _make_controller_with_state()
     result = asyncio.get_event_loop().run_until_complete(
-        ctrl._handle_check_schedule(
-            {"schedule_date": "Tuesday"}, "what am I wearing Tuesday?", {}
-        )
+        ctrl._handle_check_schedule({"schedule_date": "Tuesday"}, "what am I wearing Tuesday?", {})
     )
-    assert result['data'] is not None
-    assert "scheduled_outfits" in result['data']
-    assert len(result['data']['scheduled_outfits']) == 1
+    assert result["data"] is not None
+    assert "scheduled_outfits" in result["data"]
+    assert len(result["data"]["scheduled_outfits"]) == 1
 
 
 @patch("api.models.ScheduledOutfitModel")
@@ -279,12 +273,10 @@ def test_check_schedule_single_day_empty(mock_model_cls):
 
     ctrl = _make_controller_with_state()
     result = asyncio.get_event_loop().run_until_complete(
-        ctrl._handle_check_schedule(
-            {"schedule_date": "Friday"}, "what am I wearing Friday?", {}
-        )
+        ctrl._handle_check_schedule({"schedule_date": "Friday"}, "what am I wearing Friday?", {})
     )
-    assert result['data'] is None
-    assert "Nothing scheduled" in result['response'] or "nothing" in result['response'].lower()
+    assert result["data"] is None
+    assert "Nothing scheduled" in result["response"] or "nothing" in result["response"].lower()
 
 
 @patch("api.models.ScheduledOutfitModel")
@@ -298,9 +290,7 @@ def test_check_schedule_week_view(mock_model_cls):
     mock_model_cls.return_value = mock_instance
 
     ctrl = _make_controller_with_state()
-    result = asyncio.get_event_loop().run_until_complete(
-        ctrl._handle_check_schedule({}, "show me my week", {})
-    )
-    assert result['data'] is not None
-    assert "scheduled_outfits" in result['data']
-    assert "2" in result['response']
+    result = asyncio.get_event_loop().run_until_complete(ctrl._handle_check_schedule({}, "show me my week", {}))
+    assert result["data"] is not None
+    assert "scheduled_outfits" in result["data"]
+    assert "2" in result["response"]

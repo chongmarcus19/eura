@@ -1,12 +1,12 @@
-import React from 'react';
-import { View, TouchableOpacity, Text } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
-import { ArrowLeft } from 'lucide-react-native';
-import { useTheme } from '../theme/ThemeContext';
-import { ColorPaletteStep } from '../components/onboarding/ColorPaletteStep';
-import type { ColorAnalysisResponse } from '../services/api/types';
-import { onboardingService } from '../services/api/onboarding.service';
+import React from "react";
+import { View, TouchableOpacity, Text } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useNavigation } from "@react-navigation/native";
+import { ArrowLeft } from "lucide-react-native";
+import { useTheme } from "../theme/ThemeContext";
+import { ColorPaletteStep } from "../components/onboarding/ColorPaletteStep";
+import type { ColorAnalysisResponse } from "../services/api/types";
+import { onboardingService } from "../services/api/onboarding.service";
 
 export function ColorPaletteScreen() {
   const { colors } = useTheme();
@@ -22,7 +22,7 @@ export function ColorPaletteScreen() {
         undertone: result.undertone ?? null,
       });
     } catch (error) {
-      console.error('[ColorPaletteScreen] Failed to save palette:', error);
+      console.error("[ColorPaletteScreen] Failed to save palette:", error);
     }
     navigation.goBack();
   };
@@ -55,10 +55,7 @@ export function ColorPaletteScreen() {
         </View>
 
         {/* Reuse onboarding color palette flow */}
-        <ColorPaletteStep
-          onComplete={handleComplete}
-          onManualSelect={handleSkip}
-        />
+        <ColorPaletteStep onComplete={handleComplete} onManualSelect={handleSkip} />
       </SafeAreaView>
     </View>
   );

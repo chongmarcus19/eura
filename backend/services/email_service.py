@@ -3,9 +3,8 @@ Email service for Eura/Mira backend.
 Uses SendGrid for transactional email (password resets, notifications).
 """
 
-import os
 import logging
-from typing import Optional
+import os
 
 logger = logging.getLogger(__name__)
 
@@ -23,13 +22,14 @@ def _get_client():
         return None
     try:
         from sendgrid import SendGridAPIClient
+
         return SendGridAPIClient(SENDGRID_API_KEY)
     except ImportError:
         logger.warning("sendgrid package not installed")
         return None
 
 
-def send_password_reset_email(to_email: str, reset_token: str, user_name: Optional[str] = None) -> bool:
+def send_password_reset_email(to_email: str, reset_token: str, user_name: str | None = None) -> bool:
     """
     Send a password reset email with the reset token/link.
 
@@ -72,6 +72,7 @@ This link expires in 24 hours. If you didn't request this, ignore this email.
 
     try:
         from sendgrid.helpers.mail import Mail
+
         message = Mail(
             from_email=FROM_EMAIL,
             to_emails=to_email,

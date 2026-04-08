@@ -4,7 +4,7 @@
  * Uses 24-hour cooldown from last snap.
  */
 
-import { http } from './client';
+import { http } from "./client";
 
 export interface DailySnapStatus {
   canSnap: boolean;
@@ -22,12 +22,12 @@ export interface DailySnapResult {
  * Check if 24h have passed since last snap and get streak
  */
 export async function getDailySnapStatus(): Promise<DailySnapStatus> {
-  return http.get<DailySnapStatus>('/daily-snaps/status');
+  return http.get<DailySnapStatus>("/daily-snaps/status");
 }
 
 /**
  * Log a daily snap (call after user submits their photo)
  */
 export async function logDailySnap(): Promise<DailySnapResult> {
-  return http.post<DailySnapResult>('/daily-snaps');
+  return http.post<DailySnapResult>("/daily-snaps");
 }

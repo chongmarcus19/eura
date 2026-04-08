@@ -7,26 +7,26 @@ intent routing, error propagation, and message bank coverage.
 """
 
 import asyncio
-import sys
 import os
+import sys
 import time
 
 # Add backend to path for imports
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from controller.eura_persona import (
-    get_progress_message,
-    _last_message_index,
-    _PROGRESS_MESSAGES,
-    _MID_PROGRESS_MESSAGES,
     _EXTENDED_PROGRESS_MESSAGES,
+    _MID_PROGRESS_MESSAGES,
+    _PROGRESS_MESSAGES,
+    _last_message_index,
+    get_progress_message,
 )
-
 
 # ---------------------------------------------------------------------------
 # Standalone run_with_progress (mirrors agent.py 3-tier implementation)
 # Uses a list to capture "spoken" messages instead of real TTS.
 # ---------------------------------------------------------------------------
+
 
 def make_run_with_progress(spoken_messages: list):
     """
@@ -63,7 +63,7 @@ def make_run_with_progress(spoken_messages: list):
             try:
                 await asyncio.wait_for(done.wait(), timeout=3.0)
                 return
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
             # 1s guard before tier 2
@@ -71,7 +71,7 @@ def make_run_with_progress(spoken_messages: list):
                 try:
                     await asyncio.wait_for(done.wait(), timeout=1.0)
                     return
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
 
             if not done.is_set():
@@ -82,7 +82,7 @@ def make_run_with_progress(spoken_messages: list):
             try:
                 await asyncio.wait_for(done.wait(), timeout=3.0)
                 return
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
             # 1s guard before tier 3
@@ -90,7 +90,7 @@ def make_run_with_progress(spoken_messages: list):
                 try:
                     await asyncio.wait_for(done.wait(), timeout=1.0)
                     return
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
 
             if not done.is_set():
@@ -114,6 +114,7 @@ def make_run_with_progress(spoken_messages: list):
 # ---------------------------------------------------------------------------
 # Test helpers
 # ---------------------------------------------------------------------------
+
 
 async def fast_operation():
     """Simulates a fast operation (<400ms) — e.g. simple chat response."""
@@ -238,8 +239,7 @@ async def test_guard_skips_tier2():
     assert result == "guard_edge_result"
     # Should get tier 1 only — result arrives during the 1s guard before tier 2
     assert len(spoken) == 1, (
-        f"Expected 1 message (tier 2 should be skipped by guard), "
-        f"got {len(spoken)}: {[m['text'] for m in spoken]}"
+        f"Expected 1 message (tier 2 should be skipped by guard), got {len(spoken)}: {[m['text'] for m in spoken]}"
     )
 
 
@@ -316,9 +316,7 @@ def test_anti_repetition():
         msg = get_progress_message("default", extended=False)
         messages.append(msg)
 
-    consecutive_repeats = sum(
-        1 for i in range(1, len(messages)) if messages[i] == messages[i - 1]
-    )
+    consecutive_repeats = sum(1 for i in range(1, len(messages)) if messages[i] == messages[i - 1])
     assert consecutive_repeats == 0, f"Found {consecutive_repeats} consecutive repeats"
 
     unique = set(messages)
@@ -376,6 +374,7 @@ async def test_concurrent_safety():
 # ---------------------------------------------------------------------------
 # Standalone runner (for manual execution outside pytest)
 # ---------------------------------------------------------------------------
+
 
 async def run_all_tests():
     print("=" * 60)

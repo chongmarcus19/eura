@@ -3,7 +3,7 @@
  * Handles photo quality grading before closet addition
  */
 
-import { http } from './client';
+import { http } from "./client";
 
 export interface PhotoGradeMetric {
   name: string;
@@ -23,7 +23,7 @@ export interface PhotoGradeResponse {
  * Grade a photo for quality (blur, lighting, resolution)
  */
 export async function gradePhoto(imageBase64: string): Promise<PhotoGradeResponse> {
-  return http.post<PhotoGradeResponse>('/api/v1/photo-grading/grade', { image: imageBase64 });
+  return http.post<PhotoGradeResponse>("/api/v1/photo-grading/grade", { image: imageBase64 });
 }
 
 export const photoGradingService = {

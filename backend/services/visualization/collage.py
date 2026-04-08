@@ -18,7 +18,6 @@ regardless of source aspect ratio.
 
 import io
 import logging
-from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, ImageFilter
 
@@ -27,7 +26,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Category -> Zone mapping
 # ---------------------------------------------------------------------------
-CATEGORY_ZONE_MAP: Dict[str, str] = {
+CATEGORY_ZONE_MAP: dict[str, str] = {
     # Canonical
     "top": "TOP",
     "pants": "BOTTOM",
@@ -43,11 +42,11 @@ CATEGORY_ZONE_MAP: Dict[str, str] = {
 }
 
 # Subcategories that override zone (accessories → HAT)
-SUBCATEGORY_ZONE_OVERRIDE: Dict[str, str] = {
+SUBCATEGORY_ZONE_OVERRIDE: dict[str, str] = {
     "hat": "HAT",
     "cap": "HAT",
     "beanie": "HAT",
-    "bag": "BAG",          # accessories with subcategory=bag → footer
+    "bag": "BAG",  # accessories with subcategory=bag → footer
     "backpack": "BAG",
     "purse": "BAG",
     "tote": "BAG",
@@ -68,8 +67,8 @@ OUTER_WIDTH_FRAC = 0.52
 FEET_WIDTH_FRAC = 0.22
 BAG_WIDTH_FRAC = 0.20
 HAT_WIDTH_FRAC = 0.18
-SIDE_ACCENT_WIDTH_FRAC = 0.13   # Small — jewelry/watches are detail items
-SIDE_ACCENT_ITEM_MAX_H = 0.10   # Each side accent item max 10% canvas height
+SIDE_ACCENT_WIDTH_FRAC = 0.13  # Small — jewelry/watches are detail items
+SIDE_ACCENT_ITEM_MAX_H = 0.10  # Each side accent item max 10% canvas height
 
 TOP_MAX_HEIGHT_FRAC = 0.36
 BOTTOM_MAX_HEIGHT_FRAC = 0.48
@@ -83,18 +82,18 @@ SHORTS_WIDTH_MULTIPLIER = 0.78
 SHORTS_CATEGORIES = frozenset({"shorts"})
 SHORTS_ASPECT_THRESHOLD = 0.85
 
-GAP_BODY_PX = 5              # Top ↔ bottom (tight — core outfit)
-GAP_FEET_PX = 5              # Bottom ↔ shoes
-GAP_HAT_PX = 2               # Hat ↔ top (tight — hat "belongs" to outfit)
+GAP_BODY_PX = 5  # Top ↔ bottom (tight — core outfit)
+GAP_FEET_PX = 5  # Bottom ↔ shoes
+GAP_HAT_PX = 2  # Hat ↔ top (tight — hat "belongs" to outfit)
 SIDE_BY_SIDE_SPACING = 10
-SIDE_ACCENT_GAP = 15          # Gap between stacked side accent items
+SIDE_ACCENT_GAP = 15  # Gap between stacked side accent items
 
 CANVAS_BG = (250, 250, 248, 255)
 
 OUTER_X_CENTER = 0.43
 FEET_X_CENTER = 0.47
-BAG_X_CENTER = 0.72           # Footer bag position (right of shoes)
-SIDE_ACCENT_X_CENTER = 0.82   # Right-side column position
+BAG_X_CENTER = 0.72  # Footer bag position (right of shoes)
+SIDE_ACCENT_X_CENTER = 0.82  # Right-side column position
 
 MAX_SIDE_ACCENTS = 3
 MAX_FOOTER_BAGS = 1
@@ -104,9 +103,10 @@ MAX_FOOTER_BAGS = 1
 # Public API
 # ---------------------------------------------------------------------------
 
+
 def generate_collage(
-    items: List[Dict],
-    canvas_size: Tuple[int, int] = (900, 1200),
+    items: list[dict],
+    canvas_size: tuple[int, int] = (900, 1200),
     shadow_enabled: bool = True,
     shadow_opacity: float = 0.15,
 ) -> bytes:
@@ -114,7 +114,7 @@ def generate_collage(
     canvas = Image.new("RGBA", (cw, ch), CANVAS_BG)
 
     # -- Categorise items into zone buckets -----------------------------------
-    zone_buckets: Dict[str, List[Dict]] = {z: [] for z in PASTE_ORDER}
+    zone_buckets: dict[str, list[dict]] = {z: [] for z in PASTE_ORDER}
 
     for item in items:
         img_bytes = item.get("image_data")
@@ -146,11 +146,13 @@ def generate_collage(
             logger.error("Failed to open image for item %s: %s", item.get("item_id", "?"), e)
             continue
 
-        zone_buckets[zone].append({
-            "img": img,
-            "category": cat,
-            "layer_position": lp,
-        })
+        zone_buckets[zone].append(
+            {
+                "img": img,
+                "category": cat,
+                "layer_position": lp,
+            }
+        )
 
     # Sort for determinism
     for zone in zone_buckets:
@@ -204,10 +206,7 @@ def generate_collage(
 
     body_width = anchor_width
     if zone_buckets["TOP"] and zone_buckets["BOTTOM"]:
-        bottom_achievable = min(
-            _achievable_width(e["img"], anchor_width, bottom_max_h)
-            for e in zone_buckets["BOTTOM"]
-        )
+        bottom_achievable = min(_achievable_width(e["img"], anchor_width, bottom_max_h) for e in zone_buckets["BOTTOM"])
         ratio = bottom_achievable / anchor_width if anchor_width > 0 else 1.0
         if ratio >= CROSS_ZONE_MIN_RATIO:
             body_width = anchor_width
@@ -220,8 +219,11 @@ def generate_collage(
     # -- Body-column height compression ----------------------------------------
     # Only vertical body zones need compression; SIDE_ACCENT floats to the side.
     ZONE_HEIGHT_FRAC = {
-        "HAT": 0.12, "TOP": TOP_MAX_HEIGHT_FRAC, "BOTTOM": BOTTOM_MAX_HEIGHT_FRAC,
-        "FULL": FULL_MAX_HEIGHT_FRAC, "FEET": 0.18,
+        "HAT": 0.12,
+        "TOP": TOP_MAX_HEIGHT_FRAC,
+        "BOTTOM": BOTTOM_MAX_HEIGHT_FRAC,
+        "FULL": FULL_MAX_HEIGHT_FRAC,
+        "FEET": 0.18,
     }
     active_body_zones = [z for z in ("HAT", "TOP", "FULL", "BOTTOM", "FEET") if zone_buckets[z]]
     total_frac = sum(ZONE_HEIGHT_FRAC[z] for z in active_body_zones)
@@ -233,25 +235,26 @@ def generate_collage(
     compress = 1.0
     if total_frac > available_frac:
         compress = available_frac / total_frac
-        logger.info("Compressing body zone heights by %.2f (%.0f%% -> %.0f%%)",
-                     compress, total_frac * 100, available_frac * 100)
+        logger.info(
+            "Compressing body zone heights by %.2f (%.0f%% -> %.0f%%)", compress, total_frac * 100, available_frac * 100
+        )
 
     top_max_h = int(ch * TOP_MAX_HEIGHT_FRAC * compress)
     bottom_max_h = int(ch * BOTTOM_MAX_HEIGHT_FRAC * compress)
 
     ZONE_SIZING = {
-        "HAT":          (int(cw * HAT_WIDTH_FRAC),          int(ch * 0.12 * compress)),
-        "TOP":          (body_width,                        top_max_h),
-        "BOTTOM":       (body_width,                        bottom_max_h),
-        "FULL":         (int(cw * FULL_WIDTH_FRAC),         int(ch * FULL_MAX_HEIGHT_FRAC * compress)),
-        "OUTER":        (int(cw * OUTER_WIDTH_FRAC),        top_max_h),
-        "FEET":         (int(cw * FEET_WIDTH_FRAC),         int(ch * 0.18 * compress)),
-        "BAG":          (int(cw * BAG_WIDTH_FRAC),          int(ch * 0.15 * compress)),
-        "SIDE_ACCENT":  (int(cw * SIDE_ACCENT_WIDTH_FRAC), int(ch * SIDE_ACCENT_ITEM_MAX_H)),
+        "HAT": (int(cw * HAT_WIDTH_FRAC), int(ch * 0.12 * compress)),
+        "TOP": (body_width, top_max_h),
+        "BOTTOM": (body_width, bottom_max_h),
+        "FULL": (int(cw * FULL_WIDTH_FRAC), int(ch * FULL_MAX_HEIGHT_FRAC * compress)),
+        "OUTER": (int(cw * OUTER_WIDTH_FRAC), top_max_h),
+        "FEET": (int(cw * FEET_WIDTH_FRAC), int(ch * 0.18 * compress)),
+        "BAG": (int(cw * BAG_WIDTH_FRAC), int(ch * 0.15 * compress)),
+        "SIDE_ACCENT": (int(cw * SIDE_ACCENT_WIDTH_FRAC), int(ch * SIDE_ACCENT_ITEM_MAX_H)),
     }
 
     # -- Render each zone -----------------------------------------------------
-    rendered: Dict[str, List[Image.Image]] = {}
+    rendered: dict[str, list[Image.Image]] = {}
 
     for zone_name in PASTE_ORDER:
         entries = zone_buckets[zone_name]
@@ -332,8 +335,7 @@ def generate_collage(
     # 1) OUTER behind everything
     if "OUTER" in rendered and "TOP" in zone_cy:
         for img in rendered["OUTER"]:
-            _paste_centered(canvas, img, int(cw * OUTER_X_CENTER), zone_cy["TOP"],
-                            has_shadow=shadow_enabled)
+            _paste_centered(canvas, img, int(cw * OUTER_X_CENTER), zone_cy["TOP"], has_shadow=shadow_enabled)
 
     # 2) Main body items
     for zone_name, img, cx, cy in paste_cmds:
@@ -344,8 +346,7 @@ def generate_collage(
         ref_zone = "FEET" if "FEET" in zone_cy else ("BOTTOM" if "BOTTOM" in zone_cy else None)
         if ref_zone:
             for img in rendered["BAG"]:
-                _paste_centered(canvas, img, int(cw * BAG_X_CENTER), zone_cy[ref_zone],
-                                has_shadow=shadow_enabled)
+                _paste_centered(canvas, img, int(cw * BAG_X_CENTER), zone_cy[ref_zone], has_shadow=shadow_enabled)
 
     # 4) SIDE_ACCENT: right column alongside body (TOP→BOTTOM span)
     if "SIDE_ACCENT" in rendered:
@@ -356,8 +357,7 @@ def generate_collage(
         body_mid_y = (body_top_cy + body_bot_cy) // 2
 
         # Stack accent items vertically, centered on body midpoint
-        total_accent_h = (sum(img.height for img in accent_imgs)
-                          + SIDE_ACCENT_GAP * (len(accent_imgs) - 1))
+        total_accent_h = sum(img.height for img in accent_imgs) + SIDE_ACCENT_GAP * (len(accent_imgs) - 1)
         y_start = body_mid_y - total_accent_h // 2
         accent_cx = int(cw * SIDE_ACCENT_X_CENTER)
 
@@ -372,6 +372,7 @@ def generate_collage(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def autocrop_transparent(image: Image.Image, padding: int = 5) -> Image.Image:
     """Trim transparent borders to content bounding box + padding."""
@@ -436,7 +437,7 @@ def resize_and_center(
 
 def add_drop_shadow(
     image: Image.Image,
-    offset: Tuple[int, int] = (4, 4),
+    offset: tuple[int, int] = (4, 4),
     blur_radius: int = 8,
     opacity: float = 0.15,
 ) -> Image.Image:
@@ -460,9 +461,7 @@ def add_drop_shadow(
     return shadow
 
 
-def _shadow_expand(
-    offset: Tuple[int, int] = (4, 4), blur_radius: int = 8
-) -> int:
+def _shadow_expand(offset: tuple[int, int] = (4, 4), blur_radius: int = 8) -> int:
     """Return the padding added per side by add_drop_shadow."""
     return blur_radius * 2 + max(abs(offset[0]), abs(offset[1]))
 
@@ -506,8 +505,8 @@ COMPACT_PASTE_ORDER = ["BOTTOM", "FULL", "TOP", "OUTER", "FEET", "BAG", "HAT", "
 
 
 def generate_compact_collage(
-    items: List[Dict],
-    canvas_size: Tuple[int, int] = (500, 500),
+    items: list[dict],
+    canvas_size: tuple[int, int] = (500, 500),
     shadow_enabled: bool = True,
     shadow_opacity: float = 0.12,
 ) -> bytes:
@@ -603,8 +602,8 @@ def generate_compact_collage(
     if zone_buckets["SIDE_ACCENT"]:
         # Place up to 2 small accent items in open corners
         accent_positions = [
-            (0.15, 0.18),   # top-left
-            (0.85, 0.55),   # mid-right
+            (0.15, 0.18),  # top-left
+            (0.85, 0.55),  # mid-right
         ]
         for i, entry in enumerate(zone_buckets["SIDE_ACCENT"][:2]):
             img = entry["img"]
@@ -616,8 +615,8 @@ def generate_compact_collage(
 
 
 def generate_compact_collage_b(
-    items: List[Dict],
-    canvas_size: Tuple[int, int] = (500, 500),
+    items: list[dict],
+    canvas_size: tuple[int, int] = (500, 500),
     shadow_enabled: bool = True,
     shadow_opacity: float = 0.12,
 ) -> bytes:
@@ -695,8 +694,8 @@ def generate_compact_collage_b(
 
 
 def generate_compact_collage_c(
-    items: List[Dict],
-    canvas_size: Tuple[int, int] = (500, 500),
+    items: list[dict],
+    canvas_size: tuple[int, int] = (500, 500),
     shadow_enabled: bool = True,
     shadow_opacity: float = 0.12,
 ) -> bytes:
@@ -774,9 +773,10 @@ def generate_compact_collage_c(
 
 # -- Shared helpers for compact collage variants --
 
-def _compact_bucket_items(items: List[Dict]) -> Dict[str, List[Dict]]:
+
+def _compact_bucket_items(items: list[dict]) -> dict[str, list[dict]]:
     """Bucket items into zones for compact collage (shared across variants)."""
-    zone_buckets: Dict[str, List[Dict]] = {z: [] for z in COMPACT_PASTE_ORDER}
+    zone_buckets: dict[str, list[dict]] = {z: [] for z in COMPACT_PASTE_ORDER}
     for item in items:
         img_bytes = item.get("image_data")
         if not img_bytes:
@@ -801,7 +801,7 @@ def _compact_bucket_items(items: List[Dict]) -> Dict[str, List[Dict]]:
     return zone_buckets
 
 
-def _compact_resolve_zones(zone_buckets: Dict[str, List[Dict]]) -> None:
+def _compact_resolve_zones(zone_buckets: dict[str, list[dict]]) -> None:
     """Resolve dress/outerwear conflicts for compact collage."""
     if zone_buckets["FULL"]:
         if zone_buckets["TOP"] or zone_buckets["OUTER"] or zone_buckets["BOTTOM"]:
@@ -823,8 +823,8 @@ def _compact_single_item(canvas, zone_buckets, cw, ch, shadow_enabled, shadow_op
 
 
 def generate_compact_collage_d(
-    items: List[Dict],
-    canvas_size: Tuple[int, int] = (500, 500),
+    items: list[dict],
+    canvas_size: tuple[int, int] = (500, 500),
     shadow_enabled: bool = True,
     shadow_opacity: float = 0.12,
 ) -> bytes:
@@ -865,8 +865,7 @@ def generate_compact_collage_d(
 
     def _paste_rotated(canvas, img, cx, cy, angle_deg):
         """Paste img rotated by angle_deg, centered at (cx, cy)."""
-        rotated = img.rotate(angle_deg, resample=Image.Resampling.BICUBIC,
-                             expand=True)
+        rotated = img.rotate(angle_deg, resample=Image.Resampling.BICUBIC, expand=True)
         x = cx - rotated.width // 2
         y = cy - rotated.height // 2
         canvas.paste(rotated, (x, y), rotated)
@@ -918,8 +917,8 @@ def generate_compact_collage_d(
     # SIDE_ACCENT — Image 7 distribution: top-left and mid-right
     if zone_buckets["SIDE_ACCENT"]:
         accent_placements = [
-            (0.15, 0.15, -10),   # top-left, slight angle
-            (0.85, 0.50, 5),     # mid-right, slight angle
+            (0.15, 0.15, -10),  # top-left, slight angle
+            (0.85, 0.50, 5),  # mid-right, slight angle
         ]
         for i, entry in enumerate(zone_buckets["SIDE_ACCENT"][:2]):
             img = entry["img"]
@@ -932,26 +931,26 @@ def generate_compact_collage_d(
 
 def make_synthetic_item(
     category: str,
-    color: Tuple[int, int, int] = (100, 100, 100),
+    color: tuple[int, int, int] = (100, 100, 100),
     subcategory: str = "",
     width: int = 400,
     height: int = 500,
-) -> Dict:
+) -> dict:
     """Create a synthetic clothing item for testing compact collage layouts.
 
     Generates a simple colored silhouette shaped roughly like the category.
     """
     # Approximate shapes per category
     shapes = {
-        "top":         (400, 350),
-        "pants":       (300, 500),
-        "shoes":       (250, 150),
-        "dress":       (350, 600),
-        "outerwear":   (420, 380),
+        "top": (400, 350),
+        "pants": (300, 500),
+        "shoes": (250, 150),
+        "dress": (350, 600),
+        "outerwear": (420, 380),
         "accessories": (150, 150),
-        "bag":         (200, 250),
-        "shorts":      (300, 250),
-        "skirt":       (300, 350),
+        "bag": (200, 250),
+        "shorts": (300, 250),
+        "skirt": (300, 350),
     }
     w, h = shapes.get(category, (width, height))
 
@@ -959,6 +958,7 @@ def make_synthetic_item(
 
     # Draw a rounded rectangle-ish shape
     from PIL import ImageDraw
+
     draw = ImageDraw.Draw(img)
     margin = 15
     r = 20  # corner radius
@@ -972,6 +972,7 @@ def make_synthetic_item(
     # Add category label
     try:
         from PIL import ImageFont
+
         font = ImageFont.load_default()
         label = subcategory.upper() if subcategory else category.upper()
         bbox = draw.textbbox((0, 0), label, font=font)

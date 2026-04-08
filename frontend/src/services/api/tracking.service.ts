@@ -6,11 +6,11 @@
  * All errors are silently swallowed — never throws.
  */
 
-import { http } from './client';
+import { http } from "./client";
 
 // ---- Types ----
 
-export type OutfitTrigger = 'random' | 'manual' | 'ai';
+export type OutfitTrigger = "random" | "manual" | "ai";
 
 // ---- Public API ----
 
@@ -26,18 +26,18 @@ export type OutfitTrigger = 'random' | 'manual' | 'ai';
 export function trackOutfitSaved(
   itemIds: string[],
   savedOutfitId: string,
-  trigger: OutfitTrigger = 'manual',
+  trigger: OutfitTrigger = "manual",
   context?: Record<string, unknown>,
 ): void {
   // Single atomic POST — user_action + saved_outfit_id are written in the
   // same INSERT on the backend, so there's no orphaned generation record if
   // the request is lost after creation.
   http
-    .post('/tracking/outfits/generations', {
+    .post("/tracking/outfits/generations", {
       outfit_items: itemIds,
       generation_context: { trigger, ...context },
       outfit_metadata: {},
-      user_action: 'saved',
+      user_action: "saved",
       saved_outfit_id: savedOutfitId,
     })
     .catch(() => {});
@@ -63,16 +63,16 @@ export function trackOutfitWear(outfitId: string): void {
  */
 export function trackOutfitDismissed(
   itemIds: string[],
-  trigger: OutfitTrigger = 'ai',
+  trigger: OutfitTrigger = "ai",
   context?: Record<string, unknown>,
 ): void {
   if (itemIds.length === 0) return;
   http
-    .post('/tracking/outfits/generations', {
+    .post("/tracking/outfits/generations", {
       outfit_items: itemIds,
       generation_context: { trigger, ...context },
       outfit_metadata: {},
-      user_action: 'dismissed',
+      user_action: "dismissed",
     })
     .catch(() => {});
 }
@@ -86,16 +86,16 @@ export function trackOutfitDismissed(
  */
 export function trackOutfitRegenerated(
   itemIds: string[],
-  trigger: OutfitTrigger = 'ai',
+  trigger: OutfitTrigger = "ai",
   context?: Record<string, unknown>,
 ): void {
   if (itemIds.length === 0) return;
   http
-    .post('/tracking/outfits/generations', {
+    .post("/tracking/outfits/generations", {
       outfit_items: itemIds,
       generation_context: { trigger, ...context },
       outfit_metadata: {},
-      user_action: 'regenerated',
+      user_action: "regenerated",
     })
     .catch(() => {});
 }
@@ -114,11 +114,16 @@ export function trackItemSwap(
 ): void {
   if (outfitItemIds.length === 0) return;
   http
-    .post('/tracking/outfits/generations', {
+    .post("/tracking/outfits/generations", {
       outfit_items: outfitItemIds,
-      generation_context: { trigger: 'ai', interaction: 'item_swap', swapped_out: swappedOutId, swapped_in: swappedInId },
+      generation_context: {
+        trigger: "ai",
+        interaction: "item_swap",
+        swapped_out: swappedOutId,
+        swapped_in: swappedInId,
+      },
       outfit_metadata: {},
-      user_action: 'item_swapped',
+      user_action: "item_swapped",
     })
     .catch(() => {});
 }

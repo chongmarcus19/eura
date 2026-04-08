@@ -6,16 +6,16 @@ Verifies idle-threshold gating, stale-connection replacement, and last-used book
 import sys
 import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch, PropertyMock
-from contextlib import contextmanager
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
+
 from services.storage.closet_db import (
-    _conn_last_used,
     _HEALTH_CHECK_IDLE_THRESHOLD,
     ClosetDatabase,
+    _conn_last_used,
 )
 
 
@@ -77,10 +77,7 @@ class TestHealthCheckThreshold:
                 pass
 
         # SELECT 1 should have been called
-        health_check_calls = [
-            c for c in mock_cursor.execute.call_args_list
-            if "SELECT 1" in str(c)
-        ]
+        health_check_calls = [c for c in mock_cursor.execute.call_args_list if "SELECT 1" in str(c)]
         assert len(health_check_calls) > 0, "SELECT 1 did not run on idle connection"
 
     def test_brand_new_connection_runs_health_check(self):
@@ -100,10 +97,7 @@ class TestHealthCheckThreshold:
             with db.get_connection() as conn:
                 pass
 
-        health_check_calls = [
-            c for c in mock_cursor.execute.call_args_list
-            if "SELECT 1" in str(c)
-        ]
+        health_check_calls = [c for c in mock_cursor.execute.call_args_list if "SELECT 1" in str(c)]
         assert len(health_check_calls) > 0, "New connection should be health-checked"
 
 

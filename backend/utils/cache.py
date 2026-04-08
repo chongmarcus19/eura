@@ -11,7 +11,7 @@ import logging
 import threading
 import time
 from collections import OrderedDict
-from typing import Any, Dict, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,7 @@ class LRUCacheTTL:
         self._hits = 0
         self._misses = 0
 
-    def get(self, key: str) -> Optional[Any]:
+    def get(self, key: str) -> Any | None:
         now = time.time()
         with self._lock:
             if key not in self._store:
@@ -53,7 +53,7 @@ class LRUCacheTTL:
             # Evict LRU
             while len(self._store) > self.max_items:
                 self._store.popitem(last=False)
-    
+
     def _log_cache_stats(self) -> None:
         """Log cache hit rate every 100 accesses."""
         total = self._hits + self._misses
@@ -76,7 +76,7 @@ integration_cache = LRUCacheTTL(max_items=1000, ttl_seconds=3600)
 
 
 # Closet version tracking for cache invalidation
-_closet_versions: Dict[str, int] = {}
+_closet_versions: dict[str, int] = {}
 _version_lock = threading.Lock()
 
 
@@ -91,7 +91,7 @@ def bump_closet_version(user_id: str) -> int:
         return _closet_versions[user_id]
 
 
-def compute_item_hash(candidate_item: Dict[str, Any]) -> str:
+def compute_item_hash(candidate_item: dict[str, Any]) -> str:
     """Stable hash for integration scoring inputs."""
     semantic = candidate_item.get("semantic_data", {}) or {}
     payload = {

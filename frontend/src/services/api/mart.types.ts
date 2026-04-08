@@ -37,7 +37,7 @@ export interface MartProduct {
   gap_title: string;
   gap_category?: string;
   gap_severity?: string;
-  mode: 'starter' | 'gap';
+  mode: "starter" | "gap";
   integration_score: number | null;
   viable_outfits?: number;
   verdict?: string;
@@ -52,7 +52,7 @@ export interface MartProduct {
 // ============================================
 
 export interface MartFeedResponse {
-  mode: 'starter' | 'gap';
+  mode: "starter" | "gap";
   item_count: number;
   closet_size: number;
   gap_count?: number;

@@ -13,30 +13,28 @@ Usage:
     pytest tests/test_bridge_outfits.py -v         # Run as pytest assertions
 """
 
-import sys
-import os
-import json
-import time
-import asyncio
 import argparse
-from pathlib import Path
+import asyncio
+import json
+import sys
+import time
 from collections import defaultdict
-from typing import Dict, List, Optional, Tuple
+from pathlib import Path
 
 # Setup import path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from services.storage.closet_db import ClosetDatabase
-from methods.generation import create_outfit
 from api.routes.bridge import (
     MOCK_CLOSET_USER_ID,
-    _get_excluded_ids_for_gender,
-    _get_aesthetic_excluded_ids,
+    ColorPalette,
+    _build_generation_prompt,
     _deduplicate_outfit_items,
     _ensure_accessory,
-    _build_generation_prompt,
-    ColorPalette,
+    _get_aesthetic_excluded_ids,
+    _get_excluded_ids_for_gender,
 )
+from methods.generation import create_outfit
+from services.storage.closet_db import ClosetDatabase
 
 # ---------------------------------------------------------------------------
 # Onboarding options (mirrors StyleStep.tsx)
@@ -52,7 +50,7 @@ AESTHETICS_BY_GENDER = {
 }
 
 # Representative combos to test (not exhaustive — covers key scenarios)
-TEST_COMBOS: List[Dict] = [
+TEST_COMBOS: list[dict] = [
     # --- Menswear ---
     {"gender": "menswear", "aesthetics": ["streetwear"]},
     {"gender": "menswear", "aesthetics": ["minimalist"]},
@@ -122,7 +120,7 @@ def get_item_gender_tag(item_id: str) -> str:
     return sd.get("gender_tag", "MISSING")
 
 
-def get_item_details(item_id: str) -> Dict:
+def get_item_details(item_id: str) -> dict:
     """Get display-friendly item details."""
     item = db.get_item(item_id)
     if not item:
@@ -160,10 +158,10 @@ def is_gender_violation(item_gender_tag: str, requested_gender: str) -> bool:
 
 async def run_single_test(
     gender: str,
-    aesthetics: List[str],
+    aesthetics: list[str],
     palette: ColorPalette,
     occasion: str = "casual",
-) -> Dict:
+) -> dict:
     """Run a single bridge outfit generation and analyze results."""
     start = time.time()
 
@@ -223,10 +221,7 @@ async def run_single_test(
 
     # Post-process: filter excluded items + deduplicate + ensure accessory (matching endpoint logic)
     excluded_set = set(excluded_ids)
-    outfit_items = [
-        it for it in result["items"]
-        if str(it.get("item_id", "")) not in excluded_set
-    ]
+    outfit_items = [it for it in result["items"] if str(it.get("item_id", "")) not in excluded_set]
     outfit_items = _deduplicate_outfit_items(outfit_items)
     outfit_items = _ensure_accessory(outfit_items, excluded_ids, gender)
 
@@ -280,7 +275,7 @@ async def run_single_test(
     }
 
 
-async def run_all_tests(combos: List[Dict] = TEST_COMBOS) -> List[Dict]:
+async def run_all_tests(combos: list[dict] = TEST_COMBOS) -> list[dict]:
     """Run all test combinations and return results."""
     results = []
     total = len(combos)
@@ -308,7 +303,7 @@ async def run_all_tests(combos: List[Dict] = TEST_COMBOS) -> List[Dict]:
     return results
 
 
-def _analyze_style_match(items: List[Dict], requested_aesthetics: List[str]) -> Dict:
+def _analyze_style_match(items: list[dict], requested_aesthetics: list[str]) -> dict:
     """Analyze how well outfit items match the requested aesthetic."""
     if not items or not requested_aesthetics:
         return {"match_rate": 0, "matched": [], "mismatched": []}
@@ -347,7 +342,7 @@ def _analyze_style_match(items: List[Dict], requested_aesthetics: List[str]) -> 
     return {"match_rate": round(match_rate), "matched": matched, "mismatched": mismatched}
 
 
-def _analyze_color_match(items: List[Dict], palette_colors: List[str]) -> Dict:
+def _analyze_color_match(items: list[dict], palette_colors: list[str]) -> dict:
     """Analyze how well outfit items match the requested color palette."""
     if not items or not palette_colors:
         return {"match_rate": 0, "matched": [], "unmatched": []}
@@ -385,10 +380,7 @@ def _analyze_color_match(items: List[Dict], palette_colors: List[str]) -> Dict:
     for it in items:
         item_color = (it.get("color") or "").lower()
         # Check if item color is in the expanded palette or substring match
-        hit = (
-            item_color in palette_expanded
-            or any(pc in item_color or item_color in pc for pc in palette_lower)
-        )
+        hit = item_color in palette_expanded or any(pc in item_color or item_color in pc for pc in palette_lower)
         if hit:
             matched.append(it)
         else:
@@ -398,7 +390,7 @@ def _analyze_color_match(items: List[Dict], palette_colors: List[str]) -> Dict:
     return {"match_rate": round(match_rate), "matched": matched, "unmatched": unmatched}
 
 
-def _check_duplicate_items(items: List[Dict]) -> List[str]:
+def _check_duplicate_items(items: list[dict]) -> list[str]:
     """Check for duplicate items in outfit (same item appearing twice)."""
     seen = set()
     dupes = []
@@ -410,7 +402,7 @@ def _check_duplicate_items(items: List[Dict]) -> List[str]:
     return dupes
 
 
-def print_report(results: List[Dict]):
+def print_report(results: list[dict]):
     """Print a human-readable report with style and color analysis."""
     print("\n" + "=" * 90)
     print("BRIDGE OUTFIT GENERATION TEST REPORT")
@@ -433,9 +425,9 @@ def print_report(results: List[Dict]):
         if r.get("color_analysis"):
             color_rates.append(r["color_analysis"]["match_rate"])
     if style_rates:
-        print(f"Avg style match: {sum(style_rates)/len(style_rates):.0f}%")
+        print(f"Avg style match: {sum(style_rates) / len(style_rates):.0f}%")
     if color_rates:
-        print(f"Avg color palette match: {sum(color_rates)/len(color_rates):.0f}%")
+        print(f"Avg color palette match: {sum(color_rates) / len(color_rates):.0f}%")
 
     dupe_count = sum(1 for r in results if r.get("duplicates"))
     if dupe_count:
@@ -452,8 +444,10 @@ def print_report(results: List[Dict]):
             print(f"\n  Input:  gender={r['gender']}, aesthetics={r['aesthetics']}")
             print(f"  Prompt: {r['prompt']}")
             for v in r["violations"]:
-                print(f"    !! {v['name']} (gender_tag={v['gender_tag']}, "
-                      f"cat={v['category']}, layer={v['layer_position']})")
+                print(
+                    f"    !! {v['name']} (gender_tag={v['gender_tag']}, "
+                    f"cat={v['category']}, layer={v['layer_position']})"
+                )
 
     # Detailed results
     print("\n" + "-" * 90)
@@ -466,8 +460,10 @@ def print_report(results: List[Dict]):
 
         print(f"\n{'─' * 90}")
         print(f"  [{icon}] Test {i}: gender={r['gender']}, aesthetics={r['aesthetics']}")
-        print(f"       occasion={r.get('occasion', 'casual')} | {r.get('item_count', 0)} items | "
-              f"{r['duration_s']}s | score={r.get('score', '?')}")
+        print(
+            f"       occasion={r.get('occasion', 'casual')} | {r.get('item_count', 0)} items | "
+            f"{r['duration_s']}s | score={r.get('score', '?')}"
+        )
         print(f"       Prompt: {r['prompt']}")
 
         if r["status"] in ("ERROR", "FAILED"):
@@ -476,14 +472,18 @@ def print_report(results: List[Dict]):
 
         # Items table
         if "items" in r:
-            print(f"\n       {'ITEM':<35} {'GENDER':<8} {'CAT':<12} {'LAYER':<8} {'COLOR':<14} {'STYLE':<15} {'FORMALITY'}")
-            print(f"       {'─'*35} {'─'*7} {'─'*11} {'─'*7} {'─'*13} {'─'*14} {'─'*9}")
+            print(
+                f"\n       {'ITEM':<35} {'GENDER':<8} {'CAT':<12} {'LAYER':<8} {'COLOR':<14} {'STYLE':<15} {'FORMALITY'}"
+            )
+            print(f"       {'─' * 35} {'─' * 7} {'─' * 11} {'─' * 7} {'─' * 13} {'─' * 14} {'─' * 9}")
             for it in r["items"]:
                 flag = " !!" if it.get("gender_violation") else ""
                 name = (it.get("name") or "?")[:34]
-                print(f"       {name:<35} {it.get('gender_tag','?'):<8} {it.get('category','?'):<12} "
-                      f"{it.get('layer_position','?'):<8} {it.get('color','?'):<14} "
-                      f"{it.get('style','?'):<15} {it.get('formality','?')}{flag}")
+                print(
+                    f"       {name:<35} {it.get('gender_tag', '?'):<8} {it.get('category', '?'):<12} "
+                    f"{it.get('layer_position', '?'):<8} {it.get('color', '?'):<14} "
+                    f"{it.get('style', '?'):<15} {it.get('formality', '?')}{flag}"
+                )
 
         # Duplicates
         if r.get("duplicates"):
@@ -492,22 +492,28 @@ def print_report(results: List[Dict]):
         # Style analysis
         sa = r.get("style_analysis")
         if sa:
-            print(f"\n       Style match: {sa['match_rate']}% "
-                  f"({len(sa['matched'])}/{len(sa['matched']) + len(sa['mismatched'])} items match requested aesthetics)")
+            print(
+                f"\n       Style match: {sa['match_rate']}% "
+                f"({len(sa['matched'])}/{len(sa['matched']) + len(sa['mismatched'])} items match requested aesthetics)"
+            )
             if sa["mismatched"]:
                 for m in sa["mismatched"]:
-                    print(f"         ✗ {m.get('name','?')} — style={m.get('style','?')} "
-                          f"(wanted: {', '.join(r['aesthetics'])})")
+                    print(
+                        f"         ✗ {m.get('name', '?')} — style={m.get('style', '?')} "
+                        f"(wanted: {', '.join(r['aesthetics'])})"
+                    )
 
         # Color analysis
         ca = r.get("color_analysis")
         if ca and r.get("palette_colors"):
-            print(f"       Color palette match: {ca['match_rate']}% "
-                  f"({len(ca['matched'])}/{len(ca['matched']) + len(ca['unmatched'])} items use palette colors)")
+            print(
+                f"       Color palette match: {ca['match_rate']}% "
+                f"({len(ca['matched'])}/{len(ca['matched']) + len(ca['unmatched'])} items use palette colors)"
+            )
             print(f"         Palette: {', '.join(r['palette_colors'])}")
             if ca["unmatched"]:
                 for m in ca["unmatched"]:
-                    print(f"         ✗ {m.get('name','?')} — color={m.get('color','?')}")
+                    print(f"         ✗ {m.get('name', '?')} — color={m.get('color', '?')}")
 
         # Reasoning
         if r.get("reasoning"):
@@ -551,6 +557,7 @@ def print_report(results: List[Dict]):
 # Pytest-compatible test functions
 # ---------------------------------------------------------------------------
 
+
 @requires_db
 async def test_menswear_no_womens_items():
     """Menswear outfits should never include women-tagged items."""
@@ -560,8 +567,7 @@ async def test_menswear_no_womens_items():
         assert result["status"] != "FAILED", f"Generation failed: {result.get('error')}"
         for item in result.get("items", []):
             assert not item.get("gender_violation"), (
-                f"Menswear/{aesthetic} outfit contains women's item: "
-                f"{item['name']} (gender_tag={item['gender_tag']})"
+                f"Menswear/{aesthetic} outfit contains women's item: {item['name']} (gender_tag={item['gender_tag']})"
             )
 
 
@@ -574,8 +580,7 @@ async def test_womenswear_no_mens_items():
         assert result["status"] != "FAILED", f"Generation failed: {result.get('error')}"
         for item in result.get("items", []):
             assert not item.get("gender_violation"), (
-                f"Womenswear/{aesthetic} outfit contains men's item: "
-                f"{item['name']} (gender_tag={item['gender_tag']})"
+                f"Womenswear/{aesthetic} outfit contains men's item: {item['name']} (gender_tag={item['gender_tag']})"
             )
 
 

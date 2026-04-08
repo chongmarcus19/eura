@@ -6,11 +6,11 @@ Uses the existing OpenAIClient for Vision API calls, with structured
 JSON output and validation against the 13 known seasonal palettes.
 """
 
-import logging
 import io
 import json
+import logging
 from pathlib import Path
-from typing import Dict, Optional
+
 from PIL import Image, ImageOps
 
 logger = logging.getLogger(__name__)
@@ -18,10 +18,19 @@ logger = logging.getLogger(__name__)
 
 # 13 seasonal color palettes
 VALID_SEASONS = {
-    "Warm Spring", "Cool Spring", "Light Spring", "Bright Spring",
-    "Soft Summer", "Cool Summer", "Light Summer",
-    "Soft Autumn", "Warm Autumn", "Deep Autumn",
-    "Cool Winter", "Deep Winter", "Bright Winter"
+    "Warm Spring",
+    "Cool Spring",
+    "Light Spring",
+    "Bright Spring",
+    "Soft Summer",
+    "Cool Summer",
+    "Light Summer",
+    "Soft Autumn",
+    "Warm Autumn",
+    "Deep Autumn",
+    "Cool Winter",
+    "Deep Winter",
+    "Bright Winter",
 }
 
 # Case-insensitive lookup: "cool winter" → "Cool Winter"
@@ -32,7 +41,7 @@ _PROMPT_PATH = Path(__file__).parent / "prompts" / "color_palette_analysis.txt"
 
 def _load_analysis_prompt() -> str:
     """Load the analysis prompt from the external text file."""
-    with open(_PROMPT_PATH, 'r') as f:
+    with open(_PROMPT_PATH) as f:
         return f.read().strip()
 
 
@@ -59,16 +68,16 @@ def preprocess_image(image_data: bytes) -> bytes:
         raise ValueError("Invalid image data. Please provide a valid JPEG or PNG image.")
 
     # Log source format for debugging (AVIF, HEIC, etc. may have rendering issues)
-    src_format = img.format or 'unknown'
-    if src_format.upper() in ('AVIF', 'HEIF', 'HEIC'):
+    src_format = img.format or "unknown"
+    if src_format.upper() in ("AVIF", "HEIF", "HEIC"):
         logger.info(f"Converting from {src_format} format — color rendering may vary")
 
     # Apply EXIF orientation (phones store raw sensor data + EXIF rotation tag)
     img = ImageOps.exif_transpose(img)
 
     # Convert RGBA/palette/any non-RGB to RGB
-    if img.mode != 'RGB':
-        img = img.convert('RGB')
+    if img.mode != "RGB":
+        img = img.convert("RGB")
 
     width, height = img.size
 
@@ -93,14 +102,14 @@ def preprocess_image(image_data: bytes) -> bytes:
 
     # Convert to JPEG at 85% quality
     buffer = io.BytesIO()
-    img.save(buffer, format='JPEG', quality=85)
+    img.save(buffer, format="JPEG", quality=85)
     result = buffer.getvalue()
 
     logger.info(f"Preprocessed image: {len(image_data)} -> {len(result)} bytes")
     return result
 
 
-def analyze_color_palette(image_data: bytes) -> Dict:
+def analyze_color_palette(image_data: bytes) -> dict:
     """
     Analyze a selfie to determine the user's seasonal color palette.
 
@@ -137,7 +146,7 @@ def analyze_color_palette(image_data: bytes) -> Dict:
                 images=[processed_image],
                 max_tokens=2000,
                 temperature=0,
-                response_format={"type": "json_object"}
+                response_format={"type": "json_object"},
             )
 
             logger.info(f"Attempt {attempt + 1}: Raw GPT-4o result: {result}")
@@ -149,56 +158,54 @@ def analyze_color_palette(image_data: bytes) -> Dict:
 
             # If JSON parsing failed in openai_client, it returns {"response": raw_text}
             # Try to extract JSON from the raw text
-            if 'response' in result and 'season' not in result:
-                raw_text = result['response']
+            if "response" in result and "season" not in result:
+                raw_text = result["response"]
                 if not raw_text:
-                    logger.warning(f"Attempt {attempt + 1}: GPT-4o returned empty response (possibly truncated or refused)")
+                    logger.warning(
+                        f"Attempt {attempt + 1}: GPT-4o returned empty response (possibly truncated or refused)"
+                    )
                     continue
                 logger.info(f"Attempt {attempt + 1}: Got raw text response, trying to extract JSON")
                 try:
                     # Try to find JSON in the raw text
                     cleaned = raw_text.strip()
                     # Remove markdown code blocks
-                    if '```json' in cleaned:
-                        cleaned = cleaned.split('```json')[1].split('```')[0].strip()
-                    elif '```' in cleaned:
-                        cleaned = cleaned.split('```')[1].split('```')[0].strip()
+                    if "```json" in cleaned:
+                        cleaned = cleaned.split("```json")[1].split("```")[0].strip()
+                    elif "```" in cleaned:
+                        cleaned = cleaned.split("```")[1].split("```")[0].strip()
                     # Find JSON object
-                    start = cleaned.find('{')
-                    end = cleaned.rfind('}')
+                    start = cleaned.find("{")
+                    end = cleaned.rfind("}")
                     if start >= 0 and end > start:
-                        cleaned = cleaned[start:end + 1]
+                        cleaned = cleaned[start : end + 1]
                     result = json.loads(cleaned)
                 except (json.JSONDecodeError, IndexError) as e:
                     logger.warning(f"Attempt {attempt + 1}: Could not extract JSON from raw text: {e}")
                     continue
 
-            raw_season = result.get('season', '')
+            raw_season = result.get("season", "")
             # Case-insensitive season matching
             season = _SEASON_LOOKUP.get(raw_season.lower().strip()) if raw_season else None
             if season is None:
-                logger.warning(
-                    f"Attempt {attempt + 1}: Invalid season '{raw_season}'. "
-                    f"Valid seasons: {VALID_SEASONS}"
-                )
+                logger.warning(f"Attempt {attempt + 1}: Invalid season '{raw_season}'. Valid seasons: {VALID_SEASONS}")
                 continue
 
             # Ensure all required fields exist with defaults
             validated = {
-                'season': season,
-                'undertone': result.get('undertone', 'neutral-warm'),
-                'depth': result.get('depth', 'medium'),
-                'chroma': result.get('chroma', 'clear'),
-                'best_colors': result.get('best_colors', []),
-                'avoid_colors': result.get('avoid_colors', []),
-                'confidence': min(1.0, max(0.0, float(result.get('confidence', 0.7)))),
-                'quality_note': result.get('quality_note', 'clean_image'),
-                'reasoning': result.get('reasoning', ''),
+                "season": season,
+                "undertone": result.get("undertone", "neutral-warm"),
+                "depth": result.get("depth", "medium"),
+                "chroma": result.get("chroma", "clear"),
+                "best_colors": result.get("best_colors", []),
+                "avoid_colors": result.get("avoid_colors", []),
+                "confidence": min(1.0, max(0.0, float(result.get("confidence", 0.7)))),
+                "quality_note": result.get("quality_note", "clean_image"),
+                "reasoning": result.get("reasoning", ""),
             }
 
             logger.info(
-                f"Color palette analysis complete: {validated['season']} "
-                f"(confidence: {validated['confidence']:.2f})"
+                f"Color palette analysis complete: {validated['season']} (confidence: {validated['confidence']:.2f})"
             )
             return validated
 

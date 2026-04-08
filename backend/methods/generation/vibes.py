@@ -5,7 +5,7 @@ import threading as _threading
 
 import numpy as np
 
-from services.computer_vision import load_fashionclip_model, generate_text_embedding
+from services.computer_vision import generate_text_embedding, load_fashionclip_model
 
 logger = logging.getLogger(__name__)
 
@@ -13,17 +13,47 @@ logger = logging.getLogger(__name__)
 # Pre-compute FashionCLIP text embeddings for canonical vibe terms.
 # Loaded lazily on first use to avoid slowing startup.
 _CANONICAL_VIBES = [
-    'elegant', 'romantic', 'polished', 'casual', 'classic', 'sporty',
-    'edgy', 'bohemian', 'minimalist', 'cozy', 'colorful', 'vibrant',
-    'fun', 'bold', 'playful', 'chill', 'dressy', 'effortless', 'preppy',
-    'streetwear', 'chic', 'rugged', 'feminine', 'masculine', 'retro',
-    'glam', 'loungy', 'sophisticated', 'urban', 'artsy',
+    "elegant",
+    "romantic",
+    "polished",
+    "casual",
+    "classic",
+    "sporty",
+    "edgy",
+    "bohemian",
+    "minimalist",
+    "cozy",
+    "colorful",
+    "vibrant",
+    "fun",
+    "bold",
+    "playful",
+    "chill",
+    "dressy",
+    "effortless",
+    "preppy",
+    "streetwear",
+    "chic",
+    "rugged",
+    "feminine",
+    "masculine",
+    "retro",
+    "glam",
+    "loungy",
+    "sophisticated",
+    "urban",
+    "artsy",
     # Breadth fix 4: cover gaps for date/mood/expression aesthetics
-    'sexy', 'sultry', 'confident', 'powerful', 'professional', 'modest',
+    "sexy",
+    "sultry",
+    "confident",
+    "powerful",
+    "professional",
+    "modest",
 ]
 _VIBE_EMBEDDINGS: dict | None = None  # {vibe_name: np.ndarray(512,)}
 _VIBE_EXTRAS: dict = {}  # Non-canonical vibes cached on the fly (capped)
-_VIBE_EXTRAS_MAX = 200   # Cap non-canonical cache to prevent unbounded growth
+_VIBE_EXTRAS_MAX = 200  # Cap non-canonical cache to prevent unbounded growth
 _VIBE_LOCK = _threading.Lock()
 
 # Override map: known-incompatible vibe pairs that FashionCLIP's text encoder
@@ -32,70 +62,61 @@ _VIBE_LOCK = _threading.Lock()
 # See: backend/reports/vibe_embedding_analysis_2026_03_16.md
 _VIBE_INCOMPATIBLE = {
     # --- Formality clashes ---
-    frozenset({'casual', 'dressy'}),        # 0.895 — near-opposites in outfit context
-    frozenset({'casual', 'polished'}),       # relaxed ≠ put-together
-    frozenset({'casual', 'elegant'}),       # relaxed ≠ refined
-    frozenset({'loungy', 'dressy'}),        # 0.829 — loungewear ≠ elevated
-    frozenset({'loungy', 'polished'}),       # loungewear ≠ put-together
-    frozenset({'loungy', 'elegant'}),       # loungewear ≠ refined
-    frozenset({'chill', 'polished'}),        # relaxed ≠ put-together
-    frozenset({'chill', 'dressy'}),         # relaxed ≠ elevated
-    frozenset({'chill', 'elegant'}),        # relaxed ≠ refined
-    frozenset({'effortless', 'glam'}),      # understated ≠ statement
-
+    frozenset({"casual", "dressy"}),  # 0.895 — near-opposites in outfit context
+    frozenset({"casual", "polished"}),  # relaxed ≠ put-together
+    frozenset({"casual", "elegant"}),  # relaxed ≠ refined
+    frozenset({"loungy", "dressy"}),  # 0.829 — loungewear ≠ elevated
+    frozenset({"loungy", "polished"}),  # loungewear ≠ put-together
+    frozenset({"loungy", "elegant"}),  # loungewear ≠ refined
+    frozenset({"chill", "polished"}),  # relaxed ≠ put-together
+    frozenset({"chill", "dressy"}),  # relaxed ≠ elevated
+    frozenset({"chill", "elegant"}),  # relaxed ≠ refined
+    frozenset({"effortless", "glam"}),  # understated ≠ statement
     # --- Athletic vs. elevated ---
-    frozenset({'sporty', 'glam'}),          # 0.766 — athletic ≠ glamorous
-    frozenset({'sporty', 'dressy'}),        # 0.796 — athletic ≠ elevated
-    frozenset({'sporty', 'elegant'}),       # 0.749 — athletic ≠ refined
-    frozenset({'sporty', 'romantic'}),      # athletic ≠ soft/delicate
-    frozenset({'sporty', 'polished'}),      # athletic ≠ put-together
-    frozenset({'sporty', 'sophisticated'}), # athletic ≠ refined
-
+    frozenset({"sporty", "glam"}),  # 0.766 — athletic ≠ glamorous
+    frozenset({"sporty", "dressy"}),  # 0.796 — athletic ≠ elevated
+    frozenset({"sporty", "elegant"}),  # 0.749 — athletic ≠ refined
+    frozenset({"sporty", "romantic"}),  # athletic ≠ soft/delicate
+    frozenset({"sporty", "polished"}),  # athletic ≠ put-together
+    frozenset({"sporty", "sophisticated"}),  # athletic ≠ refined
     # --- Rugged/utility vs. refined ---
-    frozenset({'rugged', 'glam'}),          # 0.718 — utility ≠ glamorous
-    frozenset({'rugged', 'romantic'}),      # 0.726 — tough ≠ soft/delicate
-    frozenset({'rugged', 'elegant'}),       # tough ≠ refined
-    frozenset({'rugged', 'dressy'}),        # tough ≠ elevated
-    frozenset({'rugged', 'chic'}),          # tough ≠ polished
-
+    frozenset({"rugged", "glam"}),  # 0.718 — utility ≠ glamorous
+    frozenset({"rugged", "romantic"}),  # 0.726 — tough ≠ soft/delicate
+    frozenset({"rugged", "elegant"}),  # tough ≠ refined
+    frozenset({"rugged", "dressy"}),  # tough ≠ elevated
+    frozenset({"rugged", "chic"}),  # tough ≠ polished
     # --- Soft vs. hard ---
-    frozenset({'cozy', 'edgy'}),            # 0.821 — knitwear ≠ leather/punk
-    frozenset({'romantic', 'edgy'}),        # soft ≠ hard
-
+    frozenset({"cozy", "edgy"}),  # 0.821 — knitwear ≠ leather/punk
+    frozenset({"romantic", "edgy"}),  # soft ≠ hard
     # --- Gendered opposites ---
-    frozenset({'feminine', 'masculine'}),   # 0.803 — opposite styling directions
-
+    frozenset({"feminine", "masculine"}),  # 0.803 — opposite styling directions
     # --- Maximal vs. minimal ---
-    frozenset({'minimalist', 'glam'}),      # 0.729 — understated ≠ sparkly/maximal
-    frozenset({'minimalist', 'colorful'}),  # 0.684 — understated ≠ bold color
-    frozenset({'minimalist', 'bohemian'}),  # 0.711 — clean ≠ eclectic
-    frozenset({'minimalist', 'bold'}),      # restrained ≠ bold
-
+    frozenset({"minimalist", "glam"}),  # 0.729 — understated ≠ sparkly/maximal
+    frozenset({"minimalist", "colorful"}),  # 0.684 — understated ≠ bold color
+    frozenset({"minimalist", "bohemian"}),  # 0.711 — clean ≠ eclectic
+    frozenset({"minimalist", "bold"}),  # restrained ≠ bold
     # --- Bohemian vs. structured ---
-    frozenset({'bohemian', 'polished'}),    # free-flowing ≠ tailored
-
+    frozenset({"bohemian", "polished"}),  # free-flowing ≠ tailored
     # --- Retro vs. modern ---
-    frozenset({'retro', 'urban'}),          # throwback ≠ modern city
-
+    frozenset({"retro", "urban"}),  # throwback ≠ modern city
     # --- Playful vs. serious ---
-    frozenset({'playful', 'polished'}),     # quirky ≠ put-together
-    frozenset({'fun', 'sophisticated'}),    # carefree ≠ refined
-
+    frozenset({"playful", "polished"}),  # quirky ≠ put-together
+    frozenset({"fun", "sophisticated"}),  # carefree ≠ refined
     # --- Breadth fix 4: new vibe incompatibilities ---
-    frozenset({'sexy', 'modest'}),          # opposites
-    frozenset({'sexy', 'cozy'}),            # allure ≠ comfort
-    frozenset({'sexy', 'sporty'}),          # allure ≠ athletic
-    frozenset({'sultry', 'sporty'}),        # allure ≠ athletic
-    frozenset({'sultry', 'cozy'}),          # allure ≠ comfort
-    frozenset({'professional', 'loungy'}),  # work ≠ loungewear
-    frozenset({'professional', 'sporty'}),  # work ≠ athletic
-    frozenset({'modest', 'bold'}),          # covered ≠ statement
+    frozenset({"sexy", "modest"}),  # opposites
+    frozenset({"sexy", "cozy"}),  # allure ≠ comfort
+    frozenset({"sexy", "sporty"}),  # allure ≠ athletic
+    frozenset({"sultry", "sporty"}),  # allure ≠ athletic
+    frozenset({"sultry", "cozy"}),  # allure ≠ comfort
+    frozenset({"professional", "loungy"}),  # work ≠ loungewear
+    frozenset({"professional", "sporty"}),  # work ≠ athletic
+    frozenset({"modest", "bold"}),  # covered ≠ statement
 }
 
 # Non-canonical vibes that GPT assigns but carry no discriminative signal.
 # These match nearly everything at 0.85+ (e.g., "versatile"↔"casual" 0.888,
 # "practical"↔"dressy" 0.863). Stripped from item_vibes before matching.
-_VIBE_TOO_GENERIC = {'versatile', 'practical', 'simple', 'modern', 'clean'}
+_VIBE_TOO_GENERIC = {"versatile", "practical", "simple", "modern", "clean"}
 
 
 def _get_vibe_embeddings() -> dict | None:
@@ -173,6 +194,7 @@ def vibe_embedding_similarity(vibe1: str, vibe2: str) -> float:
 # =============================================================================
 # 2.21: Pre-warm CLIP vibe embeddings on import
 # =============================================================================
+
 
 def precompute_vibe_embeddings():
     """

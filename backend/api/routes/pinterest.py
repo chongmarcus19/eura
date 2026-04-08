@@ -14,30 +14,30 @@ Key change from pre-Milestone 1:
     NEW: callback → store token → redirect. Scan starts later via POST /onboard
 """
 
-from fastapi import APIRouter, HTTPException, status, Depends, Query, Request, BackgroundTasks
-from fastapi.responses import HTMLResponse, JSONResponse
-from typing import Dict, Any, List, Optional
-from datetime import datetime, timedelta, timezone
-from pydantic import BaseModel
-import logging
-import os
-import secrets
 import base64
 import hashlib
 import hmac
+import logging
+import secrets
 import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
 
 from api.auth import get_current_user
 from api.models import (
-    StyleDNAModel,
-    PinterestConnectionModel,
     PinterestBoardScanModel,
+    PinterestConnectionModel,
+    StyleDNAModel,
     StyleSignalModel,
 )
-from services.pinterest import PinterestOAuth, PinterestClient, BoardFilter
-from services.pinterest.oauth import PinterestOAuthError
+from services.pinterest import BoardFilter, PinterestClient, PinterestOAuth
 from services.pinterest.client import PinterestAPIError
-from services.pinterest.sync import onboarding_scan_background, manual_sync_background
+from services.pinterest.oauth import PinterestOAuthError
+from services.pinterest.sync import manual_sync_background, onboarding_scan_background
 from utils.config import PINTEREST_CONFIG, is_pinterest_configured
 
 logger = logging.getLogger(__name__)
@@ -49,13 +49,14 @@ router = APIRouter(prefix="/pinterest", tags=["Pinterest Integration"])
 # Request/Response Models
 # =============================================================================
 
+
 class ConnectResponse(BaseModel):
     auth_url: str
     state: str
 
 
 class OnboardRequest(BaseModel):
-    board_ids: List[str]
+    board_ids: list[str]
 
 
 class BoardInfo(BaseModel):
@@ -68,17 +69,18 @@ class BoardInfo(BaseModel):
 
 class OnboardingStatusResponse(BaseModel):
     has_pinterest_data: bool
-    onboarding_status: Optional[str] = None      # pending | scanning | complete | failed
+    onboarding_status: str | None = None  # pending | scanning | complete | failed
     onboarding_completed: bool = False
     pins_scanned_count: int = 0
-    mira_board_id: Optional[str] = None
-    last_synced_at: Optional[str] = None
-    failure_reason: Optional[str] = None          # insufficient_scopes | board_deleted | api_error
+    mira_board_id: str | None = None
+    last_synced_at: str | None = None
+    failure_reason: str | None = None  # insufficient_scopes | board_deleted | api_error
 
 
 # =============================================================================
 # Helper Functions
 # =============================================================================
+
 
 def require_pinterest_configured():
     if not is_pinterest_configured():
@@ -90,9 +92,9 @@ def require_pinterest_configured():
 
 def get_pinterest_oauth() -> PinterestOAuth:
     return PinterestOAuth(
-        client_id=PINTEREST_CONFIG['app_id'],
-        client_secret=PINTEREST_CONFIG['app_secret'],
-        redirect_uri=PINTEREST_CONFIG['redirect_uri'],
+        client_id=PINTEREST_CONFIG["app_id"],
+        client_secret=PINTEREST_CONFIG["app_secret"],
+        redirect_uri=PINTEREST_CONFIG["redirect_uri"],
     )
 
 
@@ -105,6 +107,7 @@ _STATE_MAX_AGE_SECONDS = 600  # 10 minutes
 def _get_signing_key() -> bytes:
     """Return the signing key for OAuth state tokens."""
     from api.auth import JWT_SECRET_KEY
+
     if not JWT_SECRET_KEY:
         raise RuntimeError("JWT_SECRET_KEY is not set — cannot sign OAuth state tokens")
     return JWT_SECRET_KEY.encode()
@@ -124,7 +127,7 @@ def _sign_oauth_state(user_id: str) -> str:
     return f"{payload}:{sig}"
 
 
-def _verify_oauth_state(state: str) -> Optional[str]:
+def _verify_oauth_state(state: str) -> str | None:
     """Verify the HMAC signature and expiry of an OAuth state token.
 
     Returns the user_id on success, or None on failure.
@@ -168,6 +171,7 @@ async def _get_valid_access_token(user_id: str) -> str:
     Raises HTTPException if no connection or refresh fails.
     """
     from services.storage.closet_db import ClosetDatabase
+
     db = ClosetDatabase()
     conn_model = PinterestConnectionModel(db)
     connection = conn_model.get_connection(user_id)
@@ -178,8 +182,8 @@ async def _get_valid_access_token(user_id: str) -> str:
             detail="No Pinterest connection found. Please connect Pinterest first.",
         )
 
-    access_token = connection['access_token']
-    expires_at = connection.get('token_expires_at')
+    access_token = connection["access_token"]
+    expires_at = connection.get("token_expires_at")
 
     # Check if token is expired (or will expire in the next 5 minutes)
     if expires_at:
@@ -195,7 +199,7 @@ async def _get_valid_access_token(user_id: str) -> str:
 
             if needs_refresh:
                 logger.info(f"[Pinterest] Token expired for user {user_id[:8]}, refreshing...")
-                refresh_token = connection.get('refresh_token')
+                refresh_token = connection.get("refresh_token")
                 if not refresh_token:
                     raise HTTPException(
                         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -206,11 +210,11 @@ async def _get_valid_access_token(user_id: str) -> str:
 
                 conn_model.update_token(
                     user_id=user_id,
-                    access_token=new_tokens['access_token'],
-                    refresh_token=new_tokens.get('refresh_token'),
-                    token_expires_at=new_tokens.get('expires_at'),
+                    access_token=new_tokens["access_token"],
+                    refresh_token=new_tokens.get("refresh_token"),
+                    token_expires_at=new_tokens.get("expires_at"),
                 )
-                access_token = new_tokens['access_token']
+                access_token = new_tokens["access_token"]
                 logger.info(f"[Pinterest] Token refreshed for user {user_id[:8]}")
         except PinterestOAuthError as e:
             raise HTTPException(
@@ -225,10 +229,11 @@ async def _get_valid_access_token(user_id: str) -> str:
 # Routes
 # =============================================================================
 
+
 @router.get("/status", response_model=OnboardingStatusResponse)
 async def get_pinterest_status(
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Get Pinterest onboarding status.
 
@@ -238,6 +243,7 @@ async def get_pinterest_status(
     user_id = current_user["user_id"]
 
     from services.storage.closet_db import ClosetDatabase
+
     db = ClosetDatabase()
     conn_model = PinterestConnectionModel(db)
     connection = conn_model.get_connection(user_id)
@@ -268,7 +274,7 @@ async def get_pinterest_status(
 async def connect_pinterest(
     current_user: dict = Depends(get_current_user),
     _: None = Depends(require_pinterest_configured),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Initiate Pinterest OAuth flow.
 
@@ -306,8 +312,8 @@ async def pinterest_callback(
     request: Request,
     code: str = Query(..., description="Authorization code from Pinterest"),
     state: str = Query(..., description="State token with user_id"),
-    error: Optional[str] = Query(None),
-    error_description: Optional[str] = Query(None),
+    error: str | None = Query(None),
+    error_description: str | None = Query(None),
 ):
     """
     Pinterest OAuth callback — exchanges code for tokens and STORES them.
@@ -328,7 +334,7 @@ async def pinterest_callback(
         # Verify HMAC-signed state token (CSRF protection)
         user_id = _verify_oauth_state(state)
         if not user_id:
-            logger.error(f"[Pinterest Callback] State verification failed")
+            logger.error("[Pinterest Callback] State verification failed")
             return _callback_error_html("Invalid or expired state token — please try connecting again")
 
         logger.info(f"[Pinterest Callback] Verified user_id: {user_id}")
@@ -355,6 +361,7 @@ async def pinterest_callback(
 
         # Store connection (upsert)
         from services.storage.closet_db import ClosetDatabase
+
         db = ClosetDatabase()
         conn_model = PinterestConnectionModel(db)
         conn_model.upsert_connection(
@@ -371,10 +378,13 @@ async def pinterest_callback(
         try:
             with db.get_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute("""
+                cursor.execute(
+                    """
                     UPDATE users SET pinterest_connected_at = NOW()
                     WHERE user_id = %s AND pinterest_connected_at IS NULL
-                """, (user_id,))
+                """,
+                    (user_id,),
+                )
         except Exception as e:
             logger.warning(f"[Pinterest Callback] Could not stamp pinterest_connected_at: {e}")
 
@@ -384,7 +394,7 @@ async def pinterest_callback(
     except PinterestOAuthError as e:
         logger.error(f"[Pinterest Callback] OAuth exchange failed: {e.message}")
         return _callback_error_html("Connection failed — please try again.")
-    except Exception as e:
+    except Exception:
         logger.exception("[Pinterest Callback] Unexpected error")
         return _callback_error_html("Something went wrong. Please try again.")
 
@@ -393,7 +403,7 @@ async def pinterest_callback(
 async def get_boards(
     current_user: dict = Depends(get_current_user),
     _: None = Depends(require_pinterest_configured),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Get user's Pinterest boards with fashion confidence scores.
 
@@ -414,14 +424,16 @@ async def get_boards(
 
         boards = []
         for board in scored:
-            boards.append({
-                "id": board.get("id"),
-                "name": board.get("name", "Untitled"),
-                "pin_count": board.get("pin_count", 0),
-                "is_fashion": board.get("is_fashion", False),
-                "fashion_confidence": round(board.get("fashion_confidence", 0.0), 2),
-                "cover_image_url": board.get("media", {}).get("image_cover_url"),
-            })
+            boards.append(
+                {
+                    "id": board.get("id"),
+                    "name": board.get("name", "Untitled"),
+                    "pin_count": board.get("pin_count", 0),
+                    "is_fashion": board.get("is_fashion", False),
+                    "fashion_confidence": round(board.get("fashion_confidence", 0.0), 2),
+                    "cover_image_url": board.get("media", {}).get("image_cover_url"),
+                }
+            )
 
         # Sort by fashion confidence, highest first
         boards.sort(key=lambda b: b["fashion_confidence"], reverse=True)
@@ -443,7 +455,7 @@ async def start_onboarding(
     background_tasks: BackgroundTasks,
     current_user: dict = Depends(get_current_user),
     _: None = Depends(require_pinterest_configured),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Start asynchronous Pinterest onboarding scan.
 
@@ -476,10 +488,7 @@ async def start_onboarding(
         access_token=access_token,
         board_ids=board_ids,
     )
-    logger.info(
-        f"[Pinterest Onboard] Queued scan for user {user_id[:8]}, "
-        f"boards={board_ids}"
-    )
+    logger.info(f"[Pinterest Onboard] Queued scan for user {user_id[:8]}, boards={board_ids}")
 
     return {"success": True, "data": {"message": "Onboarding scan started", "boards": len(board_ids)}, "error": None}
 
@@ -489,7 +498,7 @@ async def create_mira_board(
     background_tasks: BackgroundTasks,
     current_user: dict = Depends(get_current_user),
     _: None = Depends(require_pinterest_configured),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Create the Mira Style board if it doesn't exist.
 
@@ -499,6 +508,7 @@ async def create_mira_board(
     user_id = current_user["user_id"]
 
     from services.storage.closet_db import ClosetDatabase
+
     db = ClosetDatabase()
     conn_model = PinterestConnectionModel(db)
     connection = conn_model.get_connection(user_id)
@@ -510,7 +520,11 @@ async def create_mira_board(
         )
 
     if connection.get("mira_board_id"):
-        return {"success": True, "data": {"message": "Board already exists", "mira_board_id": connection["mira_board_id"]}, "error": None}
+        return {
+            "success": True,
+            "data": {"message": "Board already exists", "mira_board_id": connection["mira_board_id"]},
+            "error": None,
+        }
 
     access_token = await _get_valid_access_token(user_id)
 
@@ -532,7 +546,7 @@ async def trigger_sync(
     background_tasks: BackgroundTasks,
     current_user: dict = Depends(get_current_user),
     _: None = Depends(require_pinterest_configured),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Trigger manual sync of the Mira Style board.
 
@@ -547,6 +561,7 @@ async def trigger_sync(
     user_id = current_user["user_id"]
 
     from services.storage.closet_db import ClosetDatabase
+
     db = ClosetDatabase()
     conn_model = PinterestConnectionModel(db)
     connection = conn_model.get_connection(user_id)
@@ -584,7 +599,7 @@ async def trigger_sync(
 @router.delete("/disconnect")
 async def disconnect_pinterest(
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Disconnect Pinterest and clean up associated data.
 
@@ -601,6 +616,7 @@ async def disconnect_pinterest(
     user_id = current_user["user_id"]
 
     from services.storage.closet_db import ClosetDatabase
+
     db = ClosetDatabase()
 
     conn_model = PinterestConnectionModel(db)
@@ -612,7 +628,7 @@ async def disconnect_pinterest(
         return {"success": True, "data": {"message": "No Pinterest connection to remove"}, "error": None}
 
     # Delete in order: signals → board scans → connection
-    signals_deleted = signal_model.delete_signals_by_source(user_id, 'pinterest')
+    signals_deleted = signal_model.delete_signals_by_source(user_id, "pinterest")
     scans_deleted = board_scan_model.delete_scans_for_user(user_id)
     conn_model.delete_connection(user_id)
 
@@ -636,10 +652,11 @@ async def disconnect_pinterest(
 # Legacy / compatibility endpoints
 # =============================================================================
 
+
 @router.get("/style-dna")
 async def get_style_dna(
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Get user's current style DNA (legacy endpoint, kept for compatibility).
     """
@@ -675,6 +692,7 @@ async def get_style_dna(
 # =============================================================================
 # Callback HTML Templates
 # =============================================================================
+
 
 def _callback_success_html() -> HTMLResponse:
     """HTML page shown after successful OAuth — redirects to app via deep link."""
@@ -751,6 +769,7 @@ def _callback_success_html() -> HTMLResponse:
 def _callback_error_html(message: str) -> HTMLResponse:
     """HTML page shown after failed OAuth — redirects to app with error."""
     from urllib.parse import quote
+
     error_encoded = quote(message)
     deep_link = f"mira://pinterest-error?error={error_encoded}"
     html = f"""

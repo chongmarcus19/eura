@@ -1,5 +1,5 @@
-import { useEffect, useState, useCallback } from 'react';
-import * as Speech from 'expo-speech';
+import { useEffect, useState, useCallback } from "react";
+import * as Speech from "expo-speech";
 
 interface UseVoiceActivationProps {
   enabled: boolean;
@@ -8,16 +8,16 @@ interface UseVoiceActivationProps {
 
 /**
  * Voice Activation Hook
- * 
+ *
  * TODO: Replace with native iOS Speech Recognition module for "Hey Mira" wake word detection
- * 
+ *
  * Native implementation plan:
  * 1. Create Swift/Objective-C module using iOS Speech framework (SFSpeechRecognizer)
  * 2. Implement continuous listening with keyword spotting for "Hey Mira"
  * 3. Bridge to React Native via NativeModules
  * 4. Handle permissions (NSMicrophoneUsageDescription, NSSpeechRecognitionUsageDescription)
  * 5. Implement background audio session management
- * 
+ *
  * For now, this hook provides:
  * - State management for voice activation
  * - Placeholder for wake word detection
@@ -69,11 +69,11 @@ export function useVoiceActivation({ enabled, onActivated }: UseVoiceActivationP
  */
 export function useSpeechRecognition() {
   const [isListening, setIsListening] = useState(false);
-  const [transcript, setTranscript] = useState('');
+  const [transcript, setTranscript] = useState("");
 
   const startListening = useCallback(() => {
     setIsListening(true);
-    setTranscript('');
+    setTranscript("");
     // TODO: Start native speech recognition for transcription
     // await VoiceRecognitionModule.startTranscription((result) => {
     //   setTranscript(result.transcript);
@@ -103,14 +103,14 @@ export function useTextToSpeech() {
     setIsSpeaking(true);
     try {
       await Speech.speak(text, {
-        language: 'en-US',
+        language: "en-US",
         pitch: 1.0,
         rate: 0.9,
         onDone: () => setIsSpeaking(false),
         onError: () => setIsSpeaking(false),
       });
     } catch (error) {
-      console.error('Error speaking:', error);
+      console.error("Error speaking:", error);
       setIsSpeaking(false);
     }
   }, []);

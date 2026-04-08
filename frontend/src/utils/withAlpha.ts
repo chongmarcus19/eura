@@ -7,15 +7,15 @@
 export function withAlpha(color: string, alpha: number): string {
   const a = Math.round(Math.max(0, Math.min(1, alpha)) * 255)
     .toString(16)
-    .padStart(2, '0');
+    .padStart(2, "0");
 
   // Strip existing alpha from 8-digit hex
-  if (color.length === 9 && color.startsWith('#')) {
+  if (color.length === 9 && color.startsWith("#")) {
     return color.slice(0, 7) + a;
   }
 
   // 6-digit hex — append alpha
-  if (color.length === 7 && color.startsWith('#')) {
+  if (color.length === 7 && color.startsWith("#")) {
     return color + a;
   }
 

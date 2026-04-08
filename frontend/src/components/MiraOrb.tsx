@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { Pressable, View } from 'react-native';
+import React, { useEffect } from "react";
+import { Pressable, View } from "react-native";
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -8,23 +8,18 @@ import Animated, {
   withSpring,
   interpolate,
   Easing,
-} from 'react-native-reanimated';
-import { LinearGradient } from 'expo-linear-gradient';
-import { colors } from '../theme/colors';
+} from "react-native-reanimated";
+import { LinearGradient } from "expo-linear-gradient";
+import { colors } from "../theme/colors";
 
 interface MiraOrbProps {
-  state?: 'idle' | 'listening' | 'thinking';
-  size?: 'sm' | 'md' | 'lg';
+  state?: "idle" | "listening" | "thinking";
+  size?: "sm" | "md" | "lg";
   onPress?: () => void;
   audioLevel?: number;
 }
 
-export function MiraOrb({
-  state = 'idle',
-  size = 'md',
-  onPress,
-  audioLevel = 0,
-}: MiraOrbProps) {
+export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }: MiraOrbProps) {
   const pulseScale = useSharedValue(1);
   const pulseOpacity = useSharedValue(0.8);
   const rotation = useSharedValue(0);
@@ -41,9 +36,9 @@ export function MiraOrb({
 
   // Pulsation animation based on state
   useEffect(() => {
-    const scaleRange = state === 'listening' ? [1, 1.15, 1] : [1, 1.05, 1];
-    const opacityRange = state === 'listening' ? [1, 0.7, 1] : [0.8, 1, 0.8];
-    const duration = state === 'listening' ? 1000 : 2000;
+    const scaleRange = state === "listening" ? [1, 1.15, 1] : [1, 1.05, 1];
+    const opacityRange = state === "listening" ? [1, 0.7, 1] : [0.8, 1, 0.8];
+    const duration = state === "listening" ? 1000 : 2000;
 
     pulseScale.value = withRepeat(
       withTiming(scaleRange[1], {
@@ -51,7 +46,7 @@ export function MiraOrb({
         easing: Easing.inOut(Easing.ease),
       }),
       -1,
-      true
+      true,
     );
 
     pulseOpacity.value = withRepeat(
@@ -60,7 +55,7 @@ export function MiraOrb({
         easing: Easing.inOut(Easing.ease),
       }),
       -1,
-      true
+      true,
     );
   }, [state]);
 
@@ -72,20 +67,20 @@ export function MiraOrb({
         easing: Easing.linear,
       }),
       -1,
-      false
+      false,
     );
   }, []);
 
   // Listening ripple effect
   useEffect(() => {
-    if (state === 'listening') {
+    if (state === "listening") {
       rippleScale.value = withRepeat(
         withTiming(1.8, {
           duration: 1500,
           easing: Easing.out(Easing.ease),
         }),
         -1,
-        false
+        false,
       );
       rippleOpacity.value = withRepeat(
         withTiming(0, {
@@ -93,14 +88,14 @@ export function MiraOrb({
           easing: Easing.out(Easing.ease),
         }),
         -1,
-        false
+        false,
       );
     }
   }, [state]);
 
   // Audio-reactive scaling
   useEffect(() => {
-    if (audioLevel > 0 && state === 'listening') {
+    if (audioLevel > 0 && state === "listening") {
       pulseScale.value = withSpring(1 + audioLevel * 0.2, {
         damping: 10,
         stiffness: 100,
@@ -146,8 +141,17 @@ export function MiraOrb({
     });
   };
 
-  const orbStateLabel = state === 'listening' ? 'Eura is listening' : state === 'thinking' ? 'Eura is thinking' : 'Eura voice assistant';
-  const orbHint = onPress ? (state === 'idle' ? 'Double tap to activate Eura' : 'Double tap to stop') : undefined;
+  const orbStateLabel =
+    state === "listening"
+      ? "Eura is listening"
+      : state === "thinking"
+        ? "Eura is thinking"
+        : "Eura voice assistant";
+  const orbHint = onPress
+    ? state === "idle"
+      ? "Double tap to activate Eura"
+      : "Double tap to stop"
+    : undefined;
 
   return (
     <Pressable
@@ -164,7 +168,7 @@ export function MiraOrb({
           {
             width: orbSize,
             height: orbSize,
-            position: 'relative',
+            position: "relative",
           },
           pressStyle,
         ]}
@@ -173,7 +177,7 @@ export function MiraOrb({
         <Animated.View
           style={[
             {
-              position: 'absolute',
+              position: "absolute",
               width: orbSize,
               height: orbSize,
               borderRadius: orbSize / 2,
@@ -187,7 +191,7 @@ export function MiraOrb({
         <Animated.View
           style={[
             {
-              position: 'absolute',
+              position: "absolute",
               width: orbSize - 8,
               height: orbSize - 8,
               top: 4,
@@ -203,14 +207,14 @@ export function MiraOrb({
         <Animated.View
           style={[
             {
-              position: 'absolute',
+              position: "absolute",
               width: orbSize - 16,
               height: orbSize - 16,
               top: 8,
               left: 8,
               borderRadius: (orbSize - 16) / 2,
               backgroundColor: colors.periwinkle,
-              shadowColor: '#000',
+              shadowColor: "#000",
               shadowOffset: { width: 0, height: 4 },
               shadowOpacity: 0.3,
               shadowRadius: 8,
@@ -223,22 +227,22 @@ export function MiraOrb({
         {/* Inner highlight - soft glow */}
         <View
           style={{
-            position: 'absolute',
+            position: "absolute",
             width: orbSize - 24,
             height: orbSize - 24,
             top: 12,
             left: 12,
             borderRadius: (orbSize - 24) / 2,
-            backgroundColor: 'rgba(255, 255, 255, 0.3)',
+            backgroundColor: "rgba(255, 255, 255, 0.3)",
           }}
         />
 
         {/* Listening ripple effect */}
-        {state === 'listening' && (
+        {state === "listening" && (
           <Animated.View
             style={[
               {
-                position: 'absolute',
+                position: "absolute",
                 width: orbSize,
                 height: orbSize,
                 borderRadius: orbSize / 2,

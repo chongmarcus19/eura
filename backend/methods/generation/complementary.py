@@ -1,23 +1,22 @@
 """Complementary item suggestions — find items that pair well with a seed item."""
 
 import logging
-from typing import List, Dict, Optional
 
-from methods.retrieval import get_matching_items, get_item_by_id
-from services.computer_vision import tones_compatible, generate_text_embedding
+from methods.retrieval import get_item_by_id, get_matching_items
+from services.computer_vision import generate_text_embedding, tones_compatible
 
 logger = logging.getLogger(__name__)
 
 
 def suggest_complementary_items(
-    seed_item_id: Optional[str] = None,
-    seed_embedding: Optional[List[float]] = None,
-    seed_category: Optional[str] = None,
-    seed_tone: Optional[str] = None,
-    user_id: Optional[str] = None,
-    category: Optional[str] = None,
-    top_k: int = 5
-) -> Dict:
+    seed_item_id: str | None = None,
+    seed_embedding: list[float] | None = None,
+    seed_category: str | None = None,
+    seed_tone: str | None = None,
+    user_id: str | None = None,
+    category: str | None = None,
+    top_k: int = 5,
+) -> dict:
     """
     Find items that complement a seed item.
 
@@ -63,17 +62,13 @@ def suggest_complementary_items(
 
         if not seed_item:
             logger.error(f"Seed item not found: {seed_item_id}")
-            return {
-                'seed_item': None,
-                'suggestions': [],
-                'error': 'Seed item not found'
-            }
+            return {"seed_item": None, "suggestions": [], "error": "Seed item not found"}
 
         # Get seed item properties
-        seed_embedding = seed_item['image_embedding']
-        seed_tone = seed_item.get('semantic_data', {}).get('tone', 'neutral')
-        seed_category = seed_item.get('category', '')
-        user_id = seed_item.get('user_id')
+        seed_embedding = seed_item["image_embedding"]
+        seed_tone = seed_item.get("semantic_data", {}).get("tone", "neutral")
+        seed_category = seed_item.get("category", "")
+        user_id = seed_item.get("user_id")
 
         logger.info(f"Seed item: {seed_category}, tone: {seed_tone}")
 
@@ -82,23 +77,20 @@ def suggest_complementary_items(
         logger.info(f"Finding complementary items for frame-extracted {seed_category}...")
 
         seed_item = None
-        seed_tone = seed_tone or 'neutral'
+        seed_tone = seed_tone or "neutral"
 
         logger.info(f"Seed from frame: {seed_category}, tone: {seed_tone}")
 
     else:
         logger.error("Must provide either seed_item_id OR (seed_embedding + seed_category + user_id)")
-        return {
-            'seed_item': None,
-            'suggestions': [],
-            'error': 'Invalid parameters'
-        }
+        return {"seed_item": None, "suggestions": [], "error": "Invalid parameters"}
 
     # If seed_item_id is available, use the compatibility graph for real
     # multi-dimensional ranking instead of pure embedding similarity.
     if seed_item_id:
         try:
             from services.compatibility import get_top_partners
+
             graph_candidates = get_top_partners(
                 item_id=seed_item_id,
                 user_id=user_id,
@@ -109,19 +101,17 @@ def suggest_complementary_items(
             if graph_candidates:
                 # Graph returned results — use them, still score tone below
                 candidates = graph_candidates
-                logger.info(
-                    f"Complementary items via graph: {len(candidates)} candidates"
-                )
+                logger.info(f"Complementary items via graph: {len(candidates)} candidates")
             else:
                 raise ValueError("graph returned no results — falling back")
         except Exception as e:
             logger.warning(f"Graph lookup failed, falling back to embedding search: {e}")
             # Fall back: infer category then use embedding search
             if not category:
-                if seed_category == 'top':
-                    category = 'pants'
-                elif seed_category == 'pants':
-                    category = 'top'
+                if seed_category == "top":
+                    category = "pants"
+                elif seed_category == "pants":
+                    category = "top"
             candidates = get_matching_items(
                 user_id=user_id,
                 target_embedding=seed_embedding,
@@ -131,10 +121,10 @@ def suggest_complementary_items(
     else:
         # Frame-embedding mode: no item_id, use embedding search with category hint
         if not category:
-            if seed_category == 'top':
-                category = 'pants'
-            elif seed_category == 'pants':
-                category = 'top'
+            if seed_category == "top":
+                category = "pants"
+            elif seed_category == "pants":
+                category = "top"
         candidates = get_matching_items(
             user_id=user_id,
             target_embedding=seed_embedding,
@@ -145,30 +135,32 @@ def suggest_complementary_items(
     # Score candidates by tone compatibility
     scored_suggestions = []
     for item in candidates:
-        item_tone = item.get('semantic_data', {}).get('tone', 'neutral')
+        item_tone = item.get("semantic_data", {}).get("tone", "neutral")
         tone_compatible = tones_compatible(seed_tone, item_tone)
 
-        scored_suggestions.append({
-            **item,
-            'tone': item_tone,
-            'tone_compatible': tone_compatible,
-            'composite_score': item['similarity'] * (1.2 if tone_compatible else 0.8)
-        })
+        scored_suggestions.append(
+            {
+                **item,
+                "tone": item_tone,
+                "tone_compatible": tone_compatible,
+                "composite_score": item["similarity"] * (1.2 if tone_compatible else 0.8),
+            }
+        )
 
     # Sort by composite score and take top K
-    scored_suggestions.sort(key=lambda x: x['composite_score'], reverse=True)
+    scored_suggestions.sort(key=lambda x: x["composite_score"], reverse=True)
     top_suggestions = scored_suggestions[:top_k]
 
     logger.info(f"Found {len(top_suggestions)} complementary items")
 
     return {
-        'seed_item': seed_item,  # Will be None if using frame embedding
-        'seed_category': seed_category,
-        'suggestions': top_suggestions
+        "seed_item": seed_item,  # Will be None if using frame embedding
+        "seed_category": seed_category,
+        "suggestions": top_suggestions,
     }
 
 
-def _get_reference_embedding(seed_items: List[str], context: Dict, model, processor):
+def _get_reference_embedding(seed_items: list[str], context: dict, model, processor):
     """
     Get reference embedding for outfit search.
 
@@ -187,12 +179,12 @@ def _get_reference_embedding(seed_items: List[str], context: Dict, model, proces
             logger.error("Seed item not found")
             return None
 
-        reference_embedding = seed_item['image_embedding']
+        reference_embedding = seed_item["image_embedding"]
         logger.info(f"Using seed item: {seed_item.get('category')}")
     else:
         context_text = f"{context['style']} {context['mood']} {context['occasion']}"
         reference_embedding = generate_text_embedding(context_text, model, processor)
-        if hasattr(reference_embedding, 'tolist'):
+        if hasattr(reference_embedding, "tolist"):
             reference_embedding = reference_embedding.tolist()
         logger.info("Generated embedding from prompt context")
 
@@ -201,48 +193,42 @@ def _get_reference_embedding(seed_items: List[str], context: Dict, model, proces
 
 def _get_candidate_items(
     user_id: str,
-    reference_embedding: List[float],
-    seed_items: List[str],
+    reference_embedding: list[float],
+    seed_items: list[str],
     top_k: int = 3,
-    filters: Optional[Dict] = None
-) -> Dict[str, List[Dict]]:
+    filters: dict | None = None,
+) -> dict[str, list[dict]]:
     """
     Get candidate items per category with optional filtering.
     """
-    categories = {
-        'top': [],
-        'pants': []
-    }
+    categories = {"top": [], "pants": []}
 
     seed_categories = {}
     if seed_items:
         for seed_id in seed_items:
             seed = get_item_by_id(seed_id, include_image=True, include_embedding=True)
             if seed:
-                seed_categories[seed['category']] = seed
+                seed_categories[seed["category"]] = seed
 
-    exclude_item_ids = set(filters.get('exclude_items', [])) if filters else set()
-    exclude_colors = set(c.lower() for c in filters.get('exclude_colors', [])) if filters else set()
+    exclude_item_ids = set(filters.get("exclude_items", [])) if filters else set()
+    exclude_colors = set(c.lower() for c in filters.get("exclude_colors", [])) if filters else set()
 
-    for category in ['top', 'pants']:
+    for category in ["top", "pants"]:
         if category in seed_categories:
             categories[category] = [seed_categories[category]]
             logger.info(f"Using seed {category}")
         else:
             fetch_count = top_k * 2 if filters else top_k
             candidates = get_matching_items(
-                user_id=user_id,
-                target_embedding=reference_embedding,
-                top_k=fetch_count,
-                category=category
+                user_id=user_id, target_embedding=reference_embedding, top_k=fetch_count, category=category
             )
 
             if filters and (exclude_item_ids or exclude_colors):
                 filtered_candidates = []
                 for item in candidates:
-                    if item['item_id'] in exclude_item_ids:
+                    if item["item_id"] in exclude_item_ids:
                         continue
-                    item_color = item.get('color', '').lower()
+                    item_color = item.get("color", "").lower()
                     if item_color in exclude_colors:
                         continue
                     filtered_candidates.append(item)

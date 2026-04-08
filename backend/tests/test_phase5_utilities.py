@@ -3,14 +3,14 @@
 Tests merge_semantic_data, tags_from_semantic_data, and _effective_accent_floor.
 Pure functions with no DB or API dependencies.
 """
+
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from utils.semantic_utils import merge_semantic_data, tags_from_semantic_data
 from methods.generation import _effective_accent_floor
-
+from utils.semantic_utils import merge_semantic_data, tags_from_semantic_data
 
 # =============================================================================
 # merge_semantic_data

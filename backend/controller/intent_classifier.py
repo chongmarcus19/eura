@@ -4,13 +4,12 @@ Uses OpenAI to understand user requests and extract intents with parameters.
 Supports multi-intent requests (e.g., "Rate this and add to closet").
 """
 
-import logging
 import json
+import logging
 import os
 import re
-from typing import List, Dict, Optional
-from pathlib import Path
 import sys
+from pathlib import Path
 
 # Add backend to path
 backend_path = Path(__file__).parent.parent
@@ -30,6 +29,7 @@ INTENT_MODEL = os.getenv("INTENT_MODEL", "gpt-4o-mini")
 # The lazy init has no lock, but property access is synchronous and the event
 # loop is single-threaded, so no TOCTOU race in practice.
 _intent_client = None
+
 
 def _get_intent_client() -> OpenAIClient:
     global _intent_client
@@ -58,110 +58,112 @@ def _close_intent_client():
 # flow_aware=False: only fires when current_flow is idle/None (original behavior)
 _REGEX_INTENTS = {
     # === Flow-aware (fire during active generation/rating flows) ===
-    'refine_outfit': {
-        'flow_aware': True,
-        'patterns': [
-            re.compile(r'^make it (more |less )', re.I),
-            re.compile(r'^(something |try something )(different|else|new)', re.I),
-            re.compile(r'^(more |less )(casual|formal|dressy|professional|relaxed|colorful)', re.I),
-            re.compile(r'^try again\b', re.I),
-            re.compile(r'^another (one|option|outfit|look|suggestion)', re.I),
-            re.compile(r'^next\b$', re.I),
+    "refine_outfit": {
+        "flow_aware": True,
+        "patterns": [
+            re.compile(r"^make it (more |less )", re.I),
+            re.compile(r"^(something |try something )(different|else|new)", re.I),
+            re.compile(r"^(more |less )(casual|formal|dressy|professional|relaxed|colorful)", re.I),
+            re.compile(r"^try again\b", re.I),
+            re.compile(r"^another (one|option|outfit|look|suggestion)", re.I),
+            re.compile(r"^next\b$", re.I),
         ],
     },
-    'reject_item': {
-        'flow_aware': True,
-        'patterns': [
-            re.compile(r'^(change|swap|replace|switch) the (top|shirt|pants|jeans|shoes|boots|jacket|dress|skirt)', re.I),
-            re.compile(r'^(not|don.t like) (the|that|those) (top|shirt|pants|shoes|jacket)', re.I),
+    "reject_item": {
+        "flow_aware": True,
+        "patterns": [
+            re.compile(
+                r"^(change|swap|replace|switch) the (top|shirt|pants|jeans|shoes|boots|jacket|dress|skirt)", re.I
+            ),
+            re.compile(r"^(not|don.t like) (the|that|those) (top|shirt|pants|shoes|jacket)", re.I),
         ],
     },
-    'select_previous': {
-        'flow_aware': True,
-        'patterns': [
-            re.compile(r'^(go back|the (first|second|third|previous) one)', re.I),
-            re.compile(r'^(show|bring back) the (first|second|third|previous)', re.I),
+    "select_previous": {
+        "flow_aware": True,
+        "patterns": [
+            re.compile(r"^(go back|the (first|second|third|previous) one)", re.I),
+            re.compile(r"^(show|bring back) the (first|second|third|previous)", re.I),
         ],
     },
-    'add_to_closet': {
-        'flow_aware': True,
-        'patterns': [
-            re.compile(r'^(save|keep) (it|this|that)\b', re.I),
-            re.compile(r'^(add|save) (this|it) to (my )?(closet|wardrobe)\b', re.I),
+    "add_to_closet": {
+        "flow_aware": True,
+        "patterns": [
+            re.compile(r"^(save|keep) (it|this|that)\b", re.I),
+            re.compile(r"^(add|save) (this|it) to (my )?(closet|wardrobe)\b", re.I),
         ],
     },
     # === Idle-only (original patterns, need flow == idle) ===
-    'generate_outfit': {
-        'flow_aware': False,
-        'patterns': [
-            re.compile(r'^(make|create|build|put together|suggest|give me)\b.*(outfit|look|ensemble)', re.I),
+    "generate_outfit": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^(make|create|build|put together|suggest|give me)\b.*(outfit|look|ensemble)", re.I),
             re.compile(r"^let'?s?\s+(make|create|build|put together)\b.*(outfit|look|ensemble)", re.I),
-            re.compile(r'^what should i wear\b', re.I),
-            re.compile(r'^(style|dress) me\b', re.I),
+            re.compile(r"^what should i wear\b", re.I),
+            re.compile(r"^(style|dress) me\b", re.I),
         ],
     },
-    'rate_outfit': {
-        'flow_aware': False,
-        'patterns': [
-            re.compile(r'^rate (my|this|the)\b', re.I),
-            re.compile(r'^(give me a |)(score|rating)\b', re.I),
-            re.compile(r'^rate .* out of\b', re.I),
+    "rate_outfit": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^rate (my|this|the)\b", re.I),
+            re.compile(r"^(give me a |)(score|rating)\b", re.I),
+            re.compile(r"^rate .* out of\b", re.I),
         ],
     },
-    'show_closet': {
-        'flow_aware': False,
-        'patterns': [
-            re.compile(r'^show (me )?(my )?closet\b', re.I),
+    "show_closet": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^show (me )?(my )?closet\b", re.I),
             re.compile(r"^what'?s in my (closet|wardrobe)\b", re.I),
         ],
     },
-    'analyze_outfit': {
-        'flow_aware': False,
-        'patterns': [
-            re.compile(r'^how do i look\b', re.I),
-            re.compile(r'^what do you think\b', re.I),
-            re.compile(r'^does this (look|work)\b', re.I),
-            re.compile(r'^thoughts on (this|my)\b', re.I),
+    "analyze_outfit": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^how do i look\b", re.I),
+            re.compile(r"^what do you think\b", re.I),
+            re.compile(r"^does this (look|work)\b", re.I),
+            re.compile(r"^thoughts on (this|my)\b", re.I),
         ],
     },
     # === Additional idle-only intents ===
-    'remove_from_closet': {
-        'flow_aware': False,
-        'patterns': [
-            re.compile(r'^(remove|delete|get rid of)\b', re.I),
+    "remove_from_closet": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^(remove|delete|get rid of)\b", re.I),
         ],
     },
-    'find_complementary': {
-        'flow_aware': False,
-        'patterns': [
-            re.compile(r'^what (goes|pairs|looks good) with\b', re.I),
-            re.compile(r'^(find|suggest|show).*(complement|match|pair|goes with)\b', re.I),
+    "find_complementary": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^what (goes|pairs|looks good) with\b", re.I),
+            re.compile(r"^(find|suggest|show).*(complement|match|pair|goes with)\b", re.I),
         ],
     },
-    'get_item_info': {
-        'flow_aware': False,
-        'patterns': [
-            re.compile(r'^tell me (about|more about)\b', re.I),
-            re.compile(r'^(what do you know|info) about (my|the|this)\b', re.I),
+    "get_item_info": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^tell me (about|more about)\b", re.I),
+            re.compile(r"^(what do you know|info) about (my|the|this)\b", re.I),
         ],
     },
-    'schedule_outfit': {
-        'flow_aware': False,
-        'patterns': [
-            re.compile(r'^schedule (this|my|the)\b', re.I),
+    "schedule_outfit": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^schedule (this|my|the)\b", re.I),
         ],
     },
-    'check_schedule': {
-        'flow_aware': False,
-        'patterns': [
-            re.compile(r'^(what|show).*(schedul|planned|calendar)', re.I),
-            re.compile(r'^(do i have|any)\b.*(schedul|planned)', re.I),
+    "check_schedule": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^(what|show).*(schedul|planned|calendar)", re.I),
+            re.compile(r"^(do i have|any)\b.*(schedul|planned)", re.I),
         ],
     },
-    'wardrobe_analytics': {
-        'flow_aware': False,
-        'patterns': [
-            re.compile(r'^(what|show).*(most versatile|most worn|least worn)\b', re.I),
+    "wardrobe_analytics": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^(what|show).*(most versatile|most worn|least worn)\b", re.I),
         ],
     },
 }
@@ -169,8 +171,8 @@ _REGEX_INTENTS = {
 
 def _try_regex_fast_path(
     user_input: str,
-    current_flow: Optional[str] = None,
-) -> Optional[List[Dict]]:
+    current_flow: str | None = None,
+) -> list[dict] | None:
     """Match clearly-expressed intents via regex, skipping the LLM call.
 
     Returns None if no high-confidence match — caller falls through to LLM.
@@ -181,41 +183,41 @@ def _try_regex_fast_path(
 
     # Bail out on likely multi-intent inputs — let the LLM decompose them
     lower = text.lower()
-    if any(sig in lower for sig in (' and ', ' also ', ' then ', ' plus ', ' & ', ', and ', ', then ')):
+    if any(sig in lower for sig in (" and ", " also ", " then ", " plus ", " & ", ", and ", ", then ")):
         return None
 
-    is_active_flow = current_flow and current_flow != 'idle'
+    is_active_flow = current_flow and current_flow != "idle"
 
     for intent, config in _REGEX_INTENTS.items():
         # Skip idle-only patterns during active flows
-        if is_active_flow and not config['flow_aware']:
+        if is_active_flow and not config["flow_aware"]:
             continue
-        for pattern in config['patterns']:
+        for pattern in config["patterns"]:
             if pattern.search(text):
-                return [{'intent': intent, 'params': {}, 'priority': 1}]
+                return [{"intent": intent, "params": {}, "priority": 1}]
 
     return None
 
 
 async def classify_intents(
     user_input: str,
-    conversation_history: Optional[List[Dict]] = None,
-    pending_clarification: Optional[str] = None,
-    current_flow: Optional[str] = None
-) -> List[Dict]:
+    conversation_history: list[dict] | None = None,
+    pending_clarification: str | None = None,
+    current_flow: str | None = None,
+) -> list[dict]:
     """
     Classify user intent(s) using OpenAI.
     Handles multiple intents in a single request.
-    
+
     Args:
         user_input: What the user said/typed
         conversation_history: Recent exchanges for context (optional)
         pending_clarification: If set, treat this as a clarification response
         current_flow: Current conversation flow ('idle', 'rating', 'generation', 'addition', 'search')
-    
+
     Returns:
         List of intent dictionaries, ordered by execution priority
-        
+
         Example output:
         [
             {
@@ -229,7 +231,7 @@ async def classify_intents(
                 'priority': 2
             }
         ]
-    
+
     Supported intents:
         - analyze_outfit: User wants general feedback/analysis on current outfit (e.g., "how do I look", "what do you think", "does this look good", "thoughts on this")
         - rate_outfit: User explicitly wants numerical rating/score (e.g., "rate my outfit", "give me a score", "rate this out of 10")
@@ -246,7 +248,7 @@ async def classify_intents(
         - clarification_response: User is answering a clarifying question (only when pending_clarification is set)
         - unclear: Cannot determine intent
     """
-    
+
     # Sanitize user input before any prompt interpolation
     user_input = sanitize_for_prompt(user_input)
 
@@ -255,29 +257,24 @@ async def classify_intents(
     # If there's a pending clarification, this is likely an answer
     if pending_clarification:
         logger.info(f"Treating as clarification response for: {pending_clarification}")
-        return [{
-            'intent': 'clarification_response',
-            'params': {
-                'field': pending_clarification,
-                'response': user_input
-            },
-            'priority': 1
-        }]
-    
+        return [
+            {
+                "intent": "clarification_response",
+                "params": {"field": pending_clarification, "response": user_input},
+                "priority": 1,
+            }
+        ]
+
     # Quick check for simple chat (saves OpenAI API call)
     chat_type = classify_chat_type(user_input)
-    if chat_type != 'unknown':
+    if chat_type != "unknown":
         # Don't fast-path confirmations during active flows — they need LLM context
-        if chat_type == 'confirmation' and current_flow and current_flow != 'idle':
+        if chat_type == "confirmation" and current_flow and current_flow != "idle":
             logger.info(f"Skipping fast-path for '{chat_type}' in active flow '{current_flow}'")
         else:
             logger.info(f"Fast-path classification: {chat_type}")
-            return [{
-                'intent': 'general_chat',
-                'params': {'chat_type': chat_type},
-                'priority': 1
-            }]
-    
+            return [{"intent": "general_chat", "params": {"chat_type": chat_type}, "priority": 1}]
+
     # Regex fast path for high-confidence intents — skips LLM call (~20-30% of requests)
     # Runs AFTER flow context check so confirmations in active flows aren't intercepted.
     regex_result = _try_regex_fast_path(user_input, current_flow)
@@ -294,20 +291,23 @@ async def classify_intents(
             context_lines.append(f"User: {exchange['user']}")
             context_lines.append(f"Eura: {exchange['mira']}")
         context_str = "\n".join(context_lines)
-    
+
     # Build prompt
     # Include flow context for better understanding of follow-ups
     flow_context_str = ""
-    if current_flow and current_flow != 'idle':
+    if current_flow and current_flow != "idle":
         flow_descriptions = {
-            'rating': "Eura just rated the user's outfit. Follow-ups like 'add it', 'what would you change' relate to the rated outfit.",
-            'generation': "Eura just suggested an outfit. Follow-ups like 'something different', 'more casual', 'I like it' relate to the suggestion.",
-            'addition': "Eura just added item(s) to closet. Follow-ups like 'actually it's blue', 'that's wrong' are corrections.",
-            'search': "Eura just showed complementary item suggestions. Follow-ups like 'the second one', 'something brighter' relate to those."
+            "rating": "Eura just rated the user's outfit. Follow-ups like 'add it', 'what would you change' relate to the rated outfit.",
+            "generation": "Eura just suggested an outfit. Follow-ups like 'something different', 'more casual', 'I like it' relate to the suggestion.",
+            "addition": "Eura just added item(s) to closet. Follow-ups like 'actually it's blue', 'that's wrong' are corrections.",
+            "search": "Eura just showed complementary item suggestions. Follow-ups like 'the second one', 'something brighter' relate to those.",
         }
-        flow_context_str = f"\nCurrent conversation flow: {current_flow}\nContext: {flow_descriptions.get(current_flow, '')}\n"
-    
+        flow_context_str = (
+            f"\nCurrent conversation flow: {current_flow}\nContext: {flow_descriptions.get(current_flow, '')}\n"
+        )
+
     from controller.eura_persona import get_system_prompt
+
     system_msg = get_system_prompt("intent_classifier")
 
     prompt = f"""Analyze the user's request and identify ALL intents and their parameters.
@@ -406,7 +406,7 @@ User's message: "{user_input}" """
             temperature=0.2,  # Low temp for more consistent classification
             system_message=system_msg,
         )
-        
+
         # Parse JSON response — analyze_with_text returns the parsed JSON
         # directly when the response is valid JSON (list or dict), or a dict
         # with a 'response' key containing raw text when it's not.
@@ -416,105 +416,119 @@ User's message: "{user_input}" """
         elif isinstance(response, dict):
             # Handle structured dict outputs (e.g. {"intents": [...]}) before
             # falling back to text extraction from {"response": "..."} wrapper
-            if 'intents' in response and isinstance(response['intents'], list):
-                intents = response['intents']
-            elif 'intent' in response and isinstance(response['intent'], str):
+            if "intents" in response and isinstance(response["intents"], list):
+                intents = response["intents"]
+            elif "intent" in response and isinstance(response["intent"], str):
                 intents = [response]
             else:
-                response_text = response.get('response', '[]')
+                response_text = response.get("response", "[]")
 
                 # Extract JSON from markdown code blocks if present
-                if '```json' in response_text:
-                    json_match = re.search(r'```json\s*\n(.*?)\n```', response_text, re.DOTALL)
+                if "```json" in response_text:
+                    json_match = re.search(r"```json\s*\n(.*?)\n```", response_text, re.DOTALL)
                     if json_match:
                         response_text = json_match.group(1)
-                elif '```' in response_text:
-                    json_match = re.search(r'```\s*\n(.*?)\n```', response_text, re.DOTALL)
+                elif "```" in response_text:
+                    json_match = re.search(r"```\s*\n(.*?)\n```", response_text, re.DOTALL)
                     if json_match:
                         response_text = json_match.group(1)
 
                 intents = json.loads(response_text.strip())
         else:
             logger.error(f"Unexpected response type: {type(response)}")
-            return [{'intent': 'unclear', 'params': {}, 'priority': 1}]
-        
+            return [{"intent": "unclear", "params": {}, "priority": 1}]
+
         # Validate structure
         if not isinstance(intents, list):
             logger.error(f"Invalid intent format: {intents}")
-            return [{'intent': 'unclear', 'params': {}, 'priority': 1}]
-        
+            return [{"intent": "unclear", "params": {}, "priority": 1}]
+
         # Ensure all required fields
         validated_intents = []
         for intent_data in intents:
-            if not isinstance(intent_data, dict) or 'intent' not in intent_data:
+            if not isinstance(intent_data, dict) or "intent" not in intent_data:
                 continue
-            
-            validated_intents.append({
-                'intent': intent_data.get('intent', 'unclear'),
-                'params': intent_data.get('params', {}),
-                'priority': intent_data.get('priority', 999)
-            })
-        
+
+            validated_intents.append(
+                {
+                    "intent": intent_data.get("intent", "unclear"),
+                    "params": intent_data.get("params", {}),
+                    "priority": intent_data.get("priority", 999),
+                }
+            )
+
         # Sort by priority
-        validated_intents.sort(key=lambda x: x['priority'])
-        
+        validated_intents.sort(key=lambda x: x["priority"])
+
         if not validated_intents:
             logger.warning("No valid intents parsed, returning unclear")
-            return [{'intent': 'unclear', 'params': {}, 'priority': 1}]
-        
+            return [{"intent": "unclear", "params": {}, "priority": 1}]
+
         logger.info(f"Classified {len(validated_intents)} intent(s): {[i['intent'] for i in validated_intents]}")
         return validated_intents
-        
+
     except json.JSONDecodeError as e:
         logger.error(f"Failed to parse intent JSON: {e}")
         logger.error(f"Response was: {response_text}")
-        return [{'intent': 'unclear', 'params': {}, 'priority': 1}]
-        
+        return [{"intent": "unclear", "params": {}, "priority": 1}]
+
     except Exception as e:
         logger.error(f"Intent classification failed: {e}")
-        return [{'intent': 'unclear', 'params': {}, 'priority': 1}]
+        return [{"intent": "unclear", "params": {}, "priority": 1}]
 
 
 def classify_chat_type(user_input: str) -> str:
     """
     Classify general chat type (greeting, thanks, etc.) without OpenAI.
     Used as fallback for simple conversational patterns.
-    
+
     IMPORTANT: Only matches SHORT, simple phrases to avoid false positives.
     Complex requests should fall through to OpenAI classification.
-    
+
     Args:
         user_input: User's message
-    
+
     Returns:
         Chat type: 'greeting', 'thanks', 'goodbye', 'confirmation', or 'unknown'
     """
     text = user_input.lower().strip()
-    
+
     # Remove punctuation for comparison
     import string
+
     text_clean = text.rstrip(string.punctuation)
-    
+
     # Greetings - exact matches or starts with
-    greeting_patterns = ['hi', 'hey', 'hello', 'hi mira', 'hey mira', 'hello mira', 
-                        'good morning', 'good afternoon', 'good evening', 'sup', "what's up"]
+    greeting_patterns = [
+        "hi",
+        "hey",
+        "hello",
+        "hi mira",
+        "hey mira",
+        "hello mira",
+        "good morning",
+        "good afternoon",
+        "good evening",
+        "sup",
+        "what's up",
+    ]
     for pattern in greeting_patterns:
-        if text_clean == pattern or (len(text_clean) <= 15 and text_clean.startswith(pattern + ' ')):
-            return 'greeting'
-    
+        if text_clean == pattern or (len(text_clean) <= 15 and text_clean.startswith(pattern + " ")):
+            return "greeting"
+
     # Thanks - exact matches
-    thanks_patterns = ['thanks', 'thank you', 'thanks mira', 'thank you mira', 'thx', 'ty', 'appreciate it']
+    thanks_patterns = ["thanks", "thank you", "thanks mira", "thank you mira", "thx", "ty", "appreciate it"]
     if text_clean in thanks_patterns:
-        return 'thanks'
-    
+        return "thanks"
+
     # Goodbyes - exact matches
-    goodbye_patterns = ['bye', 'goodbye', 'see you', 'talk later', 'gotta go', 'bye mira', 'see ya']
+    goodbye_patterns = ["bye", "goodbye", "see you", "talk later", "gotta go", "bye mira", "see ya"]
     if text_clean in goodbye_patterns:
-        return 'goodbye'
-    
+        return "goodbye"
+
     # Confirmations - exact matches only
-    confirmation_patterns = ['yes', 'yeah', 'yep', 'sure', 'ok', 'okay', 'sounds good', 'perfect', 'yup']
+    confirmation_patterns = ["yes", "yeah", "yep", "sure", "ok", "okay", "sounds good", "perfect", "yup"]
     if text_clean in confirmation_patterns:
-        return 'confirmation'
-    
-    return 'unknown'
+        return "confirmation"
+
+    return "unknown"

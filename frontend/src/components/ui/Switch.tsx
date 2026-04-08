@@ -1,6 +1,6 @@
-import React from 'react';
-import { Pressable, View, Animated } from 'react-native';
-import { cn } from '../../utils/cn';
+import React from "react";
+import { Pressable, View, Animated } from "react-native";
+import { cn } from "../../utils/cn";
 
 interface SwitchProps {
   value: boolean;
@@ -9,12 +9,7 @@ interface SwitchProps {
   className?: string;
 }
 
-export function Switch({
-  value,
-  onValueChange,
-  disabled = false,
-  className,
-}: SwitchProps) {
+export function Switch({ value, onValueChange, disabled = false, className }: SwitchProps) {
   const animatedValue = React.useRef(new Animated.Value(value ? 1 : 0)).current;
 
   React.useEffect(() => {
@@ -38,10 +33,10 @@ export function Switch({
       accessibilityRole="switch"
       accessibilityState={{ checked: value, disabled }}
       className={cn(
-        'w-11 h-6 rounded-full justify-center',
-        value ? 'bg-periwinkle' : 'bg-soft-stone dark:bg-slate-gray',
-        disabled && 'opacity-50',
-        className
+        "w-11 h-6 rounded-full justify-center",
+        value ? "bg-periwinkle" : "bg-soft-stone dark:bg-slate-gray",
+        disabled && "opacity-50",
+        className,
       )}
     >
       <Animated.View

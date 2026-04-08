@@ -3,27 +3,25 @@ Image processing mixin — CV pipeline, frame analysis, segmentation.
 Handles frame decoding, clothing segmentation, item uploads, and reference images.
 """
 
-import logging
 import asyncio
-import json
+import logging
+from pathlib import Path
+
 import cv2
 import numpy as np
-from typing import Dict, List, Optional
-from pathlib import Path
 from PIL import Image
 
+from controller.constants import ALLOWED_CATEGORIES, EXCLUDED_BASE_TYPES, JEWELRY_TYPES
 from services.computer_vision import (
     CLIPSegClothingSegmentor,
     FashnSegmentor,
     SegFormerB2Segmentor,
-    segment_with_fallback,
-    ExtractedItem,
-    load_fashionclip_model,
     generate_image_embedding,
     generate_text_embedding,
+    load_fashionclip_model,
+    segment_with_fallback,
 )
-from utils.config import get_cv_config, CV_NONWORN_MODEL
-from controller.constants import JEWELRY_TYPES, ALLOWED_CATEGORIES, EXCLUDED_BASE_TYPES
+from utils.config import CV_NONWORN_MODEL, get_cv_config
 
 logger = logging.getLogger(__name__)
 
@@ -45,12 +43,13 @@ class ImageProcessingMixin:
         """
         try:
             # Convert to bytes for storage
-            from PIL import Image
             import io
+
+            from PIL import Image
 
             img = Image.fromarray(frame)
             buffer = io.BytesIO()
-            img.save(buffer, format='JPEG')
+            img.save(buffer, format="JPEG")
             frame_bytes = buffer.getvalue()
 
             # Store in state
@@ -60,7 +59,7 @@ class ImageProcessingMixin:
         except Exception as e:
             logger.error(f"Frame processing failed: {e}")
 
-    async def add_reference_image(self, image_bytes: bytes) -> Dict:
+    async def add_reference_image(self, image_bytes: bytes) -> dict:
         """
         Add reference image to session memory for comparison/inspiration.
         Classifies image and stores with metadata (not saved to database).
@@ -88,10 +87,10 @@ class ImageProcessingMixin:
             # Step 1: Classify the reference image
             classification = await self.classify_reference_image(image_bytes)
 
-            image_type = classification['type']
-            confidence = classification['confidence']
-            usable_for = classification['usable_for']
-            description = classification['description']
+            image_type = classification["type"]
+            confidence = classification["confidence"]
+            usable_for = classification["usable_for"]
+            description = classification["description"]
 
             # Step 2: Store in session memory
             self.state.add_reference_image(
@@ -99,20 +98,20 @@ class ImageProcessingMixin:
                 image_type=image_type,
                 confidence=confidence,
                 usable_for=usable_for,
-                description=description
+                description=description,
             )
 
             # Step 3: Generate user feedback message
-            if image_type == 'unknown' or confidence < 0.3:
+            if image_type == "unknown" or confidence < 0.3:
                 message = "I'm not sure how to use this image for fashion advice. Try uploading outfits, clothing items, or style inspiration."
                 success = False
             else:
                 # Generate helpful message based on type
                 type_messages = {
-                    'outfit': f"Added outfit reference: {description}. I can compare your outfits to this!",
-                    'item': f"Added clothing item reference: {description}. I can help you find similar items.",
-                    'inspiration': f"Added style inspiration: {description}. I can match this vibe with your closet!",
-                    'location': f"Added location reference: {description}. I can help you dress for this destination!"
+                    "outfit": f"Added outfit reference: {description}. I can compare your outfits to this!",
+                    "item": f"Added clothing item reference: {description}. I can help you find similar items.",
+                    "inspiration": f"Added style inspiration: {description}. I can match this vibe with your closet!",
+                    "location": f"Added location reference: {description}. I can help you dress for this destination!",
                 }
                 message = type_messages.get(image_type, f"Added reference: {description}")
                 success = True
@@ -124,27 +123,27 @@ class ImageProcessingMixin:
             logger.info(f"\u2713 Reference added: {image_type} ({confidence:.2f}) - {description}")
 
             return {
-                'success': success,
-                'type': image_type,
-                'confidence': confidence,
-                'usable_for': usable_for,
-                'description': description,
-                'message': message,
-                'reference_count': ref_count
+                "success": success,
+                "type": image_type,
+                "confidence": confidence,
+                "usable_for": usable_for,
+                "description": description,
+                "message": message,
+                "reference_count": ref_count,
             }
 
         except Exception as e:
             logger.error(f"Failed to add reference image: {e}", exc_info=True)
             return {
-                'success': False,
-                'type': 'unknown',
-                'confidence': 0.0,
-                'usable_for': [],
-                'description': 'error processing image',
-                'message': f"Sorry, I couldn't process that image: {str(e)}"
+                "success": False,
+                "type": "unknown",
+                "confidence": 0.0,
+                "usable_for": [],
+                "description": "error processing image",
+                "message": f"Sorry, I couldn't process that image: {e!s}",
             }
 
-    async def add_item_from_upload(self, image_bytes: bytes) -> Dict:
+    async def add_item_from_upload(self, image_bytes: bytes) -> dict:
         """
         Add clothing item to closet from uploaded image.
         Handles worn, handheld, and laid flat items.
@@ -171,20 +170,20 @@ class ImageProcessingMixin:
             3. Generate embeddings (local FashionCLIP)
             4. Save to closet_items database
         """
-        from services.clothing_taxonomy import derive_layer_position, classify_clothing_item
+        from services.clothing_taxonomy import classify_clothing_item, derive_layer_position
 
         try:
             logger.info("Processing uploaded image for closet (BATCHED)...")
 
             # Step 1: BATCHED ANALYSIS - Single API call
             batched_analysis = await self._analyze_frame_batched(image_bytes)
-            image_type = batched_analysis.get('image_type', 'worn')
+            image_type = batched_analysis.get("image_type", "worn")
             logger.info(f"Batched analysis: type={image_type}, items={batched_analysis.get('item_count', 0)}")
 
             # Step 2: Route to appropriate pipeline (using pre-computed data)
             # Jewelry: handheld/laid_flat only (CLIPSeg). Worn jewelry silently ignored.
             # Hats: FASHN handles both worn and handheld (dedicated FASHN_HAT class).
-            detected_types = {item.get('base_type', '').lower() for item in batched_analysis.get('items_detected', [])}
+            detected_types = {item.get("base_type", "").lower() for item in batched_analysis.get("items_detected", [])}
             is_jewelry_only = detected_types and detected_types.issubset(JEWELRY_TYPES)
 
             if is_jewelry_only and image_type == "worn":
@@ -211,31 +210,28 @@ class ImageProcessingMixin:
 
             if not processed_items:
                 return {
-                    'response': "I couldn't isolate the clothing item in that photo. "
-                                "Try holding it up against a plain background, or take "
-                                "the photo from a bit further back.",
-                    'data': None,
-                    'error': 'segmentation_failed'
+                    "response": "I couldn't isolate the clothing item in that photo. "
+                    "Try holding it up against a plain background, or take "
+                    "the photo from a bit further back.",
+                    "data": None,
+                    "error": "segmentation_failed",
                 }
 
             # Step 3: Save ALL items (for worn items, this includes top + pants)
-
-            from PIL import Image
-            import io
 
             saved_items = []
             logger.info(f"Saving {len(processed_items)} items to closet...")
 
             for item in processed_items:
-                category = item['semantics'].get('base_category', 'unknown')
-                base_type = item['semantics'].get('base_type', 'unknown').lower()
+                category = item["semantics"].get("base_category", "unknown")
+                base_type = item["semantics"].get("base_type", "unknown").lower()
 
                 # Derive base_category from base_type via taxonomy if missing
-                if category == 'unknown' and base_type != 'unknown':
+                if category == "unknown" and base_type != "unknown":
                     derived_cat, _ = classify_clothing_item(base_type)
                     if derived_cat:
                         category = derived_cat
-                        item['semantics']['base_category'] = category
+                        item["semantics"]["base_category"] = category
 
                 # Skip items not in allowed categories
                 if category not in ALLOWED_CATEGORIES:
@@ -248,32 +244,32 @@ class ImageProcessingMixin:
                     continue
 
                 # Read backend PNG bytes
-                with open(item['backend_path'], 'rb') as f:
+                with open(item["backend_path"], "rb") as f:
                     image_data = f.read()
 
                 # Read display JPG bytes
-                with open(item['display_path'], 'rb') as f:
+                with open(item["display_path"], "rb") as f:
                     display_image_data = f.read()
 
                 # Save to database (single retry for transient DB errors)
-                _cat = item['semantics'].get('base_category', 'unknown')
-                _sub = item['semantics'].get('base_type', 'unknown')
+                _cat = item["semantics"].get("base_category", "unknown")
+                _sub = item["semantics"].get("base_type", "unknown")
                 _, _taxo_sub = classify_clothing_item(_sub)
                 for attempt in range(2):
                     try:
                         item_id = self.db.add_item(
                             user_id=self.user_id,
                             category=_cat,
-                            color=item['semantics'].get('color', 'unknown'),
-                            style=item['semantics'].get('style', 'casual'),
-                            season=item['semantics'].get('season', 'all-season'),
-                            material=item['semantics'].get('material', 'unknown'),
+                            color=item["semantics"].get("color", "unknown"),
+                            style=item["semantics"].get("style", "casual"),
+                            season=item["semantics"].get("season", "all-season"),
+                            material=item["semantics"].get("material", "unknown"),
                             image_data=image_data,
                             display_image_data=display_image_data,
-                            image_embedding=item['image_embedding'],
-                            text_embedding=item['text_embedding'],
-                            semantic_data=item['semantics'],
-                            layer_position=derive_layer_position(_cat, _taxo_sub)
+                            image_embedding=item["image_embedding"],
+                            text_embedding=item["text_embedding"],
+                            semantic_data=item["semantics"],
+                            layer_position=derive_layer_position(_cat, _taxo_sub),
                         )
                         break
                     except Exception as e:
@@ -283,15 +279,17 @@ class ImageProcessingMixin:
                         else:
                             raise
 
-                display_name = item['semantics'].get('display_name', 'item')
+                display_name = item["semantics"].get("display_name", "item")
                 logger.info(f"   \u2705 Saved: {display_name} ({item_id})")
 
-                saved_items.append({
-                    'item_id': item_id,
-                    'display_name': display_name,
-                    'base_type': item['semantics'].get('base_type', 'unknown'),
-                    'color': item['semantics'].get('color', 'unknown')
-                })
+                saved_items.append(
+                    {
+                        "item_id": item_id,
+                        "display_name": display_name,
+                        "base_type": item["semantics"].get("base_type", "unknown"),
+                        "color": item["semantics"].get("color", "unknown"),
+                    }
+                )
 
             logger.info(f"\u2705 Added {len(saved_items)} items to closet")
 
@@ -300,7 +298,7 @@ class ImageProcessingMixin:
 
         except Exception as e:
             logger.error(f"Failed to add item from upload: {e}", exc_info=True)
-            raise ValueError(f"Could not process image: {str(e)}")
+            raise ValueError(f"Could not process image: {e!s}")
 
     # ============================================
     # COMPUTER VISION PIPELINE HELPERS
@@ -322,7 +320,7 @@ class ImageProcessingMixin:
         """Convert stored frame bytes back to numpy array without blocking the event loop."""
         return await asyncio.to_thread(self._decode_frame_sync, frame_bytes)
 
-    async def _analyze_frame_batched(self, frame_bytes: bytes) -> Dict:
+    async def _analyze_frame_batched(self, frame_bytes: bytes) -> dict:
         """
         BATCHED ANALYSIS: Single API call that returns image type + semantics.
 
@@ -346,8 +344,7 @@ class ImageProcessingMixin:
         """
         logger.info("\U0001f504 Using BATCHED frame analysis (single API call)")
         return await self.llm_client.analyze_frame_comprehensive_async(
-            image_data=frame_bytes,
-            include_clipseg_prompt=True
+            image_data=frame_bytes, include_clipseg_prompt=True
         )
 
     async def _classify_image_type(self, frame_bytes: bytes) -> str:
@@ -368,14 +365,11 @@ class ImageProcessingMixin:
 Respond with ONLY one word: "handheld", "worn", or "laid_flat"."""
 
         try:
-            result = await self.llm_client.analyze_with_vision_async(
-                prompt=prompt,
-                images=[frame_bytes]
-            )
+            result = await self.llm_client.analyze_with_vision_async(prompt=prompt, images=[frame_bytes])
 
             # Extract text from result
             if isinstance(result, dict):
-                classification = result.get('response', '').strip().lower()
+                classification = result.get("response", "").strip().lower()
             else:
                 classification = str(result).strip().lower()
 
@@ -417,14 +411,11 @@ Examples:
 Respond with ONLY the prompt, nothing else."""
 
         try:
-            result = await self.llm_client.analyze_with_vision_async(
-                prompt=prompt,
-                images=[frame_bytes]
-            )
+            result = await self.llm_client.analyze_with_vision_async(prompt=prompt, images=[frame_bytes])
 
             # Extract text from result
             if isinstance(result, dict):
-                prompt_text = result.get('response', 'clothing item being held up').strip()
+                prompt_text = result.get("response", "clothing item being held up").strip()
             else:
                 prompt_text = str(result).strip()
 
@@ -435,7 +426,7 @@ Respond with ONLY the prompt, nothing else."""
             # Fallback generic prompt
             return "clothing item being held up"
 
-    async def classify_reference_image(self, image_data: bytes) -> Dict:
+    async def classify_reference_image(self, image_data: bytes) -> dict:
         """
         Classify a reference image to determine how it can be used.
         Quick classification to route image appropriately for analysis.
@@ -494,46 +485,30 @@ Examples of usable_for:
                 prompt=prompt,
                 images=[image_data],
                 max_tokens=150,
-                temperature=0.3  # Lower temperature for consistent classification
+                temperature=0.3,  # Lower temperature for consistent classification
             )
 
             # Parse result
-            type_letter = result.get('type', 'E').upper()
+            type_letter = result.get("type", "E").upper()
 
             # Map letter to type name
-            type_map = {
-                'A': 'outfit',
-                'B': 'item',
-                'C': 'inspiration',
-                'D': 'location',
-                'E': 'unknown'
-            }
+            type_map = {"A": "outfit", "B": "item", "C": "inspiration", "D": "location", "E": "unknown"}
 
-            image_type = type_map.get(type_letter, 'unknown')
-            confidence = float(result.get('confidence', 0.5))
-            usable_for = result.get('usable_for', [])
-            description = result.get('brief_description', 'reference image')
+            image_type = type_map.get(type_letter, "unknown")
+            confidence = float(result.get("confidence", 0.5))
+            usable_for = result.get("usable_for", [])
+            description = result.get("brief_description", "reference image")
 
             logger.info(f"\u2713 Reference classified: {image_type} (confidence={confidence:.2f})")
 
-            return {
-                'type': image_type,
-                'confidence': confidence,
-                'usable_for': usable_for,
-                'description': description
-            }
+            return {"type": image_type, "confidence": confidence, "usable_for": usable_for, "description": description}
 
         except Exception as e:
             logger.error(f"Reference image classification failed: {e}")
             # Return safe default
-            return {
-                'type': 'unknown',
-                'confidence': 0.0,
-                'usable_for': [],
-                'description': 'unable to classify'
-            }
+            return {"type": "unknown", "confidence": 0.0, "usable_for": [], "description": "unable to classify"}
 
-    async def _extract_item_semantics(self, cutout_image: np.ndarray) -> Dict:
+    async def _extract_item_semantics(self, cutout_image: np.ndarray) -> dict:
         """
         Use OpenAI to extract semantic attributes from a clothing cutout.
 
@@ -547,7 +522,7 @@ Examples of usable_for:
         cutout_rgb = cv2.cvtColor(cutout_image, cv2.COLOR_BGR2RGB)
 
         # Convert to bytes
-        _, buffer = cv2.imencode('.jpg', cutout_rgb)
+        _, buffer = cv2.imencode(".jpg", cutout_rgb)
         cutout_bytes = buffer.tobytes()
 
         prompt = """Analyze this clothing item and extract the following attributes.
@@ -582,18 +557,16 @@ Respond in JSON format:
 }"""
 
         try:
-            result = await self.llm_client.analyze_with_vision_async(
-                prompt=prompt,
-                images=[cutout_bytes]
-            )
+            result = await self.llm_client.analyze_with_vision_async(prompt=prompt, images=[cutout_bytes])
 
             # Result should already be a dict with the JSON
-            if isinstance(result, dict) and 'base_category' in result:
+            if isinstance(result, dict) and "base_category" in result:
                 return result
-            elif isinstance(result, dict) and 'response' in result:
+            elif isinstance(result, dict) and "response" in result:
                 # Try to parse response field as JSON
                 import json
-                return json.loads(result['response'])
+
+                return json.loads(result["response"])
             else:
                 # Fallback
                 logger.warning(f"Unexpected result format: {result}")
@@ -603,20 +576,20 @@ Respond in JSON format:
             logger.error(f"Semantic extraction failed: {e}")
             # Return minimal fallback
             return {
-                'base_type': 'clothing item',
-                'base_category': 'top',
-                'display_name': 'clothing item',
-                'color': 'unknown',
-                'style': 'casual',
-                'season': 'all-season',
-                'material': 'cotton',
-                'description': 'Clothing item',
-                'formality': 5,
-                'vibes': ['versatile'],
-                'seasonality': 'all-season'
+                "base_type": "clothing item",
+                "base_category": "top",
+                "display_name": "clothing item",
+                "color": "unknown",
+                "style": "casual",
+                "season": "all-season",
+                "material": "cotton",
+                "description": "Clothing item",
+                "formality": 5,
+                "vibes": ["versatile"],
+                "seasonality": "all-season",
             }
 
-    async def _process_handheld_item(self, frame_bytes: bytes) -> List[Dict]:
+    async def _process_handheld_item(self, frame_bytes: bytes) -> list[dict]:
         """
         Process handheld clothing item using FASHN segmentation.
         Falls back to CLIPSeg if FASHN finds no items.
@@ -630,10 +603,10 @@ Respond in JSON format:
             # Initialize FASHN segmentor if needed
             if self.clothing_segmentor is None:
                 cv_config = get_cv_config()
-                model_name = cv_config['segmentation_model']
+                model_name = cv_config["segmentation_model"]
                 logger.info(f"Loading {model_name} segmentation model for handheld...")
 
-                if model_name == 'fashn':
+                if model_name == "fashn":
                     self.clothing_segmentor = FashnSegmentor()
                     self.fallback_segmentor = SegFormerB2Segmentor()
                 else:
@@ -649,7 +622,7 @@ Respond in JSON format:
                 frame_rgb,
                 primary_segmentor=self.clothing_segmentor,
                 fallback_segmentor=self.fallback_segmentor,
-                validation_config=None
+                validation_config=None,
             )
 
             if not items:
@@ -665,9 +638,7 @@ Respond in JSON format:
                 cv2.imwrite(temp_path, frame)
 
                 image_array, mask = self.clipseg.segment_with_prompt(
-                    image_path=temp_path,
-                    text_prompt=clipseg_prompt,
-                    threshold=0.4
+                    image_path=temp_path, text_prompt=clipseg_prompt, threshold=0.4
                 )
                 cutout = self.clipseg.crop_clothing_item(image_array, mask)
 
@@ -675,16 +646,16 @@ Respond in JSON format:
                     logger.warning("CLIPSeg fallback also failed")
                     return []
 
-                cutout_pil = Image.fromarray(cutout, mode='RGBA')
+                cutout_pil = Image.fromarray(cutout, mode="RGBA")
                 seg_category = None
             else:
                 item = items[0]
                 logger.info(f"FASHN segmented handheld item: category={item.category}")
-                cutout_pil = Image.fromarray(item.cutout_png, mode='RGBA')
+                cutout_pil = Image.fromarray(item.cutout_png, mode="RGBA")
                 seg_category = item.category
 
             # Convert RGBA to RGB (white bg) for downstream
-            bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
+            bg = Image.new("RGB", cutout_pil.size, (255, 255, 255))
             bg.paste(cutout_pil, mask=cutout_pil.split()[3])
             cutout_rgb = np.array(bg)
 
@@ -693,37 +664,33 @@ Respond in JSON format:
             semantics = await self._extract_item_semantics(cutout_rgb)
 
             # Use FASHN's category if semantics didn't provide one
-            if seg_category and not semantics.get('base_category'):
-                semantics['base_category'] = seg_category
+            if seg_category and not semantics.get("base_category"):
+                semantics["base_category"] = seg_category
 
             # Generate embeddings
             self._ensure_cv_models_loaded()
             logger.info("Generating FashionCLIP embeddings...")
 
-            image_embedding = generate_image_embedding(
-                self.fashionclip_model,
-                self.fashionclip_processor,
-                bg
-            )
+            image_embedding = generate_image_embedding(self.fashionclip_model, self.fashionclip_processor, bg)
 
             text_embedding = generate_text_embedding(
-                semantics.get('description', 'clothing item'),
-                self.fashionclip_model,
-                self.fashionclip_processor
+                semantics.get("description", "clothing item"), self.fashionclip_model, self.fashionclip_processor
             )
 
-            return [{
-                'cutout': np.array(cutout_pil),
-                'semantics': semantics,
-                'image_embedding': image_embedding.tolist(),
-                'text_embedding': text_embedding.tolist()
-            }]
+            return [
+                {
+                    "cutout": np.array(cutout_pil),
+                    "semantics": semantics,
+                    "image_embedding": image_embedding.tolist(),
+                    "text_embedding": text_embedding.tolist(),
+                }
+            ]
 
         except Exception as e:
             logger.error(f"Handheld processing failed: {e}", exc_info=True)
             return []
 
-    async def _process_worn_items(self, frame_bytes: bytes) -> List[Dict]:
+    async def _process_worn_items(self, frame_bytes: bytes) -> list[dict]:
         """
         Process worn clothing items using SegFormer2 pipeline.
 
@@ -737,10 +704,10 @@ Respond in JSON format:
             # 1. Initialize segmentor if needed
             if self.clothing_segmentor is None:
                 cv_config = get_cv_config()
-                model_name = cv_config['segmentation_model']
+                model_name = cv_config["segmentation_model"]
                 logger.info(f"Loading {model_name} segmentation model...")
 
-                if model_name == 'fashn':
+                if model_name == "fashn":
                     self.clothing_segmentor = FashnSegmentor()
                     self.fallback_segmentor = SegFormerB2Segmentor()  # B2 as fallback
                 else:
@@ -756,7 +723,7 @@ Respond in JSON format:
                 frame_rgb,
                 primary_segmentor=self.clothing_segmentor,
                 fallback_segmentor=self.fallback_segmentor,
-                validation_config=None  # Use defaults
+                validation_config=None,  # Use defaults
             )
 
             if not items:
@@ -772,10 +739,10 @@ Respond in JSON format:
             for item in items:
                 try:
                     # Convert RGBA cutout to PIL Image
-                    cutout_pil = Image.fromarray(item.cutout_png, mode='RGBA')
+                    cutout_pil = Image.fromarray(item.cutout_png, mode="RGBA")
 
                     # Convert to RGB for processing
-                    bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
+                    bg = Image.new("RGB", cutout_pil.size, (255, 255, 255))
                     bg.paste(cutout_pil, mask=cutout_pil.split()[3])
                     cutout_rgb = bg
                     cutout = np.array(cutout_rgb)
@@ -788,36 +755,36 @@ Respond in JSON format:
                     backend_path = f"{temp_output_dir}/{item_filename}_backend.png"
                     display_path = f"{temp_output_dir}/{item_filename}_display.png"
 
-                    cutout_pil.save(backend_path, format='PNG')
-                    cutout_pil.save(display_path, format='PNG')
+                    cutout_pil.save(backend_path, format="PNG")
+                    cutout_pil.save(display_path, format="PNG")
 
                     # Extract semantics (LLM returns color/style/material, NOT category)
                     semantics = await self._extract_item_semantics(cutout)
                     # Add category from segmentation
-                    semantics['base_category'] = item.category
+                    semantics["base_category"] = item.category
 
                     # Generate embeddings
                     image_embedding = generate_image_embedding(
-                        self.fashionclip_model,
-                        self.fashionclip_processor,
-                        cutout_rgb
+                        self.fashionclip_model, self.fashionclip_processor, cutout_rgb
                     )
 
                     text_embedding = generate_text_embedding(
-                        semantics.get('description', 'clothing item'),
+                        semantics.get("description", "clothing item"),
                         self.fashionclip_model,
-                        self.fashionclip_processor
+                        self.fashionclip_processor,
                     )
 
-                    processed_items.append({
-                        'cutout': cutout,
-                        'backend_path': backend_path,
-                        'display_path': display_path,
-                        'semantics': semantics,
-                        'image_embedding': image_embedding.tolist(),
-                        'text_embedding': text_embedding.tolist(),
-                        'metadata': item.item_metadata  # Include segmentation metadata
-                    })
+                    processed_items.append(
+                        {
+                            "cutout": cutout,
+                            "backend_path": backend_path,
+                            "display_path": display_path,
+                            "semantics": semantics,
+                            "image_embedding": image_embedding.tolist(),
+                            "text_embedding": text_embedding.tolist(),
+                            "metadata": item.item_metadata,  # Include segmentation metadata
+                        }
+                    )
 
                 except Exception as e:
                     logger.error(f"Failed to process item: {e}")
@@ -830,11 +797,7 @@ Respond in JSON format:
             logger.error(f"Worn items processing failed: {e}", exc_info=True)
             return []
 
-    async def _process_handheld_item_batched(
-        self,
-        frame_bytes: bytes,
-        batched_analysis: Dict
-    ) -> List[Dict]:
+    async def _process_handheld_item_batched(self, frame_bytes: bytes, batched_analysis: dict) -> list[dict]:
         """
         Process handheld item using FASHN segmentation + PRE-COMPUTED batched semantics.
 
@@ -854,10 +817,10 @@ Respond in JSON format:
             # Initialize FASHN segmentor if needed (same as worn path)
             if self.clothing_segmentor is None:
                 cv_config = get_cv_config()
-                model_name = cv_config['segmentation_model']
+                model_name = cv_config["segmentation_model"]
                 logger.info(f"Loading {model_name} segmentation model for handheld...")
 
-                if model_name == 'fashn':
+                if model_name == "fashn":
                     self.clothing_segmentor = FashnSegmentor()
                     self.fallback_segmentor = SegFormerB2Segmentor()
                 else:
@@ -873,12 +836,12 @@ Respond in JSON format:
                 frame_rgb,
                 primary_segmentor=self.clothing_segmentor,
                 fallback_segmentor=self.fallback_segmentor,
-                validation_config=None
+                validation_config=None,
             )
 
             if not items:
                 # FASHN found nothing \u2014 fall back to CLIPSeg with text prompt
-                clipseg_prompt = batched_analysis.get('clipseg_prompt', 'clothing item being held')
+                clipseg_prompt = batched_analysis.get("clipseg_prompt", "clothing item being held")
                 logger.warning(f"FASHN found no items, falling back to CLIPSeg with prompt: {clipseg_prompt}")
 
                 if self.clipseg is None:
@@ -888,9 +851,7 @@ Respond in JSON format:
                 cv2.imwrite(temp_path, frame)
 
                 image_array, mask = self.clipseg.segment_with_prompt(
-                    image_path=temp_path,
-                    text_prompt=clipseg_prompt,
-                    threshold=0.4
+                    image_path=temp_path, text_prompt=clipseg_prompt, threshold=0.4
                 )
                 cutout = self.clipseg.crop_clothing_item(image_array, mask)
 
@@ -899,7 +860,7 @@ Respond in JSON format:
                     return []
 
                 # CLIPSeg returns RGBA numpy array
-                cutout_pil = Image.fromarray(cutout, mode='RGBA')
+                cutout_pil = Image.fromarray(cutout, mode="RGBA")
                 seg_category = None
                 logger.info("CLIPSeg fallback succeeded")
             else:
@@ -907,95 +868,91 @@ Respond in JSON format:
                 # FASHN is a human parser, so a shoe photo with a model's leg may
                 # return pants + shoes + top.  Use batched_analysis to pick the right one.
                 target_cat = None
-                detected = batched_analysis.get('items_detected', [])
+                detected = batched_analysis.get("items_detected", [])
                 if detected:
-                    target_cat = detected[0].get('base_category')
+                    target_cat = detected[0].get("base_category")
 
                 if target_cat and len(items) > 1:
                     matching = [it for it in items if it.category == target_cat]
                     if matching:
                         item = max(matching, key=lambda it: it.mask.sum())
-                        logger.info(f"FASHN multi-detect: picked '{item.category}' matching "
-                                   f"GPT-4V target '{target_cat}' (from {len(items)} items)")
+                        logger.info(
+                            f"FASHN multi-detect: picked '{item.category}' matching "
+                            f"GPT-4V target '{target_cat}' (from {len(items)} items)"
+                        )
                     else:
                         item = max(items, key=lambda it: it.mask.sum())
-                        logger.warning(f"FASHN multi-detect: no match for target '{target_cat}', "
-                                      f"using largest mask '{item.category}'")
+                        logger.warning(
+                            f"FASHN multi-detect: no match for target '{target_cat}', "
+                            f"using largest mask '{item.category}'"
+                        )
                 else:
                     item = max(items, key=lambda it: it.mask.sum())
 
-                logger.info(f"FASHN segmented handheld item: category={item.category}, "
-                           f"cutout={item.cutout_png.shape}")
-                cutout_pil = Image.fromarray(item.cutout_png, mode='RGBA')
+                logger.info(f"FASHN segmented handheld item: category={item.category}, cutout={item.cutout_png.shape}")
+                cutout_pil = Image.fromarray(item.cutout_png, mode="RGBA")
                 seg_category = item.category
 
             # Convert RGBA to RGB (white bg) for embeddings
-            bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
+            bg = Image.new("RGB", cutout_pil.size, (255, 255, 255))
             bg.paste(cutout_pil, mask=cutout_pil.split()[3])
             cutout_rgb = np.array(bg)
 
             # Use semantics from batched analysis (NO EXTRA API CALL)
-            if batched_analysis.get('items_detected'):
-                semantics = batched_analysis['items_detected'][0]
+            if batched_analysis.get("items_detected"):
+                semantics = batched_analysis["items_detected"][0]
                 logger.info(f"Using batched semantics: {semantics.get('display_name')}")
             else:
                 logger.warning("Batched semantics missing, falling back to separate call")
                 semantics = await self._extract_item_semantics(cutout_rgb)
 
             # Use FASHN's category if batched analysis didn't provide one
-            if seg_category and not semantics.get('base_category'):
-                semantics['base_category'] = seg_category
+            if seg_category and not semantics.get("base_category"):
+                semantics["base_category"] = seg_category
                 logger.info(f"Using FASHN category: {seg_category}")
 
             # Generate embeddings (local model - no API call)
             self._ensure_cv_models_loaded()
             logger.info("Generating FashionCLIP embeddings...")
-            image_embedding = generate_image_embedding(
-                self.fashionclip_model,
-                self.fashionclip_processor,
-                bg
-            )
+            image_embedding = generate_image_embedding(self.fashionclip_model, self.fashionclip_processor, bg)
 
             text_embedding = generate_text_embedding(
-                semantics.get('description', 'clothing item'),
-                self.fashionclip_model,
-                self.fashionclip_processor
+                semantics.get("description", "clothing item"), self.fashionclip_model, self.fashionclip_processor
             )
 
             # Save cutout images (backend PNG + display JPG)
             from utils.image_utils import create_display_image
+
             output_dir = Path("/tmp/mira_segmented_items")
             output_dir.mkdir(exist_ok=True)
 
             # Backend: RGBA PNG with transparency
-            backend_path = output_dir / f"handheld_item_backend.png"
-            cutout_pil.save(str(backend_path), format='PNG')
+            backend_path = output_dir / "handheld_item_backend.png"
+            cutout_pil.save(str(backend_path), format="PNG")
 
             # Display: Normalized JPEG on dark background
-            display_path = output_dir / f"handheld_item_display.jpg"
-            category = semantics.get('base_category', seg_category)
+            display_path = output_dir / "handheld_item_display.jpg"
+            category = semantics.get("base_category", seg_category)
             display_bytes = create_display_image(cutout_pil, category=category)
-            with open(str(display_path), 'wb') as f:
+            with open(str(display_path), "wb") as f:
                 f.write(display_bytes)
 
-            return [{
-                'backend_path': str(backend_path),
-                'display_path': str(display_path),
-                'cutout': np.array(cutout_pil),
-                'semantics': semantics,
-                'image_embedding': image_embedding.tolist(),
-                'text_embedding': text_embedding.tolist()
-            }]
+            return [
+                {
+                    "backend_path": str(backend_path),
+                    "display_path": str(display_path),
+                    "cutout": np.array(cutout_pil),
+                    "semantics": semantics,
+                    "image_embedding": image_embedding.tolist(),
+                    "text_embedding": text_embedding.tolist(),
+                }
+            ]
 
         except Exception as e:
             logger.error(f"Batched handheld processing failed: {e}", exc_info=True)
             return []
 
-    async def _process_nonworn_item_bg_removal(
-        self,
-        frame_bytes: bytes,
-        batched_analysis: Dict
-    ) -> List[Dict]:
+    async def _process_nonworn_item_bg_removal(self, frame_bytes: bytes, batched_analysis: dict) -> list[dict]:
         """
         Process non-worn item using rembg background removal instead of FASHN.
 
@@ -1013,8 +970,9 @@ Respond in JSON format:
             List of dicts with backend_path, display_path, semantics, embeddings
         """
         try:
-            import rembg
             from uuid import uuid4
+
+            import rembg
 
             frame = await self._decode_frame(frame_bytes)
             frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -1032,9 +990,7 @@ Respond in JSON format:
             max_side = 1024
             if max(orig_w, orig_h) > max_side:
                 scale = max_side / max(orig_w, orig_h)
-                proc_img = image_pil.resize(
-                    (int(orig_w * scale), int(orig_h * scale)), Image.LANCZOS
-                )
+                proc_img = image_pil.resize((int(orig_w * scale), int(orig_h * scale)), Image.LANCZOS)
             else:
                 proc_img = image_pil
 
@@ -1049,7 +1005,7 @@ Respond in JSON format:
 
             # Binarize alpha at 128 (u2net produces gradient alpha;
             # downstream collage autocrop/shadow expect binary masks like FASHN)
-            alpha = np.array(result_pil.getchannel('A'))
+            alpha = np.array(result_pil.getchannel("A"))
             mask = (alpha > 128).astype(np.uint8)
 
             # Mask quality check 1: area ratio bounds
@@ -1058,9 +1014,7 @@ Respond in JSON format:
             used_model = model_name
 
             if mask_area_ratio < 0.05 or mask_area_ratio > 0.90:
-                logger.warning(
-                    f"rembg {model_name} suspicious mask area: {mask_area_ratio:.3f} \u2014 trying fallback"
-                )
+                logger.warning(f"rembg {model_name} suspicious mask area: {mask_area_ratio:.3f} \u2014 trying fallback")
                 fallback_needed = True
 
             # Mask quality check 2: connected component count (catches fragmentation)
@@ -1068,13 +1022,8 @@ Respond in JSON format:
             if not fallback_needed:
                 num_labels, labeled = cv2.connectedComponents(mask)
                 if num_labels > 1:  # label 0 is background
-                    component_sizes = [
-                        np.sum(labeled == lbl)
-                        for lbl in range(1, num_labels)
-                    ]
-                    significant_components = sum(
-                        1 for s in component_sizes if s > mask.size * 0.02
-                    )
+                    component_sizes = [np.sum(labeled == lbl) for lbl in range(1, num_labels)]
+                    significant_components = sum(1 for s in component_sizes if s > mask.size * 0.02)
                     if significant_components > 3:
                         logger.warning(
                             f"rembg {model_name} fragmented mask: "
@@ -1094,7 +1043,7 @@ Respond in JSON format:
                 if result_pil.size != (orig_w, orig_h):
                     result_pil = result_pil.resize((orig_w, orig_h), Image.LANCZOS)
 
-                alpha = np.array(result_pil.getchannel('A'))
+                alpha = np.array(result_pil.getchannel("A"))
                 mask = (alpha > 128).astype(np.uint8)
                 mask_area_ratio = mask.sum() / (mask.shape[0] * mask.shape[1])
                 used_model = "isnet-general-use"
@@ -1102,21 +1051,15 @@ Respond in JSON format:
                 # Check area bounds on fallback
                 if mask_area_ratio < 0.05 or mask_area_ratio > 0.90:
                     logger.warning(
-                        f"Both rembg models failed (isnet area={mask_area_ratio:.3f}). "
-                        f"Falling back to FASHN pipeline."
+                        f"Both rembg models failed (isnet area={mask_area_ratio:.3f}). Falling back to FASHN pipeline."
                     )
                     return await self._process_handheld_item_batched(frame_bytes, batched_analysis)
 
                 # Check fragmentation on fallback too
                 num_labels, labeled = cv2.connectedComponents(mask)
                 if num_labels > 1:
-                    component_sizes = [
-                        np.sum(labeled == lbl)
-                        for lbl in range(1, num_labels)
-                    ]
-                    significant_components = sum(
-                        1 for s in component_sizes if s > mask.size * 0.02
-                    )
+                    component_sizes = [np.sum(labeled == lbl) for lbl in range(1, num_labels)]
+                    significant_components = sum(1 for s in component_sizes if s > mask.size * 0.02)
                     if significant_components > 3:
                         logger.warning(
                             f"isnet-general-use also fragmented ({significant_components} components). "
@@ -1128,7 +1071,7 @@ Respond in JSON format:
             mask_full = (mask * 255).astype(np.uint8)
             orig_array = np.array(image_pil)
             rgba_array = np.dstack([orig_array, mask_full])
-            cutout_pil = Image.fromarray(rgba_array, mode='RGBA')
+            cutout_pil = Image.fromarray(rgba_array, mode="RGBA")
 
             # Crop to content (remove transparent padding)
             bbox = cutout_pil.getbbox()
@@ -1142,13 +1085,13 @@ Respond in JSON format:
             )
 
             # Convert RGBA to RGB (white bg) for embeddings
-            bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
+            bg = Image.new("RGB", cutout_pil.size, (255, 255, 255))
             bg.paste(cutout_pil, mask=cutout_pil.split()[3])
             cutout_rgb = np.array(bg)
 
             # Use semantics from batched analysis (NO EXTRA API CALL)
-            if batched_analysis.get('items_detected'):
-                semantics = batched_analysis['items_detected'][0]
+            if batched_analysis.get("items_detected"):
+                semantics = batched_analysis["items_detected"][0]
                 logger.info(f"Using batched semantics: {semantics.get('display_name')}")
             else:
                 logger.warning("Batched semantics missing, falling back to separate call")
@@ -1157,44 +1100,41 @@ Respond in JSON format:
             # Generate embeddings (local model - no API call)
             self._ensure_cv_models_loaded()
             logger.info("Generating FashionCLIP embeddings...")
-            image_embedding = generate_image_embedding(
-                self.fashionclip_model,
-                self.fashionclip_processor,
-                bg
-            )
+            image_embedding = generate_image_embedding(self.fashionclip_model, self.fashionclip_processor, bg)
 
             text_embedding = generate_text_embedding(
-                semantics.get('description', 'clothing item'),
-                self.fashionclip_model,
-                self.fashionclip_processor
+                semantics.get("description", "clothing item"), self.fashionclip_model, self.fashionclip_processor
             )
 
             # Save cutout images (backend PNG + display JPG)
             # UUID filenames prevent collisions under concurrent requests
             from utils.image_utils import create_display_image
+
             output_dir = Path("/tmp/mira_segmented_items")
             output_dir.mkdir(exist_ok=True)
             item_uid = uuid4().hex[:12]
 
             # Backend: RGBA PNG with transparency
             backend_path = output_dir / f"nonworn_{item_uid}_backend.png"
-            cutout_pil.save(str(backend_path), format='PNG')
+            cutout_pil.save(str(backend_path), format="PNG")
 
             # Display: Normalized JPEG on dark background
             display_path = output_dir / f"nonworn_{item_uid}_display.jpg"
-            category = semantics.get('base_category')
+            category = semantics.get("base_category")
             display_bytes = create_display_image(cutout_pil, category=category)
-            with open(str(display_path), 'wb') as f:
+            with open(str(display_path), "wb") as f:
                 f.write(display_bytes)
 
-            return [{
-                'backend_path': str(backend_path),
-                'display_path': str(display_path),
-                'cutout': np.array(cutout_pil),
-                'semantics': semantics,
-                'image_embedding': image_embedding.tolist(),
-                'text_embedding': text_embedding.tolist()
-            }]
+            return [
+                {
+                    "backend_path": str(backend_path),
+                    "display_path": str(display_path),
+                    "cutout": np.array(cutout_pil),
+                    "semantics": semantics,
+                    "image_embedding": image_embedding.tolist(),
+                    "text_embedding": text_embedding.tolist(),
+                }
+            ]
 
         except Exception as e:
             logger.error(f"Non-worn bg-removal processing failed: {e}", exc_info=True)
@@ -1202,11 +1142,7 @@ Respond in JSON format:
             logger.warning("Falling back to FASHN pipeline after bg-removal error")
             return await self._process_handheld_item_batched(frame_bytes, batched_analysis)
 
-    async def _process_worn_items_batched(
-        self,
-        frame_bytes: bytes,
-        batched_analysis: Dict
-    ) -> List[Dict]:
+    async def _process_worn_items_batched(self, frame_bytes: bytes, batched_analysis: dict) -> list[dict]:
         """
         Process worn items using PRE-COMPUTED batched analysis where possible.
 
@@ -1227,10 +1163,10 @@ Respond in JSON format:
             # Initialize segmentor if needed
             if self.clothing_segmentor is None:
                 cv_config = get_cv_config()
-                model_name = cv_config['segmentation_model']
+                model_name = cv_config["segmentation_model"]
                 logger.info(f"Loading {model_name} segmentation model...")
 
-                if model_name == 'fashn':
+                if model_name == "fashn":
                     self.clothing_segmentor = FashnSegmentor()
                     self.fallback_segmentor = SegFormerB2Segmentor()
                 else:
@@ -1246,7 +1182,7 @@ Respond in JSON format:
                 frame_rgb,
                 primary_segmentor=self.clothing_segmentor,
                 fallback_segmentor=self.fallback_segmentor,
-                validation_config=None
+                validation_config=None,
             )
 
             if not items:
@@ -1256,7 +1192,7 @@ Respond in JSON format:
             logger.info(f"Segmented {len(items)} items: {[item.category for item in items]}")
 
             # Get pre-computed semantics from batched analysis
-            batched_items = batched_analysis.get('items_detected', [])
+            batched_items = batched_analysis.get("items_detected", [])
 
             # Process each extracted item
             processed_items = []
@@ -1268,26 +1204,27 @@ Respond in JSON format:
             for idx, item in enumerate(items):
                 try:
                     # Convert RGBA cutout to PIL Image
-                    cutout_pil = Image.fromarray(item.cutout_png, mode='RGBA')
+                    cutout_pil = Image.fromarray(item.cutout_png, mode="RGBA")
 
                     # Convert to RGB for processing
-                    bg = Image.new('RGB', cutout_pil.size, (255, 255, 255))
+                    bg = Image.new("RGB", cutout_pil.size, (255, 255, 255))
                     bg.paste(cutout_pil, mask=cutout_pil.split()[3])
                     cutout_rgb = bg
                     cutout = np.array(cutout_rgb)
 
                     # Save cutouts
                     from utils.image_utils import create_display_image
+
                     item_filename = f"{item.category}_{hash(item.cutout_png.tobytes()) & 0xFFFFFFFF}"
                     backend_path = f"{temp_output_dir}/{item_filename}_backend.png"
                     display_path = f"{temp_output_dir}/{item_filename}_display.jpg"
 
                     # Backend: RGBA PNG with transparency (source of truth)
-                    cutout_pil.save(backend_path, format='PNG')
+                    cutout_pil.save(backend_path, format="PNG")
 
                     # Display: Normalized JPEG on dark background
                     display_bytes = create_display_image(cutout_pil, category=item.category)
-                    with open(display_path, 'wb') as f:
+                    with open(display_path, "wb") as f:
                         f.write(display_bytes)
 
                     # Use batched semantics if available for this index
@@ -1301,7 +1238,7 @@ Respond in JSON format:
 
                     # Log disagreement between segmentation and OpenAI category
                     seg_category = item.category
-                    openai_category = semantics.get('base_category', 'unknown')
+                    openai_category = semantics.get("base_category", "unknown")
                     if seg_category != openai_category:
                         logger.warning(
                             f"Category disagreement for item {idx}: "
@@ -1309,31 +1246,31 @@ Respond in JSON format:
                             f"Using OpenAI's category."
                         )
                     # OpenAI owns category; segmentation owns the mask/crop
-                    if not semantics.get('base_category'):
-                        semantics['base_category'] = seg_category
+                    if not semantics.get("base_category"):
+                        semantics["base_category"] = seg_category
 
                     # Generate embeddings (local model - no API call)
                     image_embedding = generate_image_embedding(
-                        self.fashionclip_model,
-                        self.fashionclip_processor,
-                        cutout_rgb
+                        self.fashionclip_model, self.fashionclip_processor, cutout_rgb
                     )
 
                     text_embedding = generate_text_embedding(
-                        semantics.get('description', 'clothing item'),
+                        semantics.get("description", "clothing item"),
                         self.fashionclip_model,
-                        self.fashionclip_processor
+                        self.fashionclip_processor,
                     )
 
-                    processed_items.append({
-                        'cutout': cutout,
-                        'backend_path': backend_path,
-                        'display_path': display_path,
-                        'semantics': semantics,
-                        'image_embedding': image_embedding.tolist(),
-                        'text_embedding': text_embedding.tolist(),
-                        'metadata': item.item_metadata
-                    })
+                    processed_items.append(
+                        {
+                            "cutout": cutout,
+                            "backend_path": backend_path,
+                            "display_path": display_path,
+                            "semantics": semantics,
+                            "image_embedding": image_embedding.tolist(),
+                            "text_embedding": text_embedding.tolist(),
+                            "metadata": item.item_metadata,
+                        }
+                    )
 
                 except Exception as e:
                     logger.error(f"Failed to process item {idx}: {e}")

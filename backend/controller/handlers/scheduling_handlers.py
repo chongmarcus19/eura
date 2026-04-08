@@ -5,7 +5,6 @@ Covers outfit scheduling, natural date parsing, and multi-outfit detection.
 
 import logging
 import re
-from typing import Dict, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -13,12 +12,7 @@ logger = logging.getLogger(__name__)
 class SchedulingHandlersMixin:
     """Mixin providing scheduling handler methods for MiraController."""
 
-    async def _handle_schedule_outfit(
-        self,
-        params: Dict,
-        user_input: str,
-        context: Dict
-    ) -> Dict:
+    async def _handle_schedule_outfit(self, params: dict, user_input: str, context: dict) -> dict:
         """
         Handle: "Save this for Saturday", "Schedule this for my interview Tuesday"
 
@@ -28,29 +22,20 @@ class SchedulingHandlersMixin:
 
         current_outfit = self.state.last_suggested_outfit
         if not current_outfit:
-            return {
-                'response': "I don't have an outfit to schedule. Want me to create one first?",
-                'data': None
-            }
+            return {"response": "I don't have an outfit to schedule. Want me to create one first?", "data": None}
 
-        outfit_id = current_outfit.get('outfit_id')
+        outfit_id = current_outfit.get("outfit_id")
         if not outfit_id:
-            return {
-                'response': "This outfit hasn't been saved yet. Want me to save it first?",
-                'data': None
-            }
+            return {"response": "This outfit hasn't been saved yet. Want me to save it first?", "data": None}
 
         # Parse the date from params or user input
-        schedule_date_str = params.get('schedule_date', '')
+        schedule_date_str = params.get("schedule_date", "")
         parsed_date = self._parse_natural_date(schedule_date_str or user_input)
 
         if not parsed_date:
-            return {
-                'response': "What date should I schedule this for?",
-                'data': {'awaiting': 'schedule_date'}
-            }
+            return {"response": "What date should I schedule this for?", "data": {"awaiting": "schedule_date"}}
 
-        occasion = params.get('occasion', context.get('occasion', ''))
+        occasion = params.get("occasion", context.get("occasion", ""))
 
         try:
             model = ScheduledOutfitModel(db=self.db)
@@ -61,30 +46,22 @@ class SchedulingHandlersMixin:
                 occasion=occasion,
                 notes="Scheduled via conversation",
             )
-            day_name = parsed_date.strftime('%A, %B %d')
+            day_name = parsed_date.strftime("%A, %B %d")
             return {
-                'response': f"Done \u2014 I've saved this outfit for {day_name}. You'll see it in your calendar.",
-                'data': {'scheduled': result, 'date': parsed_date.isoformat()}
+                "response": f"Done \u2014 I've saved this outfit for {day_name}. You'll see it in your calendar.",
+                "data": {"scheduled": result, "date": parsed_date.isoformat()},
             }
         except Exception as e:
             logger.error(f"Failed to schedule outfit: {e}")
-            return {
-                'response': "I couldn't schedule that outfit. Want to try again?",
-                'data': None
-            }
+            return {"response": "I couldn't schedule that outfit. Want to try again?", "data": None}
 
-    async def _handle_check_schedule(
-        self,
-        params: Dict,
-        user_input: str,
-        context: Dict
-    ) -> Dict:
+    async def _handle_check_schedule(self, params: dict, user_input: str, context: dict) -> dict:
         """
         Handle: "What am I wearing Friday?", "Show me my week"
         """
         from api.models import ScheduledOutfitModel
 
-        schedule_date_str = params.get('schedule_date', '')
+        schedule_date_str = params.get("schedule_date", "")
         target_date = self._parse_natural_date(schedule_date_str or user_input)
 
         model = ScheduledOutfitModel(db=self.db)
@@ -92,26 +69,28 @@ class SchedulingHandlersMixin:
         if target_date:
             # Single day query
             from datetime import timedelta
+
             outfits = model.get_scheduled_outfits(
                 user_id=self.user_id,
                 start_date=target_date.isoformat(),
                 end_date=target_date.isoformat(),
             )
-            day_name = target_date.strftime('%A, %B %d')
+            day_name = target_date.strftime("%A, %B %d")
             if not outfits:
                 return {
-                    'response': f"Nothing scheduled for {day_name} yet. Want me to put something together?",
-                    'data': None
+                    "response": f"Nothing scheduled for {day_name} yet. Want me to put something together?",
+                    "data": None,
                 }
             outfit = outfits[0]
-            occasion_text = f" for {outfit.get('occasion')}" if outfit.get('occasion') else ""
+            occasion_text = f" for {outfit.get('occasion')}" if outfit.get("occasion") else ""
             return {
-                'response': f"For {day_name}{occasion_text}, you have an outfit planned. Here it is.",
-                'data': {'scheduled_outfits': outfits}
+                "response": f"For {day_name}{occasion_text}, you have an outfit planned. Here it is.",
+                "data": {"scheduled_outfits": outfits},
             }
         else:
             # Week view
             from datetime import date, timedelta
+
             today = date.today()
             end = today + timedelta(days=7)
             outfits = model.get_scheduled_outfits(
@@ -121,16 +100,16 @@ class SchedulingHandlersMixin:
             )
             if not outfits:
                 return {
-                    'response': "You don't have any outfits scheduled this week. Want me to help plan some?",
-                    'data': None
+                    "response": "You don't have any outfits scheduled this week. Want me to help plan some?",
+                    "data": None,
                 }
-            days = [o.get('date', o.get('scheduled_date', '')) for o in outfits]
+            days = [o.get("date", o.get("scheduled_date", "")) for o in outfits]
             return {
-                'response': f"You have {len(outfits)} outfit{'s' if len(outfits) > 1 else ''} planned this week. Here's what's coming up.",
-                'data': {'scheduled_outfits': outfits}
+                "response": f"You have {len(outfits)} outfit{'s' if len(outfits) > 1 else ''} planned this week. Here's what's coming up.",
+                "data": {"scheduled_outfits": outfits},
             }
 
-    def _detect_multi_outfit_count(self, text: str) -> Optional[int]:
+    def _detect_multi_outfit_count(self, text: str) -> int | None:
         """
         Detect if user is requesting multiple outfits and how many.
         Returns count (2-5) or None for single outfit.
@@ -138,28 +117,29 @@ class SchedulingHandlersMixin:
         text_lower = text.lower()
 
         # Explicit number: "give me 3 options", "make 2 outfits"
-        num_match = re.search(r'(\d+)\s*(?:options?|outfits?|looks?|choices?|suggestions?)', text_lower)
+        num_match = re.search(r"(\d+)\s*(?:options?|outfits?|looks?|choices?|suggestions?)", text_lower)
         if num_match:
             return min(max(int(num_match.group(1)), 1), 5)
 
         # Word numbers: "a couple", "a few", "some", "several"
-        if any(w in text_lower for w in ['a couple', 'couple of']):
+        if any(w in text_lower for w in ["a couple", "couple of"]):
             return 2
-        if any(w in text_lower for w in ['a few', 'few options', 'few outfits', 'few looks']):
+        if any(w in text_lower for w in ["a few", "few options", "few outfits", "few looks"]):
             return 3
-        if any(w in text_lower for w in ['some options', 'some outfits', 'some looks', 'several']):
+        if any(w in text_lower for w in ["some options", "some outfits", "some looks", "several"]):
             return 3
-        if 'multiple' in text_lower:
+        if "multiple" in text_lower:
             return 3
 
         # Bare plural with generation verb: "make me outfits", "show me looks",
         # "give me options", "create some looks", "I want alternatives"
         # Requires a generation/request verb to avoid false positives like
         # "what are my options" or "I like these looks"
-        _GEN_VERBS = r'\b(?:make|create|generate|show|give|get|want|need|pick|find)\b'
-        _PLURAL_NOUNS = r'\b(?:outfits|looks|options|alternatives)\b'
-        if re.search(_GEN_VERBS + r'.*' + _PLURAL_NOUNS, text_lower) or \
-           re.search(_PLURAL_NOUNS + r'.*' + _GEN_VERBS, text_lower):
+        _GEN_VERBS = r"\b(?:make|create|generate|show|give|get|want|need|pick|find)\b"
+        _PLURAL_NOUNS = r"\b(?:outfits|looks|options|alternatives)\b"
+        if re.search(_GEN_VERBS + r".*" + _PLURAL_NOUNS, text_lower) or re.search(
+            _PLURAL_NOUNS + r".*" + _GEN_VERBS, text_lower
+        ):
             return 3
 
         return None
@@ -179,27 +159,39 @@ class SchedulingHandlersMixin:
 
         # Day of week names
         day_names = {
-            'monday': 0, 'tuesday': 1, 'wednesday': 2, 'thursday': 3,
-            'friday': 4, 'saturday': 5, 'sunday': 6,
-            'mon': 0, 'tue': 1, 'tues': 1, 'wed': 2, 'thu': 3, 'thur': 3,
-            'fri': 4, 'sat': 5, 'sun': 6,
+            "monday": 0,
+            "tuesday": 1,
+            "wednesday": 2,
+            "thursday": 3,
+            "friday": 4,
+            "saturday": 5,
+            "sunday": 6,
+            "mon": 0,
+            "tue": 1,
+            "tues": 1,
+            "wed": 2,
+            "thu": 3,
+            "thur": 3,
+            "fri": 4,
+            "sat": 5,
+            "sun": 6,
         }
 
         # "today" / "tomorrow"
-        if 'today' in text_lower:
+        if "today" in text_lower:
             return today
-        if 'tomorrow' in text_lower:
+        if "tomorrow" in text_lower:
             return today + timedelta(days=1)
 
         # "next [day]" or just "[day]" — find next occurrence
         # Full names match anywhere; abbreviations (3-4 chars) require scheduling
         # context to avoid false positives ("I sat down" -> Saturday, "sun is out" -> Sunday)
-        _SCHED_CTX = r'(?:on|for|this|next|schedule|plan)\s+'
+        _SCHED_CTX = r"(?:on|for|this|next|schedule|plan)\s+"
         for name, dow in day_names.items():
             if len(name) <= 4:
-                pattern = _SCHED_CTX + re.escape(name) + r'\b'
+                pattern = _SCHED_CTX + re.escape(name) + r"\b"
             else:
-                pattern = r'\b' + re.escape(name) + r'\b'
+                pattern = r"\b" + re.escape(name) + r"\b"
             if re.search(pattern, text_lower):
                 days_ahead = dow - today.weekday()
                 if days_ahead <= 0:
@@ -208,14 +200,32 @@ class SchedulingHandlersMixin:
 
         # "March 15", "march 15th", "3/15"
         month_names = {
-            'january': 1, 'february': 2, 'march': 3, 'april': 4,
-            'may': 5, 'june': 6, 'july': 7, 'august': 8,
-            'september': 9, 'october': 10, 'november': 11, 'december': 12,
-            'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4,
-            'jun': 6, 'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12,
+            "january": 1,
+            "february": 2,
+            "march": 3,
+            "april": 4,
+            "may": 5,
+            "june": 6,
+            "july": 7,
+            "august": 8,
+            "september": 9,
+            "october": 10,
+            "november": 11,
+            "december": 12,
+            "jan": 1,
+            "feb": 2,
+            "mar": 3,
+            "apr": 4,
+            "jun": 6,
+            "jul": 7,
+            "aug": 8,
+            "sep": 9,
+            "oct": 10,
+            "nov": 11,
+            "dec": 12,
         }
         for mname, mnum in month_names.items():
-            match = re.search(rf'{mname}\s+(\d{{1,2}})', text_lower)
+            match = re.search(rf"{mname}\s+(\d{{1,2}})", text_lower)
             if match:
                 day = int(match.group(1))
                 year = today.year
@@ -228,7 +238,7 @@ class SchedulingHandlersMixin:
                     pass
 
         # "the 15th", "on the 20th"
-        ordinal_match = re.search(r'(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)', text_lower)
+        ordinal_match = re.search(r"(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)", text_lower)
         if ordinal_match:
             day = int(ordinal_match.group(1))
             try:
@@ -246,10 +256,11 @@ class SchedulingHandlersMixin:
                 pass
 
         # YYYY-MM-DD format
-        iso_match = re.search(r'(\d{4})-(\d{2})-(\d{2})', text_lower)
+        iso_match = re.search(r"(\d{4})-(\d{2})-(\d{2})", text_lower)
         if iso_match:
             try:
                 from datetime import date as _date
+
                 return _date(int(iso_match.group(1)), int(iso_match.group(2)), int(iso_match.group(3)))
             except ValueError:
                 pass

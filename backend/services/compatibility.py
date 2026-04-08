@@ -22,7 +22,6 @@ Public API:
 """
 
 import logging
-from typing import Dict, List, Optional, Set
 
 import numpy as np
 from psycopg2.extras import execute_batch, execute_values
@@ -34,20 +33,20 @@ logger = logging.getLogger(__name__)
 # When a cold-start dimension is 0.0 its weight is redistributed across
 # the remaining active dimensions by compute_composite().
 # ---------------------------------------------------------------------------
-COMPOSITE_WEIGHTS: Dict[str, float] = {
-    "tone_compat":      0.15,
+COMPOSITE_WEIGHTS: dict[str, float] = {
+    "tone_compat": 0.15,
     "formality_compat": 0.15,
-    "pattern_compat":   0.12,
-    "boldness_compat":  0.08,
+    "pattern_compat": 0.12,
+    "boldness_compat": 0.08,
     "visual_similarity": 0.12,
-    "style_fit":        0.13,
+    "style_fit": 0.13,
     "occasion_overlap": 0.15,
-    "co_occurrence":    0.10,
+    "co_occurrence": 0.10,
 }
 
 # Dimensions that start at 0.0 when data is unavailable.
 # Excluded from the composite (and their weight redistributed) until non-zero.
-COLD_START_DIMENSIONS: Set[str] = {"co_occurrence", "occasion_overlap"}
+COLD_START_DIMENSIONS: set[str] = {"co_occurrence", "occasion_overlap"}
 
 # Co-occurrence signal increments per user action.
 # Positive signals use diminishing returns (scaled by remaining headroom);
@@ -56,9 +55,9 @@ COLD_START_DIMENSIONS: Set[str] = {"co_occurrence", "occasion_overlap"}
 # scores for users with >20 co-occurrence updates vs. those without.
 # If the delta is <0.5 points, increase save/like magnitudes; if saturation
 # (co_occurrence >= 0.95) exceeds 15% of edges, decrease them.
-CO_OCCURRENCE_INCREMENTS: Dict[str, float] = {
-    "save":   0.10,   # real-world wear — strongest positive signal
-    "like":   0.05,   # aspirational / favorited
+CO_OCCURRENCE_INCREMENTS: dict[str, float] = {
+    "save": 0.10,  # real-world wear — strongest positive signal
+    "like": 0.05,  # aspirational / favorited
     "reject": -0.03,  # mild negative (delete or low rating)
 }
 
@@ -73,7 +72,8 @@ MIN_GRAPH_EDGES_FOR_BOOST: int = 8
 # Composite scoring
 # ---------------------------------------------------------------------------
 
-def compute_composite(edge: Dict[str, float]) -> float:
+
+def compute_composite(edge: dict[str, float]) -> float:
     """
     Weighted composite of all active dimensions.
 
@@ -93,7 +93,8 @@ def compute_composite(edge: Dict[str, float]) -> float:
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _cosine(a: List[float], b: List[float]) -> float:
+
+def _cosine(a: list[float], b: list[float]) -> float:
     """L2-normalised dot product. Returns 0.5 on zero-vector input."""
     va = np.array(a, dtype=np.float32)
     vb = np.array(b, dtype=np.float32)
@@ -103,7 +104,7 @@ def _cosine(a: List[float], b: List[float]) -> float:
     return float(np.clip(np.dot(va / na, vb / nb), 0.0, 1.0))
 
 
-def _parse_emb(raw) -> Optional[List[float]]:
+def _parse_emb(raw) -> list[float] | None:
     """
     Normalise an embedding from whatever form the DB returns.
     Handles: list/tuple of floats, JSON string '[0.1, ...]',
@@ -122,20 +123,21 @@ def _parse_emb(raw) -> Optional[List[float]]:
     if isinstance(raw, str):
         try:
             import json
+
             parsed = json.loads(raw)
             return [float(x) for x in parsed]
         except Exception:
             pass
         # psycopg2 vector string: '{0.1,0.2,...}'
         try:
-            stripped = raw.strip().lstrip('{[').rstrip('}]')
-            return [float(x) for x in stripped.split(',') if x.strip()]
+            stripped = raw.strip().lstrip("{[").rstrip("}]")
+            return [float(x) for x in stripped.split(",") if x.strip()]
         except Exception:
             return None
     return None
 
 
-def _parse_occasions(item: Dict) -> Set[str]:
+def _parse_occasions(item: dict) -> set[str]:
     """Parse occasion tags from semantic_data, tolerating list or string."""
     sd = item.get("semantic_data") or {}
     raw = sd.get("occasions") or sd.get("occasion")
@@ -150,11 +152,12 @@ def _parse_occasions(item: Dict) -> Set[str]:
 # Edge computation
 # ---------------------------------------------------------------------------
 
+
 def compute_edge(
-    item_a: Dict,
-    item_b: Dict,
-    style_dna: Optional[Dict] = None,
-) -> Dict[str, float]:
+    item_a: dict,
+    item_b: dict,
+    style_dna: dict | None = None,
+) -> dict[str, float]:
     """
     Compute all compatibility dimensions between two items.
 
@@ -166,8 +169,8 @@ def compute_edge(
         Edge dict with all 8 dimension scores + composite_score,
         plus metadata: item_a_id, item_b_id, user_id, layer_a, layer_b, same_layer.
     """
+    from methods.generation import calculate_item_boldness, infer_formality_from_semantics
     from services.computer_vision import tones_compatible
-    from methods.generation import infer_formality_from_semantics, calculate_item_boldness
 
     sem_a = item_a.get("semantic_data") or {}
     sem_b = item_b.get("semantic_data") or {}
@@ -177,10 +180,8 @@ def compute_edge(
     same_layer = bool(layer_a and layer_b and layer_a == layer_b)
 
     # ---- tone_compat -------------------------------------------------------
-    tone_a = (sem_a.get("tone") or sem_a.get("color_tone") or
-              item_a.get("color_tone") or "neutral").lower()
-    tone_b = (sem_b.get("tone") or sem_b.get("color_tone") or
-              item_b.get("color_tone") or "neutral").lower()
+    tone_a = (sem_a.get("tone") or sem_a.get("color_tone") or item_a.get("color_tone") or "neutral").lower()
+    tone_b = (sem_b.get("tone") or sem_b.get("color_tone") or item_b.get("color_tone") or "neutral").lower()
     tone_compat = 1.0 if tones_compatible(tone_a, tone_b) else 0.0
 
     # ---- formality_compat --------------------------------------------------
@@ -191,16 +192,26 @@ def compute_edge(
     # ---- pattern_compat ----------------------------------------------------
     pattern_a = (sem_a.get("pattern") or "").lower()
     pattern_b = (sem_b.get("pattern") or "").lower()
-    PATTERNED = {"stripes", "floral", "plaid", "checkered", "graphic",
-                 "print", "geometric", "abstract", "animal", "paisley"}
+    PATTERNED = {
+        "stripes",
+        "floral",
+        "plaid",
+        "checkered",
+        "graphic",
+        "print",
+        "geometric",
+        "abstract",
+        "animal",
+        "paisley",
+    }
     a_patterned = any(p in pattern_a for p in PATTERNED)
     b_patterned = any(p in pattern_b for p in PATTERNED)
     if a_patterned and b_patterned:
-        pattern_compat = 0.3   # both patterned — high clash risk
+        pattern_compat = 0.3  # both patterned — high clash risk
     elif a_patterned or b_patterned:
-        pattern_compat = 0.7   # one patterned — mild risk
+        pattern_compat = 0.7  # one patterned — mild risk
     else:
-        pattern_compat = 1.0   # neither patterned — safe
+        pattern_compat = 1.0  # neither patterned — safe
 
     # ---- boldness_compat ---------------------------------------------------
     bold_a = calculate_item_boldness(item_a)
@@ -250,15 +261,15 @@ def compute_edge(
     # ---- co_occurrence starts at 0.0 --------------------------------------
     co_occurrence = 0.0
 
-    edge: Dict[str, float] = {
-        "tone_compat":      tone_compat,
+    edge: dict[str, float] = {
+        "tone_compat": tone_compat,
         "formality_compat": formality_compat,
-        "pattern_compat":   pattern_compat,
-        "boldness_compat":  boldness_compat,
+        "pattern_compat": pattern_compat,
+        "boldness_compat": boldness_compat,
         "visual_similarity": visual_similarity,
-        "style_fit":        style_fit,
+        "style_fit": style_fit,
         "occasion_overlap": occasion_overlap,
-        "co_occurrence":    co_occurrence,
+        "co_occurrence": co_occurrence,
     }
     edge["composite_score"] = compute_composite(edge)
 
@@ -269,22 +280,24 @@ def compute_edge(
         id_a, id_b = id_b, id_a
         layer_a, layer_b = layer_b, layer_a
 
-    edge.update({
-        "item_a_id": id_a,
-        "item_b_id": id_b,
-        "user_id":   str(item_a.get("user_id", "")),
-        "layer_a":   layer_a or None,
-        "layer_b":   layer_b or None,
-        "same_layer": same_layer,
-    })
+    edge.update(
+        {
+            "item_a_id": id_a,
+            "item_b_id": id_b,
+            "user_id": str(item_a.get("user_id", "")),
+            "layer_a": layer_a or None,
+            "layer_b": layer_b or None,
+            "same_layer": same_layer,
+        }
+    )
     return edge
 
 
 def compute_edges_for_item(
-    new_item: Dict,
-    existing_items: List[Dict],
-    style_dna: Optional[Dict] = None,
-) -> List[Dict]:
+    new_item: dict,
+    existing_items: list[dict],
+    style_dna: dict | None = None,
+) -> list[dict]:
     """Compute edges between new_item and every item in existing_items."""
     edges = []
     for other in existing_items:
@@ -303,7 +316,8 @@ def compute_edges_for_item(
 # Storage
 # ---------------------------------------------------------------------------
 
-def store_edges(edges: List[Dict], db) -> None:
+
+def store_edges(edges: list[dict], db) -> None:
     """
     Upsert edges into item_compatibility.
     Skips edges where user_override = TRUE (protects explicit user preferences).
@@ -313,18 +327,30 @@ def store_edges(edges: List[Dict], db) -> None:
 
     rows = [
         (
-            e["item_a_id"], e["item_b_id"], e["user_id"],
-            e["tone_compat"], e["formality_compat"], e["pattern_compat"],
-            e["boldness_compat"], e["visual_similarity"], e["style_fit"],
-            e["occasion_overlap"], e["co_occurrence"], e["composite_score"],
-            e.get("layer_a"), e.get("layer_b"), e.get("same_layer", False),
+            e["item_a_id"],
+            e["item_b_id"],
+            e["user_id"],
+            e["tone_compat"],
+            e["formality_compat"],
+            e["pattern_compat"],
+            e["boldness_compat"],
+            e["visual_similarity"],
+            e["style_fit"],
+            e["occasion_overlap"],
+            e["co_occurrence"],
+            e["composite_score"],
+            e.get("layer_a"),
+            e.get("layer_b"),
+            e.get("same_layer", False),
         )
         for e in edges
     ]
 
     with db.get_connection() as conn:
         cursor = conn.cursor()
-        execute_values(cursor, """
+        execute_values(
+            cursor,
+            """
             INSERT INTO item_compatibility (
                 item_a_id, item_b_id, user_id,
                 tone_compat, formality_compat, pattern_compat,
@@ -347,12 +373,15 @@ def store_edges(edges: List[Dict], db) -> None:
                 same_layer       = EXCLUDED.same_layer,
                 updated_at       = NOW()
             WHERE item_compatibility.user_override = FALSE
-        """, rows, template=(
-            "(%s::uuid, %s::uuid, %s::uuid, "
-            "%s::real, %s::real, %s::real, %s::real, %s::real, %s::real, "
-            "%s::real, %s::real, %s::real, "
-            "%s, %s, %s)"
-        ))
+        """,
+            rows,
+            template=(
+                "(%s::uuid, %s::uuid, %s::uuid, "
+                "%s::real, %s::real, %s::real, %s::real, %s::real, %s::real, "
+                "%s::real, %s::real, %s::real, "
+                "%s, %s, %s)"
+            ),
+        )
     logger.debug(f"Stored {len(edges)} compatibility edges")
 
 
@@ -360,9 +389,10 @@ def store_edges(edges: List[Dict], db) -> None:
 # Style-fit recomputation (triggered on Pinterest sync / reference upload)
 # ---------------------------------------------------------------------------
 
+
 def recompute_style_fit(
     user_id: str,
-    style_dna_embedding: List[float],
+    style_dna_embedding: list[float],
     db,
 ) -> int:
     """
@@ -379,7 +409,7 @@ def recompute_style_fit(
     if style_norm > 0:
         style_vec = style_vec / style_norm
 
-    item_alignments: Dict[str, float] = {}
+    item_alignments: dict[str, float] = {}
     for item in items:
         emb = _parse_emb(item.get("image_embedding"))
         if emb:
@@ -392,14 +422,17 @@ def recompute_style_fit(
 
     with db.get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
             SELECT item_a_id, item_b_id,
                    tone_compat, formality_compat, pattern_compat,
                    boldness_compat, visual_similarity,
                    occasion_overlap, co_occurrence
             FROM item_compatibility
             WHERE user_id = %s AND user_override = FALSE
-        """, (user_id,))
+        """,
+            (user_id,),
+        )
         rows = cursor.fetchall()
 
         if not rows:
@@ -408,16 +441,15 @@ def recompute_style_fit(
         updates = []
         for row in rows:
             a_id, b_id = str(row["item_a_id"]), str(row["item_b_id"])
-            new_fit = float(np.clip(
-                min(item_alignments.get(a_id, 0.5), item_alignments.get(b_id, 0.5)),
-                0.0, 1.0
-            ))
+            new_fit = float(np.clip(min(item_alignments.get(a_id, 0.5), item_alignments.get(b_id, 0.5)), 0.0, 1.0))
             edge = dict(row)
             edge["style_fit"] = new_fit
             new_composite = compute_composite(edge)
             updates.append((new_fit, new_composite, a_id, b_id))
 
-        execute_values(cursor, """
+        execute_values(
+            cursor,
+            """
             UPDATE item_compatibility AS ic
             SET style_fit       = v.new_fit,
                 composite_score = v.new_composite,
@@ -425,7 +457,10 @@ def recompute_style_fit(
             FROM (VALUES %s) AS v(new_fit, new_composite, a_id, b_id)
             WHERE ic.item_a_id = v.a_id::uuid
               AND ic.item_b_id = v.b_id::uuid
-        """, updates, template="(%s::real, %s::real, %s, %s)")
+        """,
+            updates,
+            template="(%s::real, %s::real, %s, %s)",
+        )
 
     logger.info(f"Recomputed style_fit for {len(updates)} edges (user {user_id[:8]})")
     return len(updates)
@@ -435,7 +470,8 @@ def recompute_style_fit(
 # Co-occurrence feedback (triggered on outfit save / like / reject)
 # ---------------------------------------------------------------------------
 
-def update_co_occurrence(outfit_id: str, action: str, db, user_id: Optional[str] = None) -> int:
+
+def update_co_occurrence(outfit_id: str, action: str, db, user_id: str | None = None) -> int:
     """
     Update co_occurrence edge weights for all item pairs in an outfit.
 
@@ -476,9 +512,7 @@ def update_co_occurrence(outfit_id: str, action: str, db, user_id: Optional[str]
         return 0
 
     # Build explicit OR conditions for each pair — safe and unambiguous
-    conditions = " OR ".join(
-        "(item_a_id = %s::uuid AND item_b_id = %s::uuid)" for _ in pairs
-    )
+    conditions = " OR ".join("(item_a_id = %s::uuid AND item_b_id = %s::uuid)" for _ in pairs)
     flat_pair_params = [val for a, b in pairs for val in (a, b)]
 
     user_filter = ""
@@ -489,7 +523,8 @@ def update_co_occurrence(outfit_id: str, action: str, db, user_id: Optional[str]
 
     with db.get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute(f"""
+        cursor.execute(
+            f"""
             SELECT item_a_id, item_b_id,
                    tone_compat, formality_compat, pattern_compat,
                    boldness_compat, visual_similarity, style_fit,
@@ -498,7 +533,9 @@ def update_co_occurrence(outfit_id: str, action: str, db, user_id: Optional[str]
             WHERE ({conditions})
               {user_filter}
               AND user_override = FALSE
-        """, flat_pair_params + user_params)
+        """,
+            flat_pair_params + user_params,
+        )
         rows = cursor.fetchall()
 
         if not rows:
@@ -524,18 +561,23 @@ def update_co_occurrence(outfit_id: str, action: str, db, user_id: Optional[str]
             new_co = float(np.clip(current_co + effective_delta, 0.0, 1.0))
             edge["co_occurrence"] = new_co
             new_composite = compute_composite(edge)
-            updates.append((new_co, new_composite,
-                            str(row["item_a_id"]), str(row["item_b_id"])))
+            updates.append((new_co, new_composite, str(row["item_a_id"]), str(row["item_b_id"])))
 
-        execute_batch(cursor, """
+        execute_batch(
+            cursor,
+            """
             UPDATE item_compatibility
             SET co_occurrence  = %s,
                 composite_score = %s,
                 updated_at      = NOW()
             WHERE item_a_id = %s::uuid AND item_b_id = %s::uuid
-        """, updates)
+        """,
+            updates,
+        )
 
-    logger.debug(f"Updated co_occurrence for {len(updates)} edges (outfit {outfit_id[:8]}, user={str(user_id)[:8] if user_id else 'unknown'}, action={action})")
+    logger.debug(
+        f"Updated co_occurrence for {len(updates)} edges (outfit {outfit_id[:8]}, user={str(user_id)[:8] if user_id else 'unknown'}, action={action})"
+    )
     return len(updates)
 
 
@@ -543,13 +585,14 @@ def update_co_occurrence(outfit_id: str, action: str, db, user_id: Optional[str]
 # Read path — graph queries
 # ---------------------------------------------------------------------------
 
+
 def get_top_partners(
     item_id: str,
     user_id: str,
     db,
-    layer: Optional[str] = None,
+    layer: str | None = None,
     k: int = 10,
-) -> List[Dict]:
+) -> list[dict]:
     """
     Get the top-k most compatible items for item_id, optionally filtered
     by target layer slot. Used by suggest_complementary_items().
@@ -558,7 +601,8 @@ def get_top_partners(
         cursor = conn.cursor()
 
         if layer:
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT
                     CASE WHEN ic.item_a_id = %s::uuid THEN ic.item_b_id ELSE ic.item_a_id END AS partner_id,
                     CASE WHEN ic.item_a_id = %s::uuid THEN ic.layer_b   ELSE ic.layer_a   END AS partner_layer,
@@ -575,10 +619,12 @@ def get_top_partners(
                   )
                 ORDER BY ic.composite_score DESC
                 LIMIT %s
-            """, (item_id, item_id, item_id, item_id, item_id, user_id,
-                  item_id, layer, item_id, layer, k))
+            """,
+                (item_id, item_id, item_id, item_id, item_id, user_id, item_id, layer, item_id, layer, k),
+            )
         else:
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT
                     CASE WHEN ic.item_a_id = %s::uuid THEN ic.item_b_id ELSE ic.item_a_id END AS partner_id,
                     CASE WHEN ic.item_a_id = %s::uuid THEN ic.layer_b   ELSE ic.layer_a   END AS partner_layer,
@@ -591,7 +637,9 @@ def get_top_partners(
                   AND ci.lifecycle_state = 'ACTIVE'
                 ORDER BY ic.composite_score DESC
                 LIMIT %s
-            """, (item_id, item_id, item_id, item_id, item_id, user_id, k))
+            """,
+                (item_id, item_id, item_id, item_id, item_id, user_id, k),
+            )
 
         rows = cursor.fetchall()
 
@@ -612,12 +660,12 @@ def get_top_partners(
 
 
 def get_compatible_items(
-    item_ids: List[str],
+    item_ids: list[str],
     user_id: str,
     target_layer: str,
     db,
     k: int = 5,
-) -> List[Dict]:
+) -> list[dict]:
     """
     Get top-k items in target_layer that are compatible with ALL items in item_ids.
     Returns items ranked by average composite_score across all pairs.
@@ -628,7 +676,8 @@ def get_compatible_items(
 
     with db.get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
             SELECT
                 sub.candidate_id,
                 sub.avg_score,
@@ -651,8 +700,9 @@ def get_compatible_items(
             WHERE ci.lifecycle_state = 'ACTIVE'
             ORDER BY sub.avg_score DESC
             LIMIT %s
-        """, (item_ids, item_ids, item_ids, user_id,
-              item_ids, target_layer, item_ids, target_layer, k))
+        """,
+            (item_ids, item_ids, item_ids, user_id, item_ids, target_layer, item_ids, target_layer, k),
+        )
         rows = cursor.fetchall()
 
     if not rows:
@@ -671,10 +721,10 @@ def get_compatible_items(
 
 
 def get_anchor_connectivity(
-    candidate_ids: List[str],
+    candidate_ids: list[str],
     user_id: str,
     db,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     """
     For each candidate item, return its average cross-layer composite_score.
     Items with higher connectivity make better anchors (more compatible partners
@@ -685,7 +735,8 @@ def get_anchor_connectivity(
 
     with db.get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
             SELECT
                 CASE WHEN item_a_id = ANY(%s::uuid[]) THEN item_a_id ELSE item_b_id END AS anchor_id,
                 AVG(composite_score) AS avg_score
@@ -694,7 +745,9 @@ def get_anchor_connectivity(
               AND user_id = %s::uuid
               AND same_layer = FALSE
             GROUP BY anchor_id
-        """, (candidate_ids, candidate_ids, candidate_ids, user_id))
+        """,
+            (candidate_ids, candidate_ids, candidate_ids, user_id),
+        )
         rows = cursor.fetchall()
 
     return {str(row["anchor_id"]): float(row["avg_score"]) for row in rows}
@@ -704,14 +757,15 @@ def get_orphan_items(
     user_id: str,
     db,
     threshold: float = 0.3,
-) -> List[str]:
+) -> list[str]:
     """
     Return item_ids where the average composite_score across all edges is
     below threshold — items with no strong compatible partners.
     """
     with db.get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
             SELECT item_id, AVG(avg_score) AS avg_score
             FROM (
                 SELECT item_a_id AS item_id, AVG(composite_score) AS avg_score
@@ -726,16 +780,19 @@ def get_orphan_items(
             ) sub
             GROUP BY item_id
             HAVING AVG(avg_score) < %s
-        """, (user_id, user_id, threshold))
+        """,
+            (user_id, user_id, threshold),
+        )
         rows = cursor.fetchall()
     return [str(row["item_id"]) for row in rows]
 
 
-def get_connectivity_stats(user_id: str, db) -> Dict:
+def get_connectivity_stats(user_id: str, db) -> dict:
     """Aggregate graph statistics for a user."""
     with db.get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
             SELECT
                 COUNT(*) AS total_edges,
                 AVG(composite_score) AS avg_score,
@@ -744,7 +801,9 @@ def get_connectivity_stats(user_id: str, db) -> Dict:
                 COUNT(CASE WHEN composite_score < 0.3 THEN 1 END) AS weak_edges
             FROM item_compatibility
             WHERE user_id = %s::uuid
-        """, (user_id,))
+        """,
+            (user_id,),
+        )
         row = cursor.fetchone()
     if not row:
         return {"total_edges": 0, "avg_score": 0.0, "weak_edges": 0}
@@ -755,7 +814,7 @@ def get_most_versatile_items(
     user_id: str,
     db,
     k: int = 5,
-) -> List[Dict]:
+) -> list[dict]:
     """
     Return the top-k most versatile items — those with the highest degree
     (most edges) and highest average composite score in the compatibility graph.
@@ -764,7 +823,8 @@ def get_most_versatile_items(
     """
     with db.get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
             SELECT item_id, COUNT(*) AS edge_count, AVG(composite_score) AS avg_score
             FROM (
                 SELECT item_a_id AS item_id, composite_score
@@ -778,7 +838,9 @@ def get_most_versatile_items(
             GROUP BY item_id
             ORDER BY edge_count DESC, avg_score DESC
             LIMIT %s
-        """, (user_id, user_id, k))
+        """,
+            (user_id, user_id, k),
+        )
         rows = cursor.fetchall()
 
     if not rows:
@@ -803,12 +865,13 @@ def get_most_versatile_items(
 # Eura-facing features
 # ---------------------------------------------------------------------------
 
+
 def get_edge_explanation(
     item_a_id: str,
     item_b_id: str,
     user_id: str,
     db,
-) -> Dict:
+) -> dict:
     """
     Return human-readable reasons why two items are compatible,
     based on raw edge dimension scores.
@@ -816,10 +879,13 @@ def get_edge_explanation(
     a_id, b_id = sorted([item_a_id, item_b_id])
     with db.get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
             SELECT * FROM item_compatibility
             WHERE item_a_id = %s::uuid AND item_b_id = %s::uuid AND user_id = %s::uuid
-        """, (a_id, b_id, user_id))
+        """,
+            (a_id, b_id, user_id),
+        )
         row = cursor.fetchone()
 
     if not row:
@@ -828,29 +894,25 @@ def get_edge_explanation(
     edge = dict(row)
 
     DIMENSION_REASONS = {
-        "tone_compat":      "Their colors are tonally harmonious",
+        "tone_compat": "Their colors are tonally harmonious",
         "formality_compat": "Matched formality level — neither overdressed nor underdressed",
-        "pattern_compat":   "No pattern clash — clean visual balance",
-        "boldness_compat":  "Balanced visual intensity — one doesn't overpower the other",
+        "pattern_compat": "No pattern clash — clean visual balance",
+        "boldness_compat": "Balanced visual intensity — one doesn't overpower the other",
         "visual_similarity": "Visually cohesive — they look like they belong together",
-        "style_fit":        "Both align with your personal style profile",
+        "style_fit": "Both align with your personal style profile",
         "occasion_overlap": "Both work for the same kinds of occasions",
-        "co_occurrence":    "You've worn these together before and liked the result",
+        "co_occurrence": "You've worn these together before and liked the result",
     }
 
     # Top contributing dimensions (score > 0.6)
-    scored = [
-        (k, edge.get(k, 0.0))
-        for k in DIMENSION_REASONS
-        if edge.get(k, 0.0) > 0.6
-    ]
+    scored = [(k, edge.get(k, 0.0)) for k in DIMENSION_REASONS if edge.get(k, 0.0) > 0.6]
     scored.sort(key=lambda x: x[1], reverse=True)
     top = scored[:3]
 
     return {
         "composite_score": float(edge["composite_score"]),
-        "top_dimensions":  [(k, round(v, 3)) for k, v in top],
-        "reasons":         [DIMENSION_REASONS[k] for k, _ in top],
+        "top_dimensions": [(k, round(v, 3)) for k, v in top],
+        "reasons": [DIMENSION_REASONS[k] for k, _ in top],
     }
 
 
@@ -873,7 +935,8 @@ def set_user_override(
         # UPSERT: if the edge doesn't exist yet (e.g. edge computation failed on
         # upload, or items were never worn together), create a minimal stub with
         # the override score rather than silently no-oping.
-        cursor.execute("""
+        cursor.execute(
+            """
             INSERT INTO item_compatibility
                 (item_a_id, item_b_id, user_id, composite_score, user_override, updated_at)
             VALUES (%s::uuid, %s::uuid, %s::uuid, %s, TRUE, NOW())
@@ -881,14 +944,17 @@ def set_user_override(
             SET composite_score = EXCLUDED.composite_score,
                 user_override   = TRUE,
                 updated_at      = NOW()
-        """, (a_id, b_id, user_id, float(composite)))
+        """,
+            (a_id, b_id, user_id, float(composite)),
+        )
 
 
 # ---------------------------------------------------------------------------
 # Context-weighted boost (used by generation pre-filter)
 # ---------------------------------------------------------------------------
 
-def compute_context_boost(edges: Dict[str, float], targets: Dict) -> float:
+
+def compute_context_boost(edges: dict[str, float], targets: dict) -> float:
     """
     Compute a graph boost score using raw edge dimensions weighted by
     generation context such that formal targets favour formality_compat
@@ -904,9 +970,9 @@ def compute_context_boost(edges: Dict[str, float], targets: Dict) -> float:
     formality_target = targets.get("formality", 5)
     if formality_target >= 7:
         weights["formality_compat"] += 0.10
-        weights["tone_compat"]      += 0.05
+        weights["tone_compat"] += 0.05
     elif formality_target <= 3:
-        weights["boldness_compat"]   += 0.05
+        weights["boldness_compat"] += 0.05
         weights["visual_similarity"] += 0.05
 
     # Same cold-start exclusion as compute_composite

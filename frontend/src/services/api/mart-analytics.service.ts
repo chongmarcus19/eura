@@ -4,18 +4,18 @@
  * Fire-and-forget: analytics errors are silently swallowed.
  */
 
-import { AppState, AppStateStatus } from 'react-native';
-import { http } from './client';
+import { AppState, AppStateStatus } from "react-native";
+import { http } from "./client";
 
 // ---- Types ----
 
 export type MartEventType =
-  | 'impression'
-  | 'card_click'
-  | 'modal_open'
-  | 'like'
-  | 'unlike'
-  | 'buy_click';
+  | "impression"
+  | "card_click"
+  | "modal_open"
+  | "like"
+  | "unlike"
+  | "buy_click";
 
 interface MartAnalyticsEvent {
   event_type: MartEventType;
@@ -47,14 +47,14 @@ async function flush(): Promise<void> {
   if (buffer.length === 0) return;
   const batch = buffer.splice(0);
   try {
-    await http.post('/tracking/mart/events/batch', { events: batch });
+    await http.post("/tracking/mart/events/batch", { events: batch });
   } catch {
     // Fire-and-forget: events are lost if the request fails.
   }
 }
 
 function onAppStateChange(state: AppStateStatus): void {
-  if (state === 'background' || state === 'inactive') {
+  if (state === "background" || state === "inactive") {
     flush();
   }
 }
@@ -69,7 +69,7 @@ export function startAnalytics(): void {
   if (flushTimer) return;
   currentSessionId = generateSessionId();
   flushTimer = setInterval(flush, FLUSH_INTERVAL_MS);
-  appStateSubscription = AppState.addEventListener('change', onAppStateChange);
+  appStateSubscription = AppState.addEventListener("change", onAppStateChange);
 }
 
 /**

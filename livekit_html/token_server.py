@@ -20,8 +20,7 @@ load_dotenv()
 
 # Setup logging
 logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
 
@@ -29,7 +28,7 @@ logger = logging.getLogger(__name__)
 app = FastAPI(
     title="MIRA LiveKit Token Server",
     description="Generate ephemeral JWT tokens for LiveKit room access",
-    version="1.0.0"
+    version="1.0.0",
 )
 
 # Enable CORS for web clients
@@ -61,6 +60,7 @@ if LIVEKIT_ROOM_PREFIX:
 
 class TokenRequest(BaseModel):
     """Request model for token generation"""
+
     room_name: str
     participant_identity: str
     participant_name: str | None = None
@@ -68,6 +68,7 @@ class TokenRequest(BaseModel):
 
 class TokenResponse(BaseModel):
     """Response model containing the JWT token"""
+
     token: str
     url: str
     room_name: str
@@ -80,7 +81,7 @@ async def root():
     return {
         "service": "MIRA LiveKit Token Server",
         "status": "running",
-        "livekit_url": LIVEKIT_URL
+        "livekit_url": LIVEKIT_URL,
     }
 
 
@@ -88,13 +89,13 @@ async def root():
 async def get_token(request: TokenRequest):
     """
     Generate an ephemeral JWT token for a client to join a LiveKit room.
-    
+
     Args:
         request: TokenRequest containing room_name and participant_identity
-        
+
     Returns:
         TokenResponse with JWT token and connection details
-        
+
     Example request:
         POST /get-token
         {
@@ -106,56 +107,59 @@ async def get_token(request: TokenRequest):
     try:
         # Apply room prefix if configured
         actual_room_name = request.room_name
-        if LIVEKIT_ROOM_PREFIX and not request.room_name.startswith(LIVEKIT_ROOM_PREFIX):
+        if LIVEKIT_ROOM_PREFIX and not request.room_name.startswith(
+            LIVEKIT_ROOM_PREFIX
+        ):
             actual_room_name = f"{LIVEKIT_ROOM_PREFIX}-{request.room_name}"
-        
+
         logger.info(
             f"Token request: room={actual_room_name}, "
             f"identity={request.participant_identity}"
         )
-        
+
         # Create access token with appropriate permissions
         token = api.AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET)
-        
+
         # Set identity and name
         token.with_identity(request.participant_identity)
         if request.participant_name:
             token.with_name(request.participant_name)
-        
+
         # Grant permissions for this room
         # - canPublish: User can send audio/video
         # - canSubscribe: User can receive audio/video from others
         # - canPublishData: User can send data messages
         # - agent: Request an agent to be dispatched to this room
-        token.with_grants(api.VideoGrants(
-            room_join=True,
-            room=actual_room_name,
-            can_publish=True,
-            can_subscribe=True,
-            can_publish_data=True,
-            agent=True,  # This triggers LiveKit to dispatch an agent
-        ))
-        
+        token.with_grants(
+            api.VideoGrants(
+                room_join=True,
+                room=actual_room_name,
+                can_publish=True,
+                can_subscribe=True,
+                can_publish_data=True,
+                agent=True,  # This triggers LiveKit to dispatch an agent
+            )
+        )
+
         # Generate JWT token (valid for 6 hours by default)
         jwt_token = token.to_jwt()
-        
+
         logger.info(
             f"✓ Token generated for {request.participant_identity} "
             f"in room {actual_room_name}"
         )
-        
+
         return TokenResponse(
             token=jwt_token,
             url=LIVEKIT_URL,
             room_name=actual_room_name,
-            participant_identity=request.participant_identity
+            participant_identity=request.participant_identity,
         )
-        
+
     except Exception as e:
         logger.error(f"Token generation failed: {e}", exc_info=True)
         raise HTTPException(
-            status_code=500,
-            detail=f"Failed to generate token: {str(e)}"
+            status_code=500, detail=f"Failed to generate token: {str(e)}"
         )
 
 
@@ -166,7 +170,7 @@ async def health_check():
         "status": "healthy",
         "livekit_url": LIVEKIT_URL,
         "api_key_configured": bool(LIVEKIT_API_KEY),
-        "api_secret_configured": bool(LIVEKIT_API_SECRET)
+        "api_secret_configured": bool(LIVEKIT_API_SECRET),
     }
 
 
@@ -178,15 +182,15 @@ LIVEKIT_DIR = Path(__file__).parent
 async def serve_client():
     """Serve the voice+camera client HTML with dynamic port configuration"""
     from fastapi.responses import HTMLResponse
-    
+
     html_path = LIVEKIT_DIR / "client_voice_camera.html"
     if not html_path.exists():
         raise HTTPException(status_code=404, detail="Client HTML not found")
-    
+
     # Get ports from environment
     token_port = os.getenv("TOKEN_SERVER_PORT", "8765")
     api_port = os.getenv("BACKEND_PORT", "8080")
-    
+
     # Inject ports as URL parameter redirect
     redirect_html = f"""
     <!DOCTYPE html>
@@ -197,7 +201,7 @@ async def serve_client():
     <body>Redirecting...</body>
     </html>
     """
-    
+
     return HTMLResponse(content=redirect_html)
 
 
@@ -220,16 +224,11 @@ async def serve_text_client():
 
 if __name__ == "__main__":
     import uvicorn
-    
+
     # Get port from environment variable (allows multiple devs to run simultaneously)
     port = int(os.getenv("TOKEN_SERVER_PORT", "8765"))
-    
+
     # Run the server
     # In production, use: uvicorn token_server:app --host 0.0.0.0 --port {port}
     logger.info(f"Starting MIRA Token Server on http://0.0.0.0:{port}")
-    uvicorn.run(
-        app,
-        host="0.0.0.0",
-        port=port,
-        log_level="info"
-    )
+    uvicorn.run(app, host="0.0.0.0", port=port, log_level="info")

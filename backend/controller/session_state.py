@@ -3,11 +3,10 @@ Tracks conversation context, recent actions, and temporary data.
 """
 
 import logging
+import uuid
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
 from datetime import datetime, timedelta
 from enum import Enum
-import uuid
 
 logger = logging.getLogger(__name__)
 
@@ -15,53 +14,54 @@ logger = logging.getLogger(__name__)
 class ConversationFlow(Enum):
     """
     Tracks which multi-turn conversation flow is active.
-    
+
     Used to understand context for follow-up requests:
     - Something different in GENERATION flow means regenerate outfit
     - Add it in RATING flow means add rated items to closet
     - The second one in SEARCH flow means select suggestion number 2
     """
-    IDLE = "idle"              # No active flow, fresh request
-    RATING = "rating"          # User just got outfit rated
+
+    IDLE = "idle"  # No active flow, fresh request
+    RATING = "rating"  # User just got outfit rated
     GENERATION = "generation"  # User is building/refining outfit
-    ADDITION = "addition"      # User is adding item(s) to closet
-    SEARCH = "search"          # User is browsing complementary items
+    ADDITION = "addition"  # User is adding item(s) to closet
+    SEARCH = "search"  # User is browsing complementary items
 
 
 @dataclass
 class SessionState:
     """
     Maintains conversation state across multiple requests.
-    
+
     Stores temporary context like recent ratings, suggestions, and camera frames.
     This enables natural follow-up conversations like:
     - Tell me more about that hoodie
     - Add it to my closet
     - What would you change
     """
-    
+
     # Session identifiers
     user_id: str
     session_id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    
+
     # Session activity tracking
     last_activity: datetime = field(default_factory=datetime.now)
     """Timestamp of last user interaction (for timeout detection)"""
-    
-    last_request_hash: Optional[str] = None
+
+    last_request_hash: str | None = None
     """Hash of last request (for duplicate detection)"""
-    
+
     # ============================================
     # CONVERSATION MEMORY
     # ============================================
-    
-    current_frame: Optional[bytes] = None
+
+    current_frame: bytes | None = None
     """Latest camera frame for outfit rating"""
-    
-    frame_timestamp: Optional[datetime] = None
+
+    frame_timestamp: datetime | None = None
     """When the frame was captured (for staleness check)"""
-    
-    last_rating: Optional[Dict] = None
+
+    last_rating: dict | None = None
     """
     Most recent outfit rating result.
     Used for follow-ups like "add it to closet", "what would you change?"
@@ -74,8 +74,8 @@ class SessionState:
         'frame_data': bytes
     }
     """
-    
-    last_suggested_outfit: Optional[Dict] = None
+
+    last_suggested_outfit: dict | None = None
     """
     Most recent outfit generation result.
     Used for follow-ups like "tell me more", "show alternatives"
@@ -88,8 +88,8 @@ class SessionState:
         'tones': str
     }
     """
-    
-    last_generation_candidates: Dict = field(default_factory=dict)
+
+    last_generation_candidates: dict = field(default_factory=dict)
     """Per-slot candidate pool from last generation, for fast refinement/rejection.
     Structure: {slot_name: [{'item_id': str, 'category': str, 'composite_score': float, ...}, ...]}
     ~42KB. Cleared on full regeneration.
@@ -100,7 +100,7 @@ class SessionState:
     Reset to 0 on full regeneration.
     """
 
-    last_suggested_items: List[Dict] = field(default_factory=list)
+    last_suggested_items: list[dict] = field(default_factory=list)
     """
     Most recent complementary item suggestions.
     Used for follow-ups like "tell me about the first one"
@@ -115,8 +115,8 @@ class SessionState:
         ...
     ]
     """
-    
-    reference_images: List[Dict] = field(default_factory=list)
+
+    reference_images: list[dict] = field(default_factory=list)
     """
     Reference images uploaded for comparison/inspiration.
     Stored IN MEMORY for this session only (not saved to database).
@@ -142,49 +142,46 @@ class SessionState:
     
     Max 5 references (oldest removed automatically)
     """
-    
+
     MAX_REFERENCES = 5
     """Maximum number of reference images to keep in memory"""
-    
+
     # ============================================
     # USER CONTEXT & PREFERENCES
     # ============================================
-    
-    context: Dict = field(default_factory=lambda: {
-        'occasion': 'casual',
-        'season': 'current',
-        'weather': 'mild',
-        'location': 'home'
-    })
+
+    context: dict = field(
+        default_factory=lambda: {"occasion": "casual", "season": "current", "weather": "mild", "location": "home"}
+    )
     """Default context for requests when user does not specify"""
-    
+
     # ============================================
     # CLARIFICATION STATE (Smart Questions)
     # ============================================
-    
-    pending_clarification: Optional[str] = None
+
+    pending_clarification: str | None = None
     """
     Field we are waiting for user to clarify.
     Values: 'occasion', 'formality', 'weather', or None
     """
-    
-    original_request: Optional[str] = None
+
+    original_request: str | None = None
     """
     Original user request that triggered clarification.
     Stored so we can complete it after getting the answer.
     """
-    
-    clarification_context: Dict = field(default_factory=dict)
+
+    clarification_context: dict = field(default_factory=dict)
     """
     Partial parameters already extracted from the original request.
     We add clarified values here before processing.
     """
-    
+
     # ============================================
     # DUPLICATE DETECTION STATE
     # ============================================
-    
-    pending_duplicate_confirmation: Optional[Dict] = None
+
+    pending_duplicate_confirmation: dict | None = None
     """
     Stores pending duplicate item info when user tries to add a near-duplicate.
     Set when duplicate detected, cleared when user confirms/denies.
@@ -196,8 +193,8 @@ class SessionState:
         'frame_bytes': bytes         # The original frame for re-processing
     }
     """
-    
-    conversation_history: List[Dict] = field(default_factory=list)
+
+    conversation_history: list[dict] = field(default_factory=list)
     """
     Recent conversation exchanges for context.
     Limited to last 5 exchanges to avoid memory bloat.
@@ -212,25 +209,25 @@ class SessionState:
         ...
     ]
     """
-    
+
     # Note: reference_images defined above in CONVERSATION MEMORY section
     # MAX_REFERENCES = 5 defined there as well
-    
+
     # ============================================
     # CONVERSATION FLOW STATE
     # ============================================
-    
+
     current_flow: ConversationFlow = field(default=ConversationFlow.IDLE)
     """
     Which conversation flow is currently active.
     Set by handlers when they process a request.
     Used by intent classifier for better context understanding.
     """
-    
-    flow_start_time: Optional[datetime] = None
+
+    flow_start_time: datetime | None = None
     """When the current flow started (for timeout detection)"""
-    
-    generation_history: List[Dict] = field(default_factory=list)
+
+    generation_history: list[dict] = field(default_factory=list)
     """
     History of outfit suggestions in current GENERATION flow.
     Enables "go back to the first one" and tracks rejected items.
@@ -248,18 +245,18 @@ class SessionState:
     
     Cleared when flow changes to non-GENERATION.
     """
-    
+
     MAX_GENERATION_HISTORY: int = field(default=5, init=False)
     """Maximum outfit suggestions to keep in history"""
 
-    locked_items: List[str] = field(default_factory=list)
+    locked_items: list[str] = field(default_factory=list)
     """
     Item IDs the user wants to keep in the outfit during regeneration.
     Set by "keep the pants, change everything else" type requests.
     Cleared when flow resets to IDLE.
     """
 
-    item_swap_history: List[Dict] = field(default_factory=list)
+    item_swap_history: list[dict] = field(default_factory=list)
     """
     Per-item change log enabling undo of individual swaps.
     Structure: [
@@ -278,7 +275,7 @@ class SessionState:
     MAX_SWAP_HISTORY: int = field(default=10, init=False)
     """Maximum item swaps to keep for undo"""
 
-    redo_stack: List[Dict] = field(default_factory=list)
+    redo_stack: list[dict] = field(default_factory=list)
     """
     Stack of undone swaps available for redo.
     Pushed when an undo occurs, popped on redo.
@@ -298,44 +295,44 @@ class SessionState:
     awaiting_outcome_turns: int = 0
     """Turns elapsed since outcome was requested. Clears awaiting_outcome at 3."""
 
-    awaiting_outcome_outfit_id: Optional[str] = None
+    awaiting_outcome_outfit_id: str | None = None
     """The outfit_id we're awaiting outcome for."""
 
     # --- Taste observation tracking (task 1.22) ---
     surfaced_observations: set = field(default_factory=set)
     """Tracks which taste observations have been shown this session. Max 1 per session."""
 
-    last_outcome: Optional[str] = None
+    last_outcome: str | None = None
     """Most recent outfit outcome: 'wore', 'saved', 'rejected', 'tweaked'. Set by outcome handler."""
 
     # ============================================
     # METHODS
     # ============================================
-    
+
     def update_frame(self, frame_data: bytes):
         """Store latest camera frame with timestamp"""
         self.current_frame = frame_data
         self.frame_timestamp = datetime.now()
         self.touch()  # Update activity timestamp
-    
+
     def set_frame(self, frame_data: bytes):
         """Alias for update_frame (for API consistency)"""
         self.update_frame(frame_data)
-    
+
     def touch(self):
         """Update last activity timestamp (call on every user interaction)"""
         self.last_activity = datetime.now()
-    
+
     def is_session_expired(self, timeout_minutes: int = 15) -> bool:
         """
         Check if session has been inactive too long.
-        
+
         Args:
             timeout_minutes: Inactivity timeout (default: 15 minutes)
-        
+
         Returns:
             True if session should be cleared
-        
+
         Example:
             Last activity at 14:00
             Current time 14:16
@@ -343,40 +340,37 @@ class SessionState:
         """
         if not self.last_activity:
             return True
-        
+
         inactive_duration = datetime.now() - self.last_activity
         return inactive_duration > timedelta(minutes=timeout_minutes)
-    
+
     def is_frame_stale(self, max_age_seconds: int = 30) -> bool:
         """Check if current frame is too old to use"""
         if not self.frame_timestamp:
             return True
-        
+
         age = (datetime.now() - self.frame_timestamp).total_seconds()
         return age > max_age_seconds
-    
-    def add_to_history(self, user_input: str, mira_response: str, intents: List[str]):
+
+    def add_to_history(self, user_input: str, mira_response: str, intents: list[str]):
         """Add exchange to conversation history (keep last 5)"""
-        self.conversation_history.append({
-            'user': user_input,
-            'mira': mira_response,
-            'timestamp': datetime.now(),
-            'intents': intents
-        })
-        
+        self.conversation_history.append(
+            {"user": user_input, "mira": mira_response, "timestamp": datetime.now(), "intents": intents}
+        )
+
         # Keep only last 5 exchanges
         if len(self.conversation_history) > 5:
             self.conversation_history = self.conversation_history[-5:]
-        
+
         # Update activity timestamp
         self.touch()
-    
-    def get_last_interaction(self) -> Optional[Dict]:
+
+    def get_last_interaction(self) -> dict | None:
         """Get most recent exchange"""
         if self.conversation_history:
             return self.conversation_history[-1]
         return None
-    
+
     def clear_temporary_state(self):
         """Clear frame and recent results (call after timeout)"""
         self.current_frame = None
@@ -393,57 +387,54 @@ class SessionState:
         self.awaiting_outcome = False
         self.awaiting_outcome_turns = 0
         self.awaiting_outcome_outfit_id = None
-    
+
     def is_duplicate_request(self, user_input: str, window_seconds: int = 5) -> bool:
         """
         Check if this is a duplicate request within the time window.
         Prevents accidental double-taps or voice recognition duplicates.
-        
+
         For requests like "Add this to my closet", we also check if the frame changed.
-        
+
         Args:
             user_input: Current user request
             window_seconds: Time window to check for duplicates (default 5 seconds)
-        
+
         Returns:
             True if this is likely a duplicate
         """
         import hashlib
-        
+
         # Generate hash of current request
         current_hash = hashlib.md5(user_input.lower().strip().encode()).hexdigest()
-        
+
         # For frame-dependent requests, include frame in hash
-        if self.current_frame is not None and any(keyword in user_input.lower() for keyword in ['add', 'rate', 'analyze', 'look']):
+        if self.current_frame is not None and any(
+            keyword in user_input.lower() for keyword in ["add", "rate", "analyze", "look"]
+        ):
             # Include frame data hash to detect frame changes
             frame_hash = hashlib.md5(self.current_frame).hexdigest()
             current_hash = hashlib.md5((current_hash + frame_hash).encode()).hexdigest()
-        
+
         # Check if same as last request
         if current_hash == self.last_request_hash:
             # Check if within time window
             last_interaction = self.get_last_interaction()
             if last_interaction:
-                age = (datetime.now() - last_interaction['timestamp']).total_seconds()
+                age = (datetime.now() - last_interaction["timestamp"]).total_seconds()
                 if age < window_seconds:
                     return True
-        
+
         # Update last request hash
         self.last_request_hash = current_hash
         return False
-    
+
     def add_reference_image(
-        self,
-        image_data: bytes,
-        image_type: str,
-        confidence: float,
-        usable_for: List[str],
-        description: str
+        self, image_data: bytes, image_type: str, confidence: float, usable_for: list[str], description: str
     ):
         """
         Add a reference image to session memory.
         Automatically removes oldest if at MAX_REFERENCES limit.
-        
+
         Args:
             image_data: Raw image bytes
             image_type: Classification type ('outfit', 'item', 'inspiration', 'location', 'unknown')
@@ -455,58 +446,60 @@ class SessionState:
         if len(self.reference_images) >= self.MAX_REFERENCES:
             removed = self.reference_images.pop(0)
             logger.info(f"Removed oldest reference image ({removed['type']}) - at MAX_REFERENCES limit")
-        
+
         # Add new reference
-        self.reference_images.append({
-            'data': image_data,
-            'type': image_type,
-            'confidence': confidence,
-            'usable_for': usable_for,
-            'description': description,
-            'uploaded_at': datetime.now()
-        })
-        
+        self.reference_images.append(
+            {
+                "data": image_data,
+                "type": image_type,
+                "confidence": confidence,
+                "usable_for": usable_for,
+                "description": description,
+                "uploaded_at": datetime.now(),
+            }
+        )
+
         logger.info(f"Added reference image (type={image_type}, confidence={confidence:.2f})")
         self.touch()
-    
+
     def has_references(self) -> bool:
         """Check if any reference images are stored"""
         return len(self.reference_images) > 0
 
-    def get_references_by_type(self, image_type: str) -> List[Dict]:
+    def get_references_by_type(self, image_type: str) -> list[dict]:
         """Get all reference images of a specific type"""
-        return [ref for ref in self.reference_images if ref['type'] == image_type]
-    
-    def get_usable_references(self, use_case: str) -> List[Dict]:
+        return [ref for ref in self.reference_images if ref["type"] == image_type]
+
+    def get_usable_references(self, use_case: str) -> list[dict]:
         """
         Get reference images that can be used for a specific purpose.
-        
+
         Args:
             use_case: One of 'outfit_comparison', 'color_extraction', 'vibe_matching', 'trip_planning'
-        
+
         Returns:
             List of reference image dicts that support this use case
         """
-        return [ref for ref in self.reference_images if use_case in ref.get('usable_for', [])]
-    
+        return [ref for ref in self.reference_images if use_case in ref.get("usable_for", [])]
+
     def clear_references(self):
         """Clear all reference images"""
         count = len(self.reference_images)
         self.reference_images = []
         logger.info(f"Cleared {count} reference images")
-    
+
     # ============================================
     # FLOW MANAGEMENT METHODS
     # ============================================
-    
+
     def set_flow(self, flow: ConversationFlow, clear_history: bool = True):
         """
         Transition to a new conversation flow.
-        
+
         Args:
             flow: The new flow to enter
             clear_history: Whether to clear generation_history (default True for new flows)
-        
+
         Example:
             state.set_flow(ConversationFlow.GENERATION)
             # Later, after generating outfit...
@@ -515,7 +508,7 @@ class SessionState:
         previous_flow = self.current_flow
         self.current_flow = flow
         self.flow_start_time = datetime.now()
-        
+
         # Clear generation history when leaving GENERATION flow
         if clear_history and previous_flow == ConversationFlow.GENERATION and flow != ConversationFlow.GENERATION:
             self.generation_history = []
@@ -523,38 +516,38 @@ class SessionState:
             self.locked_items = []
             self.item_swap_history = []
             self.redo_stack = []
-        
+
         logger.info(f"Flow transition: {previous_flow.value} -> {flow.value}")
         self.touch()
-    
+
     def clear_flow(self):
         """Return to IDLE state, clearing flow-specific data."""
         self.set_flow(ConversationFlow.IDLE, clear_history=True)
-    
+
     def is_flow_expired(self, timeout_minutes: int = 5) -> bool:
         """
         Check if current flow has timed out due to inactivity.
-        
+
         Args:
             timeout_minutes: Minutes of inactivity before flow expires
-        
+
         Returns:
             True if flow should be reset to IDLE
         """
         if self.current_flow == ConversationFlow.IDLE:
             return False
-        
+
         # Use last_activity (updated on every request) not flow_start_time
         if not self.last_activity:
             return True
-        
+
         elapsed = datetime.now() - self.last_activity
         return elapsed > timedelta(minutes=timeout_minutes)
-    
-    def add_to_generation_history(self, outfit: Dict, params: Dict):
+
+    def add_to_generation_history(self, outfit: dict, params: dict):
         """
         Add an outfit suggestion to generation history.
-        
+
         Args:
             outfit: The generated outfit result
             params: Parameters used (occasion, formality, weather, etc.)
@@ -562,86 +555,82 @@ class SessionState:
         # Enforce max history size
         if len(self.generation_history) >= self.MAX_GENERATION_HISTORY:
             self.generation_history.pop(0)
-        
-        self.generation_history.append({
-            'outfit': outfit,
-            'params': params,
-            'timestamp': datetime.now(),
-            'rejected': False,
-            'rejected_items': []
-        })
-        
+
+        self.generation_history.append(
+            {"outfit": outfit, "params": params, "timestamp": datetime.now(), "rejected": False, "rejected_items": []}
+        )
+
         # Keep last_suggested_outfit in sync for reject_item handler
         self.last_suggested_outfit = outfit
-        
+
         logger.debug(f"Added outfit to generation history (total: {len(self.generation_history)})")
-    
-    def reject_current_outfit(self, rejected_item_ids: List[str] = None):
+
+    def reject_current_outfit(self, rejected_item_ids: list[str] = None):
         """
         Mark the most recent outfit suggestion as rejected.
         Optionally specify which specific items were rejected.
-        
+
         Args:
             rejected_item_ids: List of specific item IDs that were rejected.
                               If None, marks entire outfit as rejected.
         """
         if not self.generation_history:
             return
-        
-        self.generation_history[-1]['rejected'] = True
+
+        self.generation_history[-1]["rejected"] = True
         if rejected_item_ids:
-            self.generation_history[-1]['rejected_items'].extend(rejected_item_ids)
-        
+            self.generation_history[-1]["rejected_items"].extend(rejected_item_ids)
+
         logger.info(f"Rejected outfit (items: {rejected_item_ids or 'all'})")
-    
-    def get_rejected_item_ids(self) -> List[str]:
+
+    def get_rejected_item_ids(self) -> list[str]:
         """
         Get all item IDs that have been rejected in current generation flow.
         Used to exclude these items from next generation.
-        
+
         Returns:
             List of item IDs to exclude from generation
         """
         rejected = []
         for entry in self.generation_history:
-            if entry['rejected']:
+            if entry["rejected"]:
                 # Add specific rejected items
-                rejected.extend(entry['rejected_items'])
+                rejected.extend(entry["rejected_items"])
                 # Also add all items from fully rejected outfits
-                if not entry['rejected_items']:
-                    outfit_items = entry.get('outfit', {}).get('items', [])
-                    rejected.extend([item.get('item_id') for item in outfit_items if item.get('item_id')])
-        
+                if not entry["rejected_items"]:
+                    outfit_items = entry.get("outfit", {}).get("items", [])
+                    rejected.extend([item.get("item_id") for item in outfit_items if item.get("item_id")])
+
         return list(set(rejected))  # Deduplicate
-    
-    def get_last_generation_params(self) -> Optional[Dict]:
+
+    def get_last_generation_params(self) -> dict | None:
         """
         Get parameters from the most recent generation.
         Used to adjust params for refinement requests like more casual.
-        
+
         Returns:
             Dict of params or None if no generation history
         """
         if not self.generation_history:
             return None
-        return self.generation_history[-1].get('params', {})
-    
-    def get_generation_by_index(self, index: int) -> Optional[Dict]:
+        return self.generation_history[-1].get("params", {})
+
+    def get_generation_by_index(self, index: int) -> dict | None:
         """
         Get a specific outfit from generation history by index.
         Used for go back to the first or second one requests.
-        
+
         Args:
             index: 0-based index (0 = first suggestion)
-        
+
         Returns:
             Outfit dict or None if index out of range
         """
         if 0 <= index < len(self.generation_history):
-            return self.generation_history[index].get('outfit')
+            return self.generation_history[index].get("outfit")
         return None
-    
-    def lock_items(self, item_ids: List[str]):
+
+    def lock_items(self, item_ids: list[str]):
         """Lock specific items so they're kept during regeneration."""
         self.locked_items = list(set(self.locked_items + item_ids))
         logger.info(f"Locked items: {self.locked_items}")
@@ -665,13 +654,14 @@ class SessionState:
         clearing it, so the user can say "redo" to reverse the undo.
         """
         from datetime import datetime
+
         swap = {
-            'category': category,
-            'old_item_id': old_item_id,
-            'new_item_id': new_item_id,
-            'old_item_name': old_item_name,
-            'new_item_name': new_item_name,
-            'timestamp': datetime.now(),
+            "category": category,
+            "old_item_id": old_item_id,
+            "new_item_id": new_item_id,
+            "old_item_name": old_item_name,
+            "new_item_name": new_item_name,
+            "timestamp": datetime.now(),
         }
         if len(self.item_swap_history) >= self.MAX_SWAP_HISTORY:
             self.item_swap_history.pop(0)
@@ -679,35 +669,37 @@ class SessionState:
 
         if is_undo:
             # Push the *reverse* onto redo so redo re-applies the original swap
-            self.redo_stack.append({
-                'category': category,
-                'old_item_id': new_item_id,   # after undo, "old" is the restored item
-                'new_item_id': old_item_id,    # "new" is the item we undid away from
-                'old_item_name': new_item_name,
-                'new_item_name': old_item_name,
-                'timestamp': datetime.now(),
-            })
+            self.redo_stack.append(
+                {
+                    "category": category,
+                    "old_item_id": new_item_id,  # after undo, "old" is the restored item
+                    "new_item_id": old_item_id,  # "new" is the item we undid away from
+                    "old_item_name": new_item_name,
+                    "new_item_name": old_item_name,
+                    "timestamp": datetime.now(),
+                }
+            )
         else:
             # Any new manual swap invalidates the redo stack
             self.redo_stack.clear()
 
         logger.debug(f"Recorded swap: {old_item_name or old_item_id} -> {new_item_name or new_item_id}")
 
-    def get_last_swap_for_category(self, category: str) -> Optional[Dict]:
+    def get_last_swap_for_category(self, category: str) -> dict | None:
         """Get the most recent swap for a category (for undo)."""
         for swap in reversed(self.item_swap_history):
-            if swap['category'] == category:
+            if swap["category"] == category:
                 return swap
         return None
 
-    def pop_redo(self) -> Optional[Dict]:
+    def pop_redo(self) -> dict | None:
         """Pop the most recent undone swap for redo. Returns None if empty."""
         return self.redo_stack.pop() if self.redo_stack else None
 
     def has_active_generation(self) -> bool:
         """
         Check if we have an active outfit that can be refined/rejected.
-        
+
         Returns True if:
         - In GENERATION flow with history, OR
         - Have a last_suggested_outfit (from any recent generation)
@@ -716,7 +708,7 @@ class SessionState:
             return True
         # Also return True if we have a last_suggested_outfit (handles cross-flow refinement)
         return self.last_suggested_outfit is not None
-    
+
     def should_surface_observation(self, observation_key: str) -> bool:
         """Check if a taste observation should be surfaced (max 1 per session)."""
         return len(self.surfaced_observations) < 1

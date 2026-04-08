@@ -3,12 +3,12 @@
  * Handles post-onboarding bridge API calls and pre-generation cache.
  */
 
-import { http } from './client';
-import * as FileSystem from 'expo-file-system/legacy';
-import { API_BASE_URL } from './config';
-import { getAccessToken } from './client';
+import { http } from "./client";
+import * as FileSystem from "expo-file-system/legacy";
+import { API_BASE_URL } from "./config";
+import { getAccessToken } from "./client";
 
-const BRIDGE_API = '/bridge';
+const BRIDGE_API = "/bridge";
 
 // --- Types ---
 
@@ -28,7 +28,7 @@ export interface BridgeOutfitItem {
   name: string;
   style: string;
   imageUrl: string | null;
-  role: 'seed' | 'suggested';
+  role: "seed" | "suggested";
   layer_position: string;
 }
 
@@ -98,7 +98,7 @@ export async function swapBridgeItem(params: {
 // supports bridge interaction signals. See Step 3 in plan.
 
 export async function getColorPalette(): Promise<ColorPalette> {
-  return http.get<ColorPalette>('/profile/color-palette');
+  return http.get<ColorPalette>("/profile/color-palette");
 }
 
 /**
@@ -109,13 +109,13 @@ export async function getColorPalette(): Promise<ColorPalette> {
 export async function synthesizeBridgeTTS(text: string): Promise<string> {
   const token = getAccessToken();
   if (!token) {
-    throw new Error('TTS request failed: not authenticated');
+    throw new Error("TTS request failed: not authenticated");
   }
 
   const response = await fetch(`${API_BASE_URL}${BRIDGE_API}/tts`, {
-    method: 'POST',
+    method: "POST",
     headers: {
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({ text }),
@@ -135,7 +135,7 @@ export async function synthesizeBridgeTTS(text: string): Promise<string> {
     const slice = bytes.subarray(i, Math.min(i + CHUNK_SIZE, bytes.length));
     chunks.push(String.fromCharCode(...slice));
   }
-  const base64 = btoa(chunks.join(''));
+  const base64 = btoa(chunks.join(""));
 
   // Write to cache file for expo-av playback
   const filename = `bridge_tts_${Date.now()}.mp3`;

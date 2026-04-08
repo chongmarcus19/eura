@@ -1,4 +1,4 @@
-import { NativeModules, NativeEventEmitter } from 'react-native';
+import { NativeModules, NativeEventEmitter } from "react-native";
 
 interface MiraVoiceModuleInterface {
   startListening: (wakeWord: string) => Promise<{ success: boolean }>;
@@ -8,10 +8,10 @@ interface MiraVoiceModuleInterface {
 
 /**
  * Native Voice Recognition Module for iOS
- * 
+ *
  * This module bridges to native iOS Speech Recognition framework
  * for "Hey Mira" wake word detection.
- * 
+ *
  * Setup Instructions:
  * 1. Add MiraVoiceModule.swift and MiraVoiceModule.m to your Xcode project
  * 2. Add Speech framework to your project
@@ -19,18 +19,18 @@ interface MiraVoiceModuleInterface {
  *    - NSMicrophoneUsageDescription
  *    - NSSpeechRecognitionUsageDescription
  * 4. Build the iOS app with Xcode or EAS Build
- * 
+ *
  * Usage:
  * ```typescript
  * import { MiraVoiceModule } from './utils/nativeVoiceModule';
- * 
+ *
  * // Start listening for wake word
  * await MiraVoiceModule.startListening('Hey Mira');
- * 
+ *
  * // Listen for wake word detection events
  * MiraVoiceModule.addListener('onWakeWordDetected', (event) => {
  * });
- * 
+ *
  * // Stop listening
  * await MiraVoiceModule.stopListening();
  * ```
@@ -48,15 +48,15 @@ export const MiraVoiceModule = {
    */
   isAvailable: async (): Promise<boolean> => {
     if (!MiraVoiceNative) {
-      console.warn('MiraVoiceModule: Native module not found. Wake word detection not available.');
+      console.warn("MiraVoiceModule: Native module not found. Wake word detection not available.");
       return false;
     }
-    
+
     try {
       const result = await MiraVoiceNative.isAvailable();
       return result.available;
     } catch (error) {
-      console.error('MiraVoiceModule: Error checking availability', error);
+      console.error("MiraVoiceModule: Error checking availability", error);
       return false;
     }
   },
@@ -65,9 +65,9 @@ export const MiraVoiceModule = {
    * Start listening for wake word
    * @param wakeWord - The wake word to detect (e.g., "Hey Mira")
    */
-  startListening: async (wakeWord: string = 'Hey Mira'): Promise<boolean> => {
+  startListening: async (wakeWord: string = "Hey Mira"): Promise<boolean> => {
     if (!MiraVoiceNative) {
-      console.warn('MiraVoiceModule: Native module not found. Using fallback mode.');
+      console.warn("MiraVoiceModule: Native module not found. Using fallback mode.");
       return false;
     }
 
@@ -75,7 +75,7 @@ export const MiraVoiceModule = {
       const result = await MiraVoiceNative.startListening(wakeWord);
       return result.success;
     } catch (error) {
-      console.error('MiraVoiceModule: Error starting listening', error);
+      console.error("MiraVoiceModule: Error starting listening", error);
       return false;
     }
   },
@@ -92,7 +92,7 @@ export const MiraVoiceModule = {
       const result = await MiraVoiceNative.stopListening();
       return result.success;
     } catch (error) {
-      console.error('MiraVoiceModule: Error stopping listening', error);
+      console.error("MiraVoiceModule: Error stopping listening", error);
       return false;
     }
   },
@@ -104,11 +104,11 @@ export const MiraVoiceModule = {
    */
   addListener: (callback: (event: { transcript: string }) => void) => {
     if (!eventEmitter) {
-      console.warn('MiraVoiceModule: Event emitter not available');
+      console.warn("MiraVoiceModule: Event emitter not available");
       return { remove: () => {} };
     }
 
-    const subscription = eventEmitter.addListener('onWakeWordDetected', callback);
+    const subscription = eventEmitter.addListener("onWakeWordDetected", callback);
     return subscription;
   },
 };

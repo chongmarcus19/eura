@@ -42,7 +42,7 @@ export interface UserPreferences {
   notifications: boolean;
   darkMode: boolean;
   language: string;
-  measurementUnit: 'metric' | 'imperial';
+  measurementUnit: "metric" | "imperial";
 }
 
 export interface UserStats {
@@ -101,22 +101,37 @@ export interface SocialAuthResponse {
 // Layer Types
 // ============================================
 
-export type LayerPosition = 'under' | 'base' | 'mid' | 'outer' | 'bottom' | 'full' | 'feet' | 'accent';
-export type LayerRole = LayerPosition | 'bottom_under';
+export type LayerPosition =
+  | "under"
+  | "base"
+  | "mid"
+  | "outer"
+  | "bottom"
+  | "full"
+  | "feet"
+  | "accent";
+export type LayerRole = LayerPosition | "bottom_under";
 
 export const LAYER_POSITION_LABELS: Record<LayerPosition, string> = {
-  under: 'Underlayer',
-  base: 'Base Layer',
-  mid: 'Mid Layer',
-  outer: 'Outer Layer',
-  bottom: 'Bottom',
-  full: 'Full Body',
-  feet: 'Footwear',
-  accent: 'Accessory',
+  under: "Underlayer",
+  base: "Base Layer",
+  mid: "Mid Layer",
+  outer: "Outer Layer",
+  bottom: "Bottom",
+  full: "Full Body",
+  feet: "Footwear",
+  accent: "Accessory",
 };
 
 export const LAYER_DISPLAY_ORDER: LayerPosition[] = [
-  'under', 'base', 'mid', 'outer', 'bottom', 'full', 'feet', 'accent',
+  "under",
+  "base",
+  "mid",
+  "outer",
+  "bottom",
+  "full",
+  "feet",
+  "accent",
 ];
 
 // ============================================
@@ -203,7 +218,7 @@ export interface ClosetFilters {
   isFavorite?: boolean;
   search?: string;
   sortBy?: string;
-  sortOrder?: 'asc' | 'desc';
+  sortOrder?: "asc" | "desc";
 }
 
 export interface CategorySummary {
@@ -266,7 +281,7 @@ export interface OutfitFilters {
   isFavorite?: boolean;
   tags?: string;
   sortBy?: string;
-  sortOrder?: 'asc' | 'desc';
+  sortOrder?: "asc" | "desc";
 }
 
 export interface GenerateOutfitRequest {
@@ -334,18 +349,18 @@ export interface ConversationContext {
 }
 
 export interface MessageAttachment {
-  type: 'image' | 'outfit' | 'item';
+  type: "image" | "outfit" | "item";
   data: string;
 }
 
 export interface Message {
   id: string;
-  role: 'user' | 'assistant';
+  role: "user" | "assistant";
   content: string;
   timestamp: string;
   attachments?: MessageAttachment[];
   suggestions?: {
-    type: 'outfit' | 'item' | 'action';
+    type: "outfit" | "item" | "action";
     data: any;
     label: string;
   }[];
@@ -436,8 +451,8 @@ export interface ColorAnalysisRejection {
  * YELLOW/GREEN tier: status="success", full analysis fields populated.
  */
 export interface ColorAnalysisResponse {
-  status: 'success' | 'rejected';
-  tier: 'red' | 'yellow' | 'green';
+  status: "success" | "rejected";
+  tier: "red" | "yellow" | "green";
   confidence: number;
   // RED tier
   rejection?: ColorAnalysisRejection;

@@ -15,12 +15,10 @@ Tests cover:
 """
 
 import sys
-import asyncio
-import json
-import pytest
 from pathlib import Path
-from unittest.mock import MagicMock, patch, AsyncMock, call
-from copy import deepcopy
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 # Add backend to path
 backend_path = Path(__file__).parent.parent
@@ -30,6 +28,7 @@ sys.path.insert(0, str(backend_path))
 # ============================================
 # Allowlist / Post-processing Tests
 # ============================================
+
 
 def test_enforce_allowlist_strips_positive_preferences():
     """Allowlist must strip style_preferences and other positive fields."""
@@ -92,6 +91,7 @@ def test_enforce_allowlist_handles_nested_dict_format():
 def test_enforce_allowlist_empty_input():
     """Allowlist returns empty dict for empty/None input."""
     from methods.rejection_extractor import _enforce_allowlist
+
     assert _enforce_allowlist({}) == {}
     assert _enforce_allowlist(None) == {}
 
@@ -111,10 +111,12 @@ def test_validate_extraction_filters_unknown_categories():
     """Unknown categories are filtered out."""
     from methods.rejection_extractor import _validate_extraction
 
-    result = _validate_extraction({
-        "categories": ["formality", "made_up_category", "color"],
-        "confidence": 0.8,
-    })
+    result = _validate_extraction(
+        {
+            "categories": ["formality", "made_up_category", "color"],
+            "confidence": 0.8,
+        }
+    )
     assert result["categories"] == ["formality", "color"]
 
 
@@ -130,6 +132,7 @@ def test_validate_extraction_caps_reasoning_length():
 # ============================================
 # Deep Merge Tests (upsert fix)
 # ============================================
+
 
 def test_deep_merge_taste_appends_to_lists():
     """Deep merge appends to list fields instead of replacing."""
@@ -185,29 +188,35 @@ def test_deep_merge_taste_empty_existing():
 # Extraction Function Tests (mocked LLM)
 # ============================================
 
+
 @pytest.mark.asyncio
 async def test_extract_rejection_reason_too_formal():
     """'too formal' produces formality category with high confidence."""
     from methods.rejection_extractor import extract_rejection_reason
 
     mock_client = MagicMock()
-    mock_client.analyze_with_text_async = AsyncMock(return_value={
-        "categories": ["formality"],
-        "reasoning": "User finds the outfit too dressy for their style",
-        "taste_signals": {
-            "dislikes_constraints": {
-                "attributes": ["formal suits for casual occasions"],
-                "stated_reasons": {"formal outfit": "too formal"},
-            }
-        },
-        "confidence": 0.85,
-        "_finish_reason": "stop",
-    })
+    mock_client.analyze_with_text_async = AsyncMock(
+        return_value={
+            "categories": ["formality"],
+            "reasoning": "User finds the outfit too dressy for their style",
+            "taste_signals": {
+                "dislikes_constraints": {
+                    "attributes": ["formal suits for casual occasions"],
+                    "stated_reasons": {"formal outfit": "too formal"},
+                }
+            },
+            "confidence": 0.85,
+            "_finish_reason": "stop",
+        }
+    )
 
     result = await extract_rejection_reason(
-        mock_client, "that's way too formal",
-        outfit_context={"outfit_items": [{"name": "navy blazer"}, {"name": "dress pants"}],
-                        "occasion": "casual friday"},
+        mock_client,
+        "that's way too formal",
+        outfit_context={
+            "outfit_items": [{"name": "navy blazer"}, {"name": "dress pants"}],
+            "occasion": "casual friday",
+        },
     )
 
     assert "formality" in result["categories"]
@@ -223,16 +232,19 @@ async def test_extract_rejection_reason_bare_pass():
     from methods.rejection_extractor import extract_rejection_reason
 
     mock_client = MagicMock()
-    mock_client.analyze_with_text_async = AsyncMock(return_value={
-        "categories": [],
-        "reasoning": "",
-        "taste_signals": {},
-        "confidence": 0.0,
-        "_finish_reason": "stop",
-    })
+    mock_client.analyze_with_text_async = AsyncMock(
+        return_value={
+            "categories": [],
+            "reasoning": "",
+            "taste_signals": {},
+            "confidence": 0.0,
+            "_finish_reason": "stop",
+        }
+    )
 
     result = await extract_rejection_reason(
-        mock_client, "pass",
+        mock_client,
+        "pass",
         outfit_context={},
     )
 
@@ -247,19 +259,22 @@ async def test_extract_rejection_reason_multi_category():
     from methods.rejection_extractor import extract_rejection_reason
 
     mock_client = MagicMock()
-    mock_client.analyze_with_text_async = AsyncMock(return_value={
-        "categories": ["silhouette", "color"],
-        "reasoning": "Too baggy and the colors are off",
-        "taste_signals": {
-            "dislikes_constraints": {"attributes": ["baggy fit"]},
-            "color_preferences": {"avoids": ["olive green"]},
-        },
-        "confidence": 0.75,
-        "_finish_reason": "stop",
-    })
+    mock_client.analyze_with_text_async = AsyncMock(
+        return_value={
+            "categories": ["silhouette", "color"],
+            "reasoning": "Too baggy and the colors are off",
+            "taste_signals": {
+                "dislikes_constraints": {"attributes": ["baggy fit"]},
+                "color_preferences": {"avoids": ["olive green"]},
+            },
+            "confidence": 0.75,
+            "_finish_reason": "stop",
+        }
+    )
 
     result = await extract_rejection_reason(
-        mock_client, "too baggy and the colors are off",
+        mock_client,
+        "too baggy and the colors are off",
         outfit_context={"outfit_items": [{"name": "wide-leg pants"}]},
     )
 
@@ -273,19 +288,22 @@ async def test_extract_rejection_reason_strips_positive_signals():
     from methods.rejection_extractor import extract_rejection_reason
 
     mock_client = MagicMock()
-    mock_client.analyze_with_text_async = AsyncMock(return_value={
-        "categories": ["formality"],
-        "reasoning": "Too formal",
-        "taste_signals": {
-            "dislikes_constraints": {"attributes": ["formal"]},
-            "style_preferences": {"formality_range": {"high": "casual"}},  # SHOULD BE STRIPPED
-        },
-        "confidence": 0.8,
-        "_finish_reason": "stop",
-    })
+    mock_client.analyze_with_text_async = AsyncMock(
+        return_value={
+            "categories": ["formality"],
+            "reasoning": "Too formal",
+            "taste_signals": {
+                "dislikes_constraints": {"attributes": ["formal"]},
+                "style_preferences": {"formality_range": {"high": "casual"}},  # SHOULD BE STRIPPED
+            },
+            "confidence": 0.8,
+            "_finish_reason": "stop",
+        }
+    )
 
     result = await extract_rejection_reason(
-        mock_client, "too formal",
+        mock_client,
+        "too formal",
         outfit_context={},
     )
 
@@ -299,12 +317,11 @@ async def test_extract_rejection_llm_failure_returns_empty():
     from methods.rejection_extractor import extract_rejection_reason
 
     mock_client = MagicMock()
-    mock_client.analyze_with_text_async = AsyncMock(
-        side_effect=Exception("API timeout")
-    )
+    mock_client.analyze_with_text_async = AsyncMock(side_effect=Exception("API timeout"))
 
     result = await extract_rejection_reason(
-        mock_client, "too formal",
+        mock_client,
+        "too formal",
         outfit_context={},
     )
 
@@ -315,6 +332,7 @@ async def test_extract_rejection_llm_failure_returns_empty():
 # ============================================
 # Voice Flow Wiring Tests
 # ============================================
+
 
 @pytest.mark.asyncio
 async def test_check_outcome_signal_returns_optional_str():
@@ -372,11 +390,9 @@ async def test_log_voice_outcome_fires_extraction_for_rejection_with_reason():
     ctrl._get_rejection_context = MiraController._get_rejection_context.__get__(ctrl)
     ctrl._extract_and_store_rejection = AsyncMock()
 
-    with patch('controller.taste_context.asyncio') as mock_asyncio:
+    with patch("controller.taste_context.asyncio") as mock_asyncio:
         mock_asyncio.create_task = MagicMock()
-        await MiraController._log_voice_outcome(
-            ctrl, "outfit-123", "rejected", "that's way too formal"
-        )
+        await MiraController._log_voice_outcome(ctrl, "outfit-123", "rejected", "that's way too formal")
 
         # Should have called create_task for extraction
         mock_asyncio.create_task.assert_called_once()
@@ -396,11 +412,9 @@ async def test_log_voice_outcome_skips_extraction_for_bare_pass():
     ctrl.state = MagicMock()
     ctrl.state.last_suggested_outfit = None
 
-    with patch('controller.taste_context.asyncio') as mock_asyncio:
+    with patch("controller.taste_context.asyncio") as mock_asyncio:
         mock_asyncio.create_task = MagicMock()
-        await MiraController._log_voice_outcome(
-            ctrl, "outfit-123", "rejected", "pass"
-        )
+        await MiraController._log_voice_outcome(ctrl, "outfit-123", "rejected", "pass")
 
         # Should NOT have fired extraction
         mock_asyncio.create_task.assert_not_called()
@@ -420,11 +434,9 @@ async def test_log_voice_outcome_skips_db_for_generated_outfits():
     ctrl._get_rejection_context = MiraController._get_rejection_context.__get__(ctrl)
     ctrl._extract_and_store_rejection = AsyncMock()
 
-    with patch('controller.taste_context.asyncio') as mock_asyncio:
+    with patch("controller.taste_context.asyncio") as mock_asyncio:
         mock_asyncio.create_task = MagicMock()
-        await MiraController._log_voice_outcome(
-            ctrl, "generated_abc123", "rejected", "too formal"
-        )
+        await MiraController._log_voice_outcome(ctrl, "generated_abc123", "rejected", "too formal")
 
         # DB insert should NOT have been called (generated_ prefix)
         ctrl.db.insert_outcome.assert_not_called()
@@ -435,6 +447,7 @@ async def test_log_voice_outcome_skips_db_for_generated_outfits():
 # ============================================
 # Confidence Threshold Tests
 # ============================================
+
 
 @pytest.mark.asyncio
 async def test_extract_and_store_rejection_above_threshold_writes_taste():
@@ -457,11 +470,10 @@ async def test_extract_and_store_rejection_above_threshold_writes_taste():
         "confidence": 0.8,
     }
 
-    with patch('methods.rejection_extractor.extract_rejection_reason',
-               new_callable=AsyncMock, return_value=mock_extraction):
-        await MiraController._extract_and_store_rejection(
-            ctrl, "outfit-123", "too formal", {}, False
-        )
+    with patch(
+        "methods.rejection_extractor.extract_rejection_reason", new_callable=AsyncMock, return_value=mock_extraction
+    ):
+        await MiraController._extract_and_store_rejection(ctrl, "outfit-123", "too formal", {}, False)
 
     ctrl.db.update_outcome_rejection_reason.assert_called_once()
     ctrl.db.upsert_taste_extraction.assert_called_once()
@@ -488,11 +500,10 @@ async def test_extract_and_store_rejection_audit_tier_no_taste_write():
         "confidence": 0.55,
     }
 
-    with patch('methods.rejection_extractor.extract_rejection_reason',
-               new_callable=AsyncMock, return_value=mock_extraction):
-        await MiraController._extract_and_store_rejection(
-            ctrl, "outfit-123", "not really my style", {}, False
-        )
+    with patch(
+        "methods.rejection_extractor.extract_rejection_reason", new_callable=AsyncMock, return_value=mock_extraction
+    ):
+        await MiraController._extract_and_store_rejection(ctrl, "outfit-123", "not really my style", {}, False)
 
     # Should store rejection_reason for auditing (above 0.5 floor)
     ctrl.db.update_outcome_rejection_reason.assert_called_once()
@@ -521,11 +532,10 @@ async def test_extract_and_store_rejection_below_audit_floor_skips_db():
         "confidence": 0.4,
     }
 
-    with patch('methods.rejection_extractor.extract_rejection_reason',
-               new_callable=AsyncMock, return_value=mock_extraction):
-        await MiraController._extract_and_store_rejection(
-            ctrl, "outfit-123", "not really my style", {}, False
-        )
+    with patch(
+        "methods.rejection_extractor.extract_rejection_reason", new_callable=AsyncMock, return_value=mock_extraction
+    ):
+        await MiraController._extract_and_store_rejection(ctrl, "outfit-123", "not really my style", {}, False)
 
     # Below audit floor — no DB storage at all
     ctrl.db.update_outcome_rejection_reason.assert_not_called()
@@ -545,14 +555,13 @@ async def test_extract_and_store_rejection_failure_is_non_fatal():
     ctrl._taste_context_cache = None
 
     # Should not raise
-    await MiraController._extract_and_store_rejection(
-        ctrl, "outfit-123", "too formal", {}, False
-    )
+    await MiraController._extract_and_store_rejection(ctrl, "outfit-123", "too formal", {}, False)
 
 
 # ============================================
 # get_rejection_context Tests
 # ============================================
+
 
 def test_get_rejection_context_with_last_suggested_outfit():
     """Context includes outfit items from session state."""
@@ -590,14 +599,17 @@ def test_get_rejection_context_without_outfit():
 # Build Outfit Summary Tests
 # ============================================
 
+
 def test_build_outfit_summary_with_dict_items():
     """Outfit summary handles dict items with name/category."""
     from methods.rejection_extractor import _build_outfit_summary
 
-    summary, occasion = _build_outfit_summary({
-        "outfit_items": [{"name": "blazer"}, {"name": "chinos"}],
-        "occasion": "work meeting",
-    })
+    summary, occasion = _build_outfit_summary(
+        {
+            "outfit_items": [{"name": "blazer"}, {"name": "chinos"}],
+            "occasion": "work meeting",
+        }
+    )
 
     assert "blazer" in summary
     assert "chinos" in summary

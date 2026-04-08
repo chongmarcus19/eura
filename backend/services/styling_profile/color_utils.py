@@ -4,84 +4,88 @@ Color utility functions for styling profile system.
 Shared color comparison logic used across scoring and generation modules.
 Extracted to avoid circular imports between scoring.py and generation.py.
 """
-import math
 
+import math
 
 # ── Color name → CIE Lab lookup table (common fashion colors) ───────────────
 # Lab values approximated from standard sRGB conversions.
 # Format: (L*, a*, b*)
 COLOR_NAME_TO_LAB = {
     # Neutrals
-    'black': (0, 0, 0),
-    'white': (100, 0, 0),
-    'gray': (53, 0, 0), 'grey': (53, 0, 0),
-    'charcoal': (25, 0, 0),
-    'cream': (95, -2, 10),
-    'ivory': (97, -1, 8),
-    'off-white': (93, -1, 5),
-    'beige': (86, 2, 17),
-    'tan': (72, 8, 25),
+    "black": (0, 0, 0),
+    "white": (100, 0, 0),
+    "gray": (53, 0, 0),
+    "grey": (53, 0, 0),
+    "charcoal": (25, 0, 0),
+    "cream": (95, -2, 10),
+    "ivory": (97, -1, 8),
+    "off-white": (93, -1, 5),
+    "beige": (86, 2, 17),
+    "tan": (72, 8, 25),
     # Blues
-    'blue': (32, 79, -108),
-    'navy': (15, 18, -45),
-    'cobalt': (35, 30, -75),
-    'royal blue': (30, 55, -95),
-    'sky blue': (70, -10, -30),
-    'light blue': (75, -10, -25),
-    'dark blue': (18, 20, -50),
-    'indigo': (20, 30, -60),
-    'baby blue': (80, -8, -18),
+    "blue": (32, 79, -108),
+    "navy": (15, 18, -45),
+    "cobalt": (35, 30, -75),
+    "royal blue": (30, 55, -95),
+    "sky blue": (70, -10, -30),
+    "light blue": (75, -10, -25),
+    "dark blue": (18, 20, -50),
+    "indigo": (20, 30, -60),
+    "baby blue": (80, -8, -18),
     # Greens
-    'green': (46, -52, 40),
-    'olive': (52, -10, 30),
-    'forest': (30, -35, 25),
-    'sage': (60, -12, 12),
-    'mint': (78, -30, 8),
-    'emerald': (42, -55, 25),
-    'hunter': (25, -30, 18),
-    'khaki': (68, -2, 25),
+    "green": (46, -52, 40),
+    "olive": (52, -10, 30),
+    "forest": (30, -35, 25),
+    "sage": (60, -12, 12),
+    "mint": (78, -30, 8),
+    "emerald": (42, -55, 25),
+    "hunter": (25, -30, 18),
+    "khaki": (68, -2, 25),
     # Browns
-    'brown': (40, 18, 30),
-    'camel': (65, 10, 30),
-    'cognac': (48, 22, 35),
-    'chocolate': (30, 15, 25),
-    'coffee': (35, 12, 22),
-    'rust': (42, 35, 40),
-    'terracotta': (50, 30, 35),
+    "brown": (40, 18, 30),
+    "camel": (65, 10, 30),
+    "cognac": (48, 22, 35),
+    "chocolate": (30, 15, 25),
+    "coffee": (35, 12, 22),
+    "rust": (42, 35, 40),
+    "terracotta": (50, 30, 35),
     # Reds
-    'red': (53, 80, 67),
-    'burgundy': (25, 35, 15),
-    'maroon': (25, 32, 12),
-    'wine': (28, 35, 10),
-    'crimson': (40, 65, 40),
-    'cherry': (35, 55, 25),
-    'scarlet': (48, 72, 55),
+    "red": (53, 80, 67),
+    "burgundy": (25, 35, 15),
+    "maroon": (25, 32, 12),
+    "wine": (28, 35, 10),
+    "crimson": (40, 65, 40),
+    "cherry": (35, 55, 25),
+    "scarlet": (48, 72, 55),
     # Pinks
-    'pink': (75, 35, 5),
-    'blush': (82, 18, 8),
-    'rose': (60, 40, 10),
-    'coral': (62, 45, 35),
-    'salmon': (68, 35, 25),
-    'fuchsia': (55, 80, -15),
-    'magenta': (50, 75, -20),
+    "pink": (75, 35, 5),
+    "blush": (82, 18, 8),
+    "rose": (60, 40, 10),
+    "coral": (62, 45, 35),
+    "salmon": (68, 35, 25),
+    "fuchsia": (55, 80, -15),
+    "magenta": (50, 75, -20),
     # Purples
-    'purple': (30, 55, -50),
-    'violet': (35, 60, -55),
-    'plum': (32, 40, -30),
-    'lavender': (75, 18, -22),
-    'lilac': (70, 22, -25),
-    'mauve': (60, 25, -10),
+    "purple": (30, 55, -50),
+    "violet": (35, 60, -55),
+    "plum": (32, 40, -30),
+    "lavender": (75, 18, -22),
+    "lilac": (70, 22, -25),
+    "mauve": (60, 25, -10),
     # Oranges
-    'orange': (68, 45, 65),
-    'peach': (80, 18, 25),
-    'tangerine': (65, 50, 60),
+    "orange": (68, 45, 65),
+    "peach": (80, 18, 25),
+    "tangerine": (65, 50, 60),
     # Yellows
-    'yellow': (95, -15, 85),
-    'gold': (75, 5, 55),
-    'mustard': (68, 5, 55),
-    'lemon': (92, -18, 75),
+    "yellow": (95, -15, 85),
+    "gold": (75, 5, 55),
+    "mustard": (68, 5, 55),
+    "lemon": (92, -18, 75),
     # Multi
-    'multicolor': None, 'multi-color': None, 'rainbow': None, 'colorful': None,
+    "multicolor": None,
+    "multi-color": None,
+    "rainbow": None,
+    "colorful": None,
 }
 
 
@@ -138,25 +142,24 @@ def delta_e_ciede2000(lab1: tuple, lab2: tuple) -> float:
     else:
         hp_avg = (h1p + h2p - 360) / 2.0
 
-    T = (1.0
-         - 0.17 * math.cos(math.radians(hp_avg - 30))
-         + 0.24 * math.cos(math.radians(2 * hp_avg))
-         + 0.32 * math.cos(math.radians(3 * hp_avg + 6))
-         - 0.20 * math.cos(math.radians(4 * hp_avg - 63)))
+    T = (
+        1.0
+        - 0.17 * math.cos(math.radians(hp_avg - 30))
+        + 0.24 * math.cos(math.radians(2 * hp_avg))
+        + 0.32 * math.cos(math.radians(3 * hp_avg + 6))
+        - 0.20 * math.cos(math.radians(4 * hp_avg - 63))
+    )
 
-    SL = 1.0 + 0.015 * (Lp_avg - 50)**2 / math.sqrt(20 + (Lp_avg - 50)**2)
+    SL = 1.0 + 0.015 * (Lp_avg - 50) ** 2 / math.sqrt(20 + (Lp_avg - 50) ** 2)
     SC = 1.0 + 0.045 * Cp_avg
     SH = 1.0 + 0.015 * Cp_avg * T
 
     RT_term = math.sqrt(Cp_avg**7 / (Cp_avg**7 + 25.0**7))
-    d_theta = 30.0 * math.exp(-((hp_avg - 275) / 25.0)**2)
+    d_theta = 30.0 * math.exp(-(((hp_avg - 275) / 25.0) ** 2))
     RC = 2.0 * RT_term
     RT = -math.sin(math.radians(2 * d_theta)) * RC
 
-    dE = math.sqrt(
-        (dLp / SL)**2 + (dCp / SC)**2 + (dHp / SH)**2 +
-        RT * (dCp / SC) * (dHp / SH)
-    )
+    dE = math.sqrt((dLp / SL) ** 2 + (dCp / SC) ** 2 + (dHp / SH) ** 2 + RT * (dCp / SC) * (dHp / SH))
     return dE
 
 
@@ -207,15 +210,15 @@ def colors_similar(color1: str, color2: str) -> bool:
     """
     # Color similarity groups
     color_groups = {
-        'neutrals': {'black', 'white', 'gray', 'grey', 'charcoal', 'cream', 'ivory', 'off-white', 'beige', 'tan'},
-        'blues': {'blue', 'navy', 'cobalt', 'royal blue', 'sky blue', 'light blue', 'dark blue', 'indigo'},
-        'greens': {'green', 'olive', 'forest', 'sage', 'mint', 'emerald', 'hunter', 'khaki'},
-        'browns': {'brown', 'tan', 'camel', 'cognac', 'chocolate', 'coffee', 'rust', 'terracotta'},
-        'reds': {'red', 'burgundy', 'maroon', 'wine', 'crimson', 'cherry', 'scarlet'},
-        'pinks': {'pink', 'blush', 'rose', 'coral', 'salmon', 'fuchsia', 'magenta'},
-        'purples': {'purple', 'violet', 'plum', 'lavender', 'lilac', 'mauve'},
-        'oranges': {'orange', 'rust', 'terracotta', 'peach', 'coral', 'tangerine'},
-        'yellows': {'yellow', 'gold', 'mustard', 'lemon', 'cream'},
+        "neutrals": {"black", "white", "gray", "grey", "charcoal", "cream", "ivory", "off-white", "beige", "tan"},
+        "blues": {"blue", "navy", "cobalt", "royal blue", "sky blue", "light blue", "dark blue", "indigo"},
+        "greens": {"green", "olive", "forest", "sage", "mint", "emerald", "hunter", "khaki"},
+        "browns": {"brown", "tan", "camel", "cognac", "chocolate", "coffee", "rust", "terracotta"},
+        "reds": {"red", "burgundy", "maroon", "wine", "crimson", "cherry", "scarlet"},
+        "pinks": {"pink", "blush", "rose", "coral", "salmon", "fuchsia", "magenta"},
+        "purples": {"purple", "violet", "plum", "lavender", "lilac", "mauve"},
+        "oranges": {"orange", "rust", "terracotta", "peach", "coral", "tangerine"},
+        "yellows": {"yellow", "gold", "mustard", "lemon", "cream"},
     }
 
     c1 = color1.lower().strip()

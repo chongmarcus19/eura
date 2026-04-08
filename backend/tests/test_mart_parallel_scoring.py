@@ -4,13 +4,10 @@ Verifies per-gap exception isolation and score-to-gap index mapping.
 """
 
 import sys
-from pathlib import Path
-from unittest.mock import patch, MagicMock
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-
-import pytest
 
 
 def _make_gap(gap_type="missing_blazer", category="top", severity="high"):
@@ -25,10 +22,7 @@ def _make_gap(gap_type="missing_blazer", category="top", severity="high"):
 
 
 def _make_products(n=2):
-    return [
-        {"title": f"Product {i}", "price": 49.99, "brand": "TestBrand"}
-        for i in range(n)
-    ]
+    return [{"title": f"Product {i}", "price": 49.99, "brand": "TestBrand"} for i in range(n)]
 
 
 def _make_score_result(score=0.8):
@@ -61,6 +55,7 @@ class TestParallelScoringIsolation:
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             from api.routes.mart import gap_to_hypothetical
+
             score_futures = {
                 pool.submit(mock_score, gap_to_hypothetical(gap), "user1", None): idx
                 for idx, gap in gaps_needing_scores
@@ -109,7 +104,8 @@ class TestParallelScoringIsolation:
         gap_queries = [(_make_gap("a"), "q1"), (_make_gap("b"), "q2")]
 
         gaps_needing_scores = [
-            (idx, gap) for idx, (gap, _) in enumerate(gap_queries)
+            (idx, gap)
+            for idx, (gap, _) in enumerate(gap_queries)
             if search_results.get(idx) and True  # score_top_n > 0
         ]
 

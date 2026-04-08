@@ -17,6 +17,7 @@ Agent.py orchestrates this via AutoCapturePipeline.start() / stop() / properties
 
 Dependencies injected via constructor — no direct LiveKit or voice agent imports.
 """
+
 import asyncio
 import base64
 import io
@@ -39,14 +40,14 @@ logger = logging.getLogger("auto_capture")
 
 # Frame selection & dedup
 VIDEO_BUFFER_MAX = 10
-DEDUP_HASH_THRESHOLD = 18           # hamming distance for "already captured this item"
-                                    # VP8 compression noise + hand tremor shifts the 8x8 hash
-                                    # by 10-15 bits between frames of the same static scene;
-                                    # 10 was too tight, causing same-scene re-captures
-DEDUP_EXTENDED_THRESHOLD = 22       # wider window against last captured — covers slight
-                                    # repositioning that may still be same item
+DEDUP_HASH_THRESHOLD = 18  # hamming distance for "already captured this item"
+# VP8 compression noise + hand tremor shifts the 8x8 hash
+# by 10-15 bits between frames of the same static scene;
+# 10 was too tight, causing same-scene re-captures
+DEDUP_EXTENDED_THRESHOLD = 22  # wider window against last captured — covers slight
+# repositioning that may still be same item
 MIN_FRAME_GRADE = 10.0
-MIN_FRAME_BYTES = 20_000            # 180p simulcast ~5-13 KB; 1080p plain scene 30-50 KB
+MIN_FRAME_BYTES = 20_000  # 180p simulcast ~5-13 KB; 1080p plain scene 30-50 KB
 
 # Scene stability — two separate concerns, kept explicitly distinct:
 #   DEDUP (above)     = "have I already captured this item?" (primary gate)
@@ -55,20 +56,25 @@ MIN_FRAME_BYTES = 20_000            # 180p simulcast ~5-13 KB; 1080p plain scene
 # SCENE_STABILITY_THRESHOLD must be TIGHTER than DEDUP_HASH_THRESHOLD.
 # If stability threshold >= dedup threshold, a repositioned item can pass dedup
 # but also satisfy stability, triggering a duplicate capture.
-SCENE_STABILITY_CYCLES = 1          # single stable frame ≈ 0.5s hold time (vision gate handles filtering)
-SCENE_STABILITY_THRESHOLD = 12      # frame-to-frame motion check (< DEDUP_HASH_THRESHOLD of 18)
+SCENE_STABILITY_CYCLES = (
+    1  # single stable frame ≈ 0.5s hold time (vision gate handles filtering)
+)
+SCENE_STABILITY_THRESHOLD = (
+    12  # frame-to-frame motion check (< DEDUP_HASH_THRESHOLD of 18)
+)
 
 # Vision gate — GPT-4o-mini classifies whether the frame contains a clothing item.
 # Runs ASYNC after snap request is sent (fire-and-forget, not blocking capture).
 # If rejected, agent sends auto_snap_rejected so frontend discards the item.
 # 600ms timeout, fail-open: if the call spikes, item stays in carousel.
-VISION_GATE_TIMEOUT = 1.5               # seconds — fail-open on timeout
-                                        # warm latency: ~550ms standalone, ~800-1200ms under
-                                        # agent load; 0.8s was too tight (most calls timed out)
-VISION_GATE_CROP_SIZE = 256             # center crop before sending to API
+VISION_GATE_TIMEOUT = 1.5  # seconds — fail-open on timeout
+# warm latency: ~550ms standalone, ~800-1200ms under
+# agent load; 0.8s was too tight (most calls timed out)
+VISION_GATE_CROP_SIZE = 256  # center crop before sending to API
 VISION_GATE_MODEL = "gpt-4o-mini"
 
 _openai_client: AsyncOpenAI | None = None
+
 
 def _get_openai_client() -> AsyncOpenAI:
     """Lazy singleton — avoids import-time API key requirement."""
@@ -86,7 +92,9 @@ def _center_crop_256(jpeg_bytes: bytes) -> bytes:
     left = (w - side) // 2
     top = (h - side) // 2
     img = img.crop((left, top, left + side, top + side))
-    img = img.resize((VISION_GATE_CROP_SIZE, VISION_GATE_CROP_SIZE), Image.Resampling.LANCZOS)
+    img = img.resize(
+        (VISION_GATE_CROP_SIZE, VISION_GATE_CROP_SIZE), Image.Resampling.LANCZOS
+    )
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=70)
     return buf.getvalue()
@@ -107,28 +115,35 @@ async def classify_frame(jpeg_bytes: bytes) -> bool:
             client.chat.completions.create(
                 model=VISION_GATE_MODEL,
                 max_tokens=1,
-                messages=[{
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "Is someone holding or displaying a clothing item, shoe, bag, "
-                                "or fashion accessory in this image? Reply with only 'yes' or 'no'."
-                            ),
-                        },
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{b64}", "detail": "low"},
-                        },
-                    ],
-                }],
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": (
+                                    "Is someone holding or displaying a clothing item, shoe, bag, "
+                                    "or fashion accessory in this image? Reply with only 'yes' or 'no'."
+                                ),
+                            },
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": f"data:image/jpeg;base64,{b64}",
+                                    "detail": "low",
+                                },
+                            },
+                        ],
+                    }
+                ],
             ),
             timeout=VISION_GATE_TIMEOUT,
         )
         answer = resp.choices[0].message.content.strip().lower()
         is_clothing = answer.startswith("y")
-        logger.info(f"👁️ Vision gate: '{answer}' → {'PASS' if is_clothing else 'REJECT'}")
+        logger.info(
+            f"👁️ Vision gate: '{answer}' → {'PASS' if is_clothing else 'REJECT'}"
+        )
         return is_clothing
     except asyncio.TimeoutError:
         logger.info(f"👁️ Vision gate: timeout ({VISION_GATE_TIMEOUT}s) — fail-open")
@@ -137,9 +152,10 @@ async def classify_frame(jpeg_bytes: bytes) -> bool:
         logger.warning(f"👁️ Vision gate error: {type(e).__name__}: {e} — fail-open")
         return True
 
+
 # Capture timing
-CAPTURE_INTERVAL = 0.5              # check every 0.5s — vision gate handles false positives
-POST_CAPTURE_COOLDOWN = 0.5         # short cooldown — no camera restart needed
+CAPTURE_INTERVAL = 0.5  # check every 0.5s — vision gate handles false positives
+POST_CAPTURE_COOLDOWN = 0.5  # short cooldown — no camera restart needed
 
 # Stability (idle detection)
 STABILITY_THRESHOLD = 5
@@ -147,9 +163,11 @@ STABILITY_THRESHOLD = 5
 
 # ── Data classes ─────────────────────────────────────────────────────────────
 
+
 @dataclass
 class CycleMetrics:
     """Metrics for a single capture cycle (for instrumentation)."""
+
     cycle_id: int
     timestamp: float
     frame_grade: float = 0.0
@@ -164,6 +182,7 @@ class CycleMetrics:
 @dataclass
 class SessionMetrics:
     """Aggregate metrics for a full auto-capture session."""
+
     session_start: float = 0.0
     session_end: float = 0.0
     total_cycles: int = 0
@@ -173,6 +192,7 @@ class SessionMetrics:
 
 
 # ── Pure helper functions ────────────────────────────────────────────────────
+
 
 def grade_frame(jpeg_bytes: bytes) -> float:
     """Grade a frame using blur + lighting metrics. Returns 0-100."""
@@ -216,7 +236,7 @@ def compute_frame_hash(jpeg_bytes: bytes) -> int:
     (typically held center-frame) dominates over the static background.
     """
     try:
-        img = Image.open(io.BytesIO(jpeg_bytes)).convert('L')
+        img = Image.open(io.BytesIO(jpeg_bytes)).convert("L")
         # Center-crop: keep 60% of frame to focus on the item, not background
         w, h = img.size
         margin_x, margin_y = int(w * 0.2), int(h * 0.2)
@@ -235,10 +255,11 @@ def compute_frame_hash(jpeg_bytes: bytes) -> int:
 
 def _hamming_distance(h1: int, h2: int) -> int:
     """Hamming distance between two 64-bit hashes."""
-    return bin(h1 ^ h2).count('1')
+    return bin(h1 ^ h2).count("1")
 
 
 # ── AutoCapturePipeline class ────────────────────────────────────────────────
+
 
 class AutoCapturePipeline:
     """Self-contained auto-capture pipeline.
@@ -380,7 +401,7 @@ class AutoCapturePipeline:
                 if len(frame_bytes) < MIN_FRAME_BYTES:
                     cycle_metrics.frame_skipped_size = True
                     self._session_metrics.total_frames_skipped += 1
-                    logger.info(f"⏭️ Frame too small ({len(frame_bytes)//1024} KB)")
+                    logger.info(f"⏭️ Frame too small ({len(frame_bytes) // 1024} KB)")
                     continue
 
                 # Quality floor
@@ -389,7 +410,9 @@ class AutoCapturePipeline:
                 if grade < MIN_FRAME_GRADE:
                     cycle_metrics.frame_skipped_quality = True
                     self._session_metrics.total_frames_skipped += 1
-                    logger.info(f"⏭️ Frame below quality floor ({grade:.1f} < {MIN_FRAME_GRADE})")
+                    logger.info(
+                        f"⏭️ Frame below quality floor ({grade:.1f} < {MIN_FRAME_GRADE})"
+                    )
                     continue
 
                 # ── Gate 1: Dedup (primary) ────────────────────────────
@@ -406,14 +429,19 @@ class AutoCapturePipeline:
 
                 min_dist = min(
                     (_hamming_distance(new_hash, h) for h in self._recent_frame_hashes),
-                    default=64
+                    default=64,
                 )
                 if min_dist <= DEDUP_HASH_THRESHOLD:
                     cycle_metrics.frame_skipped_scene = True
                     self._session_metrics.total_frames_skipped += 1
-                    logger.info(f"⏭️ Duplicate (standard, dist={min_dist}≤{DEDUP_HASH_THRESHOLD})")
+                    logger.info(
+                        f"⏭️ Duplicate (standard, dist={min_dist}≤{DEDUP_HASH_THRESHOLD})"
+                    )
                     self._idle_cycles += 1
-                    if self._idle_cycles >= STABILITY_THRESHOLD and not self._stability_prompted:
+                    if (
+                        self._idle_cycles >= STABILITY_THRESHOLD
+                        and not self._stability_prompted
+                    ):
                         await self._notify_stability()
                     continue
 
@@ -423,9 +451,14 @@ class AutoCapturePipeline:
                     if ext_dist <= DEDUP_EXTENDED_THRESHOLD:
                         cycle_metrics.frame_skipped_scene = True
                         self._session_metrics.total_frames_skipped += 1
-                        logger.info(f"⏭️ Duplicate (extended, dist={ext_dist}≤{DEDUP_EXTENDED_THRESHOLD})")
+                        logger.info(
+                            f"⏭️ Duplicate (extended, dist={ext_dist}≤{DEDUP_EXTENDED_THRESHOLD})"
+                        )
                         self._idle_cycles += 1
-                        if self._idle_cycles >= STABILITY_THRESHOLD and not self._stability_prompted:
+                        if (
+                            self._idle_cycles >= STABILITY_THRESHOLD
+                            and not self._stability_prompted
+                        ):
                             await self._notify_stability()
                         continue
 
@@ -444,11 +477,13 @@ class AutoCapturePipeline:
                 #
                 logger.info(
                     f"📊 Frame metrics: grade={grade:.1f}, dist_from_recent={min_dist}, "
-                    f"size={len(frame_bytes)//1024}KB"
+                    f"size={len(frame_bytes) // 1024}KB"
                 )
 
                 if self._stability_anchor_hash is not None:
-                    dist_to_anchor = _hamming_distance(new_hash, self._stability_anchor_hash)
+                    dist_to_anchor = _hamming_distance(
+                        new_hash, self._stability_anchor_hash
+                    )
                     if dist_to_anchor <= SCENE_STABILITY_THRESHOLD:
                         # Still within the same stability window — compare against the anchor,
                         # not this frame, so hand tremor doesn't shift the reference point.
@@ -477,7 +512,7 @@ class AutoCapturePipeline:
                 logger.info(
                     f"✅ Stable new scene "
                     f"(hold={self._stability_anchor_count} cycles, dist_from_recent={min_dist}, "
-                    f"{len(frame_bytes)//1024} KB, grade={grade:.1f})"
+                    f"{len(frame_bytes) // 1024} KB, grade={grade:.1f})"
                 )
 
                 # Reset stability window before publish attempt: if publish fails we don't
@@ -490,20 +525,28 @@ class AutoCapturePipeline:
                 # ── Send snap request ─────────────────────────────────
                 capture_id = f"auto-{int(time.monotonic() * 1000)}"
                 snap_request = {
-                    'type': 'auto_snap_request',
-                    'capture_id': capture_id,
+                    "type": "auto_snap_request",
+                    "capture_id": capture_id,
                 }
-                logger.info(f"📤 Sending snap request (grade={grade:.1f}, {len(frame_bytes)//1024} KB VP8 frame)")
+                logger.info(
+                    f"📤 Sending snap request (grade={grade:.1f}, {len(frame_bytes) // 1024} KB VP8 frame)"
+                )
                 try:
                     await asyncio.wait_for(
-                        self._publish_reliable(json.dumps(snap_request).encode('utf-8')),
-                        timeout=2.0
+                        self._publish_reliable(
+                            json.dumps(snap_request).encode("utf-8")
+                        ),
+                        timeout=2.0,
                     )
                 except asyncio.TimeoutError:
-                    logger.warning("⚠️ Failed to send snap request: timeout (2s) — dedup not updated, item retryable")
+                    logger.warning(
+                        "⚠️ Failed to send snap request: timeout (2s) — dedup not updated, item retryable"
+                    )
                     continue
                 except Exception as pub_err:
-                    logger.warning(f"⚠️ Failed to send snap request: {type(pub_err).__name__}: {pub_err} — dedup not updated, item retryable")
+                    logger.warning(
+                        f"⚠️ Failed to send snap request: {type(pub_err).__name__}: {pub_err} — dedup not updated, item retryable"
+                    )
                     continue
 
                 # Publish confirmed — now mark as captured so future cycles skip this item.
@@ -519,7 +562,9 @@ class AutoCapturePipeline:
                 self._idle_cycles = 0
                 self._stability_prompted = False
 
-                logger.info(f"📤 Snap request sent (total: {self._photo_count}), vision gate running async")
+                logger.info(
+                    f"📤 Snap request sent (total: {self._photo_count}), vision gate running async"
+                )
 
                 # Fire-and-forget: vision gate runs in parallel with the native capture
                 # on the frontend. Sends auto_snap_confirmed or auto_snap_rejected.
@@ -546,12 +591,12 @@ class AutoCapturePipeline:
 
             # Send summary
             summary = {
-                'type': 'auto_capture_summary',
-                'total_added': self._photo_count,
-                'items': [{'capture_id': cid} for cid in self._capture_ids],
+                "type": "auto_capture_summary",
+                "total_added": self._photo_count,
+                "items": [{"capture_id": cid} for cid in self._capture_ids],
             }
             try:
-                await self._publish_reliable(json.dumps(summary).encode('utf-8'))
+                await self._publish_reliable(json.dumps(summary).encode("utf-8"))
             except Exception:
                 pass
 
@@ -571,11 +616,11 @@ class AutoCapturePipeline:
         """Send stability signal when no new photos captured."""
         self._stability_prompted = True
         payload = {
-            'type': 'auto_capture_stable',
-            'item_count': self._photo_count,
+            "type": "auto_capture_stable",
+            "item_count": self._photo_count,
         }
         try:
-            await self._publish_reliable(json.dumps(payload).encode('utf-8'))
+            await self._publish_reliable(json.dumps(payload).encode("utf-8"))
         except Exception:
             pass
         if self._photo_count > 0:
@@ -589,10 +634,16 @@ class AutoCapturePipeline:
         """Run GPT-4o-mini vision check async. Sends confirmed/rejected to frontend."""
         try:
             is_clothing = await classify_frame(frame_bytes)
-            msg_type = 'auto_snap_confirmed' if is_clothing else 'auto_snap_rejected'
-            payload = json.dumps({'type': msg_type, 'capture_id': capture_id}).encode('utf-8')
+            msg_type = "auto_snap_confirmed" if is_clothing else "auto_snap_rejected"
+            payload = json.dumps({"type": msg_type, "capture_id": capture_id}).encode(
+                "utf-8"
+            )
             await asyncio.wait_for(self._publish_reliable(payload), timeout=2.0)
-            logger.info(f"{'✅' if is_clothing else '❌'} Vision gate → {msg_type} for {capture_id}")
+            logger.info(
+                f"{'✅' if is_clothing else '❌'} Vision gate → {msg_type} for {capture_id}"
+            )
         except Exception as e:
             # Fail-open: if we can't send the result, frontend TTL will auto-confirm
-            logger.warning(f"⚠️ Vision gate publish failed for {capture_id}: {e} — frontend TTL will confirm")
+            logger.warning(
+                f"⚠️ Vision gate publish failed for {capture_id}: {e} — frontend TTL will confirm"
+            )

@@ -10,18 +10,14 @@ Phase 2.5: Taste Profile Integration
 """
 
 import logging
-from typing import Dict, Optional
+
 from api.models import UserModel
 from services.storage.closet_db import ClosetDatabase
 
 logger = logging.getLogger(__name__)
 
 
-def load_styling_profile(
-    user_id: str, 
-    db: Optional[ClosetDatabase] = None,
-    user_model: Optional[UserModel] = None
-) -> Dict:
+def load_styling_profile(user_id: str, db: ClosetDatabase | None = None, user_model: UserModel | None = None) -> dict:
     """
     Load complete styling profile from DB for use in outfit generation.
     Single entry point — consolidates all profile data fetching.
@@ -58,7 +54,7 @@ def load_styling_profile(
 
         # Fetch dials (returns dict with 'style_dials' and 'dials_source')
         dials_data = user_model.get_style_dials(user_id)
-        
+
         # Fetch color palette
         palette_data = user_model.get_color_palette(user_id)
 
@@ -66,8 +62,8 @@ def load_styling_profile(
         style_dials = None
         dials_source = None
         if dials_data:
-            style_dials = dials_data.get('style_dials')
-            dials_source = dials_data.get('dials_source')
+            style_dials = dials_data.get("style_dials")
+            dials_source = dials_data.get("dials_source")
 
         # Fit preferences: stored in user preferences JSONB (if set during onboarding)
         # Phase 2: INTENTIONALLY None - scoring function exists but data pipeline not ready
@@ -81,9 +77,10 @@ def load_styling_profile(
         taste_profile = None
         try:
             from services.pinterest.profile_computer import compute_taste_profile
+
             taste_data = compute_taste_profile(user_id, db)
             # Only use if there's actual data (signals or closet items)
-            if taste_data.get('colors') or taste_data.get('vibes'):
+            if taste_data.get("colors") or taste_data.get("vibes"):
                 taste_profile = taste_data
         except Exception as e:
             logger.debug(f"[STYLING_PROFILE] Taste profile not available for {user_id[:8]}: {e}")

@@ -1,20 +1,39 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Alert, AppState, Linking } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import { Menu, ChevronRight, Sparkles, Archive, Mic, AlertCircle, LogOut, Palette } from 'lucide-react-native';
-import { Button } from '../components/ui/Button';
-import { Switch } from '../components/ui/Switch';
-import { useTheme } from '../theme/ThemeContext';
-import { useSidebar } from '../navigation/RootNavigator';
-import { useAuth } from '../contexts/AuthContext';
-import * as pinterestService from '../services/api/pinterest.service';
-import type { PinterestStatus } from '../services/api/pinterest.service';
-import { getStyleSummary, getUserStats, type StyleSummary } from '../services/api/user.service';
-import { onboardingService } from '../services/api/onboarding.service';
-import type { OnboardingStatus } from '../services/api/types';
-import { withAlpha } from '../utils/withAlpha';
-import { FeatureFlags } from '../config/featureFlags';
+import React, { useState, useEffect, useRef } from "react";
+import {
+  View,
+  Text,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  RefreshControl,
+  Alert,
+  AppState,
+  Linking,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import {
+  Menu,
+  ChevronRight,
+  Sparkles,
+  Archive,
+  Mic,
+  AlertCircle,
+  LogOut,
+  Palette,
+} from "lucide-react-native";
+import { Button } from "../components/ui/Button";
+import { Switch } from "../components/ui/Switch";
+import { useTheme } from "../theme/ThemeContext";
+import { useSidebar } from "../navigation/RootNavigator";
+import { useAuth } from "../contexts/AuthContext";
+import * as pinterestService from "../services/api/pinterest.service";
+import type { PinterestStatus } from "../services/api/pinterest.service";
+import { getStyleSummary, getUserStats, type StyleSummary } from "../services/api/user.service";
+import { onboardingService } from "../services/api/onboarding.service";
+import type { OnboardingStatus } from "../services/api/types";
+import { withAlpha } from "../utils/withAlpha";
+import { FeatureFlags } from "../config/featureFlags";
 
 export function ProfileScreen() {
   const { toggleTheme, colorScheme, colors } = useTheme();
@@ -24,7 +43,7 @@ export function ProfileScreen() {
   const [voiceActivation, setVoiceActivation] = useState(true);
   const [notifications, setNotifications] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  
+
   // Stats state
   const [stats, setStats] = useState({ outfits: 0, items: 0 });
   const [statsLoading, setStatsLoading] = useState(true);
@@ -42,15 +61,15 @@ export function ProfileScreen() {
   const [onboardingStatus, setOnboardingStatus] = useState<OnboardingStatus | null>(null);
 
   useEffect(() => {
-    setActiveScreen('Profile');
+    setActiveScreen("Profile");
     fetchStats();
     fetchPinterestStatus();
     fetchStyleSummary();
     fetchOnboardingStatus();
 
     // Refresh when returning from browser (Pinterest OAuth)
-    const appStateSub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') {
+    const appStateSub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
         fetchPinterestStatus();
         fetchOnboardingStatus();
         fetchStyleSummary();
@@ -68,7 +87,7 @@ export function ProfileScreen() {
 
   // Start polling when sync is in progress
   useEffect(() => {
-    if (pinterestStatus?.onboarding_status === 'scanning') {
+    if (pinterestStatus?.onboarding_status === "scanning") {
       startPinterestPolling();
     } else if (pollIntervalRef.current) {
       clearInterval(pollIntervalRef.current);
@@ -84,7 +103,7 @@ export function ProfileScreen() {
       fetchOnboardingStatus();
       // Style summary is expensive — only refetch on pull-to-refresh
       if (!styleSummary) fetchStyleSummary();
-    }, [])
+    }, []),
   );
 
   const fetchStats = async () => {
@@ -96,7 +115,7 @@ export function ProfileScreen() {
         outfits: userStats.totalOutfits,
       });
     } catch (error) {
-      console.error('Error fetching stats:', error);
+      console.error("Error fetching stats:", error);
     } finally {
       setStatsLoading(false);
     }
@@ -107,7 +126,7 @@ export function ProfileScreen() {
       const status = await onboardingService.getOnboardingStatus();
       setOnboardingStatus(status);
     } catch (error) {
-      console.error('Error fetching onboarding status:', error);
+      console.error("Error fetching onboarding status:", error);
     }
   };
 
@@ -116,7 +135,7 @@ export function ProfileScreen() {
       const status = await pinterestService.getPinterestStatus();
       setPinterestStatus(status);
     } catch (error) {
-      console.error('Error fetching Pinterest status:', error);
+      console.error("Error fetching Pinterest status:", error);
     }
   };
 
@@ -133,14 +152,14 @@ export function ProfileScreen() {
         setPinterestStatus(status);
 
         // Stop polling when sync is complete
-        if (status.onboarding_status !== 'scanning' && status.onboarding_completed) {
+        if (status.onboarding_status !== "scanning" && status.onboarding_completed) {
           clearInterval(intervalId);
           pollIntervalRef.current = null;
           // Refresh style summary with new Pinterest data
           await fetchStyleSummary();
         }
       } catch (error) {
-        console.error('Error polling Pinterest status:', error);
+        console.error("Error polling Pinterest status:", error);
       }
     }, 3000);
 
@@ -166,34 +185,34 @@ export function ProfileScreen() {
 
   const handleConnectPinterest = () => {
     // Navigate to TasteProfile which handles the full OAuth + board picker flow
-    (navigation as any).navigate('TasteProfile', { autoConnect: true });
+    (navigation as any).navigate("TasteProfile", { autoConnect: true });
   };
 
   const handleDisconnectPinterest = async () => {
     Alert.alert(
-      'Disconnect Pinterest',
-      'Are you sure you want to remove Pinterest data from your style profile?',
+      "Disconnect Pinterest",
+      "Are you sure you want to remove Pinterest data from your style profile?",
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: "Cancel", style: "cancel" },
         {
-          text: 'Disconnect',
-          style: 'destructive',
+          text: "Disconnect",
+          style: "destructive",
           onPress: async () => {
             try {
               setPinterestLoading(true);
               const result = await pinterestService.disconnectPinterest();
-              Alert.alert('Success', result.message);
+              Alert.alert("Success", result.message);
               await fetchPinterestStatus(); // Refresh status
               await fetchStyleSummary(); // Refresh style summary
             } catch (error: any) {
-              console.error('Error disconnecting Pinterest:', error);
-              Alert.alert('Error', error.message || 'Failed to disconnect Pinterest');
+              console.error("Error disconnecting Pinterest:", error);
+              Alert.alert("Error", error.message || "Failed to disconnect Pinterest");
             } finally {
               setPinterestLoading(false);
             }
           },
         },
-      ]
+      ],
     );
   };
 
@@ -202,7 +221,7 @@ export function ProfileScreen() {
     // Navigation to login screen would happen automatically via AuthContext
   };
 
-  const darkMode = colorScheme === 'dark';
+  const darkMode = colorScheme === "dark";
 
   const handleDarkModeToggle = (value: boolean) => {
     toggleTheme();
@@ -210,8 +229,8 @@ export function ProfileScreen() {
 
   // Get user initials for avatar
   const getInitials = () => {
-    if (!user?.name) return 'U';
-    const parts = user.name.split(' ');
+    if (!user?.name) return "U";
+    const parts = user.name.split(" ");
     if (parts.length >= 2) {
       return (parts[0][0] + parts[1][0]).toUpperCase();
     }
@@ -225,7 +244,7 @@ export function ProfileScreen() {
       const summary = await getStyleSummary();
       setStyleSummary(summary);
     } catch (error) {
-      console.error('[ProfileScreen] ❌ Error fetching style summary:', error);
+      console.error("[ProfileScreen] ❌ Error fetching style summary:", error);
       // Keep null state, UI will show loading/fallback
     } finally {
       setSummaryLoading(false);
@@ -236,7 +255,10 @@ export function ProfileScreen() {
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <SafeAreaView className="flex-1">
         {/* Header */}
-        <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }} className="px-4 py-3">
+        <View
+          style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}
+          className="px-4 py-3"
+        >
           <View className="flex-row items-center justify-between">
             <TouchableOpacity
               onPress={() => setSidebarVisible(true)}
@@ -246,13 +268,19 @@ export function ProfileScreen() {
             >
               <Menu color={colors.foreground} size={24} />
             </TouchableOpacity>
-            <Text style={{ color: colors.foreground }} className="text-xl font-semibold" accessibilityRole="header">Profile</Text>
+            <Text
+              style={{ color: colors.foreground }}
+              className="text-xl font-semibold"
+              accessibilityRole="header"
+            >
+              Profile
+            </Text>
             <View className="w-10" />
           </View>
         </View>
 
-        <ScrollView 
-          className="flex-1" 
+        <ScrollView
+          className="flex-1"
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
@@ -273,7 +301,10 @@ export function ProfileScreen() {
                 }}
                 className="w-24 h-24 rounded-full border-4 items-center justify-center"
               >
-                <Text style={{ color: colors.primaryForeground }} className="text-2xl font-semibold">
+                <Text
+                  style={{ color: colors.primaryForeground }}
+                  className="text-2xl font-semibold"
+                >
                   {getInitials()}
                 </Text>
               </View>
@@ -281,11 +312,14 @@ export function ProfileScreen() {
           </View>
 
           <View className="mt-16 px-6">
-            <Text style={{ color: colors.foreground }} className="text-center text-xl font-semibold mb-1">
-              {user?.name || 'Guest User'}
+            <Text
+              style={{ color: colors.foreground }}
+              className="text-center text-xl font-semibold mb-1"
+            >
+              {user?.name || "Guest User"}
             </Text>
             <Text style={{ color: colors.mutedForeground }} className="text-center mb-6">
-              {user?.email || 'Fashion Enthusiast'}
+              {user?.email || "Fashion Enthusiast"}
             </Text>
 
             {/* Stats */}
@@ -301,7 +335,10 @@ export function ProfileScreen() {
                 {statsLoading ? (
                   <ActivityIndicator size="small" color={colors.primary} />
                 ) : (
-                  <Text style={{ color: colors.foreground }} className="text-2xl font-semibold mb-1 text-center">
+                  <Text
+                    style={{ color: colors.foreground }}
+                    className="text-2xl font-semibold mb-1 text-center"
+                  >
                     {stats.outfits}
                   </Text>
                 )}
@@ -321,7 +358,10 @@ export function ProfileScreen() {
                 {statsLoading ? (
                   <ActivityIndicator size="small" color={colors.primary} />
                 ) : (
-                  <Text style={{ color: colors.foreground }} className="text-2xl font-semibold mb-1 text-center">
+                  <Text
+                    style={{ color: colors.foreground }}
+                    className="text-2xl font-semibold mb-1 text-center"
+                  >
                     {stats.items}
                   </Text>
                 )}
@@ -342,7 +382,9 @@ export function ProfileScreen() {
               className="mb-8 p-5 rounded-2xl"
             >
               <View className="flex-row items-center justify-between mb-2">
-                <Text style={{ color: colors.foreground }} className="font-semibold">Style Summary</Text>
+                <Text style={{ color: colors.foreground }} className="font-semibold">
+                  Style Summary
+                </Text>
                 {styleSummary && styleSummary.pinterestPins > 0 && (
                   <Text style={{ color: colors.primary }} className="text-sm font-medium">
                     {styleSummary.pinterestPins} pins analyzed
@@ -352,76 +394,84 @@ export function ProfileScreen() {
               {summaryLoading ? (
                 <View className="flex-row items-center gap-2">
                   <ActivityIndicator size="small" color={colors.primary} />
-                  <Text style={{ color: colors.mutedForeground }}>Loading your style profile...</Text>
+                  <Text style={{ color: colors.mutedForeground }}>
+                    Loading your style profile...
+                  </Text>
                 </View>
               ) : (
                 <Text style={{ color: colors.mutedForeground }}>
-                  {styleSummary?.summary || "Start building your style profile by connecting Pinterest, adding items to your closet, or saving outfits!"}
+                  {styleSummary?.summary ||
+                    "Start building your style profile by connecting Pinterest, adding items to your closet, or saving outfits!"}
                 </Text>
               )}
             </View>
 
             {/* Complete Your Profile Prompts */}
-            {onboardingStatus && (
-              !onboardingStatus.steps.color_palette.completed ||
-              !onboardingStatus.steps.pinterest.completed
-            ) && (
-              <View className="mb-6">
-                <Text style={{ color: colors.foreground }} className="font-semibold mb-3">
-                  Complete Your Profile
-                </Text>
-                <View className="gap-2">
-                  {!onboardingStatus?.steps.color_palette.completed && (
-                    <TouchableOpacity
-                      onPress={() => navigation.navigate('ColorPalette')}
-                      style={{
-                        backgroundColor: withAlpha(colors.primary, 0.08),
-                        borderWidth: 1,
-                        borderColor: withAlpha(colors.primary, 0.19),
-                      }}
-                      className="flex-row items-center p-4 rounded-xl"
-                      accessibilityRole="button"
-                      accessibilityLabel="Add your color palette"
-                      accessibilityHint="Get better color recommendations"
-                    >
-                      <View className="flex-1">
-                        <Text style={{ color: colors.foreground }} className="font-medium">
-                          Add your color palette
-                        </Text>
-                        <Text style={{ color: colors.mutedForeground }} className="text-sm mt-0.5">
-                          Get better color recommendations
-                        </Text>
-                      </View>
-                      <ChevronRight size={20} color={colors.primary} />
-                    </TouchableOpacity>
-                  )}
-                  {!onboardingStatus?.steps.pinterest.completed && (
-                    <TouchableOpacity
-                      onPress={handleConnectPinterest}
-                      style={{
-                        backgroundColor: withAlpha(colors.primary, 0.08),
-                        borderWidth: 1,
-                        borderColor: withAlpha(colors.primary, 0.19),
-                      }}
-                      className="flex-row items-center p-4 rounded-xl"
-                      accessibilityRole="button"
-                      accessibilityLabel="Connect Pinterest"
-                      accessibilityHint="Jumpstart your style profile from your pins"
-                    >
-                      <View className="flex-1">
-                        <Text style={{ color: colors.foreground }} className="font-medium">
-                          Connect Pinterest
-                        </Text>
-                        <Text style={{ color: colors.mutedForeground }} className="text-sm mt-0.5">
-                          Jumpstart your style profile from your pins
-                        </Text>
-                      </View>
-                      <ChevronRight size={20} color={colors.primary} />
-                    </TouchableOpacity>
-                  )}
+            {onboardingStatus &&
+              (!onboardingStatus.steps.color_palette.completed ||
+                !onboardingStatus.steps.pinterest.completed) && (
+                <View className="mb-6">
+                  <Text style={{ color: colors.foreground }} className="font-semibold mb-3">
+                    Complete Your Profile
+                  </Text>
+                  <View className="gap-2">
+                    {!onboardingStatus?.steps.color_palette.completed && (
+                      <TouchableOpacity
+                        onPress={() => navigation.navigate("ColorPalette")}
+                        style={{
+                          backgroundColor: withAlpha(colors.primary, 0.08),
+                          borderWidth: 1,
+                          borderColor: withAlpha(colors.primary, 0.19),
+                        }}
+                        className="flex-row items-center p-4 rounded-xl"
+                        accessibilityRole="button"
+                        accessibilityLabel="Add your color palette"
+                        accessibilityHint="Get better color recommendations"
+                      >
+                        <View className="flex-1">
+                          <Text style={{ color: colors.foreground }} className="font-medium">
+                            Add your color palette
+                          </Text>
+                          <Text
+                            style={{ color: colors.mutedForeground }}
+                            className="text-sm mt-0.5"
+                          >
+                            Get better color recommendations
+                          </Text>
+                        </View>
+                        <ChevronRight size={20} color={colors.primary} />
+                      </TouchableOpacity>
+                    )}
+                    {!onboardingStatus?.steps.pinterest.completed && (
+                      <TouchableOpacity
+                        onPress={handleConnectPinterest}
+                        style={{
+                          backgroundColor: withAlpha(colors.primary, 0.08),
+                          borderWidth: 1,
+                          borderColor: withAlpha(colors.primary, 0.19),
+                        }}
+                        className="flex-row items-center p-4 rounded-xl"
+                        accessibilityRole="button"
+                        accessibilityLabel="Connect Pinterest"
+                        accessibilityHint="Jumpstart your style profile from your pins"
+                      >
+                        <View className="flex-1">
+                          <Text style={{ color: colors.foreground }} className="font-medium">
+                            Connect Pinterest
+                          </Text>
+                          <Text
+                            style={{ color: colors.mutedForeground }}
+                            className="text-sm mt-0.5"
+                          >
+                            Jumpstart your style profile from your pins
+                          </Text>
+                        </View>
+                        <ChevronRight size={20} color={colors.primary} />
+                      </TouchableOpacity>
+                    )}
+                  </View>
                 </View>
-              </View>
-            )}
+              )}
 
             {/* Color Palette — show update option when already completed */}
             {onboardingStatus?.steps.color_palette.completed && (
@@ -430,14 +480,17 @@ export function ProfileScreen() {
                   Your Color Palette
                 </Text>
                 <TouchableOpacity
-                  onPress={() => navigation.navigate('ColorPalette')}
+                  onPress={() => navigation.navigate("ColorPalette")}
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center p-4 rounded-xl"
                   accessibilityRole="button"
                   accessibilityLabel="Update Color Analysis"
                   accessibilityHint="Retake your selfie for more accurate results"
                 >
-                  <View style={{ backgroundColor: withAlpha(colors.primary, 0.13) }} className="p-2 rounded-lg mr-3">
+                  <View
+                    style={{ backgroundColor: withAlpha(colors.primary, 0.13) }}
+                    className="p-2 rounded-lg mr-3"
+                  >
                     <Palette size={18} color={colors.primary} />
                   </View>
                   <View className="flex-1">
@@ -455,13 +508,17 @@ export function ProfileScreen() {
 
             {/* App Settings */}
             <View className="mb-6">
-              <Text style={{ color: colors.foreground }} className="font-semibold mb-3">App Settings</Text>
+              <Text style={{ color: colors.foreground }} className="font-semibold mb-3">
+                App Settings
+              </Text>
               <View className="gap-2">
                 <View
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center justify-between p-4 rounded-xl"
                 >
-                  <Text style={{ color: colors.foreground }} className="font-medium">Dark Mode</Text>
+                  <Text style={{ color: colors.foreground }} className="font-medium">
+                    Dark Mode
+                  </Text>
                   <Switch value={darkMode} onValueChange={handleDarkModeToggle} />
                 </View>
                 {FeatureFlags.ENABLE_NOTIFICATIONS && (
@@ -469,7 +526,9 @@ export function ProfileScreen() {
                     style={{ backgroundColor: colors.secondary }}
                     className="flex-row items-center justify-between p-4 rounded-xl"
                   >
-                    <Text style={{ color: colors.foreground }} className="font-medium">Notifications</Text>
+                    <Text style={{ color: colors.foreground }} className="font-medium">
+                      Notifications
+                    </Text>
                     <Switch value={notifications} onValueChange={setNotifications} />
                   </View>
                 )}
@@ -478,7 +537,9 @@ export function ProfileScreen() {
 
             {FeatureFlags.ENABLE_VOICE_ACTIVATION && (
               <View className="mb-6">
-                <Text style={{ color: colors.foreground }} className="font-semibold mb-3">AI Features</Text>
+                <Text style={{ color: colors.foreground }} className="font-semibold mb-3">
+                  AI Features
+                </Text>
                 <View className="gap-2">
                   <View
                     style={{
@@ -492,8 +553,12 @@ export function ProfileScreen() {
                       <View className="flex-row items-center gap-3 flex-1">
                         <Mic size={20} color={colors.primary} />
                         <View className="flex-1">
-                          <Text style={{ color: colors.foreground }} className="font-medium">Voice Activation</Text>
-                          <Text style={{ color: colors.mutedForeground }} className="text-sm">Say "Hey Eura" to activate</Text>
+                          <Text style={{ color: colors.foreground }} className="font-medium">
+                            Voice Activation
+                          </Text>
+                          <Text style={{ color: colors.mutedForeground }} className="text-sm">
+                            Say "Hey Eura" to activate
+                          </Text>
                         </View>
                       </View>
                       <Switch value={voiceActivation} onValueChange={setVoiceActivation} />
@@ -505,10 +570,12 @@ export function ProfileScreen() {
 
             {/* Pinterest Integration */}
             <View className="mb-6">
-              <Text style={{ color: colors.foreground }} className="font-semibold mb-3">Pinterest Style Sync</Text>
+              <Text style={{ color: colors.foreground }} className="font-semibold mb-3">
+                Pinterest Style Sync
+              </Text>
               {pinterestStatus?.has_pinterest_data ? (
                 <TouchableOpacity
-                  onPress={() => navigation.navigate('TasteProfile')}
+                  onPress={() => navigation.navigate("TasteProfile")}
                   activeOpacity={0.7}
                   style={{
                     backgroundColor: withAlpha(colors.primary, 0.13),
@@ -525,9 +592,13 @@ export function ProfileScreen() {
                       <Text style={{ color: colors.foreground }} className="font-medium mb-1">
                         Pinterest Connected
                       </Text>
-                      {pinterestStatus.onboarding_status === 'scanning' ? (
+                      {pinterestStatus.onboarding_status === "scanning" ? (
                         <View className="flex-row items-center">
-                          <ActivityIndicator size="small" color={colors.primary} style={{ marginRight: 8 }} />
+                          <ActivityIndicator
+                            size="small"
+                            color={colors.primary}
+                            style={{ marginRight: 8 }}
+                          />
                           <Text style={{ color: colors.mutedForeground }} className="text-sm">
                             Analyzing your style...
                           </Text>
@@ -536,7 +607,7 @@ export function ProfileScreen() {
                         <Text style={{ color: colors.mutedForeground }} className="text-sm">
                           {pinterestStatus.pins_scanned_count > 0
                             ? `${pinterestStatus.pins_scanned_count} pins analyzed`
-                            : 'Connected — tap to manage'}
+                            : "Connected — tap to manage"}
                         </Text>
                       )}
                     </View>
@@ -588,27 +659,39 @@ export function ProfileScreen() {
 
             {/* Privacy */}
             <View className="mb-6">
-              <Text style={{ color: colors.foreground }} className="font-semibold mb-3">Privacy</Text>
+              <Text style={{ color: colors.foreground }} className="font-semibold mb-3">
+                Privacy
+              </Text>
               <View className="gap-2">
                 <TouchableOpacity
-                  onPress={() => Alert.alert('Coming Soon', 'Data management is coming in a future update.')}
+                  onPress={() =>
+                    Alert.alert("Coming Soon", "Data management is coming in a future update.")
+                  }
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center justify-between p-4 rounded-xl"
                   accessibilityRole="button"
                   accessibilityLabel="Manage Data"
                 >
-                  <Text style={{ color: colors.foreground }} className="font-medium">Manage Data</Text>
+                  <Text style={{ color: colors.foreground }} className="font-medium">
+                    Manage Data
+                  </Text>
                   <ChevronRight size={20} color={colors.foreground} />
                 </TouchableOpacity>
                 <TouchableOpacity
-                  onPress={() => Linking.openSettings().catch(() => Alert.alert('Error', 'Unable to open device settings.'))}
+                  onPress={() =>
+                    Linking.openSettings().catch(() =>
+                      Alert.alert("Error", "Unable to open device settings."),
+                    )
+                  }
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center justify-between p-4 rounded-xl"
                   accessibilityRole="button"
                   accessibilityLabel="Camera and Microphone permissions"
                   accessibilityHint="Opens device settings"
                 >
-                  <Text style={{ color: colors.foreground }} className="font-medium">Camera & Microphone</Text>
+                  <Text style={{ color: colors.foreground }} className="font-medium">
+                    Camera & Microphone
+                  </Text>
                   <ChevronRight size={20} color={colors.foreground} />
                 </TouchableOpacity>
               </View>
@@ -616,13 +699,17 @@ export function ProfileScreen() {
 
             {/* Edit Profile Button */}
             <TouchableOpacity
-              onPress={() => Alert.alert('Coming Soon', 'Profile editing is coming in a future update.')}
+              onPress={() =>
+                Alert.alert("Coming Soon", "Profile editing is coming in a future update.")
+              }
               style={{ backgroundColor: colors.primary }}
               className="w-full rounded-full h-12 mb-4 items-center justify-center"
               accessibilityRole="button"
               accessibilityLabel="Edit Profile"
             >
-              <Text style={{ color: colors.primaryForeground }} className="font-semibold">Edit Profile</Text>
+              <Text style={{ color: colors.primaryForeground }} className="font-semibold">
+                Edit Profile
+              </Text>
             </TouchableOpacity>
 
             {/* Logout Button */}
@@ -639,7 +726,9 @@ export function ProfileScreen() {
                 accessibilityLabel="Log Out"
               >
                 <LogOut size={18} color={colors.destructive} />
-                <Text style={{ color: colors.destructive }} className="font-semibold">Log Out</Text>
+                <Text style={{ color: colors.destructive }} className="font-semibold">
+                  Log Out
+                </Text>
               </TouchableOpacity>
             )}
           </View>

@@ -9,18 +9,18 @@ Tests cover:
 - DELETE /memories?memory_type=... — happy path, invalid type (400)
 """
 
-import sys
 import asyncio
-import pytest
+import sys
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
+
+import pytest
 from fastapi import HTTPException
 
 # Add backend to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from api.schemas import AddMemoryRequest, UpdateMemoryRequest
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -37,18 +37,20 @@ def _run(coro):
 def _import_routes():
     """Import route functions with memory_model already patched."""
     from api.routes.memories import (
-        get_memories,
         add_memory,
-        update_memory,
-        delete_memory,
         delete_memories_by_type,
+        delete_memory,
+        get_memories,
+        update_memory,
     )
+
     return get_memories, add_memory, update_memory, delete_memory, delete_memories_by_type
 
 
 # ---------------------------------------------------------------------------
 # GET /memories
 # ---------------------------------------------------------------------------
+
 
 class TestGetMemories:
     """GET /memories endpoint."""
@@ -70,7 +72,9 @@ class TestGetMemories:
         assert result["data"]["memories"] == fake_memories
         assert result["data"]["count"] == 2
         mock_model.get_memories.assert_called_once_with(
-            user_id="test-user-123", memory_type=None, limit=50,
+            user_id="test-user-123",
+            memory_type=None,
+            limit=50,
         )
 
     @patch("api.routes.memories.memory_model")
@@ -87,7 +91,9 @@ class TestGetMemories:
         assert result["success"] is True
         assert result["data"]["count"] == 1
         mock_model.get_memories.assert_called_once_with(
-            user_id="test-user-123", memory_type="preference", limit=50,
+            user_id="test-user-123",
+            memory_type="preference",
+            limit=50,
         )
 
     @patch("api.routes.memories.memory_model")
@@ -105,6 +111,7 @@ class TestGetMemories:
 # ---------------------------------------------------------------------------
 # POST /memories
 # ---------------------------------------------------------------------------
+
 
 class TestAddMemory:
     """POST /memories endpoint."""
@@ -162,6 +169,7 @@ class TestAddMemory:
 # ---------------------------------------------------------------------------
 # PUT /memories/{id}
 # ---------------------------------------------------------------------------
+
 
 class TestUpdateMemory:
     """PUT /memories/{id} endpoint."""
@@ -223,6 +231,7 @@ class TestUpdateMemory:
 # DELETE /memories/{id}
 # ---------------------------------------------------------------------------
 
+
 class TestDeleteMemory:
     """DELETE /memories/{id} endpoint."""
 
@@ -257,6 +266,7 @@ class TestDeleteMemory:
 # ---------------------------------------------------------------------------
 # DELETE /memories?memory_type=...
 # ---------------------------------------------------------------------------
+
 
 class TestDeleteMemoriesByType:
     """DELETE /memories?memory_type=... endpoint."""

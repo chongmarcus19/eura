@@ -3,20 +3,29 @@
  * Manages LiveKit room connection and media tracks using React Native components
  */
 
-import { useState, useCallback, useEffect, useRef } from 'react';
-import { AppState, AppStateStatus } from 'react-native';
-import { registerGlobals, AudioSession, AndroidAudioTypePresets } from '@livekit/react-native';
-import { capturePhoto as nativeCapturePhoto, isReady as nativePhotoIsReady, isModuleLoaded as nativePhotoModuleLoaded } from 'expo-native-photo';
-import { Room, RoomEvent, Track, ConnectionState, VideoPresets } from 'livekit-client';
-import type { RemoteParticipant, LocalParticipant, RemoteTrackPublication, Participant } from 'livekit-client';
-import { getLiveKitToken } from '../services/livekit';
-import http from '../services/api/client';
+import { useState, useCallback, useEffect, useRef } from "react";
+import { AppState, AppStateStatus } from "react-native";
+import { registerGlobals, AudioSession, AndroidAudioTypePresets } from "@livekit/react-native";
+import {
+  capturePhoto as nativeCapturePhoto,
+  isReady as nativePhotoIsReady,
+  isModuleLoaded as nativePhotoModuleLoaded,
+} from "expo-native-photo";
+import { Room, RoomEvent, Track, ConnectionState, VideoPresets } from "livekit-client";
+import type {
+  RemoteParticipant,
+  LocalParticipant,
+  RemoteTrackPublication,
+  Participant,
+} from "livekit-client";
+import { getLiveKitToken } from "../services/livekit";
+import http from "../services/api/client";
 
 // Register LiveKit globals for React Native
 registerGlobals();
 
-export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
-export type AgentState = 'idle' | 'listening' | 'thinking' | 'speaking';
+export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
+export type AgentState = "idle" | "listening" | "thinking" | "speaking";
 
 export interface OutfitItem {
   item_id: string;
@@ -45,22 +54,21 @@ export interface OutfitGroup {
   isComplete: boolean;
 }
 
-
 interface UseLiveKitReturn {
   // Connection state
   connectionStatus: ConnectionStatus;
   error: string | null;
-  
+
   // Room and participants
   room: Room | null;
   localParticipant: LocalParticipant | null;
   remoteParticipants: RemoteParticipant[];
-  
+
   // Agent state
   agentState: AgentState;
   agentTranscript: string;
   userTranscript: string;
-  
+
   // Media controls
   isVideoEnabled: boolean;
   isAudioEnabled: boolean;
@@ -72,10 +80,10 @@ interface UseLiveKitReturn {
   // Connection controls
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
-  
+
   // Audio level for visualization
   audioLevel: number;
-  
+
   // Outfit preview
   currentOutfit: OutfitItem[] | null;
   isOutfitLoading: boolean;
@@ -95,7 +103,7 @@ interface UseLiveKitReturn {
   // Auto-capture (Laundry Mode)
   isAutoMode: boolean;
   isAgentReady: boolean;
-  toggleAutoMode: () => 'not_connected' | 'not_ready' | 'toggled';
+  toggleAutoMode: () => "not_connected" | "not_ready" | "toggled";
   autoCapturedItems: AutoCaptureItem[];
   isAutoStable: boolean;
   autoStableCount: number;
@@ -109,23 +117,23 @@ export interface AutoCaptureItem {
 export function useLiveKit(): UseLiveKitReturn {
   const [room, setRoom] = useState<Room | null>(null);
   const roomRef = useRef<Room | null>(null);
-  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("disconnected");
   const isConnectingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [localParticipant, setLocalParticipant] = useState<LocalParticipant | null>(null);
   const [remoteParticipants, setRemoteParticipants] = useState<RemoteParticipant[]>([]);
-  
-  const [agentState, setAgentState] = useState<AgentState>('idle');
-  const [agentTranscript, setAgentTranscript] = useState('');
-  const [userTranscript, setUserTranscript] = useState('');
-  
+
+  const [agentState, setAgentState] = useState<AgentState>("idle");
+  const [agentTranscript, setAgentTranscript] = useState("");
+  const [userTranscript, setUserTranscript] = useState("");
+
   const [isVideoEnabled, setIsVideoEnabled] = useState(true);
   const isVideoEnabledRef = useRef(true);
   const [isAudioEnabled, setIsAudioEnabled] = useState(true);
   const [audioLevel, setAudioLevel] = useState(0);
   const [isFrontCamera, setIsFrontCamera] = useState(true);
   const isFrontCameraRef = useRef(true);
-  
+
   // Outfit preview state
   const [currentOutfit, setCurrentOutfit] = useState<OutfitItem[] | null>(null);
   const [outfitBuffer, setOutfitBuffer] = useState<OutfitItem[]>([]);
@@ -140,7 +148,9 @@ export function useLiveKit(): UseLiveKitReturn {
   const [activeOutfitIndex, setActiveOutfitIndex] = useState(0);
   const totalOutfitsRef = useRef(1);
   const outfitBuffersRef = useRef<Map<number, OutfitItem[]>>(new Map());
-  const outfitMetaRef = useRef<Map<number, { label: string; expectedCount: number; score: number; reasoning: string }>>(new Map());
+  const outfitMetaRef = useRef<
+    Map<number, { label: string; expectedCount: number; score: number; reasoning: string }>
+  >(new Map());
   // Pending items that arrived before their outfit_header
   const pendingItemsRef = useRef<Map<number, OutfitItem[]>>(new Map());
 
@@ -161,7 +171,9 @@ export function useLiveKit(): UseLiveKitReturn {
   // Items only appear in autoCapturedItems (carousel) after confirmation.
   const pendingSnapsRef = useRef<Map<string, { base64: string; timestamp: number }>>(new Map());
   // Pre-resolved: agent's confirm/reject arrived before native capture finished (race condition).
-  const preResolvedRef = useRef<Map<string, { result: 'confirmed' | 'rejected'; timestamp: number }>>(new Map());
+  const preResolvedRef = useRef<
+    Map<string, { result: "confirmed" | "rejected"; timestamp: number }>
+  >(new Map());
 
   // TTL sweep: flush stale pending entries into carousel (fail-open safety net).
   // If agent never sends confirm/reject (crash, network drop), items auto-confirm after 3s.
@@ -181,7 +193,7 @@ export function useLiveKit(): UseLiveKitReturn {
         }
       });
       if (expired.length > 0) {
-        setAutoCapturedItems(prev => [...prev, ...expired]);
+        setAutoCapturedItems((prev) => [...prev, ...expired]);
       }
 
       // Clean stale preResolved entries (confirm/reject arrived but native capture never did)
@@ -228,17 +240,17 @@ export function useLiveKit(): UseLiveKitReturn {
         setRoom(null);
       }
 
-      setConnectionStatus('connecting');
+      setConnectionStatus("connecting");
       setError(null);
 
       // Configure and start iOS audio session (required for remote audio playback)
       await AudioSession.configureAudio({
         android: {
-          preferredOutputList: ['speaker'],
+          preferredOutputList: ["speaker"],
           audioTypeOptions: AndroidAudioTypePresets.communication,
         },
         ios: {
-          defaultOutput: 'speaker',
+          defaultOutput: "speaker",
         },
       });
       await AudioSession.startAudioSession();
@@ -265,52 +277,54 @@ export function useLiveKit(): UseLiveKitReturn {
 
       // Set up event listeners
       newRoom.on(RoomEvent.Connected, () => {
-        setConnectionStatus('connected');
+        setConnectionStatus("connected");
         setLocalParticipant(newRoom.localParticipant);
       });
 
       newRoom.on(RoomEvent.Disconnected, () => {
-        setConnectionStatus('disconnected');
+        setConnectionStatus("disconnected");
         setLocalParticipant(null);
         setRemoteParticipants([]);
-        setAgentState('idle');
+        setAgentState("idle");
       });
 
       newRoom.on(RoomEvent.ParticipantConnected, (participant: RemoteParticipant) => {
         setRemoteParticipants((prev) => [...prev, participant]);
-        
+
         // Check if this is the AI agent (production: 'agent-xxx', dev: 'simulated-agent-xxx')
-        if (participant.identity.includes('agent-')) {
-          setAgentState('idle');
+        if (participant.identity.includes("agent-")) {
+          setAgentState("idle");
         }
       });
 
       newRoom.on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
-        setRemoteParticipants((prev) => 
-          prev.filter((p) => p.identity !== participant.identity)
-        );
+        setRemoteParticipants((prev) => prev.filter((p) => p.identity !== participant.identity));
       });
 
-      newRoom.on(RoomEvent.TrackSubscribed, (track: Track, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
-        
-        // Handle agent audio track for speaking state
-        if (participant.identity.includes('agent-') && track.kind === Track.Kind.Audio) {
-          setAgentState('speaking');
-          // Mark agent as ready when we receive its audio track
-          // (data channel agent_ready message may not arrive reliably)
-          if (!isAgentReadyRef.current) {
-            isAgentReadyRef.current = true;
-            setIsAgentReady(true);
+      newRoom.on(
+        RoomEvent.TrackSubscribed,
+        (track: Track, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
+          // Handle agent audio track for speaking state
+          if (participant.identity.includes("agent-") && track.kind === Track.Kind.Audio) {
+            setAgentState("speaking");
+            // Mark agent as ready when we receive its audio track
+            // (data channel agent_ready message may not arrive reliably)
+            if (!isAgentReadyRef.current) {
+              isAgentReadyRef.current = true;
+              setIsAgentReady(true);
+            }
           }
-        }
-      });
+        },
+      );
 
-      newRoom.on(RoomEvent.TrackUnsubscribed, (track: Track, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
-        
-        if (participant.identity.includes('agent-') && track.kind === Track.Kind.Audio) {
-          setAgentState('idle');
-        }
-      });
+      newRoom.on(
+        RoomEvent.TrackUnsubscribed,
+        (track: Track, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
+          if (participant.identity.includes("agent-") && track.kind === Track.Kind.Audio) {
+            setAgentState("idle");
+          }
+        },
+      );
 
       newRoom.on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
         // Update audio level based on active speakers
@@ -341,69 +355,159 @@ export function useLiveKit(): UseLiveKitReturn {
         return groups;
       }
 
-      newRoom.on(RoomEvent.DataReceived, (payload: Uint8Array, participant?: RemoteParticipant, kind?: any, topic?: string) => {
-        console.log(`[DataReceived] Got ${payload.length} bytes from ${participant?.identity ?? 'unknown'} topic=${topic ?? 'none'}`);
-        try {
-          const data = JSON.parse(new TextDecoder().decode(payload));
-          console.log(`[DataReceived] Parsed type=${data.type}`);
+      newRoom.on(
+        RoomEvent.DataReceived,
+        (payload: Uint8Array, participant?: RemoteParticipant, kind?: any, topic?: string) => {
+          console.log(
+            `[DataReceived] Got ${payload.length} bytes from ${participant?.identity ?? "unknown"} topic=${topic ?? "none"}`,
+          );
+          try {
+            const data = JSON.parse(new TextDecoder().decode(payload));
+            console.log(`[DataReceived] Parsed type=${data.type}`);
 
-          // Handle different data types from the agent
-          if (data.type === 'transcript') {
-            if (data.role === 'agent') {
-              setAgentTranscript(data.text);
-            } else if (data.role === 'user') {
-              setUserTranscript(data.text);
-            }
-          } else if (data.type === 'agent_state') {
-            setAgentState(data.state as AgentState);
-            // Any agent_state message proves the agent is ready (fallback for missed agent_ready signal)
-            if (!isAgentReadyRef.current) {
-              isAgentReadyRef.current = true;
-              setIsAgentReady(true);
-            }
-          } else if (data.type === 'outfit_header') {
-            const outfitIndex = data.outfit_index ?? 0;
-            const outfitTotal = data.total_outfits ?? 1;
+            // Handle different data types from the agent
+            if (data.type === "transcript") {
+              if (data.role === "agent") {
+                setAgentTranscript(data.text);
+              } else if (data.role === "user") {
+                setUserTranscript(data.text);
+              }
+            } else if (data.type === "agent_state") {
+              setAgentState(data.state as AgentState);
+              // Any agent_state message proves the agent is ready (fallback for missed agent_ready signal)
+              if (!isAgentReadyRef.current) {
+                isAgentReadyRef.current = true;
+                setIsAgentReady(true);
+              }
+            } else if (data.type === "outfit_header") {
+              const outfitIndex = data.outfit_index ?? 0;
+              const outfitTotal = data.total_outfits ?? 1;
 
-            if (outfitTotal > 1) {
-              // Multi-outfit mode
-              if (outfitIndex === 0) {
-                // First outfit header — reset all multi-outfit state
-                totalOutfitsRef.current = outfitTotal;
+              if (outfitTotal > 1) {
+                // Multi-outfit mode
+                if (outfitIndex === 0) {
+                  // First outfit header — reset all multi-outfit state
+                  totalOutfitsRef.current = outfitTotal;
+                  setOutfitGroups(null);
+                  setActiveOutfitIndex(0);
+                  setCurrentOutfit(null);
+                  outfitBuffersRef.current = new Map();
+                  outfitMetaRef.current = new Map();
+                  pendingItemsRef.current = new Map();
+                  setIsOutfitLoading(true);
+                  setOutfitLoadingTimedOut(false);
+
+                  if (outfitLoadingTimeoutRef.current)
+                    clearTimeout(outfitLoadingTimeoutRef.current);
+                  outfitLoadingTimeoutRef.current = setTimeout(() => {
+                    setIsOutfitLoading(false);
+                    setOutfitLoadingTimedOut(true);
+                    pendingItemsRef.current = new Map(); // Clean up orphaned pending items
+                  }, 30000); // Longer timeout for multi-outfit
+                }
+                // Store metadata for this outfit
+                outfitMetaRef.current.set(outfitIndex, {
+                  label: data.label || `Option ${String.fromCharCode(65 + outfitIndex)}`,
+                  expectedCount: data.total_items,
+                  score: data.score ?? 0,
+                  reasoning: data.reasoning || "",
+                });
+                // Flush any items that arrived before this header
+                const pending = pendingItemsRef.current.get(outfitIndex) || [];
+                outfitBuffersRef.current.set(outfitIndex, pending);
+                pendingItemsRef.current.delete(outfitIndex);
+
+                // Check if this outfit is already complete from pending items
+                if (pending.length > 0 && pending.length >= data.total_items) {
+                  const groups = _buildOutfitGroups();
+                  setOutfitGroups(groups);
+                  if (outfitIndex === 0) setCurrentOutfit([...pending]);
+                  const allComplete =
+                    groups.length === totalOutfitsRef.current && groups.every((g) => g.isComplete);
+                  if (allComplete) {
+                    setIsOutfitLoading(false);
+                    if (outfitLoadingTimeoutRef.current) {
+                      clearTimeout(outfitLoadingTimeoutRef.current);
+                      outfitLoadingTimeoutRef.current = null;
+                    }
+                  }
+                }
+              } else {
+                // Single outfit — existing behavior
+                totalOutfitsRef.current = 1;
                 setOutfitGroups(null);
-                setActiveOutfitIndex(0);
-                setCurrentOutfit(null);
-                outfitBuffersRef.current = new Map();
-                outfitMetaRef.current = new Map();
-                pendingItemsRef.current = new Map();
+                setExpectedItemCount(data.total_items);
+                expectedItemCountRef.current = data.total_items;
+                setOutfitBuffer([]);
                 setIsOutfitLoading(true);
                 setOutfitLoadingTimedOut(false);
+                setCurrentOutfit(null);
 
                 if (outfitLoadingTimeoutRef.current) clearTimeout(outfitLoadingTimeoutRef.current);
                 outfitLoadingTimeoutRef.current = setTimeout(() => {
                   setIsOutfitLoading(false);
                   setOutfitLoadingTimedOut(true);
-                  pendingItemsRef.current = new Map(); // Clean up orphaned pending items
-                }, 30000); // Longer timeout for multi-outfit
+                }, 20000);
               }
-              // Store metadata for this outfit
-              outfitMetaRef.current.set(outfitIndex, {
-                label: data.label || `Option ${String.fromCharCode(65 + outfitIndex)}`,
-                expectedCount: data.total_items,
-                score: data.score ?? 0,
-                reasoning: data.reasoning || '',
-              });
-              // Flush any items that arrived before this header
-              const pending = pendingItemsRef.current.get(outfitIndex) || [];
-              outfitBuffersRef.current.set(outfitIndex, pending);
-              pendingItemsRef.current.delete(outfitIndex);
+            } else if (data.type === "fit_preference_prompt") {
+              // Deferred fit preference collection — show tappable cards
+              setFitPreferencePrompt({ options: data.options || [] });
+            } else if (data.type === "outfit_item") {
+              // Validate outfit_index is present when in multi-outfit mode
+              if (totalOutfitsRef.current > 1 && data.outfit_index == null) {
+                console.warn("[Outfit] Dropped item missing outfit_index in multi-outfit mode");
+                return;
+              }
+              // Validate required fields before accepting
+              if (!data.item_id || !data.image || !data.display_name) {
+                console.warn("[Outfit] Dropped item with missing required fields:", {
+                  item_id: !!data.item_id,
+                  image: !!data.image,
+                  display_name: !!data.display_name,
+                });
+                return;
+              }
+              const item: OutfitItem = {
+                item_id: data.item_id,
+                category: data.category || "item",
+                color: data.color || "unknown",
+                display_name: data.display_name,
+                description: data.description || data.display_name,
+                image: data.image,
+              };
 
-              // Check if this outfit is already complete from pending items
-              if (pending.length > 0 && pending.length >= data.total_items) {
+              const outfitIndex = data.outfit_index ?? 0;
+
+              if (totalOutfitsRef.current > 1) {
+                // Multi-outfit mode
+                if (outfitBuffersRef.current.has(outfitIndex)) {
+                  // Header already received — add to buffer
+                  const buffer = outfitBuffersRef.current.get(outfitIndex)!;
+                  buffer.push(item);
+                } else {
+                  // Header not yet received — hold in pending buffer
+                  const pending = pendingItemsRef.current.get(outfitIndex) || [];
+                  pending.push(item);
+                  pendingItemsRef.current.set(outfitIndex, pending);
+                  return; // Don't update groups yet — no metadata available
+                }
+
+                const meta = outfitMetaRef.current.get(outfitIndex);
+                const buffer = outfitBuffersRef.current.get(outfitIndex)!;
+                const isThisComplete = meta ? buffer.length >= meta.expectedCount : false;
+
+                // Build updated groups from all buffers
                 const groups = _buildOutfitGroups();
                 setOutfitGroups(groups);
-                if (outfitIndex === 0) setCurrentOutfit([...pending]);
-                const allComplete = groups.length === totalOutfitsRef.current && groups.every(g => g.isComplete);
+
+                // Set currentOutfit to first complete outfit for backward compat
+                if (outfitIndex === 0 && isThisComplete) {
+                  setCurrentOutfit([...buffer]);
+                }
+
+                // Check if ALL outfits are complete
+                const allComplete =
+                  groups.length === totalOutfitsRef.current && groups.every((g) => g.isComplete);
                 if (allComplete) {
                   setIsOutfitLoading(false);
                   if (outfitLoadingTimeoutRef.current) {
@@ -411,196 +515,128 @@ export function useLiveKit(): UseLiveKitReturn {
                     outfitLoadingTimeoutRef.current = null;
                   }
                 }
-              }
-            } else {
-              // Single outfit — existing behavior
-              totalOutfitsRef.current = 1;
-              setOutfitGroups(null);
-              setExpectedItemCount(data.total_items);
-              expectedItemCountRef.current = data.total_items;
-              setOutfitBuffer([]);
-              setIsOutfitLoading(true);
-              setOutfitLoadingTimedOut(false);
-              setCurrentOutfit(null);
-
-              if (outfitLoadingTimeoutRef.current) clearTimeout(outfitLoadingTimeoutRef.current);
-              outfitLoadingTimeoutRef.current = setTimeout(() => {
-                setIsOutfitLoading(false);
-                setOutfitLoadingTimedOut(true);
-              }, 20000);
-            }
-          } else if (data.type === 'fit_preference_prompt') {
-            // Deferred fit preference collection — show tappable cards
-            setFitPreferencePrompt({ options: data.options || [] });
-          } else if (data.type === 'outfit_item') {
-            // Validate outfit_index is present when in multi-outfit mode
-            if (totalOutfitsRef.current > 1 && data.outfit_index == null) {
-              console.warn('[Outfit] Dropped item missing outfit_index in multi-outfit mode');
-              return;
-            }
-            // Validate required fields before accepting
-            if (!data.item_id || !data.image || !data.display_name) {
-              console.warn('[Outfit] Dropped item with missing required fields:', {
-                item_id: !!data.item_id,
-                image: !!data.image,
-                display_name: !!data.display_name,
-              });
-              return;
-            }
-            const item: OutfitItem = {
-              item_id: data.item_id,
-              category: data.category || 'item',
-              color: data.color || 'unknown',
-              display_name: data.display_name,
-              description: data.description || data.display_name,
-              image: data.image,
-            };
-
-            const outfitIndex = data.outfit_index ?? 0;
-
-            if (totalOutfitsRef.current > 1) {
-              // Multi-outfit mode
-              if (outfitBuffersRef.current.has(outfitIndex)) {
-                // Header already received — add to buffer
-                const buffer = outfitBuffersRef.current.get(outfitIndex)!;
-                buffer.push(item);
               } else {
-                // Header not yet received — hold in pending buffer
-                const pending = pendingItemsRef.current.get(outfitIndex) || [];
-                pending.push(item);
-                pendingItemsRef.current.set(outfitIndex, pending);
-                return; // Don't update groups yet — no metadata available
-              }
-
-              const meta = outfitMetaRef.current.get(outfitIndex);
-              const buffer = outfitBuffersRef.current.get(outfitIndex)!;
-              const isThisComplete = meta ? buffer.length >= meta.expectedCount : false;
-
-              // Build updated groups from all buffers
-              const groups = _buildOutfitGroups();
-              setOutfitGroups(groups);
-
-              // Set currentOutfit to first complete outfit for backward compat
-              if (outfitIndex === 0 && isThisComplete) {
-                setCurrentOutfit([...buffer]);
-              }
-
-              // Check if ALL outfits are complete
-              const allComplete = groups.length === totalOutfitsRef.current && groups.every(g => g.isComplete);
-              if (allComplete) {
-                setIsOutfitLoading(false);
-                if (outfitLoadingTimeoutRef.current) {
-                  clearTimeout(outfitLoadingTimeoutRef.current);
-                  outfitLoadingTimeoutRef.current = null;
-                }
-              }
-            } else {
-              // Single outfit — existing behavior
-              setOutfitBuffer(prev => {
-                const newBuffer = [...prev, item];
-                if (expectedItemCountRef.current > 0 && newBuffer.length >= expectedItemCountRef.current) {
-                  setCurrentOutfit(newBuffer);
-                  setOutfitBuffer([]);
-                  setExpectedItemCount(0);
-                  expectedItemCountRef.current = 0;
-                  setIsOutfitLoading(false);
-                  if (outfitLoadingTimeoutRef.current) {
-                    clearTimeout(outfitLoadingTimeoutRef.current);
-                    outfitLoadingTimeoutRef.current = null;
+                // Single outfit — existing behavior
+                setOutfitBuffer((prev) => {
+                  const newBuffer = [...prev, item];
+                  if (
+                    expectedItemCountRef.current > 0 &&
+                    newBuffer.length >= expectedItemCountRef.current
+                  ) {
+                    setCurrentOutfit(newBuffer);
+                    setOutfitBuffer([]);
+                    setExpectedItemCount(0);
+                    expectedItemCountRef.current = 0;
+                    setIsOutfitLoading(false);
+                    if (outfitLoadingTimeoutRef.current) {
+                      clearTimeout(outfitLoadingTimeoutRef.current);
+                      outfitLoadingTimeoutRef.current = null;
+                    }
                   }
-                }
-                return newBuffer;
-              });
-            }
-          } else if (data.type === 'agent_ready') {
-            // Agent has finished initialization and is listening for data messages
-            isAgentReadyRef.current = true;
-            setIsAgentReady(true);
-          } else if (data.type === 'auto_snap_request') {
-            const rawCaptureId = data.capture_id;
-            const captureId = (typeof rawCaptureId === 'string' && rawCaptureId.length > 0)
-              ? rawCaptureId
-              : `auto-${Date.now()}`;
-            // Fire native capture. Photo goes into pending map (not carousel) until
-            // the agent's vision gate sends auto_snap_confirmed or auto_snap_rejected.
-            (async () => {
-              try {
-                if (!nativePhotoIsReady()) {
-                  if (!nativePhotoModuleLoaded()) {
-                    console.warn('[AutoCapture] Native photo module not compiled — run npx expo run:ios');
-                  } else {
-                    console.warn('[AutoCapture] Native photo module loaded but session not attached yet — snap dropped');
-                  }
-                  return;
-                }
-                const base64 = await nativeCapturePhoto();
-
-                // Race condition: agent's vision gate may have resolved before native capture finished.
-                const preEntry = preResolvedRef.current.get(captureId);
-                if (preEntry) {
-                  preResolvedRef.current.delete(captureId);
-                  if (preEntry.result === 'confirmed') {
-                    const item: AutoCaptureItem = { item_id: captureId, image: base64 };
-                    setAutoCapturedItems(prev => [...prev, item]);
-                    setIsAutoStable(false);
-                    console.log(`[AutoCapture] Pre-confirmed → carousel: ${captureId}`);
-                  } else {
-                    console.log(`[AutoCapture] Pre-rejected → discarded: ${captureId}`);
-                  }
-                  return;
-                }
-
-                // Normal path: hold in pending map until confirm/reject arrives.
-                pendingSnapsRef.current.set(captureId, { base64, timestamp: Date.now() });
-                console.log(`[AutoCapture] Native snap → pending: ${captureId}`);
-              } catch (err) {
-                console.warn('[AutoCapture] Native snap failed:', err);
+                  return newBuffer;
+                });
               }
-            })();
-          } else if (data.type === 'auto_snap_confirmed') {
-            const captureId = typeof data.capture_id === 'string' ? data.capture_id : '';
-            const pending = pendingSnapsRef.current.get(captureId);
-            if (pending) {
-              // Normal path: photo was waiting, move to carousel.
-              pendingSnapsRef.current.delete(captureId);
-              const item: AutoCaptureItem = { item_id: captureId, image: pending.base64 };
-              setAutoCapturedItems(prev => [...prev, item]);
+            } else if (data.type === "agent_ready") {
+              // Agent has finished initialization and is listening for data messages
+              isAgentReadyRef.current = true;
+              setIsAgentReady(true);
+            } else if (data.type === "auto_snap_request") {
+              const rawCaptureId = data.capture_id;
+              const captureId =
+                typeof rawCaptureId === "string" && rawCaptureId.length > 0
+                  ? rawCaptureId
+                  : `auto-${Date.now()}`;
+              // Fire native capture. Photo goes into pending map (not carousel) until
+              // the agent's vision gate sends auto_snap_confirmed or auto_snap_rejected.
+              (async () => {
+                try {
+                  if (!nativePhotoIsReady()) {
+                    if (!nativePhotoModuleLoaded()) {
+                      console.warn(
+                        "[AutoCapture] Native photo module not compiled — run npx expo run:ios",
+                      );
+                    } else {
+                      console.warn(
+                        "[AutoCapture] Native photo module loaded but session not attached yet — snap dropped",
+                      );
+                    }
+                    return;
+                  }
+                  const base64 = await nativeCapturePhoto();
+
+                  // Race condition: agent's vision gate may have resolved before native capture finished.
+                  const preEntry = preResolvedRef.current.get(captureId);
+                  if (preEntry) {
+                    preResolvedRef.current.delete(captureId);
+                    if (preEntry.result === "confirmed") {
+                      const item: AutoCaptureItem = { item_id: captureId, image: base64 };
+                      setAutoCapturedItems((prev) => [...prev, item]);
+                      setIsAutoStable(false);
+                      console.log(`[AutoCapture] Pre-confirmed → carousel: ${captureId}`);
+                    } else {
+                      console.log(`[AutoCapture] Pre-rejected → discarded: ${captureId}`);
+                    }
+                    return;
+                  }
+
+                  // Normal path: hold in pending map until confirm/reject arrives.
+                  pendingSnapsRef.current.set(captureId, { base64, timestamp: Date.now() });
+                  console.log(`[AutoCapture] Native snap → pending: ${captureId}`);
+                } catch (err) {
+                  console.warn("[AutoCapture] Native snap failed:", err);
+                }
+              })();
+            } else if (data.type === "auto_snap_confirmed") {
+              const captureId = typeof data.capture_id === "string" ? data.capture_id : "";
+              const pending = pendingSnapsRef.current.get(captureId);
+              if (pending) {
+                // Normal path: photo was waiting, move to carousel.
+                pendingSnapsRef.current.delete(captureId);
+                const item: AutoCaptureItem = { item_id: captureId, image: pending.base64 };
+                setAutoCapturedItems((prev) => [...prev, item]);
+                setIsAutoStable(false);
+                console.log(`[AutoCapture] Confirmed → carousel: ${captureId}`);
+              } else {
+                // Race: confirm arrived before native capture finished. Stash for pickup.
+                preResolvedRef.current.set(captureId, {
+                  result: "confirmed",
+                  timestamp: Date.now(),
+                });
+                console.log(`[AutoCapture] Pre-confirmed (capture pending): ${captureId}`);
+              }
+            } else if (data.type === "auto_snap_rejected") {
+              const captureId = typeof data.capture_id === "string" ? data.capture_id : "";
+              if (pendingSnapsRef.current.has(captureId)) {
+                // Normal path: discard from pending, never shown in carousel.
+                pendingSnapsRef.current.delete(captureId);
+                console.log(`[AutoCapture] Rejected → discarded: ${captureId}`);
+              } else {
+                // Race: reject arrived before native capture finished. Stash for pickup.
+                preResolvedRef.current.set(captureId, {
+                  result: "rejected",
+                  timestamp: Date.now(),
+                });
+                console.log(`[AutoCapture] Pre-rejected (capture pending): ${captureId}`);
+              }
+            } else if (data.type === "auto_capture_stable") {
+              // No new items for a while — prompt user
+              setIsAutoStable(true);
+              setAutoStableCount(data.item_count || 0);
+              console.log(`[AutoCapture] Stable: ${data.item_count} items`);
+            } else if (data.type === "auto_capture_summary") {
+              // Final summary — auto mode session ended
+              setIsAutoMode(false);
               setIsAutoStable(false);
-              console.log(`[AutoCapture] Confirmed → carousel: ${captureId}`);
-            } else {
-              // Race: confirm arrived before native capture finished. Stash for pickup.
-              preResolvedRef.current.set(captureId, { result: 'confirmed', timestamp: Date.now() });
-              console.log(`[AutoCapture] Pre-confirmed (capture pending): ${captureId}`);
             }
-          } else if (data.type === 'auto_snap_rejected') {
-            const captureId = typeof data.capture_id === 'string' ? data.capture_id : '';
-            if (pendingSnapsRef.current.has(captureId)) {
-              // Normal path: discard from pending, never shown in carousel.
-              pendingSnapsRef.current.delete(captureId);
-              console.log(`[AutoCapture] Rejected → discarded: ${captureId}`);
-            } else {
-              // Race: reject arrived before native capture finished. Stash for pickup.
-              preResolvedRef.current.set(captureId, { result: 'rejected', timestamp: Date.now() });
-              console.log(`[AutoCapture] Pre-rejected (capture pending): ${captureId}`);
-            }
-          } else if (data.type === 'auto_capture_stable') {
-            // No new items for a while — prompt user
-            setIsAutoStable(true);
-            setAutoStableCount(data.item_count || 0);
-            console.log(`[AutoCapture] Stable: ${data.item_count} items`);
-          } else if (data.type === 'auto_capture_summary') {
-            // Final summary — auto mode session ended
-            setIsAutoMode(false);
-            setIsAutoStable(false);
+          } catch (e) {
+            console.error("Error parsing data:", e);
           }
-        } catch (e) {
-          console.error('Error parsing data:', e);
-        }
-      });
+        },
+      );
 
       newRoom.on(RoomEvent.ConnectionStateChanged, (state: ConnectionState) => {
         if (state === ConnectionState.Reconnecting) {
-          setConnectionStatus('connecting');
+          setConnectionStatus("connecting");
         }
       });
 
@@ -615,41 +651,39 @@ export function useLiveKit(): UseLiveKitReturn {
       // (JSI), modules can initialize lazily — calling isReady() here ensures the Swift
       // module instance exists before AVCaptureSession.startRunning() is called below.
       const photoModuleStatus = nativePhotoModuleLoaded()
-        ? `loaded, session=${nativePhotoIsReady() ? 'attached' : 'pending'}`
-        : 'not compiled (needs npx expo run:ios)';
+        ? `loaded, session=${nativePhotoIsReady() ? "attached" : "pending"}`
+        : "not compiled (needs npx expo run:ios)";
       console.log(`[NativePhoto] Status before camera start: ${photoModuleStatus}`);
 
       // If user had back camera selected, set the preferred device BEFORE enabling
       // the camera to avoid the visible front→back flip on connect.
       if (!isFrontCameraRef.current && isVideoEnabledRef.current) {
         try {
-          const devices = await Room.getLocalDevices('videoinput');
-          let backDevice = devices.find(d =>
-            d.label.toLowerCase().includes('back') ||
-            d.label.toLowerCase().includes('rear') ||
-            d.label.toLowerCase().includes('environment')
+          const devices = await Room.getLocalDevices("videoinput");
+          let backDevice = devices.find(
+            (d) =>
+              d.label.toLowerCase().includes("back") ||
+              d.label.toLowerCase().includes("rear") ||
+              d.label.toLowerCase().includes("environment"),
           );
           if (!backDevice && devices.length >= 2) {
-            backDevice = devices.find(d =>
-              !d.label.toLowerCase().includes('front')
-            );
+            backDevice = devices.find((d) => !d.label.toLowerCase().includes("front"));
           }
           if (backDevice) {
-            await newRoom.switchActiveDevice('videoinput', backDevice.deviceId, /* exact */ false);
+            await newRoom.switchActiveDevice("videoinput", backDevice.deviceId, /* exact */ false);
           }
         } catch (err) {
-          console.warn('Could not pre-select back camera on connect:', err);
+          console.warn("Could not pre-select back camera on connect:", err);
         }
       }
 
       // Enable camera and microphone based on current state (use ref for latest value)
       await newRoom.localParticipant.setCameraEnabled(isVideoEnabledRef.current);
       await newRoom.localParticipant.setMicrophoneEnabled(isAudioEnabled);
-
     } catch (err: any) {
-      console.error('Error connecting to LiveKit:', err);
-      setError(err.message || 'Failed to connect to Eura');
-      setConnectionStatus('error');
+      console.error("Error connecting to LiveKit:", err);
+      setError(err.message || "Failed to connect to Eura");
+      setConnectionStatus("error");
     } finally {
       isConnectingRef.current = false;
     }
@@ -658,18 +692,18 @@ export function useLiveKit(): UseLiveKitReturn {
   // Reconnect LiveKit after iOS backgrounding
   useEffect(() => {
     const appStateRef = { current: AppState.currentState };
-    const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
-      if (appStateRef.current.match(/inactive|background/) && nextState === 'active') {
+    const subscription = AppState.addEventListener("change", (nextState: AppStateStatus) => {
+      if (appStateRef.current.match(/inactive|background/) && nextState === "active") {
         const currentRoom = roomRef.current;
         if (currentRoom && currentRoom.state === ConnectionState.Disconnected) {
-          console.log('[LiveKit] Room disconnected while backgrounded — will auto-reconnect');
-          setConnectionStatus('connecting');
+          console.log("[LiveKit] Room disconnected while backgrounded — will auto-reconnect");
+          setConnectionStatus("connecting");
           // Re-start audio session (iOS kills it on background)
           AudioSession.startAudioSession().catch(() => {});
           // Use the existing connect flow which fetches a fresh token
           connect().catch(() => {
-            setConnectionStatus('error');
-            setError('Connection lost while in background. Tap to reconnect.');
+            setConnectionStatus("error");
+            setError("Connection lost while in background. Tap to reconnect.");
           });
         }
       }
@@ -690,10 +724,10 @@ export function useLiveKit(): UseLiveKitReturn {
       outfitLoadingTimeoutRef.current = null;
     }
     await AudioSession.stopAudioSession();
-    setConnectionStatus('disconnected');
-    setAgentState('idle');
-    setAgentTranscript('');
-    setUserTranscript('');
+    setConnectionStatus("disconnected");
+    setAgentState("idle");
+    setAgentTranscript("");
+    setUserTranscript("");
     setIsOutfitLoading(false);
     setIsAutoMode(false);
     setAutoCapturedItems([]);
@@ -717,7 +751,7 @@ export function useLiveKit(): UseLiveKitReturn {
     try {
       await room.localParticipant.setCameraEnabled(newEnabled);
     } catch (err) {
-      console.error('Error toggling camera:', err);
+      console.error("Error toggling camera:", err);
       setIsVideoEnabled(previous);
       isVideoEnabledRef.current = previous;
     }
@@ -732,14 +766,14 @@ export function useLiveKit(): UseLiveKitReturn {
       try {
         room.localParticipant.publishData(
           new TextEncoder().encode(JSON.stringify({ muted: !newEnabled })),
-          { reliable: true, topic: 'mic_muted' }
+          { reliable: true, topic: "mic_muted" },
         );
       } catch (err) {
-        console.warn('Failed to publish mic mute state:', err);
+        console.warn("Failed to publish mic mute state:", err);
       }
     } else {
       // Pre-set state before connecting
-      setIsAudioEnabled(prev => !prev);
+      setIsAudioEnabled((prev) => !prev);
     }
   }, [room, isAudioEnabled]);
 
@@ -756,17 +790,18 @@ export function useLiveKit(): UseLiveKitReturn {
 
     try {
       // Query local devices and switch to the opposite camera.
-      const devices = await Room.getLocalDevices('videoinput');
-      const targetFacing = newFacing ? 'front' : 'back';
+      const devices = await Room.getLocalDevices("videoinput");
+      const targetFacing = newFacing ? "front" : "back";
 
-      let targetDevice = devices.find(device =>
-        device.label.toLowerCase().includes(targetFacing)
+      let targetDevice = devices.find((device) =>
+        device.label.toLowerCase().includes(targetFacing),
       );
 
-      if (!targetDevice && targetFacing === 'back') {
-        targetDevice = devices.find(device =>
-          device.label.toLowerCase().includes('rear') ||
-          device.label.toLowerCase().includes('environment')
+      if (!targetDevice && targetFacing === "back") {
+        targetDevice = devices.find(
+          (device) =>
+            device.label.toLowerCase().includes("rear") ||
+            device.label.toLowerCase().includes("environment"),
         );
       }
 
@@ -774,19 +809,19 @@ export function useLiveKit(): UseLiveKitReturn {
         const currentDevice = await room.localParticipant
           .getTrackPublication(Track.Source.Camera)
           ?.videoTrack?.getDeviceId();
-        targetDevice = devices.find(d => d.deviceId !== currentDevice);
+        targetDevice = devices.find((d) => d.deviceId !== currentDevice);
       }
 
       if (!targetDevice) {
-        console.warn('No alternate camera device found');
+        console.warn("No alternate camera device found");
         setIsFrontCamera(!newFacing);
         isFrontCameraRef.current = !newFacing;
         return;
       }
 
-      await room.switchActiveDevice('videoinput', targetDevice.deviceId);
+      await room.switchActiveDevice("videoinput", targetDevice.deviceId);
     } catch (err) {
-      console.error('Error flipping camera:', err);
+      console.error("Error flipping camera:", err);
       // Revert local state if switch fails while connected.
       setIsFrontCamera(!newFacing);
       isFrontCameraRef.current = !newFacing;
@@ -816,17 +851,19 @@ export function useLiveKit(): UseLiveKitReturn {
   }, []);
 
   const isAutoModeRef = useRef(false);
-  useEffect(() => { isAutoModeRef.current = isAutoMode; }, [isAutoMode]);
+  useEffect(() => {
+    isAutoModeRef.current = isAutoMode;
+  }, [isAutoMode]);
 
-  const toggleAutoMode = useCallback((): 'not_connected' | 'not_ready' | 'toggled' => {
+  const toggleAutoMode = useCallback((): "not_connected" | "not_ready" | "toggled" => {
     const currentRoom = roomRef.current;
     if (!currentRoom || currentRoom.state !== ConnectionState.Connected) {
-      console.warn('Cannot toggle auto mode: room not connected');
-      return 'not_connected';
+      console.warn("Cannot toggle auto mode: room not connected");
+      return "not_connected";
     }
     if (!isAgentReadyRef.current) {
-      console.warn('Cannot toggle auto mode: agent not yet ready');
-      return 'not_ready';
+      console.warn("Cannot toggle auto mode: agent not yet ready");
+      return "not_ready";
     }
 
     const newEnabled = !isAutoModeRef.current;
@@ -837,14 +874,13 @@ export function useLiveKit(): UseLiveKitReturn {
       preResolvedRef.current.clear();
     }
     const payload = JSON.stringify({ enabled: newEnabled });
-    currentRoom.localParticipant.publishData(
-      new TextEncoder().encode(payload),
-      { reliable: true, topic: 'auto_mode' }
-    );
-    console.log(`[AutoMode] Toggled: ${newEnabled ? 'ON' : 'OFF'}`);
-    return 'toggled';
+    currentRoom.localParticipant.publishData(new TextEncoder().encode(payload), {
+      reliable: true,
+      topic: "auto_mode",
+    });
+    console.log(`[AutoMode] Toggled: ${newEnabled ? "ON" : "OFF"}`);
+    return "toggled";
   }, []);
-
 
   return {
     connectionStatus,

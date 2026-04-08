@@ -3,8 +3,8 @@
  * Handles real-time video/audio communication with the AI fashion stylist
  */
 
-import { API_BASE_URL } from '../api/config';
-import { ensureValidToken } from '../api/auth.service';
+import { API_BASE_URL } from "../api/config";
+import { ensureValidToken } from "../api/auth.service";
 
 export interface LiveKitTokenResponse {
   token: string;
@@ -19,16 +19,16 @@ export interface LiveKitTokenResponse {
 export async function getLiveKitToken(): Promise<LiveKitTokenResponse> {
   // Ensure we have a valid token, refresh if needed
   const accessToken = await ensureValidToken();
-  
+
   if (!accessToken) {
-    throw new Error('Not authenticated. Please log in again.');
+    throw new Error("Not authenticated. Please log in again.");
   }
-  
+
   const response = await fetch(`${API_BASE_URL}/livekit/token`, {
-    method: 'POST',
+    method: "POST",
     headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
     },
     body: JSON.stringify({
       roomName: `mira-session-${Date.now()}`,

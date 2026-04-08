@@ -17,13 +17,12 @@ Scenarios:
 10. Mart bookmarks: add, list, remove, limit enforcement
 """
 
-import sys
-from pathlib import Path
-from unittest.mock import patch, MagicMock
-from datetime import datetime, timezone, timedelta
-import uuid
-import io
 import struct
+import sys
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -46,36 +45,38 @@ _NOW = datetime.now(timezone.utc)
 # Image helpers
 # ---------------------------------------------------------------------------
 
+
 def _make_jpeg(width: int = 200, height: int = 200, size_bytes: int = 1000) -> bytes:
     """Build a minimal valid JPEG for upload tests."""
     # JPEG: SOI + APP0 marker + padding + EOI
-    soi = b'\xFF\xD8'
-    app0 = b'\xFF\xE0' + struct.pack('>H', 16) + b'JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00'
-    eoi = b'\xFF\xD9'
+    soi = b"\xff\xd8"
+    app0 = b"\xff\xe0" + struct.pack(">H", 16) + b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+    eoi = b"\xff\xd9"
     body = soi + app0
     # Pad to desired size
     pad_needed = max(0, size_bytes - len(body) - len(eoi))
     # Use comment markers for padding (0xFFFE)
     while pad_needed > 0:
         chunk = min(pad_needed, 65533)
-        body += b'\xFF\xFE' + struct.pack('>H', chunk + 2) + b'\x00' * chunk
-        pad_needed -= (chunk + 4)
+        body += b"\xff\xfe" + struct.pack(">H", chunk + 2) + b"\x00" * chunk
+        pad_needed -= chunk + 4
     return body + eoi
 
 
 def _make_png(width: int = 200, height: int = 200) -> bytes:
     """Build minimal PNG header bytes (enough to pass magic byte check)."""
-    return b'\x89PNG\r\n\x1a\n' + b'\x00' * 200
+    return b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
 
 
 def _not_an_image() -> bytes:
     """Random bytes that are NOT a valid image."""
-    return b'\x00\x01\x02\x03THISISNOTANIMAGE' + b'\xAB' * 200
+    return b"\x00\x01\x02\x03THISISNOTANIMAGE" + b"\xab" * 200
 
 
 # ---------------------------------------------------------------------------
 # DB item factory
 # ---------------------------------------------------------------------------
+
 
 def _make_db_item(item_id=None, user_id=_USER_ID, **overrides):
     """Build a realistic DB item dict."""
@@ -150,6 +151,7 @@ def _make_mock_db(items=None):
 # Fixtures
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture()
 def closet_client():
     """TestClient wired to closet routes with mocked DB."""
@@ -162,8 +164,7 @@ def closet_client():
 
     mock_db, items = _make_mock_db()
 
-    with patch("api.routes.closet.db", mock_db), \
-         patch("api.routes.closet.bump_closet_version"):
+    with patch("api.routes.closet.db", mock_db), patch("api.routes.closet.bump_closet_version"):
         with TestClient(app) as c:
             yield c, mock_db, items
 
@@ -187,8 +188,7 @@ def mart_client():
     mock_db.remove_mart_bookmark.return_value = True
     mock_db.count_mart_bookmarks.return_value = 0
 
-    with patch("api.routes.mart.db", mock_db), \
-         patch("api.routes.mart.get_closet_version", return_value=1):
+    with patch("api.routes.mart.db", mock_db), patch("api.routes.mart.get_closet_version", return_value=1):
         with TestClient(app) as c:
             yield c, mock_db
 
@@ -198,6 +198,7 @@ def mart_client():
 # ===========================================================================
 # Scenario 1: Closet listing, filtering, pagination
 # ===========================================================================
+
 
 class TestClosetListing:
     """User opens closet → sees items → filters by category → paginates."""
@@ -218,8 +219,7 @@ class TestClosetListing:
             assert "imageUrl" in items[0] or "id" in items[0]
             # Verify no snake_case leakage in public fields
             for key in items[0]:
-                assert "_" not in key or key.startswith("_"), \
-                    f"Snake_case key '{key}' leaked to response"
+                assert "_" not in key or key.startswith("_"), f"Snake_case key '{key}' leaked to response"
 
     def test_filter_by_category_maps_frontend_name(self, closet_client):
         c, db, _ = closet_client
@@ -254,6 +254,7 @@ class TestClosetListing:
 # ===========================================================================
 # Scenario 2: Tag lifecycle
 # ===========================================================================
+
 
 class TestTagLifecycle:
     """User adds tags to items → filters by tags → removes tags."""
@@ -316,6 +317,7 @@ class TestTagLifecycle:
 # Scenario 3: Tag validation
 # ===========================================================================
 
+
 class TestTagValidation:
     """Tags must be 1-32 alphanumeric/space/hyphen characters."""
 
@@ -366,12 +368,14 @@ class TestTagValidation:
 # Scenario 4: Image validation (base64 path)
 # ===========================================================================
 
+
 class TestImageValidation:
     """Validates image uploads reject non-images and oversized files."""
 
     def test_rejects_non_image_bytes_base64(self, closet_client):
         """Non-image bytes should be rejected even via base64 path."""
         import base64
+
         c, db, _ = closet_client
         bad_b64 = base64.b64encode(_not_an_image()).decode()
         resp = c.post("/closet/items/analyze", json={"image": bad_b64})
@@ -392,6 +396,7 @@ class TestImageValidation:
 # ===========================================================================
 # Scenario 5: Image caching headers
 # ===========================================================================
+
 
 class TestImageCaching:
     """GET /closet/items/{id}/image returns proper cache headers."""
@@ -418,6 +423,7 @@ class TestImageCaching:
 # ===========================================================================
 # Scenario 6: Lifecycle transitions
 # ===========================================================================
+
 
 class TestLifecycleTransitions:
     """User archives item → resurfaces it → tries invalid transition."""
@@ -455,13 +461,13 @@ class TestLifecycleTransitions:
 # Scenario 7: Outcome feedback and scoring
 # ===========================================================================
 
+
 class TestOutcomeFeedback:
     """User records wore/rejected outcomes → scores adjust accordingly."""
 
     def test_outcome_scores_wore_gives_positive_boost(self):
         """Items from 'wore' outfits should get positive adjustments."""
         import math
-        from services.storage.closet_db import ClosetDatabase
 
         # Simulate the scoring logic directly
         half_life = 7.0
@@ -472,6 +478,7 @@ class TestOutcomeFeedback:
     def test_outcome_scores_rejected_gives_penalty(self):
         """Items from 'rejected' outfits should get negative adjustments."""
         import math
+
         half_life = 7.0
         decay = math.exp(-math.log(2) * 0 / half_life)
         expected = -0.08 * decay
@@ -480,6 +487,7 @@ class TestOutcomeFeedback:
     def test_outcome_scores_decay_after_7_days(self):
         """After 7 days (one half-life), score should be halved."""
         import math
+
         half_life = 7.0
         decay = math.exp(-math.log(2) * 7 / half_life)
         assert decay == pytest.approx(0.5, abs=0.01)
@@ -489,6 +497,7 @@ class TestOutcomeFeedback:
         """Scores should never exceed [-0.08, 0.05] range."""
         # Even with multiple 'wore' outcomes, max is 0.05
         import math
+
         half_life = 7.0
         total = sum(0.05 * math.exp(-math.log(2) * d / half_life) for d in range(5))
         clamped = max(-0.08, min(0.05, total))
@@ -497,24 +506,27 @@ class TestOutcomeFeedback:
     def test_insert_outcome_schema_validation(self):
         """OutcomeRequest only accepts valid outcome values."""
         from api.schemas import OutcomeRequest
+
         # Valid
-        for outcome in ('wore', 'saved', 'rejected', 'tweaked'):
+        for outcome in ("wore", "saved", "rejected", "tweaked"):
             req = OutcomeRequest(outcome=outcome)
             assert req.outcome == outcome
         # Invalid
         with pytest.raises(Exception):
-            OutcomeRequest(outcome='loved_it')
+            OutcomeRequest(outcome="loved_it")
 
 
 # ===========================================================================
 # Scenario 8: Seasonal suggestions
 # ===========================================================================
 
+
 class TestSeasonalSuggestions:
     """Seasonal rotation correctly identifies items to archive/surface."""
 
     def test_archives_winter_items_in_summer(self):
         from methods.closet_analysis import get_seasonal_suggestions
+
         db = MagicMock()
         db.get_user_items.return_value = [
             _make_db_item(name="Wool Coat", season="winter", lifecycle_state="ACTIVE"),
@@ -529,6 +541,7 @@ class TestSeasonalSuggestions:
 
     def test_surfaces_archived_summer_items_in_summer(self):
         from methods.closet_analysis import get_seasonal_suggestions
+
         db = MagicMock()
         db.get_user_items.return_value = [
             _make_db_item(name="Swim Trunks", season="summer", lifecycle_state="ARCHIVED"),
@@ -540,6 +553,7 @@ class TestSeasonalSuggestions:
     def test_does_not_suggest_all_season_items(self):
         """Items without a specific season shouldn't be suggested for archiving."""
         from methods.closet_analysis import get_seasonal_suggestions
+
         db = MagicMock()
         db.get_user_items.return_value = [
             _make_db_item(name="Black Jeans", season="", lifecycle_state="ACTIVE"),
@@ -550,6 +564,7 @@ class TestSeasonalSuggestions:
     def test_warmth_based_archiving(self):
         """High warmth items should be archived in summer."""
         from methods.closet_analysis import get_seasonal_suggestions
+
         db = MagicMock()
         db.get_user_items.return_value = [
             _make_db_item(
@@ -565,6 +580,7 @@ class TestSeasonalSuggestions:
 
     def test_empty_closet_returns_no_suggestions(self):
         from methods.closet_analysis import get_seasonal_suggestions
+
         db = MagicMock()
         db.get_user_items.return_value = []
         result = get_seasonal_suggestions(_USER_ID, db, current_season="fall")
@@ -575,6 +591,7 @@ class TestSeasonalSuggestions:
 # ===========================================================================
 # Scenario 9: Cross-user isolation
 # ===========================================================================
+
 
 class TestCrossUserIsolation:
     """Verify user_id scoping prevents cross-user data access."""
@@ -617,8 +634,7 @@ class TestCrossUserIsolation:
 
         # Verify the DELETE SQL includes user_id scoping
         delete_calls = [
-            call for call in mock_cursor.execute.call_args_list
-            if "DELETE" in str(call) and "closet_items" in str(call)
+            call for call in mock_cursor.execute.call_args_list if "DELETE" in str(call) and "closet_items" in str(call)
         ]
         assert len(delete_calls) > 0, "No DELETE FROM closet_items SQL was executed"
         # The user_id should be in the SQL params (second arg of execute)
@@ -649,24 +665,29 @@ class TestCrossUserIsolation:
 # Scenario 10: Vibe embedding similarity
 # ===========================================================================
 
+
 class TestVibeEmbeddingSimilarity:
     """Vibe matching via embeddings handles edge cases."""
 
     def test_identical_vibes_return_1(self):
         from methods.generation import vibe_embedding_similarity
+
         assert vibe_embedding_similarity("minimalist", "minimalist") == 1.0
 
     def test_identical_vibes_case_insensitive(self):
         from methods.generation import vibe_embedding_similarity
+
         assert vibe_embedding_similarity("Minimalist", "MINIMALIST") == 1.0
 
     def test_identical_vibes_whitespace_stripped(self):
         from methods.generation import vibe_embedding_similarity
+
         assert vibe_embedding_similarity("  minimalist  ", "minimalist") == 1.0
 
     def test_different_vibes_returns_zero_without_model(self):
         """Non-identical vibes return 0.0 when embedding model is unavailable."""
         from methods.generation import vibe_embedding_similarity
+
         with patch("methods.generation.vibes._get_vibe_embeddings", return_value=None):
             result = vibe_embedding_similarity("preppy", "sporty")
             assert result == 0.0
@@ -674,6 +695,7 @@ class TestVibeEmbeddingSimilarity:
     def test_fallback_returns_zero_when_embeddings_unavailable(self):
         """When embedding model fails to load, should return 0.0 not crash."""
         from methods.generation import vibe_embedding_similarity
+
         with patch("methods.generation.vibes._get_vibe_embeddings", return_value=None):
             result = vibe_embedding_similarity("bohemian", "streetwear")
             assert result == 0.0
@@ -683,43 +705,53 @@ class TestVibeEmbeddingSimilarity:
 # Scenario 11: Price parsing (reverse search)
 # ===========================================================================
 
+
 class TestPriceParsing:
     """International price formats are parsed correctly."""
 
     def test_usd_format(self):
         from methods.reverse_search import ReverseSearchService
+
         assert ReverseSearchService._parse_price("$29.99") == 29.99
 
     def test_euro_format(self):
         from methods.reverse_search import ReverseSearchService
+
         assert ReverseSearchService._parse_price("29,99 €") == 29.99
 
     def test_european_thousands(self):
         from methods.reverse_search import ReverseSearchService
+
         assert ReverseSearchService._parse_price("1.234,56 €") == 1234.56
 
     def test_us_thousands(self):
         from methods.reverse_search import ReverseSearchService
+
         assert ReverseSearchService._parse_price("$1,234.56") == 1234.56
 
     def test_empty_string_returns_none(self):
         from methods.reverse_search import ReverseSearchService
+
         assert ReverseSearchService._parse_price("") is None
 
     def test_none_returns_none(self):
         from methods.reverse_search import ReverseSearchService
+
         assert ReverseSearchService._parse_price(None) is None
 
     def test_no_digits_returns_none(self):
         from methods.reverse_search import ReverseSearchService
+
         assert ReverseSearchService._parse_price("Free") is None
 
     def test_cents_only(self):
         from methods.reverse_search import ReverseSearchService
+
         assert ReverseSearchService._parse_price("$0.99") == 0.99
 
     def test_leading_dot(self):
         from methods.reverse_search import ReverseSearchService
+
         assert ReverseSearchService._parse_price(".99") == 0.99
 
 
@@ -727,28 +759,33 @@ class TestPriceParsing:
 # Scenario 12: Color perceptual similarity
 # ===========================================================================
 
+
 class TestColorPerceptualSimilarity:
     """Color utility functions handle edge cases."""
 
     def test_same_color_returns_high_similarity(self):
         from services.styling_profile.color_utils import color_perceptual_similarity
+
         score = color_perceptual_similarity("navy", "navy")
         assert isinstance(score, float)
         assert score >= 0.9  # Same color should be very similar
 
     def test_similar_colors_score_higher_than_opposite(self):
         from services.styling_profile.color_utils import colors_similar
+
         # Navy and blue should be similar
         assert colors_similar("navy", "blue") is True
 
     def test_unknown_color_does_not_crash(self):
         from services.styling_profile.color_utils import color_perceptual_similarity
+
         # Should handle unknown colors gracefully
         score = color_perceptual_similarity("xyzabc", "navy")
         assert isinstance(score, float)
 
     def test_neutral_similarity(self):
         from services.styling_profile.color_utils import color_perceptual_similarity
+
         for color in ["red", "blue", "green"]:
             score = color_perceptual_similarity("white", color)
             assert isinstance(score, float)
@@ -758,6 +795,7 @@ class TestColorPerceptualSimilarity:
 # ===========================================================================
 # Scenario 13: API response contract enforcement
 # ===========================================================================
+
 
 class TestApiResponseContract:
     """Every endpoint must return {success, data} envelope."""
@@ -789,6 +827,7 @@ class TestApiResponseContract:
 # ===========================================================================
 # Scenario 14: Concurrent-safe data (tag deduplication)
 # ===========================================================================
+
 
 class TestTagDeduplication:
     """Adding the same tag twice should be idempotent."""
