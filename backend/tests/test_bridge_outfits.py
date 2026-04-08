@@ -102,8 +102,13 @@ import pytest
 try:
     db = ClosetDatabase()
     with db.get_connection() as _conn:
-        _conn.cursor().execute("SELECT 1")
-    _DB_AVAILABLE = True
+        cursor = _conn.cursor()
+        # Verify mock closet data exists — not just that Postgres is reachable
+        cursor.execute(
+            "SELECT COUNT(*) FROM closet_items WHERE user_id = %s",
+            (MOCK_CLOSET_USER_ID,),
+        )
+        _DB_AVAILABLE = cursor.fetchone()["count"] > 0
 except Exception:
     db = None
     _DB_AVAILABLE = False
