@@ -281,7 +281,10 @@ class TestCallbackState:
 class TestConnect:
     def test_connect_missing_signing_key_returns_503(self, client):
         """Empty JWT_SECRET_KEY should return 503, not unhandled 500."""
+        mock_oauth = MagicMock()
+        mock_oauth.get_authorization_url.return_value = ("https://auth.example.com", "state123")
         with (
+            patch("api.routes.pinterest.get_pinterest_oauth", return_value=mock_oauth),
             patch("api.routes.pinterest._sign_oauth_state", side_effect=RuntimeError("JWT_SECRET_KEY is not set")),
             patch("api.routes.pinterest.is_pinterest_configured", return_value=True),
         ):
