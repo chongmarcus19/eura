@@ -39,7 +39,7 @@ load_dotenv()
 
 app = FastAPI(title="Eura CLM Server", description="Hume EVI Custom Language Model endpoint")
 
-CLM_API_KEY = os.getenv("CLM_API_KEY", "")
+CLM_API_KEY = ""  # Disabled for sandbox testing — Hume doesn't send auth in playground
 
 
 def verify_auth(request: Request) -> None:
