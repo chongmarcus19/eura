@@ -13,7 +13,7 @@ Pod::Spec.new do |s|
   s.static_framework = true
 
   s.dependency 'ExpoModulesCore'
-  s.dependency 'Hume', '0.0.1-beta5'
+  s.dependency 'Hume', '0.0.1-beta8'
 
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
