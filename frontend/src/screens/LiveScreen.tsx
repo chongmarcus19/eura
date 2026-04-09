@@ -138,10 +138,8 @@ export function LiveScreen() {
   const [isVideoEnabled, setIsVideoEnabled] = useState(true);
   const [isFrontCamera, setIsFrontCamera] = useState(true);
   const audioLevel = 0; // TODO: derive from Hume emotion data or audio module
-  const fitPreferencePrompt = null; // TODO: re-implement if needed
-  const dismissFitPreference = () => {};
-  const room = null; // Removed — LiveKit room no longer exists
-  const localParticipant = null;
+  const [fitPreferencePrompt] = useState<{ options: { value: string; label: string; description: string }[] } | null>(null); // TODO: re-implement if needed
+  const dismissFitPreference = useCallback(() => {}, []);
 
   // Connect both voice + sidecar together
   const connect = useCallback(async () => {
@@ -362,7 +360,7 @@ export function LiveScreen() {
         isCapturingRef.current = false;
       });
     }
-  }, [addMode.canCapture, connectionStatus, room, flashOpacity]);
+  }, [addMode.canCapture, connectionStatus, flashOpacity]);
 
   const handleCommitPhotos = useCallback(() => { addMode.commitPhotos(); }, [addMode.commitPhotos]);
 
@@ -384,7 +382,7 @@ export function LiveScreen() {
       photosData.length === 1 ? 'What do you think of this?' : `What do you think of these ${photosData.length} items?`,
       attachments,
     );
-  }, [addMode.getPhotosBase64, interactionMode, connectionStatus, room, isVideoEnabled, startNewConversation, sendChatMessage, setChatError]);
+  }, [addMode.getPhotosBase64, interactionMode, connectionStatus, isVideoEnabled, startNewConversation, sendChatMessage, setChatError]);
 
   // --- Mode switching ---
   const switchToTextMode = useCallback(async () => {

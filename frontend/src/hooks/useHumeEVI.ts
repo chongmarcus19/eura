@@ -67,7 +67,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
 
       case 'audio_output':
         setAgentState('speaking');
-        await NativeAudio.enqueueAudio(message.data);
+        if (message.data) await NativeAudio.enqueueAudio(message.data);
         break;
 
       case 'user_message':
@@ -150,7 +150,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
 
       chatSocket.on('message', handleIncomingMessage);
 
-      chatSocket.on('error', (err) => {
+      chatSocket.on('error', (err: any) => {
         console.error('[HumeEVI] WebSocket error:', err);
         setError('Connection error');
         setConnectionStatus('error');
