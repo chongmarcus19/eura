@@ -62,7 +62,6 @@ export default {
       favicon: "./assets/favicon.png"
     },
     plugins: [
-      "./modules/audio",
       "expo-camera",
       "expo-av",
       "expo-web-browser",
