@@ -4,13 +4,15 @@
  * Manages the Hume EVI WebSocket connection for STT/TTS.
  * Audio is handled by the native Audio module (modules/audio).
  *
+ * Uses the raw Hume EVI WebSocket API (not the Node.js SDK) because
+ * the `hume` npm package depends on `ws` which requires Node's `stream`.
+ *
  * This hook ONLY handles voice. Structured data (outfits, auto-capture)
  * flows through useEuraSidecar.
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
-import { HumeClient, type Hume } from 'hume';
 import NativeAudio, { type AudioEventPayload } from '../../modules/audio';
 import { ensureValidToken } from '../services/api/auth.service';
 import { API_BASE_URL } from '../services/api/config';
@@ -18,8 +20,9 @@ import { API_BASE_URL } from '../services/api/config';
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 export type AgentState = 'idle' | 'listening' | 'thinking' | 'speaking';
 
-// Hume config — in production, fetch access token from backend instead of using API key
+const HUME_API_KEY = process.env.EXPO_PUBLIC_HUME_API_KEY || '';
 const HUME_CONFIG_ID = process.env.EXPO_PUBLIC_HUME_CONFIG_ID || '';
+const HUME_EVI_WS_URL = 'wss://api.hume.ai/v0/evi/chat';
 
 interface UseHumeEVIReturn {
   connectionStatus: ConnectionStatus;
@@ -54,10 +57,19 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const [chatId, setChatId] = useState<string | null>(null);
   const [chatGroupId, setChatGroupId] = useState<string | null>(null);
 
-  const chatSocketRef = useRef<Hume.empathicVoice.chat.ChatSocket | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
   const isConnectingRef = useRef(false);
+  const audioListenerRef = useRef<ReturnType<typeof NativeAudio.addListener> | null>(null);
+  const errorListenerRef = useRef<ReturnType<typeof NativeAudio.addListener> | null>(null);
 
-  const handleIncomingMessage = useCallback(async (message: Hume.empathicVoice.SubscribeEvent) => {
+  const handleIncomingMessage = useCallback(async (data: string) => {
+    let message: any;
+    try {
+      message = JSON.parse(data);
+    } catch {
+      return;
+    }
+
     switch (message.type) {
       case 'chat_metadata':
         setChatId(message.chat_id ?? null);
@@ -76,7 +88,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
           setUserTranscript(message.message.content);
         }
         // Extract emotion scores from prosody
-        const prosody = (message as any).models?.prosody?.scores;
+        const prosody = message.models?.prosody?.scores;
         if (prosody) {
           setUserEmotions(prosody);
         }
@@ -98,7 +110,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
 
       case 'error':
         console.error('[HumeEVI] Error:', message);
-        setError((message as any).message || 'Unknown EVI error');
+        setError(message.message || 'Unknown EVI error');
         break;
 
       default:
@@ -113,65 +125,65 @@ export function useHumeEVI(): UseHumeEVIReturn {
     setError(null);
 
     try {
-      // Get mic permissions
       const hasPermission = await NativeAudio.getPermissions();
       if (!hasPermission) {
         throw new Error('Microphone permission denied');
       }
 
-      // In production, fetch access token from our backend instead of using API key
-      // For now, use API key directly (dev only)
-      const hume = new HumeClient({
-        apiKey: process.env.EXPO_PUBLIC_HUME_API_KEY || '',
-      });
+      // Build WebSocket URL with API key and config
+      const wsUrl = `${HUME_EVI_WS_URL}?api_key=${HUME_API_KEY}&config_id=${HUME_CONFIG_ID}`;
+      const ws = new WebSocket(wsUrl);
 
-      const chatSocket = hume.empathicVoice.chat.connect({
-        configId: HUME_CONFIG_ID,
-      });
-
-      chatSocket.on('open', async () => {
+      ws.onopen = async () => {
         console.log('[HumeEVI] Connected');
         setConnectionStatus('connected');
 
-        // Start recording
         await NativeAudio.startRecording();
 
         // Configure audio format
         if (NativeAudio.isLinear16PCM) {
-          chatSocket.sendSessionSettings({
+          ws.send(JSON.stringify({
+            type: 'session_settings',
             audio: {
               encoding: 'linear16',
               channels: 1,
-              sampleRate: NativeAudio.sampleRate,
+              sample_rate: NativeAudio.sampleRate,
             },
-          });
+          }));
         }
-      });
+      };
 
-      chatSocket.on('message', handleIncomingMessage);
+      ws.onmessage = (event) => {
+        if (typeof event.data === 'string') {
+          handleIncomingMessage(event.data);
+        }
+      };
 
-      chatSocket.on('error', (err: any) => {
+      ws.onerror = (err: any) => {
         console.error('[HumeEVI] WebSocket error:', err);
         setError('Connection error');
         setConnectionStatus('error');
-      });
+      };
 
-      chatSocket.on('close', () => {
+      ws.onclose = () => {
         console.log('[HumeEVI] Disconnected');
         setConnectionStatus('disconnected');
         setAgentState('idle');
-      });
+      };
 
-      chatSocketRef.current = chatSocket;
+      wsRef.current = ws;
 
       // Stream mic audio to Hume
-      NativeAudio.addListener('onAudioInput', ({ base64EncodedAudio }: AudioEventPayload) => {
-        if (chatSocket.readyState === WebSocket.OPEN) {
-          chatSocket.sendAudioInput({ data: base64EncodedAudio });
+      audioListenerRef.current = NativeAudio.addListener('onAudioInput', ({ base64EncodedAudio }: AudioEventPayload) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({
+            type: 'audio_input',
+            data: base64EncodedAudio,
+          }));
         }
       });
 
-      NativeAudio.addListener('onError', ({ message }) => {
+      errorListenerRef.current = NativeAudio.addListener('onError', ({ message }: { message: string }) => {
         console.error('[HumeEVI] Audio error:', message);
       });
 
@@ -185,9 +197,14 @@ export function useHumeEVI(): UseHumeEVIReturn {
   }, [connectionStatus, handleIncomingMessage]);
 
   const disconnect = useCallback(async () => {
-    if (chatSocketRef.current) {
-      chatSocketRef.current.close();
-      chatSocketRef.current = null;
+    audioListenerRef.current?.remove();
+    audioListenerRef.current = null;
+    errorListenerRef.current?.remove();
+    errorListenerRef.current = null;
+
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
     }
     await NativeAudio.stopRecording().catch(() => {});
     await NativeAudio.stopPlayback().catch(() => {});
@@ -221,9 +238,11 @@ export function useHumeEVI(): UseHumeEVIReturn {
   // Cleanup on unmount
   useEffect(() => {
     return () => {
-      if (chatSocketRef.current) {
-        chatSocketRef.current.close();
-        chatSocketRef.current = null;
+      audioListenerRef.current?.remove();
+      errorListenerRef.current?.remove();
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
       }
       NativeAudio.stopRecording().catch(() => {});
       NativeAudio.stopPlayback().catch(() => {});
