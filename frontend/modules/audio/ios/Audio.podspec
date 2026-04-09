@@ -6,8 +6,7 @@ Pod::Spec.new do |s|
   s.author         = ''
   s.homepage       = 'https://hume.ai'
   s.platforms      = {
-    :ios => '16.0',
-    :tvos => '16.0'
+    :ios => '16.0'
   }
   s.source         = { git: '' }
   s.static_framework = true
@@ -17,6 +16,12 @@ Pod::Spec.new do |s|
 
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
+    'OTHER_SWIFT_FLAGS' => '$(inherited) -D HUME_IOS',
+  }
+
+  # Hume SDK gates all iOS types behind #if HUME_IOS
+  s.user_target_xcconfig = {
+    'OTHER_SWIFT_FLAGS' => '$(inherited) -D HUME_IOS',
   }
 
   s.source_files = "**/*.{h,m,mm,swift,hpp,cpp}"

@@ -75,10 +75,11 @@ export default {
         {
           ios: {
             newArchEnabled: true,
-            deploymentTarget: "15.1"
+            deploymentTarget: "16.0"
           }
         }
-      ]
+      ],
+      "./modules/audio/app.plugin.js"
     ],
     extra: {
       eas: {

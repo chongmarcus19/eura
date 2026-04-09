@@ -16,4 +16,19 @@ declare class AudioModule extends NativeModule<AudioModuleEvents> {
   getMicrophoneMode(): Promise<MicrophoneMode>;
 }
 
-export default requireNativeModule<AudioModule>('Audio');
+let _module: AudioModule | null = null;
+
+function getAudioModule(): AudioModule {
+  if (!_module) {
+    _module = requireNativeModule<AudioModule>('Audio');
+  }
+  return _module;
+}
+
+export default new Proxy({} as AudioModule, {
+  get(_, prop) {
+    const mod = getAudioModule();
+    const value = (mod as any)[prop];
+    return typeof value === 'function' ? value.bind(mod) : value;
+  },
+});
