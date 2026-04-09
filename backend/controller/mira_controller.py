@@ -32,6 +32,8 @@ from controller.image_processing import ImageProcessingMixin
 from controller.intent_classifier import classify_intents
 from controller.response_combiner import combine_responses
 from controller.response_formatter import format_error_response
+from controller.fsm_session import EuraState, FSMSession
+from controller.intent_to_state import INTENT_STATE_MAP
 from controller.session_state import SessionState
 
 # Import mixins
@@ -67,6 +69,9 @@ _HANDLER_TIMEOUTS = {
     "small_talk": 10,
     "schedule_outfit": 10,
     "check_schedule": 10,
+    "accessory_question": 10,
+    "scent_question": 10,
+    "grooming_question": 10,
 }  # Default for unlisted handlers (e.g. _handle_unclear_request): 15s
 
 
@@ -135,12 +140,40 @@ class MiraController(
         # User memory (persistent cross-session)
         self._memory_model = UserMemoryModel(db=self.db)
 
+        # FSM session (initialized lazily via init_fsm())
+        self.fsm: FSMSession | None = None
+
+        # Tier 1 memory cache (populated in Phase 3)
+        self._tier1_memory: dict | None = None
+
         session_preview = self.state.session_id[:8] if self.state.session_id else "unknown"
         logger.info(f"Initialized MiraController for user {user_id[:8]}... session {session_preview}...")
 
     # ============================================
     # PUBLIC API - Main Entry Points
     # ============================================
+
+    @property
+    def camera_active(self) -> bool:
+        """Single source of truth for Voice Mode vs Camera Mode.
+        Reads from FSMSession. Returns False (Voice Mode) when FSM not initialized."""
+        return self.fsm.camera_active if self.fsm else False
+
+    def init_fsm(self) -> FSMSession:
+        """Lazily creates FSMSession. Called by transport layer at session start."""
+        if self.fsm is None:
+            self.fsm = FSMSession(user_id=self.user_id)
+        return self.fsm
+
+    def set_camera(self, active: bool):
+        """Updates camera state on FSM (the single source of truth).
+        Voice Mode = False (default). Camera Mode = True."""
+        if self.fsm:
+            self.fsm.set_camera(active)
+
+    def get_fsm_state(self) -> str | None:
+        """Returns current FSM state name for transport layer to query."""
+        return self.fsm.state.value if self.fsm else None
 
     def set_frame(self, frame_bytes: bytes):
         """
@@ -152,7 +185,9 @@ class MiraController(
         """
         self.state.set_frame(frame_bytes)
 
-    async def process_user_request(self, user_input: str, return_full_result: bool = False) -> str:
+    async def process_user_request(
+        self, user_input: str, return_full_result: bool = False, cv_context: dict | None = None
+    ) -> str:
         """
         Main entry point for all text-based user requests.
         Handles single or multiple intents in one request.
@@ -160,6 +195,7 @@ class MiraController(
         Args:
             user_input: What the user said (from voice STT, text chat, etc.)
             return_full_result: If True, returns dict with 'response' and 'data' keys
+            cv_context: Optional CV pipeline result (from transport layer when camera active)
 
         Returns:
             Text response for TTS or display (or full dict if return_full_result=True)
@@ -186,6 +222,9 @@ class MiraController(
             logger.info("Session expired, clearing temporary state")
             self.state.clear_temporary_state()
             # Don't clear conversation history - keep context
+            # Reset FSM to IDLE on session timeout
+            if self.fsm and self.fsm.state != EuraState.ENDED:
+                self.fsm.transition(EuraState.IDLE)
 
         # Update activity timestamp
         self.state.touch()
@@ -222,6 +261,9 @@ class MiraController(
             logger.info(f"Flow {expired_flow.value} expired, resetting to IDLE")
             self.state.clear_flow()
             flow_was_expired = True
+            # Reset FSM to IDLE when conversation flow expires
+            if self.fsm and self.fsm.state != EuraState.ENDED:
+                self.fsm.transition(EuraState.IDLE)
 
         _req_perf_start = time.monotonic()
         try:
@@ -234,6 +276,17 @@ class MiraController(
                         pending_clarification=self.state.pending_clarification,
                         current_flow=self.state.current_flow.value,  # NEW: Pass flow state
                     )
+
+                # FSM state transition based on primary intent
+                if self.fsm and intents and intents[0]["intent"] not in ("clarification_response", "unclear"):
+                    target_state = INTENT_STATE_MAP.get(intents[0]["intent"])
+                    if target_state:
+                        self.fsm.transition(target_state)
+                    elif self.fsm.state not in (EuraState.IDLE, EuraState.ENDED):
+                        # Unmapped intent (general_chat, add_to_closet, etc.) while in
+                        # a coaching state — return to IDLE so the prompt doesn't report
+                        # a stale state like BUILDING_OUTFIT during casual conversation.
+                        self.fsm.transition(EuraState.IDLE)
 
                 # Handle clarification responses specially
                 if intents and intents[0]["intent"] == "clarification_response":
@@ -256,7 +309,10 @@ class MiraController(
 
                 # 2. Execute handlers in priority order
                 responses = []
-                execution_context = {}  # Pass data between handlers
+                execution_context = {
+                    "camera_active": self.camera_active,
+                    "fsm_state": self.fsm.state.value if self.fsm else "idle",
+                }  # Pass data between handlers
 
                 for intent_data in intents:
                     try:
@@ -301,6 +357,23 @@ class MiraController(
                     )
                 )
 
+                # 6. Log raw session turn + extract conversational entries (fire-and-forget)
+                asyncio.create_task(self._log_raw_session_turn(user_input, final_response))
+                try:
+                    from services.memory.conversational_entry_service import extract_and_save_entries
+
+                    asyncio.create_task(
+                        extract_and_save_entries(
+                            transcript=user_input,
+                            session_id=self.state.session_id,
+                            user_id=self.user_id,
+                            db=self.db,
+                            llm_client=self.llm_client,
+                        )
+                    )
+                except (ImportError, ModuleNotFoundError):
+                    pass  # Non-fatal if memory services not available
+
                 logger.info(f"Response: {final_response[:100]}...")
 
                 # Return full result with data if requested
@@ -334,6 +407,97 @@ class MiraController(
                     }
                 )
             )
+
+    # ============================================
+    # MEMORY SYSTEM (Phase 3)
+    # ============================================
+
+    async def _ensure_tier1_loaded(self):
+        """Lazy-loads Tier 1 memory on first call per session."""
+        if self._tier1_memory is None:
+            try:
+                from services.memory.session_memory import load_tier1_memory
+
+                self._tier1_memory = await load_tier1_memory(self.user_id, self.db)
+            except Exception as e:
+                logger.warning(f"Tier 1 memory load failed (non-fatal): {e}")
+                self._tier1_memory = {}
+
+    async def _log_raw_session_turn(self, user_input: str, response: str):
+        """Fire-and-forget. Logs every turn to raw_session_logs."""
+        try:
+            turn_number = len(self.state.conversation_history)
+            fsm_state = self.fsm.state.value if self.fsm else "unknown"
+            camera = self.camera_active
+            session_id = self.state.session_id
+            user_id = self.user_id
+            db = self.db
+
+            def _sync_log():
+                with db.get_connection() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute(
+                        """
+                        INSERT INTO raw_session_logs
+                        (session_id, user_id, turn_number, user_turn, eura_response,
+                         fsm_state, camera_active)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (session_id, user_id, turn_number, user_input, response, fsm_state, camera),
+                    )
+
+            await asyncio.to_thread(_sync_log)
+        except Exception as e:
+            logger.debug(f"Raw session log failed (non-fatal): {e}")
+
+    # ============================================
+    # COACHING CONTEXT (Phase 2)
+    # ============================================
+
+    async def _build_coaching_context(self, user_input: str = "", cv_context: dict | None = None) -> dict:
+        """Assemble full context dict for the coaching prompt.
+
+        This is the bridge between session state and the coaching prompt.
+        Tier 1 memory is loaded lazily on first call per session.
+        """
+        await self._ensure_tier1_loaded()
+        profile = self._get_cached_user_profile() or {}
+
+        return {
+            "camera_active": self.camera_active,
+            "occasion": self.fsm.occasion if self.fsm else None,
+            "weather": self.state.context.get("weather"),
+            "current_season": self.state.context.get("season", "unknown"),
+            "user_color_season": profile.get("color_palette", {}).get("season_type")
+            if isinstance(profile.get("color_palette"), dict)
+            else None,
+            "cv_output": (cv_context or {}).get("items", []),
+            "closet_matched": (cv_context or {}).get("closet_matches", []),
+            "cold_identified": (cv_context or {}).get("cold_identified", False),
+            "aesthetic_fingerprint": profile.get("style_dna", {}),
+            "color_palette": profile.get("color_palette", {}),
+            "gender_preference": profile.get("gender_preference"),
+            "items_mentioned_this_session": (
+                self.fsm.in_session_state.get("items_mentioned", []) if self.fsm else []
+            ),
+            "decisions_made": (
+                self.fsm.in_session_state.get("decisions_made", []) if self.fsm else []
+            ),
+            "open_questions": (
+                self.fsm.in_session_state.get("open_questions", []) if self.fsm else []
+            ),
+            # Phase 3 populates these via Tier 1 memory:
+            "wardrobe_knowledge": (self._tier1_memory or {}).get("wardrobe_knowledge", []),
+            "last_session_summary": (self._tier1_memory or {}).get("last_session_summary"),
+            "taste_ledger": (self._tier1_memory or {}).get(
+                "taste_ledger", profile.get("taste_preferences", {})
+            ),
+            "escalation_offered": list(self.fsm.escalation_offered) if self.fsm else [],
+            "escalation_declined": list(self.fsm.escalation_declined) if self.fsm else [],
+            "current_state": self.fsm.state.value if self.fsm else "idle",
+            "context_gaps": "None — you know enough for now",
+            "transcript": user_input,
+        }
 
     # ============================================
     # HANDLER ROUTING (Private)
@@ -373,6 +537,10 @@ class MiraController(
             "fashion_question": self._handle_fashion_question,
             "schedule_outfit": self._handle_schedule_outfit,
             "check_schedule": self._handle_check_schedule,
+            # Escalation layer intents — reuse existing handlers
+            "accessory_question": self._handle_fashion_question,
+            "scent_question": self._handle_fashion_question,
+            "grooming_question": self._handle_fashion_question,
         }
 
         handler = handlers.get(intent, self._handle_unclear_request)

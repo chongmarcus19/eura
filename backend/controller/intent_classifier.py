@@ -173,6 +173,28 @@ _REGEX_INTENTS = {
             re.compile(r"^(what|show).*(most versatile|most worn|least worn)\b", re.I),
         ],
     },
+    # === Escalation layer intents (coaching FSM) ===
+    # These use ^ or question-word prefixes to avoid firing on incidental mentions.
+    "accessory_question": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^(what|which|any)\b.*(watch|belt|jewelry|bracelet|necklace|ring|accessori)", re.I),
+        ],
+    },
+    "scent_question": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^(what|which|any|suggest|recommend)\b.*(cologne|perfume|fragrance|scent)", re.I),
+            re.compile(r"^(cologne|perfume|fragrance)\b", re.I),
+        ],
+    },
+    "grooming_question": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^(should i|how should i|any)\b.*(hair|grooming|tuck|sleeve|cuff)", re.I),
+            re.compile(r"^(tuck or untuck|sleeve roll|roll my sleeves)", re.I),
+        ],
+    },
 }
 
 
@@ -195,13 +217,23 @@ def _try_regex_fast_path(
 
     is_active_flow = current_flow and current_flow != "idle"
 
+    from controller.intent_to_state import MINI_ONLY_INTENTS
+
     for intent, config in _REGEX_INTENTS.items():
         # Skip idle-only patterns during active flows
         if is_active_flow and not config["flow_aware"]:
             continue
         for pattern in config["patterns"]:
             if pattern.search(text):
-                return [{"intent": intent, "params": {}, "priority": 1}]
+                return [
+                    {
+                        "intent": intent,
+                        "params": {},
+                        "priority": 1,
+                        "requires_research": intent in RESEARCH_INTENTS,
+                        "requires_4o": intent not in MINI_ONLY_INTENTS,
+                    }
+                ]
 
     return None
 
@@ -342,6 +374,9 @@ Available intents:
 - fashion_question: General fashion advice or knowledge questions NOT about their current outfit (e.g., "what colors match with navy?", "how do I style a leather jacket?", "what's business casual?", "tell me about denim jackets")
 - weather_check: User asks about weather for outfit planning (e.g., "what's the weather like?", "is it going to rain?", "do I need a jacket for the weather?")
 - celebrity_style: User wants to dress like a specific person (e.g., "dress me like SGA", "I want Rihanna's style", "what does Zendaya wear?")
+- accessory_question: User asks about accessories, watches, jewelry, belts for their outfit (e.g., "what watch should I wear with this?", "which belt?", "any jewelry suggestions?", "what bag goes with this?")
+- scent_question: User asks about fragrance, cologne, perfume, deodorant (e.g., "what cologne for a date?", "any fragrance suggestions?", "what perfume goes with this vibe?")
+- grooming_question: User asks about grooming, hair styling, or small detail finishing touches (e.g., "should I do something with my hair?", "any grooming tips?", "should I roll my sleeves?", "tuck or untuck?")
 - unclear: Cannot determine what user wants - LAST RESORT only
 
 For each intent found, extract relevant parameters:
@@ -390,6 +425,9 @@ IMPORTANT (general):
 - "the first one", "go back to option 2" -> select_previous with selection_index
 - suggest_improvements is for feedback on user's OWN photo/outfit, NOT for changing Eura's suggestions
 - "schedule this for Saturday", "save this outfit for tomorrow", "put this on my calendar" → schedule_outfit (NOT add_to_closet). add_to_closet is for adding NEW clothing items to the wardrobe. schedule_outfit is for booking an EXISTING generated outfit to a date.
+- "what watch should I wear", "which belt", "any jewelry" -> accessory_question (NOT fashion_question — this is about THEIR outfit, not general knowledge)
+- "cologne", "perfume", "fragrance", "scent" -> scent_question
+- "hair", "grooming", "tuck or untuck", "roll my sleeves" -> grooming_question
 - If multiple intents, order by logical execution priority (1 = first)
 - Extract all parameters mentioned in the request
 - For vague references like "that one", "it", note in params
@@ -453,6 +491,8 @@ User's message: "{user_input}" """
             return [{"intent": "unclear", "params": {}, "priority": 1}]
 
         # Ensure all required fields
+        from controller.intent_to_state import MINI_ONLY_INTENTS
+
         validated_intents = []
         for intent_data in intents:
             if not isinstance(intent_data, dict) or "intent" not in intent_data:
@@ -465,6 +505,7 @@ User's message: "{user_input}" """
                     "params": intent_data.get("params", {}),
                     "priority": intent_data.get("priority", 999),
                     "requires_research": intent_name in RESEARCH_INTENTS,
+                    "requires_4o": intent_name not in MINI_ONLY_INTENTS,
                 }
             )
 

@@ -15,9 +15,10 @@ Usage:
     print(response)
 """
 
+from .fsm_session import EuraState, FSMSession
 from .mira_controller import MiraController
 from .session_state import ConversationFlow, SessionState
 
-__all__ = ["ConversationFlow", "MiraController", "SessionState"]
+__all__ = ["ConversationFlow", "EuraState", "FSMSession", "MiraController", "SessionState"]
 
 __version__ = "0.1.0"

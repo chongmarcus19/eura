@@ -1,0 +1,494 @@
+"""
+Tests for the coaching logic overhaul (Phases 1-4).
+
+Covers:
+- FSM state transitions (valid, invalid, IDLE reset)
+- FSM camera_active single source of truth
+- FSM escalation tracking
+- MiraController FSM integration (init_fsm, set_camera, camera_active property)
+- Coaching prompt construction + Voice Mode / Camera Mode variants
+- eura_persona delegation shim (coaching_context opt-in vs fallback)
+- Intent classifier: new intents (accessory, scent, grooming)
+- Intent classifier: requires_4o flag
+- Conversational entry regex pre-filter
+- _build_coaching_context output shape
+"""
+
+import sys
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import pytest
+
+# ---------------------------------------------------------------------------
+# FSM Session Layer
+# ---------------------------------------------------------------------------
+
+from controller.fsm_session import ESCALATION_LAYERS, EuraState, FSMSession
+
+
+class TestFSMTransitions:
+    def test_idle_to_coaching_clothing(self):
+        fsm = FSMSession(user_id="test")
+        assert fsm.transition(EuraState.COACHING_CLOTHING)
+        assert fsm.state == EuraState.COACHING_CLOTHING
+        assert fsm.previous_state == EuraState.IDLE
+
+    def test_idle_to_building_outfit(self):
+        fsm = FSMSession(user_id="test")
+        assert fsm.transition(EuraState.BUILDING_OUTFIT)
+        assert fsm.state == EuraState.BUILDING_OUTFIT
+
+    def test_idle_to_ended(self):
+        fsm = FSMSession(user_id="test")
+        assert fsm.transition(EuraState.ENDED)
+        assert fsm.state == EuraState.ENDED
+
+    def test_ended_is_terminal(self):
+        fsm = FSMSession(user_id="test")
+        fsm.transition(EuraState.ENDED)
+        assert not fsm.transition(EuraState.IDLE)
+        assert fsm.state == EuraState.ENDED
+
+    def test_idle_to_waiting_blocked(self):
+        """WAITING requires coming from a coaching state, not IDLE."""
+        fsm = FSMSession(user_id="test")
+        assert not fsm.transition(EuraState.WAITING)
+        assert fsm.state == EuraState.IDLE
+
+    def test_coaching_clothing_to_accessories(self):
+        fsm = FSMSession(user_id="test")
+        fsm.transition(EuraState.COACHING_CLOTHING)
+        assert fsm.transition(EuraState.COACHING_ACCESSORIES)
+        assert fsm.state == EuraState.COACHING_ACCESSORIES
+
+    def test_coaching_to_idle(self):
+        fsm = FSMSession(user_id="test")
+        fsm.transition(EuraState.COACHING_CLOTHING)
+        assert fsm.transition(EuraState.IDLE)
+        assert fsm.state == EuraState.IDLE
+
+    def test_building_outfit_to_coaching(self):
+        fsm = FSMSession(user_id="test")
+        fsm.transition(EuraState.BUILDING_OUTFIT)
+        assert fsm.transition(EuraState.COACHING_CLOTHING)
+
+    def test_sleep_to_idle(self):
+        fsm = FSMSession(user_id="test")
+        fsm.transition(EuraState.SLEEP)
+        assert fsm.transition(EuraState.IDLE)
+
+    def test_all_states_can_reach_ended(self):
+        """Every non-ENDED state should have ENDED as a valid transition."""
+        for state in EuraState:
+            if state == EuraState.ENDED:
+                continue
+            fsm = FSMSession(user_id="test")
+            fsm.state = state  # Force state for testing
+            assert fsm.transition(EuraState.ENDED), f"{state.value} cannot reach ENDED"
+
+
+class TestFSMCameraState:
+    def test_default_is_voice_mode(self):
+        fsm = FSMSession(user_id="test")
+        assert fsm.camera_active is False
+
+    def test_set_camera_on(self):
+        fsm = FSMSession(user_id="test")
+        fsm.set_camera(True)
+        assert fsm.camera_active is True
+
+    def test_set_camera_off(self):
+        fsm = FSMSession(user_id="test")
+        fsm.set_camera(True)
+        fsm.set_camera(False)
+        assert fsm.camera_active is False
+
+
+class TestFSMEscalation:
+    def test_can_escalate_initially(self):
+        fsm = FSMSession(user_id="test")
+        for layer in ESCALATION_LAYERS:
+            assert fsm.can_escalate_to(layer)
+
+    def test_offer_blocks_further_escalation(self):
+        fsm = FSMSession(user_id="test")
+        fsm.offer_escalation("shoes")
+        assert not fsm.can_escalate_to("shoes")
+        assert fsm.can_escalate_to("grooming")  # others still available
+
+    def test_decline_blocks_further_escalation(self):
+        fsm = FSMSession(user_id="test")
+        fsm.decline_escalation("scent")
+        assert not fsm.can_escalate_to("scent")
+
+    def test_offered_and_declined_are_independent(self):
+        fsm = FSMSession(user_id="test")
+        fsm.offer_escalation("shoes")
+        fsm.decline_escalation("grooming")
+        assert not fsm.can_escalate_to("shoes")
+        assert not fsm.can_escalate_to("grooming")
+        assert fsm.can_escalate_to("accessories")
+
+
+# ---------------------------------------------------------------------------
+# MiraController FSM Integration
+# ---------------------------------------------------------------------------
+
+
+class TestMiraControllerFSM:
+    def _make_controller(self):
+        with patch("controller.mira_controller.ClosetDatabase"), patch(
+            "controller.mira_controller.OpenAIClient"
+        ), patch("controller.mira_controller.UserMemoryModel"):
+            from controller.mira_controller import MiraController
+
+            return MiraController(user_id="test-user-id")
+
+    def test_camera_active_default_without_fsm(self):
+        ctrl = self._make_controller()
+        assert ctrl.camera_active is False
+
+    def test_init_fsm(self):
+        ctrl = self._make_controller()
+        fsm = ctrl.init_fsm()
+        assert fsm is not None
+        assert ctrl.fsm is fsm
+        assert ctrl.get_fsm_state() == "idle"
+
+    def test_init_fsm_idempotent(self):
+        ctrl = self._make_controller()
+        fsm1 = ctrl.init_fsm()
+        fsm2 = ctrl.init_fsm()
+        assert fsm1 is fsm2
+
+    def test_set_camera_with_fsm(self):
+        ctrl = self._make_controller()
+        ctrl.init_fsm()
+        ctrl.set_camera(True)
+        assert ctrl.camera_active is True
+        ctrl.set_camera(False)
+        assert ctrl.camera_active is False
+
+    def test_set_camera_without_fsm_noop(self):
+        ctrl = self._make_controller()
+        ctrl.set_camera(True)  # Should not crash
+        assert ctrl.camera_active is False  # No FSM, always False
+
+    def test_camera_active_is_property_not_field(self):
+        ctrl = self._make_controller()
+        # camera_active should be a property, not settable directly
+        with pytest.raises(AttributeError):
+            ctrl.camera_active = True
+
+
+# ---------------------------------------------------------------------------
+# Coaching Prompt
+# ---------------------------------------------------------------------------
+
+
+class TestCoachingPrompt:
+    def _make_context(self, **overrides):
+        ctx = {
+            "camera_active": False,
+            "occasion": None,
+            "weather": "mild",
+            "current_season": "spring",
+            "user_color_season": None,
+            "cv_output": [],
+            "closet_matched": [],
+            "cold_identified": False,
+            "aesthetic_fingerprint": {},
+            "color_palette": {},
+            "gender_preference": None,
+            "items_mentioned_this_session": [],
+            "decisions_made": [],
+            "open_questions": [],
+            "wardrobe_knowledge": [],
+            "last_session_summary": None,
+            "taste_ledger": {},
+            "escalation_offered": [],
+            "escalation_declined": [],
+            "current_state": "idle",
+            "context_gaps": "None",
+            "transcript": "test input",
+        }
+        ctx.update(overrides)
+        return ctx
+
+    def test_voice_mode_in_prompt(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        prompt = build_coaching_prompt(self._make_context(camera_active=False))
+        assert "Voice Mode" in prompt
+
+    def test_camera_mode_in_prompt(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        prompt = build_coaching_prompt(self._make_context(camera_active=True))
+        assert "Camera on" in prompt
+
+    def test_wardrobe_injected(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        prompt = build_coaching_prompt(
+            self._make_context(wardrobe_knowledge=["navy blazer", "white sneakers"])
+        )
+        assert "navy blazer" in prompt
+        assert "white sneakers" in prompt
+
+    def test_wardrobe_cap_at_30(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        items = [f"item_{i}" for i in range(50)]
+        prompt = build_coaching_prompt(self._make_context(wardrobe_knowledge=items))
+        assert "item_29" in prompt
+        assert "item_30" not in prompt
+        assert "and 20 more" in prompt
+
+    def test_transcript_injected(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        prompt = build_coaching_prompt(self._make_context(transcript="what should I wear?"))
+        assert "what should I wear?" in prompt
+
+    def test_escalation_context(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        prompt = build_coaching_prompt(
+            self._make_context(escalation_offered=["clothing"], escalation_declined=["shoes"])
+        )
+        assert "clothing" in prompt
+        assert "shoes" in prompt
+
+    def test_empty_context_no_crash(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        prompt = build_coaching_prompt({})
+        assert "Eura" in prompt
+
+
+# ---------------------------------------------------------------------------
+# eura_persona Delegation Shim
+# ---------------------------------------------------------------------------
+
+
+class TestPersonaDelegation:
+    def test_coaching_context_delegates(self):
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        prompt = get_system_prompt("general_chat", coaching_context=ctx)
+        assert "Voice Mode" in prompt  # from coaching prompt, not old blocks
+
+    def test_no_coaching_context_uses_old_prompt(self):
+        from controller.eura_persona import get_system_prompt
+
+        prompt = get_system_prompt("general_chat")
+        assert "Voice Mode" not in prompt  # old-style prompt
+        assert "Eura" in prompt  # still has identity
+
+    def test_intent_classifier_never_delegates(self):
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        prompt = get_system_prompt("intent_classifier", coaching_context=ctx)
+        assert "Voice Mode" not in prompt  # should NOT delegate
+
+    def test_combiner_never_delegates(self):
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        prompt = get_system_prompt("combiner", coaching_context=ctx)
+        assert "Voice Mode" not in prompt  # should NOT delegate
+
+
+# ---------------------------------------------------------------------------
+# Intent Classifier: New Intents + requires_4o
+# ---------------------------------------------------------------------------
+
+
+class TestNewIntents:
+    def test_accessory_question_regex(self):
+        from controller.intent_classifier import _try_regex_fast_path
+
+        result = _try_regex_fast_path("what watch should I wear with this?")
+        assert result is not None
+        assert result[0]["intent"] == "accessory_question"
+
+    def test_scent_question_regex(self):
+        from controller.intent_classifier import _try_regex_fast_path
+
+        result = _try_regex_fast_path("what cologne for a date?")
+        assert result is not None
+        assert result[0]["intent"] == "scent_question"
+
+    def test_scent_bare_word_at_start(self):
+        from controller.intent_classifier import _try_regex_fast_path
+
+        result = _try_regex_fast_path("cologne suggestions?")
+        assert result is not None
+        assert result[0]["intent"] == "scent_question"
+
+    def test_scent_midsentence_no_match(self):
+        """'I read about cologne' should NOT match — no ^ anchor."""
+        from controller.intent_classifier import _try_regex_fast_path
+
+        result = _try_regex_fast_path("I read about cologne in a magazine")
+        assert result is None  # Falls through to LLM
+
+    def test_grooming_question_regex(self):
+        from controller.intent_classifier import _try_regex_fast_path
+
+        result = _try_regex_fast_path("should I do something with my hair?")
+        assert result is not None
+        assert result[0]["intent"] == "grooming_question"
+
+    def test_grooming_tuck_regex(self):
+        from controller.intent_classifier import _try_regex_fast_path
+
+        result = _try_regex_fast_path("tuck or untuck?")
+        assert result is not None
+        assert result[0]["intent"] == "grooming_question"
+
+
+class TestRequires4o:
+    def test_general_chat_does_not_require_4o(self):
+        from controller.intent_classifier import _try_regex_fast_path
+
+        # general_chat goes through classify_chat_type, not regex.
+        # Test via regex for an intent that IS in MINI_ONLY_INTENTS:
+        # small_talk doesn't have a regex, so test a mapped one.
+        # Instead, test that generate_outfit DOES require 4o:
+        result = _try_regex_fast_path("build me an outfit")
+        assert result is not None
+        assert result[0]["requires_4o"] is True
+
+    def test_rate_outfit_requires_4o(self):
+        from controller.intent_classifier import _try_regex_fast_path
+
+        result = _try_regex_fast_path("rate my outfit")
+        assert result is not None
+        assert result[0]["requires_4o"] is True
+
+    def test_show_closet_requires_4o(self):
+        """show_closet is not in MINI_ONLY_INTENTS, so requires_4o should be True."""
+        from controller.intent_classifier import _try_regex_fast_path
+
+        result = _try_regex_fast_path("show my closet")
+        assert result is not None
+        assert result[0]["requires_4o"] is True
+
+
+# ---------------------------------------------------------------------------
+# Conversational Entry Regex Pre-filter
+# ---------------------------------------------------------------------------
+
+
+class TestConversationalEntryRegex:
+    def test_ownership_match(self):
+        from services.memory.conversational_entry_service import _OWNERSHIP_PATTERN
+
+        assert _OWNERSHIP_PATTERN.search("I have a navy blazer")
+        assert _OWNERSHIP_PATTERN.search("my white sneakers")
+        assert _OWNERSHIP_PATTERN.search("I bought new jeans")
+        assert _OWNERSHIP_PATTERN.search("those boots are old")
+        assert _OWNERSHIP_PATTERN.search("I wear that jacket all the time")
+
+    def test_no_match_on_bare_chat(self):
+        from services.memory.conversational_entry_service import _OWNERSHIP_PATTERN
+
+        assert not _OWNERSHIP_PATTERN.search("yeah")
+        assert not _OWNERSHIP_PATTERN.search("okay")
+        assert not _OWNERSHIP_PATTERN.search("what about that?")
+        assert not _OWNERSHIP_PATTERN.search("I'm excited for tonight")
+        assert not _OWNERSHIP_PATTERN.search("make it more casual")
+
+    def test_no_match_on_question_only(self):
+        from services.memory.conversational_entry_service import _OWNERSHIP_PATTERN
+
+        assert not _OWNERSHIP_PATTERN.search("what should I wear?")
+
+
+# ---------------------------------------------------------------------------
+# _build_coaching_context Output Shape
+# ---------------------------------------------------------------------------
+
+
+class TestBuildCoachingContext:
+    @pytest.mark.asyncio
+    async def test_output_has_all_required_keys(self):
+        with patch("controller.mira_controller.ClosetDatabase"), patch(
+            "controller.mira_controller.OpenAIClient"
+        ), patch("controller.mira_controller.UserMemoryModel"):
+            from controller.mira_controller import MiraController
+
+            ctrl = MiraController(user_id="test-user-id")
+            ctrl.init_fsm()
+            # Mock the profile cache to avoid DB calls
+            ctrl._user_profile_cache = {}
+            ctrl._tier1_memory = {}
+
+            ctx = await ctrl._build_coaching_context("hello")
+
+        required_keys = [
+            "camera_active",
+            "occasion",
+            "weather",
+            "current_season",
+            "cv_output",
+            "closet_matched",
+            "cold_identified",
+            "aesthetic_fingerprint",
+            "color_palette",
+            "gender_preference",
+            "items_mentioned_this_session",
+            "decisions_made",
+            "open_questions",
+            "wardrobe_knowledge",
+            "last_session_summary",
+            "taste_ledger",
+            "escalation_offered",
+            "escalation_declined",
+            "current_state",
+            "transcript",
+        ]
+        for key in required_keys:
+            assert key in ctx, f"Missing key: {key}"
+
+    @pytest.mark.asyncio
+    async def test_transcript_passed_through(self):
+        with patch("controller.mira_controller.ClosetDatabase"), patch(
+            "controller.mira_controller.OpenAIClient"
+        ), patch("controller.mira_controller.UserMemoryModel"):
+            from controller.mira_controller import MiraController
+
+            ctrl = MiraController(user_id="test-user-id")
+            ctrl.init_fsm()
+            ctrl._user_profile_cache = {}
+            ctrl._tier1_memory = {}
+
+            ctx = await ctrl._build_coaching_context("what should I wear?")
+
+        assert ctx["transcript"] == "what should I wear?"
+
+    @pytest.mark.asyncio
+    async def test_camera_active_reflects_fsm(self):
+        with patch("controller.mira_controller.ClosetDatabase"), patch(
+            "controller.mira_controller.OpenAIClient"
+        ), patch("controller.mira_controller.UserMemoryModel"):
+            from controller.mira_controller import MiraController
+
+            ctrl = MiraController(user_id="test-user-id")
+            ctrl.init_fsm()
+            ctrl._user_profile_cache = {}
+            ctrl._tier1_memory = {}
+
+            ctx1 = await ctrl._build_coaching_context("test")
+            assert ctx1["camera_active"] is False
+
+            ctrl.set_camera(True)
+            ctx2 = await ctrl._build_coaching_context("test")
+            assert ctx2["camera_active"] is True

@@ -1,0 +1,103 @@
+"""
+Conversational Entry Extraction.
+
+Extracts clothing items the user mentions owning from conversation.
+Runs async after Eura starts speaking. Never blocks voice path.
+
+Regex pre-filter avoids wasting LLM calls on turns that mention
+no wardrobe items ("yeah", "okay", "what about shoes?").
+"""
+
+import asyncio
+import logging
+import re
+
+from controller.model_config import EXTRACTION_MODEL
+
+logger = logging.getLogger(__name__)
+
+CONFIDENCE_THRESHOLD = 0.75
+
+# Pre-filter: possessive/ownership language + clothing nouns.
+# Deliberately loose — false positives trigger a cheap mini call,
+# false negatives ("picked up a new pair last week") are caught next session.
+_OWNERSHIP_PATTERN = re.compile(
+    r"\b(my|i have|i own|i got|i bought|i wear|those|that pair of|the)\b.*"
+    r"\b(shirt|blazer|jacket|pants|jeans|shoes|sneakers|boots|dress|skirt|"
+    r"sweater|hoodie|coat|belt|watch|bag|hat|scarf|tie|suit|shorts|top|"
+    r"cardigan|vest|polo|chinos|trousers|loafers|sandals|heels|oxford|"
+    r"bomber|parka|henley|flannel|denim|khakis|joggers|slides)\b",
+    re.IGNORECASE,
+)
+
+
+async def extract_and_save_entries(
+    transcript: str,
+    session_id: str,
+    user_id: str,
+    db,
+    llm_client,
+):
+    """Fire-and-forget. Called after each response via asyncio.create_task()."""
+    try:
+        # Pre-filter: skip LLM call if no ownership + clothing mentions
+        if not _OWNERSHIP_PATTERN.search(transcript):
+            return
+
+        result = await llm_client.analyze_with_text_async(
+            prompt=transcript,
+            system_message=(
+                "Extract clothing items the user said they OWN. "
+                "Explicit mentions only. Never infer. "
+                'Return JSON: {"items": [{"text": str, "item_type": str, "confidence": float}]}'
+            ),
+            model=EXTRACTION_MODEL,
+            response_format={"type": "json_object"},
+        )
+
+        items = result.get("items", []) if isinstance(result, dict) else []
+        if not items:
+            return
+
+        def _sync_save():
+            with db.get_connection() as conn:
+                cursor = conn.cursor()
+                for item in items:
+                    if item.get("confidence", 0) < CONFIDENCE_THRESHOLD:
+                        continue
+
+                    normalized = item["text"].lower().strip()
+
+                    # Dedup: same session + same normalized text
+                    cursor.execute(
+                        """
+                        SELECT id FROM conversational_entries
+                        WHERE user_id = %s AND session_id = %s
+                        AND normalized_text ILIKE %s
+                        """,
+                        (user_id, session_id, f"%{normalized}%"),
+                    )
+
+                    if cursor.fetchone():
+                        continue
+
+                    cursor.execute(
+                        """
+                        INSERT INTO conversational_entries
+                        (user_id, session_id, text, normalized_text, item_type, confidence)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            user_id,
+                            session_id,
+                            item["text"],
+                            normalized,
+                            item.get("item_type"),
+                            item["confidence"],
+                        ),
+                    )
+
+        await asyncio.to_thread(_sync_save)
+
+    except Exception as e:
+        logger.error(f"Conversational entry extraction failed: {e}")
