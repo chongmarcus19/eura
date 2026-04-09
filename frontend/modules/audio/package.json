@@ -1,0 +1,13 @@
+{
+  "name": "audio",
+  "version": "1.0.0",
+  "description": "Native audio module for streaming and echo cancellation",
+  "license": "MIT",
+  "author": "Mira",
+  "main": "index.ts",
+  "source": "index.ts",
+  "types": "index.ts",
+  "ios": {
+    "podspecPath": "ios/Audio.podspec"
+  }
+}
