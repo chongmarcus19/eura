@@ -63,10 +63,14 @@ async def extract_and_save_entries(
             with db.get_connection() as conn:
                 cursor = conn.cursor()
                 for item in items:
-                    if item.get("confidence", 0) < CONFIDENCE_THRESHOLD:
+                    if not isinstance(item, dict):
+                        continue
+                    text = item.get("text")
+                    confidence = item.get("confidence", 0)
+                    if not text or not isinstance(text, str) or confidence < CONFIDENCE_THRESHOLD:
                         continue
 
-                    normalized = item["text"].lower().strip()
+                    normalized = text.lower().strip()
 
                     # Dedup: same session + same normalized text
                     cursor.execute(
@@ -90,10 +94,10 @@ async def extract_and_save_entries(
                         (
                             user_id,
                             session_id,
-                            item["text"],
+                            text,
                             normalized,
                             item.get("item_type"),
-                            item["confidence"],
+                            confidence,
                         ),
                     )
 

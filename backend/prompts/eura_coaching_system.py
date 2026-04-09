@@ -231,10 +231,17 @@ def build_coaching_prompt(context: dict) -> str:
     # Build last session summary
     last_session = context.get("last_session_summary")
     if last_session and isinstance(last_session, dict):
+        # Coerce items_worn to list[str] — could be JSON string, None, or other from DB
+        raw_items = last_session.get("items_worn", [])
+        if isinstance(raw_items, str):
+            raw_items = [raw_items]
+        elif not isinstance(raw_items, list):
+            raw_items = []
+        items_str = ", ".join(str(i) for i in raw_items) or "none recorded"
         last_session_str = (
             f"Occasion: {last_session.get('occasion', 'unknown')}, "
             f"Outcome: {last_session.get('outcome', 'unknown')}, "
-            f"Items: {', '.join(last_session.get('items_worn', []))}"
+            f"Items: {items_str}"
         )
     else:
         last_session_str = "First session"

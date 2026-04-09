@@ -167,9 +167,10 @@ class MiraController(
 
     def set_camera(self, active: bool):
         """Updates camera state on FSM (the single source of truth).
-        Voice Mode = False (default). Camera Mode = True."""
-        if self.fsm:
-            self.fsm.set_camera(active)
+        Voice Mode = False (default). Camera Mode = True.
+        Auto-initializes FSM if not yet created."""
+        self.init_fsm()
+        self.fsm.set_camera(active)
 
     def get_fsm_state(self) -> str | None:
         """Returns current FSM state name for transport layer to query."""
@@ -222,9 +223,10 @@ class MiraController(
             logger.info("Session expired, clearing temporary state")
             self.state.clear_temporary_state()
             # Don't clear conversation history - keep context
-            # Reset FSM to IDLE on session timeout
+            # Trigger session distillation before resetting FSM
             if self.fsm and self.fsm.state != EuraState.ENDED:
-                self.fsm.transition(EuraState.IDLE)
+                self._trigger_distillation()
+                self.fsm.transition(EuraState.ENDED)
 
         # Update activity timestamp
         self.state.touch()
@@ -308,10 +310,13 @@ class MiraController(
                     return response["response"]
 
                 # 2. Execute handlers in priority order
+                # Store cv_context for _build_coaching_context to pick up
+                self._current_cv_context = cv_context
                 responses = []
                 execution_context = {
                     "camera_active": self.camera_active,
                     "fsm_state": self.fsm.state.value if self.fsm else "idle",
+                    "cv_context": cv_context,
                 }  # Pass data between handlers
 
                 for intent_data in intents:
@@ -326,6 +331,8 @@ class MiraController(
 
                         responses.append(result)
                         execution_context[intent_data["intent"]] = result
+                        # Update FSM in-session state from handler results
+                        self._update_fsm_from_handler_result(intent_data["intent"], result)
 
                     except Exception as e:
                         logger.error(f"Handler failed for {intent_data['intent']}: {e}")
@@ -423,6 +430,45 @@ class MiraController(
                 logger.warning(f"Tier 1 memory load failed (non-fatal): {e}")
                 self._tier1_memory = {}
 
+    def _trigger_distillation(self):
+        """Fire-and-forget session distillation. Called on session end/timeout."""
+        try:
+            from services.memory.distillation_service import distill_session_async
+
+            asyncio.create_task(
+                distill_session_async(self.state.session_id, self.user_id)
+            )
+        except (ImportError, ModuleNotFoundError):
+            pass
+
+    def _update_fsm_from_handler_result(self, intent: str, result: dict):
+        """Update FSM in-session state from handler results (items mentioned, decisions)."""
+        if not self.fsm:
+            return
+        data = result.get("data") if isinstance(result, dict) else None
+        if not data or not isinstance(data, dict):
+            return
+
+        # Track occasion from generation params
+        occasion = data.get("occasion")
+        if occasion:
+            self.fsm.update_in_session_state(occasion=occasion)
+
+        # Track items from generation results
+        items = data.get("items")
+        if items and isinstance(items, list):
+            item_names = [
+                i.get("display_name") or i.get("category", "item")
+                for i in items
+                if isinstance(i, dict)
+            ]
+            if item_names:
+                self.fsm.update_in_session_state(items=item_names)
+
+        # Track decisions (outfit selected, item swapped, etc.)
+        if intent in ("select_previous", "add_to_closet", "reject_item"):
+            self.fsm.update_in_session_state(decisions=[f"{intent}: {result.get('response', '')[:50]}"])
+
     async def _log_raw_session_turn(self, user_input: str, response: str):
         """Fire-and-forget. Logs every turn to raw_session_logs."""
         try:
@@ -454,14 +500,16 @@ class MiraController(
     # COACHING CONTEXT (Phase 2)
     # ============================================
 
-    async def _build_coaching_context(self, user_input: str = "", cv_context: dict | None = None) -> dict:
+    async def _build_coaching_context(self, user_input: str = "") -> dict:
         """Assemble full context dict for the coaching prompt.
 
         This is the bridge between session state and the coaching prompt.
         Tier 1 memory is loaded lazily on first call per session.
+        cv_context is picked up from self._current_cv_context (set by process_user_request).
         """
         await self._ensure_tier1_loaded()
         profile = self._get_cached_user_profile() or {}
+        cv_context = getattr(self, "_current_cv_context", None)
 
         return {
             "camera_active": self.camera_active,

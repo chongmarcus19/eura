@@ -37,9 +37,9 @@ async def distill_session_async(session_id: str, user_id: str):
                 cursor.execute(
                     """
                     SELECT user_turn, eura_response FROM raw_session_logs
-                    WHERE session_id = %s ORDER BY turn_number
+                    WHERE session_id = %s AND user_id = %s ORDER BY turn_number
                     """,
-                    (session_id,),
+                    (session_id, user_id),
                 )
                 return cursor.fetchall()
 
@@ -65,6 +65,7 @@ async def distill_session_async(session_id: str, user_id: str):
         )
 
         if not isinstance(summary, dict):
+            logger.warning(f"Distillation got non-dict summary for session={session_id}: {type(summary)}")
             return
 
         # Embed for Tier 2 retrieval using general-purpose text embedding

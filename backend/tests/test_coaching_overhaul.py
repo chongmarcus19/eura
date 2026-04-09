@@ -172,10 +172,13 @@ class TestMiraControllerFSM:
         ctrl.set_camera(False)
         assert ctrl.camera_active is False
 
-    def test_set_camera_without_fsm_noop(self):
+    def test_set_camera_auto_inits_fsm(self):
+        """set_camera() should auto-initialize FSM if not yet created."""
         ctrl = self._make_controller()
-        ctrl.set_camera(True)  # Should not crash
-        assert ctrl.camera_active is False  # No FSM, always False
+        assert ctrl.fsm is None
+        ctrl.set_camera(True)
+        assert ctrl.fsm is not None  # FSM auto-initialized
+        assert ctrl.camera_active is True  # Camera state persisted
 
     def test_camera_active_is_property_not_field(self):
         ctrl = self._make_controller()
@@ -492,3 +495,128 @@ class TestBuildCoachingContext:
             ctrl.set_camera(True)
             ctx2 = await ctrl._build_coaching_context("test")
             assert ctx2["camera_active"] is True
+
+    @pytest.mark.asyncio
+    async def test_cv_context_flows_through(self):
+        """cv_context set on process_user_request should appear in coaching context."""
+        with patch("controller.mira_controller.ClosetDatabase"), patch(
+            "controller.mira_controller.OpenAIClient"
+        ), patch("controller.mira_controller.UserMemoryModel"):
+            from controller.mira_controller import MiraController
+
+            ctrl = MiraController(user_id="test-user-id")
+            ctrl.init_fsm()
+            ctrl._user_profile_cache = {}
+            ctrl._tier1_memory = {}
+
+            # Simulate what process_user_request does
+            cv_data = {"items": [{"category": "top", "color": "blue"}], "source": "closet"}
+            ctrl._current_cv_context = cv_data
+
+            ctx = await ctrl._build_coaching_context("how does this look?")
+            assert ctx["cv_output"] == [{"category": "top", "color": "blue"}]
+
+    @pytest.mark.asyncio
+    async def test_cv_context_absent_defaults_empty(self):
+        with patch("controller.mira_controller.ClosetDatabase"), patch(
+            "controller.mira_controller.OpenAIClient"
+        ), patch("controller.mira_controller.UserMemoryModel"):
+            from controller.mira_controller import MiraController
+
+            ctrl = MiraController(user_id="test-user-id")
+            ctrl.init_fsm()
+            ctrl._user_profile_cache = {}
+            ctrl._tier1_memory = {}
+
+            ctx = await ctrl._build_coaching_context("hello")
+            assert ctx["cv_output"] == []
+            assert ctx["cold_identified"] is False
+
+
+# ---------------------------------------------------------------------------
+# items_worn Type Coercion in Prompt
+# ---------------------------------------------------------------------------
+
+
+class TestItemsWornCoercion:
+    def _make_context(self, items_worn_value):
+        return {
+            "camera_active": False,
+            "last_session_summary": {
+                "occasion": "work",
+                "outcome": "satisfied",
+                "items_worn": items_worn_value,
+            },
+            "wardrobe_knowledge": [],
+            "aesthetic_fingerprint": {},
+            "transcript": "test",
+        }
+
+    def test_list_of_strings(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        prompt = build_coaching_prompt(self._make_context(["navy blazer", "chinos"]))
+        assert "navy blazer" in prompt
+
+    def test_none_items_worn(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        prompt = build_coaching_prompt(self._make_context(None))
+        assert "none recorded" in prompt
+
+    def test_string_items_worn(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        prompt = build_coaching_prompt(self._make_context("navy blazer"))
+        assert "navy blazer" in prompt
+
+    def test_empty_list(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        prompt = build_coaching_prompt(self._make_context([]))
+        assert "none recorded" in prompt
+
+
+# ---------------------------------------------------------------------------
+# FSM Mutator Wiring
+# ---------------------------------------------------------------------------
+
+
+class TestFSMMutatorWiring:
+    def _make_controller(self):
+        with patch("controller.mira_controller.ClosetDatabase"), patch(
+            "controller.mira_controller.OpenAIClient"
+        ), patch("controller.mira_controller.UserMemoryModel"):
+            from controller.mira_controller import MiraController
+
+            ctrl = MiraController(user_id="test-user-id")
+            ctrl.init_fsm()
+            return ctrl
+
+    def test_update_fsm_from_generation_result(self):
+        ctrl = self._make_controller()
+        result = {
+            "response": "Here's an outfit for date night",
+            "data": {
+                "occasion": "date",
+                "items": [
+                    {"category": "top", "display_name": "navy blazer"},
+                    {"category": "pants", "display_name": "dark jeans"},
+                ],
+            },
+        }
+        ctrl._update_fsm_from_handler_result("generate_outfit", result)
+        assert ctrl.fsm.occasion == "date"
+        assert "navy blazer" in ctrl.fsm.in_session_state["items_mentioned"]
+        assert "dark jeans" in ctrl.fsm.in_session_state["items_mentioned"]
+
+    def test_update_fsm_from_decision(self):
+        ctrl = self._make_controller()
+        result = {"response": "Saved to closet!", "data": {"success": True}}
+        ctrl._update_fsm_from_handler_result("add_to_closet", result)
+        assert len(ctrl.fsm.in_session_state["decisions_made"]) == 1
+
+    def test_update_fsm_no_crash_on_empty_result(self):
+        ctrl = self._make_controller()
+        ctrl._update_fsm_from_handler_result("general_chat", {"response": "Hey!", "data": None})
+        # Should not crash, no state changes
