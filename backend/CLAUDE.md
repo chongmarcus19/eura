@@ -19,7 +19,7 @@ from controller.mira_controller import MiraController
 from methods.generation import create_outfit
 from utils.config import DATABASE_CONFIG
 ```
-The `livekit/agent.py` adds `backend/` to `sys.path` to use these same imports.
+The `hume/clm_server.py` adds `backend/` to `sys.path` to use these same imports.
 
 ## API Response Contract
 Every endpoint MUST return this shape. The iOS app unwraps `response.data.data` in its axios interceptor:

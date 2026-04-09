@@ -146,7 +146,7 @@ class MiraController(
     def set_frame(self, frame_bytes: bytes):
         """
         Set the current camera frame for analysis.
-        Called by LiveKit agent when processing video frames.
+        Called by voice agent when processing video frames.
 
         Args:
             frame_bytes: JPEG/PNG encoded image bytes

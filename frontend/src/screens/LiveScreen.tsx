@@ -3,7 +3,6 @@ import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator,
 import { Image } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CameraView } from 'expo-camera';
-import { Track } from 'livekit-client';
 import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, RotateCcw, Calendar, MessageCircle, ImagePlus, Aperture, Zap } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS } from 'react-native-reanimated';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
@@ -15,8 +14,8 @@ import { MiraOrb } from '../components/MiraOrb';
 import { useTheme } from '../theme/ThemeContext';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSidebar } from '../navigation/RootNavigator';
-import { useLiveKit, OutfitItem, OutfitGroup } from '../hooks/useLiveKit';
-import { VideoView } from '@livekit/react-native';
+import { useHumeEVI } from '../hooks/useHumeEVI';
+import { useEuraSidecar, type OutfitItem, type OutfitGroup } from '../hooks/useEuraSidecar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { outfitService } from '../services/api/outfit.service';
 import { trackOutfitDismissed, trackOutfitRegenerated } from '../services/api/tracking.service';
@@ -72,7 +71,7 @@ export function LiveScreen() {
   const [savingMessageId, setSavingMessageId] = useState<string | null>(null);
   const [visualizedImage, setVisualizedImage] = useState<string | null>(null);
 
-  // Interaction mode: voice (camera + LiveKit) or text (chat)
+  // Interaction mode: voice (camera + Hume EVI) or text (chat)
   const [interactionMode, setInteractionMode] = useState<'voice' | 'text'>('voice');
 
   // Text mode state
@@ -116,21 +115,58 @@ export function LiveScreen() {
   const isCapturingRef = useRef(false);
   const wasVoiceLiveVisibleRef = useRef(false);
 
-  const USE_LIVEKIT_VIDEO = FeatureFlags.USE_LIVEKIT_VIDEO;
-
-  // LiveKit integration
+  // Hume EVI (voice) + Eura Sidecar (data channel)
   const {
-    connectionStatus, error, room, localParticipant, remoteParticipants,
+    connectionStatus, error,
     agentState, agentTranscript, userTranscript,
-    isVideoEnabled, isAudioEnabled, toggleVideo, toggleAudio, flipCamera, isFrontCamera,
-    connect, disconnect, audioLevel,
+    isAudioEnabled, toggleAudio,
+    connect: connectVoice, disconnect: disconnectVoice,
+    chatId,
+  } = useHumeEVI();
+
+  const {
+    isAgentReady,
+    connectSidecar, disconnectSidecar,
     currentOutfit, isOutfitLoading, outfitLoadingTimedOut, dismissOutfit,
     outfitGroups, activeOutfitIndex, setActiveOutfitIndex, isMultiOutfit,
-    fitPreferencePrompt, dismissFitPreference,
-    isAutoMode, isAgentReady, toggleAutoMode,
+    isAutoMode, toggleAutoMode,
     autoCapturedItems,
     isAutoStable, autoStableCount,
-  } = useLiveKit();
+  } = useEuraSidecar();
+
+  // Camera state (now managed locally via expo-camera, not LiveKit)
+  const [isVideoEnabled, setIsVideoEnabled] = useState(true);
+  const [isFrontCamera, setIsFrontCamera] = useState(true);
+  const audioLevel = 0; // TODO: derive from Hume emotion data or audio module
+  const fitPreferencePrompt = null; // TODO: re-implement if needed
+  const dismissFitPreference = () => {};
+  const room = null; // Removed — LiveKit room no longer exists
+  const localParticipant = null;
+
+  // Connect both voice + sidecar together
+  const connect = useCallback(async () => {
+    await connectVoice();
+  }, [connectVoice]);
+
+  const disconnect = useCallback(async () => {
+    await disconnectVoice();
+    disconnectSidecar();
+  }, [disconnectVoice, disconnectSidecar]);
+
+  // When voice connects and we get a chatId, connect the sidecar
+  useEffect(() => {
+    if (chatId && connectionStatus === 'connected') {
+      connectSidecar(chatId);
+    }
+  }, [chatId, connectionStatus, connectSidecar]);
+
+  const toggleVideo = useCallback(async () => {
+    setIsVideoEnabled(prev => !prev);
+  }, []);
+
+  const flipCamera = useCallback(async () => {
+    setIsFrontCamera(prev => !prev);
+  }, []);
 
   // Bridge VP8 frames from agent into the filmstrip
   const autoBridgedIdsRef = useRef<Set<string>>(new Set());
@@ -236,24 +272,15 @@ export function LiveScreen() {
     })();
   }, []);
 
+  // Camera visibility is now purely local state (no LiveKit room participant)
   useEffect(() => {
-    const manageCameraState = async () => {
-      if (connectionStatus !== 'connected' || !room?.localParticipant) {
-        wasVoiceLiveVisibleRef.current = false;
-        return;
-      }
-      const isOnLiveScreen = sidebarContext.activeScreen === 'Live';
-      const shouldHaveCamera = isOnLiveScreen && interactionMode === 'voice';
-      const wasVisible = wasVoiceLiveVisibleRef.current;
-      if (!wasVisible && shouldHaveCamera && isVideoEnabled) {
-        await room.localParticipant.setCameraEnabled(true);
-      } else if (wasVisible && !shouldHaveCamera && isVideoEnabled) {
-        await room.localParticipant.setCameraEnabled(false);
-      }
-      wasVoiceLiveVisibleRef.current = shouldHaveCamera;
-    };
-    manageCameraState();
-  }, [sidebarContext.activeScreen, interactionMode, connectionStatus, room, isVideoEnabled]);
+    const isOnLiveScreen = sidebarContext.activeScreen === 'Live';
+    const shouldHaveCamera = isOnLiveScreen && interactionMode === 'voice' && connectionStatus === 'connected';
+    if (!shouldHaveCamera && isVideoEnabled) {
+      setIsVideoEnabled(false);
+    }
+    wasVoiceLiveVisibleRef.current = shouldHaveCamera;
+  }, [sidebarContext.activeScreen, interactionMode, connectionStatus]);
 
   useEffect(() => {
     const isOnLiveScreen = sidebarContext.activeScreen === 'Live';
@@ -326,21 +353,10 @@ export function LiveScreen() {
       await new Promise<void>((resolve) => {
         RNAnimated.timing(flashOpacity, { toValue: 0.8, duration: 75, useNativeDriver: true }).start(() => resolve());
       });
-      if (connectionStatus === 'connected' && room?.localParticipant) {
-        await room.localParticipant.setCameraEnabled(false);
-        needsResume = true;
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      }
       const result = await cameraRef.current!.takePictureAsync({ quality: 0.85 });
-      if (needsResume && room?.localParticipant) {
-        await room.localParticipant.setCameraEnabled(true);
-      }
       if (result) addMode.addPhoto(result.uri);
     } catch (err) {
       console.error('Capture failed:', err);
-      if (needsResume && room?.localParticipant) {
-        room.localParticipant.setCameraEnabled(true).catch(() => {});
-      }
     } finally {
       RNAnimated.timing(flashOpacity, { toValue: 0, duration: 200, useNativeDriver: true }).start(() => {
         isCapturingRef.current = false;
@@ -359,9 +375,6 @@ export function LiveScreen() {
     if (skipped > 0) setChatError(`${skipped} photo${skipped > 1 ? 's' : ''} skipped (too large or unreadable)`);
     if (interactionMode !== 'text') {
       setInteractionMode('text');
-      if (connectionStatus === 'connected' && room?.localParticipant && isVideoEnabled) {
-        await room.localParticipant.setCameraEnabled(false);
-      }
     }
     if (!hasStartedConversation.current) {
       try { await startNewConversation(); hasStartedConversation.current = true; } catch (err) { throw err; }
@@ -376,20 +389,14 @@ export function LiveScreen() {
   // --- Mode switching ---
   const switchToTextMode = useCallback(async () => {
     setInteractionMode('text');
-    if (connectionStatus === 'connected' && room?.localParticipant && isVideoEnabled) {
-      await room.localParticipant.setCameraEnabled(false);
-    }
     if (!hasStartedConversation.current) {
       try { await startNewConversation(); hasStartedConversation.current = true; } catch (err) { throw err; }
     }
-  }, [connectionStatus, room, isVideoEnabled, startNewConversation]);
+  }, [startNewConversation]);
 
   const switchToVoiceMode = useCallback(async () => {
     setInteractionMode('voice');
-    if (connectionStatus === 'connected' && room?.localParticipant) {
-      setTimeout(() => room.localParticipant.setCameraEnabled(true), 100);
-    }
-  }, [connectionStatus, room]);
+  }, []);
 
   const modeSwipeGesture = Gesture.Pan()
     .activeOffsetX([-40, 40]).failOffsetY([-20, 20])
@@ -522,9 +529,7 @@ export function LiveScreen() {
     }
   }, [chatMessages]);
 
-  // Get local video track for preview
-  const localVideoTrack = localParticipant?.getTrackPublications()
-    .find((pub) => pub.track?.kind === 'video')?.track;
+  // Camera is now via expo-camera CameraView, not LiveKit video track
 
   // Camera gestures
   const doubleTap = Gesture.Tap()
@@ -597,18 +602,13 @@ export function LiveScreen() {
             {(isVideoEnabled || addMode.canCapture) && (
               <CameraView ref={cameraRef} style={[StyleSheet.absoluteFill, { transform: [{ scale: viewScale }] }]} facing={isFrontCamera ? 'front' : 'back'} />
             )}
-            {connectionStatus === 'connected' && isVideoEnabled && (() => {
-              try {
-                if (USE_LIVEKIT_VIDEO && !videoError && localVideoTrack && localVideoTrack.kind === 'video') {
-                  return <VideoView style={{ ...StyleSheet.absoluteFillObject, transform: [{ scale: viewScale }] }} videoTrack={localVideoTrack as any} mirror={isFrontCamera} />;
-                }
-                return null;
-              } catch (error: any) {
-                console.error('Video rendering error:', error);
-                setVideoError(error?.message || 'Video render failed');
-                return null;
-              }
-            })()}
+            {connectionStatus === 'connected' && isVideoEnabled && (
+              <CameraView
+                ref={cameraRef}
+                style={{ ...StyleSheet.absoluteFillObject, transform: [{ scale: viewScale }] }}
+                facing={isFrontCamera ? 'front' : 'back'}
+              />
+            )}
             <RNAnimated.View style={{ ...StyleSheet.absoluteFillObject, backgroundColor: '#FFFFFF', opacity: flashOpacity }} pointerEvents="none" />
           </View>
         </GestureDetector>}

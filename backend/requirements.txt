@@ -60,12 +60,8 @@ cachetools>=5.3.0
 # File Uploads
 python-multipart>=0.0.6
 
-# LiveKit Voice Agent Dependencies (pinned for compatibility)
-# livekit and livekit-api versions are resolved by livekit-agents
-livekit-agents==0.12.21
-livekit-plugins-openai==0.12.4
-livekit-plugins-deepgram==0.7.4
-livekit-plugins-silero==0.7.6
+# Voice: Hume EVI (CLM endpoint + WebSocket sidecar in hume/ folder)
+# No backend pip deps needed — Hume SDK is iOS-side only
 aiohttp>=3.10.11
 httpx>=0.27.0
 requests>=2.32.0

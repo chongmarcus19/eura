@@ -17,8 +17,8 @@ npx tsc --noEmit          # Type check (run before committing)
 ```
 index.js → App.tsx → ThemeProvider → AuthProvider → RootNavigator
                                                       ├── SidebarContext (custom nav, not tab bar)
-                                                      ├── Screens (Closet, Outfits, LiveKit, etc.)
-                                                      └── Hooks (useLiveKit, useAddMode, useOutfits)
+                                                      ├── Screens (Closet, Outfits, Live, etc.)
+                                                      └── Hooks (useHumeEVI, useEuraSidecar, useAddMode, useOutfits)
 ```
 - **Navigation**: React Navigation 7 (NativeStack + BottomTabs with hidden tab bar). Navigation happens via custom Sidebar — not the tab bar.
 - **State**: React Context API (AuthContext, ThemeContext, SidebarContext) — no Redux/Zustand.
@@ -41,7 +41,8 @@ index.js → App.tsx → ThemeProvider → AuthProvider → RootNavigator
 - Base URL: `https://api.eura.style` (override: `EXPO_PUBLIC_API_URL` env var)
 
 ## Key Files
-- `src/hooks/useLiveKit.ts` — LiveKit room lifecycle, data channels (~440 lines)
+- `src/hooks/useHumeEVI.ts` — Hume EVI voice connection (STT/TTS)
+- `src/hooks/useEuraSidecar.ts` — WebSocket sidecar for outfit cards, data channel
 - `src/hooks/useAddMode.ts` — Photo capture pipeline
 - `src/contexts/AuthContext.tsx` — JWT auth state, onboarding flow
 - `src/services/api/client.ts` — Axios instance, token management, 401 auto-refresh
@@ -49,7 +50,7 @@ index.js → App.tsx → ThemeProvider → AuthProvider → RootNavigator
 - `app.config.js` — Bundle ID, permissions, plugins, deep links (`mira://`)
 
 ## Pitfalls
-- LiveKit **requires** a dev client build (not Expo Go) — `npx expo run:ios`
+- Hume EVI **requires** a dev client build (not Expo Go) — `npx expo run:ios` (native audio module)
 - Reanimated plugin must be **LAST** in `babel.config.js` plugins array
 - NativeWind: not all Tailwind CSS classes work in React Native (no `hover:`, limited `grid`)
 - No automated tests configured — test manually on iOS Simulator

@@ -76,7 +76,7 @@ from api.routes import (
     outfits_router,
     conversation_router,
     pinterest_router,
-    livekit_router,
+
     photo_grading_router,
     profile_router,
     mart_router,
@@ -385,7 +385,7 @@ app.include_router(closet_router)
 app.include_router(outfits_router)
 app.include_router(conversation_router)
 app.include_router(pinterest_router)
-app.include_router(livekit_router)
+
 app.include_router(photo_grading_router)
 app.include_router(profile_router)
 app.include_router(mart_router)

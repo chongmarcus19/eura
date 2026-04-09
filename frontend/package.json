@@ -17,9 +17,7 @@
     "build:production": "eas build --profile production --platform ios"
   },
   "dependencies": {
-    "@livekit/react-native": "^2.9.5",
-    "@livekit/react-native-expo-plugin": "^1.0.1",
-    "@livekit/react-native-webrtc": "^137.0.2",
+    "hume": "^0.13.4",
     "@react-native-async-storage/async-storage": "^2.2.0",
     "@react-native-community/blur": "^4.4.1",
     "@react-native-google-signin/google-signin": "^16.1.2",
@@ -48,7 +46,7 @@
     "expo-status-bar": "~3.0.8",
     "expo-updates": "~29.0.15",
     "expo-web-browser": "~15.0.10",
-    "livekit-client": "^2.16.0",
+
     "lucide-react-native": "^0.554.0",
     "nativewind": "^4.2.1",
     "react": "19.1.0",

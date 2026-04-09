@@ -22,8 +22,7 @@ if (SENTRY_DSN) {
   });
 }
 
-// Note: LiveKit WebRTC polyfills are handled in the useLiveKit hook
-// to ensure compatibility with Expo Go
+
 
 function AppContent() {
   const { colorScheme } = useTheme();

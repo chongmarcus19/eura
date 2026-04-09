@@ -62,7 +62,7 @@ export default {
       favicon: "./assets/favicon.png"
     },
     plugins: [
-      "@livekit/react-native-expo-plugin",
+      "./modules/audio",
       "expo-camera",
       "expo-av",
       "expo-web-browser",
