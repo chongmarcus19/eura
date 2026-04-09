@@ -39,6 +39,7 @@
     "expo-image-picker": "^17.0.8",
     "expo-linear-gradient": "^15.0.7",
     "expo-linking": "^8.0.9",
+    "audio": "file:./modules/audio",
     "expo-native-photo": "file:./modules/expo-native-photo",
     "expo-secure-store": "~15.0.8",
     "expo-speech": "^14.0.7",
