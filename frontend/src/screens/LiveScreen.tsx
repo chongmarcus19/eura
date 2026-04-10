@@ -56,7 +56,6 @@ export function LiveScreen() {
 
   // Bridge: extract nav params
   const route = useRoute();
-  console.log('[LiveScreen] route.params:', JSON.stringify(route.params));
   const bridgeParams = (route.params as BridgeParams | undefined) ?? {};
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [videoError, setVideoError] = useState<string | null>(null);
