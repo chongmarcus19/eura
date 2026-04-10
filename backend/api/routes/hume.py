@@ -14,6 +14,7 @@ swap generate_echo_response for the real implementation.
 import asyncio
 import json
 import logging
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -25,6 +26,20 @@ from fastapi.responses import StreamingResponse
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Hume EVI"])
+
+CLM_API_KEY = os.getenv("CLM_API_KEY", "")
+
+
+def verify_clm_auth(request: Request) -> None:
+    """Verify Bearer token from Hume matches our CLM_API_KEY."""
+    if not CLM_API_KEY:
+        return  # No auth configured — skip (dev only)
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing Bearer token")
+    token = auth_header.removeprefix("Bearer ").strip()
+    if token != CLM_API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid CLM token")
 
 
 # ---------------------------------------------------------------------------
@@ -254,6 +269,7 @@ async def generate_echo_response(messages: list[dict], custom_session_id: str | 
 @router.post("/chat/completions")
 async def chat_completions(request: Request):
     """Hume CLM endpoint — receives conversation, returns SSE stream."""
+    verify_clm_auth(request)
     body = await request.json()
     messages = body.get("messages", [])
     custom_session_id = request.query_params.get("custom_session_id")
