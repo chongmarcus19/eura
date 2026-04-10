@@ -13,7 +13,8 @@ These files are high-risk and affect multiple systems. Never edit as a side effe
 - `backend/services/storage/closet_db.py` (ThreadedConnectionPool, all DB access)
 - `backend/scripts/schema.sql` (canonical DB schema)
 - `backend/migrations/*.sql` (applied migrations)
-- `livekit/agent.py` (~1,265 lines — voice pipeline, multiple N-plan tracks modify this sequentially)
+- `hume/clm_server.py` — CLM endpoint + WebSocket sidecar (voice migration sandbox)
+- `hume/sidecar.py` — WebSocket data channel replacement for LiveKit
 
 ## Architecture
 ```
@@ -27,9 +28,10 @@ FastAPI Backend (port 8000)
     ├── services/llm/      OpenAI client (sync + AsyncOpenAI for controller/API layer)
     └── services/cv/       FashionCLIP embeddings, FASHN segmentation
 
-LiveKit Voice Agent (livekit/agent.py)
-    → imports MiraController from backend/
-    → Deepgram STT, OpenAI TTS, Silero VAD
+Hume EVI Voice (hume/)
+    → CLM endpoint wraps MiraController (hume/clm_server.py)
+    → WebSocket sidecar for outfit cards/data (hume/sidecar.py)
+    → Hume handles STT/TTS/VAD as single service
 ```
 
 ## Development Commands
@@ -41,8 +43,8 @@ cd backend && uvicorn api.main:app --reload --host 0.0.0.0 --port 8000
 cd frontend && npx expo start          # Dev server
 cd frontend && npx expo run:ios        # iOS Simulator
 
-# LiveKit agent
-cd livekit && python agent.py dev
+# Hume CLM + sidecar server
+cd hume && python3 clm_server.py
 
 # Tests
 cd backend && pytest tests/
@@ -93,7 +95,7 @@ For implementation details, patterns, and pitfalls in any module, **READ the age
 - `backend/services/pinterest/agent.md` — Pinterest OAuth, style DNA
 - `backend/utils/agent.md` — Config, image compression
 - `frontend/agent.md` — Expo/RN architecture, navigation, hooks, services
-- `livekit/agent.md` — Voice agent lifecycle, data channels
+- `hume/README.md` — Hume EVI sandbox setup, milestones
 
 ## EC2 Dual-Instance Setup
 Two parallel Mira instances share this EC2 and PostgreSQL:
@@ -107,15 +109,16 @@ To add a new migration:
 2. Add the filename to `migration_files` list in `backend/api/main.py` (line ~94)
 3. Tracked in `schema_migrations` table (idempotent)
 
-## LiveKit Voice Agent
+## Hume EVI Voice
 ```bash
-cd livekit && python agent.py dev      # Development
-cd livekit && python agent.py start    # Production
+cd hume && python3 clm_server.py       # CLM endpoint + WebSocket sidecar (port 8100)
 ```
-- `agent.py` adds `backend/` to sys.path and imports `MiraController`
-- Each room session creates a `MiraController(user_id=...)` instance
-- Data sent to frontend via `publish_data()` as JSON with types: `transcript`, `agent_state`, `outfit_header`, `outfit_item`, `fit_preference_prompt`
-- Changes to `MiraController.process_user_request()` signature will break the agent
+- Hume EVI handles STT/TTS/VAD as a single service (replaces LiveKit + Deepgram + OpenAI TTS + Silero)
+- CLM endpoint (`/chat/completions`) wraps `MiraController.process_user_request()`
+- WebSocket sidecar (`/ws/{session_id}`) replaces LiveKit data channel for outfit cards, auto-capture signals
+- Frontend uses `useHumeEVI` hook (voice) + `useEuraSidecar` hook (data)
+- Native audio module at `frontend/modules/audio/` (Swift, handles streaming + echo cancellation)
+- Changes to `MiraController.process_user_request()` signature will break the CLM endpoint
 
 ## CI/CD
 GitHub Actions workflow at `.github/workflows/ci.yml`. Runs on push/PR to `main` (4 parallel jobs):
@@ -151,4 +154,4 @@ cd frontend && npx tsc --noEmit                                    # Type check
   - Changes to one do NOT apply to the other — unify before adding model routing
 - The blend ratio uses `_adaptive_blend()` (defined in `generation/scoring.py:41-61`) at **THREE** locations in `generation/core.py`: lines 1113, 1238, and 1691 — update all three or none
 - Voice layer changes must ship with session-position verbosity awareness (first outfit = full explanation, subsequent = abbreviated, rapid iteration = minimal)
-- `agent.py` is modified by 5 N-plan tracks (N0.2, N1, N2, N7, N10) — these MUST be sequential, never parallel
+- Voice pipeline N-plan tracks (N0.2, N1, N2, N7, N10) now target `hume/` instead of the removed `livekit/agent.py`

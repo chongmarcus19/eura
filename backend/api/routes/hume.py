@@ -1,0 +1,353 @@
+"""
+Hume EVI Routes — CLM endpoint + WebSocket sidecar
+
+Mounted on the main backend so everything is reachable at api.eura.style:
+  POST /chat/completions     — Hume calls this with user transcriptions (CLM protocol)
+  WS   /ws/{session_id}      — iOS app connects for outfit cards, auto-capture, etc.
+  GET  /sessions              — Debug: list active sidecar sessions
+  POST /test/push-outfit/{id} — Debug: push a fake outfit to a connected session
+
+The CLM endpoint currently runs as an echo-bot. When coaching logic is ready,
+swap generate_echo_response for the real implementation.
+"""
+
+import asyncio
+import json
+import logging
+import os
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Optional
+
+from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi.responses import StreamingResponse
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["Hume EVI"])
+
+CLM_API_KEY = os.getenv("CLM_API_KEY", "")
+
+
+def verify_clm_auth(request: Request) -> None:
+    """Verify Bearer token from Hume matches our CLM_API_KEY."""
+    if not CLM_API_KEY:
+        return  # No auth configured — skip (dev only)
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing Bearer token")
+    token = auth_header.removeprefix("Bearer ").strip()
+    if token != CLM_API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid CLM token")
+
+
+# ---------------------------------------------------------------------------
+# Session management — shared between CLM endpoint and sidecar
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Session:
+    """Represents a connected client session (voice + data)."""
+    session_id: str
+    websocket: Optional[WebSocket] = None
+    connected_at: float = field(default_factory=time.time)
+    user_id: Optional[str] = None
+
+    @property
+    def is_connected(self) -> bool:
+        return self.websocket is not None
+
+    async def send(self, message: dict) -> bool:
+        if not self.websocket:
+            logger.warning(f"[{self.session_id}] No WebSocket connected, dropping: {message.get('type')}")
+            return False
+        try:
+            await self.websocket.send_json(message)
+            return True
+        except Exception as e:
+            logger.error(f"[{self.session_id}] Send failed: {e}")
+            return False
+
+    async def send_binary(self, data: bytes) -> bool:
+        if not self.websocket:
+            return False
+        try:
+            await self.websocket.send_bytes(data)
+            return True
+        except Exception:
+            return False
+
+
+class SessionManager:
+    def __init__(self):
+        self._sessions: dict[str, Session] = {}
+
+    def get_or_create(self, session_id: str) -> Session:
+        if session_id not in self._sessions:
+            self._sessions[session_id] = Session(session_id=session_id)
+            logger.info(f"Session created: {session_id}")
+        return self._sessions[session_id]
+
+    def get(self, session_id: str) -> Optional[Session]:
+        return self._sessions.get(session_id)
+
+    def remove(self, session_id: str) -> None:
+        if session_id in self._sessions:
+            del self._sessions[session_id]
+            logger.info(f"Session removed: {session_id}")
+
+    @property
+    def active_count(self) -> int:
+        return sum(1 for s in self._sessions.values() if s.is_connected)
+
+    def list_sessions(self) -> list[dict]:
+        return [
+            {
+                "session_id": s.session_id,
+                "connected": s.is_connected,
+                "connected_at": s.connected_at,
+                "user_id": s.user_id,
+            }
+            for s in self._sessions.values()
+        ]
+
+
+sessions = SessionManager()
+
+
+# ---------------------------------------------------------------------------
+# Message types
+# ---------------------------------------------------------------------------
+
+OUTBOUND_TYPES = {
+    "agent_ready", "outfit_header", "outfit_item", "visualization_result",
+    "auto_snap_request", "auto_snap_confirmed", "auto_snap_rejected",
+    "auto_capture_stable", "auto_capture_summary",
+}
+
+INBOUND_TYPES = {"mic_muted", "auto_mode", "visualize_outfit"}
+
+BINARY_CAMERA_FRAME = 0x01
+BINARY_ADD_TO_CLOSET = 0x02
+BINARY_ADD_TO_CONTEXT = 0x03
+
+
+# ---------------------------------------------------------------------------
+# Inbound message handlers (frontend → backend)
+# ---------------------------------------------------------------------------
+
+async def handle_inbound(session: Session, message: dict) -> None:
+    msg_type = message.get("type")
+
+    if msg_type == "mic_muted":
+        logger.info(f"[{session.session_id}] Mic {'muted' if message.get('muted') else 'unmuted'}")
+
+    elif msg_type == "auto_mode":
+        logger.info(f"[{session.session_id}] Auto-capture {'enabled' if message.get('enabled') else 'disabled'}")
+
+    elif msg_type == "visualize_outfit":
+        logger.info(f"[{session.session_id}] Visualize request: {len(message.get('item_ids', []))} items")
+
+    else:
+        logger.warning(f"[{session.session_id}] Unknown message type: {msg_type}")
+
+
+async def handle_binary(session: Session, data: bytes) -> None:
+    if len(data) < 2:
+        return
+
+    msg_type = data[0]
+    payload = data[1:]
+
+    if msg_type == BINARY_CAMERA_FRAME:
+        logger.info(f"[{session.session_id}] Camera frame: {len(payload)} bytes")
+    elif msg_type == BINARY_ADD_TO_CLOSET:
+        logger.info(f"[{session.session_id}] Add to closet: {len(payload)} bytes")
+    elif msg_type == BINARY_ADD_TO_CONTEXT:
+        logger.info(f"[{session.session_id}] Add to context: {len(payload)} bytes")
+    else:
+        logger.warning(f"[{session.session_id}] Unknown binary type: {msg_type:#x}")
+
+
+# ---------------------------------------------------------------------------
+# Outbound helpers — called when coaching logic returns data
+# ---------------------------------------------------------------------------
+
+async def push_outfit(session: Session, outfit_data: dict) -> None:
+    items = outfit_data.get("items", [])
+    score = outfit_data.get("score", 0)
+    reasoning = outfit_data.get("reasoning", "")
+    outfit_index = outfit_data.get("outfit_index", 0)
+    total_outfits = outfit_data.get("total_outfits", 1)
+    label = outfit_data.get("label", "")
+
+    header = {
+        "type": "outfit_header",
+        "total_items": len(items),
+        "score": score,
+        "outfit_index": outfit_index,
+        "total_outfits": total_outfits,
+    }
+    if label:
+        header["label"] = label
+    if reasoning:
+        header["reasoning"] = reasoning
+
+    await session.send(header)
+
+    for i, item in enumerate(items):
+        item_msg = {
+            "type": "outfit_item",
+            "index": i,
+            "total": len(items),
+            "item_id": item.get("item_id", ""),
+            "category": item.get("category", ""),
+            "color": item.get("color", ""),
+            "display_name": item.get("display_name", ""),
+            "description": item.get("description", item.get("display_name", "")),
+            "image": item.get("image", ""),
+            "score": score,
+            "reasoning": reasoning,
+            "outfit_index": outfit_index,
+        }
+        await session.send(item_msg)
+        await asyncio.sleep(0.01)
+
+
+# ---------------------------------------------------------------------------
+# CLM endpoint — Hume sends user transcriptions here
+# ---------------------------------------------------------------------------
+
+def make_chunk(content: str, finish_reason: str | None = None) -> str:
+    chunk = {
+        "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
+        "object": "chat.completion.chunk",
+        "created": int(time.time()),
+        "model": "eura-clm",
+        "choices": [
+            {
+                "index": 0,
+                "delta": {"content": content} if content else {},
+                "finish_reason": finish_reason,
+            }
+        ],
+    }
+    return f"data: {json.dumps(chunk)}\n\n"
+
+
+async def generate_echo_response(messages: list[dict], custom_session_id: str | None):
+    """Echo-bot: proves the CLM pipeline works before coaching is plugged in."""
+    user_text = ""
+    for msg in reversed(messages):
+        if msg.get("role") == "user":
+            user_text = msg.get("content", "")
+            break
+
+    response = f"I heard you say: {user_text}. This is Eura's echo mode — the CLM pipeline is working!"
+
+    words = response.split(" ")
+    for i, word in enumerate(words):
+        chunk_text = word if i == 0 else f" {word}"
+        yield make_chunk(chunk_text)
+        await asyncio.sleep(0.03)
+
+    yield make_chunk("", finish_reason="stop")
+    yield "data: [DONE]\n\n"
+
+
+# ---------------------------------------------------------------------------
+# Coaching integration placeholder
+# ---------------------------------------------------------------------------
+#
+# When coaching logic is ready, add a generate_coaching_response() here
+# that calls the coaching module instead of echoing. Then swap the generator
+# in the /chat/completions endpoint below.
+#
+
+
+@router.post("/chat/completions")
+async def chat_completions(request: Request):
+    """Hume CLM endpoint — receives conversation, returns SSE stream."""
+    verify_clm_auth(request)
+    body = await request.json()
+    messages = body.get("messages", [])
+    custom_session_id = request.query_params.get("custom_session_id")
+
+    logger.info(f"CLM request — session: {custom_session_id}, messages: {len(messages)}")
+    if messages:
+        last = messages[-1]
+        logger.info(f"  Last ({last.get('role')}): {last.get('content', '')[:100]}")
+
+    generator = generate_echo_response(messages, custom_session_id)
+    return StreamingResponse(generator, media_type="text/event-stream")
+
+
+# ---------------------------------------------------------------------------
+# WebSocket sidecar endpoint
+# ---------------------------------------------------------------------------
+
+@router.websocket("/ws/{session_id}")
+async def websocket_endpoint(websocket: WebSocket, session_id: str):
+    await websocket.accept()
+    session = sessions.get_or_create(session_id)
+    session.websocket = websocket
+
+    logger.info(f"[{session_id}] Sidecar WebSocket connected")
+    await session.send({"type": "agent_ready"})
+
+    try:
+        while True:
+            message = await websocket.receive()
+
+            if "text" in message:
+                try:
+                    data = json.loads(message["text"])
+                    await handle_inbound(session, data)
+                except json.JSONDecodeError:
+                    logger.warning(f"[{session_id}] Invalid JSON received")
+
+            elif "bytes" in message:
+                await handle_binary(session, message["bytes"])
+
+    except WebSocketDisconnect:
+        logger.info(f"[{session_id}] Sidecar WebSocket disconnected")
+    except Exception as e:
+        logger.error(f"[{session_id}] Sidecar WebSocket error: {e}")
+    finally:
+        session.websocket = None
+        sessions.remove(session_id)
+
+
+# ---------------------------------------------------------------------------
+# Debug endpoints
+# ---------------------------------------------------------------------------
+
+@router.get("/sessions")
+async def list_sessions():
+    return {"active": sessions.active_count, "sessions": sessions.list_sessions()}
+
+
+@router.post("/test/push-outfit/{session_id}")
+async def test_push_outfit(session_id: str):
+    session = sessions.get(session_id)
+    if not session or not session.is_connected:
+        return {"error": f"No connected session: {session_id}"}
+
+    fake_outfit = {
+        "items": [
+            {"item_id": "test-1", "category": "top", "color": "navy",
+             "display_name": "Navy blazer", "description": "Classic navy blazer", "image": ""},
+            {"item_id": "test-2", "category": "pants", "color": "charcoal",
+             "display_name": "Charcoal chinos", "description": "Slim-fit charcoal chinos", "image": ""},
+            {"item_id": "test-3", "category": "shoes", "color": "brown",
+             "display_name": "Brown loafers", "description": "Leather penny loafers", "image": ""},
+        ],
+        "score": 87.5,
+        "reasoning": "Classic business casual combination",
+        "outfit_index": 0,
+        "total_outfits": 1,
+    }
+
+    await push_outfit(session, fake_outfit)
+    return {"status": "pushed", "items": len(fake_outfit["items"])}

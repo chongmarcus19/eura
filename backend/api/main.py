@@ -75,7 +75,7 @@ from api.routes import (
     color_analysis_router,
     conversation_router,
     daily_snaps_router,
-    livekit_router,
+    hume_router,
     mart_router,
     memories_router,
     outfits_router,
@@ -381,22 +381,22 @@ if is_proxy_enabled():
 
 # Include routers
 app.include_router(auth_router)
-app.include_router(user_router)
+app.include_router(bridge_router)
 app.include_router(closet_router)
-app.include_router(outfits_router)
-app.include_router(conversation_router)
-app.include_router(pinterest_router)
-app.include_router(livekit_router)
-app.include_router(photo_grading_router)
-app.include_router(profile_router)
-app.include_router(mart_router)
 app.include_router(color_analysis_router)
+app.include_router(conversation_router)
+app.include_router(daily_snaps_router)
+app.include_router(hume_router)
+app.include_router(mart_router)
+app.include_router(memories_router)
+app.include_router(outfits_router)
+app.include_router(photo_grading_router)
+app.include_router(pinterest_router)
+app.include_router(profile_router)
 app.include_router(style_signals_router)
 app.include_router(tracking_router)
+app.include_router(user_router)
 app.include_router(waitlist_router)
-app.include_router(memories_router)
-app.include_router(daily_snaps_router)
-app.include_router(bridge_router)
 
 
 # Health check endpoint

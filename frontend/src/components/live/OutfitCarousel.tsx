@@ -16,7 +16,7 @@ import { X, Calendar } from "lucide-react-native";
 import { format } from "date-fns";
 import { useTheme } from "../../theme/ThemeContext";
 import { CalendarGrid } from "../CalendarGrid";
-import type { OutfitItem, OutfitGroup } from "../../hooks/useLiveKit";
+import type { OutfitItem, OutfitGroup } from "../../hooks/useEuraSidecar";
 
 export interface OutfitCarouselProps {
   /** The currently displayed outfit items (single-outfit mode) */

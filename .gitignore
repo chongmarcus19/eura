@@ -263,7 +263,7 @@ backend/mira_env/
 
 # Generated/temporary files
 backend/legacy/
-livekit/generated_outfits/
+hume/.env
 test_result.txt
 *.tmp
 
@@ -285,7 +285,6 @@ backend/data/items/*.png
 .env.local
 backend/.env
 frontend/.env
-livekit/.env
 
 # iOS build artifacts
 frontend/ios/Pods/

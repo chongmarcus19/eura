@@ -8,7 +8,7 @@ from .closet import router as closet_router
 from .color_analysis import router as color_analysis_router
 from .conversation import router as conversation_router
 from .daily_snaps import router as daily_snaps_router
-from .livekit import router as livekit_router
+from .hume import router as hume_router
 from .mart import router as mart_router
 from .memories import router as memories_router
 from .outfits import router as outfits_router
@@ -27,7 +27,7 @@ __all__ = [
     "color_analysis_router",
     "conversation_router",
     "daily_snaps_router",
-    "livekit_router",
+    "hume_router",
     "mart_router",
     "memories_router",
     "outfits_router",
