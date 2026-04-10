@@ -1,9 +1,9 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { useColorScheme } from 'react-native';
-import { colors } from './colors';
+import React, { createContext, useContext, useState, useEffect } from "react";
+import { useColorScheme } from "react-native";
+import { colors } from "./colors";
 
-type Theme = 'light' | 'dark' | 'system';
-type ColorScheme = 'light' | 'dark';
+type Theme = "light" | "dark" | "system";
+type ColorScheme = "light" | "dark";
 
 interface ThemeContextType {
   theme: Theme;
@@ -16,16 +16,16 @@ interface ThemeContextType {
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const systemColorScheme = useColorScheme() ?? 'light';
-  const [theme, setTheme] = useState<Theme>('system');
-  
-  const colorScheme: ColorScheme = theme === 'system' ? systemColorScheme : theme;
-  const themeColors = colorScheme === 'dark' ? colors.dark : colors.light;
+  const systemColorScheme = useColorScheme() ?? "light";
+  const [theme, setTheme] = useState<Theme>("system");
+
+  const colorScheme: ColorScheme = theme === "system" ? systemColorScheme : theme;
+  const themeColors = colorScheme === "dark" ? colors.dark : colors.light;
 
   const toggleTheme = () => {
-    setTheme(prev => {
-      if (prev === 'light' || prev === 'system') return 'dark';
-      return 'light';
+    setTheme((prev) => {
+      if (prev === "light" || prev === "system") return "dark";
+      return "light";
     });
   };
 
@@ -37,17 +37,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     toggleTheme,
   };
 
-  return (
-    <ThemeContext.Provider value={value}>
-      {children}
-    </ThemeContext.Provider>
-  );
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
 export function useTheme() {
   const context = useContext(ThemeContext);
   if (context === undefined) {
-    throw new Error('useTheme must be used within a ThemeProvider');
+    throw new Error("useTheme must be used within a ThemeProvider");
   }
   return context;
 }

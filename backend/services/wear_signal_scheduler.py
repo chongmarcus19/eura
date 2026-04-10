@@ -9,14 +9,13 @@ Runs daily, similar to data_retention_scheduler.
 """
 
 import logging
-from datetime import datetime, timezone, timedelta
-from typing import Dict, List, Optional
+from datetime import datetime, timedelta, timezone
+
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from psycopg2.extras import Json, execute_values
 
 from services.storage.closet_db import ClosetDatabase
-
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +36,7 @@ class WearSignalScheduler:
         self.scheduler = BackgroundScheduler()
         self._running = False
 
-    def start(self, run_at_hour: int = 4, day_of_week: str = 'sun'):
+    def start(self, run_at_hour: int = 4, day_of_week: str = "sun"):
         """
         Start the scheduler.
 
@@ -52,8 +51,8 @@ class WearSignalScheduler:
         self.scheduler.add_job(
             func=self._process_scheduled_wears,
             trigger=CronTrigger(day_of_week=day_of_week, hour=run_at_hour, minute=0),
-            id='wear_signal_inference',
-            name='Infer wear signals from past schedules',
+            id="wear_signal_inference",
+            name="Infer wear signals from past schedules",
             replace_existing=True,
         )
 
@@ -68,11 +67,11 @@ class WearSignalScheduler:
             self._running = False
             logger.info("Wear signal scheduler stopped")
 
-    def process_now(self) -> Dict[str, int]:
+    def process_now(self) -> dict[str, int]:
         """Manually trigger processing (for testing or admin use)."""
         return self._process_scheduled_wears()
 
-    def _process_scheduled_wears(self) -> Dict[str, int]:
+    def _process_scheduled_wears(self) -> dict[str, int]:
         """
         Find scheduled outfits on past dates that haven't been tracked as worn
         and create inferred wear records in outfit_generations.
@@ -93,7 +92,8 @@ class WearSignalScheduler:
 
                 # Find scheduled outfits for past dates that don't already have
                 # a 'worn' record in outfit_generations for the same user+outfit.
-                cursor.execute("""
+                cursor.execute(
+                    """
                     SELECT
                         so.schedule_id,
                         so.user_id,
@@ -120,7 +120,9 @@ class WearSignalScheduler:
                     GROUP BY so.schedule_id, so.user_id, so.outfit_id,
                              so.scheduled_date, so.occasion
                     ORDER BY so.scheduled_date ASC
-                """, (lookback_start, today))
+                """,
+                    (lookback_start, today),
+                )
 
                 rows = cursor.fetchall()
                 result["processed"] = len(rows)
@@ -128,7 +130,7 @@ class WearSignalScheduler:
                 # Build batch values, skipping rows with no items
                 values = []
                 for row in rows:
-                    item_ids = [str(uid) for uid in (row['item_ids'] or [])]
+                    item_ids = [str(uid) for uid in (row["item_ids"] or [])]
                     if not item_ids:
                         result["skipped"] += 1
                         continue
@@ -136,21 +138,23 @@ class WearSignalScheduler:
                     context = {
                         "trigger": "schedule_inferred",
                         "confidence": self.INFERRED_CONFIDENCE,
-                        "schedule_id": str(row['schedule_id']),
-                        "scheduled_date": str(row['scheduled_date']),
+                        "schedule_id": str(row["schedule_id"]),
+                        "scheduled_date": str(row["scheduled_date"]),
                     }
-                    if row.get('occasion'):
-                        context["occasion"] = row['occasion']
+                    if row.get("occasion"):
+                        context["occasion"] = row["occasion"]
 
-                    values.append((
-                        row['user_id'],
-                        Json(item_ids),
-                        Json(context),
-                        Json({"inferred": True, "confidence": self.INFERRED_CONFIDENCE}),
-                        row['scheduled_date'],
-                        row['scheduled_date'],
-                        row['outfit_id'],
-                    ))
+                    values.append(
+                        (
+                            row["user_id"],
+                            Json(item_ids),
+                            Json(context),
+                            Json({"inferred": True, "confidence": self.INFERRED_CONFIDENCE}),
+                            row["scheduled_date"],
+                            row["scheduled_date"],
+                            row["outfit_id"],
+                        )
+                    )
 
                 if values:
                     execute_values(
@@ -184,10 +188,10 @@ class WearSignalScheduler:
 
 
 # Global scheduler instance
-_wear_signal_instance: Optional[WearSignalScheduler] = None
+_wear_signal_instance: WearSignalScheduler | None = None
 
 
-def get_wear_signal_scheduler(db: Optional[ClosetDatabase] = None) -> WearSignalScheduler:
+def get_wear_signal_scheduler(db: ClosetDatabase | None = None) -> WearSignalScheduler:
     """Get or create the global wear signal scheduler instance."""
     global _wear_signal_instance
 
@@ -199,7 +203,7 @@ def get_wear_signal_scheduler(db: Optional[ClosetDatabase] = None) -> WearSignal
     return _wear_signal_instance
 
 
-def start_wear_signal_scheduler(db: Optional[ClosetDatabase] = None, run_at_hour: int = 4):
+def start_wear_signal_scheduler(db: ClosetDatabase | None = None, run_at_hour: int = 4):
     """Convenience function to start the scheduler."""
     scheduler = get_wear_signal_scheduler(db)
     scheduler.start(run_at_hour)

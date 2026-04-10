@@ -9,18 +9,17 @@ services for personalized recommendations.
 import asyncio
 import hashlib
 import logging
-import os
+import sys
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Dict, Any, List
+from pathlib import Path
+from typing import Any
 
-from fastapi import APIRouter, HTTPException, status, Depends, Query, Body
+import requests as http_requests
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from pathlib import Path
-import requests as http_requests
-import sys
 
 # Add backend to path
 backend_path = Path(__file__).parent.parent.parent
@@ -28,11 +27,11 @@ sys.path.insert(0, str(backend_path))
 
 from api.auth import get_current_user
 from api.models import UserModel
-from services.storage.closet_db import ClosetDatabase
-from services.mart.search_service import SearchService
-from services.mart.gap_mapper import map_gap_to_query, gap_to_hypothetical, get_starter_essentials
-from services.styling_profile import load_styling_profile
 from methods.generation import USE_STYLING_PROFILE
+from services.mart.gap_mapper import gap_to_hypothetical, get_starter_essentials, map_gap_to_query
+from services.mart.search_service import SearchService
+from services.storage.closet_db import ClosetDatabase
+from services.styling_profile import load_styling_profile
 from utils.cache import LRUCacheTTL
 
 logger = logging.getLogger(__name__)
@@ -60,6 +59,7 @@ gap_cache = LRUCacheTTL(max_items=200, ttl_seconds=3600)
 # Internal helpers — call existing service classes directly
 # ---------------------------------------------------------------------------
 
+
 def _get_closet_count(user_id: str) -> int:
     return db.count_active_items(user_id)
 
@@ -67,6 +67,7 @@ def _get_closet_count(user_id: str) -> int:
 def _load_user_context(user_id: str):
     """Load style DNA, user prefs, and optional styling profile."""
     from api.models import StyleDNAModel
+
     style_dna_model = StyleDNAModel(db=db)
     style_dna = style_dna_model.get_style_dna(user_id)
 
@@ -87,8 +88,9 @@ def _load_user_context(user_id: str):
     return style_dna, user_preferences, user_profile
 
 
-def _get_gap_report(user_id: str, style_dna, user_preferences) -> Dict[str, Any]:
+def _get_gap_report(user_id: str, style_dna, user_preferences) -> dict[str, Any]:
     from methods.closet_analysis import ClosetGapAnalyzer
+
     analyzer = ClosetGapAnalyzer()
     return analyzer.analyze_closet_gaps(
         user_id=user_id,
@@ -98,7 +100,7 @@ def _get_gap_report(user_id: str, style_dna, user_preferences) -> Dict[str, Any]
     )
 
 
-def _get_enriched_gaps(user_id: str, style_dna, user_preferences, user_profile) -> Dict[str, Any]:
+def _get_enriched_gaps(user_id: str, style_dna, user_preferences, user_profile) -> dict[str, Any]:
     from methods.closet_analysis import ClosetGapAnalyzer
     from methods.wardrobe_integration import StrategicGapRecommender
 
@@ -119,12 +121,13 @@ def _get_enriched_gaps(user_id: str, style_dna, user_preferences, user_profile) 
     )
 
 
-def _get_enriched_gaps_cached(user_id: str, style_dna, user_preferences, user_profile) -> Dict[str, Any]:
+def _get_enriched_gaps_cached(user_id: str, style_dna, user_preferences, user_profile) -> dict[str, Any]:
     """Return enriched gaps from cache if available, otherwise compute and cache.
 
     Cache key includes the closet version so adding/removing items auto-invalidates.
     """
     from utils.cache import get_closet_version
+
     closet_ver = get_closet_version(user_id)
     cache_key = f"mart_gaps:{user_id}:v{closet_ver}"
     cached = gap_cache.get(cache_key)
@@ -137,11 +140,13 @@ def _get_enriched_gaps_cached(user_id: str, style_dna, user_preferences, user_pr
     if post_ver == closet_ver:
         gap_cache.set(cache_key, result)
     else:
-        logger.info(f"[Mart] Closet version changed during gap analysis ({closet_ver} → {post_ver}), skipping cache store")
+        logger.info(
+            f"[Mart] Closet version changed during gap analysis ({closet_ver} → {post_ver}), skipping cache store"
+        )
     return result
 
 
-def _score_integration(hypothetical: Dict, user_id: str, user_profile) -> Dict[str, Any]:
+def _score_integration(hypothetical: dict, user_id: str, user_profile) -> dict[str, Any]:
     from methods.wardrobe_integration import IntegrationScorer
 
     candidate_item = {
@@ -172,12 +177,13 @@ def _score_integration(hypothetical: Dict, user_id: str, user_profile) -> Dict[s
 # Feed builders
 # ---------------------------------------------------------------------------
 
-def _search_products(query: str, max_results: int = 3, start: int = 0,
-                     brands: List[str] = None) -> List[Dict[str, Any]]:
+
+def _search_products(
+    query: str, max_results: int = 3, start: int = 0, brands: list[str] = None
+) -> list[dict[str, Any]]:
     """Wrap search with error handling — never let SerpAPI crash the feed."""
     try:
-        return search.search_products(query=query, brands=brands,
-                                      max_results=max_results, start=start)
+        return search.search_products(query=query, brands=brands, max_results=max_results, start=start)
     except Exception as e:
         logger.warning(f"[Mart] SerpAPI search failed for '{query}': {e}")
         return []
@@ -189,8 +195,8 @@ def build_starter_feed(
     user_preferences,
     max_per_essential: int = 3,
     page: int = 1,
-    favorite_brands: List[str] = None,
-) -> Dict[str, Any]:
+    favorite_brands: list[str] = None,
+) -> dict[str, Any]:
     gap_report = _get_gap_report(user_id, style_dna, user_preferences)
     next_purchases = gap_report.get("nextPurchases", [])
     gender = gap_report.get("stats", {}).get("gender", "male")
@@ -200,17 +206,14 @@ def build_starter_feed(
     # Pagination: alternate between product pages
     serp_offset = ((page - 1) % 2) * max_per_essential
     essential_offset = ((page - 1) // 2) * GAPS_PER_PAGE
-    page_essentials = essentials[essential_offset:essential_offset + GAPS_PER_PAGE]
+    page_essentials = essentials[essential_offset : essential_offset + GAPS_PER_PAGE]
 
-    has_more = (
-        page < MAX_PAGE
-        and (essential_offset + GAPS_PER_PAGE < len(essentials) or (page % 2) == 1)
-    )
+    has_more = page < MAX_PAGE and (essential_offset + GAPS_PER_PAGE < len(essentials) or (page % 2) == 1)
 
-    items: List[Dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
 
     # Parallelize SerpAPI calls
-    search_results: Dict[int, List[Dict]] = {}
+    search_results: dict[int, list[dict]] = {}
     with ThreadPoolExecutor(max_workers=5) as pool:
         futures = {
             pool.submit(_search_products, essential["query"], max_per_essential, serp_offset, favorite_brands): idx
@@ -253,8 +256,8 @@ def build_gap_feed(
     max_per_gap: int = 3,
     score_top_n: int = 2,
     page: int = 1,
-    favorite_brands: List[str] = None,
-) -> Dict[str, Any]:
+    favorite_brands: list[str] = None,
+) -> dict[str, Any]:
     enriched = _get_enriched_gaps_cached(user_id, style_dna, user_preferences, user_profile)
     gaps = enriched.get("gaps", [])
 
@@ -262,18 +265,15 @@ def build_gap_feed(
     # page 3 = gaps 8-15 offset 0, page 4 = gaps 8-15 offset 3
     gap_offset = ((page - 1) // 2) * GAPS_PER_PAGE
     serp_offset = ((page - 1) % 2) * max_per_gap
-    active_gaps = gaps[gap_offset:gap_offset + GAPS_PER_PAGE]
+    active_gaps = gaps[gap_offset : gap_offset + GAPS_PER_PAGE]
 
-    has_more = (
-        page < MAX_PAGE
-        and (gap_offset + GAPS_PER_PAGE < len(gaps) or (page % 2) == 1)
-    )
+    has_more = page < MAX_PAGE and (gap_offset + GAPS_PER_PAGE < len(gaps) or (page % 2) == 1)
 
-    items: List[Dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
 
     # Parallelize SerpAPI calls — all queries fire concurrently
     gap_queries = [(gap, map_gap_to_query(gap)) for gap in active_gaps]
-    search_results: Dict[int, List[Dict]] = {}
+    search_results: dict[int, list[dict]] = {}
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         futures = {
@@ -288,10 +288,9 @@ def build_gap_feed(
     fav_lower = {b.lower() for b in (favorite_brands or [])}
 
     # Fire all integration scoring calls concurrently
-    score_results: Dict[int, Dict] = {}
+    score_results: dict[int, dict] = {}
     gaps_needing_scores = [
-        (idx, gap) for idx, (gap, query) in enumerate(gap_queries)
-        if search_results.get(idx) and score_top_n > 0
+        (idx, gap) for idx, (gap, query) in enumerate(gap_queries) if search_results.get(idx) and score_top_n > 0
     ]
     if gaps_needing_scores:
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -304,7 +303,7 @@ def build_gap_feed(
                 try:
                     score_results[idx] = future.result()
                 except Exception as e:
-                    gap_type = gap_queries[idx][0].get('type', 'unknown')
+                    gap_type = gap_queries[idx][0].get("type", "unknown")
                     logger.warning(f"[Mart] Integration scoring failed for gap {gap_type}: {e}")
 
     # Annotate products with gap metadata + integration scores
@@ -349,12 +348,13 @@ def build_gap_feed(
 # Route handlers
 # ---------------------------------------------------------------------------
 
+
 @router.get("/feed")
 async def get_feed(
     max_per_gap: int = Query(3, ge=1, le=10),
     page: int = Query(1, ge=1, le=MAX_PAGE),
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Main shopping feed. Auto-detects starter vs gap mode based on closet size.
     Starter mode (< 20 items): essential wardrobe foundations.
@@ -375,14 +375,23 @@ async def get_feed(
 
         if mode == "starter":
             result = await asyncio.to_thread(
-                build_starter_feed, user_id, style_dna, user_preferences,
-                max_per_essential=max_per_gap, page=page,
+                build_starter_feed,
+                user_id,
+                style_dna,
+                user_preferences,
+                max_per_essential=max_per_gap,
+                page=page,
                 favorite_brands=favorite_brands,
             )
         else:
             result = await asyncio.to_thread(
-                build_gap_feed, user_id, style_dna, user_preferences, user_profile,
-                max_per_gap=max_per_gap, page=page,
+                build_gap_feed,
+                user_id,
+                style_dna,
+                user_preferences,
+                user_profile,
+                max_per_gap=max_per_gap,
+                page=page,
                 favorite_brands=favorite_brands,
             )
 
@@ -405,7 +414,7 @@ async def get_feed_item(
     gap_type: str = Query("", description="Gap type from feed item"),
     gap_category: str = Query("", description="Gap category from feed item"),
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Get full integration scoring for a feed item.
     The frontend already has all product data from the feed — this endpoint
@@ -460,16 +469,17 @@ async def get_feed_item(
 # Bookmark endpoints
 # ---------------------------------------------------------------------------
 
+
 class BookmarkRequest(BaseModel):
     product_id: str
-    product_data: Dict[str, Any]
+    product_data: dict[str, Any]
 
 
 @router.post("/bookmarks")
 async def add_bookmark(
     body: BookmarkRequest,
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Save a product to bookmarks. Capped at 200 per user."""
     user_id = current_user["user_id"]
     ok = db.add_mart_bookmark(user_id, body.product_id, body.product_data)
@@ -486,7 +496,7 @@ async def add_bookmark(
 async def remove_bookmark(
     product_id: str,
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Remove a bookmark."""
     user_id = current_user["user_id"]
     db.remove_mart_bookmark(user_id, product_id)
@@ -496,7 +506,7 @@ async def remove_bookmark(
 @router.get("/bookmarks")
 async def get_bookmarks(
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Get user's bookmarked products."""
     user_id = current_user["user_id"]
     bookmarks = db.get_mart_bookmarks(user_id)
@@ -515,7 +525,7 @@ async def get_bookmarks(
 @router.get("/bookmarks/ids")
 async def get_bookmark_ids(
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Get just the bookmarked product IDs (lightweight, for UI state)."""
     user_id = current_user["user_id"]
     ids = db.get_mart_bookmark_ids(user_id)
@@ -525,6 +535,7 @@ async def get_bookmark_ids(
 # ---------------------------------------------------------------------------
 # Favorite brands
 # ---------------------------------------------------------------------------
+
 
 def _validate_uuid(value: str) -> str:
     """Validate a string is a valid UUID, raise 400 if not."""
@@ -546,7 +557,7 @@ class FavoriteBrandRequest(BaseModel):
 async def search_brands(
     q: str = Query("", min_length=0, max_length=100),
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Search the shared brand catalog. Returns brands with is_favorite flag."""
     user_id = current_user["user_id"]
     if not q.strip():
@@ -560,7 +571,7 @@ async def search_brands(
 @router.get("/brands/favorites")
 async def get_favorite_brands(
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Get user's favorite brands."""
     user_id = current_user["user_id"]
     brands = db.get_favorite_brands(user_id)
@@ -571,7 +582,7 @@ async def get_favorite_brands(
 async def add_favorite_brand(
     body: FavoriteBrandRequest,
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Add a brand to user's favorites. Max 20."""
     user_id = current_user["user_id"]
     _validate_uuid(body.brand_id)
@@ -595,7 +606,7 @@ async def add_favorite_brand(
 async def remove_favorite_brand(
     brand_id: str,
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Remove a brand from user's favorites."""
     user_id = current_user["user_id"]
     _validate_uuid(brand_id)
@@ -608,8 +619,12 @@ async def remove_favorite_brand(
 # ---------------------------------------------------------------------------
 
 VALID_EVENT_TYPES = {
-    'impression', 'card_click', 'modal_close',
-    'like', 'unlike', 'buy_click',
+    "impression",
+    "card_click",
+    "modal_close",
+    "like",
+    "unlike",
+    "buy_click",
 }
 MAX_BATCH_SIZE = 50
 
@@ -618,25 +633,24 @@ class MartEvent(BaseModel):
     event_type: str
     product_id: str
     gap_id: str | None = None
-    metadata: Dict[str, Any] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
     timestamp: str | None = None
 
 
 class MartEventsRequest(BaseModel):
-    events: List[MartEvent]
+    events: list[MartEvent]
 
 
 @router.post("/events")
 async def log_mart_events(
     body: MartEventsRequest,
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Batch-log analytics events. Always returns 200 — analytics must never break the client."""
     user_id = current_user["user_id"]
 
     valid_events = [
-        e.dict() for e in body.events[:MAX_BATCH_SIZE]
-        if e.event_type in VALID_EVENT_TYPES and e.product_id
+        e.dict() for e in body.events[:MAX_BATCH_SIZE] if e.event_type in VALID_EVENT_TYPES and e.product_id
     ]
 
     if not valid_events:
@@ -666,9 +680,9 @@ def _url_to_cache_key(url: str) -> str:
 
 def _is_safe_url(url: str) -> bool:
     """Block SSRF: reject private IPs, cloud metadata, and non-HTTP schemes."""
-    from urllib.parse import urlparse
     import ipaddress
     import socket
+    from urllib.parse import urlparse
 
     try:
         parsed = urlparse(url)
@@ -759,10 +773,16 @@ async def image_proxy(
 
     # Download with streaming size limit (already off event loop)
     try:
+
         def _download():
-            with http_requests.get(url, timeout=8, stream=True, headers={
-                "User-Agent": "Mozilla/5.0 (compatible; MiraBot/1.0)",
-            }) as resp:
+            with http_requests.get(
+                url,
+                timeout=8,
+                stream=True,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (compatible; MiraBot/1.0)",
+                },
+            ) as resp:
                 if resp.status_code != 200:
                     return None, None, "upstream_error"
 
@@ -799,6 +819,7 @@ async def image_proxy(
 
         # Periodic cache eviction (~1% of requests, non-blocking)
         import random
+
         if random.random() < 0.01:
             asyncio.get_event_loop().run_in_executor(None, _evict_stale_cache)
 

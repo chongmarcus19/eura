@@ -3,12 +3,12 @@
  * Centered on screen, fades in then auto-fades out after 4 seconds.
  */
 
-import React, { useEffect, useState } from 'react';
-import { Text, Dimensions } from 'react-native';
-import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
-import { useTheme } from '../theme/ThemeContext';
+import React, { useEffect, useState } from "react";
+import { Text, Dimensions } from "react-native";
+import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
+import { useTheme } from "../theme/ThemeContext";
 
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
+const { height: SCREEN_HEIGHT } = Dimensions.get("window");
 
 interface BridgeItemCommentProps {
   comment: string;
@@ -38,17 +38,14 @@ export function BridgeItemComment({ comment, onDismiss }: BridgeItemCommentProps
       style={{
         top: SCREEN_HEIGHT * 0.38,
         backgroundColor: colors.secondary,
-        shadowColor: '#000',
+        shadowColor: "#000",
         shadowOffset: { width: 0, height: 4 },
         shadowOpacity: 0.25,
         shadowRadius: 12,
         elevation: 8,
       }}
     >
-      <Text
-        className="text-base text-center leading-6"
-        style={{ color: colors.foreground }}
-      >
+      <Text className="text-base text-center leading-6" style={{ color: colors.foreground }}>
         {comment}
       </Text>
     </Animated.View>

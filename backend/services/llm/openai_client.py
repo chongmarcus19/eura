@@ -3,18 +3,18 @@ OpenAI Client for Mira
 Handles OpenAI API calls for fashion analysis and rating
 """
 
-import os
-import json
 import asyncio
 import base64
+import json
 import logging
-import time
+import os
 import threading
-from typing import List, Dict, Optional
+import time
 from pathlib import Path
 
 try:
-    from openai import OpenAI, AsyncOpenAI, APITimeoutError, RateLimitError, APIConnectionError, InternalServerError
+    from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalServerError, OpenAI, RateLimitError
+
     OPENAI_AVAILABLE = True
 except ImportError:
     OPENAI_AVAILABLE = False
@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Circuit breaker — fail fast during sustained OpenAI outages
 # ---------------------------------------------------------------------------
+
 
 class CircuitBreaker:
     """Simple circuit breaker: closed → open (after N failures) → half-open (after cooldown)."""
@@ -86,6 +87,7 @@ class CircuitBreaker:
 
 class CircuitOpenError(Exception):
     """Raised when the circuit breaker is open and rejecting calls."""
+
     pass
 
 
@@ -103,7 +105,7 @@ async def async_call_with_retry(client, **kwargs):
         client: An AsyncOpenAI instance.
         **kwargs: Forwarded to client.chat.completions.create().
     """
-    from openai import APITimeoutError, RateLimitError, APIConnectionError, InternalServerError
+    from openai import APIConnectionError, APITimeoutError, InternalServerError, RateLimitError
 
     if not _openai_breaker.can_execute():
         raise CircuitOpenError(
@@ -120,39 +122,36 @@ async def async_call_with_retry(client, **kwargs):
         except (RateLimitError, InternalServerError, APITimeoutError, APIConnectionError) as e:
             last_exc = e
             if attempt < _MAX_RETRIES - 1:
-                wait = _BACKOFF_BASE * (2 ** attempt)
+                wait = _BACKOFF_BASE * (2**attempt)
                 logger.warning(
                     f"OpenAI async transient error (attempt {attempt + 1}/{_MAX_RETRIES}): "
                     f"{type(e).__name__}: {e} — retrying in {wait:.0f}s"
                 )
                 await asyncio.sleep(wait)
             else:
-                logger.error(
-                    f"OpenAI async failed after {_MAX_RETRIES} attempts: "
-                    f"{type(e).__name__}: {e}"
-                )
+                logger.error(f"OpenAI async failed after {_MAX_RETRIES} attempts: {type(e).__name__}: {e}")
                 _openai_breaker.record_failure()
     raise last_exc
 
 
 class OpenAIClient:
     """Client for OpenAI Vision API calls"""
-    
-    def __init__(self, api_key: Optional[str] = None, model: str = "gpt-4o"):
+
+    def __init__(self, api_key: str | None = None, model: str = "gpt-4o"):
         """
         Initialize OpenAI client
-        
+
         Args:
             api_key: OpenAI API key (defaults to OPENAI_API_KEY env var)
             model: Model to use (default: gpt-4o for vision)
         """
         if not OPENAI_AVAILABLE:
             raise ImportError("OpenAI library required. Install with: pip install openai")
-        
+
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
         if not self.api_key:
             raise ValueError("OpenAI API key required. Set OPENAI_API_KEY environment variable.")
-        
+
         self.model = model
         self.client = OpenAI(api_key=self.api_key, timeout=_REQUEST_TIMEOUT)
         self._async_client = None  # Lazy-initialized on first async call
@@ -193,32 +192,29 @@ class OpenAIClient:
             except (RateLimitError, InternalServerError, APITimeoutError, APIConnectionError) as e:
                 last_exc = e
                 if attempt < _MAX_RETRIES - 1:
-                    wait = _BACKOFF_BASE * (2 ** attempt)
+                    wait = _BACKOFF_BASE * (2**attempt)
                     logger.warning(
                         f"OpenAI transient error (attempt {attempt + 1}/{_MAX_RETRIES}): "
                         f"{type(e).__name__}: {e} — retrying in {wait:.0f}s"
                     )
                     time.sleep(wait)
                 else:
-                    logger.error(
-                        f"OpenAI failed after {_MAX_RETRIES} attempts: "
-                        f"{type(e).__name__}: {e}"
-                    )
+                    logger.error(f"OpenAI failed after {_MAX_RETRIES} attempts: {type(e).__name__}: {e}")
                     _openai_breaker.record_failure()
         raise last_exc
-    
+
     def encode_image(self, image_data: bytes) -> str:
         """
         Encode image bytes to base64 string
-        
+
         Args:
             image_data: Raw image bytes
-            
+
         Returns:
             Base64 encoded string
         """
-        return base64.b64encode(image_data).decode('utf-8')
-    
+        return base64.b64encode(image_data).decode("utf-8")
+
     _DEFAULT_VISION_SYSTEM = (
         "You are Eura, a professional fashion stylist with a sharp eye. "
         "Your job is to analyze CLOTHING, ACCESSORIES, and STYLING visible in photos. "
@@ -227,17 +223,17 @@ class OpenAIClient:
     )
 
     _DEFAULT_FRAME_ITEM = {
-        'base_type': 'clothing item',
-        'display_name': 'clothing item',
-        'color': 'unknown',
-        'color_secondary': 'none',
-        'style': 'casual',
-        'season': 'all-season',
-        'material': 'cotton',
-        'description': 'Clothing item',
-        'formality': 5,
-        'vibes': ['versatile'],
-        'seasonality': 'all-season'
+        "base_type": "clothing item",
+        "display_name": "clothing item",
+        "color": "unknown",
+        "color_secondary": "none",
+        "style": "casual",
+        "season": "all-season",
+        "material": "cotton",
+        "description": "Clothing item",
+        "formality": 5,
+        "vibes": ["versatile"],
+        "seasonality": "all-season",
     }
 
     _COMPREHENSIVE_PROMPT = """Analyze this image comprehensively and return ALL of the following in a single JSON response:
@@ -291,13 +287,13 @@ Respond with ONLY valid JSON:
     def analyze_with_vision(
         self,
         prompt: str,
-        images: List[bytes],
+        images: list[bytes],
         max_tokens: int = 1000,
         temperature: float = 0.7,
-        response_format: Optional[Dict] = None,
-        system_message: Optional[str] = None,
+        response_format: dict | None = None,
+        system_message: str | None = None,
         detail: str = "auto",
-    ) -> Dict:
+    ) -> dict:
         """
         Call OpenAI Vision API with images and prompt
 
@@ -315,12 +311,7 @@ Respond with ONLY valid JSON:
 
         try:
             logger.info(f"Calling OpenAI API with {len(images)} images")
-            api_kwargs = dict(
-                model=self.model,
-                messages=messages,
-                max_tokens=max_tokens,
-                temperature=temperature
-            )
+            api_kwargs = dict(model=self.model, messages=messages, max_tokens=max_tokens, temperature=temperature)
             if response_format:
                 api_kwargs["response_format"] = response_format
             response = self._call_with_retry(**api_kwargs)
@@ -339,16 +330,16 @@ Respond with ONLY valid JSON:
         except Exception as e:
             logger.error(f"OpenAI API call failed: {e}")
             raise
-    
+
     def analyze_with_text(
         self,
         prompt: str,
         max_tokens: int = 500,
         temperature: float = 0.7,
-        system_message: Optional[str] = None,
-        model: Optional[str] = None,
-        response_format: Optional[Dict] = None,
-    ) -> Dict:
+        system_message: str | None = None,
+        model: str | None = None,
+        response_format: dict | None = None,
+    ) -> dict:
         """
         Call OpenAI API with text-only prompt (no images)
 
@@ -387,31 +378,27 @@ Respond with ONLY valid JSON:
 
             result = self._parse_json_response(content)
             if isinstance(result, dict):
-                result['_finish_reason'] = finish_reason
+                result["_finish_reason"] = finish_reason
             return result
 
         except Exception as e:
             logger.error(f"OpenAI API call failed: {e}")
             raise
-    
-    def analyze_frame_comprehensive(
-        self,
-        image_data: bytes,
-        include_clipseg_prompt: bool = True
-    ) -> Dict:
+
+    def analyze_frame_comprehensive(self, image_data: bytes, include_clipseg_prompt: bool = True) -> dict:
         """
         BATCHED ANALYSIS: Single API call that returns multiple analyses.
         Replaces 2-3 separate calls with one comprehensive call.
-        
+
         This method combines:
         - Image type classification (handheld/worn/laid_flat)
         - Item semantics extraction (category, color, style, formality, vibes)
         - CLIPSeg prompt generation (for handheld items)
-        
+
         Args:
             image_data: Raw image bytes (JPEG/PNG)
             include_clipseg_prompt: Whether to generate CLIPSeg prompt (for handheld)
-            
+
         Returns:
             {
                 'image_type': 'handheld' | 'worn' | 'laid_flat',
@@ -433,16 +420,13 @@ Respond with ONLY valid JSON:
                 'clipseg_prompt': str (only if handheld and include_clipseg_prompt=True),
                 'item_count': int
             }
-        
+
         Cost savings: ~60-70% reduction vs separate calls
         """
         try:
             logger.info("Calling OpenAI API (comprehensive frame analysis - BATCHED)")
             result = self.analyze_with_vision(
-                prompt=self._COMPREHENSIVE_PROMPT,
-                images=[image_data],
-                max_tokens=800,
-                temperature=0.5
+                prompt=self._COMPREHENSIVE_PROMPT, images=[image_data], max_tokens=800, temperature=0.5
             )
 
             result = self._validate_comprehensive_result(result)
@@ -453,12 +437,12 @@ Respond with ONLY valid JSON:
         except Exception as e:
             logger.error(f"Comprehensive frame analysis failed: {e}")
             return self._comprehensive_error_fallback(e)
-    
-    def extract_semantics_safe(self, image_data: bytes) -> Dict:
+
+    def extract_semantics_safe(self, image_data: bytes) -> dict:
         """
         Extract semantic properties from clothing cutout (NO category determination).
         Category comes from segmentation, NOT from LLM.
-        
+
         LLM focuses ONLY on:
         - color: Primary color
         - color_secondary: Secondary color (or "none")
@@ -468,10 +452,10 @@ Respond with ONLY valid JSON:
         - formality: Integer 1-10
         - season: spring/summer/fall/winter/all-season
         - vibes: List of 2-3 aesthetic words
-        
+
         Args:
             image_data: Raw image bytes (cutout PNG with alpha channel)
-            
+
         Returns:
             Dict with semantic properties (or safe defaults on failure)
         """
@@ -490,7 +474,7 @@ Respond with ONLY valid JSON:
   "season": "spring | summer | fall | winter | all-season",
   "vibes": ["aesthetic word 1", "aesthetic word 2"]
 }"""
-        
+
         try:
             logger.info("Calling OpenAI API (semantics extraction - NO category)")
             result = self.analyze_with_vision(
@@ -504,89 +488,91 @@ Respond with ONLY valid JSON:
             # Handle wrapped response
             if not isinstance(result, dict):
                 raise ValueError(f"Unexpected response format: {type(result)}")
-            
-            if 'response' in result and isinstance(result['response'], str):
+
+            if "response" in result and isinstance(result["response"], str):
                 try:
-                    result = json.loads(result['response'])
+                    result = json.loads(result["response"])
                 except json.JSONDecodeError as e:
                     logger.warning(f"JSON parsing failed: {e}")
                     return self._get_safe_semantics_defaults(parsing_failed=True, error=str(e))
-            
+
             # Validate required fields
-            required_keys = ['color', 'style', 'base_type', 'material', 'formality', 'season']
-            
+            required_keys = ["color", "style", "base_type", "material", "formality", "season"]
+
             for key in required_keys:
                 if key not in result:
                     logger.warning(f"Missing semantic key: {key}")
                     return self._get_safe_semantics_defaults(parsing_failed=True, error=f"Missing key: {key}")
-            
+
             # Fill optional fields
-            if 'color_secondary' not in result:
-                result['color_secondary'] = 'none'
-            
-            if 'vibes' not in result or not isinstance(result['vibes'], list):
-                result['vibes'] = ['versatile']
-            
-            result['_parsing_failed'] = False
-            
-            logger.info(f"✓ Semantics extracted: {result.get('base_type', 'unknown')}, {result.get('color', 'unknown')}")
+            if "color_secondary" not in result:
+                result["color_secondary"] = "none"
+
+            if "vibes" not in result or not isinstance(result["vibes"], list):
+                result["vibes"] = ["versatile"]
+
+            result["_parsing_failed"] = False
+
+            logger.info(
+                f"✓ Semantics extracted: {result.get('base_type', 'unknown')}, {result.get('color', 'unknown')}"
+            )
             return result
-            
+
         except Exception as e:
             logger.error(f"Semantic extraction failed: {e}")
             return self._get_safe_semantics_defaults(parsing_failed=True, error=str(e))
-    
-    def _get_safe_semantics_defaults(self, parsing_failed: bool = True, error: str = "") -> Dict:
+
+    def _get_safe_semantics_defaults(self, parsing_failed: bool = True, error: str = "") -> dict:
         """
         Return conservative defaults on LLM parsing failure.
         All fields → 'unknown' (not confident guesses like 'all-season').
-        
+
         Args:
             parsing_failed: Whether parsing failed
             error: Error message
-            
+
         Returns:
             Dict with safe defaults
         """
         return {
-            'color': 'unknown',
-            'color_secondary': 'none',
-            'style': 'unknown',
-            'base_type': 'unknown',
-            'material': 'unknown',
-            'formality': 5,  # Neutral middle value
-            'season': 'unknown',  # Changed from 'all-season' - don't be confident
-            'vibes': ['versatile'],  # Safe neutral vibe
-            '_parsing_failed': parsing_failed,
-            '_error': error
-        }
-    
-    @staticmethod
-    def _normalize_taxonomy_response(raw: Dict) -> Dict:
-        """Map taxonomy prompt keys to the legacy semantic keys used downstream."""
-        return {
-            'type': raw.get('base_type', raw.get('type', 'unknown')),
-            'primary_color': raw.get('color', raw.get('color_primary', raw.get('primary_color', 'unknown'))),
-            'secondary_color': raw.get('color_secondary', raw.get('secondary_color')),
-            'material': raw.get('material', 'unknown'),
-            'pattern': raw.get('pattern', 'unknown'),
-            'fit': raw.get('fit', 'unknown'),
-            'style': raw.get('style', 'unknown'),
-            'feel': raw.get('feel', raw.get('style', 'unknown')),
-            'design_detail': raw.get('design_detail', 'unknown'),
-            'occasion': raw.get('occasion', 'unknown'),
-            'formality': raw.get('formality', 5),
-            'vibes': raw.get('vibes', ['versatile']),
-            'seasonality': raw.get('seasonality', raw.get('season', 'all-season')),
-            'base_type': raw.get('base_type'),
-            'base_category': raw.get('base_category'),
-            'display_name': raw.get('display_name'),
-            'description': raw.get('description', ''),
-            'warmth_rating': raw.get('warmth_rating'),
-            'condition': raw.get('condition'),
+            "color": "unknown",
+            "color_secondary": "none",
+            "style": "unknown",
+            "base_type": "unknown",
+            "material": "unknown",
+            "formality": 5,  # Neutral middle value
+            "season": "unknown",  # Changed from 'all-season' - don't be confident
+            "vibes": ["versatile"],  # Safe neutral vibe
+            "_parsing_failed": parsing_failed,
+            "_error": error,
         }
 
-    def analyze_clothing_semantics(self, image_path_or_data) -> Dict:
+    @staticmethod
+    def _normalize_taxonomy_response(raw: dict) -> dict:
+        """Map taxonomy prompt keys to the legacy semantic keys used downstream."""
+        return {
+            "type": raw.get("base_type", raw.get("type", "unknown")),
+            "primary_color": raw.get("color", raw.get("color_primary", raw.get("primary_color", "unknown"))),
+            "secondary_color": raw.get("color_secondary", raw.get("secondary_color")),
+            "material": raw.get("material", "unknown"),
+            "pattern": raw.get("pattern", "unknown"),
+            "fit": raw.get("fit", "unknown"),
+            "style": raw.get("style", "unknown"),
+            "feel": raw.get("feel", raw.get("style", "unknown")),
+            "design_detail": raw.get("design_detail", "unknown"),
+            "occasion": raw.get("occasion", "unknown"),
+            "formality": raw.get("formality", 5),
+            "vibes": raw.get("vibes", ["versatile"]),
+            "seasonality": raw.get("seasonality", raw.get("season", "all-season")),
+            "base_type": raw.get("base_type"),
+            "base_category": raw.get("base_category"),
+            "display_name": raw.get("display_name"),
+            "description": raw.get("description", ""),
+            "warmth_rating": raw.get("warmth_rating"),
+            "condition": raw.get("condition"),
+        }
+
+    def analyze_clothing_semantics(self, image_path_or_data) -> dict:
         """
         Analyze clothing item and extract semantic descriptors.
 
@@ -603,28 +589,22 @@ Respond with ONLY valid JSON:
         # Load prompt template
         prompt_path = Path(__file__).parent / "prompts" / "analyze_clothing_with_taxonomy.txt"
         try:
-            with open(prompt_path, 'r') as f:
+            with open(prompt_path) as f:
                 prompt = f.read().strip()
         except FileNotFoundError:
             logger.error(f"Prompt file not found: {prompt_path}")
-            return {
-                'success': False,
-                'error': f"Prompt template not found: {prompt_path}"
-            }
+            return {"success": False, "error": f"Prompt template not found: {prompt_path}"}
 
         # Load image data
         try:
             if isinstance(image_path_or_data, (str, Path)):
-                with open(image_path_or_data, 'rb') as f:
+                with open(image_path_or_data, "rb") as f:
                     image_data = f.read()
             else:
                 image_data = image_path_or_data
         except Exception as e:
             logger.error(f"Failed to load image: {e}")
-            return {
-                'success': False,
-                'error': f"Failed to load image: {e}"
-            }
+            return {"success": False, "error": f"Failed to load image: {e}"}
 
         # Call OpenAI Vision API
         try:
@@ -638,12 +618,13 @@ Respond with ONLY valid JSON:
 
             # Extract semantics from response
             if isinstance(response, dict):
-                if 'base_type' in response or 'type' in response:
+                if "base_type" in response or "type" in response:
                     raw = response
-                elif 'response' in response:
+                elif "response" in response:
                     try:
                         import json
-                        raw = json.loads(response['response'])
+
+                        raw = json.loads(response["response"])
                     except (json.JSONDecodeError, TypeError):
                         raw = {}
                 else:
@@ -652,38 +633,42 @@ Respond with ONLY valid JSON:
                 raw = {}
 
             semantics = self._normalize_taxonomy_response(raw)
-            description = semantics.get('description') or self._build_semantics_description(semantics)
+            description = semantics.get("description") or self._build_semantics_description(semantics)
 
             # Extract color tone using computer vision
             try:
                 from services.computer_vision import get_color_tone
+
                 tone = get_color_tone(image_data)
-                semantics['tone'] = tone
+                semantics["tone"] = tone
             except Exception as e:
                 logger.warning(f"Failed to extract color tone: {e}")
-                semantics['tone'] = 'neutral'
+                semantics["tone"] = "neutral"
 
             logger.info(f"Successfully extracted semantics: {description}")
             return {
-                'success': True,
-                'semantics': semantics,
-                'description': description,
-                'semantic_count': len([v for v in semantics.values() if v and (not isinstance(v, str) or v.lower() not in ['none', 'unknown'])])
+                "success": True,
+                "semantics": semantics,
+                "description": description,
+                "semantic_count": len(
+                    [
+                        v
+                        for v in semantics.values()
+                        if v and (not isinstance(v, str) or v.lower() not in ["none", "unknown"])
+                    ]
+                ),
             }
 
         except Exception as e:
             logger.error(f"Semantic analysis failed: {e}")
-            return {
-                'success': False,
-                'error': str(e)
-            }
+            return {"success": False, "error": str(e)}
 
     # ------------------------------------------------------------------
     # Async method variants — mirror sync methods using AsyncOpenAI
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _parse_json_response(content: str) -> Dict:
+    def _parse_json_response(content: str) -> dict:
         """Shared JSON parsing for both sync and async response handling."""
         cleaned = content.strip()
         if cleaned.startswith("```json"):
@@ -695,109 +680,107 @@ Respond with ONLY valid JSON:
         except json.JSONDecodeError:
             return {"response": content}
 
-    def _build_vision_messages(self, prompt: str, images: List[bytes],
-                               system_message: Optional[str], detail: str) -> list:
+    def _build_vision_messages(self, prompt: str, images: list[bytes], system_message: str | None, detail: str) -> list:
         """Build messages array for vision API calls (shared by sync and async)."""
         image_content = []
         for img_data in images:
             base64_image = self.encode_image(img_data)
-            image_content.append({
-                "type": "image_url",
-                "image_url": {
-                    "url": f"data:image/jpeg;base64,{base64_image}",
-                    "detail": detail,
+            image_content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:image/jpeg;base64,{base64_image}",
+                        "detail": detail,
+                    },
                 }
-            })
+            )
         return [
             {
                 "role": "system",
                 "content": system_message if system_message is not None else self._DEFAULT_VISION_SYSTEM,
             },
-            {
-                "role": "user",
-                "content": [{"type": "text", "text": prompt}, *image_content]
-            }
+            {"role": "user", "content": [{"type": "text", "text": prompt}, *image_content]},
         ]
 
     @classmethod
-    def _validate_comprehensive_result(cls, result: Dict) -> Dict:
+    def _validate_comprehensive_result(cls, result: dict) -> dict:
         """Validate and fill defaults for comprehensive frame analysis (shared by sync and async)."""
         if not isinstance(result, dict):
             raise ValueError(f"Unexpected response format: {type(result)}")
 
-        if 'response' in result and isinstance(result['response'], str):
+        if "response" in result and isinstance(result["response"], str):
             try:
-                result = json.loads(result['response'])
+                result = json.loads(result["response"])
             except json.JSONDecodeError:
                 raise ValueError("Could not parse response as JSON")
 
-        if 'image_type' not in result:
-            result['image_type'] = 'worn'
+        if "image_type" not in result:
+            result["image_type"] = "worn"
 
-        if 'items_detected' not in result or not result['items_detected']:
-            result['items_detected'] = [cls._DEFAULT_FRAME_ITEM.copy()]
+        if "items_detected" not in result or not result["items_detected"]:
+            result["items_detected"] = [cls._DEFAULT_FRAME_ITEM.copy()]
 
-        for item in result['items_detected']:
+        for item in result["items_detected"]:
             defaults = cls._DEFAULT_FRAME_ITEM.copy()
-            defaults['display_name'] = f"{item.get('color', '')} {item.get('base_type', 'item')}".strip()
+            defaults["display_name"] = f"{item.get('color', '')} {item.get('base_type', 'item')}".strip()
             for key, default_val in defaults.items():
                 if key not in item or not item[key]:
                     item[key] = default_val
 
-        result['item_count'] = len(result['items_detected'])
+        result["item_count"] = len(result["items_detected"])
         return result
 
     @classmethod
-    def _comprehensive_error_fallback(cls, error: Exception) -> Dict:
+    def _comprehensive_error_fallback(cls, error: Exception) -> dict:
         """Return safe defaults when comprehensive analysis fails."""
         return {
-            'image_type': 'worn',
-            'items_detected': [cls._DEFAULT_FRAME_ITEM.copy()],
-            'clipseg_prompt': 'clothing item being held',
-            'item_count': 1,
-            'error': str(error)
+            "image_type": "worn",
+            "items_detected": [cls._DEFAULT_FRAME_ITEM.copy()],
+            "clipseg_prompt": "clothing item being held",
+            "item_count": 1,
+            "error": str(error),
         }
 
     @staticmethod
-    def _build_semantics_description(semantics: Dict) -> str:
+    def _build_semantics_description(semantics: dict) -> str:
         """Build natural language description from semantics dict (shared by sync and async)."""
         parts = []
-        if semantics.get('primary_color'):
-            parts.append(semantics['primary_color'])
-        if semantics.get('secondary_color') and semantics['secondary_color'].lower() not in ['none', 'unknown']:
+        if semantics.get("primary_color"):
+            parts.append(semantics["primary_color"])
+        if semantics.get("secondary_color") and semantics["secondary_color"].lower() not in ["none", "unknown"]:
             parts.append(f"and {semantics['secondary_color']}")
-        if semantics.get('pattern'):
-            parts.append(semantics['pattern'])
-        if semantics.get('material'):
-            parts.append(semantics['material'])
-        if semantics.get('type'):
-            parts.append(semantics['type'])
-        if semantics.get('fit'):
+        if semantics.get("pattern"):
+            parts.append(semantics["pattern"])
+        if semantics.get("material"):
+            parts.append(semantics["material"])
+        if semantics.get("type"):
+            parts.append(semantics["type"])
+        if semantics.get("fit"):
             parts.append(f"with {semantics['fit']} fit")
-        if semantics.get('style'):
+        if semantics.get("style"):
             parts.append(f"{semantics['style']} style")
-        if semantics.get('feel'):
+        if semantics.get("feel"):
             parts.append(f"{semantics['feel']} feel")
-        if semantics.get('design_detail'):
-            parts.append(semantics['design_detail'])
-        if semantics.get('occasion'):
+        if semantics.get("design_detail"):
+            parts.append(semantics["design_detail"])
+        if semantics.get("occasion"):
             parts.append(f"for {semantics['occasion']}")
-        if semantics.get('vibes') and isinstance(semantics['vibes'], list):
+        if semantics.get("vibes") and isinstance(semantics["vibes"], list):
             parts.append(f"({', '.join(semantics['vibes'])})")
-        if semantics.get('seasonality') and semantics['seasonality'].lower() not in ['unknown', 'all-season']:
+        if semantics.get("seasonality") and semantics["seasonality"].lower() not in ["unknown", "all-season"]:
             parts.append(f"suitable for {semantics['seasonality']}")
         return " ".join(parts)
 
     async def analyze_with_vision_async(
         self,
         prompt: str,
-        images: List[bytes],
+        images: list[bytes],
         max_tokens: int = 1000,
         temperature: float = 0.7,
-        response_format: Optional[Dict] = None,
-        system_message: Optional[str] = None,
+        response_format: dict | None = None,
+        system_message: str | None = None,
         detail: str = "auto",
-    ) -> Dict:
+    ) -> dict:
         """Async version of analyze_with_vision. Uses AsyncOpenAI client."""
         messages = self._build_vision_messages(prompt, images, system_message, detail)
 
@@ -835,10 +818,10 @@ Respond with ONLY valid JSON:
         prompt: str,
         max_tokens: int = 500,
         temperature: float = 0.7,
-        system_message: Optional[str] = None,
-        model: Optional[str] = None,
-        response_format: Optional[Dict] = None,
-    ) -> Dict:
+        system_message: str | None = None,
+        model: str | None = None,
+        response_format: dict | None = None,
+    ) -> dict:
         """Async version of analyze_with_text. Uses AsyncOpenAI client."""
         try:
             logger.info("Calling OpenAI API async (text-only)")
@@ -864,7 +847,7 @@ Respond with ONLY valid JSON:
 
             result = self._parse_json_response(content)
             if isinstance(result, dict):
-                result['_finish_reason'] = finish_reason
+                result["_finish_reason"] = finish_reason
             return result
 
         except Exception as e:
@@ -875,7 +858,7 @@ Respond with ONLY valid JSON:
         self,
         image_data: bytes,
         include_clipseg_prompt: bool = True,
-    ) -> Dict:
+    ) -> dict:
         """Async version of analyze_frame_comprehensive. Uses AsyncOpenAI client."""
         try:
             logger.info("Calling OpenAI API async (comprehensive frame analysis)")
@@ -893,25 +876,25 @@ Respond with ONLY valid JSON:
             logger.error(f"Async comprehensive frame analysis failed: {e}")
             return self._comprehensive_error_fallback(e)
 
-    async def analyze_clothing_semantics_async(self, image_path_or_data) -> Dict:
+    async def analyze_clothing_semantics_async(self, image_path_or_data) -> dict:
         """Async version of analyze_clothing_semantics. Uses AsyncOpenAI client."""
         prompt_path = Path(__file__).parent / "prompts" / "analyze_clothing_with_taxonomy.txt"
         try:
-            with open(prompt_path, 'r') as f:
+            with open(prompt_path) as f:
                 prompt = f.read().strip()
         except FileNotFoundError:
             logger.error(f"Prompt file not found: {prompt_path}")
-            return {'success': False, 'error': f"Prompt template not found: {prompt_path}"}
+            return {"success": False, "error": f"Prompt template not found: {prompt_path}"}
 
         try:
             if isinstance(image_path_or_data, (str, Path)):
-                with open(image_path_or_data, 'rb') as f:
+                with open(image_path_or_data, "rb") as f:
                     image_data = f.read()
             else:
                 image_data = image_path_or_data
         except Exception as e:
             logger.error(f"Failed to load image: {e}")
-            return {'success': False, 'error': f"Failed to load image: {e}"}
+            return {"success": False, "error": f"Failed to load image: {e}"}
 
         try:
             response = await self.analyze_with_vision_async(
@@ -923,11 +906,11 @@ Respond with ONLY valid JSON:
             )
 
             if isinstance(response, dict):
-                if 'base_type' in response or 'type' in response:
+                if "base_type" in response or "type" in response:
                     raw = response
-                elif 'response' in response:
+                elif "response" in response:
                     try:
-                        raw = json.loads(response['response'])
+                        raw = json.loads(response["response"])
                     except (json.JSONDecodeError, TypeError):
                         raw = {}
                 else:
@@ -936,24 +919,31 @@ Respond with ONLY valid JSON:
                 raw = {}
 
             semantics = self._normalize_taxonomy_response(raw)
-            description = semantics.get('description') or self._build_semantics_description(semantics)
+            description = semantics.get("description") or self._build_semantics_description(semantics)
 
             try:
                 from services.computer_vision import get_color_tone
+
                 tone = await asyncio.to_thread(get_color_tone, image_data)
-                semantics['tone'] = tone
+                semantics["tone"] = tone
             except Exception as e:
                 logger.warning(f"Failed to extract color tone: {e}")
-                semantics['tone'] = 'neutral'
+                semantics["tone"] = "neutral"
 
             logger.info(f"Async semantics extracted: {description}")
             return {
-                'success': True,
-                'semantics': semantics,
-                'description': description,
-                'semantic_count': len([v for v in semantics.values() if v and (not isinstance(v, str) or v.lower() not in ['none', 'unknown'])])
+                "success": True,
+                "semantics": semantics,
+                "description": description,
+                "semantic_count": len(
+                    [
+                        v
+                        for v in semantics.values()
+                        if v and (not isinstance(v, str) or v.lower() not in ["none", "unknown"])
+                    ]
+                ),
             }
 
         except Exception as e:
             logger.error(f"Async semantic analysis failed: {e}")
-            return {'success': False, 'error': str(e)}
+            return {"success": False, "error": str(e)}

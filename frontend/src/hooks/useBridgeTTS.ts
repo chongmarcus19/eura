@@ -4,9 +4,9 @@
  * Gracefully degrades: if TTS fails, bridge continues silently.
  */
 
-import { useRef, useCallback, useEffect, useState } from 'react';
-import { Audio } from 'expo-av';
-import { synthesizeBridgeTTS } from '../services/api/bridge.service';
+import { useRef, useCallback, useEffect, useState } from "react";
+import { Audio } from "expo-av";
+import { synthesizeBridgeTTS } from "../services/api/bridge.service";
 
 export function useBridgeTTS() {
   const soundRef = useRef<Audio.Sound | null>(null);
@@ -70,7 +70,7 @@ export function useBridgeTTS() {
       });
     } catch (error) {
       // Graceful degradation — bridge works without voice
-      console.warn('[BridgeTTS] Failed to play TTS:', error);
+      console.warn("[BridgeTTS] Failed to play TTS:", error);
       setIsSpeaking(false);
     }
   }, []);

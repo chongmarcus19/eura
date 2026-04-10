@@ -10,10 +10,10 @@ Scenarios:
 """
 
 import sys
-from pathlib import Path
-from unittest.mock import patch, MagicMock
-from datetime import datetime, timezone
 import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -116,6 +116,7 @@ def _make_user_model():
 # Fixtures
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture()
 def client():
     from api.auth import get_current_user
@@ -128,9 +129,11 @@ def client():
     mock_db = _make_db()
     mock_user_model = _make_user_model()
 
-    with patch("api.routes.outfits.db", mock_db), \
-         patch("api.routes.outfits.user_model", mock_user_model), \
-         patch("api.routes.outfits.rate_limiter") as mock_rl:
+    with (
+        patch("api.routes.outfits.db", mock_db),
+        patch("api.routes.outfits.user_model", mock_user_model),
+        patch("api.routes.outfits.rate_limiter") as mock_rl,
+    ):
         mock_rl.is_rate_limited.return_value = (False, 9, 0)
         with TestClient(app) as c:
             yield c, mock_db
@@ -141,6 +144,7 @@ def client():
 # ---------------------------------------------------------------------------
 # GET /outfits
 # ---------------------------------------------------------------------------
+
 
 class TestListOutfits:
     def test_list_outfits_envelope(self, client):
@@ -184,6 +188,7 @@ class TestListOutfits:
 # GET /outfits/{id}
 # ---------------------------------------------------------------------------
 
+
 class TestGetOutfit:
     def test_get_outfit_success(self, client):
         c, db = client
@@ -210,17 +215,23 @@ class TestGetOutfit:
 # POST /outfits
 # ---------------------------------------------------------------------------
 
+
 class TestCreateOutfit:
     def test_create_outfit_success(self, client):
         c, db = client
-        with patch("methods.outfit_preview.generate_outfit_preview", return_value=None), \
-             patch("services.clothing_taxonomy.derive_layer_position", return_value="base"), \
-             patch("services.compatibility.update_co_occurrence", return_value=0):
-            resp = c.post("/outfits", json={
-                "item_ids": [_ITEM_ID_1, _ITEM_ID_2],
-                "name": "My Outfit",
-                "occasion": "casual",
-            })
+        with (
+            patch("methods.outfit_preview.generate_outfit_preview", return_value=None),
+            patch("services.clothing_taxonomy.derive_layer_position", return_value="base"),
+            patch("services.compatibility.update_co_occurrence", return_value=0),
+        ):
+            resp = c.post(
+                "/outfits",
+                json={
+                    "item_ids": [_ITEM_ID_1, _ITEM_ID_2],
+                    "name": "My Outfit",
+                    "occasion": "casual",
+                },
+            )
         assert resp.status_code == 201
         body = resp.json()
         assert body["success"] is True
@@ -229,19 +240,25 @@ class TestCreateOutfit:
     def test_create_outfit_item_not_found(self, client):
         c, db = client
         db.get_item.side_effect = lambda item_id, **kwargs: None
-        resp = c.post("/outfits", json={
-            "item_ids": [str(uuid.uuid4())],
-            "name": "Bad Outfit",
-        })
+        resp = c.post(
+            "/outfits",
+            json={
+                "item_ids": [str(uuid.uuid4())],
+                "name": "Bad Outfit",
+            },
+        )
         assert resp.status_code == 404
 
     def test_create_outfit_item_wrong_user(self, client):
         c, db = client
         db.get_item.side_effect = lambda item_id, **kwargs: _make_db_item(item_id, user_id=_OTHER_USER_ID)
-        resp = c.post("/outfits", json={
-            "item_ids": [_ITEM_ID_1],
-            "name": "Stolen Outfit",
-        })
+        resp = c.post(
+            "/outfits",
+            json={
+                "item_ids": [_ITEM_ID_1],
+                "name": "Stolen Outfit",
+            },
+        )
         assert resp.status_code == 403
 
     def test_create_outfit_missing_items_422(self, client):
@@ -254,6 +271,7 @@ class TestCreateOutfit:
 # ---------------------------------------------------------------------------
 # DELETE /outfits/{id}
 # ---------------------------------------------------------------------------
+
 
 class TestDeleteOutfit:
     def test_delete_outfit_success(self, client):
@@ -280,6 +298,7 @@ class TestDeleteOutfit:
 # ---------------------------------------------------------------------------
 # PUT /outfits/{id}
 # ---------------------------------------------------------------------------
+
 
 class TestUpdateOutfit:
     def test_update_outfit_name(self, client):

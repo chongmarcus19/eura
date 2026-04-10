@@ -3,22 +3,22 @@ Authentication and security utilities for Mira API.
 Handles JWT token creation/validation, password hashing, and user authentication.
 """
 
-import os
 import hashlib
 import logging
+import os
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Tuple
 from pathlib import Path
 
-import jwt
 import bcrypt
-from fastapi import HTTPException, Depends, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+import jwt
 
 # Load environment variables
 from dotenv import load_dotenv
-env_path = Path(__file__).parent.parent / '.env'
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+env_path = Path(__file__).parent.parent / ".env"
 load_dotenv(env_path)
 
 logger = logging.getLogger(__name__)
@@ -35,8 +35,10 @@ def validate_jwt_config() -> None:
     if not JWT_SECRET_KEY:
         raise RuntimeError(
             "JWT_SECRET_KEY environment variable is required. "
-            "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(32))\""
+            'Generate one with: python -c "import secrets; print(secrets.token_urlsafe(32))"'
         )
+
+
 JWT_ALGORITHM = "HS256"
 JWT_ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
 JWT_REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("JWT_REFRESH_TOKEN_EXPIRE_DAYS", "7"))
@@ -58,11 +60,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         return False
 
 
-def create_access_token(
-    user_id: str,
-    email: str,
-    expires_delta: Optional[timedelta] = None
-) -> str:
+def create_access_token(user_id: str, email: str, expires_delta: timedelta | None = None) -> str:
     """
     Create a JWT access token.
 
@@ -79,21 +77,12 @@ def create_access_token(
     else:
         expire = datetime.now(timezone.utc) + timedelta(minutes=JWT_ACCESS_TOKEN_EXPIRE_MINUTES)
 
-    payload = {
-        "sub": user_id,
-        "email": email,
-        "type": "access",
-        "exp": expire,
-        "iat": datetime.now(timezone.utc)
-    }
+    payload = {"sub": user_id, "email": email, "type": "access", "exp": expire, "iat": datetime.now(timezone.utc)}
 
     return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
 
 
-def create_refresh_token(
-    user_id: str,
-    expires_delta: Optional[timedelta] = None
-) -> Tuple[str, datetime, str]:
+def create_refresh_token(user_id: str, expires_delta: timedelta | None = None) -> tuple[str, datetime, str]:
     """
     Create a JWT refresh token.
 
@@ -112,13 +101,7 @@ def create_refresh_token(
     # Generate a unique token ID
     jti = secrets.token_urlsafe(16)
 
-    payload = {
-        "sub": user_id,
-        "type": "refresh",
-        "jti": jti,
-        "exp": expire,
-        "iat": datetime.now(timezone.utc)
-    }
+    payload = {"sub": user_id, "type": "refresh", "jti": jti, "exp": expire, "iat": datetime.now(timezone.utc)}
 
     token = jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
@@ -146,13 +129,13 @@ def decode_token(token: str) -> dict:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token has expired",
-            headers={"WWW-Authenticate": "Bearer", "X-Error-Code": "AUTH_TOKEN_EXPIRED"}
+            headers={"WWW-Authenticate": "Bearer", "X-Error-Code": "AUTH_TOKEN_EXPIRED"},
         )
-    except jwt.InvalidTokenError as e:
+    except jwt.InvalidTokenError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token",
-            headers={"WWW-Authenticate": "Bearer", "X-Error-Code": "AUTH_TOKEN_INVALID"}
+            headers={"WWW-Authenticate": "Bearer", "X-Error-Code": "AUTH_TOKEN_INVALID"},
         )
 
 
@@ -161,9 +144,7 @@ def get_token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security)
-) -> dict:
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> dict:
     """
     FastAPI dependency to get the current authenticated user from JWT token.
 
@@ -183,7 +164,7 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token type",
-            headers={"WWW-Authenticate": "Bearer", "X-Error-Code": "AUTH_TOKEN_INVALID"}
+            headers={"WWW-Authenticate": "Bearer", "X-Error-Code": "AUTH_TOKEN_INVALID"},
         )
 
     user_id = payload.get("sub")
@@ -193,15 +174,15 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token payload",
-            headers={"WWW-Authenticate": "Bearer", "X-Error-Code": "AUTH_TOKEN_INVALID"}
+            headers={"WWW-Authenticate": "Bearer", "X-Error-Code": "AUTH_TOKEN_INVALID"},
         )
 
     return {"user_id": user_id, "email": email}
 
 
 async def get_current_user_optional(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(HTTPBearer(auto_error=False))
-) -> Optional[dict]:
+    credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False)),
+) -> dict | None:
     """
     FastAPI dependency to optionally get the current authenticated user.
     Returns None if no valid token is provided (instead of raising an error).
@@ -262,6 +243,7 @@ class RateLimiter:
         if self._db is None:
             try:
                 from services.storage.closet_db import ClosetDatabase
+
                 self._db = ClosetDatabase()
             except Exception:
                 return None
@@ -275,12 +257,7 @@ class RateLimiter:
                 return None
         return self._db
 
-    def is_rate_limited(
-        self,
-        key: str,
-        limit: int,
-        window_seconds: int
-    ) -> Tuple[bool, int, int]:
+    def is_rate_limited(self, key: str, limit: int, window_seconds: int) -> tuple[bool, int, int]:
         """
         Check if a key is rate limited.
 
@@ -295,7 +272,7 @@ class RateLimiter:
                 logger.warning(f"DB rate limiter failed, falling back to memory: {e}")
         return self._mem_check(key, limit, window_seconds)
 
-    def _db_check(self, db, key: str, limit: int, window_seconds: int) -> Tuple[bool, int, int]:
+    def _db_check(self, db, key: str, limit: int, window_seconds: int) -> tuple[bool, int, int]:
         now = datetime.now(timezone.utc)
         window_start = now - timedelta(seconds=window_seconds)
         bucket_ts = now.replace(microsecond=0)
@@ -306,9 +283,7 @@ class RateLimiter:
             # Advisory lock on key hash prevents concurrent requests from
             # racing between the count check and the upsert. Released
             # automatically when the transaction commits.
-            cursor.execute(
-                "SELECT pg_advisory_xact_lock(hashtext(%s))", (key,)
-            )
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (key,))
 
             # Count current hits
             cursor.execute(
@@ -320,12 +295,15 @@ class RateLimiter:
 
             if current_count >= limit:
                 cursor.execute(
-                    "SELECT MIN(bucket_ts) AS oldest "
-                    "FROM rate_limit_buckets WHERE key = %s AND bucket_ts >= %s",
+                    "SELECT MIN(bucket_ts) AS oldest FROM rate_limit_buckets WHERE key = %s AND bucket_ts >= %s",
                     (key, window_start),
                 )
                 oldest = cursor.fetchone()["oldest"]
-                reset_time = int((oldest + timedelta(seconds=window_seconds) - now).total_seconds()) if oldest else window_seconds
+                reset_time = (
+                    int((oldest + timedelta(seconds=window_seconds) - now).total_seconds())
+                    if oldest
+                    else window_seconds
+                )
                 return True, 0, max(reset_time, 1)
 
             # Upsert into current-second bucket (still under advisory lock)
@@ -340,6 +318,7 @@ class RateLimiter:
             # Probabilistic cleanup: ~10% of allowed requests purge old buckets.
             # Avoids serialized DELETE on every call (especially under burst).
             import random
+
             if random.random() < 0.1:
                 cursor.execute(
                     "DELETE FROM rate_limit_buckets WHERE key = %s AND bucket_ts < %s",
@@ -352,7 +331,7 @@ class RateLimiter:
     # Max distinct keys before forcing a full cleanup pass
     _MEM_MAX_KEYS = 10_000
 
-    def _mem_check(self, key: str, limit: int, window_seconds: int) -> Tuple[bool, int, int]:
+    def _mem_check(self, key: str, limit: int, window_seconds: int) -> tuple[bool, int, int]:
         """In-memory fallback."""
         now = datetime.now(timezone.utc)
         window_start = now - timedelta(seconds=window_seconds)
@@ -364,7 +343,7 @@ class RateLimiter:
             # Hard cap: if still over limit after stale cleanup, evict oldest active keys
             if len(self._mem_requests) > self._MEM_MAX_KEYS:
                 by_age = sorted(self._mem_requests, key=lambda k: max(self._mem_requests[k]))
-                for k in by_age[:len(self._mem_requests) - self._MEM_MAX_KEYS]:
+                for k in by_age[: len(self._mem_requests) - self._MEM_MAX_KEYS]:
                     del self._mem_requests[k]
             self._last_cleanup = now
 

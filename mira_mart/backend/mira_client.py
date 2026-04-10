@@ -1,7 +1,8 @@
 """HTTP client for main Mira backend API."""
+
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 import requests
 
@@ -17,9 +18,7 @@ class MiraClient:
 
     def get_closet_items(self) -> list:
         resp = requests.get(
-            f"{MIRA_BACKEND_URL}/closet/items",
-            headers=self.headers,
-            timeout=TIMEOUT
+            f"{MIRA_BACKEND_URL}/closet/items", headers=self.headers, timeout=TIMEOUT
         )
         resp.raise_for_status()
         return resp.json()["data"]
@@ -30,9 +29,7 @@ class MiraClient:
 
     def get_gaps(self) -> Dict[str, Any]:
         resp = requests.get(
-            f"{MIRA_BACKEND_URL}/closet/gaps",
-            headers=self.headers,
-            timeout=TIMEOUT
+            f"{MIRA_BACKEND_URL}/closet/gaps", headers=self.headers, timeout=TIMEOUT
         )
         resp.raise_for_status()
         return resp.json()["data"]
@@ -41,20 +38,22 @@ class MiraClient:
         resp = requests.get(
             f"{MIRA_BACKEND_URL}/closet/gaps/enriched",
             headers=self.headers,
-            timeout=TIMEOUT
+            timeout=TIMEOUT,
         )
         resp.raise_for_status()
         return resp.json()["data"]
 
-    def score_integration(self, hypothetical_item: Dict[str, Any], target_outfit_count: int = 5) -> Dict[str, Any]:
+    def score_integration(
+        self, hypothetical_item: Dict[str, Any], target_outfit_count: int = 5
+    ) -> Dict[str, Any]:
         resp = requests.post(
             f"{MIRA_BACKEND_URL}/closet/integration-score",
             headers=self.headers,
             json={
                 "hypotheticalItem": hypothetical_item,
-                "targetOutfitCount": target_outfit_count
+                "targetOutfitCount": target_outfit_count,
             },
-            timeout=TIMEOUT
+            timeout=TIMEOUT,
         )
         resp.raise_for_status()
         return resp.json()["data"]

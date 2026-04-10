@@ -1,6 +1,6 @@
-import React, { createContext, useContext, useEffect, useRef } from 'react';
-import { View, Animated, StyleSheet, ViewStyle } from 'react-native';
-import { useTheme } from '../theme/ThemeContext';
+import React, { createContext, useContext, useEffect, useRef } from "react";
+import { View, Animated, StyleSheet, ViewStyle } from "react-native";
+import { useTheme } from "../theme/ThemeContext";
 
 // Shared pulse value — all skeleton boxes animate in sync from one loop
 const PulseContext = createContext<Animated.Value | null>(null);
@@ -13,7 +13,7 @@ function PulseProvider({ children }: { children: React.ReactNode }) {
       Animated.sequence([
         Animated.timing(pulse, { toValue: 0.7, duration: 800, useNativeDriver: true }),
         Animated.timing(pulse, { toValue: 0.3, duration: 800, useNativeDriver: true }),
-      ])
+      ]),
     );
     animation.start();
     return () => animation.stop();
@@ -29,7 +29,7 @@ interface SkeletonProps {
   style?: ViewStyle;
 }
 
-function SkeletonBox({ width = '100%', height = 20, borderRadius = 8, style }: SkeletonProps) {
+function SkeletonBox({ width = "100%", height = 20, borderRadius = 8, style }: SkeletonProps) {
   const pulse = useContext(PulseContext);
   const { colors } = useTheme();
 
@@ -59,7 +59,13 @@ export function ClosetSkeleton() {
         {/* Filter chips */}
         <View style={styles.row}>
           {[80, 60, 70, 50].map((w, i) => (
-            <SkeletonBox key={i} width={w} height={32} borderRadius={16} style={{ marginRight: 8 }} />
+            <SkeletonBox
+              key={i}
+              width={w}
+              height={32}
+              borderRadius={16}
+              style={{ marginRight: 8 }}
+            />
           ))}
         </View>
         {/* Grid items */}
@@ -131,18 +137,18 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   row: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     marginBottom: 12,
   },
   grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
     marginTop: 16,
   },
   gridItem: {
-    width: '48%',
+    width: "48%",
     marginBottom: 16,
   },
 });

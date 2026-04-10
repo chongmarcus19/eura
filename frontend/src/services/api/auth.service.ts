@@ -3,10 +3,17 @@
  * Handles user registration, login, logout, and token management
  */
 
-import { http, setTokens, clearTokens, initializeTokens, isAuthenticated, getAccessToken } from './client';
-import { STORAGE_KEYS } from './config';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getSecureItem } from './secureStorage';
+import {
+  http,
+  setTokens,
+  clearTokens,
+  initializeTokens,
+  isAuthenticated,
+  getAccessToken,
+} from "./client";
+import { STORAGE_KEYS } from "./config";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { getSecureItem } from "./secureStorage";
 import {
   User,
   AuthResponse,
@@ -14,28 +21,27 @@ import {
   LoginRequest,
   RegisterRequest,
   StyleProfile,
-} from './types';
+} from "./types";
 
 /**
  * Initialize auth state from storage
  */
 export async function initAuth(): Promise<User | null> {
   await initializeTokens();
-  
+
   if (!isAuthenticated()) {
     return null;
   }
-  
+
   try {
     // Ensure token is valid, refresh if expired
     const validToken = await ensureValidToken();
-    
+
     if (!validToken) {
       await clearTokens();
       return null;
     }
-    
-    
+
     // Get cached user or fetch from API
     const userJson = await AsyncStorage.getItem(STORAGE_KEYS.USER);
     if (userJson) {
@@ -44,7 +50,7 @@ export async function initAuth(): Promise<User | null> {
     // Try to fetch user profile if token exists but no cached user
     return await getProfile();
   } catch (error) {
-    console.error('Error initializing auth:', error);
+    console.error("Error initializing auth:", error);
     await clearTokens();
     return null;
   }
@@ -54,12 +60,12 @@ export async function initAuth(): Promise<User | null> {
  * Register a new user
  */
 export async function register(data: RegisterRequest): Promise<AuthResponse> {
-  const response = await http.post<AuthResponse>('/auth/register', data, false);
-  
+  const response = await http.post<AuthResponse>("/auth/register", data, false);
+
   // Save tokens and user
   await setTokens(response.accessToken, response.refreshToken);
   await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(response.user));
-  
+
   return response;
 }
 
@@ -67,12 +73,12 @@ export async function register(data: RegisterRequest): Promise<AuthResponse> {
  * Login with email and password
  */
 export async function login(data: LoginRequest): Promise<AuthResponse> {
-  const response = await http.post<AuthResponse>('/auth/login', data, false);
-  
+  const response = await http.post<AuthResponse>("/auth/login", data, false);
+
   // Save tokens and user
   await setTokens(response.accessToken, response.refreshToken);
   await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(response.user));
-  
+
   return response;
 }
 
@@ -81,7 +87,7 @@ export async function login(data: LoginRequest): Promise<AuthResponse> {
  * Sends the Google id_token to the backend for verification.
  */
 export async function signInWithGoogle(idToken: string): Promise<SocialAuthResponse> {
-  const response = await http.post<SocialAuthResponse>('/auth/google', { idToken }, false);
+  const response = await http.post<SocialAuthResponse>("/auth/google", { idToken }, false);
 
   await setTokens(response.accessToken, response.refreshToken);
   await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(response.user));
@@ -98,7 +104,7 @@ export async function signInWithApple(
   fullName?: string | null,
 ): Promise<SocialAuthResponse> {
   const response = await http.post<SocialAuthResponse>(
-    '/auth/apple',
+    "/auth/apple",
     { identityToken, fullName: fullName ?? null },
     false,
   );
@@ -121,8 +127,7 @@ export async function logout(): Promise<void> {
     // freshly-issued token → next login's refresh token is dead on arrival.
     const token = getAccessToken();
     if (token) {
-      await http.postWithHeaders('/auth/logout', {},
-        { Authorization: `Bearer ${token}` }, false);
+      await http.postWithHeaders("/auth/logout", {}, { Authorization: `Bearer ${token}` }, false);
     }
   } catch {
     // Best-effort — clearing local tokens is what matters
@@ -135,7 +140,7 @@ export async function logout(): Promise<void> {
  * Get current user's profile
  */
 export async function getProfile(): Promise<User> {
-  const user = await http.get<User>('/user/profile');
+  const user = await http.get<User>("/user/profile");
   await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
   return user;
 }
@@ -144,7 +149,7 @@ export async function getProfile(): Promise<User> {
  * Update user profile
  */
 export async function updateProfile(data: Partial<User>): Promise<User> {
-  const user = await http.put<User>('/user/profile', data);
+  const user = await http.put<User>("/user/profile", data);
   await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
   return user;
 }
@@ -153,7 +158,7 @@ export async function updateProfile(data: Partial<User>): Promise<User> {
  * Update style profile
  */
 export async function updateStyleProfile(styleProfile: StyleProfile): Promise<StyleProfile> {
-  return http.put<StyleProfile>('/user/style-profile', styleProfile);
+  return http.put<StyleProfile>("/user/style-profile", styleProfile);
 }
 
 /**
@@ -176,9 +181,9 @@ export async function refreshAccessToken(): Promise<boolean> {
       }
 
       const response = await http.post<AuthResponse>(
-        '/auth/refresh',
+        "/auth/refresh",
         { refreshToken: refreshTokenValue },
-        false
+        false,
       );
 
       // Save new tokens
@@ -189,7 +194,7 @@ export async function refreshAccessToken(): Promise<boolean> {
 
       return true;
     } catch (error) {
-      console.error('Failed to refresh token:', error);
+      console.error("Failed to refresh token:", error);
       await clearTokens();
       return false;
     }
@@ -209,16 +214,16 @@ function base64Decode(str: string): string {
   // React Native doesn't have atob, use Buffer polyfill or alternative
   try {
     // Try using Buffer if available
-    if (typeof Buffer !== 'undefined') {
-      return Buffer.from(str, 'base64').toString('utf-8');
+    if (typeof Buffer !== "undefined") {
+      return Buffer.from(str, "base64").toString("utf-8");
     }
     // Fallback: try atob if in web environment
-    if (typeof atob !== 'undefined') {
+    if (typeof atob !== "undefined") {
       return atob(str);
     }
-    throw new Error('No base64 decoder available');
+    throw new Error("No base64 decoder available");
   } catch (e) {
-    throw new Error('Failed to decode base64: ' + e);
+    throw new Error("Failed to decode base64: " + e);
   }
 }
 
@@ -233,16 +238,15 @@ export async function ensureValidToken(): Promise<string | null> {
 
   // Try to decode the token to check expiration
   try {
-    const parts = token.split('.');
+    const parts = token.split(".");
     if (parts.length !== 3) {
       return null;
     }
-    
+
     const payload = JSON.parse(base64Decode(parts[1]));
     const expiresAt = payload.exp * 1000; // Convert to milliseconds
     const now = Date.now();
-    
-    
+
     // If token is already expired
     if (expiresAt <= now) {
       const refreshed = await refreshAccessToken();
@@ -251,7 +255,7 @@ export async function ensureValidToken(): Promise<string | null> {
       }
       return null;
     }
-    
+
     // If token expires in less than 5 minutes, refresh it proactively
     if (expiresAt - now < 5 * 60 * 1000) {
       const refreshed = await refreshAccessToken();
@@ -261,10 +265,10 @@ export async function ensureValidToken(): Promise<string | null> {
       // If refresh fails but token still valid, return current token
       return token;
     }
-    
+
     return token;
   } catch (error) {
-    console.error('[Auth] Error checking token expiration:', error);
+    console.error("[Auth] Error checking token expiration:", error);
     // If we can't decode, try refreshing
     const refreshed = await refreshAccessToken();
     if (refreshed) {
@@ -278,14 +282,14 @@ export async function ensureValidToken(): Promise<string | null> {
  * Request password reset
  */
 export async function forgotPassword(email: string): Promise<void> {
-  await http.post('/auth/forgot-password', { email }, false);
+  await http.post("/auth/forgot-password", { email }, false);
 }
 
 /**
  * Reset password with token
  */
 export async function resetPassword(token: string, newPassword: string): Promise<void> {
-  await http.post('/auth/reset-password', { token, newPassword }, false);
+  await http.post("/auth/reset-password", { token, newPassword }, false);
 }
 
 /**

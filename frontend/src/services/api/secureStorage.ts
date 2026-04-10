@@ -5,8 +5,8 @@
  * Non-sensitive data (user profile cache, onboarding flags) stays in AsyncStorage.
  */
 
-import * as SecureStore from 'expo-secure-store';
-import { STORAGE_KEYS } from './config';
+import * as SecureStore from "expo-secure-store";
+import { STORAGE_KEYS } from "./config";
 
 /**
  * Read a token from the secure keychain.
@@ -26,7 +26,7 @@ export async function setSecureItem(key: string, value: string): Promise<void> {
   try {
     await SecureStore.setItemAsync(key, value);
   } catch (error) {
-    console.error('SecureStore write failed:', error);
+    console.error("SecureStore write failed:", error);
     throw error;
   }
 }
@@ -47,7 +47,7 @@ export async function removeSecureItem(key: string): Promise<void> {
  * Called on app startup so existing users don't lose their session.
  */
 export async function migrateTokensIfNeeded(): Promise<void> {
-  const AsyncStorage = (await import('@react-native-async-storage/async-storage')).default;
+  const AsyncStorage = (await import("@react-native-async-storage/async-storage")).default;
 
   for (const key of [STORAGE_KEYS.ACCESS_TOKEN, STORAGE_KEYS.REFRESH_TOKEN]) {
     const existing = await SecureStore.getItemAsync(key).catch(() => null);

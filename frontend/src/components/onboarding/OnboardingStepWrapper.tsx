@@ -1,10 +1,10 @@
-import React from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import Animated, { FadeInRight, FadeOutLeft } from 'react-native-reanimated';
-import { ChevronLeft, ChevronRight } from 'lucide-react-native';
-import { Button } from '../ui/Button';
-import { useTheme } from '../../theme/ThemeContext';
+import React from "react";
+import { View, Text, TouchableOpacity } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import Animated, { FadeInRight, FadeOutLeft } from "react-native-reanimated";
+import { ChevronLeft, ChevronRight } from "lucide-react-native";
+import { Button } from "../ui/Button";
+import { useTheme } from "../../theme/ThemeContext";
 
 interface OnboardingStepWrapperProps {
   /** Current step index (0-based) */
@@ -30,7 +30,7 @@ interface OnboardingStepWrapperProps {
 export function OnboardingStepWrapper({
   currentStep,
   totalSteps,
-  ctaLabel = 'Next',
+  ctaLabel = "Next",
   ctaDisabled = false,
   onNext,
   onBack,
@@ -65,7 +65,10 @@ export function OnboardingStepWrapper({
         </Animated.View>
 
         {/* Bottom navigation */}
-        <View className="px-6 pb-4 pt-3" style={{ borderTopWidth: 1, borderTopColor: colors.border }}>
+        <View
+          className="px-6 pb-4 pt-3"
+          style={{ borderTopWidth: 1, borderTopColor: colors.border }}
+        >
           <View className="flex-row gap-3">
             {onBack && (
               <TouchableOpacity
@@ -83,7 +86,10 @@ export function OnboardingStepWrapper({
               disabled={ctaDisabled}
             >
               <View className="flex-row items-center justify-center">
-                <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base mr-2">
+                <Text
+                  style={{ color: colors.primaryForeground }}
+                  className="font-semibold text-base mr-2"
+                >
                   {ctaLabel}
                 </Text>
                 <ChevronRight size={20} color={colors.primaryForeground} />

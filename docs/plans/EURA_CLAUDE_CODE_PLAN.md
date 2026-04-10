@@ -97,7 +97,7 @@ EC2 (ML sidecar)
 | Generation engine | Production | ~5,750 | 8 modular files. Anchor-based, multi-signal scoring, fast refinement. Core IP. |
 | User memories (migration 013) | Production | — | Types: preference, event, feedback, fact. Confidence scoring, MD5 dedup. |
 | Style dials + taste system | Production | — | 5-point scales, Pinterest initialization, drift detection, feedback tracking. |
-| Voice pipeline (agent.py) | Production | ~1,265 | Silero VAD, Deepgram STT, OpenAI TTS. Latency masking. Concurrent audio+video. |
+| Voice pipeline (agent.py) | Production → **Being replaced by Hume EVI (N11.4)** | ~1,265 | Silero VAD, Deepgram STT, OpenAI TTS. Latency masking. Concurrent audio+video. |
 | Auto-capture (auto_capture.py) | Production | ~598 | Frame grading, perceptual hashing, dedup, vision gate. Being evolved into N8. |
 | iOS app (Expo/React Native) | Production | ~19K TS | Full app: closet, outfit lab, onboarding, LiveKit integration. |
 | Onboarding pipeline | Production | — | Color palette (skin tone), Pinterest extraction (GPT-4V), fit preference. |
@@ -106,16 +106,18 @@ EC2 (ML sidecar)
 
 ## TARGET INFRASTRUCTURE
 
+**Phase 1 (TestFlight — N11 migration):**
 ```
-LiveKit Cloud
-  └── Voice agent (enhanced)
-  └── Deepgram STT (unchanged — best in class, don't touch)
-  └── Cartesia TTS (replacing OpenAI TTS — see N0)
-  └── Silero VAD (new use: parallel processing trigger)
+Hume EVI 4 mini (Pro tier $70/mo — replaces LiveKit + Deepgram + OpenAI TTS + Silero)
+  └── STT + TTS (Octave 2) + emotion detection + VAD (single WebSocket)
+  └── CLM endpoint → our FastAPI server → MiraController (BYOLLM, $0 Hume LLM cost)
+  └── Swift SDK for iOS (replaces LiveKit SDK)
 
 Railway
   ├── FastAPI backend (enhanced)
-  ├── Model router module (new — inside FastAPI, not separate process)
+  ├── CLM endpoint (/chat/completions) → MiraController wrapper (for Hume)
+  ├── WebSocket sidecar → outfit cards, auto-capture signals (replaces LiveKit data channel)
+  ├── Model router module (new — routes tasks to Mistral/Gemini/OpenAI, see N11)
   ├── PostgreSQL + pgvector (unchanged)
   └── EC2_ML_HOST → points to Modal endpoints (after migration)
 
@@ -128,6 +130,14 @@ Modal (replacing EC2)
 
 EC2
   └── Shut down after Modal is validated
+```
+
+**Phase 2 (Post-TestFlight scaling):**
+```
+Same as Phase 1, with:
+  └── Hume Business ($500/mo, 30 concurrent) or Enterprise (unlimited)
+  └── Modal endpoints replacing EC2 (N0.1)
+  └── EC2 shut down
 ```
 
 **Why Modal over a second EC2:**
@@ -150,12 +160,14 @@ Read before touching anything.
 | `backend/controller/mira_controller.py` | 🔴 CRITICAL (399 lines + 8 mixins) | Surgical changes only. Separate commit. Diff review before push. |
 | `backend/services/storage/schema.sql` | 🔴 CRITICAL | Never edit directly. New migration files only. |
 | `backend/methods/generation/` | 🔴 CRITICAL (~5,750 lines across 8 files) | Contains two separate scoring paths — see N9. Separate commit. |
-| `livekit/agent.py` | 🟡 HIGH (~1,265 lines) | Separate commit per change. Test voice pipeline after every change. |
+| `livekit/agent.py` | 🟡 HIGH (~1,265 lines) → **Being replaced by Hume (N11.4)** | Will be superseded by `hume/voice_handler.py`. Until migration complete: separate commit per change. |
 | `backend/controller/intent_classifier.py` | 🟡 HIGH (~500 lines) | Changes affect all intent routing. Full regression test after. |
 | `livekit/auto_capture.py` | 🟡 HIGH (~598 lines) | Being evolved into passive learning (N8). Don't delete — absorb. |
 | All new files | 🟢 SAFE | Normal practices. |
 
-**⚠️ DUAL SCORING LANDMINE:** Two independent outfit scoring implementations exist in the generation engine: `score_outfits_batch()` (gpt-4o-mini, env-configurable) and `OutfitScorecard.evaluate_batch()` (gpt-4o, hardcoded). Changes to one don't propagate to the other. This must be unified (N9) before adding more model routing complexity.
+**⚠️ DUAL SCORING LANDMINE:** Two independent outfit scoring implementations exist in the generation engine: `score_outfits_batch()` (gpt-4o-mini, env-configurable) and `OutfitScorecard.evaluate_batch()` (gpt-4o, hardcoded). Changes to one don't propagate to the other. This must be unified (N9) before adding more model routing complexity. **N11.1 fixes the gpt-4o hardcoding as an immediate step.**
+
+**⚠️ VOICE MIGRATION (N11.4):** `livekit/agent.py` is being replaced by Hume EVI. Tracks N0.2, N1, N2, N7, N10 that planned to modify agent.py should target the new `hume/voice_handler.py` instead. The `MiraController.process_user_request()` interface is unchanged — only the voice transport layer changes.
 
 **Never run parallel changes to high-risk files between cofounders. Coordinate before touching mira_controller.py, generation/, or agent.py.**
 
@@ -283,7 +295,11 @@ EC2_ML_HOST=https://eura-cv-pipeline--cv-endpoint.modal.run
 
 ---
 
-### N0.2 — Cartesia TTS
+### N0.2 — Cartesia TTS ⚠️ DEFERRED → see N11.4 (Hume EVI)
+
+> **Revised April 7, 2026:** Cartesia swap deferred. After evaluating Cartesia, Hume EVI, and full LLM cost structure, the strategy changed. Cartesia is more expensive than current OpenAI TTS (~$0.034/min vs ~$0.014/min) and keeps LiveKit in the stack. Hume EVI replaces the entire voice pipeline post-funding (STT + TTS + emotion + transport) in one move — making Cartesia a lateral detour. Custom Eura voice will be created on Hume's platform (Octave 2 voice design + cloning) instead. See N11.4 for the full migration plan.
+
+**Original plan (preserved for reference):**
 
 **What:** Replace OpenAI TTS with Cartesia Sonic in the voice agent. Design and clone a custom Eura voice from a 10-second reference audio clip.
 
@@ -2584,3 +2600,403 @@ Eura is ready when a new user can:
 7. Tap an item and see where to buy it
 
 If any of those seven experiences break, the first session erodes trust instead of building it. That's the bar.
+
+---
+
+## N11 — VOICE & LLM STACK MIGRATION
+
+### Purpose
+
+Migrate the entire voice + LLM stack for TestFlight: replace LiveKit with Hume EVI for voice, swap text LLMs to Mistral Small, swap vision LLMs to Gemini Flash. All tracks run in parallel — voice migration and LLM swaps are independent.
+
+**Four parallel tracks:**
+1. **N11.1** — Fix scorecard cost bug (gpt-4o → gpt-4o-mini). Day 1, 30 min.
+2. **N11.2** — Mistral Small for intent classification + persona responses. Week 1-2.
+3. **N11.3** — Gemini 2.0 Flash for vision + batch scoring. Week 2-4.
+4. **N11.4** — Hume EVI 4 mini replacing entire LiveKit voice stack. Week 1-3.
+
+**Why all at once:** Hume EVI costs ~$0.027/min all-in (same as current stack). Pro tier at $70/mo gives 10 concurrent sessions and 2,400 EVI minutes — more than enough for TestFlight. No reason to defer. The LLM swaps (Mistral + Gemini) happen independently on the backend — they don't touch the voice layer. Ship everything for TestFlight.
+
+**Latency correction (from earlier analysis):** Hume's "1.1s" is the full end-to-end round trip (user stops speaking → Eura starts speaking). The current stack's equivalent round trip is ~0.9-1.4s (VAD 100ms + Deepgram STT 300-500ms + controller 200-500ms + OpenAI TTS 300ms). Hume is the same speed or faster because the STT→TTS pipeline is integrated with no inter-service network hops.
+
+---
+
+### N11.0 — LLM MODEL ROUTING TABLE (Current → Target)
+
+**Decision context:** The existing plan (N0.2) proposed Cartesia TTS as a drop-in for OpenAI TTS via LiveKit. After evaluating Hume EVI, Cartesia, and the full LLM cost structure, the strategy has changed. Cartesia is a lateral move (swap TTS, keep same complexity). Hume EVI replaces the entire voice stack now (not post-funding) — same cost as current stack, better voice quality, simpler architecture.
+
+| Task | Current Model | Target Model | Change Type | Savings |
+|------|--------------|-------------|-------------|---------|
+| Intent classification | gpt-4o-mini ($0.15/$0.60) | **Mistral Small 2503** ($0.10/$0.30) | API swap | ~50% |
+| Persona responses (Eura voice) | gpt-4o-mini | **Mistral Small 2503** | API swap | ~50% |
+| Outfit batch scoring | gpt-4o-mini | **Gemini 2.0 Flash** ($0.10/$0.40) | API swap | ~33% |
+| Rating from photo (vision) | gpt-4o-mini | **Gemini 2.0 Flash** (vision) | Prompt rework | ~60% |
+| Rating from items (vision) | gpt-4o-mini | **Gemini 2.0 Flash** (vision) | Prompt rework | ~60% |
+| Outfit scorecard | **gpt-4o** ($5.00/$15.00) ⚠️ | **gpt-4o-mini** ($0.15/$0.60) | 2-line fix | **~97%** |
+| Target inference | gpt-4o-mini | Keep | — | — |
+| Voice STT | Deepgram Nova-2 | **Hume EVI 4 mini** (built-in) | Voice rewrite | Drop Deepgram |
+| Voice TTS | OpenAI TTS | **Hume EVI 4 mini** (Octave 2) | Voice rewrite | Drop OpenAI TTS |
+| Voice VAD | Silero (local) | **Hume EVI 4 mini** (built-in) | Voice rewrite | Drop Silero |
+| Voice transport | LiveKit Cloud | **Hume WebSocket** (native) | Voice rewrite | Drop LiveKit |
+
+**Why Mistral Small for text tasks:** OpenAI-compatible API (drop-in swap). 50% cheaper on output tokens. Native JSON schema enforcement. Equivalent accuracy on intent classification (>95%). Slightly less natural persona voice than gpt-4o-mini but fixable with prompt tuning. EU-hosted (GDPR compliant). Open weights available if we ever self-host.
+
+**Why Gemini 2.0 Flash for vision:** Outperforms GPT-4o-mini on every vision benchmark (MMMU: 63.6% vs 59.4%). Better at color identification, garment detail, tonal dressing detection. Fixed 258-token/image pricing (predictable vs OpenAI's tile-based). Supports up to 3,000 images/request (closet combination analysis). Native JSON schema enforcement with vision. ~60% cheaper per photo analysis.
+
+**Why NOT Cartesia TTS (revised from N0.2):** Cartesia Sonic has best-in-class 40ms TTFA but is more expensive than OpenAI TTS (~$0.034/min vs ~$0.014/min). The latency win doesn't justify 2.5x cost increase pre-funding. Cartesia also requires LiveKit to stay in the stack (no iOS SDK, no transport layer). Hume EVI replaces the entire voice stack in one move post-funding — making Cartesia a detour, not a step forward.
+
+**Why NOT DeepSeek V3 or Qwen:** China-hosted APIs. Data privacy risk for a consumer app handling voice and personal style data. Skip entirely.
+
+**Why NOT Claude Haiku:** Best persona quality but 5-7x more expensive than gpt-4o-mini. Not justified for short 1-3 sentence responses. Revisit if prompt caching makes it competitive.
+
+---
+
+### N11.1 — IMMEDIATE: FIX SCORECARD MODEL (Day 1)
+
+**What:** Change hardcoded `gpt-4o` to `gpt-4o-mini` in `outfit_scorecard.py`. This is the single biggest cost bug in the codebase.
+
+**Why:** The scorecard evaluates 3 dimensions (context_fit, silhouette_balance, cohesion) — not complex enough to justify gpt-4o. Deterministic gates and penalties already handle the hard cases. The LLM fills in nuance only. gpt-4o-mini is sufficient.
+
+**Risk:** Low. Scorecard has deterministic gates/penalties as guardrails. A/B test recommended but not blocking.
+
+**File: `backend/methods/outfit_scorecard.py`** (🟡 HIGH RISK — separate commit)
+
+```python
+# Line 290 — CHANGE:
+model = "gpt-4o"
+# TO:
+model = os.getenv("SCORECARD_MODEL", "gpt-4o-mini")
+
+# Line 344 — SAME CHANGE:
+model = "gpt-4o"
+# TO:
+model = os.getenv("SCORECARD_MODEL", "gpt-4o-mini")
+```
+
+**Also verify:** `generation/scoring.py` line 1027 — function param defaults to `"gpt-4o"` but `__init__.py` sets `OUTFIT_SCORING_MODEL = gpt-4o-mini`. Confirm which actually runs. Fix if mismatched.
+
+**Acceptance criteria:**
+- Scorecard uses gpt-4o-mini by default
+- Model is env-configurable for A/B testing
+- Existing tests pass
+- Score distribution on 20 sample outfits is within ±0.5 of gpt-4o scores
+
+---
+
+### N11.2 — SHORT-TERM: MISTRAL SMALL FOR TEXT TASKS (Week 1-2)
+
+**What:** Swap intent classification and persona response generation from gpt-4o-mini to Mistral Small 2503.
+
+**Why:** 50% cheaper on output tokens. OpenAI-compatible API — change base URL + model name. Native JSON structured outputs. Equivalent classification accuracy.
+
+**Implementation approach:**
+
+**Step 1: Add Mistral as a provider in model router**
+
+**File: `backend/services/llm/model_router.py`** (new or extend existing)
+
+```python
+# Model provider registry
+PROVIDERS = {
+    "openai": {
+        "base_url": "https://api.openai.com/v1",
+        "api_key_env": "OPENAI_API_KEY",
+    },
+    "mistral": {
+        "base_url": "https://api.mistral.ai/v1",
+        "api_key_env": "MISTRAL_API_KEY",
+    },
+    "google": {
+        "base_url": None,  # Uses google-generativeai SDK
+        "api_key_env": "GOOGLE_AI_API_KEY",
+    },
+}
+
+# Task → model mapping (the routing table)
+MODEL_ROUTES = {
+    "intent_classification": {"provider": "mistral", "model": "mistral-small-2503"},
+    "persona_response":      {"provider": "mistral", "model": "mistral-small-2503"},
+    "batch_scoring":         {"provider": "google",  "model": "gemini-2.0-flash"},
+    "rating_photo":          {"provider": "google",  "model": "gemini-2.0-flash"},
+    "rating_items":          {"provider": "google",  "model": "gemini-2.0-flash"},
+    "scorecard":             {"provider": "openai",  "model": "gpt-4o-mini"},
+    "target_inference":      {"provider": "openai",  "model": "gpt-4o-mini"},
+}
+```
+
+**Step 2: Swap intent classifier**
+
+**File: `backend/controller/intent_classifier.py`** (🟡 HIGH RISK — separate commit)
+
+```python
+# Change client initialization to use model router
+# Mistral API is OpenAI-compatible, so AsyncOpenAI client works with base_url swap
+from openai import AsyncOpenAI
+
+client = AsyncOpenAI(
+    base_url="https://api.mistral.ai/v1",
+    api_key=os.getenv("MISTRAL_API_KEY"),
+)
+model = "mistral-small-2503"
+```
+
+**Step 3: Tune persona prompts for Mistral**
+
+Mistral Small is slightly more "direct/European" in phrasing. Eura's persona prompts in `eura_persona.py` may need minor adjustments — add more explicit warmth/energy cues. Expect 1-2 hours of prompt tuning.
+
+**Acceptance criteria:**
+- Intent classification accuracy ≥ current gpt-4o-mini (test on 50+ sample inputs covering all 20 intents)
+- JSON parsing failures = 0 (with structured output mode)
+- Persona responses pass qualitative review (Eura still sounds warm/upbeat, not flat)
+- Regex fast-path still handles 30%+ of intents (unchanged)
+- Latency ≤ gpt-4o-mini (TTFT < 500ms)
+
+---
+
+### N11.3 — SHORT-TERM: GEMINI 2.0 FLASH FOR VISION TASKS (Week 2-4)
+
+**What:** Swap outfit rating (photo + items) and batch scoring from gpt-4o-mini to Gemini 2.0 Flash.
+
+**Why:** Better vision quality (MMMU 63.6% vs 59.4%), better color identification, better garment detail. 60% cheaper per photo analysis. Fixed per-image token cost (predictable billing).
+
+**Implementation approach:**
+
+**Step 1: Add Google AI client**
+
+```python
+# New dependency: google-generativeai
+import google.generativeai as genai
+
+genai.configure(api_key=os.getenv("GOOGLE_AI_API_KEY"))
+model = genai.GenerativeModel("gemini-2.0-flash")
+```
+
+**Step 2: Adapt rating prompts**
+
+The existing prompts in `backend/methods/prompts/score_outfit_structured_from_photo.txt` and `score_outfit_structured_from_items.txt` need adaptation:
+- Same scoring rubric and JSON schema
+- Adjust for Gemini's `response_mime_type: "application/json"` + `response_schema` instead of OpenAI's `response_format`
+- Image input format changes (inline_data vs base64 URL)
+
+**Step 3: Handle Gemini safety filters**
+
+Gemini can be more aggressive with body/clothing image safety filters. Add fallback:
+
+```python
+try:
+    result = await gemini_model.generate_content_async(...)
+    if result.candidates[0].finish_reason == "SAFETY":
+        # Fallback to gpt-4o-mini for this request
+        result = await openai_vision_fallback(...)
+except Exception:
+    result = await openai_vision_fallback(...)
+```
+
+**Step 4: Build eval set**
+
+Create 50-100 outfit photo eval set with ground-truth scores. Compare Gemini vs GPT-4o-mini:
+- Score distribution (avoid "everything is a 7" problem)
+- Color accuracy
+- Garment identification specificity
+- Reasoning quality
+
+**Acceptance criteria:**
+- Gemini vision scores within ±0.5 of gpt-4o-mini on eval set
+- Color identification accuracy improves (qualitative review)
+- Safety filter fallback works (swimwear, evening wear photos don't crash)
+- JSON structured output reliable with vision inputs
+- Multi-image closet analysis works (4+ items per request)
+- Cost per photo analysis ≤ $0.0003
+
+---
+
+### N11.4 — HUME EVI VOICE MIGRATION (Week 1-3, parallel with N11.2/N11.3)
+
+**What:** Replace LiveKit + Deepgram STT + OpenAI TTS + Silero VAD with Hume EVI 4 mini. Ship for TestFlight.
+
+**Why now (not post-funding):**
+- **Cost is the same:** ~$0.027/min all-in vs ~$0.024/min current. Pro tier $70/mo covers TestFlight easily (10 concurrent sessions, 2,400 EVI minutes with half-rate)
+- Single vendor for entire voice pipeline (ears + mouth + emotion detection)
+- Native Swift SDK — drop LiveKit iOS dependency
+- Emotion detection from user's voice feeds into Eura's coaching (free feature)
+- Simpler architecture: one WebSocket vs three services to manage
+- Eura's voice quality matters for first impressions — Octave 2 (TTS Arena #5) sounds warm and emotionally alive, not like a generic AI. This IS the product differentiator for TestFlight.
+- Scalability: Hume infrastructure claims 10K concurrent streams, 99.99% observed uptime
+
+**TestFlight tier:** Hume Pro at $70/mo. 10 concurrent EVI sessions, 2,400 minutes (EVI 4 mini half-rate). Scale to Business ($500/mo, 30 concurrent) when user base grows.
+
+**Why EVI 4 mini, not EVI 3:**
+- EVI 4 mini meters at **half rate** — effectively 2x cheaper
+- 11 languages vs EVI 3's English-only
+- Requires supplemental LLM (which we provide via CLM endpoint — zero Hume LLM cost)
+- Tradeoff: no "quick responses" feature, but latency is ~100ms better per turn
+
+**Why BYOLLM via CLM (Custom Language Model):**
+- Point Hume at our own `/chat/completions`-compatible endpoint
+- Hume charges **$0** for LLM portion — we control all text generation
+- Our endpoint wraps MiraController.process_user_request()
+- Eura's brain stays entirely ours — Hume is just the voice pipe
+
+**Architecture:**
+
+```
+┌──────────────────────────────────────────┐
+│           HUME EVI 4 mini                │
+│  User mic → STT → [our CLM endpoint]    │
+│         → TTS → Speaker                  │
+│  + emotion detection (free)              │
+└────────────────┬─────────────────────────┘
+                 │ POST /chat/completions (OpenAI-compatible)
+                 ▼
+┌──────────────────────────────────────────┐
+│        OUR SERVER (CLM endpoint)          │
+│                                          │
+│  MiraController.process_user_request()   │
+│  ├── Intent classifier (Mistral Small)   │
+│  ├── Fashion reasoning (Gemini Flash)    │
+│  ├── Response formatter (Mistral Small)  │
+│  └── Returns text for Hume to speak      │
+└──────────────────────────────────────────┘
+```
+
+**Data channel replacement:**
+
+Hume EVI has no data channel equivalent for sending structured JSON (outfit cards, auto-capture signals). Solution:
+
+| Approach | Implementation |
+|----------|---------------|
+| **WebSocket sidecar** (recommended) | Lightweight WS for outfit_header, outfit_item, auto-capture signals. Voice on Hume, data on our WS. |
+| Hume tool use | EVI supports tool calls — outfit data could flow through that. More coupling. |
+| REST polling | Frontend polls for outfit results after hearing Eura speak. Higher latency. |
+
+WebSocket sidecar is cleanest — voice moves to Hume, structured data stays on a channel we control.
+
+**Auto-capture:**
+
+Hume is voice-only — no video processing. Move frame capture to iOS native:
+- Frontend captures frames via AVCaptureSession (already has this for LiveKit)
+- Frames sent to backend via REST/WS (not through Hume)
+- Auto-capture pipeline (`auto_capture.py` logic) moves to backend HTTP endpoint
+- Cleaner separation: Hume = voice, our backend = vision + reasoning
+
+**Files changed:**
+
+| File | Action | Risk |
+|------|--------|------|
+| `livekit/agent.py` (~1,265 lines) | **Rewrite** → `hume/voice_handler.py` | 🔴 Major |
+| `livekit/auto_capture.py` (~598 lines) | **Move** to `backend/services/auto_capture/` | 🟡 Medium |
+| `frontend/src/hooks/useLiveKit.ts` (~440 lines) | **Rewrite** → `useHumeEVI.ts` | 🟡 Medium |
+| `frontend/src/services/livekit/index.ts` | **Replace** with Hume token service | 🟢 Low |
+| `backend/api/routes/livekit.py` | **Replace** with Hume session endpoint | 🟢 Low |
+| `backend/controller/mira_controller.py` | **No change** — same `process_user_request()` | ✅ Unchanged |
+| `backend/methods/generation/` | **No change** — all fashion reasoning stays | ✅ Unchanged |
+| `backend/controller/intent_classifier.py` | **No change** | ✅ Unchanged |
+
+**Files untouched (fashion brain — zero changes):**
+- All handler mixins in `backend/controller/handlers/`
+- All generation modules in `backend/methods/generation/`
+- `backend/methods/rating.py`
+- `backend/methods/outfit_scorecard.py`
+- `backend/services/storage/` (DB layer)
+- `backend/services/cv/` (computer vision)
+
+**Cost projection (EVI 4 mini + BYOLLM + Mistral + Gemini):**
+
+| Users | Sessions/mo | Voice (Hume) | LLM (Mistral+Gemini) | Total | Per-User |
+|-------|------------|-------------|---------------------|-------|----------|
+| 1 | 30 | ~$7 | ~$0.10 | **~$7** | $7.00 |
+| 100 | 3,000 | ~$200 | ~$9 | **~$209** | $2.09 |
+| 500 | 15,000 | ~$500 | ~$45 | **~$545** | $1.09 |
+| 1,000 | 30,000 | ~$1,000 | ~$90 | **~$1,090** | $1.09 |
+| 10,000 | 300,000 | Enterprise | ~$900 | **~$6,900*** | $0.69 |
+
+*Enterprise voice rate estimated at $0.02/min.
+
+**Concurrent session limits:**
+
+| Hume Plan | $/mo | Concurrent EVI Sessions | Sufficient for | Phase |
+|-----------|------|------------------------|----------------|-------|
+| **Pro** | **$70** | **10** | **TestFlight (~20-50 testers)** | **Now** |
+| Scale | $200 | 20 | ~100-200 DAU | Growth |
+| Business | $500 | 30 | ~200-500 DAU | Growth |
+| Enterprise | Custom | Unlimited (negotiated) | 500+ DAU | Scale |
+
+**Acceptance criteria:**
+- User can have full GRWM session via Hume EVI (mic → Eura speaks → outfit displayed)
+- MiraController.process_user_request() called via CLM endpoint — same response quality
+- Outfit cards display via WebSocket sidecar with ≤ 500ms delay after Eura speaks
+- Auto-capture works via iOS native + backend REST (no LiveKit dependency)
+- Voice latency ≤ 1.5s end-to-end (Hume STT → CLM → Hume TTS)
+- Emotion data from Hume available in coaching context (optional, bonus feature)
+- LiveKit, Deepgram, Silero dependencies fully removed from production
+
+---
+
+### N11 — EXECUTION ORDER
+
+All tracks target TestFlight. Voice migration (N11.4) runs in parallel with LLM swaps (N11.2/N11.3) — they touch different codepaths.
+
+| Phase | Track | Depends on | Estimated effort | Parallelizable |
+|-------|-------|-----------|-----------------|----------------|
+| **Day 1** | N11.1 — Fix scorecard gpt-4o → gpt-4o-mini | Nothing | 30 min | — |
+| **Week 1-2** | N11.2 — Mistral Small for intent + persona | N11.1 (model router) | 1-2 days | Yes (parallel with N11.4) |
+| **Week 2-4** | N11.3 — Gemini Flash for vision + scoring | N11.2 (model router exists) | 3-5 days | Yes (parallel with N11.4) |
+| **Week 1-3** | N11.4 — Hume EVI voice migration | N11.1 only | 2-3 weeks | Yes (parallel with N11.2/N11.3) |
+
+**Why parallel works:** N11.2/N11.3 modify backend LLM clients (`intent_classifier.py`, `rating.py`, `scoring.py`). N11.4 modifies the voice layer (`agent.py`, `useLiveKit.ts`). Zero file overlap. The only shared touchpoint is `MiraController.process_user_request()` — and that interface doesn't change. Hume calls it via CLM endpoint, same as LiveKit agent.py calls it today.
+
+**Critical path:** N11.4 (Hume) is the longest track at 2-3 weeks. Start it Day 1 alongside N11.1. LLM swaps can land independently.
+
+```
+Day 1          Week 1              Week 2              Week 3
+  │               │                   │                   │
+  ├─ N11.1 ──┤   │                   │                   │
+  │  (30min)  │   │                   │                   │
+  │           ├── N11.2 ─────────┤   │                   │
+  │           │   (Mistral)      │   │                   │
+  │           │                  ├── N11.3 ──────────┤   │
+  │           │                  │   (Gemini Flash)   │   │
+  │           │                  │                    │   │
+  ├────────── N11.4 (Hume EVI) ──────────────────────────┤
+  │           CLM endpoint → Swift SDK → data sidecar    │
+  │                                                       │
+  └─────────────────── TestFlight ready ──────────────────┘
+```
+
+---
+
+### N11 — VOICE STACK COMPARISON (Decision Record)
+
+Evaluated April 2026. Documented so future decisions have context.
+
+| Factor | Current Stack | Cartesia + LiveKit | Hume EVI 4 mini |
+|--------|-------------|-------------------|----------------|
+| **Voice cost/min** | ~$0.024 | ~$0.038 | ~$0.026 (BYOLLM) |
+| **LLM cost/min** | ~$0.003 | ~$0.003 | ~$0.001 (Mistral+Gemini) |
+| **Total cost/min** | ~$0.027 | ~$0.041 | **~$0.027** |
+| **Services to manage** | 3 (LiveKit, Deepgram, OpenAI) | 3 (LiveKit, Cartesia, Deepgram) | **1 (Hume)** |
+| **iOS SDK** | LiveKit SDK | LiveKit SDK (no Cartesia SDK) | **Hume Swift SDK** |
+| **TTS latency (TTFA)** | ~300ms | **~40ms** | ~200ms |
+| **End-to-end latency** | ~1.0-1.5s | ~0.8-1.2s | ~1.1-1.5s |
+| **Emotion detection** | None | None | **Built-in (free)** |
+| **TTS voice quality** | Good | Best-in-class naturalness | **Best-in-class expressiveness** |
+| **TTS Arena ranking** | N/A | #14 (Sonic 2) | **#5** (Octave 2) |
+| **Persona suitability** | Generic | Clean, fast | **Warm, emotionally alive** |
+| **Scalability** | Scale 3 services independently | Scale 3 services independently | **Scale 1 service** |
+| **Architecture simplification** | Baseline | None | **Major** (drop agent.py) |
+
+**Decision (revised April 7, 2026):** Skip Cartesia. Go straight to Hume EVI for TestFlight — same cost as current stack, better voice quality, simpler architecture. Pro tier ($70/mo) covers TestFlight. LLM swaps (Mistral + Gemini) run in parallel. Revised from N0.2 which proposed Cartesia TTS swap.
+
+### N11 — LLM QUALITY COMPARISON (Decision Record)
+
+| Model | Cost (in/out per 1M) | MMLU | Intent classif. | Persona quality | Vision | Hosting |
+|-------|---------------------|------|----------------|----------------|--------|---------|
+| gpt-4o-mini (current) | $0.15 / $0.60 | ~82% | Good | Good | Adequate | US |
+| **Mistral Small 2503** | **$0.10 / $0.30** | ~82% | **Equal** | Good (tune prompts) | N/A | **EU** |
+| **Gemini 2.0 Flash** | **$0.10 / $0.40** | ~84% | Good | Decent | **Best in class** | US |
+| Gemini 2.5 Flash | $0.15 / $0.60 | ~88% | Very good | Good | Best (with thinking) | US |
+| DeepSeek V3 | $0.27 / $1.10 | ~87% | Very good | Decent | N/A | ❌ China |
+| Claude Haiku 4.5 | $0.80 / $4.00 | ~85% | Very good | Best | N/A | US |
+| Qwen 3 | $0.05 / $0.15 | ~85% | Good | Decent | N/A | ❌ China |
+
+**Decision:** Mistral Small for text tasks (cheapest, equal quality, EU-hosted, OpenAI-compatible). Gemini 2.0 Flash for vision tasks (best quality, cheapest, fixed per-image cost). Skip China-hosted models. Skip Claude Haiku (too expensive for short responses).

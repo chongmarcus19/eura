@@ -5,78 +5,73 @@ Deterministic checks that cap outfit scores when critical rules are violated.
 Gates implement the "Gates → Penalties → LLM" architecture.
 """
 
-from typing import List, Dict, Any, Optional
 import sys
 from pathlib import Path
+from typing import Any
 
 # Add backend to path if not already there
 backend_path = Path(__file__).parent.parent
 if str(backend_path) not in sys.path:
     sys.path.insert(0, str(backend_path))
 
-from models.scorecard_models import GateResult, GateName, ScorecardItemView
 from methods.scorecard_adapter import (
     get_formality_value,
     get_warmth_value,
+    has_sporty_tags,
     has_weather_compatibility,
     is_sporty_category,
-    has_sporty_tags,
-    matches_category
+    matches_category,
 )
+from models.scorecard_models import GateName, GateResult, ScorecardItemView
 
 
 class ScorecardGates:
     """Evaluates hard gates for outfit scoring."""
-    
+
     def __init__(self):
         """Initialize gate checker."""
         pass
-    
+
     def check_all_gates(
-        self,
-        items: List[ScorecardItemView],
-        targets: Optional[Dict[str, Any]] = None
-    ) -> List[GateResult]:
+        self, items: list[ScorecardItemView], targets: dict[str, Any] | None = None
+    ) -> list[GateResult]:
         """
         Check all gates for an outfit.
-        
+
         Args:
             items: Normalized outfit items
             targets: Target context (formality, weather, etc.)
-            
+
         Returns:
             List of GateResult objects
         """
         targets = targets or {}
         results = []
-        
+
         # Gate 1: Formality Spread
         results.append(self.check_formality_spread(items))
-        
+
         # Gate 2: Weather Mismatch
-        if 'weather' in targets:
-            results.append(self.check_weather_mismatch(items, targets['weather']))
-        
+        if "weather" in targets:
+            results.append(self.check_weather_mismatch(items, targets["weather"]))
+
         # Gate 3: Sporty + Formal
         results.append(self.check_sporty_formal(items))
-        
+
         # Gate 4: Occasion Formality Floor
-        if 'formality' in targets:
-            results.append(self.check_occasion_formality_floor(items, targets['formality']))
+        if "formality" in targets:
+            results.append(self.check_occasion_formality_floor(items, targets["formality"]))
 
         # Gate 5: Occasion Formality Ceiling (overdressed)
-        if 'formality' in targets:
-            results.append(self.check_occasion_formality_ceiling(items, targets['formality']))
+        if "formality" in targets:
+            results.append(self.check_occasion_formality_ceiling(items, targets["formality"]))
 
         # Gate 6: Required Layers (only for rating, not generation)
         # This is checked separately based on endpoint context
 
         return results
-    
-    def check_formality_spread(
-        self,
-        items: List[ScorecardItemView]
-    ) -> GateResult:
+
+    def check_formality_spread(self, items: list[ScorecardItemView]) -> GateResult:
         """
         Gate 1: Formality Spread > 3 levels.
 
@@ -84,51 +79,47 @@ class ScorecardGates:
         Formality uses 1-10 scale. Max possible spread is 9.
 
         Caps score at 3.0 (severe mismatch).
-        
+
         Args:
             items: Outfit items
-            
+
         Returns:
             GateResult
         """
         formalities = [get_formality_value(item) for item in items]
-        
+
         if not formalities:
             return GateResult(
                 gate_name=GateName.FORMALITY_SPREAD,
                 triggered=False,
                 score_cap=10.0,
-                reason="No items with formality data"
+                reason="No items with formality data",
             )
-        
+
         min_form = min(formalities)
         max_form = max(formalities)
         spread = max_form - min_form
-        
+
         triggered = spread > 3
-        
+
         return GateResult(
             gate_name=GateName.FORMALITY_SPREAD,
             triggered=triggered,
             score_cap=3.0 if triggered else 10.0,
             reason=(
                 f"Formality spread of {spread} exceeds limit (min={min_form}, max={max_form})"
-                if triggered else
-                f"Formality spread of {spread} is acceptable"
+                if triggered
+                else f"Formality spread of {spread} is acceptable"
             ),
             metadata={
-                'spread': spread,
-                'min_formality': min_form,
-                'max_formality': max_form,
-                'formalities': formalities
-            }
+                "spread": spread,
+                "min_formality": min_form,
+                "max_formality": max_form,
+                "formalities": formalities,
+            },
         )
-    
-    def check_weather_mismatch(
-        self,
-        items: List[ScorecardItemView],
-        weather: str
-    ) -> GateResult:
+
+    def check_weather_mismatch(self, items: list[ScorecardItemView], weather: str) -> GateResult:
         """
         Gate 2: Weather Mismatch (Enhanced with critical violations).
 
@@ -151,10 +142,9 @@ class ScorecardGates:
             GateResult
         """
         # Focus on significant items (not accessories)
-        significant_categories = ['top', 'bottom', 'dress', 'outerwear']
+        significant_categories = ["top", "bottom", "dress", "outerwear"]
         significant_items = [
-            item for item in items
-            if any(matches_category(item.category, cat) for cat in significant_categories)
+            item for item in items if any(matches_category(item.category, cat) for cat in significant_categories)
         ]
 
         if not significant_items:
@@ -162,7 +152,7 @@ class ScorecardGates:
                 gate_name=GateName.WEATHER_MISMATCH,
                 triggered=False,
                 score_cap=10.0,
-                reason="No significant items to check weather compatibility"
+                reason="No significant items to check weather compatibility",
             )
 
         mismatches = []
@@ -173,22 +163,22 @@ class ScorecardGates:
             warmth = get_warmth_value(item)
 
             # Hot weather checks
-            if weather_lower in ['hot', 'warm', 'sunny', 'summer']:
+            if weather_lower in ["hot", "warm", "sunny", "summer"]:
                 if warmth >= 5:  # CRITICAL: warmth=5 in hot is always wrong
                     critical_mismatches.append(f"{item.category} (warmth=5) in hot weather")
                 elif warmth >= 4:
                     mismatches.append(f"{item.category} (warmth={warmth}) too warm for {weather}")
 
             # Cold weather checks
-            elif weather_lower in ['cold', 'freezing', 'winter', 'snowy']:
+            elif weather_lower in ["cold", "freezing", "winter", "snowy"]:
                 if warmth <= 1:  # CRITICAL: warmth=1 in cold is always wrong
                     critical_mismatches.append(f"{item.category} (warmth=1) in cold weather")
                 elif warmth <= 2:
                     mismatches.append(f"{item.category} (warmth={warmth}) too cold for {weather}")
 
             # Rainy weather (unchanged)
-            elif weather_lower in ['rainy', 'wet'] and not has_weather_compatibility(item, weather):
-                if matches_category(item.category, 'outerwear'):
+            elif weather_lower in ["rainy", "wet"] and not has_weather_compatibility(item, weather):
+                if matches_category(item.category, "outerwear"):
                     mismatches.append(f"{item.category} lacks rain protection")
 
         # Critical mismatches trigger immediately (regardless of count)
@@ -199,11 +189,11 @@ class ScorecardGates:
                 score_cap=3.0,  # Severe cap for critical violations
                 reason=f"Critical weather violation: {critical_mismatches[0]}",
                 metadata={
-                    'weather': weather,
-                    'critical_mismatches': critical_mismatches,
-                    'mismatches': mismatches,
-                    'significant_item_count': len(significant_items)
-                }
+                    "weather": weather,
+                    "critical_mismatches": critical_mismatches,
+                    "mismatches": mismatches,
+                    "significant_item_count": len(significant_items),
+                },
             )
 
         # Existing percentage-based logic
@@ -216,71 +206,61 @@ class ScorecardGates:
             score_cap=4.0 if triggered else 10.0,
             reason=(
                 f"Weather mismatch: {', '.join(mismatches[:2])}"
-                if triggered else
-                f"Weather compatibility OK for {weather}"
+                if triggered
+                else f"Weather compatibility OK for {weather}"
             ),
             metadata={
-                'weather': weather,
-                'mismatches': mismatches,
-                'mismatch_rate': mismatch_rate,
-                'significant_item_count': len(significant_items)
-            }
+                "weather": weather,
+                "mismatches": mismatches,
+                "mismatch_rate": mismatch_rate,
+                "significant_item_count": len(significant_items),
+            },
         )
-    
-    def check_sporty_formal(
-        self,
-        items: List[ScorecardItemView]
-    ) -> GateResult:
+
+    def check_sporty_formal(self, items: list[ScorecardItemView]) -> GateResult:
         """
         Gate 3: Sporty + Formal.
-        
+
         Triggers if outfit contains both sporty/athletic items AND formal items
         (formality >= 4).
-        
+
         Caps score at 4.0 (severe style clash).
-        
+
         Args:
             items: Outfit items
-            
+
         Returns:
             GateResult
         """
         sporty_items = []
         formal_items = []
-        
+
         for item in items:
             formality = get_formality_value(item)
-            
+
             # Check if sporty
             if is_sporty_category(item.category) or has_sporty_tags(item):
                 sporty_items.append(item.category)
-            
+
             # Check if formal (7+ on 1-10 scale)
             if formality >= 7:
                 formal_items.append(f"{item.category} (formality={formality})")
-        
+
         triggered = bool(sporty_items and formal_items)
-        
+
         return GateResult(
             gate_name=GateName.SPORTY_FORMAL,
             triggered=triggered,
             score_cap=4.0 if triggered else 10.0,
             reason=(
                 f"Sporty items ({', '.join(sporty_items[:2])}) clash with formal items ({', '.join(formal_items[:2])})"
-                if triggered else
-                "No sporty-formal conflict"
+                if triggered
+                else "No sporty-formal conflict"
             ),
-            metadata={
-                'sporty_items': sporty_items,
-                'formal_items': formal_items
-            }
+            metadata={"sporty_items": sporty_items, "formal_items": formal_items},
         )
-    
-    def check_occasion_formality_floor(
-        self,
-        items: List[ScorecardItemView],
-        target_formality: int
-    ) -> GateResult:
+
+    def check_occasion_formality_floor(self, items: list[ScorecardItemView], target_formality: int) -> GateResult:
         """
         Gate 4: Occasion Formality Floor.
 
@@ -306,7 +286,7 @@ class ScorecardGates:
                 gate_name=GateName.OCCASION_FORMALITY_FLOOR,
                 triggered=False,
                 score_cap=10.0,
-                reason="No items with formality data"
+                reason="No items with formality data",
             )
 
         avg_formality = sum(formalities) / len(formalities)
@@ -323,11 +303,11 @@ class ScorecardGates:
                     f"far below target {target_formality} (black tie / formal event)"
                 ),
                 metadata={
-                    'avg_formality': avg_formality,
-                    'target_formality': target_formality,
-                    'formality_diff': formality_diff,
-                    'formalities': formalities
-                }
+                    "avg_formality": avg_formality,
+                    "target_formality": target_formality,
+                    "formality_diff": formality_diff,
+                    "formalities": formalities,
+                },
             )
 
         # Severe: Formal occasion (7+) with casual wear (<=4.5)
@@ -341,11 +321,11 @@ class ScorecardGates:
                     f"far below target {target_formality} (business/formal)"
                 ),
                 metadata={
-                    'avg_formality': avg_formality,
-                    'target_formality': target_formality,
-                    'formality_diff': formality_diff,
-                    'formalities': formalities
-                }
+                    "avg_formality": avg_formality,
+                    "target_formality": target_formality,
+                    "formality_diff": formality_diff,
+                    "formalities": formalities,
+                },
             )
 
         # Moderate: Significant gap (>=3.0 levels on 1-10 scale)
@@ -359,13 +339,13 @@ class ScorecardGates:
                     f"is {formality_diff:.1f} levels below target {target_formality}"
                 ),
                 metadata={
-                    'avg_formality': avg_formality,
-                    'target_formality': target_formality,
-                    'formality_diff': formality_diff,
-                    'formalities': formalities
-                }
+                    "avg_formality": avg_formality,
+                    "target_formality": target_formality,
+                    "formality_diff": formality_diff,
+                    "formalities": formalities,
+                },
             )
-        
+
         # Pass: Formality is appropriate
         return GateResult(
             gate_name=GateName.OCCASION_FORMALITY_FLOOR,
@@ -373,18 +353,14 @@ class ScorecardGates:
             score_cap=10.0,
             reason=f"Formality appropriate: outfit avg {avg_formality:.1f} vs target {target_formality}",
             metadata={
-                'avg_formality': avg_formality,
-                'target_formality': target_formality,
-                'formality_diff': formality_diff,
-                'formalities': formalities
-            }
+                "avg_formality": avg_formality,
+                "target_formality": target_formality,
+                "formality_diff": formality_diff,
+                "formalities": formalities,
+            },
         )
 
-    def check_occasion_formality_ceiling(
-        self,
-        items: List[ScorecardItemView],
-        target_formality: int
-    ) -> GateResult:
+    def check_occasion_formality_ceiling(self, items: list[ScorecardItemView], target_formality: int) -> GateResult:
         """
         Gate 5: Occasion Formality Ceiling (Overdressed).
 
@@ -414,7 +390,7 @@ class ScorecardGates:
                 gate_name=GateName.OCCASION_FORMALITY_CEILING,
                 triggered=False,
                 score_cap=10.0,
-                reason="No items with formality data"
+                reason="No items with formality data",
             )
 
         min_formality = min(formalities)
@@ -434,12 +410,12 @@ class ScorecardGates:
                     f"at very casual occasion (target={target_formality})"
                 ),
                 metadata={
-                    'min_formality': min_formality,
-                    'max_formality': max_formality,
-                    'avg_formality': avg_formality,
-                    'target_formality': target_formality,
-                    'trigger_reason': 'max_formality_check'
-                }
+                    "min_formality": min_formality,
+                    "max_formality": max_formality,
+                    "avg_formality": avg_formality,
+                    "target_formality": target_formality,
+                    "trigger_reason": "max_formality_check",
+                },
             )
 
         # Check 2: Uniform overdressing (all items above target)
@@ -455,12 +431,12 @@ class ScorecardGates:
                     f"for occasion (target={target_formality})"
                 ),
                 metadata={
-                    'min_formality': min_formality,
-                    'max_formality': max_formality,
-                    'avg_formality': avg_formality,
-                    'target_formality': target_formality,
-                    'trigger_reason': 'uniform_overdressing'
-                }
+                    "min_formality": min_formality,
+                    "max_formality": max_formality,
+                    "avg_formality": avg_formality,
+                    "target_formality": target_formality,
+                    "trigger_reason": "uniform_overdressing",
+                },
             )
 
         return GateResult(
@@ -469,73 +445,67 @@ class ScorecardGates:
             score_cap=10.0,
             reason=f"Formality appropriate: outfit avg {avg_formality:.1f} vs target {target_formality}",
             metadata={
-                'min_formality': min_formality,
-                'max_formality': max_formality,
-                'avg_formality': avg_formality,
-                'target_formality': target_formality
-            }
+                "min_formality": min_formality,
+                "max_formality": max_formality,
+                "avg_formality": avg_formality,
+                "target_formality": target_formality,
+            },
         )
 
-    def check_required_layers(
-        self,
-        items: List[ScorecardItemView],
-        required_categories: List[str]
-    ) -> GateResult:
+    def check_required_layers(self, items: list[ScorecardItemView], required_categories: list[str]) -> GateResult:
         """
         Gate 4: Required Layers.
-        
+
         Triggers if outfit is missing required categories.
         Used primarily for rating endpoint (not generation).
-        
+
         Caps score at 5.0 (incomplete outfit).
-        
+
         Args:
             items: Outfit items
             required_categories: Categories that must be present (e.g., ['top', 'bottom'])
-            
+
         Returns:
             GateResult
         """
         present_categories = {item.category.lower() for item in items}
         missing = []
-        
+
         for required in required_categories:
             required_lower = required.lower()
             # Check if any item matches this required category (including aliases)
             if not any(matches_category(item.category, required_lower) for item in items):
                 missing.append(required)
-        
+
         triggered = bool(missing)
-        
+
         return GateResult(
             gate_name=GateName.REQUIRED_LAYERS,
             triggered=triggered,
             score_cap=5.0 if triggered else 10.0,
             reason=(
-                f"Missing required categories: {', '.join(missing)}"
-                if triggered else
-                "All required categories present"
+                f"Missing required categories: {', '.join(missing)}" if triggered else "All required categories present"
             ),
             metadata={
-                'required_categories': required_categories,
-                'missing_categories': missing,
-                'present_categories': list(present_categories)
-            }
+                "required_categories": required_categories,
+                "missing_categories": missing,
+                "present_categories": list(present_categories),
+            },
         )
-    
-    def get_active_gate_cap(self, gate_results: List[GateResult]) -> float:
+
+    def get_active_gate_cap(self, gate_results: list[GateResult]) -> float:
         """
         Get the most restrictive score cap from triggered gates.
-        
+
         Args:
             gate_results: All gate check results
-            
+
         Returns:
             Lowest score cap from triggered gates (10.0 if none triggered)
         """
         triggered_gates = [g for g in gate_results if g.triggered]
-        
+
         if not triggered_gates:
             return 10.0
-        
+
         return min(g.score_cap for g in triggered_gates)

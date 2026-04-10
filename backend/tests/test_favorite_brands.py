@@ -2,20 +2,22 @@
 
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import uuid
-import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock
+
 import psycopg2.errors
+import pytest
 from fastapi import HTTPException
 
 from api.routes.mart import _validate_uuid
 
-
 # ---------------------------------------------------------------------------
 # _validate_uuid
 # ---------------------------------------------------------------------------
+
 
 class TestValidateUuid:
     def test_valid_uuid(self):
@@ -43,12 +45,14 @@ class TestValidateUuid:
 # add_favorite_brand — FK and limit behavior
 # ---------------------------------------------------------------------------
 
+
 class TestAddFavoriteBrand:
     """Test add_favorite_brand DB method with mocked connection."""
 
     def _make_db(self):
         """Create a ClosetDatabase with mocked connection pool."""
         from services.storage.closet_db import ClosetDatabase
+
         db = ClosetDatabase.__new__(ClosetDatabase)
         db.pool = MagicMock()
         db.logger = MagicMock()
@@ -61,10 +65,12 @@ class TestAddFavoriteBrand:
         mock_cursor = MagicMock()
         if raise_fk:
             call_count = {"n": 0}
+
             def side_effect(*args, **kwargs):
                 call_count["n"] += 1
                 if call_count["n"] >= 2:  # INSERT is the second execute call
                     raise psycopg2.errors.ForeignKeyViolation("violates FK")
+
             mock_cursor.execute.side_effect = side_effect
         else:
             mock_cursor.rowcount = rowcount

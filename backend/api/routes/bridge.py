@@ -8,15 +8,15 @@ import logging
 import os
 import random
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from api.auth import get_current_user, decode_token, rate_limiter
-from services.storage.closet_db import ClosetDatabase
+from api.auth import decode_token, get_current_user, rate_limiter
 from methods.generation import create_outfit, suggest_complementary_items
+from services.storage.closet_db import ClosetDatabase
 
 logger = logging.getLogger(__name__)
 
@@ -31,13 +31,14 @@ MOCK_CLOSET_USER_ID = "53aecb24-7674-4459-9901-82e2e87841e5"
 # Request / response schemas
 # ---------------------------------------------------------------------------
 
+
 class ColorPalette(BaseModel):
     season: str
     undertone: str
-    best_colors: List[str] = Field(default_factory=list, alias="bestColors")
-    avoid_colors: List[str] = Field(default_factory=list, alias="avoidColors")
-    depth: Optional[str] = None
-    chroma: Optional[str] = None
+    best_colors: list[str] = Field(default_factory=list, alias="bestColors")
+    avoid_colors: list[str] = Field(default_factory=list, alias="avoidColors")
+    depth: str | None = None
+    chroma: str | None = None
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -45,20 +46,20 @@ class ColorPalette(BaseModel):
 class BridgeOutfitRequest(BaseModel):
     color_palette: ColorPalette = Field(alias="colorPalette")
     gender: str
-    aesthetic_picks: List[str] = Field(alias="aestheticPicks")
+    aesthetic_picks: list[str] = Field(alias="aestheticPicks")
     occasion: str = "casual"
-    pinterest_keywords: Optional[List[str]] = Field(default=None, alias="pinterestKeywords")
+    pinterest_keywords: list[str] | None = Field(default=None, alias="pinterestKeywords")
 
     model_config = ConfigDict(populate_by_name=True)
 
 
 class BridgeSwapRequest(BaseModel):
-    current_outfit_item_ids: List[str] = Field(alias="currentOutfitItemIds")
+    current_outfit_item_ids: list[str] = Field(alias="currentOutfitItemIds")
     swap_out_item_id: str = Field(alias="swapOutItemId")
     color_palette: ColorPalette = Field(alias="colorPalette")
     gender: str
-    aesthetic_picks: List[str] = Field(alias="aestheticPicks")
-    occasion: Optional[str] = None
+    aesthetic_picks: list[str] = Field(alias="aestheticPicks")
+    occasion: str | None = None
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -67,11 +68,12 @@ class BridgeSwapRequest(BaseModel):
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def _get_base_url() -> str:
     return os.getenv("PUBLIC_API_URL", "https://api.eura.style")
 
 
-def _item_to_bridge_response(item: Dict, role: str = "suggested") -> Dict:
+def _item_to_bridge_response(item: dict, role: str = "suggested") -> dict:
     """Slim item dict tailored to the bridge frontend contract."""
     sd = item.get("semantic_data", {}) or {}
     # Prefer display_name for the label (concise) but use description for
@@ -84,7 +86,7 @@ def _item_to_bridge_response(item: Dict, role: str = "suggested") -> Dict:
         # Remove leading "A " / "An " for cleaner labels
         for prefix in ("A pair of ", "A ", "An "):
             if name.startswith(prefix):
-                name = name[len(prefix):]
+                name = name[len(prefix) :]
                 break
         # Capitalize first letter and cap length
         name = name[0].upper() + name[1:] if name else display
@@ -107,9 +109,9 @@ def _item_to_bridge_response(item: Dict, role: str = "suggested") -> Dict:
 def _build_generation_prompt(
     palette: ColorPalette,
     gender: str,
-    aesthetics: List[str],
+    aesthetics: list[str],
     occasion: str,
-    pinterest_keywords: Optional[List[str]] = None,
+    pinterest_keywords: list[str] | None = None,
 ) -> str:
     """Build a natural-language prompt from the user's onboarding data.
 
@@ -144,7 +146,7 @@ def _build_generation_prompt(
     return " ".join(parts)
 
 
-def _get_excluded_ids_for_gender(gender: str) -> List[str]:
+def _get_excluded_ids_for_gender(gender: str) -> list[str]:
     """
     Return item IDs from the mock closet that do NOT match the user's gender.
     Used as excluded_item_ids in create_outfit / suggest_complementary_items
@@ -164,9 +166,7 @@ def _get_excluded_ids_for_gender(gender: str) -> List[str]:
     return excluded
 
 
-def _get_aesthetic_excluded_ids(
-    gender: str, aesthetics: List[str], gender_excluded: List[str]
-) -> List[str]:
+def _get_aesthetic_excluded_ids(gender: str, aesthetics: list[str], gender_excluded: list[str]) -> list[str]:
     """
     Exclude items that don't match ANY of the requested aesthetics.
 
@@ -200,7 +200,7 @@ def _get_aesthetic_excluded_ids(
     return excluded
 
 
-def _deduplicate_outfit_items(items: List[Dict]) -> List[Dict]:
+def _deduplicate_outfit_items(items: list[dict]) -> list[dict]:
     """Remove duplicate items from outfit (same item_id appearing twice)."""
     seen = set()
     deduped = []
@@ -212,17 +212,13 @@ def _deduplicate_outfit_items(items: List[Dict]) -> List[Dict]:
     return deduped
 
 
-def _ensure_accessory(
-    outfit_items: List[Dict], excluded_ids: List[str], gender: str
-) -> List[Dict]:
+def _ensure_accessory(outfit_items: list[dict], excluded_ids: list[str], gender: str) -> list[dict]:
     """
     If the outfit has no accessory/bag, try to add one from the mock closet.
     Picks the first available accessory not already excluded or in the outfit.
     """
     has_accessory = any(
-        it.get("category") in ("accessories", "bag")
-        or it.get("layer_position") == "accent"
-        for it in outfit_items
+        it.get("category") in ("accessories", "bag") or it.get("layer_position") == "accent" for it in outfit_items
     )
     if has_accessory:
         return outfit_items
@@ -232,7 +228,8 @@ def _ensure_accessory(
 
     all_items = db.get_user_items(MOCK_CLOSET_USER_ID)
     candidates = [
-        it for it in all_items
+        it
+        for it in all_items
         if it.get("category") in ("accessories", "bag")
         and str(it["item_id"]) not in excluded_set
         and str(it["item_id"]) not in outfit_ids
@@ -242,9 +239,7 @@ def _ensure_accessory(
         # Pick a random accessory for variety
         pick = random.choice(candidates)
         outfit_items = list(outfit_items) + [pick]
-        logger.info(
-            f"[BRIDGE] Added accessory: {pick.get('semantic_data', {}).get('display_name', '?')}"
-        )
+        logger.info(f"[BRIDGE] Added accessory: {pick.get('semantic_data', {}).get('display_name', '?')}")
 
     return outfit_items
 
@@ -253,11 +248,12 @@ def _ensure_accessory(
 # POST /bridge/generate-outfit
 # ---------------------------------------------------------------------------
 
+
 @router.post("/generate-outfit")
 async def generate_bridge_outfit(
     request: BridgeOutfitRequest,
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Generate an outfit from the mock closet, personalized to the user's
     color palette, gender, and aesthetic picks.
@@ -265,9 +261,7 @@ async def generate_bridge_outfit(
     user_id = current_user["user_id"]
 
     # Rate limit: 10 per minute
-    is_limited, _, reset_time = rate_limiter.is_rate_limited(
-        f"bridge_gen:{user_id}", limit=10, window_seconds=60
-    )
+    is_limited, _, reset_time = rate_limiter.is_rate_limited(f"bridge_gen:{user_id}", limit=10, window_seconds=60)
     if is_limited:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -303,9 +297,7 @@ async def generate_bridge_outfit(
 
         # Exclude items: wrong gender + wrong aesthetic
         gender_excluded = _get_excluded_ids_for_gender(request.gender)
-        excluded_ids = _get_aesthetic_excluded_ids(
-            request.gender, request.aesthetic_picks, gender_excluded
-        )
+        excluded_ids = _get_aesthetic_excluded_ids(request.gender, request.aesthetic_picks, gender_excluded)
 
         logger.info(
             f"[BRIDGE:{user_id[:8]}] Generating outfit — "
@@ -335,10 +327,7 @@ async def generate_bridge_outfit(
 
         # Post-process: remove any excluded items that leaked through the pipeline
         excluded_set = set(excluded_ids)
-        outfit_items = [
-            it for it in result["items"]
-            if str(it.get("item_id", "")) not in excluded_set
-        ]
+        outfit_items = [it for it in result["items"] if str(it.get("item_id", "")) not in excluded_set]
 
         # Post-process: deduplicate items
         outfit_items = _deduplicate_outfit_items(outfit_items)
@@ -368,8 +357,7 @@ async def generate_bridge_outfit(
         }
 
         logger.info(
-            f"[BRIDGE:{user_id[:8]}] Generated outfit with {len(items_response)} items, "
-            f"score={data['matchScore']:.0f}"
+            f"[BRIDGE:{user_id[:8]}] Generated outfit with {len(items_response)} items, score={data['matchScore']:.0f}"
         )
 
         return {"success": True, "data": data}
@@ -388,11 +376,12 @@ async def generate_bridge_outfit(
 # POST /bridge/swap-item
 # ---------------------------------------------------------------------------
 
+
 @router.post("/swap-item")
 async def swap_bridge_item(
     request: BridgeSwapRequest,
     current_user: dict = Depends(get_current_user),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Swap one item in a mock closet outfit. Eura picks the best replacement
     from the same category, considering the remaining outfit context.
@@ -400,9 +389,7 @@ async def swap_bridge_item(
     user_id = current_user["user_id"]
 
     # Rate limit: 20 per minute
-    is_limited, _, reset_time = rate_limiter.is_rate_limited(
-        f"bridge_swap:{user_id}", limit=20, window_seconds=60
-    )
+    is_limited, _, reset_time = rate_limiter.is_rate_limited(f"bridge_swap:{user_id}", limit=20, window_seconds=60)
     if is_limited:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -424,9 +411,7 @@ async def swap_bridge_item(
         swap_category = swap_out_item.get("category", "top")
 
         # Remaining item IDs (everything except the swapped-out item)
-        remaining_ids = [
-            iid for iid in request.current_outfit_item_ids if iid != swap_out_id
-        ]
+        remaining_ids = [iid for iid in request.current_outfit_item_ids if iid != swap_out_id]
 
         logger.info(
             f"[BRIDGE:{user_id[:8]}] Swapping item {swap_out_id[:8]} "
@@ -457,9 +442,9 @@ async def swap_bridge_item(
         # Filter out items already in the outfit AND wrong-gender items
         all_outfit_ids = set(request.current_outfit_item_ids)
         candidates = [
-            s for s in suggestions
-            if str(s.get("item_id")) not in all_outfit_ids
-            and str(s.get("item_id")) not in excluded_set
+            s
+            for s in suggestions
+            if str(s.get("item_id")) not in all_outfit_ids and str(s.get("item_id")) not in excluded_set
         ]
 
         if not candidates:
@@ -471,8 +456,7 @@ async def swap_bridge_item(
             candidates = [
                 {"item_id": str(it["item_id"])}
                 for it in fallback_items
-                if str(it["item_id"]) not in all_outfit_ids
-                and str(it["item_id"]) not in excluded_set
+                if str(it["item_id"]) not in all_outfit_ids and str(it["item_id"]) not in excluded_set
             ]
 
         if not candidates:
@@ -524,10 +508,7 @@ async def swap_bridge_item(
             "comment": comment,
         }
 
-        logger.info(
-            f"[BRIDGE:{user_id[:8]}] Swapped {swap_out_id[:8]} → {new_item_id[:8]} "
-            f"({swap_category})"
-        )
+        logger.info(f"[BRIDGE:{user_id[:8]}] Swapped {swap_out_id[:8]} → {new_item_id[:8]} ({swap_category})")
 
         return {"success": True, "data": data}
 
@@ -544,6 +525,7 @@ async def swap_bridge_item(
 # ---------------------------------------------------------------------------
 # Image endpoint — serves mock closet item images without ownership check
 # ---------------------------------------------------------------------------
+
 
 @router.get("/items/{item_id}/image")
 async def get_bridge_item_image(
@@ -592,6 +574,7 @@ async def get_bridge_item_image(
 
     if s3_url:
         from fastapi.responses import RedirectResponse
+
         return RedirectResponse(url=s3_url, status_code=302)
 
     # Fallback to DB blobs (legacy items without S3)
@@ -617,6 +600,7 @@ async def get_bridge_item_image(
 # TTS endpoint — synthesize Eura's voice for bridge text
 # ---------------------------------------------------------------------------
 
+
 class BridgeTTSRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=1000)
 
@@ -636,9 +620,7 @@ async def bridge_tts(
     user_id = current_user["user_id"]
 
     # Rate limit: 30 per minute
-    is_limited, _, _ = rate_limiter.is_rate_limited(
-        f"bridge_tts:{user_id}", limit=30, window_seconds=60
-    )
+    is_limited, _, _ = rate_limiter.is_rate_limited(f"bridge_tts:{user_id}", limit=30, window_seconds=60)
     if is_limited:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -654,8 +636,9 @@ async def bridge_tts(
         )
 
     try:
-        from openai import OpenAI, APITimeoutError, RateLimitError, APIConnectionError, InternalServerError
-        from services.llm.openai_client import _MAX_RETRIES, _BACKOFF_BASE
+        from openai import APIConnectionError, APITimeoutError, InternalServerError, OpenAI, RateLimitError
+
+        from services.llm.openai_client import _BACKOFF_BASE, _MAX_RETRIES
 
         client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"), timeout=20.0)
 
@@ -678,17 +661,14 @@ async def bridge_tts(
             except (RateLimitError, InternalServerError, APITimeoutError, APIConnectionError) as e:
                 last_exc = e
                 if attempt < _MAX_RETRIES - 1:
-                    wait = _BACKOFF_BASE * (2 ** attempt)
+                    wait = _BACKOFF_BASE * (2**attempt)
                     logger.warning(f"[BRIDGE:{user_id[:8]}] TTS transient error (attempt {attempt + 1}): {e}")
                     await asyncio.sleep(wait)
                 else:
                     raise
 
         audio_bytes = response.content
-        logger.info(
-            f"[BRIDGE:{user_id[:8]}] TTS generated {len(audio_bytes)} bytes "
-            f"for {len(request.text)} chars"
-        )
+        logger.info(f"[BRIDGE:{user_id[:8]}] TTS generated {len(audio_bytes)} bytes for {len(request.text)} chars")
 
         return Response(content=audio_bytes, media_type="audio/mpeg")
 
@@ -704,8 +684,9 @@ async def bridge_tts(
 # Collage endpoint — flat-lay collage of bridge outfit items
 # ---------------------------------------------------------------------------
 
+
 class BridgeVisualizeRequest(BaseModel):
-    item_ids: List[str] = Field(alias="itemIds")
+    item_ids: list[str] = Field(alias="itemIds")
     gender: str = "menswear"
 
     model_config = ConfigDict(populate_by_name=True)
@@ -740,6 +721,7 @@ async def visualize_bridge_outfit(
             # Use raw segmented image (PNG with transparency) for best compositing
             # Prefer S3 URL, fall back to DB blob
             from utils.image_utils import get_image_bytes_from_item
+
             image_bytes = get_image_bytes_from_item(item, prefer_original=True)
             if not image_bytes:
                 image_bytes = db.get_item_image(item_id)
@@ -748,12 +730,14 @@ async def visualize_bridge_outfit(
             if not image_bytes:
                 continue
 
-            collage_items.append({
-                "image_data": bytes(image_bytes),
-                "category": item.get("category", "top"),
-                "subcategory": item.get("subcategory"),
-                "layer_position": item.get("layer_position"),
-            })
+            collage_items.append(
+                {
+                    "image_data": bytes(image_bytes),
+                    "category": item.get("category", "top"),
+                    "subcategory": item.get("subcategory"),
+                    "layer_position": item.get("layer_position"),
+                }
+            )
 
         if not collage_items:
             raise HTTPException(

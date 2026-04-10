@@ -1,8 +1,8 @@
-import React from 'react';
-import { View, TextInput, TouchableOpacity } from 'react-native';
-import { Image } from 'expo-image';
-import { Send, ImagePlus, X } from 'lucide-react-native';
-import { useTheme } from '../../theme/ThemeContext';
+import React from "react";
+import { View, TextInput, TouchableOpacity } from "react-native";
+import { Image } from "expo-image";
+import { Send, ImagePlus, X } from "lucide-react-native";
+import { useTheme } from "../../theme/ThemeContext";
 
 interface Attachment {
   uri: string;
@@ -36,17 +36,19 @@ export function MessageInput({
   const canSend = (value.trim().length > 0 || attachment) && !isSending;
 
   return (
-    <View style={{
-      borderTopWidth: 1,
-      borderTopColor: colors.border,
-      backgroundColor: colors.background,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      paddingBottom: 8 + bottomInset,
-    }}>
+    <View
+      style={{
+        borderTopWidth: 1,
+        borderTopColor: colors.border,
+        backgroundColor: colors.background,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        paddingBottom: 8 + bottomInset,
+      }}
+    >
       {/* Attachment preview */}
       {attachment && (
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 8 }}>
           <Image
             source={{ uri: attachment.uri }}
             style={{ width: 60, height: 60, borderRadius: 8 }}
@@ -68,16 +70,15 @@ export function MessageInput({
       )}
 
       {/* Input row */}
-      <View style={{
-        flexDirection: 'row',
-        alignItems: 'flex-end',
-        gap: 8,
-      }}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "flex-end",
+          gap: 8,
+        }}
+      >
         {/* Attach button */}
-        <TouchableOpacity
-          onPress={onAttach}
-          style={{ paddingBottom: 6 }}
-        >
+        <TouchableOpacity onPress={onAttach} style={{ paddingBottom: 6 }}>
           <ImagePlus size={22} color={colors.mutedForeground} />
         </TouchableOpacity>
 
@@ -112,14 +113,11 @@ export function MessageInput({
             borderRadius: 18,
             width: 36,
             height: 36,
-            alignItems: 'center',
-            justifyContent: 'center',
+            alignItems: "center",
+            justifyContent: "center",
           }}
         >
-          <Send
-            size={18}
-            color={canSend ? colors.primaryForeground : colors.mutedForeground}
-          />
+          <Send size={18} color={canSend ? colors.primaryForeground : colors.mutedForeground} />
         </TouchableOpacity>
       </View>
     </View>

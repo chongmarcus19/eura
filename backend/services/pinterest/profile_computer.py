@@ -21,12 +21,11 @@ Output shape (consumed by routes/style_signals.py → GET /style/profile):
 
 import json
 import logging
-from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
 
-def compute_taste_profile(user_id: str, db) -> Dict:
+def compute_taste_profile(user_id: str, db) -> dict:
     """
     Compute a unified taste profile from style signals + closet items.
 
@@ -42,71 +41,77 @@ def compute_taste_profile(user_id: str, db) -> Dict:
             cursor = conn.cursor()
 
             # ── Fetch style signals ──────────────────────────────────
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT attributes FROM style_signals
                 WHERE user_id = %s
                 ORDER BY created_at DESC
-            """, (user_id,))
+            """,
+                (user_id,),
+            )
             signal_rows = cursor.fetchall()
 
             # ── Fetch closet item count + closet style data ──────────
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT color, formality, style, semantic_data
                 FROM closet_items
                 WHERE user_id = %s
-            """, (user_id,))
+            """,
+                (user_id,),
+            )
             closet_rows = cursor.fetchall()
 
         signal_count = len(signal_rows)
         closet_count = len(closet_rows)
 
         # ── Aggregate signals ────────────────────────────────────
-        signal_colors: Dict[str, int] = {}
-        signal_vibes: Dict[str, int] = {}
-        signal_formality: List[int] = []
+        signal_colors: dict[str, int] = {}
+        signal_vibes: dict[str, int] = {}
+        signal_formality: list[int] = []
 
         for row in signal_rows:
-            attrs = row['attributes']
+            attrs = row["attributes"]
             if isinstance(attrs, str):
                 attrs = json.loads(attrs)
 
-            for color in attrs.get('colors', []):
+            for color in attrs.get("colors", []):
                 c = color.lower().strip()
                 signal_colors[c] = signal_colors.get(c, 0) + 1
-            for vibe in attrs.get('vibes', []):
+            for vibe in attrs.get("vibes", []):
                 v = vibe.lower().strip()
                 signal_vibes[v] = signal_vibes.get(v, 0) + 1
-            if 'formality' in attrs:
-                signal_formality.append(int(attrs['formality']))
+            if "formality" in attrs:
+                signal_formality.append(int(attrs["formality"]))
 
         # ── Aggregate closet data ────────────────────────────────
-        closet_colors: Dict[str, int] = {}
-        closet_vibes: Dict[str, int] = {}
-        closet_formality: List[int] = []
+        closet_colors: dict[str, int] = {}
+        closet_vibes: dict[str, int] = {}
+        closet_formality: list[int] = []
 
         for row in closet_rows:
-            if row['color']:
-                c = row['color'].lower().replace('_', ' ')
+            if row["color"]:
+                c = row["color"].lower().replace("_", " ")
                 closet_colors[c] = closet_colors.get(c, 0) + 1
 
-            formality = row['formality']
-            if formality is None and row.get('semantic_data'):
-                sd = row['semantic_data']
+            formality = row["formality"]
+            if formality is None and row.get("semantic_data"):
+                sd = row["semantic_data"]
                 if isinstance(sd, str):
                     sd = json.loads(sd)
-                formality = sd.get('formality') or sd.get('formality_level')
+                formality = sd.get("formality") or sd.get("formality_level")
             if formality is not None:
                 closet_formality.append(int(formality))
 
-            if row['style']:
-                s = row['style'].lower().replace('_', ' ')
+            if row["style"]:
+                s = row["style"].lower().replace("_", " ")
                 closet_vibes[s] = closet_vibes.get(s, 0) + 1
 
-            sd = row.get('semantic_data')
+            sd = row.get("semantic_data")
             if sd:
                 if isinstance(sd, str):
                     sd = json.loads(sd)
-                for vibe in (sd.get('vibes') or []):
+                for vibe in sd.get("vibes") or []:
                     if isinstance(vibe, str):
                         v = vibe.lower()
                         closet_vibes[v] = closet_vibes.get(v, 0) + 1
@@ -120,7 +125,7 @@ def compute_taste_profile(user_id: str, db) -> Dict:
         closet_weight = 1.0 - signal_weight
 
         # ── Merge colors ─────────────────────────────────────────
-        merged_colors: Dict[str, float] = {}
+        merged_colors: dict[str, float] = {}
         if signal_count > 0 and closet_count > 0:
             for c, cnt in closet_colors.items():
                 merged_colors[c] = cnt * closet_weight
@@ -134,7 +139,7 @@ def compute_taste_profile(user_id: str, db) -> Dict:
         top_colors = sorted(merged_colors.items(), key=lambda x: x[1], reverse=True)[:8]
 
         # ── Merge vibes ──────────────────────────────────────────
-        merged_vibes: Dict[str, float] = {}
+        merged_vibes: dict[str, float] = {}
         if signal_count > 0 and closet_count > 0:
             for v, cnt in closet_vibes.items():
                 merged_vibes[v] = cnt * closet_weight
@@ -150,22 +155,22 @@ def compute_taste_profile(user_id: str, db) -> Dict:
         # ── Merge formality ──────────────────────────────────────
         all_formality = closet_formality + signal_formality
         formality_range = {
-            'min': min(all_formality) if all_formality else 5,
-            'max': max(all_formality) if all_formality else 5,
-            'avg': round(sum(all_formality) / len(all_formality), 1) if all_formality else 5.0,
+            "min": min(all_formality) if all_formality else 5,
+            "max": max(all_formality) if all_formality else 5,
+            "avg": round(sum(all_formality) / len(all_formality), 1) if all_formality else 5.0,
         }
 
         # ── Vibe percentages ────────────────────────────────────
         total_vibe_weight = sum(w for _, w in top_vibes) if top_vibes else 1
-        vibes_with_pct = [
-            {"name": name, "percentage": int(w / total_vibe_weight * 100)}
-            for name, w in top_vibes
-        ]
+        vibes_with_pct = [{"name": name, "percentage": int(w / total_vibe_weight * 100)} for name, w in top_vibes]
 
         # ── Summary ──────────────────────────────────────────────
         summary = _generate_summary(
-            top_colors, top_vibes, formality_range,
-            closet_count, signal_count,
+            top_colors,
+            top_vibes,
+            formality_range,
+            closet_count,
+            signal_count,
         )
 
         profile = {
@@ -214,7 +219,7 @@ def _generate_summary(
     top_color = top_colors[0][0] if top_colors else "neutral"
     top_vibe = top_vibes[0][0] if top_vibes else "casual"
 
-    avg = formality['avg']
+    avg = formality["avg"]
     if avg >= 7:
         formality_desc = "formal"
     elif avg >= 5:
@@ -244,7 +249,7 @@ def _closet_only_summary(top_colors, top_vibes, formality, closet_count):
     top_color = top_colors[0][0] if top_colors else "neutral"
     top_vibe = top_vibes[0][0] if top_vibes else "casual"
 
-    avg = formality['avg']
+    avg = formality["avg"]
     if avg >= 7:
         formality_desc = "formal"
     elif avg >= 5:

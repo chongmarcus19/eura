@@ -10,10 +10,10 @@ Scenarios:
 """
 
 import sys
-from pathlib import Path
-from unittest.mock import patch, MagicMock, AsyncMock
-from datetime import datetime, timezone
 import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -69,10 +69,12 @@ def _make_conv_model():
 def _make_controller():
     """Build a mock MiraController whose process_user_request is async."""
     ctrl = MagicMock()
-    ctrl.process_user_request = AsyncMock(return_value={
-        "response": "Here's a great outfit idea!",
-        "data": None,
-    })
+    ctrl.process_user_request = AsyncMock(
+        return_value={
+            "response": "Here's a great outfit idea!",
+            "data": None,
+        }
+    )
     ctrl.state = MagicMock()
     ctrl.state.touch = MagicMock()
     ctrl.set_frame = MagicMock()
@@ -82,6 +84,7 @@ def _make_controller():
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture()
 def client():
@@ -95,10 +98,12 @@ def client():
     mock_conv_model = _make_conv_model()
     mock_controller = _make_controller()
 
-    with patch("api.routes.conversation.conversation_model", mock_conv_model), \
-         patch("api.routes.conversation.get_or_create_controller", return_value=mock_controller), \
-         patch("api.routes.conversation.rate_limiter") as mock_rl, \
-         patch("api.routes.conversation._controllers", {}):
+    with (
+        patch("api.routes.conversation.conversation_model", mock_conv_model),
+        patch("api.routes.conversation.get_or_create_controller", return_value=mock_controller),
+        patch("api.routes.conversation.rate_limiter") as mock_rl,
+        patch("api.routes.conversation._controllers", {}),
+    ):
         mock_rl.is_rate_limited.return_value = (False, 99, 0)
         with TestClient(app) as c:
             yield c, mock_conv_model, mock_controller, mock_rl
@@ -109,6 +114,7 @@ def client():
 # ---------------------------------------------------------------------------
 # POST /conversation/start
 # ---------------------------------------------------------------------------
+
 
 class TestStartConversation:
     def test_start_conversation_success(self, client):
@@ -122,18 +128,24 @@ class TestStartConversation:
 
     def test_start_conversation_with_context(self, client):
         c, conv_model, ctrl, rl = client
-        resp = c.post("/conversation/start", json={
-            "context": {"occasion": "job interview"},
-        })
+        resp = c.post(
+            "/conversation/start",
+            json={
+                "context": {"occasion": "job interview"},
+            },
+        )
         assert resp.status_code == 201
         body = resp.json()
         assert "interview" in body["data"]["greeting"].lower()
 
     def test_start_conversation_with_initial_message(self, client):
         c, conv_model, ctrl, rl = client
-        resp = c.post("/conversation/start", json={
-            "initial_message": "What should I wear today?",
-        })
+        resp = c.post(
+            "/conversation/start",
+            json={
+                "initial_message": "What should I wear today?",
+            },
+        )
         assert resp.status_code == 201
         # Controller should have been called
         ctrl.process_user_request.assert_called_once()
@@ -142,6 +154,7 @@ class TestStartConversation:
 # ---------------------------------------------------------------------------
 # GET /conversation/history
 # ---------------------------------------------------------------------------
+
 
 class TestConversationHistory:
     def test_get_history_success(self, client):
@@ -155,14 +168,13 @@ class TestConversationHistory:
     def test_get_history_pagination_params(self, client):
         c, conv_model, ctrl, rl = client
         c.get("/conversation/history", params={"page": 2, "limit": 5})
-        conv_model.get_user_conversations.assert_called_once_with(
-            user_id=_USER_ID, page=2, limit=5
-        )
+        conv_model.get_user_conversations.assert_called_once_with(user_id=_USER_ID, page=2, limit=5)
 
 
 # ---------------------------------------------------------------------------
 # GET /conversation/{id}
 # ---------------------------------------------------------------------------
+
 
 class TestGetConversation:
     def test_get_conversation_success(self, client):
@@ -189,12 +201,16 @@ class TestGetConversation:
 # POST /conversation/{id}/message
 # ---------------------------------------------------------------------------
 
+
 class TestSendMessage:
     def test_send_message_success(self, client):
         c, conv_model, ctrl, rl = client
-        resp = c.post(f"/conversation/{_CONV_ID}/message", json={
-            "content": "What should I wear to brunch?",
-        })
+        resp = c.post(
+            f"/conversation/{_CONV_ID}/message",
+            json={
+                "content": "What should I wear to brunch?",
+            },
+        )
         assert resp.status_code == 200
         body = resp.json()
         assert body["success"] is True
@@ -204,33 +220,45 @@ class TestSendMessage:
     def test_send_message_conversation_not_found(self, client):
         c, conv_model, ctrl, rl = client
         conv_model.get_conversation.return_value = None
-        resp = c.post(f"/conversation/{uuid.uuid4()}/message", json={
-            "content": "Hello",
-        })
+        resp = c.post(
+            f"/conversation/{uuid.uuid4()}/message",
+            json={
+                "content": "Hello",
+            },
+        )
         assert resp.status_code == 404
 
     def test_send_message_wrong_user_403(self, client):
         c, conv_model, ctrl, rl = client
         conv_model.get_conversation.return_value = _make_conversation(user_id=_OTHER_USER_ID)
-        resp = c.post(f"/conversation/{_CONV_ID}/message", json={
-            "content": "Hello",
-        })
+        resp = c.post(
+            f"/conversation/{_CONV_ID}/message",
+            json={
+                "content": "Hello",
+            },
+        )
         assert resp.status_code == 403
 
     def test_send_message_rate_limited(self, client):
         c, conv_model, ctrl, rl = client
         rl.is_rate_limited.return_value = (True, 0, 60)
-        resp = c.post(f"/conversation/{_CONV_ID}/message", json={
-            "content": "Spam",
-        })
+        resp = c.post(
+            f"/conversation/{_CONV_ID}/message",
+            json={
+                "content": "Spam",
+            },
+        )
         assert resp.status_code == 429
 
     def test_send_message_ai_failure_502(self, client):
         c, conv_model, ctrl, rl = client
         ctrl.process_user_request = AsyncMock(side_effect=Exception("LLM timeout"))
-        resp = c.post(f"/conversation/{_CONV_ID}/message", json={
-            "content": "What should I wear?",
-        })
+        resp = c.post(
+            f"/conversation/{_CONV_ID}/message",
+            json={
+                "content": "What should I wear?",
+            },
+        )
         assert resp.status_code == 502
 
     def test_send_message_empty_content_422(self, client):
@@ -242,6 +270,7 @@ class TestSendMessage:
 # ---------------------------------------------------------------------------
 # DELETE /conversation/{id}
 # ---------------------------------------------------------------------------
+
 
 class TestDeleteConversation:
     def test_delete_conversation_success(self, client):
@@ -269,16 +298,21 @@ class TestDeleteConversation:
 # Image attachments & backfill
 # ---------------------------------------------------------------------------
 
+
 class TestImageAttachments:
     def test_send_message_with_image_attachment(self, client):
         """Image attachment should be decoded and set as controller frame."""
         import base64
+
         c, conv_model, ctrl, rl = client
         fake_image = base64.b64encode(b"\xff\xd8\xff\xe0" + b"\x00" * 50).decode()
-        resp = c.post(f"/conversation/{_CONV_ID}/message", json={
-            "content": "Rate this outfit",
-            "attachments": [{"type": "image", "data": fake_image}],
-        })
+        resp = c.post(
+            f"/conversation/{_CONV_ID}/message",
+            json={
+                "content": "Rate this outfit",
+                "attachments": [{"type": "image", "data": fake_image}],
+            },
+        )
         assert resp.status_code == 200
         ctrl.set_frame.assert_called_once()
         # Controller should receive content with image context hint
@@ -289,31 +323,49 @@ class TestImageAttachments:
         """Invalid base64 image data → 400."""
         c, conv_model, ctrl, rl = client
         ctrl.set_frame.side_effect = Exception("decode failed")
-        resp = c.post(f"/conversation/{_CONV_ID}/message", json={
-            "content": "Rate this",
-            "attachments": [{"type": "image", "data": "not-valid-base64!!!"}],
-        })
+        resp = c.post(
+            f"/conversation/{_CONV_ID}/message",
+            json={
+                "content": "Rate this",
+                "attachments": [{"type": "image", "data": "not-valid-base64!!!"}],
+            },
+        )
         assert resp.status_code == 400
 
     def test_send_message_with_outfit_response(self, client):
         """When controller returns outfit data, response should include outfit attachment."""
         c, conv_model, ctrl, rl = client
-        ctrl.process_user_request = AsyncMock(return_value={
-            "response": "Here's an outfit for you.",
-            "data": {
-                "items": [
-                    {"item_id": str(uuid.uuid4()), "category": "top", "color": "navy",
-                     "image_base64": "abc123", "semantic_data": {"display_name": "Navy Shirt"}},
-                    {"item_id": str(uuid.uuid4()), "category": "pants", "color": "black",
-                     "image_base64": "def456", "semantic_data": {"display_name": "Black Pants"}},
-                ],
-                "score": 8.5,
-                "reasoning": "Great combo",
+        ctrl.process_user_request = AsyncMock(
+            return_value={
+                "response": "Here's an outfit for you.",
+                "data": {
+                    "items": [
+                        {
+                            "item_id": str(uuid.uuid4()),
+                            "category": "top",
+                            "color": "navy",
+                            "image_base64": "abc123",
+                            "semantic_data": {"display_name": "Navy Shirt"},
+                        },
+                        {
+                            "item_id": str(uuid.uuid4()),
+                            "category": "pants",
+                            "color": "black",
+                            "image_base64": "def456",
+                            "semantic_data": {"display_name": "Black Pants"},
+                        },
+                    ],
+                    "score": 8.5,
+                    "reasoning": "Great combo",
+                },
+            }
+        )
+        resp = c.post(
+            f"/conversation/{_CONV_ID}/message",
+            json={
+                "content": "Make me an outfit",
             },
-        })
-        resp = c.post(f"/conversation/{_CONV_ID}/message", json={
-            "content": "Make me an outfit",
-        })
+        )
         assert resp.status_code == 200
         body = resp.json()
         assistant_msg = body["data"]["assistantMessage"]

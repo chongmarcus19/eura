@@ -1,28 +1,52 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
-  View, Text, FlatList, TouchableOpacity, Pressable,
-  ActivityIndicator, RefreshControl, Linking, Modal, AppState,
-  ScrollView, TextInput, Alert,
-} from 'react-native';
-import { Image } from 'expo-image';
-import { MartSkeleton } from '../components/Skeleton';
-import { SafeAreaView } from 'react-native-safe-area-context';
+  View,
+  Text,
+  FlatList,
+  TouchableOpacity,
+  Pressable,
+  ActivityIndicator,
+  RefreshControl,
+  Linking,
+  Modal,
+  AppState,
+  ScrollView,
+  TextInput,
+  Alert,
+} from "react-native";
+import { Image } from "expo-image";
+import { MartSkeleton } from "../components/Skeleton";
+import { SafeAreaView } from "react-native-safe-area-context";
 import {
-  Menu, Filter, ExternalLink,
-  AlertCircle, X, Target, ImageIcon, Heart,
-  Plus, Search, ChevronLeft,
-} from 'lucide-react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
-import * as WebBrowser from 'expo-web-browser';
+  Menu,
+  Filter,
+  ExternalLink,
+  AlertCircle,
+  X,
+  Target,
+  ImageIcon,
+  Heart,
+  Plus,
+  Search,
+  ChevronLeft,
+} from "lucide-react-native";
+import Animated, { FadeIn } from "react-native-reanimated";
+import * as WebBrowser from "expo-web-browser";
 
-import { Dialog } from '../components/ui/Dialog';
-import { useSidebar } from '../navigation/RootNavigator';
-import { useTheme } from '../theme/ThemeContext';
-import { martService } from '../services/api/mart.service';
-import { MartProduct, MartFeedResponse, MartFilters, MartPairingItem, Brand } from '../services/api/mart.types';
-import { getAccessToken } from '../services/api';
-import { API_BASE_URL } from '../services/api/config';
-import { trackEvent, startAnalytics, stopAnalytics } from '../services/api/mart-analytics.service';
+import { Dialog } from "../components/ui/Dialog";
+import { useSidebar } from "../navigation/RootNavigator";
+import { useTheme } from "../theme/ThemeContext";
+import { martService } from "../services/api/mart.service";
+import {
+  MartProduct,
+  MartFeedResponse,
+  MartFilters,
+  MartPairingItem,
+  Brand,
+} from "../services/api/mart.types";
+import { getAccessToken } from "../services/api";
+import { API_BASE_URL } from "../services/api/config";
+import { trackEvent, startAnalytics, stopAnalytics } from "../services/api/mart-analytics.service";
 
 /** Module-level proxy state: disabled on first failure, re-enabled after cooldown. */
 let proxyAvailable = true;
@@ -39,22 +63,12 @@ function isProxyAvailable(): boolean {
 }
 
 /** Image component that tries backend proxy first, falls back to raw URL on error. */
-function MartImage({
-  url,
-  style,
-  ...rest
-}: {
-  url: string;
-  style?: any;
-  [key: string]: any;
-}) {
+function MartImage({ url, style, ...rest }: { url: string; style?: any; [key: string]: any }) {
   const [useProxy, setUseProxy] = useState(isProxyAvailable);
   const token = getAccessToken();
   // Only use proxy if token is available — avoids sending Bearer null
   const canProxy = useProxy && token != null;
-  const src = canProxy
-    ? `${API_BASE_URL}/mart/image-proxy?url=${encodeURIComponent(url)}`
-    : url;
+  const src = canProxy ? `${API_BASE_URL}/mart/image-proxy?url=${encodeURIComponent(url)}` : url;
 
   return (
     <Image
@@ -67,7 +81,7 @@ function MartImage({
       cachePolicy="memory-disk"
       recyclingKey={url}
       transition={200}
-      placeholder={{ blurhash: 'L6PZfSi_.AyE_3t7t7R**0o#DgR4' }}
+      placeholder={{ blurhash: "L6PZfSi_.AyE_3t7t7R**0o#DgR4" }}
       onError={() => {
         if (useProxy) {
           proxyAvailable = false;
@@ -85,53 +99,59 @@ function MartImage({
 // ---------------------------------------------------------------------------
 
 const PLURAL_MAP: Record<string, string> = {
-  top: 'tops', dress: 'dresses', accessory: 'accessories',
+  top: "tops",
+  dress: "dresses",
+  accessory: "accessories",
 };
 function pluralize(cat: string): string {
-  if (!cat) return 'items';
+  if (!cat) return "items";
   const lower = cat.toLowerCase();
-  return PLURAL_MAP[lower] ?? (lower.endsWith('s') ? lower : `${lower}s`);
+  return PLURAL_MAP[lower] ?? (lower.endsWith("s") ? lower : `${lower}s`);
 }
 
 const GAP_SUFFIX: Record<string, (cat: string) => string> = {
   category: (cat) => `needs ${pluralize(cat)}`,
   subcategory: (cat) => `needs ${pluralize(cat)}`,
-  color: () => 'low on color',
+  color: () => "low on color",
   versatility: (cat) => `needs versatile ${pluralize(cat)}`,
-  seasonal: () => 'seasonal gap',
-  occasion: () => 'occasion gap',
-  usage: () => 'heavily worn items',
+  seasonal: () => "seasonal gap",
+  occasion: () => "occasion gap",
+  usage: () => "heavily worn items",
 };
 
 function getBadgeText(item: MartProduct): string {
   if ((item.outfit_unlock_count ?? 0) > 0) {
     return `Unlocks ${item.outfit_unlock_count} outfits`;
   }
-  const suffix = GAP_SUFFIX[item.gap_id]?.(item.gap_category || 'items')
-    ?? `needs ${pluralize(item.gap_category || 'items')}`;
+  const suffix =
+    GAP_SUFFIX[item.gap_id]?.(item.gap_category || "items") ??
+    `needs ${pluralize(item.gap_category || "items")}`;
   return `Your closet: ${suffix}`;
 }
 
 const GAP_EXPLANATIONS: Record<string, (cat: string) => string> = {
   category: (cat) => `Your closet is short on ${pluralize(cat)}`,
   subcategory: (cat) => `Your closet needs more ${pluralize(cat)}`,
-  color: (cat) => cat === 'neutrals'
-    ? "You're missing neutral basics"
-    : "You're missing this color range in your wardrobe",
+  color: (cat) =>
+    cat === "neutrals"
+      ? "You're missing neutral basics"
+      : "You're missing this color range in your wardrobe",
   versatility: (cat) => `Your ${pluralize(cat)} aren't versatile enough`,
   seasonal: (cat) => `Your wardrobe doesn't cover ${cat} yet`,
-  occasion: (cat) => `You don't have items that work for ${cat.replace('_', ' ')} occasions`,
-  usage: (cat) => cat === 'alignment'
-    ? 'Some items in your closet may not match your style'
-    : `Your ${pluralize(cat)} are heavily worn and need backups`,
+  occasion: (cat) => `You don't have items that work for ${cat.replace("_", " ")} occasions`,
+  usage: (cat) =>
+    cat === "alignment"
+      ? "Some items in your closet may not match your style"
+      : `Your ${pluralize(cat)} are heavily worn and need backups`,
 };
 
 function getDetailText(item: MartProduct): string {
-  const explain = GAP_EXPLANATIONS[item.gap_id]?.(item.gap_category || 'items')
-    ?? `This fills a gap in your ${pluralize(item.gap_category || 'wardrobe')}`;
+  const explain =
+    GAP_EXPLANATIONS[item.gap_id]?.(item.gap_category || "items") ??
+    `This fills a gap in your ${pluralize(item.gap_category || "wardrobe")}`;
 
   if ((item.outfit_unlock_count ?? 0) > 0) {
-    const s = item.outfit_unlock_count === 1 ? '' : 's';
+    const s = item.outfit_unlock_count === 1 ? "" : "s";
     return `${explain}. Adding this would unlock ${item.outfit_unlock_count} new outfit${s}.`;
   }
   if ((item.integration_score ?? 0) >= 0.8) {
@@ -172,7 +192,7 @@ export function MartScreen() {
   const [favoriteBrands, setFavoriteBrands] = useState<Brand[]>([]);
   const [activeBrandFilter, setActiveBrandFilter] = useState<string | null>(null);
   const [showBrandPicker, setShowBrandPicker] = useState(false);
-  const [brandSearchQuery, setBrandSearchQuery] = useState('');
+  const [brandSearchQuery, setBrandSearchQuery] = useState("");
   const [brandSearchResults, setBrandSearchResults] = useState<Brand[]>([]);
   const [isBrandSearching, setIsBrandSearching] = useState(false);
   const [allBrands, setAllBrands] = useState<Brand[]>([]);
@@ -188,7 +208,8 @@ export function MartScreen() {
 
   // Load bookmarked IDs on mount
   useEffect(() => {
-    martService.getBookmarkIds()
+    martService
+      .getBookmarkIds()
       .then((ids) => setBookmarkedIds(new Set(ids)))
       .catch(() => {});
   }, []);
@@ -200,7 +221,7 @@ export function MartScreen() {
       const response = await martService.getBookmarks();
       setSavedItems(response);
     } catch (err) {
-      console.error('Error fetching saved items:', err);
+      console.error("Error fetching saved items:", err);
       setSavedItems([]);
     } finally {
       setIsSavedLoading(false);
@@ -228,14 +249,14 @@ export function MartScreen() {
       // Prefetch first batch of product images so they appear instantly
       const urls = response.items
         .slice(0, 10)
-        .map(i => i.image_url)
+        .map((i) => i.image_url)
         .filter(Boolean);
       if (urls.length > 0) {
         Image.prefetch(urls);
       }
     } catch (err: any) {
-      console.error('Error fetching mart feed:', err);
-      setError(err.message || 'Failed to load Mart feed');
+      console.error("Error fetching mart feed:", err);
+      setError(err.message || "Failed to load Mart feed");
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -255,7 +276,7 @@ export function MartScreen() {
   // Load all brands for picker (initial load)
   const fetchAllBrands = useCallback(async () => {
     try {
-      const brands = await martService.searchBrands('');
+      const brands = await martService.searchBrands("");
       setAllBrands(brands);
     } catch {
       setAllBrands([]);
@@ -295,58 +316,63 @@ export function MartScreen() {
   }, []);
 
   // Toggle a brand favorite
-  const toggleBrandFavorite = useCallback(async (brand: Brand) => {
-    const isFav = favoriteBrands.some(b => b.brand_id === brand.brand_id);
-    const prevBrandFilter = activeBrandFilter;
-    // Optimistic update
-    if (isFav) {
-      setFavoriteBrands(prev => prev.filter(b => b.brand_id !== brand.brand_id));
-      // Clear active filter if removing the brand that's currently filtering
-      if (activeBrandFilter === brand.name) {
-        setActiveBrandFilter(null);
-      }
-    } else {
-      setFavoriteBrands(prev => [...prev, { ...brand, is_favorite: true }]);
-    }
-    // Update search results / all brands to reflect toggle
-    const updateBrandList = (list: Brand[]) =>
-      list.map(b => b.brand_id === brand.brand_id ? { ...b, is_favorite: !isFav } : b);
-    setAllBrands(updateBrandList);
-    setBrandSearchResults(updateBrandList);
-
-    try {
+  const toggleBrandFavorite = useCallback(
+    async (brand: Brand) => {
+      const isFav = favoriteBrands.some((b) => b.brand_id === brand.brand_id);
+      const prevBrandFilter = activeBrandFilter;
+      // Optimistic update
       if (isFav) {
-        await martService.removeFavoriteBrand(brand.brand_id);
+        setFavoriteBrands((prev) => prev.filter((b) => b.brand_id !== brand.brand_id));
+        // Clear active filter if removing the brand that's currently filtering
+        if (activeBrandFilter === brand.name) {
+          setActiveBrandFilter(null);
+        }
       } else {
-        await martService.addFavoriteBrand(brand.brand_id);
+        setFavoriteBrands((prev) => [...prev, { ...brand, is_favorite: true }]);
       }
-      // Reload feed to apply brand bias
-      fetchFeed(true);
-    } catch (err: any) {
-      // Revert all optimistic state on failure
-      if (isFav) {
-        setFavoriteBrands(prev => [...prev, brand]);
-        setActiveBrandFilter(prevBrandFilter);
-      } else {
-        setFavoriteBrands(prev => prev.filter(b => b.brand_id !== brand.brand_id));
-      }
-      // Revert search/all brand lists too
-      const revertBrandList = (list: Brand[]) =>
-        list.map(b => b.brand_id === brand.brand_id ? { ...b, is_favorite: isFav } : b);
-      setAllBrands(revertBrandList);
-      setBrandSearchResults(revertBrandList);
+      // Update search results / all brands to reflect toggle
+      const updateBrandList = (list: Brand[]) =>
+        list.map((b) => (b.brand_id === brand.brand_id ? { ...b, is_favorite: !isFav } : b));
+      setAllBrands(updateBrandList);
+      setBrandSearchResults(updateBrandList);
 
-      const message = err?.message?.includes('limit')
-        ? 'You can only have up to 20 favorite brands'
-        : isFav ? 'Could not remove brand' : 'Could not add brand';
-      Alert.alert('Oops', message);
-    }
-  }, [favoriteBrands, activeBrandFilter, fetchFeed]);
+      try {
+        if (isFav) {
+          await martService.removeFavoriteBrand(brand.brand_id);
+        } else {
+          await martService.addFavoriteBrand(brand.brand_id);
+        }
+        // Reload feed to apply brand bias
+        fetchFeed(true);
+      } catch (err: any) {
+        // Revert all optimistic state on failure
+        if (isFav) {
+          setFavoriteBrands((prev) => [...prev, brand]);
+          setActiveBrandFilter(prevBrandFilter);
+        } else {
+          setFavoriteBrands((prev) => prev.filter((b) => b.brand_id !== brand.brand_id));
+        }
+        // Revert search/all brand lists too
+        const revertBrandList = (list: Brand[]) =>
+          list.map((b) => (b.brand_id === brand.brand_id ? { ...b, is_favorite: isFav } : b));
+        setAllBrands(revertBrandList);
+        setBrandSearchResults(revertBrandList);
+
+        const message = err?.message?.includes("limit")
+          ? "You can only have up to 20 favorite brands"
+          : isFav
+            ? "Could not remove brand"
+            : "Could not add brand";
+        Alert.alert("Oops", message);
+      }
+    },
+    [favoriteBrands, activeBrandFilter, fetchFeed],
+  );
 
   // Open brand picker
   const openBrandPicker = useCallback(() => {
     setShowBrandPicker(true);
-    setBrandSearchQuery('');
+    setBrandSearchQuery("");
     setBrandSearchResults([]);
     fetchAllBrands();
   }, [fetchAllBrands]);
@@ -359,19 +385,21 @@ export function MartScreen() {
     try {
       const nextPage = pageRef.current + 1;
       const response = await martService.getFeed(3, nextPage);
-      setItems(prev => [...prev, ...response.items]);
+      setItems((prev) => [...prev, ...response.items]);
       pageRef.current = nextPage;
       setHasMore(response.has_more);
       hasMoreRef.current = response.has_more;
-      setFeedData(prev => prev ? { ...prev, item_count: (prev.item_count || 0) + response.item_count } : response);
+      setFeedData((prev) =>
+        prev ? { ...prev, item_count: (prev.item_count || 0) + response.item_count } : response,
+      );
 
       // Prefetch next page images
-      const urls = response.items.map(i => i.image_url).filter(Boolean);
+      const urls = response.items.map((i) => i.image_url).filter(Boolean);
       if (urls.length > 0) {
         Image.prefetch(urls);
       }
     } catch (err: any) {
-      console.error('Error loading next page:', err);
+      console.error("Error loading next page:", err);
     } finally {
       loadingMoreRef.current = false;
       setIsLoadingMore(false);
@@ -379,11 +407,13 @@ export function MartScreen() {
   }, []);
 
   useEffect(() => {
-    setActiveScreen('Mart');
+    setActiveScreen("Mart");
     fetchFeed();
     fetchFavoriteBrands();
     startAnalytics();
-    return () => { stopAnalytics(); };
+    return () => {
+      stopAnalytics();
+    };
   }, []);
 
   // Impression dedup — persists for entire mount lifetime (never cleared on refresh)
@@ -395,21 +425,23 @@ export function MartScreen() {
     minimumViewTime: 300,
   }).current;
 
-  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ item: MartProduct }> }) => {
-    for (const { item } of viewableItems) {
-      if (!impressedIds.current.has(item.product_id)) {
-        impressedIds.current.add(item.product_id);
-        trackEvent('impression', item.product_id, item.gap_id, {
-          mode: item.mode,
-        });
+  const onViewableItemsChanged = useRef(
+    ({ viewableItems }: { viewableItems: Array<{ item: MartProduct }> }) => {
+      for (const { item } of viewableItems) {
+        if (!impressedIds.current.has(item.product_id)) {
+          impressedIds.current.add(item.product_id);
+          trackEvent("impression", item.product_id, item.gap_id, {
+            mode: item.mode,
+          });
+        }
       }
-    }
-  }).current;
+    },
+  ).current;
 
   // Auto-refresh when app returns to foreground if data is stale
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active' && lastFetchTime.current > 0) {
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active" && lastFetchTime.current > 0) {
         const elapsed = Date.now() - lastFetchTime.current;
         if (elapsed > STALE_THRESHOLD_MS) {
           fetchFeed(true);
@@ -420,62 +452,65 @@ export function MartScreen() {
   }, [fetchFeed]);
 
   // Bookmark toggle
-  const toggleBookmark = useCallback(async (item: MartProduct) => {
-    const isBookmarked = bookmarkedIds.has(item.product_id);
-    trackEvent(isBookmarked ? 'unlike' : 'like', item.product_id, item.gap_id);
-    // Optimistic update
-    setBookmarkedIds(prev => {
-      const next = new Set(prev);
-      if (isBookmarked) {
-        next.delete(item.product_id);
-      } else {
-        next.add(item.product_id);
-      }
-      return next;
-    });
-    // Remove from saved list instantly if un-hearting in saved view
-    if (isBookmarked && showSaved) {
-      setSavedItems(prev => prev.filter(p => p.product_id !== item.product_id));
-    }
-    try {
-      if (isBookmarked) {
-        await martService.removeBookmark(item.product_id);
-      } else {
-        await martService.addBookmark(item);
-      }
-    } catch {
-      // Revert on failure
-      setBookmarkedIds(prev => {
+  const toggleBookmark = useCallback(
+    async (item: MartProduct) => {
+      const isBookmarked = bookmarkedIds.has(item.product_id);
+      trackEvent(isBookmarked ? "unlike" : "like", item.product_id, item.gap_id);
+      // Optimistic update
+      setBookmarkedIds((prev) => {
         const next = new Set(prev);
         if (isBookmarked) {
-          next.add(item.product_id);
-        } else {
           next.delete(item.product_id);
+        } else {
+          next.add(item.product_id);
         }
         return next;
       });
+      // Remove from saved list instantly if un-hearting in saved view
       if (isBookmarked && showSaved) {
-        setSavedItems(prev => [...prev, item]); // re-add on failure
+        setSavedItems((prev) => prev.filter((p) => p.product_id !== item.product_id));
       }
-    }
-  }, [bookmarkedIds, showSaved]);
+      try {
+        if (isBookmarked) {
+          await martService.removeBookmark(item.product_id);
+        } else {
+          await martService.addBookmark(item);
+        }
+      } catch {
+        // Revert on failure
+        setBookmarkedIds((prev) => {
+          const next = new Set(prev);
+          if (isBookmarked) {
+            next.add(item.product_id);
+          } else {
+            next.delete(item.product_id);
+          }
+          return next;
+        });
+        if (isBookmarked && showSaved) {
+          setSavedItems((prev) => [...prev, item]); // re-add on failure
+        }
+      }
+    },
+    [bookmarkedIds, showSaved],
+  );
 
   // TODO: move filtering server-side when feed > ~100 items
   const applyFilters = (allItems: MartProduct[]): MartProduct[] => {
     let filtered = allItems;
 
     if (filters.categories.length > 0) {
-      filtered = filtered.filter(item => filters.categories.includes(item.gap_category || ''));
+      filtered = filtered.filter((item) => filters.categories.includes(item.gap_category || ""));
     }
 
     if (filters.brands.length > 0) {
-      filtered = filtered.filter(item => filters.brands.includes(item.brand));
+      filtered = filtered.filter((item) => filters.brands.includes(item.brand));
     }
 
     // Active brand chip filter — show only items from selected brand
     if (activeBrandFilter) {
-      filtered = filtered.filter(item =>
-        (item.brand || '').toLowerCase() === activeBrandFilter.toLowerCase()
+      filtered = filtered.filter(
+        (item) => (item.brand || "").toLowerCase() === activeBrandFilter.toLowerCase(),
       );
     }
 
@@ -485,15 +520,17 @@ export function MartScreen() {
   const filteredItems = showSaved ? savedItems : applyFilters(items);
 
   // Derive filter options from feed data
-  const availableCategories = [...new Set(items.map(i => i.gap_category).filter(Boolean))] as string[];
+  const availableCategories = [
+    ...new Set(items.map((i) => i.gap_category).filter(Boolean)),
+  ] as string[];
   availableCategories.sort();
-  const availableBrands = [...new Set(items.map(i => i.brand))].sort();
+  const availableBrands = [...new Set(items.map((i) => i.brand))].sort();
 
-  const toggleFilter = (type: 'categories' | 'brands', value: string) => {
-    setFilters(prev => {
+  const toggleFilter = (type: "categories" | "brands", value: string) => {
+    setFilters((prev) => {
       const current = prev[type];
       const updated = current.includes(value)
-        ? current.filter(v => v !== value)
+        ? current.filter((v) => v !== value)
         : [...current, value];
       return { ...prev, [type]: updated };
     });
@@ -510,22 +547,22 @@ export function MartScreen() {
         item.gap_category,
       );
       // Merge scoring fields into the existing item
-      setSelectedItem(prev => prev ? { ...prev, ...scoring } : prev);
+      setSelectedItem((prev) => (prev ? { ...prev, ...scoring } : prev));
     } catch (err: any) {
-      console.error('Failed to load item detail:', err);
-      setDetailError(err.message || 'Failed to load integration details');
+      console.error("Failed to load item detail:", err);
+      setDetailError(err.message || "Failed to load integration details");
     } finally {
       setIsDetailLoading(false);
     }
   };
 
   const handleItemPress = async (item: MartProduct) => {
-    trackEvent('card_click', item.product_id, item.gap_id, { mode: item.mode, brand: item.brand });
-    trackEvent('modal_open', item.product_id, item.gap_id, { mode: item.mode });
+    trackEvent("card_click", item.product_id, item.gap_id, { mode: item.mode, brand: item.brand });
+    trackEvent("modal_open", item.product_id, item.gap_id, { mode: item.mode });
     setSelectedItem(item);
     setDetailError(null);
 
-    if (item.mode === 'gap' && (!item.best_pairings || item.best_pairings.length === 0)) {
+    if (item.mode === "gap" && (!item.best_pairings || item.best_pairings.length === 0)) {
       loadItemScoring(item);
     }
   };
@@ -538,7 +575,7 @@ export function MartScreen() {
   // Buy action
   const handleBuy = async (url: string) => {
     if (selectedItem) {
-      trackEvent('buy_click', selectedItem.product_id, selectedItem.gap_id, {
+      trackEvent("buy_click", selectedItem.product_id, selectedItem.gap_id, {
         product_url: url,
         brand: selectedItem.brand,
         price: selectedItem.price,
@@ -557,67 +594,80 @@ export function MartScreen() {
   }, []);
 
   // Render a single product card
-  const renderItem = useCallback(({ item, index }: { item: MartProduct; index: number }) => {
-    const isBookmarked = bookmarkedIds.has(item.product_id);
-    return (
-      <Animated.View
-        entering={FadeIn.delay(Math.min(index, 10) * 50)}
-        className="w-[48%] mb-4"
-      >
-        <TouchableOpacity onPress={() => handleItemPress(item)} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`${item.title}, ${item.brand}, ${item.price}`} accessibilityHint="View product details">
-          {/* Image */}
-          <View
-            style={{ backgroundColor: colors.secondary }}
-            className="aspect-[3/4] rounded-2xl items-center justify-center overflow-hidden"
+  const renderItem = useCallback(
+    ({ item, index }: { item: MartProduct; index: number }) => {
+      const isBookmarked = bookmarkedIds.has(item.product_id);
+      return (
+        <Animated.View entering={FadeIn.delay(Math.min(index, 10) * 50)} className="w-[48%] mb-4">
+          <TouchableOpacity
+            onPress={() => handleItemPress(item)}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={`${item.title}, ${item.brand}, ${item.price}`}
+            accessibilityHint="View product details"
           >
-            {item.image_url ? (
-              <MartImage
-                url={item.image_url}
-                style={{ width: '100%', height: '100%' }}
-              />
-            ) : (
-              <ImageIcon size={48} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
-            )}
-
-            {/* Bookmark heart — top-right of image */}
-            <Pressable
-              onPress={(e) => {
-                e.stopPropagation?.();
-                toggleBookmark(item);
-              }}
-              className="absolute top-2 right-2 w-8 h-8 rounded-full items-center justify-center"
-              style={{ backgroundColor: 'rgba(0,0,0,0.35)' }}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel={isBookmarked ? `Remove ${item.title} from saved` : `Save ${item.title}`}
+            {/* Image */}
+            <View
+              style={{ backgroundColor: colors.secondary }}
+              className="aspect-[3/4] rounded-2xl items-center justify-center overflow-hidden"
             >
-              <Heart
-                size={16}
-                color="#fff"
-                fill={isBookmarked ? '#ef4444' : 'transparent'}
-                strokeWidth={isBookmarked ? 0 : 2}
-              />
-            </Pressable>
-          </View>
+              {item.image_url ? (
+                <MartImage url={item.image_url} style={{ width: "100%", height: "100%" }} />
+              ) : (
+                <ImageIcon size={48} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
+              )}
 
-          {/* Single badge — outfit unlock or gap label */}
-          <View className="mt-2 flex-row items-center gap-1">
-            <Target size={12} color={colors.primary} />
-            <Text style={{ color: colors.primary }} className="text-xs flex-1" numberOfLines={1}>
-              {getBadgeText(item)}
+              {/* Bookmark heart — top-right of image */}
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation?.();
+                  toggleBookmark(item);
+                }}
+                className="absolute top-2 right-2 w-8 h-8 rounded-full items-center justify-center"
+                style={{ backgroundColor: "rgba(0,0,0,0.35)" }}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  isBookmarked ? `Remove ${item.title} from saved` : `Save ${item.title}`
+                }
+              >
+                <Heart
+                  size={16}
+                  color="#fff"
+                  fill={isBookmarked ? "#ef4444" : "transparent"}
+                  strokeWidth={isBookmarked ? 0 : 2}
+                />
+              </Pressable>
+            </View>
+
+            {/* Single badge — outfit unlock or gap label */}
+            <View className="mt-2 flex-row items-center gap-1">
+              <Target size={12} color={colors.primary} />
+              <Text style={{ color: colors.primary }} className="text-xs flex-1" numberOfLines={1}>
+                {getBadgeText(item)}
+              </Text>
+            </View>
+
+            {/* Text info */}
+            <Text style={{ color: colors.mutedForeground }} className="text-xs mt-1">
+              {item.brand}
             </Text>
-          </View>
-
-          {/* Text info */}
-          <Text style={{ color: colors.mutedForeground }} className="text-xs mt-1">{item.brand}</Text>
-          <Text style={{ color: colors.foreground }} className="font-medium text-sm" numberOfLines={2}>
-            {item.title}
-          </Text>
-          <Text style={{ color: colors.foreground }} className="font-semibold">{item.price}</Text>
-        </TouchableOpacity>
-      </Animated.View>
-    );
-  }, [colors, bookmarkedIds, toggleBookmark]);
+            <Text
+              style={{ color: colors.foreground }}
+              className="font-medium text-sm"
+              numberOfLines={2}
+            >
+              {item.title}
+            </Text>
+            <Text style={{ color: colors.foreground }} className="font-semibold">
+              {item.price}
+            </Text>
+          </TouchableOpacity>
+        </Animated.View>
+      );
+    },
+    [colors, bookmarkedIds, toggleBookmark],
+  );
 
   // Footer component for infinite scroll loading / end-of-feed
   const renderFooter = useCallback(() => {
@@ -645,49 +695,57 @@ export function MartScreen() {
   }, [isLoadingMore, hasMore, items.length, colors, showSaved]);
 
   // Header (mode banner + active filter count)
-  const renderHeader = useCallback(() => (
-    <>
-      {/* Mode banner */}
-      {feedData && (
-        <View style={{ backgroundColor: colors.secondary }} className="p-3 rounded-xl mb-4">
-          {feedData.mode === 'starter' ? (
-            <Text style={{ color: colors.mutedForeground }} className="text-sm text-center">
-              Build Your Foundation — these essentials go with everything
-            </Text>
-          ) : (
-            <View className="flex-row items-center justify-between">
-              <Text style={{ color: colors.mutedForeground }} className="text-sm">
-                {feedData.gap_count} gaps found
+  const renderHeader = useCallback(
+    () => (
+      <>
+        {/* Mode banner */}
+        {feedData && (
+          <View style={{ backgroundColor: colors.secondary }} className="p-3 rounded-xl mb-4">
+            {feedData.mode === "starter" ? (
+              <Text style={{ color: colors.mutedForeground }} className="text-sm text-center">
+                Build Your Foundation — these essentials go with everything
               </Text>
-              {feedData.overall_score !== undefined && (
-                <Text style={{ color: colors.primary }} className="text-sm font-medium">
-                  Wardrobe Score: {feedData.overall_score}%
+            ) : (
+              <View className="flex-row items-center justify-between">
+                <Text style={{ color: colors.mutedForeground }} className="text-sm">
+                  {feedData.gap_count} gaps found
                 </Text>
-              )}
-            </View>
-          )}
-        </View>
-      )}
+                {feedData.overall_score !== undefined && (
+                  <Text style={{ color: colors.primary }} className="text-sm font-medium">
+                    Wardrobe Score: {feedData.overall_score}%
+                  </Text>
+                )}
+              </View>
+            )}
+          </View>
+        )}
 
-      {/* Active filter count */}
-      {(filters.categories.length > 0 || filters.brands.length > 0) && (
-        <View className="flex-row items-center justify-between mb-3">
-          <Text style={{ color: colors.mutedForeground }} className="text-sm">
-            {filteredItems.length} of {items.length} items
-          </Text>
-          <TouchableOpacity onPress={() => setFilters({ categories: [], brands: [] })}>
-            <Text style={{ color: colors.primary }} className="text-sm font-medium">Clear filters</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-    </>
-  ), [feedData, colors, filters, filteredItems.length, items.length]);
+        {/* Active filter count */}
+        {(filters.categories.length > 0 || filters.brands.length > 0) && (
+          <View className="flex-row items-center justify-between mb-3">
+            <Text style={{ color: colors.mutedForeground }} className="text-sm">
+              {filteredItems.length} of {items.length} items
+            </Text>
+            <TouchableOpacity onPress={() => setFilters({ categories: [], brands: [] })}>
+              <Text style={{ color: colors.primary }} className="text-sm font-medium">
+                Clear filters
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </>
+    ),
+    [feedData, colors, filters, filteredItems.length, items.length],
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <SafeAreaView className="flex-1">
         {/* Header */}
-        <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }} className="px-4 py-3">
+        <View
+          style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}
+          className="px-4 py-3"
+        >
           <View className="flex-row items-center justify-between">
             <TouchableOpacity
               onPress={() => setSidebarVisible(true)}
@@ -697,7 +755,13 @@ export function MartScreen() {
             >
               <Menu color={colors.foreground} size={24} />
             </TouchableOpacity>
-            <Text accessibilityRole="header" style={{ color: colors.foreground }} className="text-xl font-semibold">Eura Mart</Text>
+            <Text
+              accessibilityRole="header"
+              style={{ color: colors.foreground }}
+              className="text-xl font-semibold"
+            >
+              Eura Mart
+            </Text>
             <TouchableOpacity
               onPress={() => setShowFilterDialog(true)}
               className="w-10 h-10 items-center justify-center rounded-full"
@@ -718,20 +782,29 @@ export function MartScreen() {
               accessibilityLabel="For You"
               accessibilityState={{ selected: !showSaved }}
             >
-              <Text style={{ color: showSaved ? colors.mutedForeground : colors.foreground }} className="text-sm font-medium">
+              <Text
+                style={{ color: showSaved ? colors.mutedForeground : colors.foreground }}
+                className="text-sm font-medium"
+              >
                 For You
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
-              onPress={() => { setShowSaved(true); fetchSavedItems(); }}
+              onPress={() => {
+                setShowSaved(true);
+                fetchSavedItems();
+              }}
               className="pb-2"
               style={{ borderBottomWidth: showSaved ? 2 : 0, borderBottomColor: colors.primary }}
               accessibilityRole="tab"
-              accessibilityLabel={`Saved${bookmarkedIds.size > 0 ? `, ${bookmarkedIds.size} items` : ''}`}
+              accessibilityLabel={`Saved${bookmarkedIds.size > 0 ? `, ${bookmarkedIds.size} items` : ""}`}
               accessibilityState={{ selected: showSaved }}
             >
-              <Text style={{ color: showSaved ? colors.foreground : colors.mutedForeground }} className="text-sm font-medium">
-                Saved{bookmarkedIds.size > 0 ? ` (${bookmarkedIds.size})` : ''}
+              <Text
+                style={{ color: showSaved ? colors.foreground : colors.mutedForeground }}
+                className="text-sm font-medium"
+              >
+                Saved{bookmarkedIds.size > 0 ? ` (${bookmarkedIds.size})` : ""}
               </Text>
             </TouchableOpacity>
           </View>
@@ -744,7 +817,7 @@ export function MartScreen() {
               style={{ marginTop: 8 }}
               contentContainerStyle={{ gap: 8, paddingRight: 8 }}
             >
-              {favoriteBrands.map(brand => {
+              {favoriteBrands.map((brand) => {
                 const isActive = activeBrandFilter === brand.name;
                 return (
                   <TouchableOpacity
@@ -760,11 +833,13 @@ export function MartScreen() {
                       borderRadius: 16,
                     }}
                   >
-                    <Text style={{
-                      color: isActive ? colors.primaryForeground : colors.foreground,
-                      fontSize: 13,
-                      fontWeight: '500',
-                    }}>
+                    <Text
+                      style={{
+                        color: isActive ? colors.primaryForeground : colors.foreground,
+                        fontSize: 13,
+                        fontWeight: "500",
+                      }}
+                    >
                       {brand.name}
                     </Text>
                   </TouchableOpacity>
@@ -779,14 +854,14 @@ export function MartScreen() {
                   paddingHorizontal: 12,
                   paddingVertical: 6,
                   borderRadius: 16,
-                  flexDirection: 'row',
-                  alignItems: 'center',
+                  flexDirection: "row",
+                  alignItems: "center",
                   gap: 4,
                 }}
               >
                 <Plus size={14} color={colors.primary} />
-                <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '500' }}>
-                  {favoriteBrands.length === 0 ? 'Add Brands' : ''}
+                <Text style={{ color: colors.primary, fontSize: 13, fontWeight: "500" }}>
+                  {favoriteBrands.length === 0 ? "Add Brands" : ""}
                 </Text>
               </TouchableOpacity>
             </ScrollView>
@@ -796,14 +871,29 @@ export function MartScreen() {
         {/* Gap context banner — shown when navigating from OutfitLab gap hint */}
         {martGap && (
           <View
-            style={{ backgroundColor: colors.secondary, borderColor: colors.border, borderWidth: 1, marginHorizontal: 16, marginTop: 8 }}
+            style={{
+              backgroundColor: colors.secondary,
+              borderColor: colors.border,
+              borderWidth: 1,
+              marginHorizontal: 16,
+              marginTop: 8,
+            }}
             className="flex-row items-center justify-between p-3 rounded-xl"
           >
             <View className="flex-1 mr-2">
-              <Text style={{ color: colors.foreground }} className="text-sm font-medium">💡 Looking for: {martGap.label}</Text>
-              <Text style={{ color: colors.mutedForeground }} className="text-xs mt-0.5">Try: {martGap.examples}</Text>
+              <Text style={{ color: colors.foreground }} className="text-sm font-medium">
+                💡 Looking for: {martGap.label}
+              </Text>
+              <Text style={{ color: colors.mutedForeground }} className="text-xs mt-0.5">
+                Try: {martGap.examples}
+              </Text>
             </View>
-            <TouchableOpacity onPress={() => setMartGap(null)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel="Dismiss shopping suggestion">
+            <TouchableOpacity
+              onPress={() => setMartGap(null)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss shopping suggestion"
+            >
               <X size={16} color={colors.mutedForeground} />
             </TouchableOpacity>
           </View>
@@ -837,10 +927,10 @@ export function MartScreen() {
             <Heart size={48} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
             <Text style={{ color: colors.mutedForeground }} className="text-center text-lg mt-4">
               {showSaved
-                ? 'No saved items yet'
+                ? "No saved items yet"
                 : items.length === 0
-                  ? 'No products available'
-                  : 'No products match your filters'}
+                  ? "No products available"
+                  : "No products match your filters"}
             </Text>
             {showSaved ? (
               <Text style={{ color: colors.mutedForeground }} className="text-center text-sm mt-2">
@@ -852,7 +942,9 @@ export function MartScreen() {
                 style={{ backgroundColor: colors.primary }}
                 className="mt-4 px-6 py-3 rounded-full"
               >
-                <Text style={{ color: colors.primaryForeground }} className="font-medium">Clear Filters</Text>
+                <Text style={{ color: colors.primaryForeground }} className="font-medium">
+                  Clear Filters
+                </Text>
               </TouchableOpacity>
             ) : null}
           </View>
@@ -865,7 +957,7 @@ export function MartScreen() {
             renderItem={renderItem}
             keyExtractor={(item, index) => `${index}-${item.gap_id}-${item.product_id}`}
             numColumns={2}
-            columnWrapperStyle={{ justifyContent: 'space-between' }}
+            columnWrapperStyle={{ justifyContent: "space-between" }}
             contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 80 }}
             showsVerticalScrollIndicator={false}
             ListHeaderComponent={showSaved ? null : renderHeader}
@@ -877,7 +969,7 @@ export function MartScreen() {
             refreshControl={
               <RefreshControl
                 refreshing={isRefreshing}
-                onRefresh={() => showSaved ? fetchSavedItems() : fetchFeed(true)}
+                onRefresh={() => (showSaved ? fetchSavedItems() : fetchFeed(true))}
                 tintColor={colors.primary}
               />
             }
@@ -885,28 +977,38 @@ export function MartScreen() {
         )}
 
         {/* Filter Dialog */}
-        <Dialog visible={showFilterDialog} onClose={() => setShowFilterDialog(false)} title="Filter Products">
+        <Dialog
+          visible={showFilterDialog}
+          onClose={() => setShowFilterDialog(false)}
+          title="Filter Products"
+        >
           <FlatList
-            data={[{ key: 'filters' }]}
+            data={[{ key: "filters" }]}
             renderItem={() => (
               <View>
                 {/* Categories */}
                 {availableCategories.length > 0 && (
                   <View className="mb-6">
-                    <Text style={{ color: colors.foreground }} className="font-semibold mb-3">Category</Text>
+                    <Text style={{ color: colors.foreground }} className="font-semibold mb-3">
+                      Category
+                    </Text>
                     <View className="flex-row flex-wrap gap-2">
                       {availableCategories.map((cat: string) => (
                         <TouchableOpacity
                           key={cat}
-                          onPress={() => toggleFilter('categories', cat)}
+                          onPress={() => toggleFilter("categories", cat)}
                           style={{
-                            backgroundColor: filters.categories.includes(cat) ? colors.primary : colors.secondary,
+                            backgroundColor: filters.categories.includes(cat)
+                              ? colors.primary
+                              : colors.secondary,
                           }}
                           className="px-4 py-2 rounded-full"
                         >
                           <Text
                             style={{
-                              color: filters.categories.includes(cat) ? colors.primaryForeground : colors.foreground,
+                              color: filters.categories.includes(cat)
+                                ? colors.primaryForeground
+                                : colors.foreground,
                             }}
                           >
                             {pluralize(cat).replace(/^\w/, (c: string) => c.toUpperCase())}
@@ -920,20 +1022,26 @@ export function MartScreen() {
                 {/* Brands */}
                 {availableBrands.length > 0 && (
                   <View className="mb-6">
-                    <Text style={{ color: colors.foreground }} className="font-semibold mb-3">Brand</Text>
+                    <Text style={{ color: colors.foreground }} className="font-semibold mb-3">
+                      Brand
+                    </Text>
                     <View className="flex-row flex-wrap gap-2">
-                      {availableBrands.map(brand => (
+                      {availableBrands.map((brand) => (
                         <TouchableOpacity
                           key={brand}
-                          onPress={() => toggleFilter('brands', brand)}
+                          onPress={() => toggleFilter("brands", brand)}
                           style={{
-                            backgroundColor: filters.brands.includes(brand) ? colors.primary : colors.secondary,
+                            backgroundColor: filters.brands.includes(brand)
+                              ? colors.primary
+                              : colors.secondary,
                           }}
                           className="px-4 py-2 rounded-full"
                         >
                           <Text
                             style={{
-                              color: filters.brands.includes(brand) ? colors.primaryForeground : colors.foreground,
+                              color: filters.brands.includes(brand)
+                                ? colors.primaryForeground
+                                : colors.foreground,
                             }}
                           >
                             {brand}
@@ -951,14 +1059,18 @@ export function MartScreen() {
                     style={{ backgroundColor: colors.secondary }}
                     className="flex-1 p-4 rounded-xl items-center"
                   >
-                    <Text style={{ color: colors.foreground }} className="font-semibold">Clear All</Text>
+                    <Text style={{ color: colors.foreground }} className="font-semibold">
+                      Clear All
+                    </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     onPress={() => setShowFilterDialog(false)}
                     style={{ backgroundColor: colors.primary }}
                     className="flex-1 p-4 rounded-xl items-center"
                   >
-                    <Text style={{ color: colors.primaryForeground }} className="font-semibold">Apply</Text>
+                    <Text style={{ color: colors.primaryForeground }} className="font-semibold">
+                      Apply
+                    </Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -977,12 +1089,17 @@ export function MartScreen() {
         >
           <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
             {/* Header */}
-            <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }} className="px-4 py-3">
+            <View
+              style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}
+              className="px-4 py-3"
+            >
               <View className="flex-row items-center justify-between">
                 <TouchableOpacity onPress={() => setShowBrandPicker(false)}>
                   <ChevronLeft size={24} color={colors.foreground} />
                 </TouchableOpacity>
-                <Text style={{ color: colors.foreground }} className="text-lg font-semibold">Favorite Brands</Text>
+                <Text style={{ color: colors.foreground }} className="text-lg font-semibold">
+                  Favorite Brands
+                </Text>
                 <View style={{ width: 24 }} />
               </View>
 
@@ -1002,7 +1119,7 @@ export function MartScreen() {
                   autoCorrect={false}
                 />
                 {brandSearchQuery.length > 0 && (
-                  <TouchableOpacity onPress={() => handleBrandSearch('')}>
+                  <TouchableOpacity onPress={() => handleBrandSearch("")}>
                     <X size={16} color={colors.mutedForeground} />
                   </TouchableOpacity>
                 )}
@@ -1010,16 +1127,19 @@ export function MartScreen() {
             </View>
 
             <FlatList
-              data={[{ key: 'brands' }]}
+              data={[{ key: "brands" }]}
               renderItem={() => (
                 <View className="px-4 py-4">
                   {/* Your Favorites */}
                   {favoriteBrands.length > 0 && !brandSearchQuery && (
                     <View className="mb-6">
-                      <Text style={{ color: colors.foreground }} className="font-semibold text-base mb-3">
+                      <Text
+                        style={{ color: colors.foreground }}
+                        className="font-semibold text-base mb-3"
+                      >
                         Your Favorites
                       </Text>
-                      {favoriteBrands.map(brand => (
+                      {favoriteBrands.map((brand) => (
                         <TouchableOpacity
                           key={brand.brand_id}
                           onPress={() => toggleBrandFavorite(brand)}
@@ -1027,7 +1147,9 @@ export function MartScreen() {
                           className="flex-row items-center justify-between p-3 rounded-xl mb-2"
                         >
                           <View>
-                            <Text style={{ color: colors.foreground }} className="font-medium">{brand.name}</Text>
+                            <Text style={{ color: colors.foreground }} className="font-medium">
+                              {brand.name}
+                            </Text>
                           </View>
                           <Heart size={18} color="#ef4444" fill="#ef4444" />
                         </TouchableOpacity>
@@ -1038,18 +1160,28 @@ export function MartScreen() {
                   {/* Search results */}
                   {brandSearchQuery ? (
                     <View>
-                      <Text style={{ color: colors.foreground }} className="font-semibold text-base mb-3">
+                      <Text
+                        style={{ color: colors.foreground }}
+                        className="font-semibold text-base mb-3"
+                      >
                         Results
                       </Text>
                       {isBrandSearching ? (
-                        <ActivityIndicator size="small" color={colors.primary} style={{ marginTop: 16 }} />
+                        <ActivityIndicator
+                          size="small"
+                          color={colors.primary}
+                          style={{ marginTop: 16 }}
+                        />
                       ) : brandSearchResults.length === 0 ? (
-                        <Text style={{ color: colors.mutedForeground }} className="text-center mt-4">
+                        <Text
+                          style={{ color: colors.mutedForeground }}
+                          className="text-center mt-4"
+                        >
                           No brands found for "{brandSearchQuery}"
                         </Text>
                       ) : (
-                        brandSearchResults.map(brand => {
-                          const isFav = favoriteBrands.some(b => b.brand_id === brand.brand_id);
+                        brandSearchResults.map((brand) => {
+                          const isFav = favoriteBrands.some((b) => b.brand_id === brand.brand_id);
                           return (
                             <TouchableOpacity
                               key={brand.brand_id}
@@ -1058,12 +1190,14 @@ export function MartScreen() {
                               className="flex-row items-center justify-between p-3 rounded-xl mb-2"
                             >
                               <View>
-                                <Text style={{ color: colors.foreground }} className="font-medium">{brand.name}</Text>
+                                <Text style={{ color: colors.foreground }} className="font-medium">
+                                  {brand.name}
+                                </Text>
                               </View>
                               <Heart
                                 size={18}
-                                color={isFav ? '#ef4444' : colors.mutedForeground}
-                                fill={isFav ? '#ef4444' : 'transparent'}
+                                color={isFav ? "#ef4444" : colors.mutedForeground}
+                                fill={isFav ? "#ef4444" : "transparent"}
                               />
                             </TouchableOpacity>
                           );
@@ -1073,14 +1207,21 @@ export function MartScreen() {
                   ) : (
                     /* All Brands */
                     <View>
-                      <Text style={{ color: colors.foreground }} className="font-semibold text-base mb-3">
+                      <Text
+                        style={{ color: colors.foreground }}
+                        className="font-semibold text-base mb-3"
+                      >
                         All Brands
                       </Text>
                       {allBrands.length === 0 ? (
-                        <ActivityIndicator size="small" color={colors.primary} style={{ marginTop: 16 }} />
+                        <ActivityIndicator
+                          size="small"
+                          color={colors.primary}
+                          style={{ marginTop: 16 }}
+                        />
                       ) : (
-                        allBrands.map(brand => {
-                          const isFav = favoriteBrands.some(b => b.brand_id === brand.brand_id);
+                        allBrands.map((brand) => {
+                          const isFav = favoriteBrands.some((b) => b.brand_id === brand.brand_id);
                           return (
                             <TouchableOpacity
                               key={brand.brand_id}
@@ -1089,12 +1230,14 @@ export function MartScreen() {
                               className="flex-row items-center justify-between p-3 rounded-xl mb-2"
                             >
                               <View>
-                                <Text style={{ color: colors.foreground }} className="font-medium">{brand.name}</Text>
+                                <Text style={{ color: colors.foreground }} className="font-medium">
+                                  {brand.name}
+                                </Text>
                               </View>
                               <Heart
                                 size={18}
-                                color={isFav ? '#ef4444' : colors.mutedForeground}
-                                fill={isFav ? '#ef4444' : 'transparent'}
+                                color={isFav ? "#ef4444" : colors.mutedForeground}
+                                fill={isFav ? "#ef4444" : "transparent"}
                               />
                             </TouchableOpacity>
                           );
@@ -1125,7 +1268,7 @@ export function MartScreen() {
             </View>
 
             <FlatList
-              data={[{ key: 'detail' }]}
+              data={[{ key: "detail" }]}
               renderItem={() => (
                 <View className="px-4">
                   {/* Large product image */}
@@ -1136,10 +1279,14 @@ export function MartScreen() {
                     {selectedItem?.image_url ? (
                       <MartImage
                         url={selectedItem.image_url}
-                        style={{ width: '100%', height: '100%' }}
+                        style={{ width: "100%", height: "100%" }}
                       />
                     ) : (
-                      <ImageIcon size={64} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
+                      <ImageIcon
+                        size={64}
+                        color={colors.mutedForeground}
+                        style={{ opacity: 0.3 }}
+                      />
                     )}
 
                     {/* Bookmark heart in detail view */}
@@ -1147,12 +1294,14 @@ export function MartScreen() {
                       <Pressable
                         onPress={() => toggleBookmark(selectedItem)}
                         className="absolute top-3 right-3 w-10 h-10 rounded-full items-center justify-center"
-                        style={{ backgroundColor: 'rgba(0,0,0,0.35)' }}
+                        style={{ backgroundColor: "rgba(0,0,0,0.35)" }}
                       >
                         <Heart
                           size={20}
                           color="#fff"
-                          fill={bookmarkedIds.has(selectedItem.product_id) ? '#ef4444' : 'transparent'}
+                          fill={
+                            bookmarkedIds.has(selectedItem.product_id) ? "#ef4444" : "transparent"
+                          }
                           strokeWidth={bookmarkedIds.has(selectedItem.product_id) ? 0 : 2}
                         />
                       </Pressable>
@@ -1172,7 +1321,10 @@ export function MartScreen() {
 
                   {/* Gap info — composed from structured fields */}
                   {selectedItem && (
-                    <View style={{ backgroundColor: colors.secondary }} className="mt-4 p-4 rounded-xl flex-row items-center gap-2">
+                    <View
+                      style={{ backgroundColor: colors.secondary }}
+                      className="mt-4 p-4 rounded-xl flex-row items-center gap-2"
+                    >
                       <Target size={18} color={colors.primary} />
                       <Text style={{ color: colors.foreground }} className="flex-1">
                         {getDetailText(selectedItem)}
@@ -1181,7 +1333,7 @@ export function MartScreen() {
                   )}
 
                   {/* Integration Score Section (gap mode) */}
-                  {selectedItem?.mode === 'gap' && (
+                  {selectedItem?.mode === "gap" && (
                     <View className="mt-4">
                       {/* Loading state for integration details */}
                       {isDetailLoading && (
@@ -1195,9 +1347,15 @@ export function MartScreen() {
 
                       {/* Error state for integration details */}
                       {detailError && !isDetailLoading && (
-                        <View style={{ backgroundColor: colors.secondary }} className="p-4 rounded-xl items-center">
+                        <View
+                          style={{ backgroundColor: colors.secondary }}
+                          className="p-4 rounded-xl items-center"
+                        >
                           <AlertCircle size={24} color={colors.destructive} />
-                          <Text style={{ color: colors.destructive }} className="mt-2 text-sm text-center">
+                          <Text
+                            style={{ color: colors.destructive }}
+                            className="mt-2 text-sm text-center"
+                          >
                             {detailError}
                           </Text>
                           <TouchableOpacity
@@ -1205,7 +1363,10 @@ export function MartScreen() {
                             style={{ backgroundColor: colors.primary }}
                             className="mt-3 px-4 py-2 rounded-full"
                           >
-                            <Text style={{ color: colors.primaryForeground }} className="text-sm font-medium">
+                            <Text
+                              style={{ color: colors.primaryForeground }}
+                              className="text-sm font-medium"
+                            >
                               Retry
                             </Text>
                           </TouchableOpacity>
@@ -1213,144 +1374,216 @@ export function MartScreen() {
                       )}
 
                       {/* Integration score display */}
-                      {!isDetailLoading && !detailError && selectedItem.integration_score !== null && (
-                        <>
-                          <Text style={{ color: colors.foreground }} className="text-lg font-semibold mb-2">
-                            Closet Integration
-                          </Text>
-
-                          {/* Score bar */}
-                          <View className="flex-row justify-between mb-1">
-                            <Text style={{ color: colors.mutedForeground }}>Integration Score</Text>
-                            <Text style={{ color: colors.foreground }} className="font-semibold">
-                              {Math.round(selectedItem.integration_score * 100)}%
+                      {!isDetailLoading &&
+                        !detailError &&
+                        selectedItem.integration_score !== null && (
+                          <>
+                            <Text
+                              style={{ color: colors.foreground }}
+                              className="text-lg font-semibold mb-2"
+                            >
+                              Closet Integration
                             </Text>
-                          </View>
-                          <View style={{ backgroundColor: colors.secondary, height: 8, borderRadius: 4 }}>
+
+                            {/* Score bar */}
+                            <View className="flex-row justify-between mb-1">
+                              <Text style={{ color: colors.mutedForeground }}>
+                                Integration Score
+                              </Text>
+                              <Text style={{ color: colors.foreground }} className="font-semibold">
+                                {Math.round(selectedItem.integration_score * 100)}%
+                              </Text>
+                            </View>
                             <View
                               style={{
-                                width: `${selectedItem.integration_score * 100}%`,
-                                height: '100%',
+                                backgroundColor: colors.secondary,
+                                height: 8,
                                 borderRadius: 4,
-                                backgroundColor: selectedItem.integration_score >= 0.7
-                                  ? '#16a34a'
-                                  : selectedItem.integration_score >= 0.5
-                                  ? '#ca8a04'
-                                  : colors.destructive,
                               }}
-                            />
-                          </View>
+                            >
+                              <View
+                                style={{
+                                  width: `${selectedItem.integration_score * 100}%`,
+                                  height: "100%",
+                                  borderRadius: 4,
+                                  backgroundColor:
+                                    selectedItem.integration_score >= 0.7
+                                      ? "#16a34a"
+                                      : selectedItem.integration_score >= 0.5
+                                        ? "#ca8a04"
+                                        : colors.destructive,
+                                }}
+                              />
+                            </View>
 
-                          {/* Verdict */}
-                          {selectedItem.verdict && (
-                            <Text style={{ color: colors.mutedForeground }} className="mt-2 text-sm italic">
-                              {selectedItem.verdict}
-                            </Text>
-                          )}
+                            {/* Verdict */}
+                            {selectedItem.verdict && (
+                              <Text
+                                style={{ color: colors.mutedForeground }}
+                                className="mt-2 text-sm italic"
+                              >
+                                {selectedItem.verdict}
+                              </Text>
+                            )}
 
-                          {/* Viable outfits */}
-                          {(selectedItem.viable_outfits ?? 0) > 0 && (
-                            <Text style={{ color: colors.mutedForeground }} className="mt-1 text-sm">
-                              Works with {selectedItem.viable_outfits} items in your closet
-                            </Text>
-                          )}
+                            {/* Viable outfits */}
+                            {(selectedItem.viable_outfits ?? 0) > 0 && (
+                              <Text
+                                style={{ color: colors.mutedForeground }}
+                                className="mt-1 text-sm"
+                              >
+                                Works with {selectedItem.viable_outfits} items in your closet
+                              </Text>
+                            )}
 
-                          {/* Closet Item Pairings */}
-                          {selectedItem.best_pairings.length > 0 && (() => {
-                            // Extract real closet items (filter out hypothetical mart items)
-                            const closetPartners: (MartPairingItem & { pairingScore: number })[] = [];
-                            for (const pairing of selectedItem.best_pairings.slice(0, 3)) {
-                              const partners = (pairing.items || []).filter(
-                                (i) => i.id && i.id !== 'HYPOTHETICAL'
-                              );
-                              for (const p of partners) {
-                                if (!closetPartners.some(cp => cp.id === p.id)) {
-                                  closetPartners.push({ ...p, pairingScore: pairing.score });
-                                }
-                              }
-                            }
-                            if (closetPartners.length === 0) return null;
-
-                            return (
-                              <View className="mt-4">
-                                <Text style={{ color: colors.foreground }} className="font-semibold mb-2">
-                                  Pairs With Your Closet
-                                </Text>
-                                {closetPartners.map((partner) => {
-                                  const imageUri = partner.id
-                                    ? `${API_BASE_URL}/closet/items/${partner.id}/image`
-                                    : null;
-                                  const label = [
-                                    partner.color ? partner.color.charAt(0).toUpperCase() + partner.color.slice(1) : null,
-                                    partner.category ? partner.category.charAt(0).toUpperCase() + partner.category.slice(1) : null,
-                                  ].filter(Boolean).join(' \u00b7 ');
-
-                                  return (
-                                    <View
-                                      key={partner.id}
-                                      style={{ backgroundColor: colors.secondary }}
-                                      className="p-3 rounded-xl mb-2 flex-row items-center gap-3"
-                                    >
-                                      {/* Closet item thumbnail */}
-                                      <View
-                                        style={{ width: 56, height: 56, borderRadius: 12, backgroundColor: colors.background, overflow: 'hidden' }}
-                                        className="items-center justify-center"
-                                      >
-                                        <ImageIcon size={24} color={colors.mutedForeground} style={{ opacity: 0.4, position: 'absolute' }} />
-                                        {imageUri && (
-                                          <Image
-                                            source={{
-                                              uri: imageUri,
-                                              ...(imageUri?.includes('s3.') ? {} : { headers: { Authorization: `Bearer ${getAccessToken()}` } }),
-                                            }}
-                                            style={{ width: 56, height: 56 }}
-                                            contentFit="cover"
-                                            cachePolicy="memory-disk"
-                                            recyclingKey={imageUri}
-                                            transition={150}
-                                          />
-                                        )}
-                                      </View>
-
-                                      {/* Item info */}
-                                      <View className="flex-1">
-                                        <Text style={{ color: colors.foreground }} className="font-medium" numberOfLines={1}>
-                                          {partner.name && partner.name !== 'Unnamed Item' ? partner.name : partner.category || 'Item'}
-                                        </Text>
-                                        {label ? (
-                                          <Text style={{ color: colors.mutedForeground }} className="text-sm" numberOfLines={1}>
-                                            {label}
-                                          </Text>
-                                        ) : null}
-                                      </View>
-
-                                      {/* Match score */}
-                                      <View
-                                        style={{ backgroundColor: colors.primary + '20', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 }}
-                                      >
-                                        <Text style={{ color: colors.primary }} className="text-sm font-semibold">
-                                          {Math.round((partner.pairingScore || 0) * 100)}%
-                                        </Text>
-                                      </View>
-                                    </View>
+                            {/* Closet Item Pairings */}
+                            {selectedItem.best_pairings.length > 0 &&
+                              (() => {
+                                // Extract real closet items (filter out hypothetical mart items)
+                                const closetPartners: (MartPairingItem & {
+                                  pairingScore: number;
+                                })[] = [];
+                                for (const pairing of selectedItem.best_pairings.slice(0, 3)) {
+                                  const partners = (pairing.items || []).filter(
+                                    (i) => i.id && i.id !== "HYPOTHETICAL",
                                   );
-                                })}
-                              </View>
-                            );
-                          })()}
-                        </>
-                      )}
+                                  for (const p of partners) {
+                                    if (!closetPartners.some((cp) => cp.id === p.id)) {
+                                      closetPartners.push({ ...p, pairingScore: pairing.score });
+                                    }
+                                  }
+                                }
+                                if (closetPartners.length === 0) return null;
+
+                                return (
+                                  <View className="mt-4">
+                                    <Text
+                                      style={{ color: colors.foreground }}
+                                      className="font-semibold mb-2"
+                                    >
+                                      Pairs With Your Closet
+                                    </Text>
+                                    {closetPartners.map((partner) => {
+                                      const imageUri = partner.id
+                                        ? `${API_BASE_URL}/closet/items/${partner.id}/image`
+                                        : null;
+                                      const label = [
+                                        partner.color
+                                          ? partner.color.charAt(0).toUpperCase() +
+                                            partner.color.slice(1)
+                                          : null,
+                                        partner.category
+                                          ? partner.category.charAt(0).toUpperCase() +
+                                            partner.category.slice(1)
+                                          : null,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(" \u00b7 ");
+
+                                      return (
+                                        <View
+                                          key={partner.id}
+                                          style={{ backgroundColor: colors.secondary }}
+                                          className="p-3 rounded-xl mb-2 flex-row items-center gap-3"
+                                        >
+                                          {/* Closet item thumbnail */}
+                                          <View
+                                            style={{
+                                              width: 56,
+                                              height: 56,
+                                              borderRadius: 12,
+                                              backgroundColor: colors.background,
+                                              overflow: "hidden",
+                                            }}
+                                            className="items-center justify-center"
+                                          >
+                                            <ImageIcon
+                                              size={24}
+                                              color={colors.mutedForeground}
+                                              style={{ opacity: 0.4, position: "absolute" }}
+                                            />
+                                            {imageUri && (
+                                              <Image
+                                                source={{
+                                                  uri: imageUri,
+                                                  ...(imageUri?.includes("s3.")
+                                                    ? {}
+                                                    : {
+                                                        headers: {
+                                                          Authorization: `Bearer ${getAccessToken()}`,
+                                                        },
+                                                      }),
+                                                }}
+                                                style={{ width: 56, height: 56 }}
+                                                contentFit="cover"
+                                                cachePolicy="memory-disk"
+                                                recyclingKey={imageUri}
+                                                transition={150}
+                                              />
+                                            )}
+                                          </View>
+
+                                          {/* Item info */}
+                                          <View className="flex-1">
+                                            <Text
+                                              style={{ color: colors.foreground }}
+                                              className="font-medium"
+                                              numberOfLines={1}
+                                            >
+                                              {partner.name && partner.name !== "Unnamed Item"
+                                                ? partner.name
+                                                : partner.category || "Item"}
+                                            </Text>
+                                            {label ? (
+                                              <Text
+                                                style={{ color: colors.mutedForeground }}
+                                                className="text-sm"
+                                                numberOfLines={1}
+                                              >
+                                                {label}
+                                              </Text>
+                                            ) : null}
+                                          </View>
+
+                                          {/* Match score */}
+                                          <View
+                                            style={{
+                                              backgroundColor: colors.primary + "20",
+                                              paddingHorizontal: 10,
+                                              paddingVertical: 4,
+                                              borderRadius: 12,
+                                            }}
+                                          >
+                                            <Text
+                                              style={{ color: colors.primary }}
+                                              className="text-sm font-semibold"
+                                            >
+                                              {Math.round((partner.pairingScore || 0) * 100)}%
+                                            </Text>
+                                          </View>
+                                        </View>
+                                      );
+                                    })}
+                                  </View>
+                                );
+                              })()}
+                          </>
+                        )}
                     </View>
                   )}
 
                   {/* Starter Mode Section */}
-                  {selectedItem?.mode === 'starter' && (
-                    <View style={{ backgroundColor: colors.secondary }} className="mt-4 p-4 rounded-xl">
+                  {selectedItem?.mode === "starter" && (
+                    <View
+                      style={{ backgroundColor: colors.secondary }}
+                      className="mt-4 p-4 rounded-xl"
+                    >
                       <Text style={{ color: colors.foreground }} className="font-semibold mb-1">
                         Wardrobe Essential
                       </Text>
                       <Text style={{ color: colors.mutedForeground }}>
-                        A foundation piece that goes with everything. Perfect for building a versatile wardrobe.
+                        A foundation piece that goes with everything. Perfect for building a
+                        versatile wardrobe.
                       </Text>
                     </View>
                   )}
@@ -1364,7 +1597,11 @@ export function MartScreen() {
 
             {/* Fixed Buy Button */}
             <View
-              style={{ backgroundColor: colors.background, borderTopWidth: 1, borderTopColor: colors.border }}
+              style={{
+                backgroundColor: colors.background,
+                borderTopWidth: 1,
+                borderTopColor: colors.border,
+              }}
               className="px-4 py-3"
             >
               {selectedItem?.product_url ? (
@@ -1374,7 +1611,10 @@ export function MartScreen() {
                   className="p-4 rounded-xl flex-row items-center justify-center gap-2"
                 >
                   <ExternalLink size={18} color={colors.primaryForeground} />
-                  <Text style={{ color: colors.primaryForeground }} className="font-semibold text-lg">
+                  <Text
+                    style={{ color: colors.primaryForeground }}
+                    className="font-semibold text-lg"
+                  >
                     Buy from {selectedItem.brand}
                   </Text>
                 </TouchableOpacity>

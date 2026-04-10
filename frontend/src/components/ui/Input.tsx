@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { TextInput, View, Text, TextInputProps } from 'react-native';
-import { cn } from '../../utils/cn';
-import { useTheme } from '../../theme/ThemeContext';
-import { withAlpha } from '../../utils/withAlpha';
+import React, { useState } from "react";
+import { TextInput, View, Text, TextInputProps } from "react-native";
+import { cn } from "../../utils/cn";
+import { useTheme } from "../../theme/ThemeContext";
+import { withAlpha } from "../../utils/withAlpha";
 
 interface InputProps extends TextInputProps {
   label?: string;
@@ -10,18 +10,12 @@ interface InputProps extends TextInputProps {
   containerClassName?: string;
 }
 
-export function Input({
-  label,
-  error,
-  containerClassName,
-  className,
-  ...props
-}: InputProps) {
+export function Input({ label, error, containerClassName, className, ...props }: InputProps) {
   const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
 
   return (
-    <View className={cn('gap-2', containerClassName)}>
+    <View className={cn("gap-2", containerClassName)}>
       {label && (
         <Text style={{ color: colors.foreground }} className="text-base font-medium">
           {label}
@@ -29,23 +23,24 @@ export function Input({
       )}
       <TextInput
         {...props}
-        onFocus={(e) => { setFocused(true); props.onFocus?.(e); }}
-        onBlur={(e) => { setFocused(false); props.onBlur?.(e); }}
+        onFocus={(e) => {
+          setFocused(true);
+          props.onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          setFocused(false);
+          props.onBlur?.(e);
+        }}
         placeholderTextColor={withAlpha(colors.mutedForeground, 0.5)}
         style={{
           backgroundColor: colors.secondary,
           color: colors.foreground,
           borderWidth: 1,
-          borderColor: error ? '#d4183d' : focused ? colors.primary : 'transparent',
+          borderColor: error ? "#d4183d" : focused ? colors.primary : "transparent",
         }}
-        className={cn(
-          'h-12 px-4 rounded-xl',
-          className
-        )}
+        className={cn("h-12 px-4 rounded-xl", className)}
       />
-      {error && (
-        <Text className="text-sm text-[#d4183d]">{error}</Text>
-      )}
+      {error && <Text className="text-sm text-[#d4183d]">{error}</Text>}
     </View>
   );
 }

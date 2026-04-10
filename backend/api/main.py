@@ -6,40 +6,39 @@ Provides RESTful API endpoints for authentication, closet management,
 outfit generation, and AI-powered fashion conversations.
 """
 
-import os
 import logging
+import os
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Callable
 
-from fastapi import FastAPI, Request, Response, HTTPException
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from dotenv import load_dotenv
 
 # Load environment variables
-env_path = Path(__file__).parent.parent / '.env'
+env_path = Path(__file__).parent.parent / ".env"
 load_dotenv(env_path)
 
 # Register HEIC/HEIF support for PIL (iPhone gallery images are HEIC)
 try:
     import pillow_heif
+
     pillow_heif.register_heif_opener()
 except ImportError:
     pass
 
 # Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 # Add rotating file handler to prevent unbounded log growth
 from logging.handlers import RotatingFileHandler
-_log_file = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend.log')
-_file_handler = RotatingFileHandler(_log_file, maxBytes=50*1024*1024, backupCount=5)
-_file_handler.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
+
+_log_file = os.path.join(os.path.dirname(os.path.dirname(__file__)), "backend.log")
+_file_handler = RotatingFileHandler(_log_file, maxBytes=50 * 1024 * 1024, backupCount=5)
+_file_handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
 logging.getLogger().addHandler(_file_handler)
 
 # Initialize Sentry (after logging so we can see the confirmation)
@@ -71,23 +70,22 @@ if not os.getenv("DATABASE_URL", "") and not os.getenv("DB_HOST", ""):
 # Import routes
 from api.routes import (
     auth_router,
-    user_router,
+    bridge_router,
     closet_router,
-    outfits_router,
-    conversation_router,
-    pinterest_router,
-
-    photo_grading_router,
-    profile_router,
-    mart_router,
     color_analysis_router,
+    conversation_router,
+    daily_snaps_router,
+    hume_router,
+    mart_router,
+    memories_router,
+    outfits_router,
+    photo_grading_router,
+    pinterest_router,
+    profile_router,
     style_signals_router,
     tracking_router,
+    user_router,
     waitlist_router,
-    memories_router,
-    daily_snaps_router,
-    bridge_router,
-    hume_router,
 )
 
 
@@ -102,49 +100,51 @@ async def lifespan(app: FastAPI):
 
     # Validate critical config before anything else
     from api.auth import validate_jwt_config
+
     validate_jwt_config()
 
     # Run database migrations if needed
     try:
         from services.storage.closet_db import ClosetDatabase
+
         db = ClosetDatabase()
-        
+
         # Run migration scripts from migrations directory
-        migrations_dir = Path(__file__).parent.parent / 'migrations'
+        migrations_dir = Path(__file__).parent.parent / "migrations"
         if migrations_dir.exists():
             # List of migrations to run in order
             migration_files = [
-                '001_add_style_profile.sql',
-                '002_add_ai_quality_tracking.sql',
-                '003_add_outfit_items_layer_role.sql',
-                '005_add_compatibility_graph.sql',
-                '006_compatibility_graph_constraints.sql',
-                '007_add_lifecycle_state.sql',
-                '008_add_waitlist.sql',
-                '009_outfit_items_fk_restrict.sql',
-                '009_add_user_style_dna.sql',
-                '010_add_outfit_outcomes.sql',
-                '011_fix_outfit_feedback_schema.sql',
-                '012_add_favorite_brands.sql',
-                '013_add_user_memories.sql',
-                '014_add_rate_limit_buckets.sql',
-                '015_add_daily_snaps.sql',
-                '016_add_outfit_detail_image.sql',
-                '017_add_vector_hnsw_indexes.sql',
-                '018_outfit_items_fk_cascade.sql',
-                '019_add_closet_item_tags.sql',
-                '020_expand_outfit_action_check.sql',
-                '021_add_closet_composite_indexes.sql',
-                '022_add_dislikes_constraints.sql',
-                '023_add_rejection_reason.sql',
-                '024_add_image_urls.sql',
-                '025_add_style_dna_missing_columns.sql',
-                '026_add_social_auth_columns.sql',
+                "001_add_style_profile.sql",
+                "002_add_ai_quality_tracking.sql",
+                "003_add_outfit_items_layer_role.sql",
+                "005_add_compatibility_graph.sql",
+                "006_compatibility_graph_constraints.sql",
+                "007_add_lifecycle_state.sql",
+                "008_add_waitlist.sql",
+                "009_outfit_items_fk_restrict.sql",
+                "009_add_user_style_dna.sql",
+                "010_add_outfit_outcomes.sql",
+                "011_fix_outfit_feedback_schema.sql",
+                "012_add_favorite_brands.sql",
+                "013_add_user_memories.sql",
+                "014_add_rate_limit_buckets.sql",
+                "015_add_daily_snaps.sql",
+                "016_add_outfit_detail_image.sql",
+                "017_add_vector_hnsw_indexes.sql",
+                "018_outfit_items_fk_cascade.sql",
+                "019_add_closet_item_tags.sql",
+                "020_expand_outfit_action_check.sql",
+                "021_add_closet_composite_indexes.sql",
+                "022_add_dislikes_constraints.sql",
+                "023_add_rejection_reason.sql",
+                "024_add_image_urls.sql",
+                "025_add_style_dna_missing_columns.sql",
+                "026_add_social_auth_columns.sql",
             ]
-            
+
             with db.get_connection() as conn:
                 cursor = conn.cursor()
-                
+
                 # Create migrations tracking table if it doesn't exist
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -153,31 +153,28 @@ async def lifespan(app: FastAPI):
                         applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
-                
+
                 for migration_file in migration_files:
                     # Check if migration has already been applied
-                    cursor.execute(
-                        "SELECT 1 FROM schema_migrations WHERE migration_name = %s",
-                        (migration_file,)
-                    )
+                    cursor.execute("SELECT 1 FROM schema_migrations WHERE migration_name = %s", (migration_file,))
                     if cursor.fetchone():
                         logger.info(f"Migration {migration_file} already applied, skipping")
                         continue
-                    
+
                     # Run the migration
                     migration_path = migrations_dir / migration_file
                     if migration_path.exists():
                         logger.info(f"Running migration: {migration_file}")
-                        with open(migration_path, 'r') as f:
+                        with open(migration_path) as f:
                             cursor.execute(f.read())
-                        
+
                         # Record that migration was applied
                         cursor.execute(
                             "INSERT INTO schema_migrations (migration_name) VALUES (%s) ON CONFLICT (migration_name) DO NOTHING",
-                            (migration_file,)
+                            (migration_file,),
                         )
                         logger.info(f"Migration {migration_file} applied successfully")
-                
+
                 conn.commit()
                 logger.info("All database migrations applied successfully")
     except Exception as e:
@@ -190,6 +187,7 @@ async def lifespan(app: FastAPI):
     if os.getenv("DISABLE_SCHEDULERS", "").lower() != "true":
         try:
             from services.style_dna_scheduler import start_scheduler
+
             scheduler = start_scheduler(db, check_interval_hours=12)
             logger.info("Style DNA auto-snapshot scheduler started (checks every 12h)")
         except Exception as e:
@@ -197,6 +195,7 @@ async def lifespan(app: FastAPI):
 
         try:
             from services.data_retention_scheduler import start_retention_scheduler
+
             retention_scheduler = start_retention_scheduler(db, run_at_hour=3)
             logger.info("Data retention scheduler started (runs daily at 3 AM)")
         except Exception as e:
@@ -204,17 +203,19 @@ async def lifespan(app: FastAPI):
 
         try:
             from services.wear_signal_scheduler import start_wear_signal_scheduler
+
             wear_scheduler = start_wear_signal_scheduler(db, run_at_hour=4)
             logger.info("Wear signal scheduler started (runs weekly on Sundays at 4 AM)")
         except Exception as e:
             logger.warning(f"Could not start wear signal scheduler: {e}")
     else:
         logger.info("Background schedulers disabled (DISABLE_SCHEDULERS=true)")
-    
+
     # Warmup ML models to avoid cold-start latency on first request
     try:
         logger.info("Warming up FashionCLIP model...")
         from services.computer_vision.fashion_clip import load_fashionclip_model
+
         load_fashionclip_model()
         logger.info("FashionCLIP model warmed up")
     except Exception as e:
@@ -223,6 +224,7 @@ async def lifespan(app: FastAPI):
     try:
         logger.info("Warming up FASHN segmentor...")
         from services.computer_vision.clothing_segmentor_fashn import FashnSegmentor
+
         FashnSegmentor()
         logger.info("FASHN segmentor warmed up")
     except Exception as e:
@@ -231,13 +233,14 @@ async def lifespan(app: FastAPI):
     logger.info("Mira Backend API started successfully")
 
     yield
-    
+
     # Shutdown
     logger.info("Shutting down Mira Backend API...")
 
     # Stop schedulers first (they may hold DB connections)
     try:
         from services.style_dna_scheduler import stop_scheduler
+
         stop_scheduler()
         logger.info("Style DNA scheduler stopped")
     except Exception as e:
@@ -245,6 +248,7 @@ async def lifespan(app: FastAPI):
 
     try:
         from services.data_retention_scheduler import stop_retention_scheduler
+
         stop_retention_scheduler()
         logger.info("Data retention scheduler stopped")
     except Exception as e:
@@ -252,6 +256,7 @@ async def lifespan(app: FastAPI):
 
     try:
         from services.wear_signal_scheduler import stop_wear_signal_scheduler
+
         stop_wear_signal_scheduler()
         logger.info("Wear signal scheduler stopped")
     except Exception as e:
@@ -260,8 +265,10 @@ async def lifespan(app: FastAPI):
     # Close singleton LLM clients (release httpx connection pools)
     try:
         from controller.intent_classifier import _close_intent_client
+
         _close_intent_client()
         from controller.response_combiner import _close_combiner_client
+
         _close_combiner_client()
         logger.info("Singleton LLM clients closed")
     except Exception as e:
@@ -270,6 +277,7 @@ async def lifespan(app: FastAPI):
     # Close database connection pool last
     try:
         from services.storage.closet_db import close_pool
+
         close_pool()
     except Exception as e:
         logger.warning(f"Could not close database pool: {e}")
@@ -285,7 +293,7 @@ app = FastAPI(
     docs_url=None if _is_production else "/docs",
     redoc_url=None if _is_production else "/redoc",
     openapi_url=None if _is_production else "/openapi.json",
-    lifespan=lifespan
+    lifespan=lifespan,
 )
 
 # Configure CORS
@@ -313,7 +321,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
     allow_headers=["Authorization", "Content-Type"],
-    expose_headers=["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "X-Error-Code"]
+    expose_headers=["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "X-Error-Code"],
 )
 
 
@@ -321,13 +329,13 @@ app.add_middleware(
 async def add_rate_limit_headers(request: Request, call_next: Callable) -> Response:
     """Add rate limit headers to responses."""
     response = await call_next(request)
-    
+
     # Default rate limit headers (actual values set by endpoints)
     if "X-RateLimit-Limit" not in response.headers:
         response.headers["X-RateLimit-Limit"] = "100"
     if "X-RateLimit-Remaining" not in response.headers:
         response.headers["X-RateLimit-Remaining"] = "99"
-    
+
     return response
 
 
@@ -347,15 +355,11 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
     error_code = None
     if exc.headers and "X-Error-Code" in exc.headers:
         error_code = exc.headers["X-Error-Code"]
-    
+
     return JSONResponse(
         status_code=exc.status_code,
-        content={
-            "success": False,
-            "error": exc.detail,
-            "code": error_code
-        },
-        headers={k: v for k, v in (exc.headers or {}).items() if k != "X-Error-Code"}
+        content={"success": False, "error": exc.detail, "code": error_code},
+        headers={k: v for k, v in (exc.headers or {}).items() if k != "X-Error-Code"},
     )
 
 
@@ -364,40 +368,35 @@ async def general_exception_handler(request: Request, exc: Exception) -> JSONRes
     """Handle unexpected exceptions."""
     logger.error(f"Unhandled exception: {exc}", exc_info=True)
     return JSONResponse(
-        status_code=500,
-        content={
-            "success": False,
-            "error": "An unexpected error occurred",
-            "code": "INTERNAL_ERROR"
-        }
+        status_code=500, content={"success": False, "error": "An unexpected error occurred", "code": "INTERNAL_ERROR"}
     )
 
 
 # Include EC2 ML proxy middleware (only active when EC2_ML_HOST is set, i.e. on Railway)
 from api.routes.ec2_proxy import EC2ProxyMiddleware, is_proxy_enabled
+
 if is_proxy_enabled():
     app.add_middleware(EC2ProxyMiddleware)
     logger.info(f"EC2 ML proxy enabled -> {os.getenv('EC2_ML_HOST')}")
 
 # Include routers
 app.include_router(auth_router)
-app.include_router(user_router)
+app.include_router(bridge_router)
 app.include_router(closet_router)
-app.include_router(outfits_router)
-app.include_router(conversation_router)
-app.include_router(pinterest_router)
-
-app.include_router(photo_grading_router)
-app.include_router(profile_router)
-app.include_router(mart_router)
 app.include_router(color_analysis_router)
+app.include_router(conversation_router)
+app.include_router(daily_snaps_router)
+app.include_router(hume_router)
+app.include_router(mart_router)
+app.include_router(memories_router)
+app.include_router(outfits_router)
+app.include_router(photo_grading_router)
+app.include_router(pinterest_router)
+app.include_router(profile_router)
 app.include_router(style_signals_router)
 app.include_router(tracking_router)
+app.include_router(user_router)
 app.include_router(waitlist_router)
-app.include_router(memories_router)
-app.include_router(daily_snaps_router)
-app.include_router(bridge_router)
-app.include_router(hume_router)
 
 
 # Health check endpoint
@@ -410,6 +409,7 @@ async def health_check():
     db_ok = False
     try:
         from services.storage.closet_db import ClosetDatabase
+
         db = ClosetDatabase()
         with db.get_connection() as conn:
             cursor = conn.cursor()
@@ -441,20 +441,20 @@ async def root():
         "version": "1.0.0",
         "description": "AI Fashion Assistant API",
         "docs": "/docs",
-        "health": "/health"
+        "health": "/health",
     }
 
 
 if __name__ == "__main__":
     import uvicorn
-    
+
     host = os.getenv("API_HOST", "0.0.0.0")
     port = int(os.getenv("API_PORT", "8000"))
-    
+
     uvicorn.run(
         "api.main:app",
         host=host,
         port=port,
         reload=(os.getenv("ENVIRONMENT", "").lower() != "production"),
-        log_level="info"
+        log_level="info",
     )

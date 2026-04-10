@@ -12,19 +12,19 @@ Modules:
     - style_extractor: Option B - clustering + GPT-4V semantic analysis
 """
 
-from .oauth import PinterestOAuth
+from .board_filter import FASHION_KEYWORDS, BoardFilter
 from .client import PinterestClient
-from .board_filter import BoardFilter, FASHION_KEYWORDS
+from .oauth import PinterestOAuth
+from .style_extractor import StyleProfile, StyleProfileExtractor, extract_style_profile
 from .sync import PinterestSyncService
-from .style_extractor import StyleProfileExtractor, StyleProfile, extract_style_profile
 
 __all__ = [
-    'PinterestOAuth',
-    'PinterestClient', 
-    'BoardFilter',
-    'FASHION_KEYWORDS',
-    'PinterestSyncService',
-    'StyleProfileExtractor',
-    'StyleProfile',
-    'extract_style_profile'
+    "FASHION_KEYWORDS",
+    "BoardFilter",
+    "PinterestClient",
+    "PinterestOAuth",
+    "PinterestSyncService",
+    "StyleProfile",
+    "StyleProfileExtractor",
+    "extract_style_profile",
 ]

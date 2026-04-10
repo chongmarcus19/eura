@@ -5,34 +5,33 @@ Soft penalties that reduce scores for aesthetic issues without hard-failing.
 Applied after gates but before LLM evaluation.
 """
 
-from typing import List, Dict, Any
-from collections import Counter
 import sys
 from pathlib import Path
+from typing import Any
 
 # Add backend to path if not already there
 backend_path = Path(__file__).parent.parent
 if str(backend_path) not in sys.path:
     sys.path.insert(0, str(backend_path))
 
-from models.scorecard_models import PenaltyResult, PenaltyName, ScorecardItemView
 from methods.scorecard_adapter import get_tone_category
+from models.scorecard_models import PenaltyName, PenaltyResult, ScorecardItemView
 
 
 class ScorecardPenalties:
     """Evaluates soft penalties for outfit scoring."""
-    
+
     def __init__(self):
         """Initialize penalty checker."""
         pass
-    
+
     def check_all_penalties(
         self,
-        items: List[ScorecardItemView],
-        targets: Dict[str, Any] | None = None,
+        items: list[ScorecardItemView],
+        targets: dict[str, Any] | None = None,
         recent_outfit_item_ids: set | None = None,
-        anchor_item_ids: set | None = None
-    ) -> List[PenaltyResult]:
+        anchor_item_ids: set | None = None,
+    ) -> list[PenaltyResult]:
         """
         Check all penalties for an outfit.
 
@@ -58,46 +57,50 @@ class ScorecardPenalties:
         results.append(self.check_pattern_clash(items))
 
         # Penalty 4: Footwear Formality Mismatch (only for formal contexts)
-        results.append(self.check_footwear_formality_mismatch(
-            items,
-            target_formality=targets.get('formality')
-        ))
+        results.append(self.check_footwear_formality_mismatch(items, target_formality=targets.get("formality")))
 
         # Penalty 5: Low Data Quality
         results.append(self.check_data_quality(items))
 
         # Penalty 6: Recent Item Usage (encourages variety)
-        results.append(self.check_recent_item_usage(
-            items,
-            recent_outfit_item_ids=recent_outfit_item_ids,
-            anchor_item_ids=anchor_item_ids
-        ))
+        results.append(
+            self.check_recent_item_usage(
+                items, recent_outfit_item_ids=recent_outfit_item_ids, anchor_item_ids=anchor_item_ids
+            )
+        )
 
         return results
-    
-    def check_color_overload(
-        self,
-        items: List[ScorecardItemView]
-    ) -> PenaltyResult:
+
+    def check_color_overload(self, items: list[ScorecardItemView]) -> PenaltyResult:
         """
         Penalty 1: Color Overload.
-        
+
         Penalizes outfits with too many distinct colors (>4 excluding neutrals).
-        
+
         Penalty: -1.0 per color beyond 4.
-        
+
         Args:
             items: Outfit items
-            
+
         Returns:
             PenaltyResult
         """
         # Define neutral colors that don't count toward limit
         neutrals = {
-            'black', 'white', 'gray', 'grey', 'beige', 'cream',
-            'ivory', 'tan', 'khaki', 'brown', 'nude', 'navy'
+            "black",
+            "white",
+            "gray",
+            "grey",
+            "beige",
+            "cream",
+            "ivory",
+            "tan",
+            "khaki",
+            "brown",
+            "nude",
+            "navy",
         }
-        
+
         # Collect all non-neutral colors
         colors = []
         for item in items:
@@ -105,16 +108,16 @@ class ScorecardPenalties:
                 color_lower = item.color.lower().strip()
                 if color_lower not in neutrals:
                     colors.append(color_lower)
-            
+
             if item.secondary_color:
                 sec_lower = item.secondary_color.lower().strip()
                 if sec_lower not in neutrals:
                     colors.append(sec_lower)
-        
+
         # Count unique non-neutral colors
         unique_colors = set(colors)
         color_count = len(unique_colors)
-        
+
         # Tiered penalty: 3 colors = -0.5, 4+ colors = -1.5
         if color_count <= 2:
             triggered = False
@@ -123,71 +126,65 @@ class ScorecardPenalties:
         elif color_count == 3:
             triggered = True
             penalty = 0.5
-            reason = f"3 non-neutral colors (minor overload, penalty: -0.5)"
+            reason = "3 non-neutral colors (minor overload, penalty: -0.5)"
         else:  # 4+
             triggered = True
             penalty = 1.5
             reason = f"{color_count} non-neutral colors (major overload, penalty: -1.5)"
-        
+
         return PenaltyResult(
             penalty_name=PenaltyName.COLOR_OVERLOAD,
             triggered=triggered,
             penalty_amount=penalty,
             reason=reason,
-            metadata={
-                'non_neutral_colors': list(unique_colors),
-                'color_count': color_count
-            }
+            metadata={"non_neutral_colors": list(unique_colors), "color_count": color_count},
         )
-    
-    def check_tone_mixing(
-        self,
-        items: List[ScorecardItemView]
-    ) -> PenaltyResult:
+
+    def check_tone_mixing(self, items: list[ScorecardItemView]) -> PenaltyResult:
         """
         Penalty 2: Tone Mixing (Warm + Cool).
-        
+
         Penalizes mixing warm and cool tones without sufficient neutrals.
-        
+
         Penalty: -1.5 if both warm and cool present with <50% neutrals.
-        
+
         Args:
             items: Outfit items
-            
+
         Returns:
             PenaltyResult
         """
         warm_items = []
         cool_items = []
         neutral_items = []
-        
+
         for item in items:
             if not item.color:
                 continue
-            
+
             tone = get_tone_category(item.color)
-            
-            if tone == 'warm':
+
+            if tone == "warm":
                 warm_items.append(f"{item.category} ({item.color})")
-            elif tone == 'cool':
+            elif tone == "cool":
                 cool_items.append(f"{item.category} ({item.color})")
             else:
                 neutral_items.append(f"{item.category} ({item.color})")
-        
+
         total_items = len(warm_items) + len(cool_items) + len(neutral_items)
-        
+
         if total_items == 0:
             return PenaltyResult(
                 penalty_name=PenaltyName.TONE_MIXING,
                 triggered=False,
                 penalty_amount=0.0,
-                reason="No color data to evaluate tone mixing"
+                reason="No color data to evaluate tone mixing",
             )
-        
+
         # Trigger if both warm and cool present
         has_both_tones = bool(warm_items and cool_items)
         neutral_ratio = len(neutral_items) / total_items
-        
+
         if not has_both_tones:
             triggered = False
             penalty = 0.0
@@ -206,62 +203,69 @@ class ScorecardPenalties:
                 triggered = False
                 penalty = 0.0
                 reason = f"Tone mixing acceptable with adequate neutrals ({neutral_ratio:.0%})"
-        
+
         return PenaltyResult(
             penalty_name=PenaltyName.TONE_MIXING,
             triggered=triggered,
             penalty_amount=penalty,
             reason=(
                 f"Mixing warm and cool tones without enough neutrals (penalty: -{penalty:.1f})"
-                if triggered else
-                f"Tone balance acceptable ({neutral_ratio:.0%} neutrals)"
+                if triggered
+                else f"Tone balance acceptable ({neutral_ratio:.0%} neutrals)"
             ),
             metadata={
-                'warm_items': warm_items,
-                'cool_items': cool_items,
-                'neutral_items': neutral_items,
-                'neutral_ratio': neutral_ratio
-            }
+                "warm_items": warm_items,
+                "cool_items": cool_items,
+                "neutral_items": neutral_items,
+                "neutral_ratio": neutral_ratio,
+            },
         )
-    
-    def check_pattern_clash(
-        self,
-        items: List[ScorecardItemView]
-    ) -> PenaltyResult:
+
+    def check_pattern_clash(self, items: list[ScorecardItemView]) -> PenaltyResult:
         """
         Penalty 3: Pattern Clash.
-        
+
         Penalizes outfits with multiple bold/busy patterns competing for attention.
-        
+
         Penalty: -1.0 per extra bold pattern beyond 1.
-        
+
         Args:
             items: Outfit items
-            
+
         Returns:
             PenaltyResult
         """
         # Define bold patterns that clash
         bold_patterns = {
-            'stripes', 'striped', 'plaid', 'checkered', 'checkerboard',
-            'floral', 'animal_print', 'leopard', 'zebra', 'polka_dot',
-            'geometric', 'paisley', 'abstract'
+            "stripes",
+            "striped",
+            "plaid",
+            "checkered",
+            "checkerboard",
+            "floral",
+            "animal_print",
+            "leopard",
+            "zebra",
+            "polka_dot",
+            "geometric",
+            "paisley",
+            "abstract",
         }
-        
+
         # Count items with bold patterns
         patterned_items = []
         for item in items:
             if not item.pattern:
                 continue
-            
+
             pattern_lower = item.pattern.lower().strip()
-            
+
             # Check if pattern is bold
             if any(bold in pattern_lower for bold in bold_patterns):
                 patterned_items.append(f"{item.category} ({item.pattern})")
-        
+
         pattern_count = len(patterned_items)
-        
+
         # Tiered penalty: 2 patterns = -0.5, 3+ patterns = -1.5
         if pattern_count <= 1:
             triggered = False
@@ -275,22 +279,17 @@ class ScorecardPenalties:
             triggered = True
             penalty = 1.5
             reason = f"{pattern_count} bold patterns (major clash risk, penalty: -1.5)"
-        
+
         return PenaltyResult(
             penalty_name=PenaltyName.PATTERN_CLASH,
             triggered=triggered,
             penalty_amount=penalty,
             reason=reason,
-            metadata={
-                'patterned_items': patterned_items,
-                'pattern_count': pattern_count
-            }
+            metadata={"patterned_items": patterned_items, "pattern_count": pattern_count},
         )
 
     def check_footwear_formality_mismatch(
-        self,
-        items: List[ScorecardItemView],
-        target_formality: int | None = None
+        self, items: list[ScorecardItemView], target_formality: int | None = None
     ) -> PenaltyResult:
         """
         Penalty 4: Footwear Formality Mismatch.
@@ -310,17 +309,17 @@ class ScorecardPenalties:
         Returns:
             PenaltyResult
         """
-        from methods.scorecard_adapter import matches_category, get_formality_value
+        from methods.scorecard_adapter import get_formality_value, matches_category
 
         # Find shoes
-        shoes = [item for item in items if matches_category(item.category, 'shoes')]
+        shoes = [item for item in items if matches_category(item.category, "shoes")]
 
         if not shoes:
             return PenaltyResult(
                 penalty_name=PenaltyName.FOOTWEAR_FORMALITY_MISMATCH,
                 triggered=False,
                 penalty_amount=0.0,
-                reason="No footwear to check"
+                reason="No footwear to check",
             )
 
         # Get shoe formality (use lowest if multiple)
@@ -335,7 +334,7 @@ class ScorecardPenalties:
                 triggered=False,
                 penalty_amount=0.0,
                 reason=f"Casual context (target={target_formality}) - footwear check skipped",
-                metadata={'shoe_formality': shoe_formality, 'target_formality': target_formality}
+                metadata={"shoe_formality": shoe_formality, "target_formality": target_formality},
             )
 
         # Casual shoes (formality <= 4) with formal context (>= 7)
@@ -346,10 +345,10 @@ class ScorecardPenalties:
                 penalty_amount=1.0,  # Moderate penalty
                 reason=f"Casual footwear (formality={shoe_formality}) at formal occasion (target={target_formality})",
                 metadata={
-                    'shoe_formality': shoe_formality,
-                    'target_formality': target_formality,
-                    'formality_gap': target_formality - shoe_formality
-                }
+                    "shoe_formality": shoe_formality,
+                    "target_formality": target_formality,
+                    "formality_gap": target_formality - shoe_formality,
+                },
             )
 
         return PenaltyResult(
@@ -357,10 +356,10 @@ class ScorecardPenalties:
             triggered=False,
             penalty_amount=0.0,
             reason="Footwear formality appropriate",
-            metadata={'shoe_formality': shoe_formality, 'target_formality': target_formality}
+            metadata={"shoe_formality": shoe_formality, "target_formality": target_formality},
         )
 
-    def check_data_quality(self, items: List[ScorecardItemView]) -> PenaltyResult:
+    def check_data_quality(self, items: list[ScorecardItemView]) -> PenaltyResult:
         """
         Penalty 5: Low Data Quality.
 
@@ -391,11 +390,11 @@ class ScorecardPenalties:
                     f"{missing_warmth}/{len(items)} missing warmth"
                 ),
                 metadata={
-                    'missing_formality': missing_formality,
-                    'missing_warmth': missing_warmth,
-                    'missing_ratio': round(missing_ratio, 2),
-                    'item_count': len(items)
-                }
+                    "missing_formality": missing_formality,
+                    "missing_warmth": missing_warmth,
+                    "missing_ratio": round(missing_ratio, 2),
+                    "item_count": len(items),
+                },
             )
 
         return PenaltyResult(
@@ -403,14 +402,14 @@ class ScorecardPenalties:
             triggered=False,
             penalty_amount=0.0,
             reason="Data quality acceptable",
-            metadata={'missing_ratio': round(missing_ratio, 2)}
+            metadata={"missing_ratio": round(missing_ratio, 2)},
         )
 
     def check_recent_item_usage(
         self,
-        items: List[ScorecardItemView],
+        items: list[ScorecardItemView],
         recent_outfit_item_ids: set | None = None,
-        anchor_item_ids: set | None = None
+        anchor_item_ids: set | None = None,
     ) -> PenaltyResult:
         """
         Penalty 6: Recent Item Usage.
@@ -437,7 +436,7 @@ class ScorecardPenalties:
                 penalty_name=PenaltyName.RECENT_ITEM_USAGE,
                 triggered=False,
                 penalty_amount=0.0,
-                reason="No recent outfit history available"
+                reason="No recent outfit history available",
             )
 
         # Exempt anchor items from recency penalty (user explicitly requested them)
@@ -445,9 +444,7 @@ class ScorecardPenalties:
 
         # Find items that were recently used (excluding anchors)
         recently_used = [
-            item.item_id for item in items
-            if item.item_id in recent_outfit_item_ids
-            and item.item_id not in exempt_ids
+            item.item_id for item in items if item.item_id in recent_outfit_item_ids and item.item_id not in exempt_ids
         ]
 
         if not recently_used:
@@ -456,7 +453,7 @@ class ScorecardPenalties:
                 triggered=False,
                 penalty_amount=0.0,
                 reason="No non-anchor items from recent outfits",
-                metadata={'exempt_anchors': list(exempt_ids & recent_outfit_item_ids) if exempt_ids else []}
+                metadata={"exempt_anchors": list(exempt_ids & recent_outfit_item_ids) if exempt_ids else []},
             )
 
         # Tiered penalty: 0.5 per item, capped at 1.5
@@ -470,19 +467,19 @@ class ScorecardPenalties:
             penalty_amount=penalty,
             reason=f"{len(recently_used)} item(s) used in recent outfits (penalty: -{penalty:.1f})",
             metadata={
-                'recently_used_item_ids': recently_used,
-                'recent_item_count': len(recently_used),
-                'exempt_anchor_ids': list(exempt_ids) if exempt_ids else []
-            }
+                "recently_used_item_ids": recently_used,
+                "recent_item_count": len(recently_used),
+                "exempt_anchor_ids": list(exempt_ids) if exempt_ids else [],
+            },
         )
 
-    def get_total_penalty(self, penalty_results: List[PenaltyResult]) -> float:
+    def get_total_penalty(self, penalty_results: list[PenaltyResult]) -> float:
         """
         Sum all triggered penalties, capped at 4.0.
-        
+
         Args:
             penalty_results: All penalty check results
-            
+
         Returns:
             Total penalty amount to subtract from scores (max 4.0)
         """

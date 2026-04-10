@@ -10,8 +10,8 @@
  * - Disconnect
  */
 
-import { http } from './client';
-import { Linking } from 'react-native';
+import { http } from "./client";
+import { Linking } from "react-native";
 
 // =============================================================================
 // Types
@@ -20,12 +20,12 @@ import { Linking } from 'react-native';
 /** Onboarding status (GET /pinterest/status) */
 export interface PinterestStatus {
   has_pinterest_data: boolean;
-  onboarding_status: 'pending' | 'scanning' | 'complete' | 'failed' | null;
+  onboarding_status: "pending" | "scanning" | "complete" | "failed" | null;
   onboarding_completed: boolean;
   pins_scanned_count: number;
   mira_board_id: string | null;
   last_synced_at: string | null;
-  failure_reason: 'insufficient_scopes' | 'board_deleted' | 'api_error' | null;
+  failure_reason: "insufficient_scopes" | "board_deleted" | "api_error" | null;
 }
 
 /** Board from GET /pinterest/boards */
@@ -71,7 +71,7 @@ export interface PinterestConnectResponse {
  * Get onboarding status (for polling).
  */
 export async function getPinterestStatus(): Promise<PinterestStatus> {
-  const response = await http.get<PinterestStatus>('/pinterest/status');
+  const response = await http.get<PinterestStatus>("/pinterest/status");
   return response;
 }
 
@@ -79,7 +79,7 @@ export async function getPinterestStatus(): Promise<PinterestStatus> {
  * Initiate Pinterest OAuth — returns auth URL.
  */
 export async function connectPinterest(): Promise<PinterestConnectResponse> {
-  const response = await http.post<PinterestConnectResponse>('/pinterest/connect');
+  const response = await http.post<PinterestConnectResponse>("/pinterest/connect");
   return response;
 }
 
@@ -90,7 +90,7 @@ export async function startPinterestAuth(): Promise<void> {
   const { auth_url } = await connectPinterest();
   const canOpen = await Linking.canOpenURL(auth_url);
   if (!canOpen) {
-    throw new Error('Cannot open Pinterest authorization URL');
+    throw new Error("Cannot open Pinterest authorization URL");
   }
   await Linking.openURL(auth_url);
 }
@@ -100,7 +100,7 @@ export async function startPinterestAuth(): Promise<void> {
  * Requires a stored Pinterest connection (call after OAuth callback).
  */
 export async function getBoards(): Promise<Board[]> {
-  const response = await http.get<{ boards: Board[] }>('/pinterest/boards');
+  const response = await http.get<{ boards: Board[] }>("/pinterest/boards");
   return response.boards;
 }
 
@@ -109,7 +109,7 @@ export async function getBoards(): Promise<Board[]> {
  * Frontend should poll getPinterestStatus() for completion.
  */
 export async function startOnboarding(boardIds: string[]): Promise<void> {
-  await http.post('/pinterest/onboard', { board_ids: boardIds });
+  await http.post("/pinterest/onboard", { board_ids: boardIds });
 }
 
 /**
@@ -117,7 +117,7 @@ export async function startOnboarding(boardIds: string[]): Promise<void> {
  * Preserves upload signals.
  */
 export async function disconnectPinterest(): Promise<{ message: string }> {
-  return http.delete<{ message: string }>('/pinterest/disconnect');
+  return http.delete<{ message: string }>("/pinterest/disconnect");
 }
 
 // =============================================================================
@@ -129,7 +129,7 @@ export async function disconnectPinterest(): Promise<{ message: string }> {
  * Frontend should poll getPinterestStatus() for completion.
  */
 export async function triggerSync(): Promise<void> {
-  await http.post('/pinterest/sync');
+  await http.post("/pinterest/sync");
 }
 
 /**
@@ -137,7 +137,9 @@ export async function triggerSync(): Promise<void> {
  * Returns immediately — board creation happens in background.
  */
 export async function createMiraBoard(): Promise<{ message: string; mira_board_id?: string }> {
-  const response = await http.post<{ message: string; mira_board_id?: string }>('/pinterest/create-board');
+  const response = await http.post<{ message: string; mira_board_id?: string }>(
+    "/pinterest/create-board",
+  );
   return response;
 }
 
@@ -150,7 +152,7 @@ export async function createMiraBoard(): Promise<{ message: string; mira_board_i
  */
 export async function getTasteProfile(): Promise<TasteProfile> {
   // http.get auto-unwraps {success, data} → returns the TasteProfile directly
-  const profile = await http.get<TasteProfile>('/style/profile');
+  const profile = await http.get<TasteProfile>("/style/profile");
   return profile;
 }
 
@@ -161,8 +163,12 @@ export async function getTasteProfile(): Promise<TasteProfile> {
 /**
  * Get all style signals for the user.
  */
-export async function getStyleSignals(): Promise<{ signals: StyleSignal[]; count: number; cap: number }> {
-  return await http.get('/style/signals');
+export async function getStyleSignals(): Promise<{
+  signals: StyleSignal[];
+  count: number;
+  cap: number;
+}> {
+  return await http.get("/style/signals");
 }
 
 /**
@@ -184,14 +190,14 @@ export function handlePinterestCallback(url: string): {
   success: boolean;
   message: string;
 } {
-  if (url.includes('pinterest-success')) {
-    return { success: true, message: 'Pinterest connected successfully!' };
-  } else if (url.includes('pinterest-error')) {
+  if (url.includes("pinterest-success")) {
+    return { success: true, message: "Pinterest connected successfully!" };
+  } else if (url.includes("pinterest-error")) {
     const errorMatch = url.match(/error=([^&]+)/);
-    const error = errorMatch ? decodeURIComponent(errorMatch[1]) : 'Unknown error';
+    const error = errorMatch ? decodeURIComponent(errorMatch[1]) : "Unknown error";
     return { success: false, message: `Pinterest connection failed: ${error}` };
   }
-  return { success: false, message: 'Invalid callback URL' };
+  return { success: false, message: "Invalid callback URL" };
 }
 
 // =============================================================================
@@ -218,5 +224,5 @@ export interface StyleDNA {
 
 /** @deprecated Use getTasteProfile() instead */
 export async function getStyleDNA(): Promise<StyleDNA> {
-  return await http.get<StyleDNA>('/pinterest/style-dna');
+  return await http.get<StyleDNA>("/pinterest/style-dna");
 }

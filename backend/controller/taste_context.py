@@ -3,16 +3,14 @@ Taste context mixin — extraction, injection, outcome tracking.
 Handles taste ledger signals, user profile caching, and outcome feedback.
 """
 
-import logging
 import asyncio
+import logging
 import re
 from datetime import datetime
-from typing import Dict, Optional
-
-from utils.prompt_guard import sanitize_for_prompt
 
 # Import shared bare-rejection set from canonical source
 from methods.rejection_extractor import BARE_REJECTIONS as _BARE_REJECTIONS
+from utils.prompt_guard import sanitize_for_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -27,9 +25,11 @@ class TasteContextMixin:
         Falls back to "" on any error — taste context is non-critical enrichment.
         """
         now = datetime.now()
-        if (self._taste_context_cache is not None
-                and self._taste_context_loaded_at
-                and (now - self._taste_context_loaded_at).total_seconds() < 300):
+        if (
+            self._taste_context_cache is not None
+            and self._taste_context_loaded_at
+            and (now - self._taste_context_loaded_at).total_seconds() < 300
+        ):
             return self._taste_context_cache
 
         try:
@@ -42,9 +42,10 @@ class TasteContextMixin:
         if not taste:
             try:
                 from api.models import PinterestConnectionModel
+
                 conn_model = PinterestConnectionModel(db=self.db)
                 connection = conn_model.get_connection(self.user_id)
-                if connection and connection.get('onboarding_status') == 'scanning':
+                if connection and connection.get("onboarding_status") == "scanning":
                     taste = (
                         "I'm currently analyzing this user's Pinterest boards — "
                         "style insights are coming soon. If they ask about their style, "
@@ -65,7 +66,7 @@ class TasteContextMixin:
         self._taste_context_loaded_at = now
         return self._taste_context_cache
 
-    def _get_cached_user_profile(self) -> Optional[Dict]:
+    def _get_cached_user_profile(self) -> dict | None:
         """Return user profile with style preferences, cached for the session.
 
         Includes dislikes_constraints and taste_profile so generation/rating
@@ -80,18 +81,19 @@ class TasteContextMixin:
             if user:
                 style_data = self.db.get_user_style_preferences(self.user_id)
                 if style_data:
-                    user['style_preferences'] = style_data.get('style_preferences', {})
-                    user['color_preferences'] = style_data.get('color_preferences', {})
-                    user['dislikes_constraints'] = style_data.get('dislikes_constraints') or {}
+                    user["style_preferences"] = style_data.get("style_preferences", {})
+                    user["color_preferences"] = style_data.get("color_preferences", {})
+                    user["dislikes_constraints"] = style_data.get("dislikes_constraints") or {}
                 else:
-                    user['style_preferences'] = {}
-                    user['color_preferences'] = {}
-                    user['dislikes_constraints'] = {}
+                    user["style_preferences"] = {}
+                    user["color_preferences"] = {}
+                    user["dislikes_constraints"] = {}
                 # Build taste_profile for score_taste_alignment()
                 from methods.generation import _taste_ledger_to_profile
+
                 tp = _taste_ledger_to_profile(user)
                 if tp:
-                    user['taste_profile'] = tp
+                    user["taste_profile"] = tp
             self._user_profile_cache = user
         return self._user_profile_cache
 
@@ -102,7 +104,7 @@ class TasteContextMixin:
         if self._user_profile_cache is None:
             await asyncio.to_thread(self._get_cached_user_profile)
 
-    def _build_taste_observation(self) -> Optional[str]:
+    def _build_taste_observation(self) -> str | None:
         """Generate a taste observation to append to outfit response, if conditions met.
 
         Capped to 1 per session via SessionState.surfaced_observations.
@@ -116,9 +118,9 @@ class TasteContextMixin:
            from sparse data.
         """
         # Trigger 1: Positive outcome acknowledgment
-        if self.state.last_outcome in ('wore', 'saved'):
-            if self.state.should_surface_observation('positive_outcome_ack'):
-                self.state.mark_observation_surfaced('positive_outcome_ack')
+        if self.state.last_outcome in ("wore", "saved"):
+            if self.state.should_surface_observation("positive_outcome_ack"):
+                self.state.mark_observation_surfaced("positive_outcome_ack")
                 return "Good to know — I'll keep leaning that way."
 
         # Trigger 2: Avoided colors from user_style_dna (if available)
@@ -129,17 +131,15 @@ class TasteContextMixin:
             with self.db.get_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute(
-                    "SELECT color_preferences, item_count "
-                    "FROM user_style_dna WHERE user_id = %s",
-                    (self.user_id,)
+                    "SELECT color_preferences, item_count FROM user_style_dna WHERE user_id = %s", (self.user_id,)
                 )
                 row = cursor.fetchone()
-            if row and (row.get('item_count') or 0) >= 3:
-                colors = row.get('color_preferences') or {}
+            if row and (row.get("item_count") or 0) >= 3:
+                colors = row.get("color_preferences") or {}
                 if isinstance(colors, dict):
-                    avoided = colors.get('avoids', [])
-                    if isinstance(avoided, list) and avoided and self.state.should_surface_observation('avoided_color'):
-                        self.state.mark_observation_surfaced('avoided_color')
+                    avoided = colors.get("avoids", [])
+                    if isinstance(avoided, list) and avoided and self.state.should_surface_observation("avoided_color"):
+                        self.state.mark_observation_surfaced("avoided_color")
                         return f"I noticed you don't gravitate toward {avoided[0]}, so I steered clear."
         except Exception as e:
             logger.warning(f"[TASTE_OBS] Style DNA query failed (non-blocking): {e}")
@@ -162,7 +162,7 @@ class TasteContextMixin:
                 return
 
             # Skip for non-style intents
-            non_style_intents = {'general_chat', 'unclear', 'small_talk'}
+            non_style_intents = {"general_chat", "unclear", "small_talk"}
             if all(i in non_style_intents for i in intents):
                 return
 
@@ -172,10 +172,9 @@ class TasteContextMixin:
                 return
 
             recent_history = self.state.conversation_history[-3:]
-            conversation_text = sanitize_for_prompt("\n".join([
-                f"User: {ex['user']}\nEura: {ex['mira']}"
-                for ex in recent_history
-            ]), max_len=4000)
+            conversation_text = sanitize_for_prompt(
+                "\n".join([f"User: {ex['user']}\nEura: {ex['mira']}" for ex in recent_history]), max_len=4000
+            )
 
             extraction_prompt = (
                 "Given this conversation between a user and their fashion stylist Eura, "
@@ -231,7 +230,7 @@ class TasteContextMixin:
             if isinstance(taste, dict):
                 taste = {k: v for k, v in taste.items() if v}
 
-                _DICT_FIELDS = {'color_preferences', 'dislikes_constraints', 'formality_range'}
+                _DICT_FIELDS = {"color_preferences", "dislikes_constraints", "formality_range"}
                 for field in _DICT_FIELDS:
                     if field in taste and not isinstance(taste[field], dict):
                         logger.warning(f"Dropping malformed extraction field {field}: expected dict")
@@ -240,17 +239,13 @@ class TasteContextMixin:
                 if taste:
                     self.db.upsert_taste_extraction(self.user_id, taste)
                     self._taste_context_cache = None
-                    logger.info(
-                        f"Extracted taste signals for user {self.user_id[:8]}: "
-                        f"{list(taste.keys())}"
-                    )
+                    logger.info(f"Extracted taste signals for user {self.user_id[:8]}: {list(taste.keys())}")
 
             # --- Process memories ---
             from api.models import UserMemoryModel
+
             memories_raw = result.get("memories", [])
-            if isinstance(memories_raw, dict):
-                memories_raw = []
-            elif not isinstance(memories_raw, list):
+            if isinstance(memories_raw, dict) or not isinstance(memories_raw, list):
                 memories_raw = []
 
             saved_count = 0
@@ -278,14 +273,12 @@ class TasteContextMixin:
 
             if saved_count:
                 self._taste_context_cache = None
-                logger.info(
-                    f"Extracted {saved_count} memories for user {self.user_id[:8]}"
-                )
+                logger.info(f"Extracted {saved_count} memories for user {self.user_id[:8]}")
 
         except Exception as e:
             logger.warning(f"Signals+memories extraction failed (non-blocking): {e}")
 
-    def _check_outcome_signal(self, user_input: str) -> Optional[str]:
+    def _check_outcome_signal(self, user_input: str) -> str | None:
         """Check if user input is an outcome signal (wore/pass/save).
 
         Gates on awaiting_outcome flag ONLY, not current_flow.
@@ -299,41 +292,56 @@ class TasteContextMixin:
 
         # Strong positive signals (word-boundary matched)
         strong_positive = [
-            r"i'd wear", r"wear it", r"wore it", r"wore that",
-            r"love it", r"save it", r"keep it", r"i'd keep",
-            r"i'd rock that", r"yes definitely", r"absolutely",
-            r"that'?s? (the one|perfect|great)", r"i('d| would) (pick|choose) that",
+            r"i'd wear",
+            r"wear it",
+            r"wore it",
+            r"wore that",
+            r"love it",
+            r"save it",
+            r"keep it",
+            r"i'd keep",
+            r"i'd rock that",
+            r"yes definitely",
+            r"absolutely",
+            r"that'?s? (the one|perfect|great)",
+            r"i('d| would) (pick|choose) that",
         ]
-        if any(re.search(rf'\b{p}\b', lower) for p in strong_positive):
-            return 'saved'
+        if any(re.search(rf"\b{p}\b", lower) for p in strong_positive):
+            return "saved"
 
         # Strong negative signals (word-boundary matched)
         strong_negative = [
-            r"pass", r"not for me", r"skip", r"don't like",
-            r"no way", r"hard no", r"next", r"not (that|this) one",
-            r"didn't (wear|like)", r"never wore",
+            r"pass",
+            r"not for me",
+            r"skip",
+            r"don't like",
+            r"no way",
+            r"hard no",
+            r"next",
+            r"not (that|this) one",
+            r"didn't (wear|like)",
+            r"never wore",
         ]
-        if any(re.search(rf'\b{n}\b', lower) for n in strong_negative):
-            return 'rejected'
+        if any(re.search(rf"\b{n}\b", lower) for n in strong_negative):
+            return "rejected"
 
         # Weak signals — only match for very short inputs (< 4 words)
         words = lower.split()
         if len(words) <= 3:
-            if lower in ('yes', 'yeah', 'yep', 'yup', 'sure', 'perfect', 'love', 'kept', 'wore'):
-                return 'saved'
-            if lower in ('no', 'nah', 'nope', 'meh', 'skip', 'pass'):
-                return 'rejected'
+            if lower in ("yes", "yeah", "yep", "yup", "sure", "perfect", "love", "kept", "wore"):
+                return "saved"
+            if lower in ("no", "nah", "nope", "meh", "skip", "pass"):
+                return "rejected"
 
         return None
 
     def _format_outcome_acknowledgement(self, outcome: str) -> str:
         """Brief acknowledgement in Eura's voice after outcome recorded."""
-        if outcome == 'saved':
+        if outcome == "saved":
             return "Noted \u2014 I'll keep that style direction in mind for next time."
         return "Got it. I'll adjust. Want me to try something different?"
 
-    async def _log_voice_outcome(self, outfit_id: str, outcome: str,
-                                 user_input: str = ""):
+    async def _log_voice_outcome(self, outfit_id: str, outcome: str, user_input: str = ""):
         """Log outcome from voice flow. Non-blocking.
 
         Skips DB persistence for non-persisted outfit IDs (generated_* placeholders)
@@ -358,12 +366,11 @@ class TasteContextMixin:
                 logger.warning(f"Voice outcome logging failed (non-blocking): {e}")
 
         # Fire-and-forget rejection extraction for rejections with reason text
-        if (outcome == 'rejected' and user_input
-                and user_input.lower().strip() not in _BARE_REJECTIONS):
+        if outcome == "rejected" and user_input and user_input.lower().strip() not in _BARE_REJECTIONS:
             rejection_context = self._get_rejection_context(user_input)
-            asyncio.create_task(self._extract_and_store_rejection(
-                outfit_id, user_input, rejection_context, is_generated
-            ))
+            asyncio.create_task(
+                self._extract_and_store_rejection(outfit_id, user_input, rejection_context, is_generated)
+            )
 
     def _get_rejection_context(self, user_input: str) -> dict:
         """Get outfit context for rejection extraction without changing outcome signal API."""
@@ -374,29 +381,28 @@ class TasteContextMixin:
             outfit = self.state.last_suggested_outfit
             context["outfit_items"] = outfit.get("items", [])
             context["occasion"] = outfit.get("occasion", "")
-        elif hasattr(self.state, 'current_session_context'):
-            session_ctx = getattr(self.state, 'current_session_context', None)
+        elif hasattr(self.state, "current_session_context"):
+            session_ctx = getattr(self.state, "current_session_context", None)
             if isinstance(session_ctx, dict):
                 context["occasion"] = session_ctx.get("occasion", "")
 
         return context
 
-    async def _extract_and_store_rejection(self, outfit_id: str, user_input: str,
-                                            rejection_context: dict,
-                                            is_generated: bool = False):
+    async def _extract_and_store_rejection(
+        self, outfit_id: str, user_input: str, rejection_context: dict, is_generated: bool = False
+    ):
         """Fire-and-forget extraction — runs after response is sent."""
         try:
             from methods.rejection_extractor import (
-                extract_rejection_reason, CONFIDENCE_TASTE_WRITE_THRESHOLD,
                 CONFIDENCE_AUDIT_ONLY_FLOOR,
+                CONFIDENCE_TASTE_WRITE_THRESHOLD,
+                extract_rejection_reason,
             )
 
             taste_str = self.db.get_taste_context(self.user_id)
 
             rejection_data = await extract_rejection_reason(
-                self.llm_client, user_input,
-                outfit_context=rejection_context,
-                existing_taste=taste_str
+                self.llm_client, user_input, outfit_context=rejection_context, existing_taste=taste_str
             )
 
             if not rejection_data or rejection_data.get("confidence", 0) == 0.0:
@@ -406,16 +412,11 @@ class TasteContextMixin:
 
             # Store structured rejection in DB only above audit floor
             if not is_generated and confidence >= CONFIDENCE_AUDIT_ONLY_FLOOR:
-                self.db.update_outcome_rejection_reason(
-                    self.user_id, outfit_id, rejection_data
-                )
+                self.db.update_outcome_rejection_reason(self.user_id, outfit_id, rejection_data)
 
             # Upsert taste signals only above confidence threshold
-            if (confidence >= CONFIDENCE_TASTE_WRITE_THRESHOLD
-                    and rejection_data.get("taste_signals")):
-                self.db.upsert_taste_extraction(
-                    self.user_id, rejection_data["taste_signals"]
-                )
+            if confidence >= CONFIDENCE_TASTE_WRITE_THRESHOLD and rejection_data.get("taste_signals"):
+                self.db.upsert_taste_extraction(self.user_id, rejection_data["taste_signals"])
                 # Invalidate again after new data lands
                 self._taste_context_cache = None
 

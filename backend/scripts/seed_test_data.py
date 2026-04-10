@@ -13,14 +13,12 @@ Usage:
 """
 
 import sys
-import json
-import uuid
-import base64
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from datetime import datetime, date, timedelta
-import psycopg2
-from psycopg2.extras import RealDictCursor, Json
+
 import bcrypt
+import psycopg2
+from psycopg2.extras import Json, RealDictCursor
 
 # Add backend to path
 backend_path = Path(__file__).parent.parent
@@ -44,10 +42,10 @@ def get_connection():
 def clear_test_data():
     """Clear existing test data"""
     print("🗑️  Clearing existing test data...")
-    
+
     conn = get_connection()
     cursor = conn.cursor()
-    
+
     try:
         # Delete test user (will cascade to all related data)
         cursor.execute("DELETE FROM users WHERE email = %s", (TEST_USER_EMAIL,))
@@ -65,35 +63,31 @@ def clear_test_data():
 def create_test_user() -> str:
     """Create test user and return user_id"""
     print("\n👤 Creating test user...")
-    
+
     conn = get_connection()
     cursor = conn.cursor()
-    
+
     # Hash the password properly using bcrypt
     password_hash = bcrypt.hashpw(TEST_USER_PASSWORD.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
-    
+
     style_preferences = {
         "preferred_styles": ["casual", "smart_casual", "streetwear"],
         "avoided_styles": ["formal", "athletic"],
         "fit_preference": "regular",
-        "favorite_brands": ["Nike", "Uniqlo", "Zara"]
+        "favorite_brands": ["Nike", "Uniqlo", "Zara"],
     }
-    
+
     color_preferences = {
         "favorite_colors": ["black", "grey", "navy", "white"],
         "avoid_colors": ["neon", "pink"],
-        "prefer_neutral": True
+        "prefer_neutral": True,
     }
-    
-    preferences = {
-        "notifications": True,
-        "darkMode": True,
-        "language": "en",
-        "measurementUnit": "metric"
-    }
-    
+
+    preferences = {"notifications": True, "darkMode": True, "language": "en", "measurementUnit": "metric"}
+
     try:
-        cursor.execute("""
+        cursor.execute(
+            """
             INSERT INTO users (
                 email, password_hash, name, 
                 style_preferences, color_preferences, preferences,
@@ -101,17 +95,24 @@ def create_test_user() -> str:
             )
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING user_id
-        """, (
-            TEST_USER_EMAIL, password_hash, TEST_USER_NAME,
-            Json(style_preferences), Json(color_preferences), Json(preferences),
-            datetime.utcnow(), datetime.utcnow()
-        ))
-        
-        user_id = str(cursor.fetchone()['user_id'])
+        """,
+            (
+                TEST_USER_EMAIL,
+                password_hash,
+                TEST_USER_NAME,
+                Json(style_preferences),
+                Json(color_preferences),
+                Json(preferences),
+                datetime.utcnow(),
+                datetime.utcnow(),
+            ),
+        )
+
+        user_id = str(cursor.fetchone()["user_id"])
         conn.commit()
         print(f"   ✅ Created user: {TEST_USER_EMAIL} (ID: {user_id})")
         return user_id
-        
+
     except Exception as e:
         conn.rollback()
         print(f"   ❌ Error: {e}")
@@ -124,7 +125,7 @@ def create_test_user() -> str:
 def load_image_as_bytes(image_path: Path) -> bytes:
     """Load image file as bytes"""
     if image_path.exists():
-        with open(image_path, 'rb') as f:
+        with open(image_path, "rb") as f:
             return f.read()
     return None
 
@@ -132,9 +133,9 @@ def load_image_as_bytes(image_path: Path) -> bytes:
 def create_closet_items(user_id: str) -> list:
     """Create sample closet items and return item_ids"""
     print("\n👕 Creating closet items...")
-    
+
     images_dir = backend_path / "legacy" / "clothing_images"
-    
+
     # Sample items with realistic data
     items = [
         # Upper clothes
@@ -152,10 +153,10 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Black cotton t-shirt with minimal graphic print",
                 "formality_level": 2,
                 "versatility_score": 8,
-                "care_instructions": "Machine wash cold"
+                "care_instructions": "Machine wash cold",
             },
             "is_favorite": True,
-            "image_file": "grey_fit.jpg"
+            "image_file": "grey_fit.jpg",
         },
         {
             "category": "upper_clothes",
@@ -171,10 +172,10 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Comfortable grey hoodie with kangaroo pocket",
                 "formality_level": 1,
                 "versatility_score": 7,
-                "care_instructions": "Machine wash warm"
+                "care_instructions": "Machine wash warm",
             },
             "is_favorite": False,
-            "image_file": "grey_fit.jpg"
+            "image_file": "grey_fit.jpg",
         },
         {
             "category": "upper_clothes",
@@ -190,10 +191,10 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Classic red and black plaid flannel shirt",
                 "formality_level": 3,
                 "versatility_score": 7,
-                "care_instructions": "Machine wash cold"
+                "care_instructions": "Machine wash cold",
             },
             "is_favorite": True,
-            "image_file": "flannel.jpg"
+            "image_file": "flannel.jpg",
         },
         {
             "category": "upper_clothes",
@@ -209,10 +210,10 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Classic white oxford button-down shirt",
                 "formality_level": 6,
                 "versatility_score": 9,
-                "care_instructions": "Dry clean or machine wash delicate"
+                "care_instructions": "Dry clean or machine wash delicate",
             },
             "is_favorite": True,
-            "image_file": "biz_casul.jpg"
+            "image_file": "biz_casul.jpg",
         },
         {
             "category": "upper_clothes",
@@ -228,12 +229,11 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Military-inspired khaki field jacket with multiple pockets",
                 "formality_level": 4,
                 "versatility_score": 8,
-                "care_instructions": "Machine wash cold"
+                "care_instructions": "Machine wash cold",
             },
             "is_favorite": False,
-            "image_file": "kango_fit.jpg"
+            "image_file": "kango_fit.jpg",
         },
-        
         # Pants
         {
             "category": "pants",
@@ -249,10 +249,10 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Classic dark wash slim fit jeans",
                 "formality_level": 3,
                 "versatility_score": 9,
-                "care_instructions": "Machine wash cold, inside out"
+                "care_instructions": "Machine wash cold, inside out",
             },
             "is_favorite": True,
-            "image_file": "grey_fit.jpg"
+            "image_file": "grey_fit.jpg",
         },
         {
             "category": "pants",
@@ -268,10 +268,10 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Tailored navy chino pants",
                 "formality_level": 5,
                 "versatility_score": 8,
-                "care_instructions": "Machine wash cold"
+                "care_instructions": "Machine wash cold",
             },
             "is_favorite": True,
-            "image_file": "biz_casul.jpg"
+            "image_file": "biz_casul.jpg",
         },
         {
             "category": "pants",
@@ -287,10 +287,10 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Comfortable black jogger pants with tapered fit",
                 "formality_level": 1,
                 "versatility_score": 6,
-                "care_instructions": "Machine wash cold"
+                "care_instructions": "Machine wash cold",
             },
             "is_favorite": False,
-            "image_file": "gym_fit.jpg"
+            "image_file": "gym_fit.jpg",
         },
         {
             "category": "pants",
@@ -306,12 +306,11 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Relaxed fit cargo pants with multiple pockets",
                 "formality_level": 2,
                 "versatility_score": 7,
-                "care_instructions": "Machine wash cold"
+                "care_instructions": "Machine wash cold",
             },
             "is_favorite": False,
-            "image_file": "kango_fit.jpg"
+            "image_file": "kango_fit.jpg",
         },
-        
         # Shoes
         {
             "category": "shoes",
@@ -327,10 +326,10 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Minimalist white leather low-top sneakers",
                 "formality_level": 4,
                 "versatility_score": 10,
-                "care_instructions": "Wipe clean with damp cloth"
+                "care_instructions": "Wipe clean with damp cloth",
             },
             "is_favorite": True,
-            "image_file": None
+            "image_file": None,
         },
         {
             "category": "shoes",
@@ -346,10 +345,10 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Classic brown suede Chelsea boots",
                 "formality_level": 5,
                 "versatility_score": 8,
-                "care_instructions": "Use suede brush and protector spray"
+                "care_instructions": "Use suede brush and protector spray",
             },
             "is_favorite": True,
-            "image_file": None
+            "image_file": None,
         },
         {
             "category": "shoes",
@@ -365,12 +364,11 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Lightweight black running shoes with cushioned sole",
                 "formality_level": 1,
                 "versatility_score": 5,
-                "care_instructions": "Spot clean only"
+                "care_instructions": "Spot clean only",
             },
             "is_favorite": False,
-            "image_file": "gym_fit.jpg"
+            "image_file": "gym_fit.jpg",
         },
-        
         # Accessories
         {
             "category": "accessories",
@@ -386,10 +384,10 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Clean dial minimalist watch with mesh strap",
                 "formality_level": 5,
                 "versatility_score": 9,
-                "care_instructions": "Wipe with soft cloth"
+                "care_instructions": "Wipe with soft cloth",
             },
             "is_favorite": True,
-            "image_file": None
+            "image_file": None,
         },
         {
             "category": "accessories",
@@ -405,10 +403,10 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Classic black leather belt with silver buckle",
                 "formality_level": 6,
                 "versatility_score": 8,
-                "care_instructions": "Condition leather periodically"
+                "care_instructions": "Condition leather periodically",
             },
             "is_favorite": False,
-            "image_file": None
+            "image_file": None,
         },
         {
             "category": "accessories",
@@ -424,17 +422,17 @@ def create_closet_items(user_id: str) -> list:
                 "description": "Classic black wayfarer style sunglasses",
                 "formality_level": 3,
                 "versatility_score": 9,
-                "care_instructions": "Store in case when not in use"
+                "care_instructions": "Store in case when not in use",
             },
             "is_favorite": True,
-            "image_file": None
-        }
+            "image_file": None,
+        },
     ]
-    
+
     conn = get_connection()
     cursor = conn.cursor()
     item_ids = []
-    
+
     try:
         for item in items:
             # Load image if available
@@ -442,8 +440,9 @@ def create_closet_items(user_id: str) -> list:
             if item.get("image_file"):
                 image_path = images_dir / item["image_file"]
                 image_data = load_image_as_bytes(image_path)
-            
-            cursor.execute("""
+
+            cursor.execute(
+                """
                 INSERT INTO closet_items (
                     user_id, category, subcategory, name, color, style, 
                     season, material, brand, size, semantic_data,
@@ -452,24 +451,33 @@ def create_closet_items(user_id: str) -> list:
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING item_id
-            """, (
-                user_id, item["category"], item.get("subcategory"), item["name"],
-                item["color"], item["style"], item["season"], item["material"],
-                item.get("brand"), item.get("size"), Json(item.get("semantic_data", {})),
-                item.get("is_favorite", False), image_data, image_data,
-                datetime.utcnow(), datetime.utcnow()
-            ))
-            
-            item_id = str(cursor.fetchone()['item_id'])
-            item_ids.append({
-                "id": item_id,
-                "name": item["name"],
-                "category": item["category"]
-            })
-        
+            """,
+                (
+                    user_id,
+                    item["category"],
+                    item.get("subcategory"),
+                    item["name"],
+                    item["color"],
+                    item["style"],
+                    item["season"],
+                    item["material"],
+                    item.get("brand"),
+                    item.get("size"),
+                    Json(item.get("semantic_data", {})),
+                    item.get("is_favorite", False),
+                    image_data,
+                    image_data,
+                    datetime.utcnow(),
+                    datetime.utcnow(),
+                ),
+            )
+
+            item_id = str(cursor.fetchone()["item_id"])
+            item_ids.append({"id": item_id, "name": item["name"], "category": item["category"]})
+
         conn.commit()
         print(f"   ✅ Created {len(item_ids)} closet items:")
-        
+
         # Group by category
         categories = {}
         for item in item_ids:
@@ -477,12 +485,12 @@ def create_closet_items(user_id: str) -> list:
             if cat not in categories:
                 categories[cat] = []
             categories[cat].append(item["name"])
-        
+
         for cat, names in categories.items():
             print(f"      {cat}: {len(names)} items")
-        
+
         return item_ids
-        
+
     except Exception as e:
         conn.rollback()
         print(f"   ❌ Error: {e}")
@@ -495,7 +503,7 @@ def create_closet_items(user_id: str) -> list:
 def create_outfits(user_id: str, items: list) -> list:
     """Create sample outfits from items"""
     print("\n👔 Creating outfits...")
-    
+
     # Group items by category
     items_by_category = {}
     for item in items:
@@ -503,7 +511,7 @@ def create_outfits(user_id: str, items: list) -> list:
         if cat not in items_by_category:
             items_by_category[cat] = []
         items_by_category[cat].append(item)
-    
+
     # Define outfit combinations
     outfit_definitions = [
         {
@@ -516,13 +524,9 @@ def create_outfits(user_id: str, items: list) -> list:
             "items": [
                 ("upper_clothes", "Red Flannel Shirt"),
                 ("pants", "Dark Blue Slim Jeans"),
-                ("shoes", "White Leather Sneakers")
+                ("shoes", "White Leather Sneakers"),
             ],
-            "context": {
-                "weather": "cool",
-                "formality": "casual",
-                "occasion": "work"
-            }
+            "context": {"weather": "cool", "formality": "casual", "occasion": "work"},
         },
         {
             "name": "Smart Casual Meeting",
@@ -534,13 +538,9 @@ def create_outfits(user_id: str, items: list) -> list:
             "items": [
                 ("upper_clothes", "White Oxford Shirt"),
                 ("pants", "Navy Chinos"),
-                ("shoes", "Brown Chelsea Boots")
+                ("shoes", "Brown Chelsea Boots"),
             ],
-            "context": {
-                "weather": "moderate",
-                "formality": "smart_casual",
-                "occasion": "business_meeting"
-            }
+            "context": {"weather": "moderate", "formality": "smart_casual", "occasion": "business_meeting"},
         },
         {
             "name": "Weekend Streetwear",
@@ -552,13 +552,9 @@ def create_outfits(user_id: str, items: list) -> list:
             "items": [
                 ("upper_clothes", "Grey Oversized Hoodie"),
                 ("pants", "Olive Cargo Pants"),
-                ("shoes", "White Leather Sneakers")
+                ("shoes", "White Leather Sneakers"),
             ],
-            "context": {
-                "weather": "cool",
-                "formality": "casual",
-                "occasion": "weekend_outing"
-            }
+            "context": {"weather": "cool", "formality": "casual", "occasion": "weekend_outing"},
         },
         {
             "name": "Gym Ready",
@@ -570,13 +566,9 @@ def create_outfits(user_id: str, items: list) -> list:
             "items": [
                 ("upper_clothes", "Black Graphic Tee"),
                 ("pants", "Black Jogger Pants"),
-                ("shoes", "Black Running Shoes")
+                ("shoes", "Black Running Shoes"),
             ],
-            "context": {
-                "weather": "any",
-                "formality": "athletic",
-                "occasion": "gym"
-            }
+            "context": {"weather": "any", "formality": "athletic", "occasion": "gym"},
         },
         {
             "name": "Classic Casual",
@@ -588,24 +580,21 @@ def create_outfits(user_id: str, items: list) -> list:
             "items": [
                 ("upper_clothes", "Black Graphic Tee"),
                 ("pants", "Dark Blue Slim Jeans"),
-                ("shoes", "White Leather Sneakers")
+                ("shoes", "White Leather Sneakers"),
             ],
-            "context": {
-                "weather": "moderate",
-                "formality": "casual",
-                "occasion": "everyday"
-            }
-        }
+            "context": {"weather": "moderate", "formality": "casual", "occasion": "everyday"},
+        },
     ]
-    
+
     conn = get_connection()
     cursor = conn.cursor()
     outfit_ids = []
-    
+
     try:
         for outfit_def in outfit_definitions:
             # Create outfit
-            cursor.execute("""
+            cursor.execute(
+                """
                 INSERT INTO outfits (
                     user_id, name, event, score, rating, reasoning,
                     season, context, is_generated, is_favorite,
@@ -613,16 +602,25 @@ def create_outfits(user_id: str, items: list) -> list:
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING outfit_id
-            """, (
-                user_id, outfit_def["name"], outfit_def["event"],
-                outfit_def["score"], outfit_def["rating"], outfit_def["reasoning"],
-                outfit_def["season"], Json(outfit_def["context"]),
-                True, outfit_def["score"] >= 8.5,
-                datetime.utcnow(), datetime.utcnow()
-            ))
-            
-            outfit_id = str(cursor.fetchone()['outfit_id'])
-            
+            """,
+                (
+                    user_id,
+                    outfit_def["name"],
+                    outfit_def["event"],
+                    outfit_def["score"],
+                    outfit_def["rating"],
+                    outfit_def["reasoning"],
+                    outfit_def["season"],
+                    Json(outfit_def["context"]),
+                    True,
+                    outfit_def["score"] >= 8.5,
+                    datetime.utcnow(),
+                    datetime.utcnow(),
+                ),
+            )
+
+            outfit_id = str(cursor.fetchone()["outfit_id"])
+
             # Add outfit items
             position = 0
             for cat, item_name in outfit_def["items"]:
@@ -632,27 +630,26 @@ def create_outfits(user_id: str, items: list) -> list:
                     if item["category"] == cat and item["name"] == item_name:
                         item_id = item["id"]
                         break
-                
+
                 if item_id:
-                    cursor.execute("""
+                    cursor.execute(
+                        """
                         INSERT INTO outfit_items (outfit_id, item_id, position)
                         VALUES (%s, %s, %s)
-                    """, (outfit_id, item_id, position))
+                    """,
+                        (outfit_id, item_id, position),
+                    )
                     position += 1
-            
-            outfit_ids.append({
-                "id": outfit_id,
-                "name": outfit_def["name"],
-                "score": outfit_def["score"]
-            })
-        
+
+            outfit_ids.append({"id": outfit_id, "name": outfit_def["name"], "score": outfit_def["score"]})
+
         conn.commit()
         print(f"   ✅ Created {len(outfit_ids)} outfits:")
         for outfit in outfit_ids:
             print(f"      - {outfit['name']} (score: {outfit['score']})")
-        
+
         return outfit_ids
-        
+
     except Exception as e:
         conn.rollback()
         print(f"   ❌ Error: {e}")
@@ -665,39 +662,42 @@ def create_outfits(user_id: str, items: list) -> list:
 def create_scheduled_outfits(user_id: str, outfits: list) -> int:
     """Create scheduled outfits for upcoming days"""
     print("\n📅 Creating scheduled outfits...")
-    
+
     conn = get_connection()
     cursor = conn.cursor()
     count = 0
-    
+
     try:
         today = date.today()
-        
+
         schedules = [
             {"days_ahead": 1, "occasion": "Team standup meeting"},
             {"days_ahead": 2, "occasion": "Client presentation"},
             {"days_ahead": 3, "occasion": "Coffee with friend"},
             {"days_ahead": 5, "occasion": "Weekend brunch"},
-            {"days_ahead": 7, "occasion": "Date night"}
+            {"days_ahead": 7, "occasion": "Date night"},
         ]
-        
+
         for i, schedule in enumerate(schedules):
             if i < len(outfits):
                 outfit_id = outfits[i % len(outfits)]["id"]
                 scheduled_date = today + timedelta(days=schedule["days_ahead"])
-                
-                cursor.execute("""
+
+                cursor.execute(
+                    """
                     INSERT INTO scheduled_outfits (
                         user_id, outfit_id, scheduled_date, occasion, created_at
                     )
                     VALUES (%s, %s, %s, %s, %s)
-                """, (user_id, outfit_id, scheduled_date, schedule["occasion"], datetime.utcnow()))
+                """,
+                    (user_id, outfit_id, scheduled_date, schedule["occasion"], datetime.utcnow()),
+                )
                 count += 1
-        
+
         conn.commit()
         print(f"   ✅ Scheduled {count} outfits for upcoming days")
         return count
-        
+
     except Exception as e:
         conn.rollback()
         print(f"   ❌ Error: {e}")
@@ -712,23 +712,23 @@ def print_summary(user_id: str):
     print("\n" + "=" * 60)
     print("📊 SEED DATA SUMMARY")
     print("=" * 60)
-    
+
     conn = get_connection()
     cursor = conn.cursor()
-    
+
     try:
         # Count items
         cursor.execute("SELECT COUNT(*) as count FROM closet_items WHERE user_id = %s", (user_id,))
-        items_count = cursor.fetchone()['count']
-        
+        items_count = cursor.fetchone()["count"]
+
         # Count outfits
         cursor.execute("SELECT COUNT(*) as count FROM outfits WHERE user_id = %s", (user_id,))
-        outfits_count = cursor.fetchone()['count']
-        
+        outfits_count = cursor.fetchone()["count"]
+
         # Count scheduled
         cursor.execute("SELECT COUNT(*) as count FROM scheduled_outfits WHERE user_id = %s", (user_id,))
-        scheduled_count = cursor.fetchone()['count']
-        
+        scheduled_count = cursor.fetchone()["count"]
+
         print(f"""
 Test User Credentials:
   📧 Email:    {TEST_USER_EMAIL}
@@ -741,7 +741,7 @@ Data Created:
 
 User ID: {user_id}
 """)
-        
+
     finally:
         cursor.close()
         conn.close()
@@ -752,32 +752,33 @@ def main():
     print("\n" + "=" * 60)
     print("🌱 MIRA DATABASE SEEDER")
     print("=" * 60)
-    
+
     try:
         # Step 1: Clear existing test data
         clear_test_data()
-        
+
         # Step 2: Create test user
         user_id = create_test_user()
-        
+
         # Step 3: Create closet items
         items = create_closet_items(user_id)
-        
+
         # Step 4: Create outfits
         outfits = create_outfits(user_id, items)
-        
+
         # Step 5: Create scheduled outfits
         create_scheduled_outfits(user_id, outfits)
-        
+
         # Print summary
         print_summary(user_id)
-        
+
         print("✅ Database seeding complete!")
         return 0
-        
+
     except Exception as e:
         print(f"\n❌ Seeding failed: {e}")
         import traceback
+
         traceback.print_exc()
         return 1
 

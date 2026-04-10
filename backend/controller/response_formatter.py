@@ -4,10 +4,10 @@ Converts method output data structures into conversational text.
 """
 
 import re
-from typing import Dict, List, Optional
 
 # Tune these thresholds without hunting through function bodies.
 RAPID_FIRE_THRESHOLD = 4  # ratings in 5 min before switching to tier 1
+
 
 def _pick(choices: list, seed_text: str) -> str:
     """Deterministically pick from choices using a hash of seed_text.
@@ -93,21 +93,37 @@ def select_reasoning_tier(
 # e.g. "static" alone matches "static photo, but outfit is clear" — bad.
 # "too dark to" or "cannot analyze" only appear when assessment is impossible.
 _UNRATABLE_SIGNALS = [
-    "can't analyze", "cannot analyze",
-    "can't assess", "cannot assess",
-    "can't make out", "cannot make out",
-    "can't evaluate", "cannot evaluate",
-    "can't see any", "cannot see any",
-    "can't determine", "cannot determine",
-    "impossible to assess", "impossible to analyze",
-    "impossible to determine", "impossible to evaluate",
-    "nothing can be", "nothing is visible",
-    "no visible clothing", "no visible outfit",
-    "no clothing visible", "no outfit visible",
-    "too pixelated to", "too blurry to", "too dark to",
-    "too poor to", "too distorted",
-    "unrecognizable", "indistinguishable",
-    "not possible to assess", "not possible to analyze",
+    "can't analyze",
+    "cannot analyze",
+    "can't assess",
+    "cannot assess",
+    "can't make out",
+    "cannot make out",
+    "can't evaluate",
+    "cannot evaluate",
+    "can't see any",
+    "cannot see any",
+    "can't determine",
+    "cannot determine",
+    "impossible to assess",
+    "impossible to analyze",
+    "impossible to determine",
+    "impossible to evaluate",
+    "nothing can be",
+    "nothing is visible",
+    "no visible clothing",
+    "no visible outfit",
+    "no clothing visible",
+    "no outfit visible",
+    "too pixelated to",
+    "too blurry to",
+    "too dark to",
+    "too poor to",
+    "too distorted",
+    "unrecognizable",
+    "indistinguishable",
+    "not possible to assess",
+    "not possible to analyze",
 ]
 
 
@@ -122,7 +138,7 @@ def _is_unratable(confidence_note: str) -> bool:
     return any(signal in lower for signal in _UNRATABLE_SIGNALS)
 
 
-def format_rating_response(score_result: Dict, tier: int = 2, analysis_mode: bool = False) -> str:
+def format_rating_response(score_result: dict, tier: int = 2, analysis_mode: bool = False) -> str:
     """
     Convert outfit rating data to conversational response with tier-based depth.
 
@@ -136,12 +152,12 @@ def format_rating_response(score_result: Dict, tier: int = 2, analysis_mode: boo
     Returns:
         Natural language response for TTS/chat
     """
-    score = score_result.get('score', 0)
-    verdict = score_result.get('verdict', '')
-    reasons = score_result.get('reasons', [])
-    teaching = score_result.get('teaching_moment')
-    fix = score_result.get('fix')
-    confidence_note = score_result.get('confidence_note')
+    score = score_result.get("score", 0)
+    verdict = score_result.get("verdict", "")
+    reasons = score_result.get("reasons", [])
+    teaching = score_result.get("teaching_moment")
+    fix = score_result.get("fix")
+    confidence_note = score_result.get("confidence_note")
     # Normalize string "null" → actual None (LLMs sometimes return the literal)
     if confidence_note and str(confidence_note).strip().lower() == "null":
         confidence_note = None
@@ -187,10 +203,10 @@ def format_rating_response(score_result: Dict, tier: int = 2, analysis_mode: boo
 
         negative_count = 0
         for r in reasons[:2]:
-            detail = r.get('detail', '') if isinstance(r, dict) else ''
+            detail = r.get("detail", "") if isinstance(r, dict) else ""
             if detail:
-                direction = r.get('direction', 'positive') if isinstance(r, dict) else 'positive'
-                if direction == 'positive':
+                direction = r.get("direction", "positive") if isinstance(r, dict) else "positive"
+                if direction == "positive":
                     parts.append(f"{pos_lead} {detail}")
                 else:
                     negative_count += 1
@@ -200,20 +216,20 @@ def format_rating_response(score_result: Dict, tier: int = 2, analysis_mode: boo
                         parts.append(f"Also: {detail}")
 
         if tier == 3 and teaching and isinstance(teaching, dict):
-            principle = teaching.get('principle', '')
+            principle = teaching.get("principle", "")
             if principle:
                 parts.append(f"The principle here: {principle}")
 
         if tier >= 2 and fix and isinstance(fix, dict):
-            suggestion = fix.get('suggestion', '')
+            suggestion = fix.get("suggestion", "")
             if suggestion:
                 parts.append(f"{fix_lead} {suggestion}")
 
         return " ".join(parts)
 
     # Fallback: old format (backward compat)
-    reasoning = score_result.get('reasoning', '').strip()
-    strengths = score_result.get('strengths', [])
+    reasoning = score_result.get("reasoning", "").strip()
+    strengths = score_result.get("strengths", [])
 
     if analysis_mode:
         response = ""
@@ -233,17 +249,17 @@ def format_rating_response(score_result: Dict, tier: int = 2, analysis_mode: boo
     return response.strip()
 
 
-def format_reasoning_for_api(score_result: Dict) -> Dict:
+def format_reasoning_for_api(score_result: dict) -> dict:
     """Return structured reasoning dict for API/mobile consumption."""
     return {
-        'score': score_result.get('score', 0),
-        'verdict': score_result.get('verdict', ''),
-        'reasons': score_result.get('reasons', []),
-        'teaching_moment': score_result.get('teaching_moment'),
-        'fix': score_result.get('fix'),
-        'reasoning': score_result.get('reasoning', ''),
-        'strengths': score_result.get('strengths', []),
-        'improvements': score_result.get('improvements', []),
+        "score": score_result.get("score", 0),
+        "verdict": score_result.get("verdict", ""),
+        "reasons": score_result.get("reasons", []),
+        "teaching_moment": score_result.get("teaching_moment"),
+        "fix": score_result.get("fix"),
+        "reasoning": score_result.get("reasoning", ""),
+        "strengths": score_result.get("strengths", []),
+        "improvements": score_result.get("improvements", []),
     }
 
 
@@ -255,16 +271,16 @@ def _get_verbosity_tier(generation_count: int) -> str:
     2.23 refinement work — good enough for TestFlight.
     """
     if generation_count <= 1:
-        return 'full'
+        return "full"
     elif generation_count <= 3:
-        return 'abbreviated'
+        return "abbreviated"
     else:
-        return 'minimal'
+        return "minimal"
 
 
 def format_outfit_generation_response(
-    outfit_result: Dict,
-    modality: str = 'text',
+    outfit_result: dict,
+    modality: str = "text",
     generation_count: int = 1,
 ) -> str:
     """
@@ -280,7 +296,7 @@ def format_outfit_generation_response(
     Returns:
         Natural language response describing the outfit
     """
-    items = outfit_result.get('items', [])
+    items = outfit_result.get("items", [])
 
     if not items:
         return "I need more to work with — try adding some items to your closet first."
@@ -288,24 +304,24 @@ def format_outfit_generation_response(
     # Build item descriptions using display_name (concise for voice)
     item_descriptions = []
     for item in items:
-        semantic = item.get('semantic_data', {})
+        semantic = item.get("semantic_data", {})
 
         # Use display_name for concise, natural conversation
-        display_name = semantic.get('display_name', '').strip()
+        display_name = semantic.get("display_name", "").strip()
         if display_name:
             item_descriptions.append(display_name)
         else:
             # Fallback: construct from color + base_type
-            color = semantic.get('color', '')
-            base_type = semantic.get('base_type', '')
+            color = semantic.get("color", "")
+            base_type = semantic.get("base_type", "")
             if color and base_type:
                 item_descriptions.append(f"{color} {base_type}")
             elif base_type:
                 item_descriptions.append(base_type)
             else:
                 # Last resort: use category + color
-                category = item.get('category', 'item').replace('_', ' ')
-                color = item.get('color', '').strip()
+                category = item.get("category", "item").replace("_", " ")
+                color = item.get("color", "").strip()
                 if color:
                     item_descriptions.append(f"{color} {category}")
                 else:
@@ -319,18 +335,18 @@ def format_outfit_generation_response(
     else:
         outfit_desc = ", ".join(item_descriptions[:-1]) + f", and {item_descriptions[-1]}"
 
-    match_quality = outfit_result.get('match_quality', 'good')
-    match_notes = outfit_result.get('match_notes', [])
+    match_quality = outfit_result.get("match_quality", "good")
+    match_notes = outfit_result.get("match_notes", [])
     verbosity = _get_verbosity_tier(generation_count)
 
     # Extract reasoning data (already LLM-generated by score_outfits_batch)
-    reasoning = outfit_result.get('reasoning', '').strip()
-    strengths = outfit_result.get('strengths', [])
+    reasoning = outfit_result.get("reasoning", "").strip()
+    strengths = outfit_result.get("strengths", [])
 
     # Build the "why" line from pipeline outputs
-    why_line = ''
+    why_line = ""
     if reasoning:
-        why_line = reasoning.rstrip('.')
+        why_line = reasoning.rstrip(".")
     elif strengths:
         why_line = f"This works because {strengths[0].lower()}"
         if len(strengths) > 1:
@@ -338,28 +354,30 @@ def format_outfit_generation_response(
 
     # Voice: 1 sentence max — split on sentence boundaries (period followed by
     # space + uppercase letter) to avoid splitting on abbreviations like "U.S. based"
-    if modality == 'voice' and why_line:
-        _sentence_break = re.search(r'\. [A-Z]', why_line)
+    if modality == "voice" and why_line:
+        _sentence_break = re.search(r"\. [A-Z]", why_line)
         if _sentence_break:
-            why_line = why_line[:_sentence_break.start()]
+            why_line = why_line[: _sentence_break.start()]
 
     # Apply verbosity model
-    if verbosity == 'minimal':
+    if verbosity == "minimal":
         response = outfit_desc + "."
-    elif verbosity == 'abbreviated':
+    elif verbosity == "abbreviated":
         if why_line:
-            first_point = why_line.split('.')[0]
+            first_point = why_line.split(".")[0]
             response = f"{first_point}. {outfit_desc}."
         else:
             response = f"Here's another take: {outfit_desc}."
     else:
         # Full verbosity — first outfit in session, lead with WHY
-        if match_quality == 'poor':
+        if match_quality == "poor":
             if why_line:
                 response = f"Your closet's a bit thin for this, but {why_line}. {outfit_desc}."
             else:
-                response = f"Your closet's a bit thin for that request, but here's what I'd pull together: {outfit_desc}."
-        elif match_quality == 'partial' and 'color' in match_notes:
+                response = (
+                    f"Your closet's a bit thin for that request, but here's what I'd pull together: {outfit_desc}."
+                )
+        elif match_quality == "partial" and "color" in match_notes:
             if why_line:
                 response = f"I don't have that exact color, but {why_line}. {outfit_desc}."
             else:
@@ -371,24 +389,24 @@ def format_outfit_generation_response(
                 response = f"Here's what I'd put together: {outfit_desc}."
 
     # Anchor naming — only on full verbosity (first outfit in session)
-    if verbosity == 'full':
-        anchor_data = outfit_result.get('anchor_used')
-        auto_anchor = outfit_result.get('auto_anchor', False)
+    if verbosity == "full":
+        anchor_data = outfit_result.get("anchor_used")
+        auto_anchor = outfit_result.get("auto_anchor", False)
 
         if anchor_data and isinstance(anchor_data, dict):
-            anchor_category = anchor_data.get('category', '')
-            anchor_item_id = anchor_data.get('item_id')
+            anchor_category = anchor_data.get("category", "")
+            anchor_item_id = anchor_data.get("item_id")
 
             # Try to find the anchor's display name from outfit items
-            anchor_name = ''
+            anchor_name = ""
             if anchor_item_id:
                 for item in items:
-                    if item.get('item_id') == anchor_item_id or str(item.get('item_id', '')) == str(anchor_item_id):
-                        sem = item.get('semantic_data', {})
-                        anchor_name = sem.get('display_name', '').strip()
+                    if item.get("item_id") == anchor_item_id or str(item.get("item_id", "")) == str(anchor_item_id):
+                        sem = item.get("semantic_data", {})
+                        anchor_name = sem.get("display_name", "").strip()
                         if not anchor_name:
-                            color = sem.get('color', '')
-                            base_type = sem.get('base_type', anchor_category)
+                            color = sem.get("color", "")
+                            base_type = sem.get("base_type", anchor_category)
                             anchor_name = f"{color} {base_type}".strip() if color else base_type
                         break
             if not anchor_name:
@@ -396,22 +414,22 @@ def format_outfit_generation_response(
 
             if anchor_name:
                 if auto_anchor:
-                    anchor_reason_raw = outfit_result.get('anchor_reason', '')
+                    anchor_reason_raw = outfit_result.get("anchor_reason", "")
                     # Map internal anchor reasons to human-readable text
                     _ANCHOR_REASON_MAP = {
-                        'professional_setting': 'it sets the right tone for a professional setting',
-                        'formal_occasion': 'it anchors the formality you need',
-                        'evening_event': 'it sets the mood for the evening',
-                        'evening_dining': 'it sets the right tone for dinner',
+                        "professional_setting": "it sets the right tone for a professional setting",
+                        "formal_occasion": "it anchors the formality you need",
+                        "evening_event": "it sets the mood for the evening",
+                        "evening_dining": "it sets the right tone for dinner",
                     }
                     # Handle compound keys like "social_occasion:party" → "it's a great starting point for a party"
-                    if ':' in anchor_reason_raw:
-                        _occasion = anchor_reason_raw.split(':')[-1]
+                    if ":" in anchor_reason_raw:
+                        _occasion = anchor_reason_raw.split(":")[-1]
                         anchor_reason_text = f"it's a great starting point for {_occasion}"
                     else:
                         anchor_reason_text = _ANCHOR_REASON_MAP.get(
                             anchor_reason_raw,
-                            'it anchors the look' if anchor_reason_raw else '',
+                            "it anchors the look" if anchor_reason_raw else "",
                         )
                     if anchor_reason_text:
                         anchor_line = f" I started with the {anchor_name} — {anchor_reason_text}."
@@ -420,68 +438,68 @@ def format_outfit_generation_response(
                 else:
                     anchor_line = f" You wanted to build around the {anchor_name}, so that anchors everything here."
 
-                response = response.rstrip('.') + '.' + anchor_line
+                response = response.rstrip(".") + "." + anchor_line
 
     return response.strip()
 
 
-def format_complementary_response(suggestions_result: Dict) -> str:
+def format_complementary_response(suggestions_result: dict) -> str:
     """
     Convert complementary items data to conversational response.
-    
+
     Args:
         suggestions_result: Output from suggest_complementary_items()
             {
                 'seed_item': Dict,
                 'suggestions': List[Dict]
             }
-    
+
     Returns:
         Natural language response listing suggestions
-        
+
     Example:
         Input: {'suggestions': [{'category': 'pants', 'semantic_data': {'semantics': {'primary_color': 'black'}}}]}
         Output: "For matching items, I'd suggest these black pants..."
     """
-    suggestions = suggestions_result.get('suggestions', [])
-    seed_item = suggestions_result.get('seed_item')
-    
+    suggestions = suggestions_result.get("suggestions", [])
+    seed_item = suggestions_result.get("seed_item")
+
     if not suggestions:
         # Get natural name for seed item (handle None case)
         if seed_item is None:
             return "I couldn't find that item in your closet. Try describing it differently!"
-        seed_semantic = seed_item.get('semantic_data', {})
-        seed_desc = seed_semantic.get('description', '').strip()
+        seed_semantic = seed_item.get("semantic_data", {})
+        seed_desc = seed_semantic.get("description", "").strip()
         if not seed_desc:
-            seed_desc = seed_semantic.get('display_name') or seed_item.get('category', 'item').replace('_', ' ')
+            seed_desc = seed_semantic.get("display_name") or seed_item.get("category", "item").replace("_", " ")
         return f"I couldn't find any items that match your {seed_desc}. Try adding more items to your closet!"
-    
+
     # Build suggestions list using display_name (concise)
     suggestion_descriptions = []
     for item in suggestions[:3]:  # Max 3 suggestions
-        semantic = item.get('semantic_data', {})
-        
+        semantic = item.get("semantic_data", {})
+
         # Use display_name for concise suggestions
-        display_name = semantic.get('display_name', '').strip()
+        display_name = semantic.get("display_name", "").strip()
         if display_name:
             suggestion_descriptions.append(display_name)
         else:
             # Fallback: color + base_type
-            color = semantic.get('color') or item.get('color', '')
-            base_type = semantic.get('base_type', '')
+            color = semantic.get("color") or item.get("color", "")
+            base_type = semantic.get("base_type", "")
             if color and base_type:
                 suggestion_descriptions.append(f"{color} {base_type}")
             elif base_type:
                 suggestion_descriptions.append(base_type)
             else:
                 # Last resort: category + color
-                category = item.get('category', 'item').replace('_', ' ')
-                color_val = item.get('color', '').strip()
+                category = item.get("category", "item").replace("_", " ")
+                color_val = item.get("color", "").strip()
                 if color_val:
                     suggestion_descriptions.append(f"{color_val} {category}")
                 else:
                     suggestion_descriptions.append(category)
-    
+
     # Build response
     if len(suggestion_descriptions) == 1:
         response = f"I'd suggest {suggestion_descriptions[0]}."
@@ -489,136 +507,136 @@ def format_complementary_response(suggestions_result: Dict) -> str:
         response = f"I'd suggest {suggestion_descriptions[0]} or {suggestion_descriptions[1]}."
     else:
         response = f"I'd suggest {', '.join(suggestion_descriptions[:-1])}, or {suggestion_descriptions[-1]}."
-    
+
     return response
 
 
-def format_closet_action_response(action: str, success: bool, item_data: Optional[Dict] = None) -> str:
+def format_closet_action_response(action: str, success: bool, item_data: dict | None = None) -> str:
     """
     Convert closet action result to conversational response.
-    
+
     Args:
         action: 'add' or 'remove'
         success: Whether action succeeded
         item_data: Optional item details
-    
+
     Returns:
         Natural language confirmation or error
-        
+
     Example:
         Input: ('add', True, {'category': 'top', 'semantic_data': {'semantics': {'primary_color': 'grey'}}})
         Output: "I've added that grey upper clothes to your closet!"
     """
     if not success:
-        if action == 'add':
+        if action == "add":
             return "I had trouble adding that to your closet. Can you try again?"
         else:
             return "I had trouble removing that from your closet. Can you try again?"
-    
+
     # Success messages
-    if action == 'add':
-        if item_data and 'items_added' in item_data:
+    if action == "add":
+        if item_data and "items_added" in item_data:
             # New format: multiple items
-            count = item_data['items_added']
-            items = item_data.get('items', [])
-            
+            count = item_data["items_added"]
+            items = item_data.get("items", [])
+
             if count == 1 and items:
                 item = items[0]
-                semantic = item.get('semantic_data', {})
+                semantic = item.get("semantic_data", {})
                 # Try display_name first
-                item_name = semantic.get('display_name')
+                item_name = semantic.get("display_name")
                 if not item_name:
                     # Fallback
-                    color = semantic.get('color', '')
-                    base_type = semantic.get('base_type', '')
+                    color = semantic.get("color", "")
+                    base_type = semantic.get("base_type", "")
                     if color and base_type:
                         item_name = f"{color} {base_type}"
                     elif base_type:
                         item_name = base_type
                     else:
-                        item_name = item.get('category', 'item').replace('_', ' ')
+                        item_name = item.get("category", "item").replace("_", " ")
                 return f"I've added that {item_name} to your closet!"
             elif count > 1:
                 # Multiple items - show first item name
                 first_item = items[0]
-                first_semantic = first_item.get('semantic_data', {})
-                first_name = first_semantic.get('display_name') or first_item.get('category', 'item').replace('_', ' ')
+                first_semantic = first_item.get("semantic_data", {})
+                first_name = first_semantic.get("display_name") or first_item.get("category", "item").replace("_", " ")
                 return f"I've added {count} items to your closet, including that {first_name}!"
             else:
                 return "I've added that to your closet!"
         elif item_data:
             # Single item
-            semantic = item_data.get('semantic_data', {})
-            item_name = semantic.get('display_name')
+            semantic = item_data.get("semantic_data", {})
+            item_name = semantic.get("display_name")
             if not item_name:
-                color = semantic.get('color', '')
-                base_type = semantic.get('base_type', '')
+                color = semantic.get("color", "")
+                base_type = semantic.get("base_type", "")
                 if color and base_type:
                     item_name = f"{color} {base_type}"
                 elif base_type:
                     item_name = base_type
                 else:
-                    item_name = item_data.get('category', 'item').replace('_', ' ')
+                    item_name = item_data.get("category", "item").replace("_", " ")
             return f"I've added that {item_name} to your closet!"
         else:
             return "I've added that to your closet!"
-    
-    elif action == 'remove':
+
+    elif action == "remove":
         if item_data:
-            semantic = item_data.get('semantic_data', {})
-            item_name = semantic.get('display_name') or item_data.get('category', 'item').replace('_', ' ')
+            semantic = item_data.get("semantic_data", {})
+            item_name = semantic.get("display_name") or item_data.get("category", "item").replace("_", " ")
             return f"I've removed that {item_name} from your closet."
         else:
             return "I've removed that from your closet."
-    
+
     return "Done!"
 
 
-def format_item_info_response(item_data: Dict) -> str:
+def format_item_info_response(item_data: dict) -> str:
     """Convert item data to a natural-language info summary."""
-    semantic = item_data.get('semantic_data', {}) or {}
-    display_name = semantic.get('display_name') or item_data.get('name', 'item')
+    semantic = item_data.get("semantic_data", {}) or {}
+    display_name = semantic.get("display_name") or item_data.get("name", "item")
 
     parts = [f"Here's what I know about your {display_name}:"]
     details = []
 
-    category = item_data.get('category', '').replace('_', ' ')
+    category = item_data.get("category", "").replace("_", " ")
     if category:
         details.append(f"Category: {category}")
 
-    color = item_data.get('color', '') or semantic.get('color', '')
+    color = item_data.get("color", "") or semantic.get("color", "")
     if color:
         details.append(f"Color: {color}")
 
-    style = item_data.get('style', '')
+    style = item_data.get("style", "")
     if style:
         details.append(f"Style: {style}")
 
-    material = semantic.get('material', '')
+    material = semantic.get("material", "")
     if material:
         details.append(f"Material: {material}")
 
-    brand = item_data.get('brand', '')
+    brand = item_data.get("brand", "")
     if brand:
         details.append(f"Brand: {brand}")
 
-    wear_count = item_data.get('wear_count') or 0
+    wear_count = item_data.get("wear_count") or 0
     if wear_count > 0:
         details.append(f"Worn {wear_count} time{'s' if wear_count != 1 else ''}")
 
-    if item_data.get('is_favorite'):
+    if item_data.get("is_favorite"):
         details.append("Marked as favorite")
 
     if details:
-        parts.append('\n'.join(f"  \u2022 {d}" for d in details))
+        parts.append("\n".join(f"  \u2022 {d}" for d in details))
 
-    return '\n'.join(parts)
+    return "\n".join(parts)
 
 
-def format_error_response(error_type: str, context: Optional[Dict] = None) -> str:
+def format_error_response(error_type: str, context: dict | None = None) -> str:
     """
     Convert error types to friendly user messages with actionable guidance.
-    
+
     Args:
         error_type: Type of error
             - 'no_frame': No camera frame available
@@ -628,53 +646,53 @@ def format_error_response(error_type: str, context: Optional[Dict] = None) -> st
             - 'api_error': External API failure
             - 'unknown': Generic error
         context: Optional context for error message
-    
+
     Returns:
         Friendly error message with guidance on how to fix
     """
     error_messages = {
-        'no_frame': "I can't see you right now. Can you step in front of the camera and make sure it's turned on?",
-        'stale_frame': "That image is a bit old. Can you show me your outfit again? Make sure you're in good lighting.",
-        'no_items': "Your closet is empty! To get started, show me an item you're wearing or holding, and I'll add it for you.",
-        'item_not_found': "I couldn't find that item in your closet. Try describing it with color and type, like 'grey hoodie' or 'black jeans'.",
-        'no_seed_item': "I need to know which item you're asking about. Try saying something like 'show me pants that match my grey hoodie'.",
-        'api_error': "I'm having a temporary hiccup. Can you try that again in a moment?",
-        'database_error': "I'm having trouble accessing your closet right now. Please try again in a moment.",
-        'cv_error': "I'm having trouble seeing the clothing clearly. Can you try:\n• Better lighting\n• Holding the item closer to the camera\n• Making sure the whole item is visible",
-        'detection_failed': "I couldn't detect the clothing item. Try:\n• Better lighting (avoid shadows)\n• Hold the item flat and fully visible\n• Move closer to the camera\n• Make sure the background is clear",
-        'save_failed': "I detected the items but had trouble saving them. Please try again.",
-        'unknown': "Something unexpected happened. Can you try that again?"
+        "no_frame": "I can't see you right now. Can you step in front of the camera and make sure it's turned on?",
+        "stale_frame": "That image is a bit old. Can you show me your outfit again? Make sure you're in good lighting.",
+        "no_items": "Your closet is empty! To get started, show me an item you're wearing or holding, and I'll add it for you.",
+        "item_not_found": "I couldn't find that item in your closet. Try describing it with color and type, like 'grey hoodie' or 'black jeans'.",
+        "no_seed_item": "I need to know which item you're asking about. Try saying something like 'show me pants that match my grey hoodie'.",
+        "api_error": "I'm having a temporary hiccup. Can you try that again in a moment?",
+        "database_error": "I'm having trouble accessing your closet right now. Please try again in a moment.",
+        "cv_error": "I'm having trouble seeing the clothing clearly. Can you try:\n• Better lighting\n• Holding the item closer to the camera\n• Making sure the whole item is visible",
+        "detection_failed": "I couldn't detect the clothing item. Try:\n• Better lighting (avoid shadows)\n• Hold the item flat and fully visible\n• Move closer to the camera\n• Make sure the background is clear",
+        "save_failed": "I detected the items but had trouble saving them. Please try again.",
+        "unknown": "Something unexpected happened. Can you try that again?",
     }
-    
-    message = error_messages.get(error_type, error_messages['unknown'])
-    
+
+    message = error_messages.get(error_type, error_messages["unknown"])
+
     # Add specific context if provided
-    if context and 'detail' in context:
+    if context and "detail" in context:
         message += f"\n\nTechnical note: {context['detail']}"
-    
+
     return message
 
 
 def format_general_chat_response(chat_type: str) -> str:
     """
     Generate responses for general chat (greetings, thanks, etc.)
-    
+
     Args:
         chat_type: Type of chat
             - 'greeting': Hello, hi, hey
             - 'thanks': Thank you, thanks
             - 'goodbye': Bye, see you
             - 'confirmation': Yes, okay, sure
-    
+
     Returns:
         Friendly response
     """
     responses = {
-        'greeting': "Hey! I'm Eura, your personal stylist. What are we working on today?",
-        'thanks': "Anytime! I'm here when you need me.",
-        'goodbye': "See you! Your closet's not going anywhere.",
-        'confirmation': "Got it — what's next?",
-        'unknown': "I'm all about style — tell me what you're working with and I'll help."
+        "greeting": "Hey! I'm Eura, your personal stylist. What are we working on today?",
+        "thanks": "Anytime! I'm here when you need me.",
+        "goodbye": "See you! Your closet's not going anywhere.",
+        "confirmation": "Got it — what's next?",
+        "unknown": "I'm all about style — tell me what you're working with and I'll help.",
     }
-    
-    return responses.get(chat_type, responses['unknown'])
+
+    return responses.get(chat_type, responses["unknown"])

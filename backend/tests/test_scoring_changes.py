@@ -12,19 +12,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import pytest
 from methods.generation import (
-    score_outfit_against_targets,
-    FORMAL_OCCASIONS,
-    ACCENT_INCLUSION_FLOOR,
     ACCENT_DIP_TOLERANCE,
+    ACCENT_INCLUSION_FLOOR,
+    FORMAL_OCCASIONS,
+    score_outfit_against_targets,
 )
-
 
 # ── Helpers ──────────────────────────────────────────────────────────────
 
-def _make_item(category="top", layer_position="base", color="black",
-               formality=5, gender="unisex", **overrides):
+
+def _make_item(category="top", layer_position="base", color="black", formality=5, gender="unisex", **overrides):
     """Build a minimal item dict for scoring tests."""
     item = {
         "item_id": overrides.pop("item_id", f"test-{category}-{layer_position}"),
@@ -57,25 +55,19 @@ def _base_targets(**overrides):
 
 # ── Palette merge tests ─────────────────────────────────────────────────
 
+
 class TestPaletteMerge:
     """Tests for the user color preferences merge into target_palette."""
 
     def test_non_string_colors_skipped(self):
         """Non-string values in color_preferences should not crash .lower()."""
         # Simulate malformed profile data
-        user_profile = {
-            "color_preferences": {
-                "best_colors": ["navy", 42, None, "", "burgundy", True]
-            }
-        }
+        user_profile = {"color_preferences": {"best_colors": ["navy", 42, None, "", "burgundy", True]}}
         targets = _base_targets(target_palette=["black", "white", "grey"])
 
         # Import the merge logic path — we call it indirectly through score flow
         # But the merge happens in create_outfit, not in scoring. Test the logic directly.
-        _user_colors = (
-            (user_profile.get("color_preferences") or {}).get("best_colors")
-            or []
-        )
+        _user_colors = (user_profile.get("color_preferences") or {}).get("best_colors") or []
         _llm_palette = targets["target_palette"]
         _merged = []
         _seen = set()
@@ -152,6 +144,7 @@ class TestPaletteMerge:
 
 
 # ── Completeness multiplier tests ────────────────────────────────────────
+
 
 class TestCompleteness:
     """Tests for the completeness penalty in score_outfit_against_targets."""
@@ -237,6 +230,7 @@ class TestCompleteness:
 
 # ── Layer-aware coherence tests ──────────────────────────────────────────
 
+
 class TestLayerCoherence:
     """Tests for the layer-aware top collision handling."""
 
@@ -283,8 +277,7 @@ class TestLayerCoherence:
         items = [
             _make_item("top", "base", formality=5, item_id="tee"),
             # Flannel flexed from base→mid, annotated with _flex_from
-            _make_item("top", "base", formality=5, item_id="flannel",
-                       _flex_from="base"),
+            _make_item("top", "base", formality=5, item_id="flannel", _flex_from="base"),
             _make_item("pants", "bottom", formality=5),
             _make_item("shoes", "feet", formality=5),
         ]
@@ -297,25 +290,42 @@ class TestLayerCoherence:
 
 # ── Focal point bonus tests ─────────────────────────────────────────────
 
+
 class TestFocalPoint:
     """Tests for the statement piece / focal point coherence bonus."""
 
     def test_one_statement_piece_gets_bonus(self):
         """Exactly one bold item should boost coherence by +0.05."""
         items = [
-            _make_item("top", "base", formality=5, item_id="plain-tee",
-                       dimensional_boldness={"color": 0.1, "pattern": 0.1,
-                                             "silhouette": 0.1, "material": 0.1}),
-            _make_item("pants", "bottom", formality=5, item_id="pants",
-                       dimensional_boldness={"color": 0.1, "pattern": 0.1,
-                                             "silhouette": 0.1, "material": 0.1}),
-            _make_item("shoes", "feet", formality=5, item_id="shoes",
-                       dimensional_boldness={"color": 0.1, "pattern": 0.1,
-                                             "silhouette": 0.1, "material": 0.1}),
+            _make_item(
+                "top",
+                "base",
+                formality=5,
+                item_id="plain-tee",
+                dimensional_boldness={"color": 0.1, "pattern": 0.1, "silhouette": 0.1, "material": 0.1},
+            ),
+            _make_item(
+                "pants",
+                "bottom",
+                formality=5,
+                item_id="pants",
+                dimensional_boldness={"color": 0.1, "pattern": 0.1, "silhouette": 0.1, "material": 0.1},
+            ),
+            _make_item(
+                "shoes",
+                "feet",
+                formality=5,
+                item_id="shoes",
+                dimensional_boldness={"color": 0.1, "pattern": 0.1, "silhouette": 0.1, "material": 0.1},
+            ),
             # Statement piece: all bold dimensions high
-            _make_item("jacket", "outer", formality=5, item_id="statement",
-                       dimensional_boldness={"color": 0.9, "pattern": 0.8,
-                                             "silhouette": 0.7, "material": 0.6}),
+            _make_item(
+                "jacket",
+                "outer",
+                formality=5,
+                item_id="statement",
+                dimensional_boldness={"color": 0.9, "pattern": 0.8, "silhouette": 0.7, "material": 0.6},
+            ),
         ]
         targets = _base_targets()
         result = score_outfit_against_targets(items, targets)
@@ -325,15 +335,27 @@ class TestFocalPoint:
     def test_zero_statement_pieces_no_bonus(self):
         """No bold items = no bonus (but also no penalty)."""
         items = [
-            _make_item("top", "base", formality=5, item_id="tee",
-                       dimensional_boldness={"color": 0.1, "pattern": 0.1,
-                                             "silhouette": 0.1, "material": 0.1}),
-            _make_item("pants", "bottom", formality=5, item_id="pants",
-                       dimensional_boldness={"color": 0.1, "pattern": 0.1,
-                                             "silhouette": 0.1, "material": 0.1}),
-            _make_item("shoes", "feet", formality=5, item_id="shoes",
-                       dimensional_boldness={"color": 0.1, "pattern": 0.1,
-                                             "silhouette": 0.1, "material": 0.1}),
+            _make_item(
+                "top",
+                "base",
+                formality=5,
+                item_id="tee",
+                dimensional_boldness={"color": 0.1, "pattern": 0.1, "silhouette": 0.1, "material": 0.1},
+            ),
+            _make_item(
+                "pants",
+                "bottom",
+                formality=5,
+                item_id="pants",
+                dimensional_boldness={"color": 0.1, "pattern": 0.1, "silhouette": 0.1, "material": 0.1},
+            ),
+            _make_item(
+                "shoes",
+                "feet",
+                formality=5,
+                item_id="shoes",
+                dimensional_boldness={"color": 0.1, "pattern": 0.1, "silhouette": 0.1, "material": 0.1},
+            ),
         ]
         targets = _base_targets()
         result = score_outfit_against_targets(items, targets)
@@ -342,6 +364,7 @@ class TestFocalPoint:
 
 
 # ── Composite floor swap tests ───────────────────────────────────────────
+
 
 class TestCompositeFloor:
     """Tests for the composite floor constant and swap metadata."""

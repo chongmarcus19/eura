@@ -1,27 +1,27 @@
-import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, Alert, ActivityIndicator, Platform } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
-import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import Animated, { FadeInRight, FadeOutLeft, FadeIn } from 'react-native-reanimated';
-import { ChevronLeft } from 'lucide-react-native';
-import { GoogleSignin } from '@react-native-google-signin/google-signin';
-import * as AppleAuthentication from 'expo-apple-authentication';
-import { Button } from '../components/ui/Button';
-import { Input } from '../components/ui/Input';
-import { MiraOrb } from '../components/MiraOrb';
-import { RootStackParamList } from '../types/navigation';
-import { useAuth } from '../contexts/AuthContext';
-import { authService } from '../services/api/auth.service';
-import { onboardingService } from '../services/api/onboarding.service';
-import { ColorPaletteStep } from '../components/onboarding/ColorPaletteStep';
-import { StyleStep } from '../components/onboarding/StyleStep';
-import { PinterestStep } from '../components/onboarding/PinterestStep';
-import type { ColorAnalysisResponse } from '../services/api/types';
-import { useTheme } from '../theme/ThemeContext';
-import { setPreGeneratedOutfit, generateBridgeOutfit } from '../services/api/bridge.service';
+import React, { useState } from "react";
+import { View, Text, TouchableOpacity, Alert, ActivityIndicator, Platform } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useNavigation } from "@react-navigation/native";
+import { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import Animated, { FadeInRight, FadeOutLeft, FadeIn } from "react-native-reanimated";
+import { ChevronLeft } from "lucide-react-native";
+import { GoogleSignin } from "@react-native-google-signin/google-signin";
+import * as AppleAuthentication from "expo-apple-authentication";
+import { Button } from "../components/ui/Button";
+import { Input } from "../components/ui/Input";
+import { MiraOrb } from "../components/MiraOrb";
+import { RootStackParamList } from "../types/navigation";
+import { useAuth } from "../contexts/AuthContext";
+import { authService } from "../services/api/auth.service";
+import { onboardingService } from "../services/api/onboarding.service";
+import { ColorPaletteStep } from "../components/onboarding/ColorPaletteStep";
+import { StyleStep } from "../components/onboarding/StyleStep";
+import { PinterestStep } from "../components/onboarding/PinterestStep";
+import type { ColorAnalysisResponse } from "../services/api/types";
+import { useTheme } from "../theme/ThemeContext";
+import { setPreGeneratedOutfit, generateBridgeOutfit } from "../services/api/bridge.service";
 
-type OnboardingNavigationProp = NativeStackNavigationProp<RootStackParamList, 'Onboarding'>;
+type OnboardingNavigationProp = NativeStackNavigationProp<RootStackParamList, "Onboarding">;
 
 /**
  * 3-step onboarding flow:
@@ -32,18 +32,26 @@ type OnboardingNavigationProp = NativeStackNavigationProp<RootStackParamList, 'O
  */
 export function OnboardingScreen() {
   const navigation = useNavigation<OnboardingNavigationProp>();
-  const { login, register, signInWithGoogle, signInWithApple, isLoading: authLoading, isAuthenticated, setHasCompletedOnboarding } = useAuth();
+  const {
+    login,
+    register,
+    signInWithGoogle,
+    signInWithApple,
+    isLoading: authLoading,
+    isAuthenticated,
+    setHasCompletedOnboarding,
+  } = useAuth();
   const { colors } = useTheme();
 
   // Auth state
-  const [authMode, setAuthMode] = useState<'welcome' | 'login' | 'register'>('welcome');
-  const [authEmail, setAuthEmail] = useState('');
-  const [authPassword, setAuthPassword] = useState('');
-  const [authName, setAuthName] = useState('');
+  const [authMode, setAuthMode] = useState<"welcome" | "login" | "register">("welcome");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authName, setAuthName] = useState("");
 
   // Onboarding step: 0 = welcome/auth, 1 = color palette, 2 = style, 3 = pinterest
   // If already authenticated (e.g. debug mode), skip straight to step 1
-  const [currentStep, setCurrentStep] = useState(() => isAuthenticated ? 1 : 0);
+  const [currentStep, setCurrentStep] = useState(() => (isAuthenticated ? 1 : 0));
   const totalOnboardingSteps = 3; // Steps 1, 2, and 3
 
   // Bridge: store color palette from analysis for pre-generation + nav params
@@ -72,7 +80,7 @@ export function OnboardingScreen() {
     }
     if (selectedGender) bridgeParams.gender = selectedGender;
     if (selectedAesthetics.length > 0) bridgeParams.aestheticPicks = selectedAesthetics;
-    navigation.replace('Main', { screen: 'Live', params: bridgeParams });
+    navigation.replace("Main", { screen: "Live", params: bridgeParams });
 
     // Sync server in background with retry (best-effort)
     (async () => {
@@ -81,10 +89,10 @@ export function OnboardingScreen() {
           await onboardingService.completeOnboarding();
           return;
         } catch (err) {
-          if (attempt < 3) await new Promise(r => setTimeout(r, 1000 * attempt));
+          if (attempt < 3) await new Promise((r) => setTimeout(r, 1000 * attempt));
         }
       }
-      console.warn('Onboarding server sync failed after 3 attempts — will retry on next launch');
+      console.warn("Onboarding server sync failed after 3 attempts — will retry on next launch");
     })();
   };
 
@@ -92,21 +100,24 @@ export function OnboardingScreen() {
   const [forgotLoading, setForgotLoading] = useState(false);
   const handleForgotPassword = async () => {
     if (!authEmail.trim()) {
-      Alert.alert('Enter your email', 'Please enter your email address first, then tap Forgot Password.');
+      Alert.alert(
+        "Enter your email",
+        "Please enter your email address first, then tap Forgot Password.",
+      );
       return;
     }
     if (forgotLoading) return;
     setForgotLoading(true);
     await authService.forgotPassword(authEmail.trim()).catch(() => {});
     setForgotLoading(false);
-    Alert.alert('Check your email', `Reset link sent to ${authEmail.trim()}`);
+    Alert.alert("Check your email", `Reset link sent to ${authEmail.trim()}`);
   };
 
   // --- Auth handlers ---
 
   const handleLogin = async () => {
     if (!authEmail || !authPassword) {
-      Alert.alert('Error', 'Please enter email and password');
+      Alert.alert("Error", "Please enter email and password");
       return;
     }
     try {
@@ -116,7 +127,7 @@ export function OnboardingScreen() {
         const status = await onboardingService.getOnboardingStatus();
         if (status.onboarding_completed) {
           await setHasCompletedOnboarding(true);
-          navigation.replace('Main', { screen: 'Live' });
+          navigation.replace("Main", { screen: "Live" });
           return;
         }
       } catch {
@@ -124,20 +135,20 @@ export function OnboardingScreen() {
       }
       setCurrentStep(1); // Proceed to color palette step
     } catch (err: any) {
-      Alert.alert('Login Failed', err.message || 'Invalid credentials');
+      Alert.alert("Login Failed", err.message || "Invalid credentials");
     }
   };
 
   const handleRegister = async () => {
     if (!authEmail || !authPassword || !authName) {
-      Alert.alert('Error', 'Please fill in all fields');
+      Alert.alert("Error", "Please fill in all fields");
       return;
     }
     try {
       await register({ email: authEmail, password: authPassword, name: authName });
       setCurrentStep(1); // New users always enter onboarding
     } catch (err: any) {
-      Alert.alert('Registration Failed', err.message || 'Could not create account');
+      Alert.alert("Registration Failed", err.message || "Could not create account");
     }
   };
 
@@ -152,7 +163,7 @@ export function OnboardingScreen() {
         const status = await onboardingService.getOnboardingStatus();
         if (status.onboarding_completed) {
           await setHasCompletedOnboarding(true);
-          navigation.replace('Main', { screen: 'Live' });
+          navigation.replace("Main", { screen: "Live" });
           return;
         }
       } catch {
@@ -171,14 +182,14 @@ export function OnboardingScreen() {
       const signInResult = await GoogleSignin.signIn();
       const idToken = signInResult.data?.idToken;
       if (!idToken) {
-        Alert.alert('Error', 'Could not get Google ID token');
+        Alert.alert("Error", "Could not get Google ID token");
         return;
       }
       const response = await signInWithGoogle(idToken);
       await handleSocialAuthSuccess(response.isNewUser);
     } catch (err: any) {
-      if (err.code === 'SIGN_IN_CANCELLED' || err.code === '12501') return;
-      Alert.alert('Google Sign-In Failed', err.message || 'Something went wrong');
+      if (err.code === "SIGN_IN_CANCELLED" || err.code === "12501") return;
+      Alert.alert("Google Sign-In Failed", err.message || "Something went wrong");
     }
   };
 
@@ -191,7 +202,7 @@ export function OnboardingScreen() {
         ],
       });
       if (!credential.identityToken) {
-        Alert.alert('Error', 'Could not get Apple identity token');
+        Alert.alert("Error", "Could not get Apple identity token");
         return;
       }
       const fullName = credential.fullName?.givenName ?? null;
@@ -199,8 +210,8 @@ export function OnboardingScreen() {
       await handleSocialAuthSuccess(response.isNewUser);
     } catch (err: any) {
       // User cancelled — code 1001
-      if (err.code === 'ERR_REQUEST_CANCELED') return;
-      Alert.alert('Apple Sign-In Failed', err.message || 'Something went wrong');
+      if (err.code === "ERR_REQUEST_CANCELED") return;
+      Alert.alert("Apple Sign-In Failed", err.message || "Something went wrong");
     }
   };
 
@@ -226,7 +237,7 @@ export function OnboardingScreen() {
         generateBridgeOutfit({
           color_palette: {
             season: palette.season,
-            undertone: palette.undertone || '',
+            undertone: palette.undertone || "",
             best_colors: palette.best_colors || [],
             avoid_colors: palette.avoid_colors || [],
             depth: palette.depth,
@@ -234,8 +245,8 @@ export function OnboardingScreen() {
           },
           gender,
           aesthetic_picks: aestheticPicks,
-          occasion: 'casual',
-        })
+          occasion: "casual",
+        }),
       );
     }
 
@@ -248,20 +259,38 @@ export function OnboardingScreen() {
 
   // --- Render auth screens ---
 
-  if (authMode === 'login') {
+  if (authMode === "login") {
     return (
       <View className="flex-1" style={{ backgroundColor: colors.background }}>
         <SafeAreaView className="flex-1">
           <View className="flex-1 px-6 pt-8">
-            <TouchableOpacity onPress={() => setAuthMode('welcome')} className="mb-6" accessibilityRole="button" accessibilityLabel="Go back">
+            <TouchableOpacity
+              onPress={() => setAuthMode("welcome")}
+              className="mb-6"
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+            >
               <ChevronLeft size={24} color={colors.foreground} />
             </TouchableOpacity>
-            <Text style={{ color: colors.foreground }} className="text-3xl font-semibold mb-2" accessibilityRole="header">Welcome back</Text>
-            <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base mb-8">Sign in to continue</Text>
+            <Text
+              style={{ color: colors.foreground }}
+              className="text-3xl font-semibold mb-2"
+              accessibilityRole="header"
+            >
+              Welcome back
+            </Text>
+            <Text
+              style={{ color: colors.mutedForeground, opacity: 0.7 }}
+              className="text-base mb-8"
+            >
+              Sign in to continue
+            </Text>
 
             <View className="gap-4">
               <View>
-                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">Email</Text>
+                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">
+                  Email
+                </Text>
                 <Input
                   placeholder="Enter your email"
                   value={authEmail}
@@ -271,7 +300,9 @@ export function OnboardingScreen() {
                 />
               </View>
               <View>
-                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">Password</Text>
+                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">
+                  Password
+                </Text>
                 <Input
                   placeholder="Enter your password"
                   value={authPassword}
@@ -289,7 +320,7 @@ export function OnboardingScreen() {
               accessibilityLabel="Forgot password"
             >
               <Text style={{ color: colors.primary }} className="text-sm font-medium">
-                {forgotLoading ? 'Sending...' : 'Forgot Password?'}
+                {forgotLoading ? "Sending..." : "Forgot Password?"}
               </Text>
             </TouchableOpacity>
 
@@ -298,18 +329,31 @@ export function OnboardingScreen() {
               className="mt-4 rounded-full h-12"
               style={{ backgroundColor: colors.primary }}
               disabled={authLoading}
-              accessibilityLabel={authLoading ? 'Signing in' : 'Sign in'}
+              accessibilityLabel={authLoading ? "Signing in" : "Sign in"}
             >
               {authLoading ? (
                 <ActivityIndicator color={colors.primaryForeground} />
               ) : (
-                <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">Sign In</Text>
+                <Text
+                  style={{ color: colors.primaryForeground }}
+                  className="font-semibold text-base"
+                >
+                  Sign In
+                </Text>
               )}
             </Button>
 
-            <TouchableOpacity onPress={() => setAuthMode('register')} className="mt-4" accessibilityRole="link" accessibilityLabel="Don't have an account? Sign up">
+            <TouchableOpacity
+              onPress={() => setAuthMode("register")}
+              className="mt-4"
+              accessibilityRole="link"
+              accessibilityLabel="Don't have an account? Sign up"
+            >
               <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-center">
-                Don't have an account? <Text style={{ color: colors.primary }} className="font-medium">Sign up</Text>
+                Don't have an account?{" "}
+                <Text style={{ color: colors.primary }} className="font-medium">
+                  Sign up
+                </Text>
               </Text>
             </TouchableOpacity>
           </View>
@@ -318,28 +362,44 @@ export function OnboardingScreen() {
     );
   }
 
-  if (authMode === 'register') {
+  if (authMode === "register") {
     return (
       <View className="flex-1" style={{ backgroundColor: colors.background }}>
         <SafeAreaView className="flex-1">
           <View className="flex-1 px-6 pt-8">
-            <TouchableOpacity onPress={() => setAuthMode('welcome')} className="mb-6" accessibilityRole="button" accessibilityLabel="Go back">
+            <TouchableOpacity
+              onPress={() => setAuthMode("welcome")}
+              className="mb-6"
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+            >
               <ChevronLeft size={24} color={colors.foreground} />
             </TouchableOpacity>
-            <Text style={{ color: colors.foreground }} className="text-3xl font-semibold mb-2" accessibilityRole="header">Create account</Text>
-            <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base mb-8">Join Eura to get started</Text>
+            <Text
+              style={{ color: colors.foreground }}
+              className="text-3xl font-semibold mb-2"
+              accessibilityRole="header"
+            >
+              Create account
+            </Text>
+            <Text
+              style={{ color: colors.mutedForeground, opacity: 0.7 }}
+              className="text-base mb-8"
+            >
+              Join Eura to get started
+            </Text>
 
             <View className="gap-4">
               <View>
-                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">Name</Text>
-                <Input
-                  placeholder="Enter your name"
-                  value={authName}
-                  onChangeText={setAuthName}
-                />
+                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">
+                  Name
+                </Text>
+                <Input placeholder="Enter your name" value={authName} onChangeText={setAuthName} />
               </View>
               <View>
-                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">Email</Text>
+                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">
+                  Email
+                </Text>
                 <Input
                   placeholder="Enter your email"
                   value={authEmail}
@@ -349,7 +409,9 @@ export function OnboardingScreen() {
                 />
               </View>
               <View>
-                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">Password</Text>
+                <Text style={{ color: colors.foreground }} className="mb-2 font-medium">
+                  Password
+                </Text>
                 <Input
                   placeholder="Create a password"
                   value={authPassword}
@@ -364,18 +426,31 @@ export function OnboardingScreen() {
               className="mt-8 rounded-full h-12"
               style={{ backgroundColor: colors.primary }}
               disabled={authLoading}
-              accessibilityLabel={authLoading ? 'Creating account' : 'Create account'}
+              accessibilityLabel={authLoading ? "Creating account" : "Create account"}
             >
               {authLoading ? (
                 <ActivityIndicator color={colors.primaryForeground} />
               ) : (
-                <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">Create Account</Text>
+                <Text
+                  style={{ color: colors.primaryForeground }}
+                  className="font-semibold text-base"
+                >
+                  Create Account
+                </Text>
               )}
             </Button>
 
-            <TouchableOpacity onPress={() => setAuthMode('login')} className="mt-4" accessibilityRole="link" accessibilityLabel="Already have an account? Sign in">
+            <TouchableOpacity
+              onPress={() => setAuthMode("login")}
+              className="mt-4"
+              accessibilityRole="link"
+              accessibilityLabel="Already have an account? Sign in"
+            >
               <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-center">
-                Already have an account? <Text style={{ color: colors.primary }} className="font-medium">Sign in</Text>
+                Already have an account?{" "}
+                <Text style={{ color: colors.primary }} className="font-medium">
+                  Sign in
+                </Text>
               </Text>
             </TouchableOpacity>
           </View>
@@ -395,13 +470,20 @@ export function OnboardingScreen() {
             <Animated.View entering={FadeIn.duration(800)} className="items-center mb-8">
               <MiraOrb size="lg" state="idle" />
             </Animated.View>
-            <Text style={{ color: colors.foreground }} className="text-4xl font-semibold text-center mb-3" accessibilityRole="header">
+            <Text
+              style={{ color: colors.foreground }}
+              className="text-4xl font-semibold text-center mb-3"
+              accessibilityRole="header"
+            >
               Welcome to Eura
             </Text>
             <Text style={{ color: colors.foreground }} className="text-lg text-center mb-2">
               Your AI fashion stylist
             </Text>
-            <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base text-center max-w-sm mb-8">
+            <Text
+              style={{ color: colors.mutedForeground, opacity: 0.7 }}
+              className="text-base text-center max-w-sm mb-8"
+            >
               Let's get to know you so I can help you look and feel amazing every day.
             </Text>
 
@@ -414,15 +496,17 @@ export function OnboardingScreen() {
                 disabled={authLoading}
                 accessibilityLabel="Continue with Google"
               >
-                <Text style={{ color: colors.foreground }} className="font-semibold text-base">Continue with Google</Text>
+                <Text style={{ color: colors.foreground }} className="font-semibold text-base">
+                  Continue with Google
+                </Text>
               </Button>
 
-              {Platform.OS === 'ios' && (
+              {Platform.OS === "ios" && (
                 <AppleAuthentication.AppleAuthenticationButton
                   buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
                   buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
                   cornerRadius={9999}
-                  style={{ height: 48, width: '100%' }}
+                  style={{ height: 48, width: "100%" }}
                   onPress={handleAppleSignIn}
                 />
               )}
@@ -430,22 +514,43 @@ export function OnboardingScreen() {
               {/* Divider */}
               <View className="flex-row items-center my-1">
                 <View className="flex-1 h-px" style={{ backgroundColor: colors.border }} />
-                <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="mx-4 text-sm">or</Text>
+                <Text
+                  style={{ color: colors.mutedForeground, opacity: 0.7 }}
+                  className="mx-4 text-sm"
+                >
+                  or
+                </Text>
                 <View className="flex-1 h-px" style={{ backgroundColor: colors.border }} />
               </View>
 
               {/* Email auth buttons */}
               <Button
-                onPress={() => setAuthMode('register')}
+                onPress={() => setAuthMode("register")}
                 className="rounded-full h-12"
                 style={{ backgroundColor: colors.primary }}
                 accessibilityLabel="Create Account"
               >
-                <Text style={{ color: colors.primaryForeground }} className="font-semibold text-base">Create Account</Text>
+                <Text
+                  style={{ color: colors.primaryForeground }}
+                  className="font-semibold text-base"
+                >
+                  Create Account
+                </Text>
               </Button>
-              <TouchableOpacity onPress={() => setAuthMode('login')} className="mt-1" accessibilityRole="link" accessibilityLabel="Already have an account? Log In">
-                <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-center">
-                  Already have an account? <Text style={{ color: colors.primary }} className="font-medium">Log In</Text>
+              <TouchableOpacity
+                onPress={() => setAuthMode("login")}
+                className="mt-1"
+                accessibilityRole="link"
+                accessibilityLabel="Already have an account? Log In"
+              >
+                <Text
+                  style={{ color: colors.mutedForeground, opacity: 0.7 }}
+                  className="text-center"
+                >
+                  Already have an account?{" "}
+                  <Text style={{ color: colors.primary }} className="font-medium">
+                    Log In
+                  </Text>
                 </Text>
               </TouchableOpacity>
             </View>
@@ -463,21 +568,11 @@ export function OnboardingScreen() {
 
       case 2:
         // Step 2: Style (gender + aesthetic picks)
-        return (
-          <StyleStep
-            onComplete={handleStyleComplete}
-            onBack={() => setCurrentStep(1)}
-          />
-        );
+        return <StyleStep onComplete={handleStyleComplete} onBack={() => setCurrentStep(1)} />;
 
       case 3:
         // Step 3: Pinterest
-        return (
-          <PinterestStep
-            onComplete={handlePinterestComplete}
-            onSkip={finishOnboarding}
-          />
-        );
+        return <PinterestStep onComplete={handlePinterestComplete} onSkip={finishOnboarding} />;
 
       default:
         return null;
@@ -488,7 +583,13 @@ export function OnboardingScreen() {
     <View className="flex-1" style={{ backgroundColor: colors.background }}>
       {/* Progress Bar — only show during onboarding steps (1, 2, 3) */}
       {currentStep > 0 && (
-        <View className="flex-row h-1" style={{ backgroundColor: colors.secondary }} accessibilityRole="progressbar" accessibilityLabel={`Step ${currentStep} of ${totalOnboardingSteps}`} accessibilityValue={{ min: 0, max: totalOnboardingSteps, now: currentStep }}>
+        <View
+          className="flex-row h-1"
+          style={{ backgroundColor: colors.secondary }}
+          accessibilityRole="progressbar"
+          accessibilityLabel={`Step ${currentStep} of ${totalOnboardingSteps}`}
+          accessibilityValue={{ min: 0, max: totalOnboardingSteps, now: currentStep }}
+        >
           {Array.from({ length: totalOnboardingSteps }).map((_, i) => (
             <View
               key={i}
@@ -508,7 +609,6 @@ export function OnboardingScreen() {
         >
           {renderStep()}
         </Animated.View>
-
       </SafeAreaView>
     </View>
   );

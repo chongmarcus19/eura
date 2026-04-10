@@ -24,12 +24,10 @@ Covers:
 """
 
 import argparse
-import json
 import os
 import sys
 import time
 import uuid
-from pathlib import Path
 
 try:
     import requests
@@ -142,7 +140,8 @@ class SmokeTest:
     def test_register(self):
         print("\n[2] Register")
         resp = self._request(
-            "POST", f"{self.base_url}/auth/register",
+            "POST",
+            f"{self.base_url}/auth/register",
             json={"email": TEST_EMAIL, "password": TEST_PASSWORD, "name": TEST_NAME},
         )
         if self._check("POST /auth/register", resp, 201):
@@ -154,7 +153,8 @@ class SmokeTest:
     def test_login(self):
         print("\n[3] Login")
         resp = self._request(
-            "POST", f"{self.base_url}/auth/login",
+            "POST",
+            f"{self.base_url}/auth/login",
             json={"email": TEST_EMAIL, "password": TEST_PASSWORD},
         )
         if self._check("POST /auth/login", resp):
@@ -168,7 +168,8 @@ class SmokeTest:
             print("  ⊘ Skipped (no refresh token)")
             return
         resp = self._request(
-            "POST", f"{self.base_url}/auth/refresh",
+            "POST",
+            f"{self.base_url}/auth/refresh",
             json={"refreshToken": self.refresh_token},
         )
         if self._check("POST /auth/refresh", resp):
@@ -192,8 +193,11 @@ class SmokeTest:
         files = {"file": ("test_item.png", TINY_PNG, "image/png")}
         data = {"name": "Smoke Test Shirt", "category": "tops"}
         resp = self._request(
-            "POST", f"{self.base_url}/closet/items/upload",
-            headers=headers, files=files, data=data,
+            "POST",
+            f"{self.base_url}/closet/items/upload",
+            headers=headers,
+            files=files,
+            data=data,
         )
         if resp.status_code == 201:
             self.passed += 1
@@ -216,8 +220,10 @@ class SmokeTest:
     def test_generate_outfit(self):
         print("\n[9] Generate outfit")
         resp = self._request(
-            "POST", f"{self.base_url}/outfits/generate",
-            headers=self._headers(), json={"occasion": "casual", "count": 1},
+            "POST",
+            f"{self.base_url}/outfits/generate",
+            headers=self._headers(),
+            json={"occasion": "casual", "count": 1},
         )
         if resp.status_code == 200:
             self.passed += 1
@@ -225,7 +231,7 @@ class SmokeTest:
         elif resp.status_code == 400:
             # 400 = not enough items — expected with empty/tiny closet, always pass
             self.passed += 1
-            print(f"  ✓ POST /outfits/generate (400 — not enough items, expected)")
+            print("  ✓ POST /outfits/generate (400 — not enough items, expected)")
         elif resp.status_code in (500, 502):
             # AI availability issue — only degraded if flag set
             self._warn("POST /outfits/generate", resp, "AI unavailable")
@@ -243,8 +249,10 @@ class SmokeTest:
     def test_start_conversation(self):
         print("\n[11] Start conversation")
         resp = self._request(
-            "POST", f"{self.base_url}/conversation/start",
-            headers=self._headers(), json={},
+            "POST",
+            f"{self.base_url}/conversation/start",
+            headers=self._headers(),
+            json={},
         )
         if self._check("POST /conversation/start", resp, 201):
             data = safe_json(resp).get("data", {})
@@ -257,8 +265,10 @@ class SmokeTest:
             print("  ⊘ Skipped (no conversation)")
             return
         resp = self._request(
-            "POST", f"{self.base_url}/conversation/{self.conversation_id}/message",
-            headers=self._headers(), json={"content": "What should I wear today?"},
+            "POST",
+            f"{self.base_url}/conversation/{self.conversation_id}/message",
+            headers=self._headers(),
+            json={"content": "What should I wear today?"},
         )
         if resp.status_code == 200:
             self.passed += 1
@@ -281,7 +291,7 @@ class SmokeTest:
     # ------------------------------------------------------------------
 
     def run(self):
-        print(f"═══ Eura Smoke Test ═══")
+        print("═══ Eura Smoke Test ═══")
         print(f"Target: {self.base_url}")
         print(f"Test user: {TEST_EMAIL}")
         if self.allow_degraded_ai:

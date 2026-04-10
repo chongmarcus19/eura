@@ -2,36 +2,37 @@
 PostgreSQL database client for Mira closet management.
 Provides CRUD operations for users, closet items, and outfits.
 """
+
+import logging
 import os
+import sys
+import time
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+
 import psycopg2
 import psycopg2.pool
-from psycopg2.extras import RealDictCursor, Json
-from contextlib import contextmanager
-from typing import List, Dict, Optional
-from datetime import datetime
-import logging
-import time
-import sys
-from pathlib import Path
+from psycopg2.extras import Json, RealDictCursor
 
 # Add backend to path for imports
 backend_path = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(backend_path))
 
 from utils.config import DATABASE_CONFIG
-from utils.perf import PerfTimer
 from utils.image_utils import compress_image
+from utils.perf import PerfTimer
 
 logger = logging.getLogger(__name__)
 
 # Module-level connection pool (shared across all ClosetDatabase instances)
-_pool: Optional[psycopg2.pool.ThreadedConnectionPool] = None
-_pool_config: Optional[dict] = None
+_pool: psycopg2.pool.ThreadedConnectionPool | None = None
+_pool_config: dict | None = None
 
 # Track when each connection was last successfully used.
 # Key: id(conn), Value: time.monotonic() timestamp.
 # Only run SELECT 1 health check if connection has been idle > _HEALTH_CHECK_IDLE_THRESHOLD.
-_conn_last_used: Dict[int, float] = {}
+_conn_last_used: dict[int, float] = {}
 _HEALTH_CHECK_IDLE_THRESHOLD = 30.0  # seconds
 
 
@@ -48,15 +49,15 @@ def _get_pool(config: dict) -> psycopg2.pool.ThreadedConnectionPool:
     # keepalives_interval=15: re-probe every 15s after first probe
     # keepalives_count=4: give up after 4 failed probes (~60s of no response)
     # statement_timeout=30s: prevent hung queries from blocking connections forever
-    pool_config = {**config, 'keepalives': 1, 'keepalives_idle': 60,
-                   'keepalives_interval': 15, 'keepalives_count': 4,
-                   'options': '-c statement_timeout=30000'}
-    _pool = psycopg2.pool.ThreadedConnectionPool(
-        minconn=2,
-        maxconn=30,
-        cursor_factory=RealDictCursor,
-        **pool_config
-    )
+    pool_config = {
+        **config,
+        "keepalives": 1,
+        "keepalives_idle": 60,
+        "keepalives_interval": 15,
+        "keepalives_count": 4,
+        "options": "-c statement_timeout=30000",
+    }
+    _pool = psycopg2.pool.ThreadedConnectionPool(minconn=2, maxconn=30, cursor_factory=RealDictCursor, **pool_config)
     _pool_config = config
     return _pool
 
@@ -89,6 +90,7 @@ class ClosetDatabase:
             except psycopg2.pool.PoolError:
                 if time.monotonic() >= deadline:
                     from fastapi import HTTPException, status
+
                     raise HTTPException(
                         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                         detail="Database connection pool exhausted, please try again",
@@ -154,24 +156,28 @@ class ClosetDatabase:
             else:
                 _conn_last_used[id(conn)] = time.monotonic()
                 pool.putconn(conn)
-    
+
     # ==================== USER OPERATIONS ====================
-    
+
     def create_user(self, name: str, style_prefs: dict = None, color_prefs: dict = None) -> str:
         """Create a new user and return user_id.
         Note: style_prefs and color_prefs are stored in user_style_dna table via trigger."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 INSERT INTO users (name)
                 VALUES (%s)
                 RETURNING user_id
-            """, (name,))
-            user_id = str(cursor.fetchone()['user_id'])
-            
+            """,
+                (name,),
+            )
+            user_id = str(cursor.fetchone()["user_id"])
+
             # If style_prefs provided, update user_style_dna
             if style_prefs or color_prefs:
-                cursor.execute("""
+                cursor.execute(
+                    """
                     INSERT INTO user_style_dna (user_id, style_preferences, color_preferences, source)
                     VALUES (%s, %s, %s, %s)
                     ON CONFLICT (user_id) 
@@ -179,47 +185,52 @@ class ClosetDatabase:
                         style_preferences = EXCLUDED.style_preferences,
                         color_preferences = EXCLUDED.color_preferences,
                         updated_at = CURRENT_TIMESTAMP
-                """, (user_id, Json(style_prefs or {}), Json(color_prefs or {}), 'manual'))
-            
+                """,
+                    (user_id, Json(style_prefs or {}), Json(color_prefs or {}), "manual"),
+                )
+
             return user_id
-    
-    def get_user(self, user_id: str) -> Optional[Dict]:
+
+    def get_user(self, user_id: str) -> dict | None:
         """Get user profile by ID"""
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM users WHERE user_id = %s", (user_id,))
             result = cursor.fetchone()
             return dict(result) if result else None
-    
-    def get_user_style_preferences(self, user_id: str) -> Optional[Dict]:
+
+    def get_user_style_preferences(self, user_id: str) -> dict | None:
         """Get user's style and color preferences from user_style_dna table"""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT style_preferences, color_preferences, dislikes_constraints,
                        source, item_count, confidence
                 FROM user_style_dna
                 WHERE user_id = %s
-            """, (user_id,))
+            """,
+                (user_id,),
+            )
             result = cursor.fetchone()
             return dict(result) if result else None
-    
-    def update_user(self, user_id: str, name: str = None, 
-                   style_prefs: dict = None, color_prefs: dict = None) -> bool:
+
+    def update_user(self, user_id: str, name: str = None, style_prefs: dict = None, color_prefs: dict = None) -> bool:
         """Update user profile.
         Note: style_prefs and color_prefs are stored in user_style_dna table."""
         updates = []
         params = []
-        
+
         if name:
             updates.append("name = %s")
             params.append(name)
-        
+
         # Update user_style_dna if style/color prefs provided
         if style_prefs is not None or color_prefs is not None:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute("""
+                cursor.execute(
+                    """
                     INSERT INTO user_style_dna (user_id, style_preferences, color_preferences, source)
                     VALUES (%s, %s, %s, %s)
                     ON CONFLICT (user_id) 
@@ -227,20 +238,26 @@ class ClosetDatabase:
                         style_preferences = COALESCE(EXCLUDED.style_preferences, user_style_dna.style_preferences),
                         color_preferences = COALESCE(EXCLUDED.color_preferences, user_style_dna.color_preferences),
                         updated_at = CURRENT_TIMESTAMP
-                """, (user_id, Json(style_prefs) if style_prefs is not None else None, 
-                      Json(color_prefs) if color_prefs is not None else None, 'manual'))
-        
+                """,
+                    (
+                        user_id,
+                        Json(style_prefs) if style_prefs is not None else None,
+                        Json(color_prefs) if color_prefs is not None else None,
+                        "manual",
+                    ),
+                )
+
         if not updates:
             return True  # Return True if style/color prefs were updated
-        
+
         params.append(user_id)
         query = f"UPDATE users SET {', '.join(updates)} WHERE user_id = %s"
-        
+
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(query, params)
             return cursor.rowcount > 0
-    
+
     def update_style_preferences(self, user_id: str, updates: dict) -> bool:
         """Partially update user's style_preferences JSONB in user_style_dna.
 
@@ -249,14 +266,17 @@ class ClosetDatabase:
         """
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 INSERT INTO user_style_dna (user_id, style_preferences, source)
                 VALUES (%s, %s, 'manual')
                 ON CONFLICT (user_id)
                 DO UPDATE SET
                     style_preferences = user_style_dna.style_preferences || %s,
                     updated_at = CURRENT_TIMESTAMP
-            """, (user_id, Json(updates), Json(updates)))
+            """,
+                (user_id, Json(updates), Json(updates)),
+            )
             return cursor.rowcount > 0
 
     # ==================== TASTE LEDGER OPERATIONS ====================
@@ -311,38 +331,49 @@ class ClosetDatabase:
 
             # Read existing row for deep merge (FOR UPDATE prevents concurrent
             # extraction races from silently overwriting each other's merges)
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT style_preferences, color_preferences, dislikes_constraints
                 FROM user_style_dna WHERE user_id = %s
                 FOR UPDATE
-            """, (user_id,))
+            """,
+                (user_id,),
+            )
             row = cursor.fetchone()
 
-            existing_style = dict(row['style_preferences']) if row and row['style_preferences'] else {}
-            existing_color = dict(row['color_preferences']) if row and row['color_preferences'] else {}
-            existing_dislikes = dict(row['dislikes_constraints']) if row and row['dislikes_constraints'] else {}
+            existing_style = dict(row["style_preferences"]) if row and row["style_preferences"] else {}
+            existing_color = dict(row["color_preferences"]) if row and row["color_preferences"] else {}
+            existing_dislikes = dict(row["dislikes_constraints"]) if row and row["dislikes_constraints"] else {}
 
             # Build merged values
             has_changes = False
 
             # color_preferences: deep merge (appends to avoids, gravitates_toward)
-            if 'color_preferences' in extraction:
-                merged_color = ClosetDatabase._deep_merge_taste(existing_color, extraction['color_preferences'])
+            if "color_preferences" in extraction:
+                merged_color = ClosetDatabase._deep_merge_taste(existing_color, extraction["color_preferences"])
                 has_changes = True
             else:
                 merged_color = existing_color
 
             # dislikes_constraints: deep merge (appends to items, attributes; merges stated_reasons)
-            if 'dislikes_constraints' in extraction:
-                merged_dislikes = ClosetDatabase._deep_merge_taste(existing_dislikes, extraction['dislikes_constraints'])
+            if "dislikes_constraints" in extraction:
+                merged_dislikes = ClosetDatabase._deep_merge_taste(
+                    existing_dislikes, extraction["dislikes_constraints"]
+                )
                 has_changes = True
             else:
                 merged_dislikes = existing_dislikes
 
             # style_preferences: deep merge for nested keys
             style_updates = {}
-            for key in ('silhouette_preferences', 'formality_range', 'style_notes',
-                        'fit_preference', 'pattern_preferences', 'material_preferences'):
+            for key in (
+                "silhouette_preferences",
+                "formality_range",
+                "style_notes",
+                "fit_preference",
+                "pattern_preferences",
+                "material_preferences",
+            ):
                 if key in extraction:
                     style_updates[key] = extraction[key]
             if style_updates:
@@ -354,7 +385,8 @@ class ClosetDatabase:
             if not has_changes:
                 return False
 
-            cursor.execute("""
+            cursor.execute(
+                """
                 INSERT INTO user_style_dna
                     (user_id, style_preferences, color_preferences,
                      dislikes_constraints, source, item_count, confidence)
@@ -367,12 +399,20 @@ class ClosetDatabase:
                     item_count = user_style_dna.item_count + 1,
                     confidence = LEAST(1.0, user_style_dna.confidence + 0.1),
                     updated_at = CURRENT_TIMESTAMP
-            """, (user_id, Json(merged_style), Json(merged_color), Json(merged_dislikes),
-                  Json(merged_style), Json(merged_color), Json(merged_dislikes)))
+            """,
+                (
+                    user_id,
+                    Json(merged_style),
+                    Json(merged_color),
+                    Json(merged_dislikes),
+                    Json(merged_style),
+                    Json(merged_color),
+                    Json(merged_dislikes),
+                ),
+            )
             return cursor.rowcount > 0
 
-    def insert_outcome(self, user_id: str, outfit_id: str,
-                       outcome: str, notes: str = None) -> bool:
+    def insert_outcome(self, user_id: str, outfit_id: str, outcome: str, notes: str = None) -> bool:
         """Insert outcome into outfit_outcomes table.
 
         Uses ON CONFLICT DO NOTHING for idempotency (one outcome per outfit per day).
@@ -380,12 +420,15 @@ class ClosetDatabase:
         """
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 INSERT INTO outfit_outcomes
                     (user_id, outfit_id, outcome, notes, outcome_date)
                 VALUES (%s, %s, %s, %s, CURRENT_DATE)
                 ON CONFLICT ON CONSTRAINT uq_outfit_outcome_daily DO NOTHING
-            """, (user_id, outfit_id, outcome, notes))
+            """,
+                (user_id, outfit_id, outcome, notes),
+            )
             inserted = cursor.rowcount > 0
 
         # Rebuild summary asynchronously after commit
@@ -397,8 +440,7 @@ class ClosetDatabase:
 
         return inserted
 
-    def update_outcome_rejection_reason(self, user_id: str, outfit_id: str,
-                                         rejection_data: dict) -> bool:
+    def update_outcome_rejection_reason(self, user_id: str, outfit_id: str, rejection_data: dict) -> bool:
         """Store structured rejection extraction on an existing outcome row.
 
         Called asynchronously after extraction completes. Scoped by user_id
@@ -406,7 +448,8 @@ class ClosetDatabase:
         """
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 UPDATE outfit_outcomes
                 SET rejection_reason = %s
                 WHERE ctid = (
@@ -416,7 +459,9 @@ class ClosetDatabase:
                     ORDER BY outcome_date DESC
                     LIMIT 1
                 )
-            """, (Json(rejection_data), user_id, outfit_id))
+            """,
+                (Json(rejection_data), user_id, outfit_id),
+            )
             return cursor.rowcount > 0
 
     def rebuild_outcomes_summary(self, user_id: str) -> None:
@@ -429,68 +474,92 @@ class ClosetDatabase:
             cursor = conn.cursor()
 
             # Last 10 outcomes
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT outfit_id, outcome, outcome_date AS date
                 FROM outfit_outcomes
                 WHERE user_id = %s
                 ORDER BY created_at DESC
                 LIMIT 10
-            """, (user_id,))
+            """,
+                (user_id,),
+            )
             recent = [
                 {
-                    'outfit_id': str(row['outfit_id']),
-                    'outcome': row['outcome'],
-                    'date': str(row['date']),
+                    "outfit_id": str(row["outfit_id"]),
+                    "outcome": row["outcome"],
+                    "date": str(row["date"]),
                 }
                 for row in cursor.fetchall()
             ]
 
             # 7-day wore count (WDL metric)
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT COUNT(*) AS cnt
                 FROM outfit_outcomes
                 WHERE user_id = %s
                   AND outcome = 'wore'
                   AND outcome_date > CURRENT_DATE - INTERVAL '7 days'
-            """, (user_id,))
-            wore_7d = cursor.fetchone()['cnt']
+            """,
+                (user_id,),
+            )
+            wore_7d = cursor.fetchone()["cnt"]
 
             # Total outcomes
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT COUNT(*) AS cnt
                 FROM outfit_outcomes
                 WHERE user_id = %s
-            """, (user_id,))
-            total = cursor.fetchone()['cnt']
+            """,
+                (user_id,),
+            )
+            total = cursor.fetchone()["cnt"]
 
             summary = {
-                'total_outcomes': total,
-                'wore_count_7d': wore_7d,
-                'recent': recent,
+                "total_outcomes": total,
+                "wore_count_7d": wore_7d,
+                "recent": recent,
             }
 
-            cursor.execute("""
+            cursor.execute(
+                """
                 INSERT INTO user_style_dna (user_id, recent_outcomes_summary)
                 VALUES (%s, %s)
                 ON CONFLICT (user_id)
                 DO UPDATE SET
                     recent_outcomes_summary = %s,
                     updated_at = CURRENT_TIMESTAMP
-            """, (user_id, Json(summary), Json(summary)))
+            """,
+                (user_id, Json(summary), Json(summary)),
+            )
 
     # Occasion family mapping for scoped outcome feedback (task 2.18 / 2C)
     _OCCASION_FAMILIES = {
-        'work': 'professional', 'interview': 'professional', 'formal': 'professional',
-        'wedding': 'professional', 'presentation': 'professional',
-        'date': 'social', 'dinner': 'social', 'party': 'social', 'brunch': 'social',
-        'concert': 'social', 'bar': 'social', 'night out': 'social',
-        'casual': 'casual', 'errand': 'casual', 'travel': 'casual',
-        'outdoor': 'casual', 'casual outing': 'casual',
-        'gym': 'athletic', 'athletic': 'athletic', 'workout': 'athletic',
+        "work": "professional",
+        "interview": "professional",
+        "formal": "professional",
+        "wedding": "professional",
+        "presentation": "professional",
+        "date": "social",
+        "dinner": "social",
+        "party": "social",
+        "brunch": "social",
+        "concert": "social",
+        "bar": "social",
+        "night out": "social",
+        "casual": "casual",
+        "errand": "casual",
+        "travel": "casual",
+        "outdoor": "casual",
+        "casual outing": "casual",
+        "gym": "athletic",
+        "athletic": "athletic",
+        "workout": "athletic",
     }
 
-    def get_item_outcome_scores(self, user_id: str, lookback_days: int = 30,
-                                occasion: str = '') -> Dict[str, float]:
+    def get_item_outcome_scores(self, user_id: str, lookback_days: int = 30, occasion: str = "") -> dict[str, float]:
         """Get per-item scoring adjustments based on outfit outcome history.
 
         Items from 'wore' outfits get a boost, items from 'rejected'/'discarded'
@@ -505,7 +574,7 @@ class ClosetDatabase:
         import math
 
         # Resolve occasion family members for filtering
-        family = self._OCCASION_FAMILIES.get(occasion.lower().strip(), '') if occasion else ''
+        family = self._OCCASION_FAMILIES.get(occasion.lower().strip(), "") if occasion else ""
         family_members = []
         if family:
             family_members = [k for k, v in self._OCCASION_FAMILIES.items() if v == family]
@@ -514,8 +583,9 @@ class ClosetDatabase:
             cursor = conn.cursor()
             if family_members:
                 # Occasion-scoped: join through outfits.event and filter to family
-                _placeholders = ','.join(['%s'] * len(family_members))
-                cursor.execute(f"""
+                _placeholders = ",".join(["%s"] * len(family_members))
+                cursor.execute(
+                    f"""
                     SELECT oi.item_id, oo.outcome, oo.outcome_date
                     FROM outfit_outcomes oo
                     JOIN outfit_items oi ON oi.outfit_id = oo.outfit_id
@@ -523,7 +593,9 @@ class ClosetDatabase:
                     WHERE oo.user_id = %s
                       AND oo.outcome_date > CURRENT_DATE - (%s * INTERVAL '1 day')
                       AND LOWER(COALESCE(o.event, '')) IN ({_placeholders})
-                """, (user_id, lookback_days, *family_members))
+                """,
+                    (user_id, lookback_days, *family_members),
+                )
 
                 # Require minimum data points for signal strength
                 rows = cursor.fetchall()
@@ -535,26 +607,29 @@ class ClosetDatabase:
                 return {}
             else:
                 # No occasion provided at all — global fallback
-                cursor.execute("""
+                cursor.execute(
+                    """
                     SELECT oi.item_id, oo.outcome, oo.outcome_date
                     FROM outfit_outcomes oo
                     JOIN outfit_items oi ON oi.outfit_id = oo.outfit_id
                     WHERE oo.user_id = %s
                       AND oo.outcome_date > CURRENT_DATE - (%s * INTERVAL '1 day')
-                """, (user_id, lookback_days))
+                """,
+                    (user_id, lookback_days),
+                )
                 rows = cursor.fetchall()
 
-            item_scores: Dict[str, float] = {}
+            item_scores: dict[str, float] = {}
             today = datetime.now().date()
             half_life = 7.0
             for row in rows:
-                item_id = str(row['item_id'])
-                days_ago = max(0, (today - row['outcome_date']).days)
+                item_id = str(row["item_id"])
+                days_ago = max(0, (today - row["outcome_date"]).days)
                 decay = math.exp(-math.log(2) * days_ago / half_life)
 
-                if row['outcome'] == 'wore':
+                if row["outcome"] == "wore":
                     delta = 0.05 * decay
-                elif row['outcome'] in ('rejected', 'discarded'):
+                elif row["outcome"] in ("rejected", "discarded"):
                     delta = -0.08 * decay
                 else:
                     continue
@@ -568,7 +643,7 @@ class ClosetDatabase:
 
             return item_scores
 
-    def get_taste_context(self, user_id: str) -> Optional[str]:
+    def get_taste_context(self, user_id: str) -> str | None:
         """Load user_style_dna and format as natural language for prompt injection.
 
         Returns a taste context block written in Eura's internal-notes voice,
@@ -576,73 +651,63 @@ class ClosetDatabase:
         """
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT style_preferences, color_preferences,
                        dislikes_constraints,
                        recent_outcomes_summary, item_count, confidence
                 FROM user_style_dna
                 WHERE user_id = %s
-            """, (user_id,))
+            """,
+                (user_id,),
+            )
             row = cursor.fetchone()
 
-        if not row or (row.get('item_count') or 0) < 3:
+        if not row or (row.get("item_count") or 0) < 3:
             return None
 
         parts = ["MY NOTES ON THIS USER:"]
 
         # Color preferences
-        colors = row.get('color_preferences') or {}
+        colors = row.get("color_preferences") or {}
         if isinstance(colors, dict):
-            gt = colors.get('gravitates_toward')
+            gt = colors.get("gravitates_toward")
             if isinstance(gt, list) and gt:
-                parts.append(
-                    f"She gravitates toward {', '.join(str(c) for c in gt[:4])}."
-                )
-            avoids = colors.get('avoids')
+                parts.append(f"She gravitates toward {', '.join(str(c) for c in gt[:4])}.")
+            avoids = colors.get("avoids")
             if isinstance(avoids, list) and avoids:
-                parts.append(
-                    f"Hard no on {', '.join(str(c) for c in avoids[:3])}."
-                )
+                parts.append(f"Hard no on {', '.join(str(c) for c in avoids[:3])}.")
 
         # Style preferences
-        style = row.get('style_preferences') or {}
+        style = row.get("style_preferences") or {}
         if isinstance(style, dict):
-            if style.get('fit_preference'):
+            if style.get("fit_preference"):
                 parts.append(f"Prefers {style['fit_preference']} fits.")
-            sils = style.get('silhouette_preferences')
+            sils = style.get("silhouette_preferences")
             if isinstance(sils, list) and sils:
                 parts.append(f"Likes {', '.join(str(s) for s in sils[:3])} silhouettes.")
-            fr = style.get('formality_range')
+            fr = style.get("formality_range")
             if isinstance(fr, dict):
-                parts.append(
-                    f"Formality range: {fr.get('low', '?')} to {fr.get('high', '?')}."
-                )
-            if style.get('style_notes'):
-                parts.append(str(style['style_notes']))
+                parts.append(f"Formality range: {fr.get('low', '?')} to {fr.get('high', '?')}.")
+            if style.get("style_notes"):
+                parts.append(str(style["style_notes"]))
 
         # Dislikes
-        dislikes = row.get('dislikes_constraints') or {}
+        dislikes = row.get("dislikes_constraints") or {}
         if isinstance(dislikes, dict):
-            dl_items = dislikes.get('items')
+            dl_items = dislikes.get("items")
             if isinstance(dl_items, list) and dl_items:
-                parts.append(
-                    f"Dislikes: {', '.join(str(d) for d in dl_items[:4])}."
-                )
-            dl_attrs = dislikes.get('attributes')
+                parts.append(f"Dislikes: {', '.join(str(d) for d in dl_items[:4])}.")
+            dl_attrs = dislikes.get("attributes")
             if isinstance(dl_attrs, list) and dl_attrs:
-                parts.append(
-                    f"Avoids: {', '.join(str(a) for a in dl_attrs[:3])}."
-                )
+                parts.append(f"Avoids: {', '.join(str(a) for a in dl_attrs[:3])}.")
 
         # Outcomes summary
-        outcomes = row.get('recent_outcomes_summary') or {}
-        if outcomes.get('total_outcomes', 0) > 0:
-            wore = outcomes.get('wore_count_7d', 0)
-            total = outcomes.get('total_outcomes', 0)
-            parts.append(
-                f"She wore {wore} of my suggestions this week "
-                f"({total} total outcomes logged)."
-            )
+        outcomes = row.get("recent_outcomes_summary") or {}
+        if outcomes.get("total_outcomes", 0) > 0:
+            wore = outcomes.get("wore_count_7d", 0)
+            total = outcomes.get("total_outcomes", 0)
+            parts.append(f"She wore {wore} of my suggestions this week ({total} total outcomes logged).")
 
         # Priority frame — taste within occasion constraints
         parts.append(
@@ -666,16 +731,27 @@ class ClosetDatabase:
             return cursor.rowcount > 0
 
     # ==================== CLOSET ITEM OPERATIONS ====================
-    
-    def add_item(self, user_id: str, category: str,
-                 color: str = None, style: str = None, season: str = None,
-                 material: str = None, image_data: bytes = None,
-                 display_image_data: bytes = None,
-                 image_embedding: list = None, text_embedding: list = None,
-                 semantic_data: dict = None, compress: bool = False,
-                 compression_quality: int = 85,
-                 subcategory: str = None, formality: int = None,
-                 item_type: str = None, layer_position: str = None) -> str:
+
+    def add_item(
+        self,
+        user_id: str,
+        category: str,
+        color: str = None,
+        style: str = None,
+        season: str = None,
+        material: str = None,
+        image_data: bytes = None,
+        display_image_data: bytes = None,
+        image_embedding: list = None,
+        text_embedding: list = None,
+        semantic_data: dict = None,
+        compress: bool = False,
+        compression_quality: int = 85,
+        subcategory: str = None,
+        formality: int = None,
+        item_type: str = None,
+        layer_position: str = None,
+    ) -> str:
         """
         Add clothing item to user's closet with image and embeddings.
 
@@ -692,11 +768,11 @@ class ClosetDatabase:
             savings = ((original_size - compressed_size) / original_size) * 100
             if semantic_data is None:
                 semantic_data = {}
-            semantic_data['compression'] = {
-                'original_bytes': original_size,
-                'compressed_bytes': compressed_size,
-                'savings_percent': round(savings, 1),
-                'quality': compression_quality
+            semantic_data["compression"] = {
+                "original_bytes": original_size,
+                "compressed_bytes": compressed_size,
+                "savings_percent": round(savings, 1),
+                "quality": compression_quality,
             }
 
         # Upload images to S3 if configured — store URLs, not bytes
@@ -705,6 +781,7 @@ class ClosetDatabase:
         item_id = str(_uuid.uuid4())
         if os.getenv("S3_BUCKET_NAME"):
             from services.storage.s3_storage import upload_image as s3_upload
+
             if image_data:
                 image_url = s3_upload(image_data, user_id, item_id, "original")
             if display_image_data:
@@ -718,7 +795,8 @@ class ClosetDatabase:
             img_emb = image_embedding if image_embedding else None
             txt_emb = text_embedding if text_embedding else None
 
-            cursor.execute("""
+            cursor.execute(
+                """
                 INSERT INTO closet_items
                 (item_id, user_id, category, color, style, season, material,
                  image_data, display_image_data, image_url, display_image_url,
@@ -726,12 +804,30 @@ class ClosetDatabase:
                  subcategory, formality, item_type, layer_position)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING item_id
-            """, (item_id, user_id, category, color, style, season, material,
-                  image_data, display_image_data, image_url, display_image_url,
-                  img_emb, txt_emb, Json(semantic_data or {}),
-                  subcategory, formality, item_type, layer_position))
-            return str(cursor.fetchone()['item_id'])
-    
+            """,
+                (
+                    item_id,
+                    user_id,
+                    category,
+                    color,
+                    style,
+                    season,
+                    material,
+                    image_data,
+                    display_image_data,
+                    image_url,
+                    display_image_url,
+                    img_emb,
+                    txt_emb,
+                    Json(semantic_data or {}),
+                    subcategory,
+                    formality,
+                    item_type,
+                    layer_position,
+                ),
+            )
+            return str(cursor.fetchone()["item_id"])
+
     # Lightweight column set: excludes heavy BYTEA (images) and vector (embeddings) columns.
     # Use SELECT * only when you explicitly need image_data/display_image_data/embeddings.
     _LIGHT_COLS = (
@@ -746,21 +842,26 @@ class ClosetDatabase:
     # Light cols + display image, without embeddings (for closet grid / UI display).
     _IMAGE_COLS = _LIGHT_COLS + ", display_image_data"
 
-    def get_item(self, item_id: str, user_id: str = None, include_image: bool = False, include_embedding: bool = False) -> Optional[Dict]:
+    def get_item(
+        self, item_id: str, user_id: str = None, include_image: bool = False, include_embedding: bool = False
+    ) -> dict | None:
         """Get single item by ID. When user_id is provided, also scope to that user (defense-in-depth).
         Use include_image/include_embedding=True to fetch heavy BYTEA/vector columns."""
         cols = "*" if include_image else (self._EMB_COLS if include_embedding else self._LIGHT_COLS)
         with self.get_connection() as conn:
             cursor = conn.cursor()
             if user_id:
-                cursor.execute(f"SELECT {cols} FROM closet_items WHERE item_id = %s AND user_id = %s", (item_id, user_id))
+                cursor.execute(
+                    f"SELECT {cols} FROM closet_items WHERE item_id = %s AND user_id = %s", (item_id, user_id)
+                )
             else:
                 cursor.execute(f"SELECT {cols} FROM closet_items WHERE item_id = %s", (item_id,))
             result = cursor.fetchone()
             return dict(result) if result else None
 
-    def get_items_batch(self, item_ids: List[str], include_embeddings: bool = False,
-                        include_images: bool = False, user_id: str = None) -> Dict[str, Dict]:
+    def get_items_batch(
+        self, item_ids: list[str], include_embeddings: bool = False, include_images: bool = False, user_id: str = None
+    ) -> dict[str, dict]:
         """Fetch multiple items in a single query. Returns {item_id_str: item_dict}.
 
         Args:
@@ -782,32 +883,34 @@ class ClosetDatabase:
             if user_id:
                 cursor.execute(
                     f"SELECT {cols} FROM closet_items WHERE item_id = ANY(%s::uuid[]) AND user_id = %s",
-                    (item_ids, user_id)
+                    (item_ids, user_id),
                 )
             else:
-                cursor.execute(
-                    f"SELECT {cols} FROM closet_items WHERE item_id = ANY(%s::uuid[])",
-                    (item_ids,)
-                )
+                cursor.execute(f"SELECT {cols} FROM closet_items WHERE item_id = ANY(%s::uuid[])", (item_ids,))
             return {str(row["item_id"]): dict(row) for row in cursor.fetchall()}
-    
+
     def count_active_items(self, user_id: str) -> int:
         """Return count of active closet items without loading row data."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT COUNT(*) AS cnt FROM closet_items "
-                "WHERE user_id = %s AND lifecycle_state = 'ACTIVE'", (user_id,))
-            return cursor.fetchone()['cnt'] or 0
+                "SELECT COUNT(*) AS cnt FROM closet_items WHERE user_id = %s AND lifecycle_state = 'ACTIVE'", (user_id,)
+            )
+            return cursor.fetchone()["cnt"] or 0
 
-    def get_user_items(self, user_id: str,
-                          lifecycle_states: List[str] = None,
-                          category: str = None,
-                          color: str = None, style: str = None,
-                          season: str = None, material: str = None,
-                          limit: int = None,
-                          include_images: bool = False,
-                          include_embeddings: bool = False) -> List[Dict]:
+    def get_user_items(
+        self,
+        user_id: str,
+        lifecycle_states: list[str] = None,
+        category: str = None,
+        color: str = None,
+        style: str = None,
+        season: str = None,
+        material: str = None,
+        limit: int = None,
+        include_images: bool = False,
+        include_embeddings: bool = False,
+    ) -> list[dict]:
         """
         Get user's closet items with optional filters.
 
@@ -829,16 +932,16 @@ class ClosetDatabase:
             cols = self._LIGHT_COLS
         query = f"SELECT {cols} FROM closet_items WHERE user_id = %s"
         params = [user_id]
-        
+
         # Filter by lifecycle state (default excludes REMOVED)
         if lifecycle_states is None:
-            lifecycle_states = ['ACTIVE', 'ARCHIVED', 'OFFBOARDING']
-        
+            lifecycle_states = ["ACTIVE", "ARCHIVED", "OFFBOARDING"]
+
         if lifecycle_states:
-            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            placeholders = ",".join(["%s"] * len(lifecycle_states))
             query += f" AND lifecycle_state IN ({placeholders})"
             params.extend(lifecycle_states)
-        
+
         if category:
             query += " AND category = %s"
             params.append(category)
@@ -854,31 +957,40 @@ class ClosetDatabase:
         if material:
             query += " AND material = %s"
             params.append(material)
-        
+
         query += " ORDER BY created_at DESC"
-        
+
         if limit:
             query += " LIMIT %s"
             params.append(limit)
-        
-        with PerfTimer("db_query", user_id=user_id, method="get_user_items"):
-            with self.get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute(query, params)
-                return [dict(row) for row in cursor.fetchall()]
+
+        with PerfTimer("db_query", user_id=user_id, method="get_user_items"), self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            return [dict(row) for row in cursor.fetchall()]
 
     def update_item(self, item_id: str, user_id: str = None, **kwargs) -> bool:
         """Update item attributes. When user_id is provided, also scope to that user (defense-in-depth)."""
-        allowed_fields = ['category', 'color', 'style', 'season', 'material',
-                         'image_data', 'display_image_data', 'image_embedding', 'text_embedding',
-                         'semantic_data', 'layer_position']
+        allowed_fields = [
+            "category",
+            "color",
+            "style",
+            "season",
+            "material",
+            "image_data",
+            "display_image_data",
+            "image_embedding",
+            "text_embedding",
+            "semantic_data",
+            "layer_position",
+        ]
 
         updates = []
         params = []
 
         for field, value in kwargs.items():
             if field in allowed_fields and value is not None:
-                if field == 'semantic_data':
+                if field == "semantic_data":
                     updates.append(f"{field} = %s")
                     params.append(Json(value))
                 else:
@@ -898,7 +1010,7 @@ class ClosetDatabase:
             cursor = conn.cursor()
             cursor.execute(query, params)
             return cursor.rowcount > 0
-    
+
     def delete_item(self, item_id: str, user_id: str = None) -> bool:
         """Delete item from closet. When user_id is provided, also scope to that user (defense-in-depth)."""
         with self.get_connection() as conn:
@@ -908,12 +1020,12 @@ class ClosetDatabase:
             else:
                 cursor.execute("DELETE FROM closet_items WHERE item_id = %s", (item_id,))
             return cursor.rowcount > 0
-    
+
     # ------------------------------------------------------------------
     # Tag management
     # ------------------------------------------------------------------
 
-    def update_item_tags(self, item_id: str, tags: List[str], user_id: str = None) -> bool:
+    def update_item_tags(self, item_id: str, tags: list[str], user_id: str = None) -> bool:
         """Replace the tags array for an item. Scopes to user_id when provided."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
@@ -956,11 +1068,11 @@ class ClosetDatabase:
     def populate_tags_from_semantic_data(self, item_id: str, semantic_data: dict, user_id: str = None) -> bool:
         """Auto-populate the tags column from semantic_data fields (vibes, occasion, season, style)."""
         tags = set()
-        for field in ('vibes', 'occasions', 'seasons'):
+        for field in ("vibes", "occasions", "seasons"):
             vals = semantic_data.get(field, [])
             if isinstance(vals, list):
                 tags.update(v.lower().strip() for v in vals if isinstance(v, str) and v.strip())
-        for field in ('style', 'occasion', 'season'):
+        for field in ("style", "occasion", "season"):
             val = semantic_data.get(field)
             if isinstance(val, str) and val.strip():
                 tags.add(val.lower().strip())
@@ -968,35 +1080,40 @@ class ClosetDatabase:
             return False
         return self.update_item_tags(item_id, sorted(tags), user_id=user_id)
 
-    def get_item_image(self, item_id: str) -> Optional[bytes]:
+    def get_item_image(self, item_id: str) -> bytes | None:
         """Get backend image data for an item (transparent PNG for processing)"""
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT image_data FROM closet_items WHERE item_id = %s", (item_id,))
             result = cursor.fetchone()
-            return result['image_data'] if result else None
-    
-    def get_item_display_image(self, item_id: str) -> Optional[bytes]:
+            return result["image_data"] if result else None
+
+    def get_item_display_image(self, item_id: str) -> bytes | None:
         """Get display image data for an item (JPG with blurred background for frontend)"""
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT display_image_data FROM closet_items WHERE item_id = %s", (item_id,))
             result = cursor.fetchone()
-            return result['display_image_data'] if result else None
-    
-    def search_similar_items(self, user_id: str, query_embedding: list,
-                            lifecycle_states: List[str] = None,
-                            category: str = None, limit: int = 10) -> List[Dict]:
+            return result["display_image_data"] if result else None
+
+    def search_similar_items(
+        self,
+        user_id: str,
+        query_embedding: list,
+        lifecycle_states: list[str] = None,
+        category: str = None,
+        limit: int = 10,
+    ) -> list[dict]:
         """
         Find items similar to query embedding using fast inner product (normalized vectors).
-        
+
         Args:
             lifecycle_states: List of states to include. Default: ['ACTIVE'] (outfit generation use case)
         """
         # Default to ACTIVE only for outfit generation
         if lifecycle_states is None:
-            lifecycle_states = ['ACTIVE']
-        
+            lifecycle_states = ["ACTIVE"]
+
         query = """
             SELECT item_id, category, color, style, semantic_data,
                    1 - (image_embedding::vector <#> %s::vector) as similarity
@@ -1005,38 +1122,43 @@ class ClosetDatabase:
               AND image_embedding IS NOT NULL
         """
         params = [query_embedding, user_id]
-        
+
         # Add lifecycle filter
         if lifecycle_states:
-            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            placeholders = ",".join(["%s"] * len(lifecycle_states))
             query += f" AND lifecycle_state IN ({placeholders})"
             params.extend(lifecycle_states)
-        
+
         if category:
             query += " AND category = %s"
             params.append(category)
-        
+
         query += " ORDER BY image_embedding::vector <#> %s::vector LIMIT %s"
         params.extend([query_embedding, limit])
-        
+
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(query, params)
             return [dict(row) for row in cursor.fetchall()]
-    
-    def search_similar_items_text(self, user_id: str, query_embedding: list,
-                                  lifecycle_states: List[str] = None,
-                                  category: str = None, limit: int = 10) -> List[Dict]:
+
+    def search_similar_items_text(
+        self,
+        user_id: str,
+        query_embedding: list,
+        lifecycle_states: list[str] = None,
+        category: str = None,
+        limit: int = 10,
+    ) -> list[dict]:
         """
         Find items similar to query text embedding using fast inner product (normalized vectors).
-        
+
         Args:
             lifecycle_states: List of states to include. Default: ['ACTIVE'] (outfit generation use case)
         """
         # Default to ACTIVE only for outfit generation
         if lifecycle_states is None:
-            lifecycle_states = ['ACTIVE']
-        
+            lifecycle_states = ["ACTIVE"]
+
         query = """
             SELECT item_id, category, color, style, semantic_data,
                    1 - (text_embedding::vector <#> %s::vector) as similarity
@@ -1045,39 +1167,44 @@ class ClosetDatabase:
               AND text_embedding IS NOT NULL
         """
         params = [query_embedding, user_id]
-        
+
         # Add lifecycle filter
         if lifecycle_states:
-            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            placeholders = ",".join(["%s"] * len(lifecycle_states))
             query += f" AND lifecycle_state IN ({placeholders})"
             params.extend(lifecycle_states)
-        
+
         if category:
             query += " AND category = %s"
             params.append(category)
-        
+
         query += " ORDER BY text_embedding::vector <#> %s::vector LIMIT %s"
         params.extend([query_embedding, limit])
-        
+
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(query, params)
             return [dict(row) for row in cursor.fetchall()]
-    
+
     # ==================== SEMANTIC SEARCH ====================
 
     def search_items_semantic(
-        self, user_id: str, category: str = None,
-        styles: list = None, vibes: list = None,
-        formality_min: int = None, formality_max: int = None,
-        lifecycle_states: list = None, limit: int = 20
-    ) -> List[Dict]:
+        self,
+        user_id: str,
+        category: str = None,
+        styles: list = None,
+        vibes: list = None,
+        formality_min: int = None,
+        formality_max: int = None,
+        lifecycle_states: list = None,
+        limit: int = 20,
+    ) -> list[dict]:
         """
         Find items matching semantic criteria from semantic_data JSONB.
         Uses OR-based soft matching: items matching ANY criterion are returned.
         """
         if lifecycle_states is None:
-            lifecycle_states = ['ACTIVE']
+            lifecycle_states = ["ACTIVE"]
 
         query = """
             SELECT item_id, category, color, style, semantic_data
@@ -1088,7 +1215,7 @@ class ClosetDatabase:
 
         # Lifecycle filter
         if lifecycle_states:
-            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            placeholders = ",".join(["%s"] * len(lifecycle_states))
             query += f" AND lifecycle_state IN ({placeholders})"
             params.extend(lifecycle_states)
 
@@ -1101,7 +1228,7 @@ class ClosetDatabase:
         soft_conditions = []
 
         if styles:
-            style_placeholders = ','.join(['%s'] * len(styles))
+            style_placeholders = ",".join(["%s"] * len(styles))
             soft_conditions.append(f"LOWER(semantic_data->>'style') IN ({style_placeholders})")
             params.extend([s.lower() for s in styles])
 
@@ -1115,9 +1242,7 @@ class ClosetDatabase:
                 params.append(vibe.lower())
 
         if formality_min is not None and formality_max is not None:
-            soft_conditions.append(
-                "COALESCE((semantic_data->>'formality')::int, 5) BETWEEN %s AND %s"
-            )
+            soft_conditions.append("COALESCE((semantic_data->>'formality')::int, 5) BETWEEN %s AND %s")
             params.extend([formality_min, formality_max])
 
         # Apply soft filters with OR (match ANY criterion)
@@ -1135,17 +1260,19 @@ class ClosetDatabase:
     # ==================== LAYER-AWARE SEARCH ====================
 
     def search_similar_items_by_layer(
-        self, user_id: str, query_embedding: list,
+        self,
+        user_id: str,
+        query_embedding: list,
         layer_position: str,
-        lifecycle_states: List[str] = None,
-        limit: int = 10
-    ) -> List[Dict]:
+        lifecycle_states: list[str] = None,
+        limit: int = 10,
+    ) -> list[dict]:
         """
         Find items similar to query embedding filtered by layer_position instead of category.
         Same CLIP inner-product similarity as search_similar_items — only the filter column differs.
         """
         if lifecycle_states is None:
-            lifecycle_states = ['ACTIVE']
+            lifecycle_states = ["ACTIVE"]
 
         query = """
             SELECT item_id, category, subcategory, item_type, layer_position,
@@ -1159,7 +1286,7 @@ class ClosetDatabase:
         params = [query_embedding, user_id, layer_position]
 
         if lifecycle_states:
-            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            placeholders = ",".join(["%s"] * len(lifecycle_states))
             query += f" AND lifecycle_state IN ({placeholders})"
             params.extend(lifecycle_states)
 
@@ -1172,17 +1299,19 @@ class ClosetDatabase:
             return [dict(row) for row in cursor.fetchall()]
 
     def search_similar_items_text_by_layer(
-        self, user_id: str, query_embedding: list,
+        self,
+        user_id: str,
+        query_embedding: list,
         layer_position: str,
-        lifecycle_states: List[str] = None,
-        limit: int = 10
-    ) -> List[Dict]:
+        lifecycle_states: list[str] = None,
+        limit: int = 10,
+    ) -> list[dict]:
         """
         Find items similar to a text embedding filtered by layer_position.
         Mirrors search_similar_items_text() — queries text_embedding, not image_embedding.
         """
         if lifecycle_states is None:
-            lifecycle_states = ['ACTIVE']
+            lifecycle_states = ["ACTIVE"]
 
         query = """
             SELECT item_id, category, subcategory, item_type, layer_position,
@@ -1196,7 +1325,7 @@ class ClosetDatabase:
         params = [query_embedding, user_id, layer_position]
 
         if lifecycle_states:
-            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            placeholders = ",".join(["%s"] * len(lifecycle_states))
             query += f" AND lifecycle_state IN ({placeholders})"
             params.extend(lifecycle_states)
 
@@ -1209,17 +1338,22 @@ class ClosetDatabase:
             return [dict(row) for row in cursor.fetchall()]
 
     def search_items_semantic_by_layer(
-        self, user_id: str, layer_position: str,
-        styles: list = None, vibes: list = None,
-        formality_min: int = None, formality_max: int = None,
-        lifecycle_states: list = None, limit: int = 20
-    ) -> List[Dict]:
+        self,
+        user_id: str,
+        layer_position: str,
+        styles: list = None,
+        vibes: list = None,
+        formality_min: int = None,
+        formality_max: int = None,
+        lifecycle_states: list = None,
+        limit: int = 20,
+    ) -> list[dict]:
         """
         Find items matching semantic criteria filtered by layer_position instead of category.
         Same soft OR-matching as search_items_semantic — only the filter column differs.
         """
         if lifecycle_states is None:
-            lifecycle_states = ['ACTIVE']
+            lifecycle_states = ["ACTIVE"]
 
         query = """
             SELECT item_id, category, subcategory, item_type, layer_position,
@@ -1231,14 +1365,14 @@ class ClosetDatabase:
         params = [user_id, layer_position]
 
         if lifecycle_states:
-            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            placeholders = ",".join(["%s"] * len(lifecycle_states))
             query += f" AND lifecycle_state IN ({placeholders})"
             params.extend(lifecycle_states)
 
         soft_conditions = []
 
         if styles:
-            style_placeholders = ','.join(['%s'] * len(styles))
+            style_placeholders = ",".join(["%s"] * len(styles))
             soft_conditions.append(f"LOWER(semantic_data->>'style') IN ({style_placeholders})")
             params.extend([s.lower() for s in styles])
 
@@ -1252,9 +1386,7 @@ class ClosetDatabase:
                 params.append(vibe.lower())
 
         if formality_min is not None and formality_max is not None:
-            soft_conditions.append(
-                "COALESCE((semantic_data->>'formality')::int, 5) BETWEEN %s AND %s"
-            )
+            soft_conditions.append("COALESCE((semantic_data->>'formality')::int, 5) BETWEEN %s AND %s")
             params.extend([formality_min, formality_max])
 
         if soft_conditions:
@@ -1270,48 +1402,45 @@ class ClosetDatabase:
 
     # ==================== LIFECYCLE STATE MANAGEMENT ====================
 
-    def update_lifecycle_state(self, item_id: str, new_state: str) -> Dict:
+    def update_lifecycle_state(self, item_id: str, new_state: str) -> dict:
         """
         Update item lifecycle state with transition validation.
-        
+
         Allowed transitions:
         - ACTIVE ↔ ARCHIVED
         - ACTIVE/ARCHIVED → OFFBOARDING → REMOVED
         - OFFBOARDING → ARCHIVED (changed mind)
-        
+
         Args:
             item_id: UUID of the item
             new_state: Target lifecycle state (ACTIVE, ARCHIVED, OFFBOARDING, REMOVED)
-        
+
         Returns:
             Updated item dict
-            
+
         Raises:
             ValueError: If item not found or transition is invalid
         """
         # Define allowed transitions
         ALLOWED_TRANSITIONS = {
-            'ACTIVE': ['ARCHIVED', 'OFFBOARDING'],
-            'ARCHIVED': ['ACTIVE', 'OFFBOARDING'],
-            'OFFBOARDING': ['REMOVED', 'ARCHIVED'],
-            'REMOVED': []  # No transitions allowed from REMOVED
+            "ACTIVE": ["ARCHIVED", "OFFBOARDING"],
+            "ARCHIVED": ["ACTIVE", "OFFBOARDING"],
+            "OFFBOARDING": ["REMOVED", "ARCHIVED"],
+            "REMOVED": [],  # No transitions allowed from REMOVED
         }
-        
+
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            
+
             # Get current state
-            cursor.execute(
-                "SELECT lifecycle_state FROM closet_items WHERE item_id = %s", 
-                (item_id,)
-            )
+            cursor.execute("SELECT lifecycle_state FROM closet_items WHERE item_id = %s", (item_id,))
             result = cursor.fetchone()
-            
+
             if not result:
                 raise ValueError(f"Item {item_id} not found")
-            
-            current_state = result['lifecycle_state']
-            
+
+            current_state = result["lifecycle_state"]
+
             # Validate transition
             if new_state not in ALLOWED_TRANSITIONS.get(current_state, []):
                 allowed = ALLOWED_TRANSITIONS.get(current_state, [])
@@ -1319,58 +1448,59 @@ class ClosetDatabase:
                     f"Invalid transition: {current_state} → {new_state}. "
                     f"Allowed: {', '.join(allowed) if allowed else 'none'}"
                 )
-            
+
             # Update state (trigger will handle timestamps)
-            cursor.execute("""
+            cursor.execute(
+                """
                 UPDATE closet_items 
                 SET lifecycle_state = %s
                 WHERE item_id = %s
                 RETURNING *
-            """, (new_state, item_id))
-            
+            """,
+                (new_state, item_id),
+            )
+
             return dict(cursor.fetchone())
-    
-    def get_active_items(self, user_id: str, **filters) -> List[Dict]:
+
+    def get_active_items(self, user_id: str, **filters) -> list[dict]:
         """
         Get ACTIVE items only (for outfit generation).
-        
+
         Args:
             user_id: UUID of the user
             **filters: Same filters as get_user_items (category, color, etc.)
-        
+
         Returns:
             List of active items
         """
-        return self.get_user_items(user_id, lifecycle_states=['ACTIVE'], **filters)
-    
-    def get_all_lifecycle_items(self, user_id: str, **filters) -> List[Dict]:
+        return self.get_user_items(user_id, lifecycle_states=["ACTIVE"], **filters)
+
+    def get_all_lifecycle_items(self, user_id: str, **filters) -> list[dict]:
         """
         Get items in ALL lifecycle states including REMOVED (for analytics).
-        
+
         Args:
             user_id: UUID of the user
             **filters: Same filters as get_user_items
-        
+
         Returns:
             List of all items regardless of lifecycle state
         """
         return self.get_user_items(
-            user_id, 
-            lifecycle_states=['ACTIVE', 'ARCHIVED', 'OFFBOARDING', 'REMOVED'], 
-            **filters
+            user_id, lifecycle_states=["ACTIVE", "ARCHIVED", "OFFBOARDING", "REMOVED"], **filters
         )
-    
-    def get_most_similar_item(self, user_id: str, image_embedding: list) -> Optional[Dict]:
+
+    def get_most_similar_item(self, user_id: str, image_embedding: list) -> dict | None:
         """
         Find the single most similar item to the given embedding.
-        
+
         This is a low-level DB operation. For duplicate detection business logic,
         use methods/retrieval.py:check_duplicate_item() instead.
-        
+
         Args:
             user_id: User's UUID
             image_embedding: 512-dim FashionCLIP embedding
-        
+
         Returns:
             Dict with item info and similarity score, or None if no items exist:
             {
@@ -1391,24 +1521,30 @@ class ClosetDatabase:
             ORDER BY image_embedding::vector <=> %s::vector
             LIMIT 1
         """
-        
+
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(query, [image_embedding, user_id, image_embedding])
             result = cursor.fetchone()
-            
+
             if result:
                 return dict(result)
             return None
-    
+
     # ==================== OUTFIT OPERATIONS ====================
-    
-    def create_outfit(self, user_id: str, item_ids: List[str],
-                     score: float = None, event: str = None,
-                     reasoning: str = None, context: dict = None,
-                     preview_image: bytes = None,
-                     detail_image: bytes = None,
-                     layer_roles: dict = None) -> str:
+
+    def create_outfit(
+        self,
+        user_id: str,
+        item_ids: list[str],
+        score: float = None,
+        event: str = None,
+        reasoning: str = None,
+        context: dict = None,
+        preview_image: bytes = None,
+        detail_image: bytes = None,
+        layer_roles: dict = None,
+    ) -> str:
         """Create outfit with associated items and optional preview image.
 
         Args:
@@ -1418,26 +1554,32 @@ class ClosetDatabase:
         """
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            
+
             # Insert outfit
-            cursor.execute("""
+            cursor.execute(
+                """
                 INSERT INTO outfits (user_id, score, event, reasoning, context, preview_image, detail_image)
                 VALUES (%s, %s, %s, %s, %s, %s, %s)
                 RETURNING outfit_id
-            """, (user_id, score, event, reasoning, Json(context or {}), preview_image, detail_image))
-            outfit_id = str(cursor.fetchone()['outfit_id'])
-            
+            """,
+                (user_id, score, event, reasoning, Json(context or {}), preview_image, detail_image),
+            )
+            outfit_id = str(cursor.fetchone()["outfit_id"])
+
             # Insert outfit items (junction table)
             for position, item_id in enumerate(item_ids, start=1):
                 role = (layer_roles or {}).get(str(item_id))
-                cursor.execute("""
+                cursor.execute(
+                    """
                     INSERT INTO outfit_items (outfit_id, item_id, position, layer_role)
                     VALUES (%s, %s, %s, %s)
-                """, (outfit_id, item_id, position, role))
-            
+                """,
+                    (outfit_id, item_id, position, role),
+                )
+
             return outfit_id
-    
-    def get_outfit(self, outfit_id: str, user_id: str = None) -> Optional[Dict]:
+
+    def get_outfit(self, outfit_id: str, user_id: str = None) -> dict | None:
         """Get outfit metadata. When user_id is provided, also scope to that user (defense-in-depth)."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
@@ -1447,34 +1589,41 @@ class ClosetDatabase:
                 cursor.execute("SELECT * FROM outfits WHERE outfit_id = %s", (outfit_id,))
             result = cursor.fetchone()
             return dict(result) if result else None
-    
-    def get_outfit_items(self, outfit_id: str) -> List[str]:
+
+    def get_outfit_items(self, outfit_id: str) -> list[str]:
         """Get list of item IDs in outfit (ordered by position)"""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT item_id, layer_role FROM outfit_items
                 WHERE outfit_id = %s
                 ORDER BY position
-            """, (outfit_id,))
-            return [row['item_id'] for row in cursor.fetchall()]
+            """,
+                (outfit_id,),
+            )
+            return [row["item_id"] for row in cursor.fetchall()]
 
-    def get_outfit_items_with_roles(self, outfit_id: str) -> List[Dict]:
+    def get_outfit_items_with_roles(self, outfit_id: str) -> list[dict]:
         """Get outfit items with their layer roles (ordered by position)"""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT item_id, layer_role, position FROM outfit_items
                 WHERE outfit_id = %s
                 ORDER BY position
-            """, (outfit_id,))
+            """,
+                (outfit_id,),
+            )
             return [dict(row) for row in cursor.fetchall()]
-    
-    def get_outfit_with_items(self, outfit_id: str) -> Optional[Dict]:
+
+    def get_outfit_with_items(self, outfit_id: str) -> dict | None:
         """Get outfit with full item details"""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT 
                     o.*,
                     json_agg(
@@ -1493,10 +1642,12 @@ class ClosetDatabase:
                 LEFT JOIN closet_items ci ON oi.item_id = ci.item_id
                 WHERE o.outfit_id = %s
                 GROUP BY o.outfit_id
-            """, (outfit_id,))
+            """,
+                (outfit_id,),
+            )
             result = cursor.fetchone()
             return dict(result) if result else None
-    
+
     def get_user_outfits(
         self,
         user_id: str,
@@ -1505,7 +1656,7 @@ class ClosetDatabase:
         filters: dict = None,
         sort_by: str = "created_at",
         sort_order: str = "DESC",
-    ) -> List[Dict]:
+    ) -> list[dict]:
         """Get user's outfit history with item IDs, supporting SQL-level pagination, filtering, and sorting."""
         # Whitelist sort columns to prevent SQL injection
         allowed_sort_cols = {"created_at", "updated_at", "name", "rating"}
@@ -1527,15 +1678,15 @@ class ClosetDatabase:
         params: list = [user_id]
 
         if filters:
-            if 'event' in filters:
+            if "event" in filters:
                 query += " AND o.event = %s"
-                params.append(filters['event'])
-            if 'season' in filters:
+                params.append(filters["event"])
+            if "season" in filters:
                 query += " AND o.season = %s"
-                params.append(filters['season'])
-            if 'is_favorite' in filters:
+                params.append(filters["season"])
+            if "is_favorite" in filters:
                 query += " AND o.is_favorite = %s"
-                params.append(filters['is_favorite'])
+                params.append(filters["is_favorite"])
 
         query += f" GROUP BY o.outfit_id ORDER BY o.{sort_by} {sort_order} LIMIT %s OFFSET %s"
         params.extend([limit, offset])
@@ -1551,29 +1702,35 @@ class ClosetDatabase:
         params: list = [user_id]
 
         if filters:
-            if 'event' in filters:
+            if "event" in filters:
                 query += " AND event = %s"
-                params.append(filters['event'])
-            if 'season' in filters:
+                params.append(filters["event"])
+            if "season" in filters:
                 query += " AND season = %s"
-                params.append(filters['season'])
-            if 'is_favorite' in filters:
+                params.append(filters["season"])
+            if "is_favorite" in filters:
                 query += " AND is_favorite = %s"
-                params.append(filters['is_favorite'])
+                params.append(filters["is_favorite"])
 
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(query, params)
             result = cursor.fetchone()
-            return result['cnt'] if result else 0
-    
-    def update_outfit(self, outfit_id: str, user_id: str = None, score: float = None,
-                     event: str = None, reasoning: str = None,
-                     context: dict = None) -> bool:
+            return result["cnt"] if result else 0
+
+    def update_outfit(
+        self,
+        outfit_id: str,
+        user_id: str = None,
+        score: float = None,
+        event: str = None,
+        reasoning: str = None,
+        context: dict = None,
+    ) -> bool:
         """Update outfit metadata. When user_id is provided, also scope to that user (defense-in-depth)."""
         updates = []
         params = []
-        
+
         if score is not None:
             updates.append("score = %s")
             params.append(score)
@@ -1586,10 +1743,10 @@ class ClosetDatabase:
         if context is not None:
             updates.append("context = %s")
             params.append(Json(context))
-        
+
         if not updates:
             return False
-        
+
         params.append(outfit_id)
         query = f"UPDATE outfits SET {', '.join(updates)} WHERE outfit_id = %s"
         if user_id:
@@ -1610,31 +1767,35 @@ class ClosetDatabase:
             else:
                 cursor.execute("DELETE FROM outfits WHERE outfit_id = %s", (outfit_id,))
             return cursor.rowcount > 0
-    
-    def get_outfit_preview_image(self, outfit_id: str, user_id: str = None) -> Optional[bytes]:
+
+    def get_outfit_preview_image(self, outfit_id: str, user_id: str = None) -> bytes | None:
         """Get outfit preview image. When user_id is provided, also scope to that user."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
             if user_id:
-                cursor.execute("SELECT preview_image FROM outfits WHERE outfit_id = %s AND user_id = %s", (outfit_id, user_id))
+                cursor.execute(
+                    "SELECT preview_image FROM outfits WHERE outfit_id = %s AND user_id = %s", (outfit_id, user_id)
+                )
             else:
                 cursor.execute("SELECT preview_image FROM outfits WHERE outfit_id = %s", (outfit_id,))
             result = cursor.fetchone()
-            if result and result['preview_image']:
-                return bytes(result['preview_image'])
+            if result and result["preview_image"]:
+                return bytes(result["preview_image"])
             return None
 
-    def get_outfit_detail_image(self, outfit_id: str, user_id: str = None) -> Optional[bytes]:
+    def get_outfit_detail_image(self, outfit_id: str, user_id: str = None) -> bytes | None:
         """Get outfit high-res detail image."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
             if user_id:
-                cursor.execute("SELECT detail_image FROM outfits WHERE outfit_id = %s AND user_id = %s", (outfit_id, user_id))
+                cursor.execute(
+                    "SELECT detail_image FROM outfits WHERE outfit_id = %s AND user_id = %s", (outfit_id, user_id)
+                )
             else:
                 cursor.execute("SELECT detail_image FROM outfits WHERE outfit_id = %s", (outfit_id,))
             result = cursor.fetchone()
-            if result and result['detail_image']:
-                return bytes(result['detail_image'])
+            if result and result["detail_image"]:
+                return bytes(result["detail_image"])
             return None
 
     def update_outfit_preview_image(self, outfit_id: str, preview_image: bytes, user_id: str = None) -> bool:
@@ -1642,38 +1803,39 @@ class ClosetDatabase:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             if user_id:
-                cursor.execute("""
+                cursor.execute(
+                    """
                     UPDATE outfits SET preview_image = %s WHERE outfit_id = %s AND user_id = %s
-                """, (preview_image, outfit_id, user_id))
+                """,
+                    (preview_image, outfit_id, user_id),
+                )
             else:
-                cursor.execute("""
+                cursor.execute(
+                    """
                     UPDATE outfits SET preview_image = %s WHERE outfit_id = %s
-                """, (preview_image, outfit_id))
+                """,
+                    (preview_image, outfit_id),
+                )
             return cursor.rowcount > 0
-    
+
     # ==================== WARDROBE INTEGRATION ====================
-    
-    def get_items_by_category(
-        self,
-        user_id: str,
-        category: str,
-        lifecycle_states: List[str] = None
-    ) -> List[Dict]:
+
+    def get_items_by_category(self, user_id: str, category: str, lifecycle_states: list[str] = None) -> list[dict]:
         """
         Lightweight query for category filtering (wardrobe integration).
         Excludes image_data and embeddings for performance.
-        
+
         Args:
             user_id: User's UUID
             category: Category to filter (e.g., "pants", "top")
             lifecycle_states: List of states to include (default: ["ACTIVE"])
-        
+
         Returns:
             List of item dicts without images/embeddings
         """
         if lifecycle_states is None:
             lifecycle_states = ["ACTIVE"]
-        
+
         query = """
             SELECT item_id, category, color, style, semantic_data, subcategory,
                    name, formality, item_type, created_at
@@ -1681,20 +1843,20 @@ class ClosetDatabase:
             WHERE user_id = %s AND category = %s
         """
         params = [user_id, category]
-        
+
         # Add lifecycle filter
         if lifecycle_states:
-            placeholders = ','.join(['%s'] * len(lifecycle_states))
+            placeholders = ",".join(["%s"] * len(lifecycle_states))
             query += f" AND lifecycle_state IN ({placeholders})"
             params.extend(lifecycle_states)
-        
+
         query += " ORDER BY created_at DESC"
-        
+
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(query, params)
             return [dict(row) for row in cursor.fetchall()]
-    
+
     # ==================== MART BOOKMARKS ====================
 
     BOOKMARK_LIMIT = 200
@@ -1703,61 +1865,59 @@ class ClosetDatabase:
         """Save a product to user's bookmarks. Returns False if at limit."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                "SELECT COUNT(*) as cnt FROM mart_bookmarks WHERE user_id = %s",
-                (user_id,)
-            )
+            cursor.execute("SELECT COUNT(*) as cnt FROM mart_bookmarks WHERE user_id = %s", (user_id,))
             if cursor.fetchone()["cnt"] >= self.BOOKMARK_LIMIT:
                 return False
-            cursor.execute("""
+            cursor.execute(
+                """
                 INSERT INTO mart_bookmarks (user_id, product_id, product_data)
                 VALUES (%s, %s, %s)
                 ON CONFLICT (user_id, product_id) DO NOTHING
-            """, (user_id, product_id, Json(product_data)))
+            """,
+                (user_id, product_id, Json(product_data)),
+            )
             return True
 
     def remove_mart_bookmark(self, user_id: str, product_id: str) -> bool:
         """Remove a bookmark. Returns True if it existed."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                "DELETE FROM mart_bookmarks WHERE user_id = %s AND product_id = %s",
-                (user_id, product_id)
-            )
+            cursor.execute("DELETE FROM mart_bookmarks WHERE user_id = %s AND product_id = %s", (user_id, product_id))
             return cursor.rowcount > 0
 
-    def get_mart_bookmarks(self, user_id: str) -> List[Dict]:
+    def get_mart_bookmarks(self, user_id: str) -> list[dict]:
         """Get user's bookmarked products, newest first."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT product_id, product_data, created_at
                 FROM mart_bookmarks
                 WHERE user_id = %s
                 ORDER BY created_at DESC
-            """, (user_id,))
+            """,
+                (user_id,),
+            )
             return [dict(row) for row in cursor.fetchall()]
 
-    def get_mart_bookmark_ids(self, user_id: str) -> List[str]:
+    def get_mart_bookmark_ids(self, user_id: str) -> list[str]:
         """Get just the product IDs that are bookmarked (for quick lookup)."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                "SELECT product_id FROM mart_bookmarks WHERE user_id = %s",
-                (user_id,)
-            )
+            cursor.execute("SELECT product_id FROM mart_bookmarks WHERE user_id = %s", (user_id,))
             return [row["product_id"] for row in cursor.fetchall()]
 
     # ==================== FAVORITE BRANDS ====================
 
     FAVORITE_BRAND_LIMIT = 20
 
-    def search_brands(self, query: str, user_id: str = None, limit: int = 20) -> List[Dict]:
+    def search_brands(self, query: str, user_id: str = None, limit: int = 20) -> list[dict]:
         """Search the shared brand catalog. Optionally marks which are user favorites."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
             if user_id:
-                cursor.execute("""
+                cursor.execute(
+                    """
                     SELECT b.brand_id, b.name, b.category,
                            (uf.brand_id IS NOT NULL) AS is_favorite
                     FROM brands b
@@ -1766,40 +1926,51 @@ class ClosetDatabase:
                     WHERE b.name_lower LIKE %s
                     ORDER BY b.name
                     LIMIT %s
-                """, (user_id, f"%{query.lower()}%", limit))
+                """,
+                    (user_id, f"%{query.lower()}%", limit),
+                )
             else:
-                cursor.execute("""
+                cursor.execute(
+                    """
                     SELECT brand_id, name, category, FALSE AS is_favorite
                     FROM brands
                     WHERE name_lower LIKE %s
                     ORDER BY name
                     LIMIT %s
-                """, (f"%{query.lower()}%", limit))
+                """,
+                    (f"%{query.lower()}%", limit),
+                )
             return [dict(row) for row in cursor.fetchall()]
 
-    def get_favorite_brands(self, user_id: str) -> List[Dict]:
+    def get_favorite_brands(self, user_id: str) -> list[dict]:
         """Get user's favorite brands, oldest first."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT b.brand_id, b.name, b.category
                 FROM user_favorite_brands uf
                 JOIN brands b ON b.brand_id = uf.brand_id
                 WHERE uf.user_id = %s
                 ORDER BY uf.created_at
-            """, (user_id,))
+            """,
+                (user_id,),
+            )
             return [dict(row) for row in cursor.fetchall()]
 
-    def get_favorite_brand_names(self, user_id: str) -> List[str]:
+    def get_favorite_brand_names(self, user_id: str) -> list[str]:
         """Get just brand names for search biasing."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT b.name
                 FROM user_favorite_brands uf
                 JOIN brands b ON b.brand_id = uf.brand_id
                 WHERE uf.user_id = %s
-            """, (user_id,))
+            """,
+                (user_id,),
+            )
             return [row["name"] for row in cursor.fetchall()]
 
     def add_favorite_brand(self, user_id: str, brand_id: str) -> bool:
@@ -1811,14 +1982,17 @@ class ClosetDatabase:
             # Serialize concurrent adds per user to enforce the cap reliably
             cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (user_id,))
             try:
-                cursor.execute("""
+                cursor.execute(
+                    """
                     INSERT INTO user_favorite_brands (user_id, brand_id)
                     SELECT %s, %s
                     WHERE (
                         SELECT COUNT(*) FROM user_favorite_brands WHERE user_id = %s
                     ) < %s
                     ON CONFLICT (user_id, brand_id) DO NOTHING
-                """, (user_id, brand_id, user_id, self.FAVORITE_BRAND_LIMIT))
+                """,
+                    (user_id, brand_id, user_id, self.FAVORITE_BRAND_LIMIT),
+                )
             except psycopg2.errors.ForeignKeyViolation:
                 conn.rollback()
                 raise ValueError(f"Brand {brand_id} not found")
@@ -1827,8 +2001,7 @@ class ClosetDatabase:
                 return True
             # Check if it already exists (idempotent re-add is OK)
             cursor.execute(
-                "SELECT 1 FROM user_favorite_brands WHERE user_id = %s AND brand_id = %s",
-                (user_id, brand_id)
+                "SELECT 1 FROM user_favorite_brands WHERE user_id = %s AND brand_id = %s", (user_id, brand_id)
             )
             return cursor.fetchone() is not None
 
@@ -1836,10 +2009,7 @@ class ClosetDatabase:
         """Remove a brand from user's favorites. Returns True if it existed."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                "DELETE FROM user_favorite_brands WHERE user_id = %s AND brand_id = %s",
-                (user_id, brand_id)
-            )
+            cursor.execute("DELETE FROM user_favorite_brands WHERE user_id = %s AND brand_id = %s", (user_id, brand_id))
             return cursor.rowcount > 0
 
     # ==================== MART ANALYTICS ====================
@@ -1863,14 +2033,16 @@ class ClosetDatabase:
             params = []
             for e in events:
                 values.append("(%s, %s, %s, %s, %s, COALESCE(%s::timestamptz, NOW()))")
-                params.extend([
-                    user_id,
-                    e["event_type"],
-                    e["product_id"],
-                    e.get("gap_id"),
-                    Json(e.get("metadata", {})),
-                    e.get("timestamp"),
-                ])
+                params.extend(
+                    [
+                        user_id,
+                        e["event_type"],
+                        e["product_id"],
+                        e.get("gap_id"),
+                        Json(e.get("metadata", {})),
+                        e.get("timestamp"),
+                    ]
+                )
             query = (
                 "INSERT INTO mart_events (user_id, event_type, product_id, gap_id, metadata, created_at) "
                 "VALUES " + ", ".join(values)
@@ -1880,14 +2052,14 @@ class ClosetDatabase:
 
     # ==================== WARDROBE INTEGRATION ====================
 
-    def get_item_outfit_counts(self, user_id: str) -> List[Dict]:
+    def get_item_outfit_counts(self, user_id: str) -> list[dict]:
         """
         Get outfit appearance count for all user items.
         Single SQL query with LEFT JOIN to include items with 0 appearances.
-        
+
         Args:
             user_id: User's UUID
-        
+
         Returns:
             List of items with outfit_count field:
             [{"item_id": "...", "category": "...", "outfit_count": 3}, ...]
@@ -1904,7 +2076,7 @@ class ClosetDatabase:
                      ci.name, ci.subcategory, ci.formality, ci.item_type
             ORDER BY outfit_count ASC, ci.created_at DESC
         """
-        
+
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(query, (user_id, user_id))
@@ -1912,15 +2084,18 @@ class ClosetDatabase:
 
     # ==================== COMPATIBILITY GRAPH ====================
 
-    def get_edge(self, item_a_id: str, item_b_id: str, user_id: str) -> Optional[Dict]:
+    def get_edge(self, item_a_id: str, item_b_id: str, user_id: str) -> dict | None:
         """Fetch a single edge from item_compatibility (canonical a < b ordering)."""
         a_id, b_id = sorted([item_a_id, item_b_id])
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT * FROM item_compatibility
                 WHERE item_a_id = %s::uuid AND item_b_id = %s::uuid AND user_id = %s::uuid
-            """, (a_id, b_id, user_id))
+            """,
+                (a_id, b_id, user_id),
+            )
             row = cursor.fetchone()
         return dict(row) if row else None
 
@@ -1930,7 +2105,7 @@ class ClosetDatabase:
         user_id: str,
         target_layer: str = None,
         k: int = 10,
-    ) -> List[Dict]:
+    ) -> list[dict]:
         """
         Get top-k most compatible items from the graph for item_id.
         Optionally filtered by target layer slot.
@@ -1938,7 +2113,8 @@ class ClosetDatabase:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             if target_layer:
-                cursor.execute("""
+                cursor.execute(
+                    """
                     SELECT
                         CASE WHEN item_a_id = %s::uuid THEN item_b_id ELSE item_a_id END AS partner_id,
                         composite_score
@@ -1951,10 +2127,12 @@ class ClosetDatabase:
                       )
                     ORDER BY composite_score DESC
                     LIMIT %s
-                """, (item_id, item_id, item_id, user_id,
-                      item_id, target_layer, item_id, target_layer, k))
+                """,
+                    (item_id, item_id, item_id, user_id, item_id, target_layer, item_id, target_layer, k),
+                )
             else:
-                cursor.execute("""
+                cursor.execute(
+                    """
                     SELECT
                         CASE WHEN item_a_id = %s::uuid THEN item_b_id ELSE item_a_id END AS partner_id,
                         composite_score
@@ -1963,15 +2141,17 @@ class ClosetDatabase:
                       AND user_id = %s::uuid
                     ORDER BY composite_score DESC
                     LIMIT %s
-                """, (item_id, item_id, item_id, user_id, k))
+                """,
+                    (item_id, item_id, item_id, user_id, k),
+                )
             return [dict(row) for row in cursor.fetchall()]
 
     def get_batch_compatibility(
         self,
-        candidate_ids: List[str],
-        locked_ids: List[str],
+        candidate_ids: list[str],
+        locked_ids: list[str],
         user_id: str,
-    ) -> Dict[str, Dict]:
+    ) -> dict[str, dict]:
         """
         For each candidate, return the averaged raw edge dimensions against all locked items.
         Returns: {candidate_id: {dimension: avg_value, ...}}
@@ -1982,7 +2162,8 @@ class ClosetDatabase:
 
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT
                     CASE
                         WHEN item_a_id = ANY(%s::uuid[]) THEN item_a_id
@@ -2004,30 +2185,33 @@ class ClosetDatabase:
                     OR (item_b_id = ANY(%s::uuid[]) AND item_a_id = ANY(%s::uuid[]))
                   )
                 GROUP BY candidate_id
-            """, (candidate_ids, user_id,
-                  candidate_ids, locked_ids,
-                  candidate_ids, locked_ids))
+            """,
+                (candidate_ids, user_id, candidate_ids, locked_ids, candidate_ids, locked_ids),
+            )
             rows = cursor.fetchall()
 
         return {str(row["candidate_id"]): dict(row) for row in rows}
 
-    def get_item_connectivity(self, item_id: str, user_id: str) -> Dict:
+    def get_item_connectivity(self, item_id: str, user_id: str) -> dict:
         """
         Average composite_score and edge count for an item, scoped to the owner.
         Used by closet analysis to identify orphan items.
         """
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT COUNT(*) AS edge_count, AVG(composite_score) AS avg_score
                 FROM item_compatibility
                 WHERE (item_a_id = %s::uuid OR item_b_id = %s::uuid)
                   AND user_id = %s::uuid
-            """, (item_id, item_id, user_id))
+            """,
+                (item_id, item_id, user_id),
+            )
             row = cursor.fetchone()
         return dict(row) if row else {"edge_count": 0, "avg_score": 0.0}
 
-    def get_item_layer_connectivity(self, item_id: str, user_id: str) -> Dict[str, float]:
+    def get_item_layer_connectivity(self, item_id: str, user_id: str) -> dict[str, float]:
         """
         Average composite_score per partner layer for a given item.
         Used by orphan surfacing to identify which layer would unlock an item.
@@ -2035,7 +2219,8 @@ class ClosetDatabase:
         """
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT
                     CASE WHEN item_a_id = %s::uuid THEN layer_b ELSE layer_a END AS partner_layer,
                     AVG(composite_score) AS avg_score
@@ -2044,24 +2229,29 @@ class ClosetDatabase:
                   AND user_id = %s::uuid
                   AND same_layer = FALSE
                 GROUP BY partner_layer
-            """, (item_id, item_id, item_id, user_id))
+            """,
+                (item_id, item_id, item_id, user_id),
+            )
             rows = cursor.fetchall()
         return {str(row["partner_layer"]): float(row["avg_score"]) for row in rows if row["partner_layer"]}
 
-    def get_user_graph_stats(self, user_id: str) -> Dict:
+    def get_user_graph_stats(self, user_id: str) -> dict:
         """
         Aggregate graph statistics for a user.
         Returns: {total_edges, avg_score, items_with_no_strong_edges}
         """
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT
                     COUNT(*)                                              AS total_edges,
                     COALESCE(AVG(composite_score), 0.0)                   AS avg_score,
                     COUNT(CASE WHEN composite_score < 0.3 THEN 1 END)     AS weak_edges
                 FROM item_compatibility
                 WHERE user_id = %s::uuid
-            """, (user_id,))
+            """,
+                (user_id,),
+            )
             row = cursor.fetchone()
         return dict(row) if row else {"total_edges": 0, "avg_score": 0.0, "weak_edges": 0}

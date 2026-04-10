@@ -5,11 +5,11 @@ Normalizes items from Mira's dual-level field storage into consistent
 ScorecardItemView objects for evaluation.
 """
 
-from typing import List, Dict, Any
-import sys
 import logging
 import re
+import sys
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -21,72 +21,72 @@ if str(backend_path) not in sys.path:
 from models.scorecard_models import ScorecardItemView
 
 
-def normalize_item(item: Dict[str, Any]) -> ScorecardItemView:
+def normalize_item(item: dict[str, Any]) -> ScorecardItemView:
     """
     Normalize a raw closet item into ScorecardItemView.
-    
+
     Handles:
     - item_id vs id field name variations
     - category at top-level vs semantic_data
     - color/warmth at top-level vs semantic_data
     - Missing/null semantic_data
-    
+
     Args:
         item: Raw item dict from database or API
-        
+
     Returns:
         Normalized ScorecardItemView
     """
     return ScorecardItemView.from_item(item)
 
 
-def normalize_outfit(items: List[Dict[str, Any]]) -> List[ScorecardItemView]:
+def normalize_outfit(items: list[dict[str, Any]]) -> list[ScorecardItemView]:
     """
     Normalize an entire outfit (list of items) into ScorecardItemViews.
-    
+
     Args:
         items: List of raw item dicts
-        
+
     Returns:
         List of normalized ScorecardItemView objects
     """
     return [normalize_item(item) for item in items]
 
 
-def extract_item_ids(items: List[Dict[str, Any]]) -> List[str]:
+def extract_item_ids(items: list[dict[str, Any]]) -> list[str]:
     """
     Extract item IDs from a list of raw items (handles id vs item_id).
-    
+
     Args:
         items: List of raw item dicts
-        
+
     Returns:
         List of item ID strings (UUIDs)
     """
     ids = []
     for item in items:
-        item_id = item.get('item_id') or item.get('id')
+        item_id = item.get("item_id") or item.get("id")
         if item_id:
             ids.append(item_id)
     return ids
 
 
-def get_category_aliases() -> Dict[str, List[str]]:
+def get_category_aliases() -> dict[str, list[str]]:
     """
     Get mapping of canonical categories to their aliases.
-    
+
     Used for anchor matching (e.g., 'top' matches 'shirt', 'blouse', 'sweater').
-    
+
     Returns:
         Dict mapping canonical name to list of aliases
     """
     return {
-        'top': ['shirt', 'blouse', 'sweater', 't-shirt', 'tank_top', 'turtleneck', 'polo'],
-        'bottom': ['pants', 'jeans', 'trousers', 'shorts', 'skirt', 'leggings'],
-        'dress': ['dress', 'jumpsuit', 'romper'],
-        'outerwear': ['jacket', 'coat', 'blazer', 'cardigan', 'vest', 'hoodie'],
-        'shoes': ['shoes', 'sneakers', 'boots', 'heels', 'sandals', 'flats', 'loafers'],
-        'accessory': ['hat', 'scarf', 'belt', 'bag', 'sunglasses', 'jewelry', 'watch']
+        "top": ["shirt", "blouse", "sweater", "t-shirt", "tank_top", "turtleneck", "polo"],
+        "bottom": ["pants", "jeans", "trousers", "shorts", "skirt", "leggings"],
+        "dress": ["dress", "jumpsuit", "romper"],
+        "outerwear": ["jacket", "coat", "blazer", "cardigan", "vest", "hoodie"],
+        "shoes": ["shoes", "sneakers", "boots", "heels", "sandals", "flats", "loafers"],
+        "accessory": ["hat", "scarf", "belt", "bag", "sunglasses", "jewelry", "watch"],
     }
 
 
@@ -131,7 +131,7 @@ def matches_category(item_category: str, target_category: str) -> bool:
 
     # Token-based matching for compound categories
     # Split on _, -, and space (handles wool_coat, rain-coat, running shoes)
-    item_tokens = set(re.split(r'[_\-\s]+', item_lower))
+    item_tokens = set(re.split(r"[_\-\s]+", item_lower))
 
     # Check if any token matches an alias
     if item_tokens & alias_set:
@@ -177,46 +177,43 @@ def get_warmth_value(item: ScorecardItemView, default: int = 5) -> int:
 def has_weather_compatibility(item: ScorecardItemView, weather: str) -> bool:
     """
     Check if item is compatible with a weather condition.
-    
+
     Args:
         item: Normalized item
         weather: Weather condition (e.g., 'rainy', 'hot', 'cold')
-        
+
     Returns:
         True if item has compatible weather tags or warmth
     """
     weather_lower = weather.lower().strip()
-    
+
     # Check explicit weather tags
     if weather_lower in [tag.lower() for tag in item.weather_tags]:
         return True
-    
+
     # Warmth-based heuristics
     warmth = get_warmth_value(item)
-    if weather_lower in ['hot', 'warm', 'sunny'] and warmth <= 2:
+    if weather_lower in ["hot", "warm", "sunny"] and warmth <= 2:
         return True
-    if weather_lower in ['cold', 'freezing', 'winter'] and warmth >= 4:
+    if weather_lower in ["cold", "freezing", "winter"] and warmth >= 4:
         return True
-    if weather_lower in ['rainy', 'wet'] and 'water_resistant' in item.style_tags:
+    if weather_lower in ["rainy", "wet"] and "water_resistant" in item.style_tags:
         return True
-    
+
     return False
 
 
 def is_sporty_category(category: str) -> bool:
     """
     Check if a category is typically sporty/athletic.
-    
+
     Args:
         category: Item category
-        
+
     Returns:
         True if category is sporty
     """
-    sporty_keywords = [
-        'athletic', 'sport', 'gym', 'yoga', 'running',
-        'sneaker', 'trainer', 'activewear', 'tracksuit'
-    ]
+    sporty_keywords = ["athletic", "sport", "gym", "yoga", "running", "sneaker", "trainer", "activewear", "tracksuit"]
     category_lower = category.lower()
     return any(keyword in category_lower for keyword in sporty_keywords)
 
@@ -224,14 +221,14 @@ def is_sporty_category(category: str) -> bool:
 def has_sporty_tags(item: ScorecardItemView) -> bool:
     """
     Check if item has sporty style tags.
-    
+
     Args:
         item: Normalized item
-        
+
     Returns:
         True if item has sporty tags
     """
-    sporty_tags = ['athletic', 'sporty', 'activewear', 'gym', 'running']
+    sporty_tags = ["athletic", "sporty", "activewear", "gym", "running"]
     item_tags_lower = [tag.lower() for tag in item.style_tags]
     return any(tag in item_tags_lower for tag in sporty_tags)
 
@@ -239,30 +236,48 @@ def has_sporty_tags(item: ScorecardItemView) -> bool:
 def get_tone_category(color: str) -> str:
     """
     Categorize a color into warm/cool/neutral tone.
-    
+
     Args:
         color: Color name
-        
+
     Returns:
         'warm', 'cool', or 'neutral'
     """
     color_lower = color.lower().strip()
-    
+
     warm_colors = [
-        'red', 'orange', 'yellow', 'coral', 'peach', 'rust',
-        'terracotta', 'burgundy', 'maroon', 'gold', 'amber'
+        "red",
+        "orange",
+        "yellow",
+        "coral",
+        "peach",
+        "rust",
+        "terracotta",
+        "burgundy",
+        "maroon",
+        "gold",
+        "amber",
     ]
     cool_colors = [
-        'blue', 'green', 'purple', 'teal', 'turquoise', 'navy',
-        'indigo', 'violet', 'mint', 'emerald', 'sapphire'
+        "blue",
+        "green",
+        "purple",
+        "teal",
+        "turquoise",
+        "navy",
+        "indigo",
+        "violet",
+        "mint",
+        "emerald",
+        "sapphire",
     ]
-    
+
     if any(warm in color_lower for warm in warm_colors):
-        return 'warm'
+        return "warm"
     if any(cool in color_lower for cool in cool_colors):
-        return 'cool'
-    
-    return 'neutral'
+        return "cool"
+
+    return "neutral"
 
 
 def infer_formality_from_occasion(occasion: str) -> int:
@@ -286,53 +301,53 @@ def infer_formality_from_occasion(occasion: str) -> int:
     # Scale: 2=gym, 4=casual, 6=date/dinner, 8=business, 10=black-tie
     rules = [
         # High specificity (multi-keyword) - score 10
-        (['gym', 'workout'], 2, 10),
-        (['black', 'tie'], 10, 10),
-        (['dive', 'bar'], 4, 10),
-        (['job', 'interview'], 8, 10),
-        (['black', 'tie', 'funeral'], 10, 10),
-        (['state', 'funeral'], 10, 10),
-        (['garden', 'wedding'], 8, 10),
-        (['beach', 'wedding'], 6, 10),
-        (['work', 'from', 'home'], 4, 10),
-        (['country', 'club'], 8, 10),
-        (['keynote', 'speaker'], 8, 10),
-        (['conference', 'gala'], 10, 10),
-        (['business', 'meeting'], 8, 8),
-        (['fine', 'dining'], 10, 8),
-        (['nice', 'dinner'], 8, 8),
-        (['fancy', 'dinner'], 8, 8),
-        (['date', 'night'], 6, 8),
-        (['bar', 'crawl'], 4, 8),
+        (["gym", "workout"], 2, 10),
+        (["black", "tie"], 10, 10),
+        (["dive", "bar"], 4, 10),
+        (["job", "interview"], 8, 10),
+        (["black", "tie", "funeral"], 10, 10),
+        (["state", "funeral"], 10, 10),
+        (["garden", "wedding"], 8, 10),
+        (["beach", "wedding"], 6, 10),
+        (["work", "from", "home"], 4, 10),
+        (["country", "club"], 8, 10),
+        (["keynote", "speaker"], 8, 10),
+        (["conference", "gala"], 10, 10),
+        (["business", "meeting"], 8, 8),
+        (["fine", "dining"], 10, 8),
+        (["nice", "dinner"], 8, 8),
+        (["fancy", "dinner"], 8, 8),
+        (["date", "night"], 6, 8),
+        (["bar", "crawl"], 4, 8),
         # Medium specificity (unambiguous single keywords) - score 5
-        (['workout'], 2, 5),
-        (['gym'], 2, 5),
-        (['athletic'], 2, 5),
-        (['exercise'], 2, 5),
-        (['formal'], 10, 5),
-        (['gala'], 10, 5),
-        (['wedding'], 10, 5),
-        (['cocktail'], 10, 5),
-        (['brunch'], 4, 5),
-        (['casual'], 4, 5),
-        (['pub'], 4, 5),
-        (['hangout'], 4, 5),
-        (['fancy'], 8, 5),
-        (['upscale'], 8, 5),
-        (['elegant'], 8, 5),
-        (['funeral'], 8, 5),
-        (['memorial'], 8, 5),
-        (['wfh'], 4, 5),
-        (['remote'], 4, 5),
+        (["workout"], 2, 5),
+        (["gym"], 2, 5),
+        (["athletic"], 2, 5),
+        (["exercise"], 2, 5),
+        (["formal"], 10, 5),
+        (["gala"], 10, 5),
+        (["wedding"], 10, 5),
+        (["cocktail"], 10, 5),
+        (["brunch"], 4, 5),
+        (["casual"], 4, 5),
+        (["pub"], 4, 5),
+        (["hangout"], 4, 5),
+        (["fancy"], 8, 5),
+        (["upscale"], 8, 5),
+        (["elegant"], 8, 5),
+        (["funeral"], 8, 5),
+        (["memorial"], 8, 5),
+        (["wfh"], 4, 5),
+        (["remote"], 4, 5),
         # Low specificity (context-dependent) - score 3
-        (['interview'], 8, 3),
-        (['presentation'], 8, 3),
-        (['meeting'], 8, 3),
-        (['dinner'], 6, 3),
-        (['restaurant'], 6, 3),
-        (['bar'], 4, 3),
-        (['weekend'], 4, 3),
-        (['coffee'], 4, 3),
+        (["interview"], 8, 3),
+        (["presentation"], 8, 3),
+        (["meeting"], 8, 3),
+        (["dinner"], 6, 3),
+        (["restaurant"], 6, 3),
+        (["bar"], 4, 3),
+        (["weekend"], 4, 3),
+        (["coffee"], 4, 3),
     ]
 
     best_match = None
@@ -357,137 +372,122 @@ def infer_formality_from_occasion(occasion: str) -> int:
     return best_match if best_match is not None else 5  # Default: smart casual midpoint
 
 
-def build_canonical_targets(
-    occasion: str,
-    season: str,
-    weather: str,
-    formality: int | None = None
-) -> Dict[str, Any]:
+def build_canonical_targets(occasion: str, season: str, weather: str, formality: int | None = None) -> dict[str, Any]:
     """
     Build canonical targets dict matching scorecard expectations.
-    
+
     This is the SINGLE source of truth for targets schema.
-    
+
     Args:
         occasion: Event type (e.g., "Casual", "Business", "Formal")
         season: Season name (e.g., "Summer", "Winter", "All seasons")
         weather: Weather description (e.g., "hot", "cold", "mild", "rainy")
         formality: Target formality level (1-5). If None, inferred from occasion.
-        
+
     Returns:
         Canonical targets dict with structured weather
     """
     # Infer formality from occasion if not explicitly provided
     if formality is None:
         formality = infer_formality_from_occasion(occasion)
-    
+
     # Map weather string to structured format
     weather_map = {
-        'hot': {'temperature': 'Hot', 'precipitation': False},
-        'warm': {'temperature': 'Warm', 'precipitation': False},
-        'mild': {'temperature': 'Mild', 'precipitation': False},
-        'cool': {'temperature': 'Cool', 'precipitation': False},
-        'cold': {'temperature': 'Cold', 'precipitation': False},
-        'rainy': {'temperature': 'Mild', 'precipitation': True},
-        'snowy': {'temperature': 'Cold', 'precipitation': True},
-        'sunny': {'temperature': 'Warm', 'precipitation': False},
+        "hot": {"temperature": "Hot", "precipitation": False},
+        "warm": {"temperature": "Warm", "precipitation": False},
+        "mild": {"temperature": "Mild", "precipitation": False},
+        "cool": {"temperature": "Cool", "precipitation": False},
+        "cold": {"temperature": "Cold", "precipitation": False},
+        "rainy": {"temperature": "Mild", "precipitation": True},
+        "snowy": {"temperature": "Cold", "precipitation": True},
+        "sunny": {"temperature": "Warm", "precipitation": False},
     }
-    
+
     weather_lower = weather.lower().strip()
-    weather_struct = weather_map.get(weather_lower, {'temperature': 'Mild', 'precipitation': False})
-    
+    weather_struct = weather_map.get(weather_lower, {"temperature": "Mild", "precipitation": False})
+
     return {
-        'occasion': occasion,
-        'season': season,
-        'weather': weather_lower,  # Simple string for gates
-        'weather_struct': weather_struct,  # Structured dict for LLM
-        'formality': formality,  # 1-10 scale
-        'target_vibes': [],
-        'target_palette': []
+        "occasion": occasion,
+        "season": season,
+        "weather": weather_lower,  # Simple string for gates
+        "weather_struct": weather_struct,  # Structured dict for LLM
+        "formality": formality,  # 1-10 scale
+        "target_vibes": [],
+        "target_palette": [],
     }
 
 
-def scorecard_to_legacy_response(result) -> Dict[str, Any]:
+def scorecard_to_legacy_response(result) -> dict[str, Any]:
     """
     Convert OutfitScore to legacy response format.
-    
+
     This is the SINGLE place where field mapping happens.
     Unit test this thoroughly before integration.
-    
+
     Args:
         result: OutfitScore from scorecard evaluation
-        
+
     Returns:
         Legacy-compatible dict with score, reasoning, strengths, improvements
     """
     # Map dimensions to strengths (high-scoring dimensions)
-    strengths = [
-        d.reasoning for d in result.dimensions 
-        if d.adjusted_score >= 7.0 and d.reasoning
-    ]
-    
+    strengths = [d.reasoning for d in result.dimensions if d.adjusted_score >= 7.0 and d.reasoning]
+
     # Map suggested_fix to improvements (it's singular, not a list)
     improvements = []
     if result.suggested_fix:
         improvements.append(result.suggested_fix)
-    
+
     # Add gate-triggered issues as improvements
     for gate in result.gates:
         if gate.triggered:
             improvements.append(gate.reason)
-    
+
     return {
         # Legacy fields (backward compatible)
-        'score': result.overall_score,
-        'reasoning': _build_reasoning(result),
-        'strengths': strengths[:3],
-        'improvements': improvements[:3],
-        
+        "score": result.overall_score,
+        "reasoning": _build_reasoning(result),
+        "strengths": strengths[:3],
+        "improvements": improvements[:3],
         # NEW: Detailed breakdown for enhanced UI
-        'dimensions': {
-            d.dimension.value: {
-                'score': d.adjusted_score,
-                'raw_score': d.raw_score,
-                'reasoning': d.reasoning
-            } for d in result.dimensions
+        "dimensions": {
+            d.dimension.value: {"score": d.adjusted_score, "raw_score": d.raw_score, "reasoning": d.reasoning}
+            for d in result.dimensions
         },
-        'gates': [
+        "gates": [
             {
-                'name': g.gate_name.value,
-                'triggered': g.triggered,
-                'cap': g.score_cap if g.triggered else None,
-                'reason': g.reason
-            } for g in result.gates
+                "name": g.gate_name.value,
+                "triggered": g.triggered,
+                "cap": g.score_cap if g.triggered else None,
+                "reason": g.reason,
+            }
+            for g in result.gates
         ],
-        'penalties': [
-            {
-                'name': p.penalty_name.value,
-                'triggered': p.triggered,
-                'amount': p.penalty_amount,
-                'reason': p.reason
-            } for p in result.penalties
+        "penalties": [
+            {"name": p.penalty_name.value, "triggered": p.triggered, "amount": p.penalty_amount, "reason": p.reason}
+            for p in result.penalties
         ],
-        'suggested_fix': result.suggested_fix,
-        'total_penalty': result.total_penalty,
-        'active_gate_cap': result.active_gate_cap,
-        'weakest_dimension': result.weakest_dimension.value if result.weakest_dimension else None
+        "suggested_fix": result.suggested_fix,
+        "total_penalty": result.total_penalty,
+        "active_gate_cap": result.active_gate_cap,
+        "weakest_dimension": result.weakest_dimension.value if result.weakest_dimension else None,
     }
 
 
 def _build_reasoning(result) -> str:
     """Build human-readable reasoning from scorecard result."""
     parts = []
-    
+
     # Add dimension summary
     for d in result.dimensions:
         if d.adjusted_score >= 7.0:
             parts.append(f"{d.dimension.value}: Strong")
         elif d.adjusted_score < 5.0:
             parts.append(f"{d.dimension.value}: Needs work")
-    
+
     # Add gate warnings
     triggered_gates = [g for g in result.gates if g.triggered]
     if triggered_gates:
         parts.append(f"Issues: {', '.join(g.reason for g in triggered_gates)}")
-    
+
     return ". ".join(parts) if parts else "Outfit evaluated"

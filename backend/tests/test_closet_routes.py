@@ -11,11 +11,10 @@ Scenarios:
 """
 
 import sys
-from pathlib import Path
-from unittest.mock import patch, MagicMock, PropertyMock
-from datetime import datetime, timezone
 import uuid
-import json
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -54,7 +53,11 @@ def _make_db_item(item_id=_ITEM_ID, user_id=_USER_ID, **overrides):
         "is_favorite": False,
         "purchase_date": None,
         "purchase_price": None,
-        "semantic_data": {"display_name": "Navy Oxford Shirt", "description": "Classic navy button-down", "tags": ["formal"]},
+        "semantic_data": {
+            "display_name": "Navy Oxford Shirt",
+            "description": "Classic navy button-down",
+            "tags": ["formal"],
+        },
         "image_data": b"\xff\xd8\xff\xe0" + b"\x00" * 100,
         "display_image_data": b"\xff\xd8\xff\xe0" + b"\x00" * 50,
         "lifecycle_state": "ACTIVE",
@@ -71,7 +74,10 @@ def _make_db_item(item_id=_ITEM_ID, user_id=_USER_ID, **overrides):
 def _make_db():
     """Build a mock ClosetDatabase with sensible defaults."""
     db = MagicMock()
-    items = [_make_db_item(), _make_db_item(item_id=str(uuid.uuid4()), name="White T-Shirt", category="top", color="white")]
+    items = [
+        _make_db_item(),
+        _make_db_item(item_id=str(uuid.uuid4()), name="White T-Shirt", category="top", color="white"),
+    ]
     db.get_user_items.return_value = items
     db.get_item.return_value = _make_db_item()
     db.add_item.return_value = _ITEM_ID
@@ -95,6 +101,7 @@ def _make_db():
 # Fixtures
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture()
 def client():
     from api.auth import get_current_user
@@ -106,8 +113,7 @@ def client():
 
     mock_db = _make_db()
 
-    with patch("api.routes.closet.db", mock_db), \
-         patch("api.routes.closet.bump_closet_version"):
+    with patch("api.routes.closet.db", mock_db), patch("api.routes.closet.bump_closet_version"):
         with TestClient(app) as c:
             yield c, mock_db
 
@@ -117,6 +123,7 @@ def client():
 # ---------------------------------------------------------------------------
 # GET /closet/items
 # ---------------------------------------------------------------------------
+
 
 class TestGetItems:
     def test_list_items_envelope(self, client):
@@ -133,8 +140,9 @@ class TestGetItems:
         c.get("/closet/items")
         call_kwargs = db.get_user_items.call_args
         # lifecycle_states should be None (default excludes REMOVED)
-        assert call_kwargs.kwargs.get("lifecycle_states") is None or \
-               "REMOVED" not in (call_kwargs.kwargs.get("lifecycle_states") or [])
+        assert call_kwargs.kwargs.get("lifecycle_states") is None or "REMOVED" not in (
+            call_kwargs.kwargs.get("lifecycle_states") or []
+        )
 
     def test_list_items_with_category_filter(self, client):
         c, db = client
@@ -170,6 +178,7 @@ class TestGetItems:
 # GET /closet/items/{id}
 # ---------------------------------------------------------------------------
 
+
 class TestGetItem:
     def test_get_item_success(self, client):
         c, db = client
@@ -196,6 +205,7 @@ class TestGetItem:
 # DELETE /closet/items/{id}
 # ---------------------------------------------------------------------------
 
+
 class TestDeleteItem:
     def test_delete_item_success(self, client):
         c, db = client
@@ -220,6 +230,7 @@ class TestDeleteItem:
 # ---------------------------------------------------------------------------
 # GET /closet/items/{id}/image
 # ---------------------------------------------------------------------------
+
 
 class TestGetItemImage:
     def test_get_image_returns_bytes(self, client):

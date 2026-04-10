@@ -3,7 +3,7 @@
  * Handles all outfit operations including AI generation
  */
 
-import { http } from './client';
+import { http } from "./client";
 import {
   Outfit,
   CreateOutfitRequest,
@@ -13,17 +13,17 @@ import {
   GenerateOutfitResponse,
   ScheduledOutfit,
   PaginatedResponse,
-} from './types';
+} from "./types";
 
 /**
  * Get paginated list of outfits
  */
 export async function getOutfits(filters?: OutfitFilters): Promise<{
   outfits: Outfit[];
-  pagination: PaginatedResponse<Outfit>['pagination'];
+  pagination: PaginatedResponse<Outfit>["pagination"];
 }> {
-  const response = await http.get<PaginatedResponse<Outfit>>('/outfits', filters);
-  
+  const response = await http.get<PaginatedResponse<Outfit>>("/outfits", filters);
+
   // Handle both wrapped and unwrapped responses
   if (Array.isArray(response)) {
     return {
@@ -37,7 +37,7 @@ export async function getOutfits(filters?: OutfitFilters): Promise<{
       },
     };
   }
-  
+
   return {
     outfits: response.data || [],
     pagination: response.pagination || {
@@ -61,7 +61,7 @@ export async function getOutfit(id: string): Promise<Outfit> {
  * Create a new outfit manually
  */
 export async function createOutfit(data: CreateOutfitRequest): Promise<Outfit> {
-  return http.post<Outfit>('/outfits', data);
+  return http.post<Outfit>("/outfits", data);
 }
 
 /**
@@ -95,8 +95,10 @@ export async function rateOutfit(id: string, rating: number): Promise<Outfit> {
 /**
  * AI-Powered Outfit Generation
  */
-export async function generateOutfit(request: GenerateOutfitRequest): Promise<GenerateOutfitResponse> {
-  return http.post<GenerateOutfitResponse>('/outfits/generate', request);
+export async function generateOutfit(
+  request: GenerateOutfitRequest,
+): Promise<GenerateOutfitResponse> {
+  return http.post<GenerateOutfitResponse>("/outfits/generate", request);
 }
 
 /**
@@ -108,14 +110,17 @@ export async function randomizeOutfit(constraints?: {
   excludeRecentlyWorn?: boolean;
   recentDays?: number;
 }): Promise<Outfit> {
-  return http.post<Outfit>('/outfits/randomize', { constraints });
+  return http.post<Outfit>("/outfits/randomize", { constraints });
 }
 
 /**
  * Get outfits scheduled for a date range
  */
-export async function getScheduledOutfits(startDate: string, endDate: string): Promise<ScheduledOutfit[]> {
-  return http.get<ScheduledOutfit[]>('/outfits/scheduled', { startDate, endDate });
+export async function getScheduledOutfits(
+  startDate: string,
+  endDate: string,
+): Promise<ScheduledOutfit[]> {
+  return http.get<ScheduledOutfit[]>("/outfits/scheduled", { startDate, endDate });
 }
 
 /**
@@ -125,9 +130,9 @@ export async function scheduleOutfit(
   outfitId: string,
   date: string,
   occasion?: string,
-  notes?: string
+  notes?: string,
 ): Promise<ScheduledOutfit> {
-  return http.post<ScheduledOutfit>('/outfits/schedule', {
+  return http.post<ScheduledOutfit>("/outfits/schedule", {
     outfitId,
     date,
     occasion,
@@ -150,9 +155,9 @@ export async function visualizeOutfit(data: {
   mannequinGender?: string;
   mannequinBodyType?: string;
 }): Promise<{ success: boolean; image?: string; error?: string }> {
-  return http.post('/outfits/visualize-items', {
+  return http.post("/outfits/visualize-items", {
     item_ids: data.itemIds,
-    mannequin_gender: data.mannequinGender || 'male',
+    mannequin_gender: data.mannequinGender || "male",
     mannequin_body_type: data.mannequinBodyType,
   });
 }
@@ -162,8 +167,8 @@ export async function visualizeOutfit(data: {
  */
 export async function recordOutcome(
   outfitId: string,
-  outcome: 'wore' | 'saved' | 'rejected' | 'tweaked',
-  notes?: string
+  outcome: "wore" | "saved" | "rejected" | "tweaked",
+  notes?: string,
 ): Promise<{ outfit_id: string; outcome: string; duplicate?: boolean }> {
   return http.post(`/outfits/${outfitId}/outcome`, { outcome, notes });
 }

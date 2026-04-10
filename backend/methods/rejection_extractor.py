@@ -11,20 +11,20 @@ Key safety invariants:
 
 import json
 import logging
-from typing import Optional, Union
+from typing import Union
 
 logger = logging.getLogger(__name__)
 
 REJECTION_CATEGORIES = [
-    "formality",    # "too formal", "too casual"
-    "color",        # "colors don't work", "not my colors"
-    "silhouette",   # "too baggy", "too tight", "wrong proportions"
-    "fit",          # "wouldn't fit right", "too short/long"
-    "pattern",      # "too busy", "don't like stripes"
-    "material",     # "looks cheap", "too heavy for summer"
-    "style",        # "not my vibe", "too trendy", "too basic"
-    "occasion",     # "wouldn't work for X"
-    "other",        # catch-all
+    "formality",  # "too formal", "too casual"
+    "color",  # "colors don't work", "not my colors"
+    "silhouette",  # "too baggy", "too tight", "wrong proportions"
+    "fit",  # "wouldn't fit right", "too short/long"
+    "pattern",  # "too busy", "don't like stripes"
+    "material",  # "looks cheap", "too heavy for summer"
+    "style",  # "not my vibe", "too trendy", "too basic"
+    "occasion",  # "wouldn't work for X"
+    "other",  # catch-all
 ]
 
 # Structural enforcement: only these dot-paths may appear in taste_signals.
@@ -45,18 +45,21 @@ CONFIDENCE_AUDIT_ONLY_FLOOR = 0.5
 
 # Bare rejection phrases that carry no extractable signal.
 # Shared between voice (mira_controller.py) and REST (outfits.py) paths.
-BARE_REJECTIONS = frozenset({'pass', 'no', 'nah', 'nope', 'skip', 'next', 'meh'})
+BARE_REJECTIONS = frozenset({"pass", "no", "nah", "nope", "skip", "next", "meh"})
 
 # Singleton LLM client for extraction — avoids per-call connection pool churn.
 _extraction_client = None
+
 
 def get_extraction_client():
     """Lazy singleton OpenAIClient for rejection extraction."""
     global _extraction_client
     if _extraction_client is None:
         from services.llm import OpenAIClient
+
         _extraction_client = OpenAIClient()
     return _extraction_client
+
 
 _EXTRACTION_SYSTEM_MESSAGE = "You are a fashion preference analyst. Extract structured rejection reasons from user feedback. Return valid JSON only."
 
@@ -92,9 +95,7 @@ def _build_outfit_summary(outfit_context: dict) -> tuple[str, str]:
     items = outfit_context.get("outfit_items", [])
     if items:
         if isinstance(items[0], dict):
-            summary = ", ".join(
-                i.get("name", i.get("category", "unknown item")) for i in items
-            )
+            summary = ", ".join(i.get("name", i.get("category", "unknown item")) for i in items)
         else:
             summary = ", ".join(str(i) for i in items)
     else:
@@ -169,7 +170,7 @@ async def extract_rejection_reason(
     llm_client,
     user_input: str,
     outfit_context: dict,
-    existing_taste: Optional[Union[str, dict]] = None,
+    existing_taste: Union[str, dict] | None = None,
 ) -> dict:
     """Extract structured rejection reason from user feedback.
 

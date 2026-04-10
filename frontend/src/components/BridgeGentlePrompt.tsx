@@ -3,11 +3,11 @@
  * Shows a gentle nudge to add clothes.
  */
 
-import React, { useState } from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
-import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
-import { X } from 'lucide-react-native';
-import { useTheme } from '../theme/ThemeContext';
+import React, { useState } from "react";
+import { View, Text, TouchableOpacity } from "react-native";
+import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
+import { X } from "lucide-react-native";
+import { useTheme } from "../theme/ThemeContext";
 
 interface BridgeGentlePromptProps {
   message: string;
@@ -32,10 +32,7 @@ export function BridgeGentlePrompt({ message, onAddItems }: BridgeGentlePromptPr
       }}
     >
       <View className="flex-1 mr-3">
-        <Text
-          className="text-sm"
-          style={{ color: colors.foreground }}
-        >
+        <Text className="text-sm" style={{ color: colors.foreground }}>
           {message}
         </Text>
       </View>
@@ -47,10 +44,7 @@ export function BridgeGentlePrompt({ message, onAddItems }: BridgeGentlePromptPr
           style={{ backgroundColor: colors.primary }}
           activeOpacity={0.8}
         >
-          <Text
-            className="text-xs font-medium"
-            style={{ color: colors.primaryForeground }}
-          >
+          <Text className="text-xs font-medium" style={{ color: colors.primaryForeground }}>
             Add items
           </Text>
         </TouchableOpacity>

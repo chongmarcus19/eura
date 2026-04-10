@@ -73,7 +73,6 @@ PROMPTS = [
         "anchor_item": None,
         "notes": "Vague + cool weather. Tests layering inference.",
     },
-
     # ── SPECIFIC OCCASIONS (5 prompts) ───────────────────────────────────
     {
         "id": "GEN-05",
@@ -148,7 +147,6 @@ PROMPTS = [
         "anchor_item": None,
         "notes": "Errands. Tests bottom of formality range.",
     },
-
     # ── WEATHER STRESS (2 prompts) ───────────────────────────────────────
     {
         "id": "GEN-10",
@@ -178,7 +176,6 @@ PROMPTS = [
         "anchor_item": None,
         "notes": "Hot weather. Tests that heavy items are suppressed.",
     },
-
     # ── ANCHORED / SPECIFIC REQUESTS (5 prompts) ────────────────────────
     {
         "id": "GEN-12",
@@ -253,7 +250,6 @@ PROMPTS = [
         "anchor_item": "dc5051d6-90c1-47a1-8d12-2ab04d24a3ff",
         "notes": "Gender-fluid test. Skirt is formal (f=8) — should get elevated companions.",
     },
-
     # ── EDGE CASES (4 prompts) ──────────────────────────────────────────
     {
         "id": "GEN-17",

@@ -1,6 +1,6 @@
-import React, { useEffect, useRef } from 'react';
-import { View, Animated } from 'react-native';
-import { useTheme } from '../../theme/ThemeContext';
+import React, { useEffect, useRef } from "react";
+import { View, Animated } from "react-native";
+import { useTheme } from "../../theme/ThemeContext";
 
 export function TypingIndicator() {
   const { colors } = useTheme();
@@ -39,26 +39,32 @@ export function TypingIndicator() {
     backgroundColor: colors.mutedForeground,
     marginHorizontal: 2,
     opacity: anim.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1] }),
-    transform: [{
-      translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [0, -3] }),
-    }],
+    transform: [
+      {
+        translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [0, -3] }),
+      },
+    ],
   });
 
   return (
-    <View style={{
-      alignItems: 'flex-start',
-      marginVertical: 4,
-      marginHorizontal: 16,
-    }}>
-      <View style={{
-        backgroundColor: colors.secondary,
-        borderRadius: 18,
-        borderBottomLeftRadius: 4,
-        paddingHorizontal: 14,
-        paddingVertical: 12,
-        flexDirection: 'row',
-        alignItems: 'center',
-      }}>
+    <View
+      style={{
+        alignItems: "flex-start",
+        marginVertical: 4,
+        marginHorizontal: 16,
+      }}
+    >
+      <View
+        style={{
+          backgroundColor: colors.secondary,
+          borderRadius: 18,
+          borderBottomLeftRadius: 4,
+          paddingHorizontal: 14,
+          paddingVertical: 12,
+          flexDirection: "row",
+          alignItems: "center",
+        }}
+      >
         <Animated.View style={dotStyle(dot1)} />
         <Animated.View style={dotStyle(dot2)} />
         <Animated.View style={dotStyle(dot3)} />

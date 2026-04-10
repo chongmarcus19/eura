@@ -1,12 +1,19 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, Modal, Pressable } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Camera, Grid, ShoppingBag, Sparkles, User } from 'lucide-react-native';
-import Animated, { FadeIn, FadeOut, SlideInLeft, SlideOutLeft, withSpring, withTiming } from 'react-native-reanimated';
-import { useSidebar } from '../navigation/RootNavigator';
-import { useTheme } from '../theme/ThemeContext';
-import { MiraOrb } from './MiraOrb';
-import { withAlpha } from '../utils/withAlpha';
+import React from "react";
+import { View, Text, TouchableOpacity, Modal, Pressable } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { Camera, Grid, ShoppingBag, Sparkles, User } from "lucide-react-native";
+import Animated, {
+  FadeIn,
+  FadeOut,
+  SlideInLeft,
+  SlideOutLeft,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
+import { useSidebar } from "../navigation/RootNavigator";
+import { useTheme } from "../theme/ThemeContext";
+import { MiraOrb } from "./MiraOrb";
+import { withAlpha } from "../utils/withAlpha";
 
 interface SidebarProps {
   visible: boolean;
@@ -20,33 +27,33 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
   const { colors } = useTheme();
   const menuItems = [
     {
-      id: 'Live',
-      label: 'Eura',
-      description: 'Voice & text AI styling',
+      id: "Live",
+      label: "Eura",
+      description: "Voice & text AI styling",
       icon: Camera,
     },
     {
-      id: 'Closet',
-      label: 'Closet',
-      description: 'Browse & manage wardrobe',
+      id: "Closet",
+      label: "Closet",
+      description: "Browse & manage wardrobe",
       icon: Grid,
     },
     {
-      id: 'OutfitLab',
-      label: 'Outfit Lab',
-      description: 'Create or generate outfits',
+      id: "OutfitLab",
+      label: "Outfit Lab",
+      description: "Create or generate outfits",
       icon: Sparkles,
     },
     {
-      id: 'Mart',
-      label: 'Eura Mart',
-      description: 'Shop to fill wardrobe gaps',
+      id: "Mart",
+      label: "Eura Mart",
+      description: "Shop to fill wardrobe gaps",
       icon: ShoppingBag,
     },
     {
-      id: 'Profile',
-      label: 'You',
-      description: 'Settings, preferences, stats',
+      id: "Profile",
+      label: "You",
+      description: "Settings, preferences, stats",
       icon: User,
     },
   ];
@@ -59,12 +66,7 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
   if (!visible) return null;
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="none"
-      onRequestClose={onClose}
-    >
+    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
       <View className="flex-1 flex-row">
         {/* Sidebar */}
         <Animated.View
@@ -75,12 +77,17 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
         >
           <SafeAreaView className="flex-1">
             {/* Header */}
-            <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }} className="p-8">
+            <View
+              style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}
+              className="p-8"
+            >
               <View className="flex-row items-center mb-4 gap-3">
                 <View style={{ transform: [{ scale: 0.6 }] }}>
                   <MiraOrb size="sm" state="idle" />
                 </View>
-                <Text style={{ color: colors.foreground }} className="text-2xl font-semibold">Eura</Text>
+                <Text style={{ color: colors.foreground }} className="text-2xl font-semibold">
+                  Eura
+                </Text>
               </View>
             </View>
 
@@ -99,9 +106,11 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
                     accessibilityState={{ selected: isActive }}
                     style={{
                       minHeight: 80,
-                      backgroundColor: isActive ? withAlpha(colors.primary, 0.13) : colors.secondary,
+                      backgroundColor: isActive
+                        ? withAlpha(colors.primary, 0.13)
+                        : colors.secondary,
                       borderWidth: 2,
-                      borderColor: isActive ? colors.primary : 'transparent',
+                      borderColor: isActive ? colors.primary : "transparent",
                     }}
                     className="p-5 rounded-2xl"
                   >
@@ -140,7 +149,7 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
         <Animated.View
           entering={FadeIn.duration(250)}
           exiting={FadeOut.duration(25)}
-          style={{ flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.5)' }}
+          style={{ flex: 1, backgroundColor: "rgba(0, 0, 0, 0.5)" }}
         >
           <Pressable
             style={{ flex: 1 }}

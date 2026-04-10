@@ -3,9 +3,10 @@ Waitlist routes for Eura landing page.
 Public endpoint for collecting email signups.
 """
 
+import logging
+
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr
-import logging
 
 from api.auth import rate_limiter
 from services.storage.closet_db import ClosetDatabase

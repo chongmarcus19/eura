@@ -5,15 +5,21 @@ Verifies exponential backoff on transient errors and pass-through on success.
 
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
-from openai import RateLimitError, APITimeoutError, APIConnectionError, InternalServerError
+from openai import APIConnectionError, APITimeoutError, InternalServerError, RateLimitError
+
 from services.llm.openai_client import (
-    OpenAIClient, async_call_with_retry, _MAX_RETRIES, _BACKOFF_BASE,
-    _openai_breaker, CircuitBreaker, CircuitOpenError,
+    _BACKOFF_BASE,
+    _MAX_RETRIES,
+    CircuitBreaker,
+    CircuitOpenError,
+    OpenAIClient,
+    _openai_breaker,
+    async_call_with_retry,
 )
 
 
@@ -35,7 +41,6 @@ def client():
 
 
 class TestCallWithRetry:
-
     def test_success_on_first_attempt(self, client):
         """No retries needed when the call succeeds immediately."""
         expected = MagicMock()
@@ -87,15 +92,15 @@ class TestCallWithRetry:
         error = APITimeoutError(request=MagicMock())
         client.client.chat.completions.create.side_effect = error
 
-        with patch("services.llm.openai_client.time.sleep"):
-            with pytest.raises(APITimeoutError):
-                client._call_with_retry(model="gpt-4o", messages=[])
+        with patch("services.llm.openai_client.time.sleep"), pytest.raises(APITimeoutError):
+            client._call_with_retry(model="gpt-4o", messages=[])
 
         assert client.client.chat.completions.create.call_count == _MAX_RETRIES
 
     def test_non_transient_error_not_retried(self, client):
         """Non-transient errors (e.g. BadRequestError) should propagate immediately."""
         from openai import BadRequestError
+
         error = BadRequestError(
             message="Invalid request",
             response=MagicMock(status_code=400, headers={}),
@@ -167,6 +172,7 @@ class TestAsyncCallWithRetry:
     @pytest.mark.asyncio
     async def test_non_transient_error_not_retried(self):
         from openai import BadRequestError
+
         mock_client = MagicMock()
         error = BadRequestError(
             message="Invalid request",
@@ -222,6 +228,7 @@ class TestCircuitBreaker:
         assert cb.can_execute() is False
 
         import time
+
         time.sleep(0.15)
         assert cb.can_execute() is True
         assert cb.state == "half-open"
@@ -232,6 +239,7 @@ class TestCircuitBreaker:
         cb.record_failure()
 
         import time
+
         time.sleep(0.15)
         cb.can_execute()  # transitions to half-open
         cb.record_success()
@@ -243,6 +251,7 @@ class TestCircuitBreaker:
         cb.record_failure()
 
         import time
+
         time.sleep(0.15)
         cb.can_execute()  # transitions to half-open
         cb.record_failure()
@@ -256,6 +265,7 @@ class TestCircuitBreaker:
         cb.record_failure()
 
         import time
+
         time.sleep(0.15)
 
         # First probe allowed
@@ -297,9 +307,8 @@ class TestCircuitBreaker:
         error = APITimeoutError(request=MagicMock())
         client.client.chat.completions.create.side_effect = error
 
-        with patch("services.llm.openai_client.time.sleep"):
-            with pytest.raises(APITimeoutError):
-                client._call_with_retry(model="gpt-4o", messages=[])
+        with patch("services.llm.openai_client.time.sleep"), pytest.raises(APITimeoutError):
+            client._call_with_retry(model="gpt-4o", messages=[])
 
         assert _openai_breaker._failures == 1
         assert _openai_breaker.state == "closed"

@@ -1,0 +1,37 @@
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+# Start lenient — tighten over time
+[tool.ruff.lint]
+select = [
+  "F",      # Pyflakes (undefined names, unused imports, etc.)
+  "E",      # pycodestyle errors
+  "W",      # pycodestyle warnings
+  "I",      # isort (import sorting)
+  "UP",     # pyupgrade (modernize syntax)
+  "B",      # flake8-bugbear (common bugs)
+  "SIM",    # flake8-simplify
+  "RUF",    # Ruff-specific rules
+]
+ignore = [
+  "E501",   # Line too long — let formatter handle it
+  "E741",   # Ambiguous variable names (l, O, I) — too noisy in ML code
+  "B008",   # Function call in default arg — FastAPI Depends() pattern
+  "B905",   # zip without strict= — not critical
+  "SIM108", # Ternary instead of if/else — readability preference
+  "RUF012", # Mutable class attrs — too noisy with Pydantic
+  "UP007",  # Use X | Y for Union — keep Optional[] for now
+  "UP017",  # datetime.UTC — requires Python 3.11+, EC2 runs 3.10
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["F841", "E712", "B018"]  # Unused vars, == True, useless expressions OK in tests
+"migrations/*" = ["E501"]              # SQL can be long
+
+[tool.ruff.lint.isort]
+known-first-party = ["api", "controller", "methods", "services", "utils", "models"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

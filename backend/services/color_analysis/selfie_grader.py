@@ -16,9 +16,9 @@ Only RED blocks the LLM call. Everything else gets analyzed.
 
 import io
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Callable, Optional
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -28,14 +28,16 @@ logger = logging.getLogger(__name__)
 
 # --- Enums ---
 
+
 class SelfieTier(str, Enum):
-    RED = "red"        # Unanalyzable — hard reject
+    RED = "red"  # Unanalyzable — hard reject
     YELLOW = "yellow"  # Analyzable with reduced confidence
-    GREEN = "green"    # Clean
+    GREEN = "green"  # Clean
 
 
 class SelfieIssue(str, Enum):
     """Specific quality issue detected."""
+
     TOO_SMALL = "too_small"
     TOO_DARK = "too_dark"
     TOO_BRIGHT = "too_bright"
@@ -52,12 +54,13 @@ class SelfieIssue(str, Enum):
 @dataclass
 class SelfieGradeResult:
     """Result of selfie quality assessment."""
+
     tier: SelfieTier
     confidence_penalty: float = 0.0
     warnings: list[str] = field(default_factory=list)
-    issue: Optional[SelfieIssue] = None
+    issue: SelfieIssue | None = None
     lighting_quality: str = "unknown"  # "good", "warm", "cool", "dark", "bright"
-    color_cast_detected: Optional[str] = None  # "warm", "cool", None
+    color_cast_detected: str | None = None  # "warm", "cool", None
     force_dual_palette: bool = False
 
     @property
@@ -71,12 +74,12 @@ class SelfieGradeResult:
 
 # --- Thresholds ---
 
-MIN_IMAGE_SIZE = 400   # Minimum dimension in pixels
+MIN_IMAGE_SIZE = 400  # Minimum dimension in pixels
 MIN_FACE_RATIO = 0.15  # Face must be at least 15% of image area
 
 # Brightness (0-255 average luminance)
 # RED thresholds: truly unreadable
-BRIGHTNESS_RED_LOW = 30    # Nearly black — nothing to see
+BRIGHTNESS_RED_LOW = 30  # Nearly black — nothing to see
 BRIGHTNESS_RED_HIGH = 245  # Completely blown out
 
 # YELLOW thresholds: degraded but analyzable
@@ -91,7 +94,7 @@ BRIGHTNESS_GREEN_HIGH = 200
 # All color casts are YELLOW (analyzable but degraded), never RED.
 # TODO: Fast-follow — check R/B on background pixels only (mask out face bbox)
 # to distinguish "warm person in neutral light" from "neutral person in warm light."
-HEAVY_CAST_WARM = 1.50   # Heavy warm cast — big penalty
+HEAVY_CAST_WARM = 1.50  # Heavy warm cast — big penalty
 MODERATE_CAST_WARM = 1.15
 HEAVY_CAST_COOL = 0.75
 MODERATE_CAST_COOL = 0.88
@@ -182,9 +185,10 @@ QUALITY_WARNINGS = {
 
 # --- Core grading logic ---
 
+
 def grade_selfie(
     image_bytes: bytes,
-    face_detection_fn: Optional[Callable] = None,
+    face_detection_fn: Callable | None = None,
 ) -> SelfieGradeResult:
     """
     Grade a selfie for color analysis suitability.
@@ -224,11 +228,7 @@ def grade_selfie(
 
     # Compute brightness
     img_array = np.array(img, dtype=np.float32)
-    luminance = (
-        0.299 * img_array[:, :, 0]
-        + 0.587 * img_array[:, :, 1]
-        + 0.114 * img_array[:, :, 2]
-    )
+    luminance = 0.299 * img_array[:, :, 0] + 0.587 * img_array[:, :, 1] + 0.114 * img_array[:, :, 2]
     avg_brightness = float(np.mean(luminance))
 
     # --- RED: Truly unreadable brightness ---
@@ -281,8 +281,8 @@ def grade_selfie(
     warnings: list[str] = []
     confidence_penalty = 0.0
     lighting_quality = "good"
-    color_cast_detected: Optional[str] = None
-    issue: Optional[SelfieIssue] = None
+    color_cast_detected: str | None = None
+    issue: SelfieIssue | None = None
     force_dual = False
 
     # Brightness: yellow range
@@ -315,17 +315,13 @@ def grade_selfie(
     color_cast = _detect_color_cast(img_array)
 
     if color_cast["severity"] == "severe":
-        warnings.append(
-            f"Unusual {color_cast['direction']} lighting detected - we'll account for this"
-        )
+        warnings.append(f"Unusual {color_cast['direction']} lighting detected - we'll account for this")
         confidence_penalty += 0.15
         color_cast_detected = color_cast["direction"]
         issue = SelfieIssue.HEAVY_COLOR_CAST
         force_dual = True
     elif color_cast["severity"] == "moderate":
-        warnings.append(
-            f"Slight {color_cast['direction']} lighting detected - we'll account for this"
-        )
+        warnings.append(f"Slight {color_cast['direction']} lighting detected - we'll account for this")
         confidence_penalty += 0.10
         color_cast_detected = color_cast["direction"]
         if issue is None:
@@ -391,6 +387,7 @@ def _detect_color_cast(img_array: np.ndarray) -> dict:
 
 
 # --- Confidence adjustment ---
+
 
 def adjust_analysis_confidence(
     raw_confidence: float,

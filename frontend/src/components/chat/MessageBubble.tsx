@@ -1,9 +1,9 @@
-import React, { useMemo, useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView } from 'react-native';
-import { Image } from 'expo-image';
-import { Bookmark, Sparkles } from 'lucide-react-native';
-import { useTheme } from '../../theme/ThemeContext';
-import type { Message } from '../../services/api/types';
+import React, { useMemo, useState } from "react";
+import { View, Text, TouchableOpacity, ScrollView } from "react-native";
+import { Image } from "expo-image";
+import { Bookmark, Sparkles } from "lucide-react-native";
+import { useTheme } from "../../theme/ThemeContext";
+import type { Message } from "../../services/api/types";
 
 interface OutfitItemData {
   item_id: string;
@@ -24,20 +24,35 @@ interface MessageBubbleProps {
   message: Message;
   onSuggestionPress?: (label: string) => void;
   onActionPress?: (action: { type: string; label: string; payload: any }) => void;
-  onOutfitAction?: (action: 'save' | 'visualize', items: OutfitItemData[], messageId?: string) => void;
-  outfitSaveState?: 'idle' | 'saving' | 'saved';
+  onOutfitAction?: (
+    action: "save" | "visualize",
+    items: OutfitItemData[],
+    messageId?: string,
+  ) => void;
+  outfitSaveState?: "idle" | "saving" | "saved";
   isVisualizingOutfit?: boolean;
 }
 
-export function MessageBubble({ message, onSuggestionPress, onActionPress, onOutfitAction, outfitSaveState = 'idle', isVisualizingOutfit = false }: MessageBubbleProps) {
+export function MessageBubble({
+  message,
+  onSuggestionPress,
+  onActionPress,
+  onOutfitAction,
+  outfitSaveState = "idle",
+  isVisualizingOutfit = false,
+}: MessageBubbleProps) {
   const { colors } = useTheme();
-  const isUser = message.role === 'user';
+  const isUser = message.role === "user";
 
   // Parse outfit attachment for inline display (single or multi-outfit)
   const { outfitItems, outfitGroups } = useMemo(() => {
-    if (isUser || !message.attachments) return { outfitItems: [] as OutfitItemData[], outfitGroups: null as OutfitGroupData[] | null };
+    if (isUser || !message.attachments)
+      return {
+        outfitItems: [] as OutfitItemData[],
+        outfitGroups: null as OutfitGroupData[] | null,
+      };
     const outfitAttachment = message.attachments.find(
-      a => a.type === 'outfit' && typeof a.data === 'string',
+      (a) => a.type === "outfit" && typeof a.data === "string",
     );
     if (!outfitAttachment?.data) return { outfitItems: [], outfitGroups: null };
     try {
@@ -47,7 +62,7 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
         const groups: OutfitGroupData[] = payload.outfits
           .filter((g: any) => Array.isArray(g.items) && g.items.length > 0)
           .map((g: any) => ({
-            label: g.label || 'Option',
+            label: g.label || "Option",
             items: g.items.filter((it: any) => it.item_id),
             score: g.score,
             reasoning: g.reasoning,
@@ -67,39 +82,49 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
   const [activeTab, setActiveTab] = useState(0);
 
   return (
-    <View style={{
-      alignItems: isUser ? 'flex-end' : 'flex-start',
-      marginVertical: 4,
-      marginHorizontal: 16,
-    }}>
+    <View
+      style={{
+        alignItems: isUser ? "flex-end" : "flex-start",
+        marginVertical: 4,
+        marginHorizontal: 16,
+      }}
+    >
       {/* Message bubble */}
-      <View style={{
-        backgroundColor: isUser ? colors.primary : colors.secondary,
-        borderRadius: 18,
-        borderBottomRightRadius: isUser ? 4 : 18,
-        borderBottomLeftRadius: isUser ? 18 : 4,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        maxWidth: '85%',
-      }}>
+      <View
+        style={{
+          backgroundColor: isUser ? colors.primary : colors.secondary,
+          borderRadius: 18,
+          borderBottomRightRadius: isUser ? 4 : 18,
+          borderBottomLeftRadius: isUser ? 18 : 4,
+          paddingHorizontal: 14,
+          paddingVertical: 10,
+          maxWidth: "85%",
+        }}
+      >
         {/* Text content */}
         {message.content ? (
-          <Text style={{
-            color: isUser ? colors.primaryForeground : colors.foreground,
-            fontSize: 15,
-            lineHeight: 21,
-          }}>
+          <Text
+            style={{
+              color: isUser ? colors.primaryForeground : colors.foreground,
+              fontSize: 15,
+              lineHeight: 21,
+            }}
+          >
             {message.content}
           </Text>
         ) : null}
 
         {/* Image attachments */}
         {message.attachments
-          ?.filter(a => a.type === 'image' && typeof a.data === 'string' && a.data.length > 0)
+          ?.filter((a) => a.type === "image" && typeof a.data === "string" && a.data.length > 0)
           .map((attachment, idx) => (
             <Image
               key={idx}
-              source={{ uri: attachment.data.startsWith('data:') ? attachment.data : `data:image/jpeg;base64,${attachment.data}` }}
+              source={{
+                uri: attachment.data.startsWith("data:")
+                  ? attachment.data
+                  : `data:image/jpeg;base64,${attachment.data}`,
+              }}
               style={{
                 width: 180,
                 height: 220,
@@ -111,113 +136,154 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
           ))}
 
         {/* Inline outfit card — multi-outfit with pill tabs or single */}
-        {(outfitItems.length > 0 || outfitGroups) && (() => {
-          const displayItems = outfitGroups ? outfitGroups[activeTab]?.items || [] : outfitItems;
-          // Dynamic card sizing: fit all items in one row without scrolling
-          // Bubble content width ≈ 280px. Subtract gaps (8px each), divide remaining by item count.
-          const itemCount = displayItems.length || 1;
-          const availableWidth = 280;
-          const gapTotal = (itemCount - 1) * 8;
-          const dynamicW = Math.min(80, Math.floor((availableWidth - gapTotal) / itemCount));
-          const dynamicH = Math.round(dynamicW * 1.25);
-          const cardSize = outfitGroups ? { w: 64, h: 80 } : { w: dynamicW, h: dynamicH };
-          return (
-            <View style={{ marginTop: message.content ? 12 : 0, flexShrink: 1 }}>
-              {/* Pill tabs for multi-outfit */}
-              {outfitGroups && (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
-                  {outfitGroups.map((group, i) => (
-                    <TouchableOpacity
-                      key={i}
-                      onPress={() => setActiveTab(i)}
-                      style={{
-                        paddingHorizontal: 12,
-                        paddingVertical: 5,
-                        borderRadius: 14,
-                        backgroundColor: i === activeTab ? colors.primary : colors.muted,
-                        marginRight: 6,
-                      }}
-                    >
-                      <Text style={{
-                        color: i === activeTab ? colors.primaryForeground : colors.foreground,
-                        fontSize: 12,
-                        fontWeight: '600',
-                      }}>
-                        {group.label}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              )}
-
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
-                {displayItems.map((item: OutfitItemData, index: number) => (
-                  <View
-                    key={`${item.item_id}-${index}`}
-                    style={{ width: cardSize.w, alignItems: 'center' }}
+        {(outfitItems.length > 0 || outfitGroups) &&
+          (() => {
+            const displayItems = outfitGroups ? outfitGroups[activeTab]?.items || [] : outfitItems;
+            // Dynamic card sizing: fit all items in one row without scrolling
+            // Bubble content width ≈ 280px. Subtract gaps (8px each), divide remaining by item count.
+            const itemCount = displayItems.length || 1;
+            const availableWidth = 280;
+            const gapTotal = (itemCount - 1) * 8;
+            const dynamicW = Math.min(80, Math.floor((availableWidth - gapTotal) / itemCount));
+            const dynamicH = Math.round(dynamicW * 1.25);
+            const cardSize = outfitGroups ? { w: 64, h: 80 } : { w: dynamicW, h: dynamicH };
+            return (
+              <View style={{ marginTop: message.content ? 12 : 0, flexShrink: 1 }}>
+                {/* Pill tabs for multi-outfit */}
+                {outfitGroups && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={{ marginBottom: 8 }}
                   >
-                    <View
-                      style={{
-                        width: cardSize.w,
-                        height: cardSize.h,
-                        borderRadius: 10,
-                        backgroundColor: colors.muted,
-                        overflow: 'hidden',
-                        marginBottom: 4,
-                      }}
-                    >
-                      {item.image ? (
-                        <Image
-                          source={{ uri: `data:image/jpeg;base64,${item.image}` }}
-                          style={{ width: '100%', height: '100%' }}
-                          contentFit="cover"
-                        />
-                      ) : (
-                        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 4 }}>
-                          <Text style={{ color: colors.mutedForeground, fontSize: 10, textAlign: 'center' }} numberOfLines={2}>
-                            {item.display_name}
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-                    <Text
-                      style={{ color: colors.foreground, fontSize: 10, textAlign: 'center' }}
-                      numberOfLines={1}
-                    >
-                      {item.display_name}
-                    </Text>
-                  </View>
-                ))}
-              </View>
+                    {outfitGroups.map((group, i) => (
+                      <TouchableOpacity
+                        key={i}
+                        onPress={() => setActiveTab(i)}
+                        style={{
+                          paddingHorizontal: 12,
+                          paddingVertical: 5,
+                          borderRadius: 14,
+                          backgroundColor: i === activeTab ? colors.primary : colors.muted,
+                          marginRight: 6,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: i === activeTab ? colors.primaryForeground : colors.foreground,
+                            fontSize: 12,
+                            fontWeight: "600",
+                          }}
+                        >
+                          {group.label}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                )}
 
-              {/* Inline action buttons */}
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-                <TouchableOpacity
-                  onPress={() => onOutfitAction?.('save', displayItems, message.id)}
-                  disabled={outfitSaveState !== 'idle'}
+                <View
                   style={{
-                    flex: 1,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 4,
-                    backgroundColor: outfitSaveState === 'saved' ? colors.muted : colors.card,
-                    borderRadius: 12,
-                    paddingVertical: 8,
-                    borderWidth: outfitSaveState === 'saved' ? 0 : 1,
-                    borderColor: colors.border,
-                    opacity: outfitSaveState === 'saving' ? 0.6 : 1,
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    gap: 8,
+                    justifyContent: "center",
                   }}
                 >
-                  <Bookmark size={14} color={outfitSaveState === 'saved' ? colors.primary : colors.foreground} />
-                  <Text style={{ color: outfitSaveState === 'saved' ? colors.primary : colors.foreground, fontSize: 12, fontWeight: '600' }}>
-                    {outfitSaveState === 'saving' ? 'Saving...' : outfitSaveState === 'saved' ? 'Saved' : 'Save'}
-                  </Text>
-                </TouchableOpacity>
+                  {displayItems.map((item: OutfitItemData, index: number) => (
+                    <View
+                      key={`${item.item_id}-${index}`}
+                      style={{ width: cardSize.w, alignItems: "center" }}
+                    >
+                      <View
+                        style={{
+                          width: cardSize.w,
+                          height: cardSize.h,
+                          borderRadius: 10,
+                          backgroundColor: colors.muted,
+                          overflow: "hidden",
+                          marginBottom: 4,
+                        }}
+                      >
+                        {item.image ? (
+                          <Image
+                            source={{ uri: `data:image/jpeg;base64,${item.image}` }}
+                            style={{ width: "100%", height: "100%" }}
+                            contentFit="cover"
+                          />
+                        ) : (
+                          <View
+                            style={{
+                              flex: 1,
+                              alignItems: "center",
+                              justifyContent: "center",
+                              padding: 4,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: colors.mutedForeground,
+                                fontSize: 10,
+                                textAlign: "center",
+                              }}
+                              numberOfLines={2}
+                            >
+                              {item.display_name}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text
+                        style={{ color: colors.foreground, fontSize: 10, textAlign: "center" }}
+                        numberOfLines={1}
+                      >
+                        {item.display_name}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+
+                {/* Inline action buttons */}
+                <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
+                  <TouchableOpacity
+                    onPress={() => onOutfitAction?.("save", displayItems, message.id)}
+                    disabled={outfitSaveState !== "idle"}
+                    style={{
+                      flex: 1,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 4,
+                      backgroundColor: outfitSaveState === "saved" ? colors.muted : colors.card,
+                      borderRadius: 12,
+                      paddingVertical: 8,
+                      borderWidth: outfitSaveState === "saved" ? 0 : 1,
+                      borderColor: colors.border,
+                      opacity: outfitSaveState === "saving" ? 0.6 : 1,
+                    }}
+                  >
+                    <Bookmark
+                      size={14}
+                      color={outfitSaveState === "saved" ? colors.primary : colors.foreground}
+                    />
+                    <Text
+                      style={{
+                        color: outfitSaveState === "saved" ? colors.primary : colors.foreground,
+                        fontSize: 12,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {outfitSaveState === "saving"
+                        ? "Saving..."
+                        : outfitSaveState === "saved"
+                          ? "Saved"
+                          : "Save"}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
               </View>
-            </View>
-          );
-        })()}
+            );
+          })()}
       </View>
 
       {/* Suggestion chips (assistant only) */}
@@ -225,7 +291,7 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          style={{ marginTop: 8, maxWidth: '80%' }}
+          style={{ marginTop: 8, maxWidth: "80%" }}
         >
           {message.suggestions.map((suggestion, idx) => (
             <TouchableOpacity
@@ -240,35 +306,47 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress, onOut
                 marginRight: 8,
               }}
             >
-              <Text style={{ color: colors.primary, fontSize: 13 }}>
-                {suggestion.label}
-              </Text>
+              <Text style={{ color: colors.primary, fontSize: 13 }}>{suggestion.label}</Text>
             </TouchableOpacity>
           ))}
         </ScrollView>
       )}
 
       {/* Action buttons (assistant only) — skip outfit_preview since it's inline */}
-      {!isUser && message.actions && message.actions.filter(a => a.type !== 'outfit_preview').length > 0 && (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 8, maxWidth: '80%', gap: 8 }}>
-          {message.actions.filter(a => a.type !== 'outfit_preview').map((action, idx) => (
-            <TouchableOpacity
-              key={idx}
-              onPress={() => onActionPress?.(action)}
-              style={{
-                backgroundColor: colors.primary,
-                borderRadius: 16,
-                paddingHorizontal: 14,
-                paddingVertical: 8,
-              }}
-            >
-              <Text style={{ color: colors.primaryForeground, fontSize: 13, fontWeight: '500' }}>
-                {action.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
+      {!isUser &&
+        message.actions &&
+        message.actions.filter((a) => a.type !== "outfit_preview").length > 0 && (
+          <View
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              marginTop: 8,
+              maxWidth: "80%",
+              gap: 8,
+            }}
+          >
+            {message.actions
+              .filter((a) => a.type !== "outfit_preview")
+              .map((action, idx) => (
+                <TouchableOpacity
+                  key={idx}
+                  onPress={() => onActionPress?.(action)}
+                  style={{
+                    backgroundColor: colors.primary,
+                    borderRadius: 16,
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                  }}
+                >
+                  <Text
+                    style={{ color: colors.primaryForeground, fontSize: 13, fontWeight: "500" }}
+                  >
+                    {action.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+          </View>
+        )}
     </View>
   );
 }

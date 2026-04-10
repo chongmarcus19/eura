@@ -4,7 +4,8 @@ OpenAI API integration
 """
 
 import logging
-from .openai_client import OpenAIClient, CircuitOpenError, async_call_with_retry
+
+from .openai_client import CircuitOpenError, OpenAIClient, async_call_with_retry
 
 # Model-keyed client cache: avoids re-creating clients while supporting
 # different default models (e.g. gpt-4o for generation, gpt-4o-mini for rating).
@@ -19,11 +20,9 @@ def get_openai_client(model: str = "gpt-4o") -> OpenAIClient:
         if len(_client_cache) >= _CLIENT_CACHE_MAX:
             oldest_key = next(iter(_client_cache))
             del _client_cache[oldest_key]
-            logging.getLogger(__name__).warning(
-                f"LLM client cache full ({_CLIENT_CACHE_MAX}), evicted '{oldest_key}'"
-            )
+            logging.getLogger(__name__).warning(f"LLM client cache full ({_CLIENT_CACHE_MAX}), evicted '{oldest_key}'")
         _client_cache[model] = OpenAIClient(model=model)
     return _client_cache[model]
 
 
-__all__ = ['OpenAIClient', 'CircuitOpenError', 'async_call_with_retry', 'get_openai_client']
+__all__ = ["CircuitOpenError", "OpenAIClient", "async_call_with_retry", "get_openai_client"]

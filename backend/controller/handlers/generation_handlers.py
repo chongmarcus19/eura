@@ -3,21 +3,20 @@ Generation handler mixin — outfit generation, multi-gen, fast refine, refine.
 Covers single/multi outfit creation, refinement, and fast-refine swap.
 """
 
-import logging
 import asyncio
+import logging
 import random
-from typing import Dict, List, Optional
 
 import numpy as np
 
+from controller.constants import CATEGORY_KEYWORDS, GENERATION_COMPARISON_KEYWORDS
+from controller.handlers import attach_display_images
 from controller.response_formatter import (
-    format_outfit_generation_response,
     format_error_response,
+    format_outfit_generation_response,
 )
 from controller.session_state import ConversationFlow
-from controller.constants import GENERATION_COMPARISON_KEYWORDS, CATEGORY_KEYWORDS
-from controller.handlers import attach_display_images
-from methods.generation import create_outfit, suggest_complementary_items
+from methods.generation import create_outfit
 from methods.retrieval import get_closet_items, get_matching_items
 
 logger = logging.getLogger(__name__)
@@ -26,12 +25,7 @@ logger = logging.getLogger(__name__)
 class GenerationHandlersMixin:
     """Mixin providing outfit generation handler methods for MiraController."""
 
-    async def _handle_outfit_generation(
-        self,
-        params: Dict,
-        user_input: str,
-        context: Dict
-    ) -> Dict:
+    async def _handle_outfit_generation(self, params: dict, user_input: str, context: dict) -> dict:
         """
         Handle: "Create a casual outfit"
 
@@ -48,7 +42,7 @@ class GenerationHandlersMixin:
 
         try:
             # Check if this is a response to a pending clarification
-            if self.state.pending_clarification == 'fit_preference':
+            if self.state.pending_clarification == "fit_preference":
                 return await self._handle_fit_preference_response(user_input)
             if self.state.pending_clarification:
                 return await self._handle_clarification_response(user_input, params)
@@ -63,10 +57,10 @@ class GenerationHandlersMixin:
 
             # Get seed items if specified
             seed_items = []
-            if params.get('seed_item'):
-                seed_name = params['seed_item'].lower()
-                seed_cat = params.get('seed_category')
-                seed_color = params.get('color')
+            if params.get("seed_item"):
+                seed_name = params["seed_item"].lower()
+                seed_cat = params.get("seed_category")
+                seed_color = params.get("color")
                 # Search closet by category + color, then fuzzy match name
                 candidates = get_closet_items(
                     user_id=self.user_id,
@@ -76,14 +70,16 @@ class GenerationHandlersMixin:
                 )
                 # Pick best name match
                 for item in candidates:
-                    item_name = (item.get('name') or '').lower()
-                    item_cat = (item.get('category') or '').lower()
-                    item_color = (item.get('color') or '').lower()
+                    item_name = (item.get("name") or "").lower()
+                    item_cat = (item.get("category") or "").lower()
+                    item_color = (item.get("color") or "").lower()
                     # Match if seed name appears in item name, or color+category match
-                    if (seed_name in item_name
-                            or item_name in seed_name
-                            or (item_color and item_color in seed_name and item_cat and item_cat in seed_name)):
-                        seed_items.append(item['item_id'])
+                    if (
+                        seed_name in item_name
+                        or item_name in seed_name
+                        or (item_color and item_color in seed_name and item_cat and item_cat in seed_name)
+                    ):
+                        seed_items.append(item["item_id"])
                         logger.info(f"Seed item matched: {item.get('name')} ({item['item_id'][:8]})")
                         break
 
@@ -94,9 +90,9 @@ class GenerationHandlersMixin:
             references = None
             if should_use_reference and self.state.has_references():
                 # Try outfit, inspiration, or any usable reference
-                references = self.state.get_usable_references('outfit_generation')
+                references = self.state.get_usable_references("outfit_generation")
                 if not references:
-                    references = self.state.get_usable_references('style_inspiration')
+                    references = self.state.get_usable_references("style_inspiration")
                 if not references and self.state.reference_images:
                     # Use any reference if user explicitly said "like this"
                     references = [self.state.reference_images[0]]
@@ -109,27 +105,39 @@ class GenerationHandlersMixin:
             user_profile = self._get_cached_user_profile()
 
             # Check if user has set a fit preference yet (deferred onboarding)
-            fit_preference = user_profile.get('style_preferences', {}).get('fit_preference') if user_profile else None
+            fit_preference = user_profile.get("style_preferences", {}).get("fit_preference") if user_profile else None
             if fit_preference is None:
                 # Save pending generation context in session state
-                self.state.pending_clarification = 'fit_preference'
+                self.state.pending_clarification = "fit_preference"
                 self.state.original_request = prompt
                 self.state.clarification_context = {
-                    'type': 'fit_preference_prompt',
-                    'generation_params': params,
+                    "type": "fit_preference_prompt",
+                    "generation_params": params,
                 }
 
                 return {
-                    'response': "Before I put this together \u2014 how do you like your clothes to fit?",
-                    'data': {
-                        'type': 'fit_preference_prompt',
-                        'options': [
-                            {'value': 'fitted', 'label': 'Fitted', 'description': 'Close to the body, defining your shape'},
-                            {'value': 'relaxed', 'label': 'Relaxed', 'description': 'Comfortable and easy, some room to breathe'},
-                            {'value': 'oversized', 'label': 'Oversized', 'description': 'Loose and flowy, extra room everywhere'},
-                            {'value': 'varies', 'label': 'Depends', 'description': 'It depends on the piece'}
-                        ]
-                    }
+                    "response": "Before I put this together \u2014 how do you like your clothes to fit?",
+                    "data": {
+                        "type": "fit_preference_prompt",
+                        "options": [
+                            {
+                                "value": "fitted",
+                                "label": "Fitted",
+                                "description": "Close to the body, defining your shape",
+                            },
+                            {
+                                "value": "relaxed",
+                                "label": "Relaxed",
+                                "description": "Comfortable and easy, some room to breathe",
+                            },
+                            {
+                                "value": "oversized",
+                                "label": "Oversized",
+                                "description": "Loose and flowy, extra room everywhere",
+                            },
+                            {"value": "varies", "label": "Depends", "description": "It depends on the piece"},
+                        ],
+                    },
                 }
 
             # Detect multi-outfit request: "give me 3 options", "a few looks", "some outfits"
@@ -145,8 +153,8 @@ class GenerationHandlersMixin:
                 )
                 if not outfits:
                     return {
-                        'response': "I couldn't generate any outfits right now. Want to try a different request?",
-                        'data': None
+                        "response": "I couldn't generate any outfits right now. Want to try a different request?",
+                        "data": None,
                     }
                 # Use the first outfit as the "active" one, store all
                 outfit_result = outfits[0]
@@ -158,17 +166,14 @@ class GenerationHandlersMixin:
                 if self.state.current_flow != ConversationFlow.GENERATION:
                     self.state.set_flow(ConversationFlow.GENERATION, clear_history=True)
                 generation_params = {
-                    'occasion': params.get('occasion'),
-                    'formality': params.get('formality'),
-                    'prompt': prompt,
+                    "occasion": params.get("occasion"),
+                    "formality": params.get("formality"),
+                    "prompt": prompt,
                 }
                 for o in outfits:
                     self.state.add_to_generation_history(o, generation_params)
 
-                return {
-                    'response': response_text,
-                    'data': {'outfits': outfits, 'count': len(outfits)}
-                }
+                return {"response": response_text, "data": {"outfits": outfits, "count": len(outfits)}}
 
             # Single outfit generation
             outfit_result = await create_outfit(
@@ -181,18 +186,14 @@ class GenerationHandlersMixin:
             )
 
             # Check for errors
-            if 'error' in outfit_result:
-                return {
-                    'response': outfit_result['error'],
-                    'data': None
-                }
+            if "error" in outfit_result:
+                return {"response": outfit_result["error"], "data": None}
 
             # Add images to outfit items
-            attach_display_images(self.db, outfit_result.get('items', []))
+            attach_display_images(self.db, outfit_result.get("items", []))
 
             # Format response — count fresh generations (non-rejected) for verbosity
-            _fresh_gen_count = sum(1 for h in self.state.generation_history
-                                   if not h.get('rejected'))
+            _fresh_gen_count = sum(1 for h in self.state.generation_history if not h.get("rejected"))
             response_text = format_outfit_generation_response(
                 outfit_result,
                 modality=self.modality,
@@ -202,7 +203,7 @@ class GenerationHandlersMixin:
             # Store in state (legacy field)
             self.state.last_suggested_outfit = outfit_result
             # Persist per-slot candidates for fast refinement/rejection
-            self.state.last_generation_candidates = outfit_result.get('_layer_candidates', {})
+            self.state.last_generation_candidates = outfit_result.get("_layer_candidates", {})
 
             # Set conversation flow to GENERATION
             if self.state.current_flow != ConversationFlow.GENERATION:
@@ -210,10 +211,10 @@ class GenerationHandlersMixin:
 
             # Track generation in history (enables "something different", "go back to first")
             generation_params = {
-                'occasion': params.get('occasion'),
-                'formality': params.get('formality'),
-                'weather': params.get('weather'),
-                'prompt': prompt
+                "occasion": params.get("occasion"),
+                "formality": params.get("formality"),
+                "weather": params.get("weather"),
+                "prompt": prompt,
             }
             self.state.add_to_generation_history(outfit_result, generation_params)
 
@@ -221,7 +222,7 @@ class GenerationHandlersMixin:
 
             # Add proactive suggestion for first generation
             if len(self.state.generation_history) == 1:
-                response_text = self._add_proactive_hint(response_text, 'generation')
+                response_text = self._add_proactive_hint(response_text, "generation")
 
             # Surface a taste observation if conditions met (max 1 per session).
             # Skip on first generation — outcome prompt fires there and they'd compete.
@@ -233,36 +234,31 @@ class GenerationHandlersMixin:
 
             # Set awaiting_outcome flag for voice outcome tracking
             if self.state.last_suggested_outfit:
-                outfit_items = self.state.last_suggested_outfit.get('items', [])
+                outfit_items = self.state.last_suggested_outfit.get("items", [])
                 if outfit_items:
                     self.state.awaiting_outcome = True
                     self.state.awaiting_outcome_turns = 0
-                    self.state.awaiting_outcome_outfit_id = self.state.last_suggested_outfit.get('outfit_id')
+                    self.state.awaiting_outcome_outfit_id = self.state.last_suggested_outfit.get("outfit_id")
                     # Prompt on first generation only (teaches habit)
                     if len(self.state.generation_history) == 1:
                         from controller.eura_persona import OUTCOME_PROMPTS
+
                         response_text += " " + random.choice(OUTCOME_PROMPTS)
 
-            return {
-                'response': response_text,
-                'data': outfit_result
-            }
+            return {"response": response_text, "data": outfit_result}
 
         except Exception as e:
             logger.error(f"Outfit generation failed: {e}", exc_info=True)
-            return {
-                'response': format_error_response('api_error'),
-                'data': None
-            }
+            return {"response": format_error_response("api_error"), "data": None}
 
     async def _generate_multiple_outfits(
         self,
         prompt: str,
         count: int = 3,
-        user_profile: Optional[Dict] = None,
-        seed_items: Optional[List[str]] = None,
-        references: Optional[List[Dict]] = None,
-    ) -> List[Dict]:
+        user_profile: dict | None = None,
+        seed_items: list[str] | None = None,
+        references: list[dict] | None = None,
+    ) -> list[dict]:
         """
         Generate multiple distinct outfits in parallel using anchor diversity.
 
@@ -278,21 +274,20 @@ class GenerationHandlersMixin:
         """
         from methods.generation import (
             determine_anchor,
+            get_openai_client,
             infer_outfit_targets,
             score_item_against_targets,
-            get_openai_client,
         )
-        from services.computer_vision import load_fashionclip_model, generate_text_embedding
         from methods.retrieval import get_item_by_id
+        from services.computer_vision import generate_text_embedding, load_fashionclip_model
 
         try:
             # Step 1: Infer targets (1 LLM call — shared across all outfits)
             llm_client = get_openai_client()
-            context = {'user_id': self.user_id}  # 2.12: user_id in cache key
+            context = {"user_id": self.user_id}  # 2.12: user_id in cache key
             if references:
-                context['reference_images'] = [
-                    {'type': ref.get('type'), 'description': ref.get('description')}
-                    for ref in references
+                context["reference_images"] = [
+                    {"type": ref.get("type"), "description": ref.get("description")} for ref in references
                 ]
             targets = await infer_outfit_targets(
                 user_profile=user_profile or {},
@@ -303,28 +298,28 @@ class GenerationHandlersMixin:
 
             # Step 2: Determine anchor category
             anchor_result = determine_anchor(prompt, targets, user_profile)
-            anchor_category = anchor_result['category'] if anchor_result else 'top'
+            anchor_category = anchor_result["category"] if anchor_result else "top"
             logger.info(f"[MULTI-GEN] Anchor category: {anchor_category}")
 
             # Step 3: Get reference embedding for anchor retrieval
             if seed_items:
                 seed_item = get_item_by_id(seed_items[0], include_embedding=True)
-                reference_embedding = seed_item['image_embedding'] if seed_item else None
+                reference_embedding = seed_item["image_embedding"] if seed_item else None
             else:
                 model, processor = load_fashionclip_model()
-                weather = targets.get('weather', 'Mild')
+                weather = targets.get("weather", "Mild")
                 weather_terms = {
-                    'Cold': 'warm layered jacket sweater coat',
-                    'Cool': 'layered jacket sweater',
-                    'Warm': 'lightweight breathable',
-                    'Hot': 'light breathable summer',
+                    "Cold": "warm layered jacket sweater coat",
+                    "Cool": "layered jacket sweater",
+                    "Warm": "lightweight breathable",
+                    "Hot": "light breathable summer",
                 }
-                weather_mod = weather_terms.get(weather, '')
+                weather_mod = weather_terms.get(weather, "")
                 context_text = f"{weather_mod} {' '.join(targets['target_vibes'])} {targets['occasion']} outfit"
-                if targets['target_palette']:
+                if targets["target_palette"]:
                     context_text += f" in {', '.join(targets['target_palette'][:2])} colors"
                 reference_embedding = generate_text_embedding(context_text, model, processor)
-                if hasattr(reference_embedding, 'tolist'):
+                if hasattr(reference_embedding, "tolist"):
                     reference_embedding = reference_embedding.tolist()
 
             # Step 4: Retrieve and score anchor candidates
@@ -338,8 +333,8 @@ class GenerationHandlersMixin:
                 # Score each candidate against targets
                 for item in anchor_candidates:
                     ts = score_item_against_targets(item, targets, user_profile)
-                    item['anchor_score'] = ts['composite_score']
-                anchor_candidates.sort(key=lambda x: x.get('anchor_score', 0), reverse=True)
+                    item["anchor_score"] = ts["composite_score"]
+                anchor_candidates.sort(key=lambda x: x.get("anchor_score", 0), reverse=True)
             else:
                 anchor_candidates = []
 
@@ -361,7 +356,7 @@ class GenerationHandlersMixin:
                     reference_images=references,
                     user_profile=user_profile,
                 )
-                if 'error' in outfit:
+                if "error" in outfit:
                     return []
                 return [outfit]
 
@@ -371,7 +366,7 @@ class GenerationHandlersMixin:
                     user_id=self.user_id,
                     user_prompt=prompt,
                     seed_items=seed_items or [],
-                    anchor={"type": "item", "item_id": selected_anchors[i]['item_id']},
+                    anchor={"type": "item", "item_id": selected_anchors[i]["item_id"]},
                     top_n_candidates=3,
                     reference_images=references,
                     user_profile=user_profile,
@@ -387,16 +382,18 @@ class GenerationHandlersMixin:
             overlap_count = 0
             for i, result in enumerate(results):
                 if isinstance(result, Exception):
-                    logger.warning(f"[MULTI-GEN] Outfit {i+1} failed: {result}")
+                    logger.warning(f"[MULTI-GEN] Outfit {i + 1} failed: {result}")
                     continue
-                if isinstance(result, dict) and 'error' in result:
-                    logger.warning(f"[MULTI-GEN] Outfit {i+1} error: {result['error']}")
+                if isinstance(result, dict) and "error" in result:
+                    logger.warning(f"[MULTI-GEN] Outfit {i + 1} error: {result['error']}")
                     continue
                 # Skip incomplete outfits (< 3 items = missing key pieces)
-                if len(result.get('items', [])) < 3:
-                    logger.warning(f"[MULTI-GEN] Outfit {i+1} incomplete ({len(result.get('items', []))} items), skipping")
+                if len(result.get("items", [])) < 3:
+                    logger.warning(
+                        f"[MULTI-GEN] Outfit {i + 1} incomplete ({len(result.get('items', []))} items), skipping"
+                    )
                     continue
-                outfit_item_ids = {item['item_id'] for item in result.get('items', []) if item.get('item_id')}
+                outfit_item_ids = {item["item_id"] for item in result.get("items", []) if item.get("item_id")}
                 overlap = outfit_item_ids & seen_item_ids
                 if overlap:
                     overlap_count += len(overlap)
@@ -413,17 +410,18 @@ class GenerationHandlersMixin:
 
             # Add display images to each outfit
             for outfit in outfits:
-                attach_display_images(self.db, outfit.get('items', []))
+                attach_display_images(self.db, outfit.get("items", []))
 
             return outfits
 
         except Exception as e:
             logger.warning(f"[MULTI-GEN] Error: {e}")
             import traceback
+
             logger.warning(traceback.format_exc())
             return []
 
-    async def _try_fast_refine(self, params: Dict, user_input: str) -> Optional[Dict]:
+    async def _try_fast_refine(self, params: dict, user_input: str) -> dict | None:
         """Fast refinement: adjust targets, find weakest item, swap from stored candidates.
 
         Returns outfit result dict if succeeded, None if full regen needed.
@@ -432,7 +430,7 @@ class GenerationHandlersMixin:
         """
         prev_outfit = self.state.last_suggested_outfit
         candidates = self.state.last_generation_candidates
-        if not prev_outfit or 'targets' not in prev_outfit or not candidates:
+        if not prev_outfit or "targets" not in prev_outfit or not candidates:
             return None
 
         # Guard: fall through after 3 consecutive fast refinements
@@ -443,35 +441,44 @@ class GenerationHandlersMixin:
             return None
 
         import copy
-        targets = copy.deepcopy(prev_outfit['targets'])
+
+        targets = copy.deepcopy(prev_outfit["targets"])
         input_lower = user_input.lower()
 
         # Structural change -> full regen
-        if any(kw in input_lower for kw in [
-            'totally different', 'completely different', 'change everything',
-            'start over', 'something else entirely', 'different style',
-        ]):
+        if any(
+            kw in input_lower
+            for kw in [
+                "totally different",
+                "completely different",
+                "change everything",
+                "start over",
+                "something else entirely",
+                "different style",
+            ]
+        ):
             return None
 
         # Apply formality/vibe delta
-        formality_adj = params.get('formality_adjustment')
-        if formality_adj == 'more_casual' or 'more casual' in input_lower or 'less formal' in input_lower:
-            targets['target_formality'] = max(1, targets.get('target_formality', 5) - 2)
-            if 'relaxed' not in targets.get('target_vibes', []):
-                targets.setdefault('target_vibes', []).append('relaxed')
-        elif formality_adj == 'more_formal' or 'more formal' in input_lower or 'more dressy' in input_lower:
-            targets['target_formality'] = min(10, targets.get('target_formality', 5) + 2)
-            if 'polished' not in targets.get('target_vibes', []):
-                targets.setdefault('target_vibes', []).append('polished')
-        elif 'more colorful' in input_lower:
-            targets['target_palette'] = ['red', 'blue', 'green', 'yellow']
-            targets['risk_tolerance'] = min(1.0, targets.get('risk_tolerance', 0.2) + 0.3)
+        formality_adj = params.get("formality_adjustment")
+        if formality_adj == "more_casual" or "more casual" in input_lower or "less formal" in input_lower:
+            targets["target_formality"] = max(1, targets.get("target_formality", 5) - 2)
+            if "relaxed" not in targets.get("target_vibes", []):
+                targets.setdefault("target_vibes", []).append("relaxed")
+        elif formality_adj == "more_formal" or "more formal" in input_lower or "more dressy" in input_lower:
+            targets["target_formality"] = min(10, targets.get("target_formality", 5) + 2)
+            if "polished" not in targets.get("target_vibes", []):
+                targets.setdefault("target_vibes", []).append("polished")
+        elif "more colorful" in input_lower:
+            targets["target_palette"] = ["red", "blue", "green", "yellow"]
+            targets["risk_tolerance"] = min(1.0, targets.get("risk_tolerance", 0.2) + 0.3)
         else:
             return None  # Can't determine adjustment
 
         # Re-score existing items against adjusted targets
-        from methods.generation import score_outfit_against_targets, score_item_against_targets
-        items = prev_outfit.get('items', []) or prev_outfit.get('item_details', [])
+        from methods.generation import score_item_against_targets, score_outfit_against_targets
+
+        items = prev_outfit.get("items", []) or prev_outfit.get("item_details", [])
         if not items or len(items) < 2:
             return None
 
@@ -479,48 +486,52 @@ class GenerationHandlersMixin:
         new_scores = score_outfit_against_targets(items, targets, user_profile)
 
         # Guard: if composite dropped significantly, full regen is better
-        orig_composite = (
-            prev_outfit.get('composite_score', 0)
-            or prev_outfit.get('target_scores', {}).get('composite_score', 0)
+        orig_composite = prev_outfit.get("composite_score", 0) or prev_outfit.get("target_scores", {}).get(
+            "composite_score", 0
         )
-        if new_scores['composite_score'] < orig_composite - 0.1:
-            logger.info(f"[FAST_REFINE] Composite dropped {orig_composite:.3f} -> "
-                        f"{new_scores['composite_score']:.3f}, falling through")
+        if new_scores["composite_score"] < orig_composite - 0.1:
+            logger.info(
+                f"[FAST_REFINE] Composite dropped {orig_composite:.3f} -> "
+                f"{new_scores['composite_score']:.3f}, falling through"
+            )
             return None
 
         # Find weakest item under new targets and attempt swap from stored candidates
-        item_scores = new_scores.get('item_scores', [])
+        item_scores = new_scores.get("item_scores", [])
         if item_scores and len(item_scores) == len(items):
-            worst_idx = min(range(len(item_scores)),
-                            key=lambda i: item_scores[i].get('composite_score') or 1.0)
+            worst_idx = min(range(len(item_scores)), key=lambda i: item_scores[i].get("composite_score") or 1.0)
             worst_item = items[worst_idx]
-            worst_slot = worst_item.get('layer_position', '')
+            worst_slot = worst_item.get("layer_position", "")
 
             slot_candidates = candidates.get(worst_slot, [])
-            current_ids = {it.get('item_id') for it in items}
+            current_ids = {it.get("item_id") for it in items}
             excluded = set(self.state.get_rejected_item_ids())
 
             best_swap = None
-            best_swap_score = item_scores[worst_idx].get('composite_score') or 0
+            best_swap_score = item_scores[worst_idx].get("composite_score") or 0
             for alt in slot_candidates:
-                if alt['item_id'] in current_ids or alt['item_id'] in excluded:
+                if alt["item_id"] in current_ids or alt["item_id"] in excluded:
                     continue
                 alt_score = score_item_against_targets(alt, targets, user_profile or {})
-                if alt_score['composite_score'] > best_swap_score:
+                if alt_score["composite_score"] > best_swap_score:
                     best_swap = alt
-                    best_swap_score = alt_score['composite_score']
+                    best_swap_score = alt_score["composite_score"]
 
             if best_swap:
                 items = list(items)
                 items[worst_idx] = best_swap
                 new_scores = score_outfit_against_targets(items, targets, user_profile)
-                logger.info(f"[FAST_REFINE] Swapped slot '{worst_slot}': "
-                            f"{worst_item.get('item_id', '?')[:8]} -> {best_swap['item_id'][:8]} "
-                            f"(score {item_scores[worst_idx].get('composite_score', 0):.3f} -> {best_swap_score:.3f})")
+                logger.info(
+                    f"[FAST_REFINE] Swapped slot '{worst_slot}': "
+                    f"{worst_item.get('item_id', '?')[:8]} -> {best_swap['item_id'][:8]} "
+                    f"(score {item_scores[worst_idx].get('composite_score', 0):.3f} -> {best_swap_score:.3f})"
+                )
 
         # Check if we actually changed anything
-        prev_item_ids = {it.get('item_id') for it in (prev_outfit.get('items', []) or prev_outfit.get('item_details', []))}
-        new_item_ids = {it.get('item_id') for it in items}
+        prev_item_ids = {
+            it.get("item_id") for it in (prev_outfit.get("items", []) or prev_outfit.get("item_details", []))
+        }
+        new_item_ids = {it.get("item_id") for it in items}
         if prev_item_ids == new_item_ids:
             # Same items — fast refine couldn't find alternatives, fall through to full regen
             logger.info("[FAST_REFINE] No item changes possible, falling through to full regen")
@@ -528,34 +539,31 @@ class GenerationHandlersMixin:
 
         # Build result in same shape as create_outfit() return
         result = copy.deepcopy(prev_outfit)
-        result['items'] = items
-        result['item_details'] = items
-        result['targets'] = targets
-        result['target_scores'] = new_scores
-        result['composite_score'] = new_scores['composite_score']
-        result['final_score'] = new_scores['composite_score']
+        result["items"] = items
+        result["item_details"] = items
+        result["targets"] = targets
+        result["target_scores"] = new_scores
+        result["composite_score"] = new_scores["composite_score"]
+        result["final_score"] = new_scores["composite_score"]
         # Human-readable reasoning — sounds like Eura, not a debug log
-        if 'casual' in input_lower:
-            result['reasoning'] = "I dialed down the formality and swapped in something more relaxed"
-        elif 'formal' in input_lower or 'dressy' in input_lower:
-            result['reasoning'] = "I took it up a notch \u2014 a bit more polished and put-together"
-        elif 'colorful' in input_lower:
-            result['reasoning'] = "I brought in more color to liven things up"
+        if "casual" in input_lower:
+            result["reasoning"] = "I dialed down the formality and swapped in something more relaxed"
+        elif "formal" in input_lower or "dressy" in input_lower:
+            result["reasoning"] = "I took it up a notch \u2014 a bit more polished and put-together"
+        elif "colorful" in input_lower:
+            result["reasoning"] = "I brought in more color to liven things up"
         else:
-            result['reasoning'] = ""
-        result['_fast_refined'] = True
+            result["reasoning"] = ""
+        result["_fast_refined"] = True
 
         self.state.fast_refine_count = _fast_count + 1
-        logger.info(f"[FAST_REFINE] formality={targets['target_formality']}, "
-                    f"composite={new_scores['composite_score']:.3f}, fast_count={_fast_count + 1}")
+        logger.info(
+            f"[FAST_REFINE] formality={targets['target_formality']}, "
+            f"composite={new_scores['composite_score']:.3f}, fast_count={_fast_count + 1}"
+        )
         return result
 
-    async def _handle_refine_outfit(
-        self,
-        params: Dict,
-        user_input: str,
-        context: Dict
-    ) -> Dict:
+    async def _handle_refine_outfit(self, params: dict, user_input: str, context: dict) -> dict:
         """
         Handle: "Something different", "more casual", "try again",
                 "keep the pants, change everything else"
@@ -569,21 +577,20 @@ class GenerationHandlersMixin:
 
         # Detect item locking: "keep the pants", "keep those shoes"
         input_lower = user_input.lower()
-        lock_patterns = ['keep the ', 'keep those ', 'keep my ', 'love the ', "don't change the "]
+        lock_patterns = ["keep the ", "keep those ", "keep my ", "love the ", "don't change the "]
         negated = any(neg in input_lower for neg in ["don't ", "do not ", "don\u2019t ", "not really ", "never "])
         current_outfit = self.state.last_suggested_outfit
         # When negation is present, only "don't change the" is a valid lock (it's already negative).
         # "I don't love the pants" should NOT lock the pants.
-        has_lock = (
-            (not negated and any(p in input_lower for p in lock_patterns))
-            or ("don't change the " in input_lower or "do not change the " in input_lower)
+        has_lock = (not negated and any(p in input_lower for p in lock_patterns)) or (
+            "don't change the " in input_lower or "do not change the " in input_lower
         )
         if current_outfit and has_lock:
             for cat, keywords in CATEGORY_KEYWORDS.items():
                 if any(kw in input_lower for kw in keywords):
-                    for item in current_outfit.get('items', []):
-                        if item.get('category') == cat:
-                            self.state.lock_items([item.get('item_id')])
+                    for item in current_outfit.get("items", []):
+                        if item.get("category") == cat:
+                            self.state.lock_items([item.get("item_id")])
                             logger.info(f"Locked {cat}: {item.get('name', item.get('item_id'))}")
                             break
 
@@ -596,20 +603,21 @@ class GenerationHandlersMixin:
         # Fast refinement: adjust targets + swap weakest item from stored candidates
         fast_result = await self._try_fast_refine(params, user_input)
         if fast_result is not None:
-            attach_display_images(self.db, fast_result.get('items', []))
+            attach_display_images(self.db, fast_result.get("items", []))
 
-            _fresh_gen_count = sum(1 for h in self.state.generation_history
-                                   if not h.get('rejected'))
+            _fresh_gen_count = sum(1 for h in self.state.generation_history if not h.get("rejected"))
             response_text = format_outfit_generation_response(
-                fast_result, modality=self.modality, generation_count=_fresh_gen_count + 1,
+                fast_result,
+                modality=self.modality,
+                generation_count=_fresh_gen_count + 1,
             )
             if _fresh_gen_count + 1 <= 3:
                 response_text = f"Here's another option. {response_text}"
 
             self.state.last_suggested_outfit = fast_result
-            self.state.add_to_generation_history(fast_result, {**params, '_fast_refined': True})
+            self.state.add_to_generation_history(fast_result, {**params, "_fast_refined": True})
 
-            return {'response': response_text, 'data': fast_result}
+            return {"response": response_text, "data": fast_result}
 
         # Reset fast refine counter on full regen
         self.state.fast_refine_count = 0
@@ -624,20 +632,22 @@ class GenerationHandlersMixin:
             new_params = {**last_params, **params}  # Merge with any new params
 
             # Handle formality adjustments
-            formality_adj = params.get('formality_adjustment')
+            formality_adj = params.get("formality_adjustment")
             if formality_adj:
-                current_formality = last_params.get('formality', 'casual')
-                formality_scale = ['very_casual', 'casual', 'smart_casual', 'business_casual', 'formal', 'very_formal']
+                current_formality = last_params.get("formality", "casual")
+                formality_scale = ["very_casual", "casual", "smart_casual", "business_casual", "formal", "very_formal"]
 
                 try:
-                    current_idx = formality_scale.index(current_formality) if current_formality in formality_scale else 1
+                    current_idx = (
+                        formality_scale.index(current_formality) if current_formality in formality_scale else 1
+                    )
                 except ValueError:
                     current_idx = 1
 
-                if formality_adj == 'more_casual' and current_idx > 0:
-                    new_params['formality'] = formality_scale[current_idx - 1]
-                elif formality_adj == 'more_formal' and current_idx < len(formality_scale) - 1:
-                    new_params['formality'] = formality_scale[current_idx + 1]
+                if formality_adj == "more_casual" and current_idx > 0:
+                    new_params["formality"] = formality_scale[current_idx - 1]
+                elif formality_adj == "more_formal" and current_idx < len(formality_scale) - 1:
+                    new_params["formality"] = formality_scale[current_idx + 1]
 
                 logger.info(f"Adjusted formality: {current_formality} -> {new_params.get('formality')}")
 
@@ -646,10 +656,10 @@ class GenerationHandlersMixin:
             logger.info(f"Excluding {len(excluded_items)} rejected items from regeneration")
 
             # Build enhanced prompt
-            prompt = last_params.get('prompt', user_input)
-            if formality_adj == 'more_casual':
+            prompt = last_params.get("prompt", user_input)
+            if formality_adj == "more_casual":
                 prompt = f"{prompt} (more casual/relaxed)"
-            elif formality_adj == 'more_formal':
+            elif formality_adj == "more_formal":
                 prompt = f"{prompt} (more formal/dressy)"
 
             # Fetch user profile (cached for session — includes dislikes + taste_profile)
@@ -670,18 +680,14 @@ class GenerationHandlersMixin:
                 excluded_item_ids=excluded_items,
             )
 
-            if 'error' in outfit_result:
-                return {
-                    'response': outfit_result['error'],
-                    'data': None
-                }
+            if "error" in outfit_result:
+                return {"response": outfit_result["error"], "data": None}
 
             # Add images to outfit items
-            attach_display_images(self.db, outfit_result.get('items', []))
+            attach_display_images(self.db, outfit_result.get("items", []))
 
             # Format response with refinement context
-            _fresh_gen_count = sum(1 for h in self.state.generation_history
-                                   if not h.get('rejected'))
+            _fresh_gen_count = sum(1 for h in self.state.generation_history if not h.get("rejected"))
             _gen_count = _fresh_gen_count + 1
             response_text = format_outfit_generation_response(
                 outfit_result,
@@ -704,24 +710,13 @@ class GenerationHandlersMixin:
             if iteration >= 3:
                 response_text = self._add_refinement_hint(response_text, iteration)
 
-            return {
-                'response': response_text,
-                'data': outfit_result
-            }
+            return {"response": response_text, "data": outfit_result}
 
         except Exception as e:
             logger.error(f"Outfit refinement failed: {e}", exc_info=True)
-            return {
-                'response': format_error_response('api_error'),
-                'data': None
-            }
+            return {"response": format_error_response("api_error"), "data": None}
 
-    def _select_seed_item(
-        self,
-        processed_items: List[Dict],
-        seed_item_desc: str,
-        seed_category: Optional[str]
-    ) -> Dict:
+    def _select_seed_item(self, processed_items: list[dict], seed_item_desc: str, seed_category: str | None) -> dict:
         """
         Select best seed item from frame using deterministic policy.
 
@@ -749,9 +744,7 @@ class GenerationHandlersMixin:
 
             # Generate text embedding for user's description
             query_embedding = generate_text_embedding(
-                seed_item_desc,
-                self.fashionclip_model,
-                self.fashionclip_processor
+                seed_item_desc, self.fashionclip_model, self.fashionclip_processor
             )
 
             # Find item with highest cosine similarity
@@ -759,16 +752,14 @@ class GenerationHandlersMixin:
             best_score = -1
 
             for item in processed_items:
-                item_emb = np.array(item['text_embedding'])
+                item_emb = np.array(item["text_embedding"])
                 query_emb = np.array(query_embedding)
 
                 # Cosine similarity
-                similarity = np.dot(query_emb, item_emb) / (
-                    np.linalg.norm(query_emb) * np.linalg.norm(item_emb) + 1e-8
-                )
+                similarity = np.dot(query_emb, item_emb) / (np.linalg.norm(query_emb) * np.linalg.norm(item_emb) + 1e-8)
 
                 # Optionally gate by seed_category if provided
-                if seed_category and item['semantics'].get('category') != seed_category:
+                if seed_category and item["semantics"].get("category") != seed_category:
                     similarity *= 0.5  # Penalize but don't exclude
 
                 if similarity > best_score:
@@ -776,7 +767,9 @@ class GenerationHandlersMixin:
                     best_match = item
 
             if best_match and best_score > 0.3:  # Threshold for confidence
-                logger.info(f"Selected seed by text embedding: '{seed_item_desc}' -> {best_match['semantics'].get('display_name')} (score={best_score:.3f})")
+                logger.info(
+                    f"Selected seed by text embedding: '{seed_item_desc}' -> {best_match['semantics'].get('display_name')} (score={best_score:.3f})"
+                )
                 return best_match
 
         # Rule 2: Filter by seed_category if provided (disambiguation)
@@ -784,36 +777,28 @@ class GenerationHandlersMixin:
         if seed_category:
             # Normalize category names
             category_mapping = {
-                'pants': 'pants',
-                'jeans': 'pants',
-                'trousers': 'pants',
-                'shirt': 'top',
-                'jacket': 'top',
-                'coat': 'top',
-                'top': 'top'
+                "pants": "pants",
+                "jeans": "pants",
+                "trousers": "pants",
+                "shirt": "top",
+                "jacket": "top",
+                "coat": "top",
+                "top": "top",
             }
             normalized_category = category_mapping.get(seed_category, seed_category)
 
-            category_matches = [i for i in processed_items
-                               if i['semantics'].get('category') == normalized_category]
+            category_matches = [i for i in processed_items if i["semantics"].get("category") == normalized_category]
             if category_matches:
                 candidates = category_matches
                 logger.info(f"Filtered to {len(candidates)} items matching seed_category={seed_category}")
 
         # Rule 3: Pick dominant item using category priority
-        category_priority = {
-            'top': 1,
-            'pants': 2,
-            'dress': 1,
-            'outerwear': 1,
-            'shoes': 3,
-            'accessories': 4
-        }
+        category_priority = {"top": 1, "pants": 2, "dress": 1, "outerwear": 1, "shoes": 3, "accessories": 4}
 
-        candidates.sort(key=lambda x: category_priority.get(
-            x['semantics'].get('category', 'accessories'), 999
-        ))
+        candidates.sort(key=lambda x: category_priority.get(x["semantics"].get("category", "accessories"), 999))
 
         selected = candidates[0]
-        logger.info(f"Selected seed by priority: {selected['semantics'].get('display_name')} ({selected['semantics'].get('category')})")
+        logger.info(
+            f"Selected seed by priority: {selected['semantics'].get('display_name')} ({selected['semantics'].get('category')})"
+        )
         return selected

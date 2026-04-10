@@ -13,6 +13,7 @@ Run: cd backend && python3 scripts/update_mock_closet_aesthetics.py
 
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from services.storage.closet_db import ClosetDatabase
@@ -82,7 +83,6 @@ ITEM_UPDATES = {
         "aesthetics": ["classic", "smart-casual", "edgy", "minimalist"],
         "vibes": ["classic", "elegant", "sharp", "polished"],
     },
-
     # === MEN'S BOTTOMS ===
     "dark blue jeans": {
         "style": "classic",
@@ -104,7 +104,6 @@ ITEM_UPDATES = {
         "aesthetics": ["classic", "smart-casual", "minimalist"],
         "vibes": ["classic", "sophisticated", "polished"],
     },
-
     # === MEN'S SHOES ===
     "white sneakers": {
         "style": "minimalist",
@@ -121,7 +120,6 @@ ITEM_UPDATES = {
         "aesthetics": ["classic", "smart-casual", "preppy"],
         "vibes": ["classic", "sophisticated", "polished"],
     },
-
     # === MEN'S ACCESSORIES ===
     "silver chain necklace": {
         "style": "streetwear",
@@ -133,7 +131,6 @@ ITEM_UPDATES = {
         "aesthetics": ["classic", "rugged", "smart-casual"],
         "vibes": ["sleek", "modern", "versatile"],
     },
-
     # === WOMEN'S TOPS ===
     "black t-shirt": {
         "style": "minimalist",
@@ -190,7 +187,6 @@ ITEM_UPDATES = {
         "aesthetics": ["classic", "preppy", "smart-casual"],
         "vibes": ["classic", "polished", "fresh"],
     },
-
     # === WOMEN'S BOTTOMS ===
     "navy wide-leg pants": {
         "style": "minimalist",
@@ -222,7 +218,6 @@ ITEM_UPDATES = {
         "aesthetics": ["romantic", "classic", "avant-garde"],
         "vibes": ["elegant", "sophisticated", "feminine", "luxurious"],
     },
-
     # === WOMEN'S SHOES ===
     "brown suede ankle boot": {
         "style": "bohemian",
@@ -234,7 +229,6 @@ ITEM_UPDATES = {
         "aesthetics": ["classic", "minimalist", "preppy", "smart-casual"],
         "vibes": ["classic", "polished", "clean", "minimalist"],
     },
-
     # === WOMEN'S ACCESSORIES ===
     "diamond eternity band": {
         "style": "classic",
@@ -246,7 +240,6 @@ ITEM_UPDATES = {
         "aesthetics": ["classic", "smart-casual", "preppy"],
         "vibes": ["luxurious", "classic", "polished"],
     },
-
     # === UNISEX ===
     "silver hoop earrings": {
         "style": "minimalist",
@@ -363,6 +356,7 @@ if __name__ == "__main__":
     print("\n--- Verification ---")
     items = db.get_user_items(MOCK_CLOSET_USER_ID)
     from collections import Counter
+
     style_dist = Counter()
     aesthetic_dist = Counter()
     for item in items:
@@ -372,6 +366,6 @@ if __name__ == "__main__":
             aesthetic_dist[a] += 1
 
     print(f"\nStyle distribution: {dict(style_dist.most_common())}")
-    print(f"\nAesthetic coverage:")
+    print("\nAesthetic coverage:")
     for aesthetic, count in sorted(aesthetic_dist.items(), key=lambda x: -x[1]):
         print(f"  {aesthetic:<15} {count} items")

@@ -10,11 +10,9 @@ non-fashion pins before sending to GPT-4V, saving ~$0.02 per irrelevant image.
 """
 
 import asyncio
-import base64
 import io
 import json
 import logging
-from typing import Dict, List, Optional, Tuple
 
 from PIL import Image
 
@@ -42,7 +40,7 @@ Rules:
 - Return ONLY the JSON object, no other text."""
 
 
-def compress_thumbnail(image_data: bytes, size: Tuple[int, int] = (100, 100), quality: int = 75) -> bytes:
+def compress_thumbnail(image_data: bytes, size: tuple[int, int] = (100, 100), quality: int = 75) -> bytes:
     """
     Compress image to a small JPEG thumbnail (~3-5KB).
 
@@ -58,54 +56,53 @@ def compress_thumbnail(image_data: bytes, size: Tuple[int, int] = (100, 100), qu
     img.thumbnail(size, Image.Resampling.LANCZOS)
 
     # Convert to RGB if necessary (remove alpha channel)
-    if img.mode in ('RGBA', 'LA', 'P'):
-        background = Image.new('RGB', img.size, (255, 255, 255))
-        if img.mode == 'P':
-            img = img.convert('RGBA')
-        background.paste(img, mask=img.split()[-1] if img.mode == 'RGBA' else None)
+    if img.mode in ("RGBA", "LA", "P"):
+        background = Image.new("RGB", img.size, (255, 255, 255))
+        if img.mode == "P":
+            img = img.convert("RGBA")
+        background.paste(img, mask=img.split()[-1] if img.mode == "RGBA" else None)
         img = background
-    elif img.mode != 'RGB':
-        img = img.convert('RGB')
+    elif img.mode != "RGB":
+        img = img.convert("RGB")
 
     buffer = io.BytesIO()
-    img.save(buffer, format='JPEG', quality=quality, optimize=True)
+    img.save(buffer, format="JPEG", quality=quality, optimize=True)
     return buffer.getvalue()
 
 
 _signal_client = None
+
 
 def _get_signal_client():
     """Lazy singleton for signal extraction OpenAI client."""
     global _signal_client
     if _signal_client is None:
         from services.llm import OpenAIClient
+
         _signal_client = OpenAIClient()
     return _signal_client
 
 
-def _process_signal_result(result) -> Optional[Dict]:
+def _process_signal_result(result) -> dict | None:
     """Validate and normalize a GPT-4V signal extraction response."""
     if not isinstance(result, dict):
         logger.warning(f"Unexpected response type: {type(result)}")
         return None
 
-    if 'response' in result and isinstance(result['response'], str):
+    if "response" in result and isinstance(result["response"], str):
         try:
-            result = json.loads(result['response'])
+            result = json.loads(result["response"])
         except json.JSONDecodeError:
             logger.warning("GPT-4V returned non-JSON text for signal extraction")
             return None
 
     validated = _validate_signal_attributes(result)
     if validated:
-        logger.info(
-            f"Signal extracted: {validated.get('vibes', [])}, "
-            f"formality={validated.get('formality')}"
-        )
+        logger.info(f"Signal extracted: {validated.get('vibes', [])}, formality={validated.get('formality')}")
     return validated
 
 
-async def extract_signal_attributes(image_data: bytes, openai_client=None) -> Optional[Dict]:
+async def extract_signal_attributes(image_data: bytes, openai_client=None) -> dict | None:
     """
     Extract style attributes from a single image using GPT-4V.
 
@@ -133,7 +130,7 @@ async def extract_signal_attributes(image_data: bytes, openai_client=None) -> Op
         return None
 
 
-def _validate_signal_attributes(attrs: Dict) -> Optional[Dict]:
+def _validate_signal_attributes(attrs: dict) -> dict | None:
     """
     Validate and normalize GPT-4V signal attributes.
     Returns cleaned dict or None if the response is unusable.
@@ -141,61 +138,61 @@ def _validate_signal_attributes(attrs: Dict) -> Optional[Dict]:
     validated = {}
 
     # colors — required, must be a list
-    colors = attrs.get('colors')
+    colors = attrs.get("colors")
     if isinstance(colors, list) and len(colors) > 0:
-        validated['colors'] = [str(c).lower().strip() for c in colors[:6]]
+        validated["colors"] = [str(c).lower().strip() for c in colors[:6]]
     else:
         # Unusable without colors
         logger.warning("Signal missing 'colors' field")
         return None
 
     # formality — required, int 1-10
-    formality = attrs.get('formality')
+    formality = attrs.get("formality")
     if isinstance(formality, (int, float)):
-        validated['formality'] = max(1, min(10, int(formality)))
+        validated["formality"] = max(1, min(10, int(formality)))
     else:
-        validated['formality'] = 5  # neutral default
+        validated["formality"] = 5  # neutral default
 
     # vibes — required, list of strings
-    vibes = attrs.get('vibes')
+    vibes = attrs.get("vibes")
     if isinstance(vibes, list) and len(vibes) > 0:
-        validated['vibes'] = [str(v).lower().strip() for v in vibes[:5]]
+        validated["vibes"] = [str(v).lower().strip() for v in vibes[:5]]
     else:
-        validated['vibes'] = ['versatile']
+        validated["vibes"] = ["versatile"]
 
     # tone — optional
-    tone = attrs.get('tone', 'neutral')
-    if isinstance(tone, str) and tone.lower() in ('warm', 'cool', 'neutral'):
-        validated['tone'] = tone.lower()
+    tone = attrs.get("tone", "neutral")
+    if isinstance(tone, str) and tone.lower() in ("warm", "cool", "neutral"):
+        validated["tone"] = tone.lower()
     else:
-        validated['tone'] = 'neutral'
+        validated["tone"] = "neutral"
 
     # season — optional
-    season = attrs.get('season', 'all-season')
-    valid_seasons = ('spring', 'summer', 'fall', 'winter', 'all-season')
+    season = attrs.get("season", "all-season")
+    valid_seasons = ("spring", "summer", "fall", "winter", "all-season")
     if isinstance(season, str) and season.lower() in valid_seasons:
-        validated['season'] = season.lower()
+        validated["season"] = season.lower()
     else:
-        validated['season'] = 'all-season'
+        validated["season"] = "all-season"
 
     # patterns — optional
-    patterns = attrs.get('patterns')
+    patterns = attrs.get("patterns")
     if isinstance(patterns, list) and len(patterns) > 0:
-        validated['patterns'] = [str(p).lower().strip() for p in patterns[:5]]
+        validated["patterns"] = [str(p).lower().strip() for p in patterns[:5]]
     else:
-        validated['patterns'] = ['solid']
+        validated["patterns"] = ["solid"]
 
     # aesthetic_notes — optional
-    notes = attrs.get('aesthetic_notes', '')
+    notes = attrs.get("aesthetic_notes", "")
     if isinstance(notes, str):
-        validated['aesthetic_notes'] = notes.strip()[:300]
+        validated["aesthetic_notes"] = notes.strip()[:300]
     else:
-        validated['aesthetic_notes'] = ''
+        validated["aesthetic_notes"] = ""
 
     return validated
 
 
-async def download_image(url: str, timeout: float = 5.0) -> Optional[bytes]:
+async def download_image(url: str, timeout: float = 5.0) -> bytes | None:
     """
     Download an image from a URL with timeout.
 
@@ -208,6 +205,7 @@ async def download_image(url: str, timeout: float = 5.0) -> Optional[bytes]:
     """
     try:
         import httpx
+
         async with httpx.AsyncClient(follow_redirects=True) as client:
             response = await client.get(url, timeout=timeout)
             if response.status_code == 200:
@@ -220,10 +218,10 @@ async def download_image(url: str, timeout: float = 5.0) -> Optional[bytes]:
 
 
 async def download_images_parallel(
-    urls: List[str],
+    urls: list[str],
     concurrency: int = 10,
     timeout: float = 5.0,
-) -> List[Tuple[str, Optional[bytes]]]:
+) -> list[tuple[str, bytes | None]]:
     """
     Download multiple images in parallel with bounded concurrency.
 
@@ -237,7 +235,7 @@ async def download_images_parallel(
     """
     semaphore = asyncio.Semaphore(concurrency)
 
-    async def _download(url: str) -> Tuple[str, Optional[bytes]]:
+    async def _download(url: str) -> tuple[str, bytes | None]:
         async with semaphore:
             data = await download_image(url, timeout=timeout)
             return (url, data)

@@ -1,6 +1,6 @@
-import time
-import logging
 import json
+import logging
+import time
 
 perf_logger = logging.getLogger("eura.perf")
 
