@@ -75,10 +75,7 @@ interface UseEuraSidecarReturn {
 // Derive sidecar WebSocket URL from API base URL
 function getSidecarUrl(sessionId: string): string {
   const base = API_BASE_URL.replace(/^http/, 'ws');
-  // Sidecar runs on the CLM server (port 8100 in dev, same host in production)
-  // For now, use the same base but different port
-  const sidecarBase = base.replace(/:8000/, ':8100');
-  return `${sidecarBase}/ws/${sessionId}`;
+  return `${base}/ws/${sessionId}`;
 }
 
 const BINARY_CAMERA_FRAME = 0x01;

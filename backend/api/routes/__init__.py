@@ -19,6 +19,7 @@ from .waitlist import router as waitlist_router
 from .memories import router as memories_router
 from .daily_snaps import router as daily_snaps_router
 from .bridge import router as bridge_router
+from .hume import router as hume_router
 
 __all__ = [
     'auth_router',
@@ -38,4 +39,5 @@ __all__ = [
     'memories_router',
     'daily_snaps_router',
     'bridge_router',
+    'hume_router',
 ]
