@@ -31,7 +31,7 @@ import { format, startOfMonth, endOfMonth } from "date-fns";
 import { Button } from "../components/ui/Button";
 import { Dialog } from "../components/ui/Dialog";
 import { CalendarGrid } from "../components/CalendarGrid";
-import { useSidebar } from "../navigation/RootNavigator";
+import { useSidebar } from "../contexts/SidebarContext";
 import { useTheme } from "../theme/ThemeContext";
 import { closetService } from "../services/api/closet.service";
 import { outfitService, deleteOutfit } from "../services/api/outfit.service";

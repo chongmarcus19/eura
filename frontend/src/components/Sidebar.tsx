@@ -10,7 +10,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
-import { useSidebar } from "../navigation/RootNavigator";
+import { useSidebar } from "../contexts/SidebarContext";
 import { useTheme } from "../theme/ThemeContext";
 import { MiraOrb } from "./MiraOrb";
 import { withAlpha } from "../utils/withAlpha";

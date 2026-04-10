@@ -25,7 +25,7 @@ import {
 import { Button } from "../components/ui/Button";
 import { Switch } from "../components/ui/Switch";
 import { useTheme } from "../theme/ThemeContext";
-import { useSidebar } from "../navigation/RootNavigator";
+import { useSidebar } from "../contexts/SidebarContext";
 import { useAuth } from "../contexts/AuthContext";
 import * as pinterestService from "../services/api/pinterest.service";
 import type { PinterestStatus } from "../services/api/pinterest.service";

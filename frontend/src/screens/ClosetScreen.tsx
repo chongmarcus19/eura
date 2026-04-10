@@ -31,7 +31,7 @@ import Animated, { FadeIn, FadeInDown, FadeOutUp } from "react-native-reanimated
 import * as ImagePicker from "expo-image-picker";
 import { Button } from "../components/ui/Button";
 import { Dialog } from "../components/ui/Dialog";
-import { useSidebar } from "../navigation/RootNavigator";
+import { useSidebar } from "../contexts/SidebarContext";
 import { useTheme } from "../theme/ThemeContext";
 import { closetService } from "../services/api/closet.service";
 import { ClothingItem } from "../services/api/types";

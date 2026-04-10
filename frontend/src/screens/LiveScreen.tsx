@@ -13,7 +13,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { MiraOrb } from '../components/MiraOrb';
 import { useTheme } from '../theme/ThemeContext';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useSidebar } from '../navigation/RootNavigator';
+import { useSidebar } from '../contexts/SidebarContext';
 import { useHumeEVI } from '../hooks/useHumeEVI';
 import { useEuraSidecar, type OutfitItem, type OutfitGroup } from '../hooks/useEuraSidecar';
 import AsyncStorage from '@react-native-async-storage/async-storage';

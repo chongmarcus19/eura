@@ -1,4 +1,5 @@
 import React, { useState, useEffect, createContext, useContext, useRef } from "react";
+import { SidebarContext } from "../contexts/SidebarContext";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { useNavigation } from "@react-navigation/native";
@@ -27,28 +28,6 @@ import {
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-// Create context for sidebar
-interface SidebarContextType {
-  sidebarVisible: boolean;
-  setSidebarVisible: (visible: boolean) => void;
-  activeScreen: string;
-  setActiveScreen: (screen: string) => void;
-  navigation: { navigate: (screen: string, params?: any) => void };
-  martGap: { label: string; examples: string } | null;
-  setMartGap: (gap: { label: string; examples: string } | null) => void;
-}
-
-const SidebarContext = createContext<SidebarContextType>({
-  sidebarVisible: false,
-  setSidebarVisible: () => {},
-  activeScreen: "Live",
-  setActiveScreen: () => {},
-  navigation: { navigate: () => {} },
-  martGap: null,
-  setMartGap: () => {},
-});
-
-export const useSidebar = () => useContext(SidebarContext);
 
 // Wrapper to provide navigation after Tab.Navigator mounts
 function TabsWrapper({ children }: { children: React.ReactNode }) {

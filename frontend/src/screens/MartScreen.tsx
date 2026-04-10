@@ -34,7 +34,7 @@ import Animated, { FadeIn } from "react-native-reanimated";
 import * as WebBrowser from "expo-web-browser";
 
 import { Dialog } from "../components/ui/Dialog";
-import { useSidebar } from "../navigation/RootNavigator";
+import { useSidebar } from "../contexts/SidebarContext";
 import { useTheme } from "../theme/ThemeContext";
 import { martService } from "../services/api/mart.service";
 import {

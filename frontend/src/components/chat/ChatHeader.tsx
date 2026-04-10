@@ -3,7 +3,7 @@ import { View, Text, TouchableOpacity, Alert } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Menu, RotateCcw } from "lucide-react-native";
 import { useTheme } from "../../theme/ThemeContext";
-import { useSidebar } from "../../navigation/RootNavigator";
+import { useSidebar } from "../../contexts/SidebarContext";
 import { MiraOrb } from "../MiraOrb";
 
 interface ChatHeaderProps {
