@@ -190,10 +190,14 @@ export function LiveScreen() {
   const autoFrameIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   useEffect(() => {
     if (isAutoMode && isVideoEnabled) {
+      console.log('[AutoFrame] Starting periodic capture (every 3s)');
       autoFrameIntervalRef.current = setInterval(async () => {
+        console.log('[AutoFrame] Tick — cameraRef:', !!cameraRef.current);
         const base64 = await captureFrame('auto-frame');
+        console.log('[AutoFrame] Capture result:', base64 ? `${base64.length} chars` : 'null');
         if (base64) {
           const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+          console.log('[AutoFrame] Sending', bytes.length, 'bytes');
           sendCameraFrame(bytes);
         }
       }, 3000);
