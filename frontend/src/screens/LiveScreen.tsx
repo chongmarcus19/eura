@@ -128,12 +128,9 @@ export function LiveScreen() {
   const captureFrame = useCallback(async (_captureId: string): Promise<string | null> => {
     if (!cameraRef.current) return null;
     try {
-      const photo = await cameraRef.current.takePictureAsync({ quality: 0.5, skipProcessing: true });
-      if (!photo?.uri) return null;
-      const base64 = await FileSystem.readAsStringAsync(photo.uri, { encoding: FileSystem.EncodingType.Base64 });
-      // Clean up temp file
-      FileSystem.deleteAsync(photo.uri, { idempotent: true }).catch(() => {});
-      return base64;
+      const photo = await cameraRef.current.takePictureAsync({ quality: 0.5, base64: true, skipProcessing: true });
+      if (!photo?.base64) return null;
+      return photo.base64;
     } catch (err) {
       console.warn('[LiveScreen] Frame capture failed:', err);
       return null;
