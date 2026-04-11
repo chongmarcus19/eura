@@ -3,7 +3,7 @@ Research service for Eura — real-time data that LLMs can't have.
 
 N4 scope:
   - Weather (Tomorrow.io) — affects outfit recommendations directly
-  - Celebrity style (SerpAPI → Haiku extraction) — "dress me like SGA"
+  - Celebrity style (Gemini Flash + Google Search grounding) — "dress me like SGA"
 
 Deferred: dress code, trends (same pipeline, add when user requests prove need)
 Cut: deep research (too vague to define/test)
@@ -11,6 +11,7 @@ Cut: deep research (too vague to define/test)
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from enum import Enum
@@ -20,8 +21,7 @@ import httpx
 logger = logging.getLogger(__name__)
 
 TOMORROW_IO_API_KEY = os.getenv("TOMORROW_IO_API_KEY", "")
-SERP_API_KEY = os.getenv("SERP_API_KEY", "")
-TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
 
 class ResearchType(Enum):
@@ -170,134 +170,64 @@ async def get_weather(location: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Celebrity Style — SerpAPI → Haiku extraction
+# Celebrity Style — Gemini Flash + Google Search grounding
 # ---------------------------------------------------------------------------
 
-CELEBRITY_STYLE_EXTRACTION_PROMPT = """Extract the celebrity/influencer's style from these search results.
-Return JSON with these fields:
-- aesthetic: One-line description of their overall style (e.g., "minimalist streetwear with luxury touches")
-- key_pieces: List of signature clothing items they're known for (e.g., ["oversized blazers", "white sneakers"])
-- colors: List of colors they frequently wear
-- brands: List of brands they're associated with
-- fit: General fit preference (e.g., "relaxed oversized", "tailored slim")
-- recent_looks: Brief description of any recent outfits mentioned
+CELEBRITY_STYLE_PROMPT = """You are a fashion research assistant. Research this person's style and return ONLY valid JSON with these fields:
+{
+  "aesthetic": "One-line description of their overall style",
+  "key_pieces": ["signature clothing items they're known for"],
+  "colors": ["colors they frequently wear"],
+  "brands": ["brands they're associated with"],
+  "fit": "general fit preference (e.g., relaxed oversized, tailored slim)",
+  "recent_looks": "brief description of any recent notable outfits"
+}
 
-Only extract what the search results actually say. Don't invent details."""
+Only include information supported by search results. Don't invent details."""
 
 
 async def get_celebrity_style(query: str) -> dict:
     """
-    SerpAPI text search → Haiku extraction.
-    Fallback to Tavily if SerpAPI returns thin results.
+    Single Gemini Flash call with Google Search grounding.
+    Replaces the old 3-step SerpAPI → Tavily → gpt-4o-mini chain.
     """
-    raw_results = await _serp_text_search(f"{query} style fashion outfit 2026")
-
-    if not raw_results or len(raw_results) < 2:
-        logger.info(f"SerpAPI thin for '{query}', trying Tavily fallback")
-        raw_results = await _tavily_search(f"{query} style fashion outfit")
-
-    if not raw_results:
-        return {"error": f"No search results found for '{query}'"}
-
-    return await _haiku_extract(raw_results, CELEBRITY_STYLE_EXTRACTION_PROMPT)
-
-
-async def _serp_text_search(query: str) -> list[dict]:
-    """Google search via SerpAPI. Returns list of {title, snippet, link}."""
-    if not SERP_API_KEY:
-        logger.warning("SERP_API_KEY not set — celebrity style search unavailable")
-        return []
+    if not GEMINI_API_KEY:
+        logger.warning("GEMINI_API_KEY not set — celebrity style unavailable")
+        return {"error": "Gemini API not configured"}
 
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.get(
-                "https://serpapi.com/search",
-                params={
-                    "q": query,
-                    "api_key": SERP_API_KEY,
-                    "num": 8,
-                    "gl": "us",
-                    "hl": "en",
-                },
-            )
-            resp.raise_for_status()
+        from google import genai
+        from google.genai import types
 
-        data = resp.json()
-        results = []
-        for item in data.get("organic_results", [])[:8]:
-            results.append(
-                {
-                    "title": item.get("title", ""),
-                    "snippet": item.get("snippet", ""),
-                    "link": item.get("link", ""),
-                }
-            )
-        return results
+        client = genai.Client(api_key=GEMINI_API_KEY)
 
-    except Exception as e:
-        logger.error(f"SerpAPI search failed: {e}")
-        return []
-
-
-async def _tavily_search(query: str) -> list[dict]:
-    """Tavily search as fallback for thin SerpAPI results."""
-    if not TAVILY_API_KEY:
-        logger.warning("TAVILY_API_KEY not set — Tavily fallback unavailable")
-        return []
-
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(
-                "https://api.tavily.com/search",
-                json={
-                    "api_key": TAVILY_API_KEY,
-                    "query": query,
-                    "max_results": 8,
-                    "search_depth": "basic",
-                },
-            )
-            resp.raise_for_status()
-
-        data = resp.json()
-        results = []
-        for item in data.get("results", [])[:8]:
-            results.append(
-                {
-                    "title": item.get("title", ""),
-                    "snippet": item.get("content", ""),
-                    "link": item.get("url", ""),
-                }
-            )
-        return results
-
-    except Exception as e:
-        logger.error(f"Tavily search failed: {e}")
-        return []
-
-
-async def _haiku_extract(raw_results: list[dict], instruction: str) -> dict:
-    """Use gpt-4o-mini to extract structured data from search results."""
-    from services.llm import OpenAIClient
-
-    text = "\n\n".join(f"Title: {r['title']}\nSnippet: {r['snippet']}" for r in raw_results if r.get("snippet"))
-
-    if not text.strip():
-        return {"error": "No usable content in search results"}
-
-    try:
-        client = OpenAIClient(model="gpt-4o-mini")
-        response = await client.analyze_with_text_async(
-            prompt=f"{instruction}\n\nSearch results:\n{text}",
-            max_tokens=500,
-            temperature=0.2,
+        response = await client.aio.models.generate_content(
+            model="gemini-2.0-flash",
+            contents=f"Research the fashion style of: {query}",
+            config=types.GenerateContentConfig(
+                tools=[types.Tool(google_search=types.GoogleSearch())],
+                system_instruction=CELEBRITY_STYLE_PROMPT,
+                temperature=0.2,
+                max_output_tokens=500,
+            ),
         )
 
-        if isinstance(response, dict) and "response" in response:
-            import json
+        text = response.text.strip()
 
-            return json.loads(response["response"])
-        return response if isinstance(response, dict) else {"raw": str(response)}
+        # Strip markdown code fences if present
+        if text.startswith("```"):
+            text = text.split("\n", 1)[1] if "\n" in text else text[3:]
+            if text.endswith("```"):
+                text = text[:-3]
+            text = text.strip()
 
+        result = json.loads(text)
+        result["query"] = query
+        return result
+
+    except json.JSONDecodeError:
+        logger.warning(f"Gemini returned non-JSON for '{query}': {text[:200]}")
+        return {"raw_response": text, "query": query}
     except Exception as e:
-        logger.error(f"Haiku extraction failed: {e}")
-        return {"error": f"Extraction failed: {e}"}
+        logger.error(f"Celebrity style lookup failed for '{query}': {e}")
+        return {"error": str(e)}
