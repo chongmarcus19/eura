@@ -776,6 +776,7 @@ export function LiveScreen() {
                       }
                     } catch {}
                     const result = toggleAutoMode();
+                    console.log('[AutoMode] toggle result:', result, 'isVideoEnabled:', isVideoEnabled);
                     if (result === 'not_connected') {
                       Alert.alert('Not Connected', 'Connect to Eura first before enabling auto mode.');
                     } else if (result === 'not_ready') {
