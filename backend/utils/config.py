@@ -134,3 +134,10 @@ CV_CONFIG = get_cv_config()
 # it needs a body to parse against.
 # Valid values: None (FASHN only), "u2net", "isnet-general-use"
 CV_NONWORN_MODEL = os.getenv("CV_NONWORN_MODEL", None)
+
+# =============================================================================
+# Research Stack Configuration (N4)
+# =============================================================================
+TOMORROW_IO_API_KEY = os.getenv("TOMORROW_IO_API_KEY", "")
+SERP_API_KEY = os.getenv("SERP_API_KEY", "")
+TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "")
