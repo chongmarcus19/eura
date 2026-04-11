@@ -35,6 +35,11 @@ export interface AutoCaptureItem {
   image: string; // base64 JPEG
 }
 
+interface UseEuraSidecarOptions {
+  /** Called when backend requests a snapshot (auto_snap_request). Return base64 JPEG. */
+  onAutoSnapRequest?: (captureId: string) => Promise<string | null>;
+}
+
 interface UseEuraSidecarReturn {
   // Connection
   isConnected: boolean;
@@ -84,7 +89,10 @@ const BINARY_ADD_TO_CONTEXT = 0x03;
 
 const OUTFIT_LOADING_TIMEOUT = 60_000; // 60s — outfit generation can take a while
 
-export function useEuraSidecar(): UseEuraSidecarReturn {
+export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSidecarReturn {
+  const onAutoSnapRequestRef = useRef(options.onAutoSnapRequest);
+  onAutoSnapRequestRef.current = options.onAutoSnapRequest;
+
   const wsRef = useRef<WebSocket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [isAgentReady, setIsAgentReady] = useState(false);
@@ -233,10 +241,23 @@ export function useEuraSidecar(): UseEuraSidecarReturn {
         });
         break;
 
-      case 'auto_snap_request':
-        // TODO: Trigger native photo capture via expo-native-photo
-        console.log('[Sidecar] Auto-snap request:', msg.capture_id);
+      case 'auto_snap_request': {
+        const captureId = msg.capture_id;
+        console.log('[Sidecar] Auto-snap request:', captureId);
+        const handler = onAutoSnapRequestRef.current;
+        if (handler) {
+          handler(captureId).then((base64) => {
+            if (base64) {
+              // Send captured frame back to backend
+              const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+              sendBinary(BINARY_CAMERA_FRAME, bytes);
+            }
+          }).catch((err) => {
+            console.warn('[Sidecar] Auto-snap capture failed:', err);
+          });
+        }
         break;
+      }
 
       case 'auto_snap_confirmed':
         setAutoCapturedItems(prev => {

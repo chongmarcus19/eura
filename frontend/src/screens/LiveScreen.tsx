@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Animated as RNAnimated, FlatList, KeyboardAvoidingView, Platform, Keyboard, useWindowDimensions, Linking } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CameraView } from 'expo-camera';
+import * as FileSystem from 'expo-file-system';
 import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, RotateCcw, Calendar, MessageCircle, ImagePlus, Aperture, Zap } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS } from 'react-native-reanimated';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
@@ -123,6 +124,26 @@ export function LiveScreen() {
     chatId,
   } = useHumeEVI();
 
+  // Capture a frame from the camera, return base64 JPEG
+  const captureFrame = useCallback(async (_captureId: string): Promise<string | null> => {
+    if (!cameraRef.current) return null;
+    try {
+      const photo = await cameraRef.current.takePictureAsync({ quality: 0.5, skipProcessing: true });
+      if (!photo?.uri) return null;
+      const base64 = await FileSystem.readAsStringAsync(photo.uri, { encoding: FileSystem.EncodingType.Base64 });
+      // Clean up temp file
+      FileSystem.deleteAsync(photo.uri, { idempotent: true }).catch(() => {});
+      return base64;
+    } catch (err) {
+      console.warn('[LiveScreen] Frame capture failed:', err);
+      return null;
+    }
+  }, []);
+
+  const sidecarOptions = useMemo(() => ({
+    onAutoSnapRequest: captureFrame,
+  }), [captureFrame]);
+
   const {
     isAgentReady,
     connectSidecar, disconnectSidecar,
@@ -131,7 +152,8 @@ export function LiveScreen() {
     isAutoMode, toggleAutoMode,
     autoCapturedItems,
     isAutoStable, autoStableCount,
-  } = useEuraSidecar();
+    sendCameraFrame,
+  } = useEuraSidecar(sidecarOptions);
 
   // Camera state (now managed locally via expo-camera, not LiveKit)
   const [isVideoEnabled, setIsVideoEnabled] = useState(true);
@@ -150,12 +172,39 @@ export function LiveScreen() {
     disconnectSidecar();
   }, [disconnectVoice, disconnectSidecar]);
 
-  // When voice connects and we get a chatId, connect the sidecar
+  // Connect sidecar — use Hume chatId if available, otherwise generate a local ID
+  const localSessionIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (chatId && connectionStatus === 'connected') {
       connectSidecar(chatId);
+    } else if (connectionStatus !== 'connected' && interactionMode === 'voice') {
+      // Connect sidecar independently for data-only mode (e.g. auto-capture without voice)
+      if (!localSessionIdRef.current) {
+        localSessionIdRef.current = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      }
+      connectSidecar(localSessionIdRef.current);
     }
-  }, [chatId, connectionStatus, connectSidecar]);
+  }, [chatId, connectionStatus, connectSidecar, interactionMode]);
+
+  // Stream camera frames to backend when auto-mode is on (every 3s)
+  const autoFrameIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  useEffect(() => {
+    if (isAutoMode && isVideoEnabled) {
+      autoFrameIntervalRef.current = setInterval(async () => {
+        const base64 = await captureFrame('auto-frame');
+        if (base64) {
+          const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+          sendCameraFrame(bytes);
+        }
+      }, 3000);
+    }
+    return () => {
+      if (autoFrameIntervalRef.current) {
+        clearInterval(autoFrameIntervalRef.current);
+        autoFrameIntervalRef.current = null;
+      }
+    };
+  }, [isAutoMode, isVideoEnabled, captureFrame, sendCameraFrame]);
 
   const toggleVideo = useCallback(async () => {
     setIsVideoEnabled(prev => !prev);
