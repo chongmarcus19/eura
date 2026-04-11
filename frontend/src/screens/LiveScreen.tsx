@@ -322,15 +322,18 @@ export function LiveScreen() {
     })();
   }, []);
 
-  // Camera visibility is now purely local state (no LiveKit room participant)
+  // Camera visibility is now purely local state
+  // Camera stays on in voice mode regardless of voice connection (needed for frame capture)
   useEffect(() => {
     const isOnLiveScreen = sidebarContext.activeScreen === 'Live';
-    const shouldHaveCamera = isOnLiveScreen && interactionMode === 'voice' && connectionStatus === 'connected';
+    const shouldHaveCamera = isOnLiveScreen && interactionMode === 'voice';
     if (!shouldHaveCamera && isVideoEnabled) {
       setIsVideoEnabled(false);
+    } else if (shouldHaveCamera && !isVideoEnabled) {
+      setIsVideoEnabled(true);
     }
     wasVoiceLiveVisibleRef.current = shouldHaveCamera;
-  }, [sidebarContext.activeScreen, interactionMode, connectionStatus]);
+  }, [sidebarContext.activeScreen, interactionMode]);
 
   useEffect(() => {
     const isOnLiveScreen = sidebarContext.activeScreen === 'Live';
@@ -651,13 +654,6 @@ export function LiveScreen() {
           >
             {(isVideoEnabled || addMode.canCapture) && (
               <CameraView ref={cameraRef} style={[StyleSheet.absoluteFill, { transform: [{ scale: viewScale }] }]} facing={isFrontCamera ? 'front' : 'back'} />
-            )}
-            {connectionStatus === 'connected' && isVideoEnabled && (
-              <CameraView
-                ref={cameraRef}
-                style={{ ...StyleSheet.absoluteFillObject, transform: [{ scale: viewScale }] }}
-                facing={isFrontCamera ? 'front' : 'back'}
-              />
             )}
             <RNAnimated.View style={{ ...StyleSheet.absoluteFillObject, backgroundColor: '#FFFFFF', opacity: flashOpacity }} pointerEvents="none" />
           </View>
