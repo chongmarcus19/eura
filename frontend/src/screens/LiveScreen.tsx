@@ -3,7 +3,6 @@ import { View, Text, Pressable, ScrollView, TouchableOpacity, ActivityIndicator,
 import { Image } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CameraView } from 'expo-camera';
-import * as FileSystem from 'expo-file-system';
 import { Menu, Mic, MicOff, Video, VideoOff, X, Phone, SwitchCamera, RotateCcw, Calendar, MessageCircle, ImagePlus, Aperture, Zap } from 'lucide-react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS } from 'react-native-reanimated';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
