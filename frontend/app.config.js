@@ -63,7 +63,7 @@ export default {
     },
     plugins: [
       "expo-camera",
-      "expo-av",
+      "expo-audio",
       "expo-web-browser",
       "expo-apple-authentication",
       ["@react-native-google-signin/google-signin", {
