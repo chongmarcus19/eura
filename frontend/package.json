@@ -15,6 +15,7 @@
     "build:development": "eas build --profile development --platform ios",
     "build:preview": "eas build --profile preview --platform ios",
     "build:production": "eas build --profile production --platform ios",
+    "postinstall": "patch-package",
     "lint": "eslint src/ --ext .ts,.tsx",
     "lint:fix": "eslint src/ --ext .ts,.tsx --fix",
     "format:check": "prettier --check \"src/**/*.{ts,tsx}\"",
@@ -36,7 +37,6 @@
     "expo": "^55.0.14",
     "expo-apple-authentication": "~55.0.13",
     "expo-audio": "~55.0.13",
-    "expo-av": "^16.0.8",
     "expo-build-properties": "~55.0.13",
     "expo-camera": "~55.0.15",
     "expo-dev-client": "~55.0.26",
@@ -77,6 +77,7 @@
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^5.2.0",
+    "patch-package": "^8.0.1",
     "prettier": "^3.8.1",
     "typescript": "~5.9.2"
   },
