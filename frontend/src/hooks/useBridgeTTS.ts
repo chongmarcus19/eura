@@ -29,14 +29,11 @@ export function useBridgeTTS() {
     const player = new AudioPlayer(null);
     playerRef.current = player;
 
-    subscriptionRef.current = player.addListener(
-      "playbackStatusUpdate",
-      (status: any) => {
-        if (status.playing === false) {
-          setIsSpeaking(false);
-        }
+    subscriptionRef.current = player.addListener("playbackStatusUpdate", (status: any) => {
+      if (status.playing === false) {
+        setIsSpeaking(false);
       }
-    );
+    });
 
     return player;
   }, []);
@@ -59,7 +56,7 @@ export function useBridgeTTS() {
         setIsSpeaking(false);
       }
     },
-    [getPlayer]
+    [getPlayer],
   );
 
   const stop = useCallback(async () => {

@@ -28,7 +28,6 @@ import {
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-
 // Wrapper to provide navigation after Tab.Navigator mounts
 function TabsWrapper({ children }: { children: React.ReactNode }) {
   const navigation = useNavigation();
