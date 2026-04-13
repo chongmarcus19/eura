@@ -302,3 +302,7 @@ backend/methods/tests/
 # Logs
 log_mira.txt
 log_mira_2.txt
+
+# Scratch audio samples at project root (not bundled assets)
+/eura_voice_sample.mp3
+/*.mp3
