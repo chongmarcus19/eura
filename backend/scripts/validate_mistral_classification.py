@@ -106,9 +106,16 @@ async def classify_one(client, model: str, text: str) -> tuple[str, str | None]:
         return "", str(e)
 
 
-async def validate_model(
-    label: str, provider: str, model: str, test_cases: list[dict], max_concurrency: int = 5
-) -> dict:
+# Provider-specific concurrency — Mistral's free tier has a tight rate limit,
+# so we serialize requests. OpenAI's paid tier handles higher concurrency fine.
+PROVIDER_CONCURRENCY = {
+    "openai": 5,
+    "mistral": 2,
+    "google": 2,
+}
+
+
+async def validate_model(label: str, provider: str, model: str, test_cases: list[dict]) -> dict:
     """Run a model against all test cases. Returns summary dict."""
     logger.info(f"Running {label} on {len(test_cases)} cases...")
 
@@ -130,6 +137,12 @@ async def validate_model(
     finally:
         MODEL_ROUTES["intent_classification"] = original_route
 
+    # Bump the SDK's retry count so transient 429/503 errors don't count as misses.
+    # AsyncOpenAI.with_options returns a configured copy without mutating the original.
+    client = client.with_options(max_retries=5)
+
+    max_concurrency = PROVIDER_CONCURRENCY.get(provider, 3)
+
     sem = asyncio.Semaphore(max_concurrency)
 
     async def run_case(case):
@@ -145,9 +158,13 @@ async def validate_model(
 
     results = await asyncio.gather(*(run_case(c) for c in test_cases))
 
+    # Two accuracy metrics — API errors are infrastructure failures, not model
+    # quality issues. Report both so the caller can judge honestly.
     matches = sum(1 for r in results if r["match"])
     errors = sum(1 for r in results if r["error"])
-    accuracy = matches / len(results) if results else 0.0
+    responded = len(results) - errors
+    quality_accuracy = matches / responded if responded else 0.0  # of responses that came back
+    overall_accuracy = matches / len(results) if results else 0.0  # treats errors as misses
 
     return {
         "label": label,
@@ -156,22 +173,29 @@ async def validate_model(
         "total": len(results),
         "matches": matches,
         "errors": errors,
-        "accuracy": accuracy,
+        "responded": responded,
+        "quality_accuracy": quality_accuracy,
+        "overall_accuracy": overall_accuracy,
         "results": results,
     }
 
 
 def print_summary(summaries: list[dict]) -> None:
     print()
-    print("=" * 70)
-    print(f"{'Model':<24} {'Accuracy':>10} {'Matches':>10} {'Errors':>8} {'Total':>8}")
-    print("-" * 70)
+    print("=" * 88)
+    print(f"{'Model':<24} {'Quality':>10} {'Overall':>10} {'Matches':>10} {'Errors':>8} {'Total':>8}")
+    print("-" * 88)
     for s in summaries:
         if s.get("skipped"):
             print(f"{s['label']:<24} SKIPPED (missing API key)")
             continue
-        print(f"{s['label']:<24} {s['accuracy']:>9.1%} {s['matches']:>10} {s['errors']:>8} {s['total']:>8}")
-    print("=" * 70)
+        print(
+            f"{s['label']:<24} {s['quality_accuracy']:>9.1%} "
+            f"{s['overall_accuracy']:>9.1%} "
+            f"{s['matches']:>10} {s['errors']:>8} {s['total']:>8}"
+        )
+    print("=" * 88)
+    print("Quality = accuracy of responses that came back. Overall = API errors counted as misses.")
 
 
 def print_diffs(summaries: list[dict]) -> None:
@@ -262,8 +286,10 @@ async def main(limit: int | None = None) -> int:
     if not valid:
         logger.warning("No models ran — all skipped due to missing API keys")
         return 2
-    if any(s["accuracy"] < 0.80 for s in valid):
-        logger.warning("At least one model scored below 80% — review diffs above")
+    # Quality accuracy = correctness of responses that actually came back.
+    # API errors are infrastructure issues (rate limits, outages), not model quality.
+    if any(s["quality_accuracy"] < 0.80 for s in valid):
+        logger.warning("At least one model scored below 80% quality accuracy — review diffs above")
         return 1
     return 0
 
