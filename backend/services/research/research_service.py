@@ -186,10 +186,14 @@ CELEBRITY_STYLE_PROMPT = """You are a fashion research assistant. Research this 
 Only include information supported by search results. Don't invent details."""
 
 
-async def get_celebrity_style(query: str) -> dict:
+async def get_celebrity_style(name: str) -> dict:
     """
     Single Gemini Flash call with Google Search grounding.
     Replaces the old 3-step SerpAPI → Tavily → gpt-4o-mini chain.
+
+    Args:
+        name: Celebrity or influencer name. Parameter name matches the
+              agent tool schema in services/agent/agent_tools.py.
     """
     if not GEMINI_API_KEY:
         logger.warning("GEMINI_API_KEY not set — celebrity style unavailable")
@@ -203,7 +207,7 @@ async def get_celebrity_style(query: str) -> dict:
 
         response = await client.aio.models.generate_content(
             model="gemini-2.0-flash",
-            contents=f"Research the fashion style of: {query}",
+            contents=f"Research the fashion style of: {name}",
             config=types.GenerateContentConfig(
                 tools=[types.Tool(google_search=types.GoogleSearch())],
                 system_instruction=CELEBRITY_STYLE_PROMPT,
@@ -222,12 +226,12 @@ async def get_celebrity_style(query: str) -> dict:
             text = text.strip()
 
         result = json.loads(text)
-        result["query"] = query
+        result["name"] = name
         return result
 
     except json.JSONDecodeError:
-        logger.warning(f"Gemini returned non-JSON for '{query}': {text[:200]}")
-        return {"raw_response": text, "query": query}
+        logger.warning(f"Gemini returned non-JSON for '{name}': {text[:200]}")
+        return {"raw_response": text, "name": name}
     except Exception as e:
-        logger.error(f"Celebrity style lookup failed for '{query}': {e}")
+        logger.error(f"Celebrity style lookup failed for '{name}': {e}")
         return {"error": str(e)}
