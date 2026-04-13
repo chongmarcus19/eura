@@ -107,6 +107,12 @@ STANDALONE_LINES: dict[tuple[str, str], str] = {
         "",
         "handoff",
     ): "I've got a sense of your style already. To really dress you, I need to see what you actually own. Want to show me a few pieces?",
+    # Location permission ask — plays just before iOS system prompt fires.
+    # Framed around weather-aware outfit value (see project_location_permission_flow memory).
+    (
+        "",
+        "location_ask",
+    ): "One quick thing — mind sharing your location? I'll factor in the weather so I never suggest something wrong for it.",
 }
 
 

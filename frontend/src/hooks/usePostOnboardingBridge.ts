@@ -12,6 +12,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { EURA_AUDIO } from "../assets/euraAudio";
+import { useEuraLocation } from "./useEuraLocation";
 import {
   consumePreGeneratedOutfit,
   generateBridgeOutfit,
@@ -306,6 +307,11 @@ export function usePostOnboardingBridge(
     isSpeaking: isTTSSpeaking,
   } = useBridgeTTS();
 
+  // Location awareness — permission persists across sessions. Asked once,
+  // conversationally, between style_read and handoff phases.
+  const { permissionStatus: locationPermissionStatus, requestAndFetch: requestLocation } =
+    useEuraLocation();
+
   // --- Initialization ---
   useEffect(() => {
     let cancelled = false;
@@ -476,15 +482,40 @@ export function usePostOnboardingBridge(
   }, [phase, styleRead]);
 
   // --- Style read → next phase transition ---
-  // With mock outfit enabled: style_read → first_outfit (legacy)
-  // With mock outfit disabled: style_read → handoff (coaching-first)
+  // Sequence after style_read:
+  //   1. (If we haven't asked yet) Eura speaks the location ask, then iOS
+  //      system prompt fires. User decision is cached — we never re-prompt.
+  //   2. Advance to first_outfit (legacy) or handoff (coaching-first default).
+  //
+  // Location ask only fires if permission is "unknown". If user already
+  // granted or denied, skip straight to the next phase.
   useEffect(() => {
     if (phase !== "style_read" || !isOutfitReady) return;
 
     const elapsed = Date.now() - styleReadStartRef.current;
     const remaining = Math.max(0, STYLE_READ_MIN_DURATION_MS - elapsed);
 
-    const timer = setTimeout(() => {
+    let cancelled = false;
+
+    const timer = setTimeout(async () => {
+      // Step 1: location ask (only if we haven't asked yet this install)
+      if (locationPermissionStatus === "unknown") {
+        try {
+          await ttsPlayBundled(EURA_AUDIO.bridge.locationAsk);
+          if (cancelled) return;
+          // Fire iOS permission prompt. Don't block on user decision —
+          // the bridge advances regardless. Location is a nice-to-have.
+          requestLocation().catch(() => {
+            // swallow — useEuraLocation logs internally
+          });
+        } catch (err) {
+          console.warn("[Bridge] location ask playback failed:", err);
+        }
+      }
+
+      if (cancelled) return;
+
+      // Step 2: advance to next phase
       if (MOCK_OUTFIT_ENABLED) {
         const opening = OPENING_LINES[Math.floor(Math.random() * OPENING_LINES.length)];
         setEuraComment(opening);
@@ -499,8 +530,12 @@ export function usePostOnboardingBridge(
       }
     }, remaining);
 
-    return () => clearTimeout(timer);
-  }, [phase, isOutfitReady]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, isOutfitReady, locationPermissionStatus]);
 
   // Idle timer removed — user controls pace via "This is the look" button.
 

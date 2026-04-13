@@ -57,6 +57,7 @@ export const EURA_AUDIO = {
   bridge: {
     closing: require("../../assets/audio/eura/bridge/closing.mp3"),
     handoff: require("../../assets/audio/eura/bridge/handoff.mp3"),
+    locationAsk: require("../../assets/audio/eura/bridge/location_ask.mp3"),
     seasonOpenerFor: (season: string | undefined | null): EuraAudioAsset | null =>
       season ? (SEASON_OPENERS[season] ?? null) : null,
     aestheticLineFor: (aesthetic: string | undefined | null): EuraAudioAsset | null =>
