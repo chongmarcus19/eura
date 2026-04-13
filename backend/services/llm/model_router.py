@@ -1,0 +1,161 @@
+"""
+Model Router — central config table mapping task types to LLM providers/models.
+
+Purpose: one source of truth for "which model runs task X." Lets us swap
+providers (OpenAI ↔ Mistral ↔ Gemini) by editing this table, without
+touching call sites. Enables A/B testing, per-task cost optimization,
+and easy validation of new providers.
+
+Usage:
+    from services.llm.model_router import get_client, get_model_for_task
+
+    client = get_client("intent_classification")
+    model = get_model_for_task("intent_classification")
+    response = await client.chat.completions.create(model=model, messages=[...])
+
+Providers covered:
+    - openai   → OpenAI API (gpt-4o-mini, gpt-4o, etc.)
+    - mistral  → Mistral AI (OpenAI-compatible, drop-in via base_url)
+    - google   → Gemini (uses google-genai SDK separately — not OpenAI-compatible)
+
+Not wired into any production call sites yet. This is foundation + the
+Mistral validation script (scripts/validate_mistral_classification.py)
+uses it to smoke-test the provider swap before production rollout.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Provider registry
+# ---------------------------------------------------------------------------
+
+PROVIDERS: dict[str, dict[str, Any]] = {
+    "openai": {
+        "base_url": None,  # OpenAI SDK default (https://api.openai.com/v1)
+        "api_key_env": "OPENAI_API_KEY",
+        "openai_compatible": True,  # Use AsyncOpenAI client
+    },
+    "mistral": {
+        "base_url": "https://api.mistral.ai/v1",
+        "api_key_env": "MISTRAL_API_KEY",
+        "openai_compatible": True,  # Mistral exposes OpenAI-compatible API
+    },
+    "google": {
+        "base_url": None,  # Uses google-genai SDK, not OpenAI-compatible
+        "api_key_env": "GEMINI_API_KEY",
+        "openai_compatible": False,
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Task → model mapping
+#
+# These are the CURRENT models (post-N11.1). To roll out N11.2 (Mistral for
+# text tasks) or N11.3 (Gemini for vision/scoring), change the provider+model
+# here — no call site edits needed once callers are migrated to the router.
+# ---------------------------------------------------------------------------
+
+MODEL_ROUTES: dict[str, dict[str, str]] = {
+    "intent_classification": {"provider": "openai", "model": "gpt-4o-mini"},
+    "persona_response": {"provider": "openai", "model": "gpt-4o-mini"},
+    "batch_scoring": {"provider": "openai", "model": "gpt-4o-mini"},
+    "scorecard": {"provider": "openai", "model": "gpt-4o-mini"},
+    "rating_photo": {"provider": "openai", "model": "gpt-4o-mini"},
+    "rating_items": {"provider": "openai", "model": "gpt-4o-mini"},
+    "target_inference": {"provider": "openai", "model": "gpt-4o-mini"},
+    "research_extraction": {"provider": "openai", "model": "gpt-4o-mini"},
+}
+
+# Env var override pattern: MODEL_ROUTE_<TASK_UPPER>=provider:model
+# e.g., MODEL_ROUTE_INTENT_CLASSIFICATION=mistral:mistral-small-2503
+# Used for A/B testing without code changes.
+
+
+def _apply_env_overrides(routes: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+    """Apply MODEL_ROUTE_<TASK> env var overrides to the route table."""
+    resolved = {k: dict(v) for k, v in routes.items()}
+    for task in resolved:
+        env_key = f"MODEL_ROUTE_{task.upper()}"
+        override = os.getenv(env_key, "")
+        if not override:
+            continue
+        if ":" not in override:
+            logger.warning(f"Invalid {env_key} format: expected 'provider:model', got {override!r}")
+            continue
+        provider, model = override.split(":", 1)
+        if provider not in PROVIDERS:
+            logger.warning(f"Invalid provider in {env_key}: {provider!r}")
+            continue
+        resolved[task] = {"provider": provider.strip(), "model": model.strip()}
+        logger.info(f"Model route override: {task} → {provider}:{model}")
+    return resolved
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+
+def get_route(task: str) -> dict[str, str]:
+    """Return the {provider, model} entry for a task (env overrides applied)."""
+    routes = _apply_env_overrides(MODEL_ROUTES)
+    if task not in routes:
+        raise ValueError(f"Unknown task '{task}'. Valid tasks: {sorted(routes)}")
+    return routes[task]
+
+
+def get_model_for_task(task: str) -> str:
+    """Return just the model name string for a task."""
+    return get_route(task)["model"]
+
+
+def get_provider_for_task(task: str) -> str:
+    """Return just the provider name string for a task."""
+    return get_route(task)["provider"]
+
+
+def get_client(task: str) -> Any:
+    """
+    Return an LLM client configured for the given task.
+
+    For OpenAI-compatible providers (openai, mistral), returns an
+    AsyncOpenAI instance with the appropriate base_url and API key.
+
+    For Google/Gemini, raises NotImplementedError — Gemini uses the
+    google-genai SDK separately (see services.research.research_service
+    for the pattern). The router returns config but not a client for now.
+
+    Raises:
+        ValueError: if task is unknown, or if the provider API key is missing.
+        NotImplementedError: if the provider doesn't use an OpenAI-compatible API.
+    """
+    route = get_route(task)
+    provider_name = route["provider"]
+    provider_config = PROVIDERS[provider_name]
+
+    api_key = os.getenv(provider_config["api_key_env"], "")
+    if not api_key:
+        raise ValueError(f"Missing {provider_config['api_key_env']} for provider '{provider_name}' (task={task})")
+
+    if not provider_config["openai_compatible"]:
+        raise NotImplementedError(
+            f"Provider '{provider_name}' is not OpenAI-compatible. "
+            f"Use the provider-specific SDK directly (task={task})."
+        )
+
+    # Lazy import so the router module loads even without openai installed
+    from openai import AsyncOpenAI
+
+    kwargs: dict[str, Any] = {"api_key": api_key, "timeout": 20.0}
+    if provider_config["base_url"]:
+        kwargs["base_url"] = provider_config["base_url"]
+
+    return AsyncOpenAI(**kwargs)
