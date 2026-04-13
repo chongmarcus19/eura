@@ -173,7 +173,7 @@ async def get_weather(location: str) -> dict:
 # Celebrity Style — Gemini Flash + Google Search grounding
 # ---------------------------------------------------------------------------
 
-CELEBRITY_STYLE_PROMPT = """You are a fashion research assistant. Research this person's style and return ONLY valid JSON with these fields:
+CELEBRITY_STYLE_PROMPT = """You are a fashion research assistant. Research this person's style and return EXACTLY ONE valid JSON object with these fields and NOTHING ELSE:
 {
   "aesthetic": "One-line description of their overall style",
   "key_pieces": ["signature clothing items they're known for"],
@@ -183,7 +183,51 @@ CELEBRITY_STYLE_PROMPT = """You are a fashion research assistant. Research this 
   "recent_looks": "brief description of any recent notable outfits"
 }
 
-Only include information supported by search results. Don't invent details."""
+CRITICAL:
+- Return ONLY the JSON object. No markdown code fences. No duplicate copies.
+- Do NOT include citation markers like [cite: 1, 2] inside string values.
+- Keep each list to 10 items max. Keep string values under 200 chars.
+- Only include information supported by search results. Don't invent details."""
+
+
+def _extract_first_json_object(text: str) -> str:
+    """Extract the first complete top-level {...} block from text.
+
+    Gemini with Google Search grounding sometimes returns the JSON twice
+    (clean + citation-marked) or wraps it in markdown fences. This finds
+    the first balanced brace block and ignores everything else.
+    """
+    # Skip markdown code fence if present
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1] if "\n" in text else text[3:]
+    # Find first {
+    start = text.find("{")
+    if start == -1:
+        return text
+    # Walk braces to find the matching close, respecting string escaping
+    depth = 0
+    in_string = False
+    escape = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if escape:
+            escape = False
+            continue
+        if ch == "\\":
+            escape = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : i + 1]
+    return text[start:]
 
 
 async def get_celebrity_style(name: str) -> dict:
@@ -206,31 +250,30 @@ async def get_celebrity_style(name: str) -> dict:
         client = genai.Client(api_key=GEMINI_API_KEY)
 
         response = await client.aio.models.generate_content(
-            model="gemini-2.0-flash",
+            model="gemini-2.5-flash",
             contents=f"Research the fashion style of: {name}",
             config=types.GenerateContentConfig(
                 tools=[types.Tool(google_search=types.GoogleSearch())],
                 system_instruction=CELEBRITY_STYLE_PROMPT,
                 temperature=0.2,
-                max_output_tokens=500,
+                max_output_tokens=2000,
             ),
         )
 
         text = response.text.strip()
+        json_block = _extract_first_json_object(text)
 
-        # Strip markdown code fences if present
-        if text.startswith("```"):
-            text = text.split("\n", 1)[1] if "\n" in text else text[3:]
-            if text.endswith("```"):
-                text = text[:-3]
-            text = text.strip()
+        # Strip inline citation markers that break JSON parsing
+        import re
 
-        result = json.loads(text)
+        json_block = re.sub(r"\[cite:\s*[\d,\s]*\]", "", json_block)
+
+        result = json.loads(json_block)
         result["name"] = name
         return result
 
     except json.JSONDecodeError:
-        logger.warning(f"Gemini returned non-JSON for '{name}': {text[:200]}")
+        logger.warning(f"Gemini returned non-JSON for '{name}': {text[:300]}")
         return {"raw_response": text, "name": name}
     except Exception as e:
         logger.error(f"Celebrity style lookup failed for '{name}': {e}")
