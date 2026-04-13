@@ -3,7 +3,7 @@
  * These are minimal stubs — the actual types come from the hume npm package.
  * This file exists so tsc --noEmit passes before npm install.
  */
-declare module 'hume' {
+declare module "hume" {
   export class HumeClient {
     constructor(options: { apiKey?: string; accessToken?: string });
     empathicVoice: {

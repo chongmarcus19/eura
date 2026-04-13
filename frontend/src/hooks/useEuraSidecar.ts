@@ -8,9 +8,9 @@
  * Data flows through this WebSocket (useEuraSidecar).
  */
 
-import { useState, useCallback, useEffect, useRef } from 'react';
-import { ensureValidToken } from '../services/api/auth.service';
-import { API_BASE_URL } from '../services/api/config';
+import { useState, useCallback, useEffect, useRef } from "react";
+import { ensureValidToken } from "../services/api/auth.service";
+import { API_BASE_URL } from "../services/api/config";
 
 // Types shared with other components (previously exported from useLiveKit)
 export interface OutfitItem {
@@ -61,7 +61,7 @@ interface UseEuraSidecarReturn {
 
   // Auto-capture (Laundry Mode)
   isAutoMode: boolean;
-  toggleAutoMode: () => 'not_connected' | 'not_ready' | 'toggled';
+  toggleAutoMode: () => "not_connected" | "not_ready" | "toggled";
   autoCapturedItems: AutoCaptureItem[];
   isAutoStable: boolean;
   autoStableCount: number;
@@ -79,7 +79,7 @@ interface UseEuraSidecarReturn {
 
 // Derive sidecar WebSocket URL from API base URL
 function getSidecarUrl(sessionId: string): string {
-  const base = API_BASE_URL.replace(/^http/, 'ws');
+  const base = API_BASE_URL.replace(/^http/, "ws");
   return `${base}/ws/${sessionId}`;
 }
 
@@ -139,23 +139,23 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
   }, []);
 
   const handleMessage = useCallback((event: MessageEvent) => {
-    if (typeof event.data !== 'string') return;
+    if (typeof event.data !== "string") return;
 
     let msg: any;
     try {
       msg = JSON.parse(event.data);
     } catch {
-      console.warn('[Sidecar] Invalid JSON received');
+      console.warn("[Sidecar] Invalid JSON received");
       return;
     }
 
     switch (msg.type) {
-      case 'agent_ready':
+      case "agent_ready":
         setIsAgentReady(true);
-        console.log('[Sidecar] Agent ready');
+        console.log("[Sidecar] Agent ready");
         break;
 
-      case 'outfit_header': {
+      case "outfit_header": {
         const outfitIdx = msg.outfit_index ?? 0;
         const totalOutfits = msg.total_outfits ?? 1;
 
@@ -180,7 +180,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
         break;
       }
 
-      case 'outfit_item': {
+      case "outfit_item": {
         const item: OutfitItem = {
           item_id: msg.item_id,
           category: msg.category,
@@ -202,13 +202,13 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
             if (group.items.length >= group.header.total_items) {
               // Check if ALL groups are complete
               const allGroups = Array.from(pendingGroupsRef.current.values());
-              const allComplete = allGroups.every(g => g.items.length >= g.header.total_items);
+              const allComplete = allGroups.every((g) => g.items.length >= g.header.total_items);
               if (allComplete && allGroups.length >= (allGroups[0]?.header.total_outfits ?? 1)) {
-                const groups: OutfitGroup[] = allGroups.map(g => ({
+                const groups: OutfitGroup[] = allGroups.map((g) => ({
                   label: g.header.label || `Option ${g.header.outfit_index + 1}`,
                   items: g.items,
                   score: g.header.score,
-                  reasoning: g.header.reasoning || '',
+                  reasoning: g.header.reasoning || "",
                   isComplete: true,
                 }));
                 setOutfitGroups(groups);
@@ -233,7 +233,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
         break;
       }
 
-      case 'visualization_result':
+      case "visualization_result":
         setVisualizationResult({
           success: msg.success,
           image: msg.image,
@@ -241,75 +241,80 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
         });
         break;
 
-      case 'auto_snap_request': {
+      case "auto_snap_request": {
         const captureId = msg.capture_id;
-        console.log('[Sidecar] Auto-snap request:', captureId);
+        console.log("[Sidecar] Auto-snap request:", captureId);
         const handler = onAutoSnapRequestRef.current;
         if (handler) {
-          handler(captureId).then((base64) => {
-            if (base64) {
-              // Send captured frame back to backend
-              const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
-              sendBinary(BINARY_CAMERA_FRAME, bytes);
-            }
-          }).catch((err) => {
-            console.warn('[Sidecar] Auto-snap capture failed:', err);
-          });
+          handler(captureId)
+            .then((base64) => {
+              if (base64) {
+                // Send captured frame back to backend
+                const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+                sendBinary(BINARY_CAMERA_FRAME, bytes);
+              }
+            })
+            .catch((err) => {
+              console.warn("[Sidecar] Auto-snap capture failed:", err);
+            });
         }
         break;
       }
 
-      case 'auto_snap_confirmed':
-        setAutoCapturedItems(prev => {
-          const existing = prev.find(i => i.item_id === msg.capture_id);
+      case "auto_snap_confirmed":
+        setAutoCapturedItems((prev) => {
+          const existing = prev.find((i) => i.item_id === msg.capture_id);
           if (existing) return prev;
-          return [...prev, { item_id: msg.capture_id, image: '' }];
+          return [...prev, { item_id: msg.capture_id, image: "" }];
         });
         break;
 
-      case 'auto_snap_rejected':
-        setAutoCapturedItems(prev => prev.filter(i => i.item_id !== msg.capture_id));
+      case "auto_snap_rejected":
+        setAutoCapturedItems((prev) => prev.filter((i) => i.item_id !== msg.capture_id));
         break;
 
-      case 'auto_capture_stable':
+      case "auto_capture_stable":
         setIsAutoStable(true);
         setAutoStableCount(msg.item_count);
         break;
 
-      case 'auto_capture_summary':
-        console.log('[Sidecar] Auto-capture summary:', msg.total_added, 'items');
+      case "auto_capture_summary":
+        console.log("[Sidecar] Auto-capture summary:", msg.total_added, "items");
         break;
 
       default:
-        console.log('[Sidecar] Unknown message type:', msg.type);
+        console.log("[Sidecar] Unknown message type:", msg.type);
     }
   }, []);
 
-  const connectSidecar = useCallback((sessionId: string) => {
-    if (wsRef.current) {
-      wsRef.current.close();
-    }
+  const connectSidecar = useCallback(
+    (sessionId: string) => {
+      if (wsRef.current) {
+        wsRef.current.close();
+      }
 
-    const url = getSidecarUrl(sessionId);
-    console.log(`[Sidecar] Connecting to ${url}`);
+      const url = getSidecarUrl(sessionId);
+      console.log(`[Sidecar] Connecting to ${url}`);
 
-    const ws = new WebSocket(url);
-    ws.onopen = () => {
-      console.log('[Sidecar] Connected');
-      setIsConnected(true);
-    };
-    ws.onmessage = handleMessage;
-    ws.onerror = (e) => {
-      console.error('[Sidecar] WebSocket error:', e);
-    };
-    ws.onclose = () => {
-      console.log('[Sidecar] Disconnected');
-      setIsConnected(false);
-      setIsAgentReady(false);
-    };
+      const ws = new WebSocket(url);
+      ws.onopen = () => {
+        console.log("[Sidecar] Connected");
+        setIsConnected(true);
+      };
+      ws.onmessage = handleMessage;
+      ws.onerror = (e) => {
+        console.error("[Sidecar] WebSocket error:", e);
+      };
+      ws.onclose = () => {
+        console.log("[Sidecar] Disconnected");
+        setIsConnected(false);
+        setIsAgentReady(false);
+      };
 
-    wsRef.current = ws;
-  }, [handleMessage]);
+      wsRef.current = ws;
+    },
+    [handleMessage],
+  );
 
   const disconnectSidecar = useCallback(() => {
     if (wsRef.current) {
@@ -331,9 +336,9 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     pendingGroupsRef.current.clear();
   }, []);
 
-  const toggleAutoMode = useCallback((): 'not_connected' | 'not_ready' | 'toggled' => {
-    if (!isConnected) return 'not_connected';
-    if (!isAgentReady) return 'not_ready';
+  const toggleAutoMode = useCallback((): "not_connected" | "not_ready" | "toggled" => {
+    if (!isConnected) return "not_connected";
+    if (!isAgentReady) return "not_ready";
 
     const newState = !isAutoMode;
     setIsAutoMode(newState);
@@ -342,30 +347,45 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
       setIsAutoStable(false);
       setAutoStableCount(0);
     }
-    sendJSON({ type: 'auto_mode', enabled: newState });
-    return 'toggled';
+    sendJSON({ type: "auto_mode", enabled: newState });
+    return "toggled";
   }, [isConnected, isAgentReady, isAutoMode, sendJSON]);
 
   // Frontend → backend commands
-  const sendMicMuted = useCallback((muted: boolean) => {
-    sendJSON({ type: 'mic_muted', muted });
-  }, [sendJSON]);
+  const sendMicMuted = useCallback(
+    (muted: boolean) => {
+      sendJSON({ type: "mic_muted", muted });
+    },
+    [sendJSON],
+  );
 
-  const sendVisualizeOutfit = useCallback((itemIds: string[], gender: string) => {
-    sendJSON({ type: 'visualize_outfit', item_ids: itemIds, mannequin_gender: gender });
-  }, [sendJSON]);
+  const sendVisualizeOutfit = useCallback(
+    (itemIds: string[], gender: string) => {
+      sendJSON({ type: "visualize_outfit", item_ids: itemIds, mannequin_gender: gender });
+    },
+    [sendJSON],
+  );
 
-  const sendCameraFrame = useCallback((jpegBytes: Uint8Array) => {
-    sendBinary(BINARY_CAMERA_FRAME, jpegBytes);
-  }, [sendBinary]);
+  const sendCameraFrame = useCallback(
+    (jpegBytes: Uint8Array) => {
+      sendBinary(BINARY_CAMERA_FRAME, jpegBytes);
+    },
+    [sendBinary],
+  );
 
-  const sendAddToCloset = useCallback((imageBytes: Uint8Array) => {
-    sendBinary(BINARY_ADD_TO_CLOSET, imageBytes);
-  }, [sendBinary]);
+  const sendAddToCloset = useCallback(
+    (imageBytes: Uint8Array) => {
+      sendBinary(BINARY_ADD_TO_CLOSET, imageBytes);
+    },
+    [sendBinary],
+  );
 
-  const sendAddToContext = useCallback((imageBytes: Uint8Array) => {
-    sendBinary(BINARY_ADD_TO_CONTEXT, imageBytes);
-  }, [sendBinary]);
+  const sendAddToContext = useCallback(
+    (imageBytes: Uint8Array) => {
+      sendBinary(BINARY_ADD_TO_CONTEXT, imageBytes);
+    },
+    [sendBinary],
+  );
 
   // Cleanup on unmount
   useEffect(() => {
