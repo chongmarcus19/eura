@@ -11,6 +11,7 @@
  */
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import { EURA_AUDIO } from "../assets/euraAudio";
 import {
   consumePreGeneratedOutfit,
   generateBridgeOutfit,
@@ -81,8 +82,19 @@ export interface UsePostOnboardingBridgeReturn {
 
 // --- Style read templates ---
 // Built from palette attributes. ~8 variants. No LLM call.
+//
+// Returns the display text AND the structured parts so TTS can play each
+// segment from the matching pre-rendered bundled audio asset, synthesizing
+// only the per-user color line at runtime.
 
-function buildStyleRead(palette: ColorPalette, aesthetics: string[], gender: string): string {
+interface StyleRead {
+  text: string; // Concatenated display string
+  seasonKey: string | null; // Matches EURA_AUDIO.bridge.seasonOpenerFor key (title case)
+  aestheticKey: string | null; // Matches EURA_AUDIO.bridge.aestheticLineFor key
+  colorLine: string; // Per-user dynamic — synthesize at runtime
+}
+
+function buildStyleRead(palette: ColorPalette, aesthetics: string[], gender: string): StyleRead {
   const { season, undertone, best_colors, depth, chroma } = palette;
   const topColors = (best_colors || []).slice(0, 3);
   const colorList = topColors.join(", ");
@@ -104,6 +116,7 @@ function buildStyleRead(palette: ColorPalette, aesthetics: string[], gender: str
     "Bright Winter": `Bright Winter coloring — vivid contrast that commands attention.`,
   };
 
+  const hasSeasonOpener = season in seasonOpeners;
   const opener =
     seasonOpeners[season] ||
     (season
@@ -142,13 +155,19 @@ function buildStyleRead(palette: ColorPalette, aesthetics: string[], gender: str
     "smart-casual": `Smart casual with your palette is effortless — polished without looking like you tried.`,
   };
 
+  const hasAestheticLine = aesthetic in aestheticLines;
   const aestheticLine =
     aestheticLines[aesthetic] || `Your ${aesthetic} lean gives me a clear direction to work with.`;
 
-  // Closing
+  // Closing (static — matches bundled bridge/closing.mp3)
   const closing = `Let me show you what I mean.`;
 
-  return [opener, colorLine, aestheticLine, closing].filter(Boolean).join(" ");
+  return {
+    text: [opener, colorLine, aestheticLine, closing].filter(Boolean).join(" "),
+    seasonKey: hasSeasonOpener ? season : null,
+    aestheticKey: hasAestheticLine ? aesthetic : null,
+    colorLine,
+  };
 }
 
 // --- Item comment templates (during add phase) ---
@@ -237,8 +256,13 @@ export function usePostOnboardingBridge(
   const [gender, setGender] = useState(navGender || "menswear");
   const [aestheticPicks, setAestheticPicks] = useState(navAesthetics || ["minimalist"]);
 
-  // Style read
+  // Style read — display text + structured parts for TTS sequencing
   const [styleRead, setStyleRead] = useState<string | null>(null);
+  const styleReadPartsRef = useRef<{
+    seasonKey: string | null;
+    aestheticKey: string | null;
+    colorLine: string;
+  } | null>(null);
   const styleReadStartRef = useRef<number>(0);
 
   // Outfit state
@@ -270,8 +294,17 @@ export function usePostOnboardingBridge(
   // Return visit
   const [closetCount, setClosetCount] = useState(0);
 
-  // TTS — Eura's voice during bridge
-  const { speak: ttsSpeak, stop: ttsStop, isSpeaking: isTTSSpeaking } = useBridgeTTS();
+  // TTS — Eura's voice during bridge.
+  // `speak` hits backend proxy (Hume Octave) for dynamic text.
+  // `playBundled` plays pre-rendered app assets (zero runtime cost).
+  // `playSequence` mixes both — used for style read where most parts are bundled.
+  const {
+    speak: ttsSpeak,
+    playBundled: ttsPlayBundled,
+    playSequence: ttsPlaySequence,
+    stop: ttsStop,
+    isSpeaking: isTTSSpeaking,
+  } = useBridgeTTS();
 
   // --- Initialization ---
   useEffect(() => {
@@ -320,7 +353,12 @@ export function usePostOnboardingBridge(
       if (effectivePalette) {
         const sr = buildStyleRead(effectivePalette, aestheticPicks, gender);
         if (!cancelled) {
-          setStyleRead(sr);
+          setStyleRead(sr.text);
+          styleReadPartsRef.current = {
+            seasonKey: sr.seasonKey,
+            aestheticKey: sr.aestheticKey,
+            colorLine: sr.colorLine,
+          };
           styleReadStartRef.current = Date.now();
           setPhase("style_read");
         }
@@ -332,6 +370,7 @@ export function usePostOnboardingBridge(
           setStyleRead(
             "I'm putting together your first look based on your style picks. Let's see what works.",
           );
+          styleReadPartsRef.current = null; // No structured parts — speak as single dynamic line
         }
       }
 
@@ -406,13 +445,34 @@ export function usePostOnboardingBridge(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Mount-only
 
-  // --- TTS: speak style read when phase enters style_read ---
-  // Also stop any playing TTS on every phase change so voice doesn't carry over
+  // --- TTS: play style read when phase enters style_read ---
+  // Also stop any playing TTS on every phase change so voice doesn't carry over.
+  //
+  // When we have structured parts (user's season + aesthetic match our bundled
+  // set), play a sequence: bundled season → dynamic color line → bundled
+  // aesthetic → bundled closing. Same Eura voice for all 4 — seamless stitch.
+  //
+  // Fallback: if parts missing (unusual season/aesthetic or no palette), speak
+  // the whole styleRead as one dynamic synthesis.
   useEffect(() => {
     ttsStop();
-    if (phase === "style_read" && styleRead) {
+    if (phase !== "style_read" || !styleRead) return;
+
+    const parts = styleReadPartsRef.current;
+    const seasonAsset = EURA_AUDIO.bridge.seasonOpenerFor(parts?.seasonKey);
+    const aestheticAsset = EURA_AUDIO.bridge.aestheticLineFor(parts?.aestheticKey);
+
+    if (parts && seasonAsset && aestheticAsset) {
+      const sequence: Array<{ bundled: number } | { text: string }> = [{ bundled: seasonAsset }];
+      if (parts.colorLine) sequence.push({ text: parts.colorLine });
+      sequence.push({ bundled: aestheticAsset });
+      sequence.push({ bundled: EURA_AUDIO.bridge.closing });
+      ttsPlaySequence(sequence);
+    } else {
+      // Fallback — synthesize the whole thing dynamically
       ttsSpeak(styleRead);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, styleRead]);
 
   // --- Style read → next phase transition ---
@@ -431,9 +491,10 @@ export function usePostOnboardingBridge(
         ttsSpeak(opening);
         setPhase("first_outfit");
       } else {
-        // Skip first_outfit/iterating — go straight to handoff prompting real closet
+        // Skip first_outfit/iterating — go straight to handoff prompting real closet.
+        // HANDOFF_LINE_NO_MOCK is pre-rendered in bundled assets.
         setEuraComment(HANDOFF_LINE);
-        ttsSpeak(HANDOFF_LINE);
+        ttsPlayBundled(EURA_AUDIO.bridge.handoff);
         setPhase("handoff");
       }
     }, remaining);
@@ -579,7 +640,13 @@ export function usePostOnboardingBridge(
     setShowCollage(false);
     const handoffMsg = HANDOFF_LINE;
     setEuraComment(handoffMsg);
-    ttsSpeak(handoffMsg);
+    // Only the NO_MOCK handoff is pre-rendered. The WITH_MOCK variant (legacy,
+    // enabled when MOCK_OUTFIT_ENABLED=true) still hits the dynamic endpoint.
+    if (!MOCK_OUTFIT_ENABLED) {
+      ttsPlayBundled(EURA_AUDIO.bridge.handoff);
+    } else {
+      ttsSpeak(handoffMsg);
+    }
     setPhase("handoff");
   }, []);
 
