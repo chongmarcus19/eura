@@ -613,9 +613,13 @@ async def bridge_tts(
     current_user: dict = Depends(get_current_user),
 ):
     """
-    Synthesize speech for bridge text using OpenAI TTS (nova voice).
-    Returns MP3 audio bytes. Used for style read and Eura comments
-    during the post-onboarding bridge.
+    Synthesize speech for bridge text using Hume Octave TTS.
+    Returns MP3 audio bytes. Used for the dynamic color-insight line
+    in the bridge style read — other bridge lines are served from
+    bundled pre-rendered audio assets in the app.
+
+    Voice: Eura's voice on Hume (see services.hume.octave.EURA_VOICE_ID).
+    Same voice as Live-mode Hume EVI for consistency.
     """
     user_id = current_user["user_id"]
 
@@ -636,48 +640,23 @@ async def bridge_tts(
         )
 
     try:
-        from openai import APIConnectionError, APITimeoutError, InternalServerError, OpenAI, RateLimitError
+        from services.hume.octave import synthesize_speech
 
-        from services.llm.openai_client import _BACKOFF_BASE, _MAX_RETRIES
-
-        client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"), timeout=20.0)
-
-        # OpenAI TTS is synchronous — run in executor with retry for transient failures
-        loop = asyncio.get_event_loop()
-        last_exc = None
-        for attempt in range(_MAX_RETRIES):
-            try:
-                response = await loop.run_in_executor(
-                    None,
-                    lambda: client.audio.speech.create(
-                        model="tts-1",
-                        voice="nova",
-                        input=clean_text,
-                        response_format="mp3",
-                        speed=0.95,
-                    ),
-                )
-                break
-            except (RateLimitError, InternalServerError, APITimeoutError, APIConnectionError) as e:
-                last_exc = e
-                if attempt < _MAX_RETRIES - 1:
-                    wait = _BACKOFF_BASE * (2**attempt)
-                    logger.warning(f"[BRIDGE:{user_id[:8]}] TTS transient error (attempt {attempt + 1}): {e}")
-                    await asyncio.sleep(wait)
-                else:
-                    raise
-
-        audio_bytes = response.content
+        audio_bytes = await synthesize_speech(clean_text)
         logger.info(f"[BRIDGE:{user_id[:8]}] TTS generated {len(audio_bytes)} bytes for {len(request.text)} chars")
 
         return Response(content=audio_bytes, media_type="audio/mpeg")
 
+    except ValueError as e:
+        # Config or input validation error
+        logger.error(f"[BRIDGE:{user_id[:8]}] TTS config error: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)) from e
     except Exception as e:
         logger.error(f"[BRIDGE:{user_id[:8]}] TTS error: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="TTS generation failed",
-        )
+        ) from e
 
 
 # ---------------------------------------------------------------------------
