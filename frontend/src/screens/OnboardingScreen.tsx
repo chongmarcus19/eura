@@ -230,9 +230,12 @@ export function OnboardingScreen() {
     setSelectedGender(gender);
     setSelectedAesthetics(aestheticPicks);
 
-    // Fire bridge outfit pre-generation now that we have palette + style data
+    // Bridge outfit pre-generation — only if mock outfit flag is enabled.
+    // Deprecated: coaching-first product skips the first_outfit phase entirely.
+    // Flag mirrors usePostOnboardingBridge.MOCK_OUTFIT_ENABLED.
+    const mockOutfitEnabled = process.env.EXPO_PUBLIC_BRIDGE_MOCK_OUTFIT_ENABLED === "true";
     const palette = colorPaletteResult;
-    if (palette?.season && palette?.best_colors) {
+    if (mockOutfitEnabled && palette?.season && palette?.best_colors) {
       setPreGeneratedOutfit(
         generateBridgeOutfit({
           color_palette: {

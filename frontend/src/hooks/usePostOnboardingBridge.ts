@@ -197,9 +197,22 @@ export const SCENARIO_OPTIONS = [
 
 // Idle nudge removed — user controls pace.
 
+// --- Feature flags ---
+// Mock closet bridge outfit is deprecated (coaching-first product).
+// When disabled: bridge flow goes style_read → handoff → adding, skipping
+// first_outfit and iterating phases entirely. Default: disabled.
+// Set EXPO_PUBLIC_BRIDGE_MOCK_OUTFIT_ENABLED=true to restore legacy flow.
+const MOCK_OUTFIT_ENABLED = process.env.EXPO_PUBLIC_BRIDGE_MOCK_OUTFIT_ENABLED === "true";
+
 // --- Transition / handoff lines ---
-const HANDOFF_LINE =
+// Handoff line when mock outfit is shown (legacy). Acknowledges Eura's own closet.
+const HANDOFF_LINE_WITH_MOCK =
   "I'm getting a feel for your taste already. But I'm working with my closet right now, not yours — it gets way better when I can see what you actually own. Want to add some pieces?";
+// Handoff line when mock outfit is skipped. Goes straight to the real value —
+// capturing the user's actual wardrobe.
+const HANDOFF_LINE_NO_MOCK =
+  "I've got a sense of your style already. To really dress you, I need to see what you actually own. Want to show me a few pieces?";
+const HANDOFF_LINE = MOCK_OUTFIT_ENABLED ? HANDOFF_LINE_WITH_MOCK : HANDOFF_LINE_NO_MOCK;
 
 // --- Gentle prompts for return visits (disabled) ---
 
@@ -334,6 +347,14 @@ export function usePostOnboardingBridge(
       };
       if (!cancelled) setPalette(outfitPalette);
 
+      // Outfit generation — only when mock outfit flag is enabled.
+      // When disabled (default, coaching-first), mark ready without fetching
+      // so style_read → handoff transition fires immediately.
+      if (!MOCK_OUTFIT_ENABLED) {
+        if (!cancelled) setIsOutfitReady(true);
+        return;
+      }
+
       // Consume pre-generated outfit or generate on-demand
       const preGen = consumePreGeneratedOutfit();
 
@@ -394,7 +415,9 @@ export function usePostOnboardingBridge(
     }
   }, [phase, styleRead]);
 
-  // --- Style read → first outfit transition ---
+  // --- Style read → next phase transition ---
+  // With mock outfit enabled: style_read → first_outfit (legacy)
+  // With mock outfit disabled: style_read → handoff (coaching-first)
   useEffect(() => {
     if (phase !== "style_read" || !isOutfitReady) return;
 
@@ -402,10 +425,17 @@ export function usePostOnboardingBridge(
     const remaining = Math.max(0, STYLE_READ_MIN_DURATION_MS - elapsed);
 
     const timer = setTimeout(() => {
-      const opening = OPENING_LINES[Math.floor(Math.random() * OPENING_LINES.length)];
-      setEuraComment(opening);
-      ttsSpeak(opening);
-      setPhase("first_outfit");
+      if (MOCK_OUTFIT_ENABLED) {
+        const opening = OPENING_LINES[Math.floor(Math.random() * OPENING_LINES.length)];
+        setEuraComment(opening);
+        ttsSpeak(opening);
+        setPhase("first_outfit");
+      } else {
+        // Skip first_outfit/iterating — go straight to handoff prompting real closet
+        setEuraComment(HANDOFF_LINE);
+        ttsSpeak(HANDOFF_LINE);
+        setPhase("handoff");
+      }
     }, remaining);
 
     return () => clearTimeout(timer);
