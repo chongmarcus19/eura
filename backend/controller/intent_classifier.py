@@ -18,6 +18,13 @@ sys.path.insert(0, str(backend_path))
 from services.llm import OpenAIClient
 from utils.prompt_guard import sanitize_for_prompt
 
+# Research intents — routed to direct tool calls (N10 Stage 1)
+# Stage 2: rename to requires_agent when agentic loop justifies it
+RESEARCH_INTENTS = {
+    "weather_check",
+    "celebrity_style",
+}
+
 logger = logging.getLogger(__name__)
 
 # Model for intent classification — configurable via env var.
@@ -333,6 +340,8 @@ Available intents:
 - general_chat: ONLY greetings (hi, hey, hello), thanks, goodbyes, confirmations (yes, ok, sure) - NO outfit-related statements
 - small_talk: Casual conversation, sharing feelings/emotions, personal updates (e.g., "I had a bad day", "feeling tired", "excited for my date", "just got promoted")
 - fashion_question: General fashion advice or knowledge questions NOT about their current outfit (e.g., "what colors match with navy?", "how do I style a leather jacket?", "what's business casual?", "tell me about denim jackets")
+- weather_check: User asks about weather for outfit planning (e.g., "what's the weather like?", "is it going to rain?", "do I need a jacket for the weather?")
+- celebrity_style: User wants to dress like a specific person (e.g., "dress me like SGA", "I want Rihanna's style", "what does Zendaya wear?")
 - unclear: Cannot determine what user wants - LAST RESORT only
 
 For each intent found, extract relevant parameters:
@@ -449,11 +458,13 @@ User's message: "{user_input}" """
             if not isinstance(intent_data, dict) or "intent" not in intent_data:
                 continue
 
+            intent_name = intent_data.get("intent", "unclear")
             validated_intents.append(
                 {
-                    "intent": intent_data.get("intent", "unclear"),
+                    "intent": intent_name,
                     "params": intent_data.get("params", {}),
                     "priority": intent_data.get("priority", 999),
+                    "requires_research": intent_name in RESEARCH_INTENTS,
                 }
             )
 

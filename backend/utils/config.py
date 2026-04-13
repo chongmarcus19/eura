@@ -134,3 +134,9 @@ CV_CONFIG = get_cv_config()
 # it needs a body to parse against.
 # Valid values: None (FASHN only), "u2net", "isnet-general-use"
 CV_NONWORN_MODEL = os.getenv("CV_NONWORN_MODEL", None)
+
+# =============================================================================
+# Research Stack Configuration (N4)
+# =============================================================================
+TOMORROW_IO_API_KEY = os.getenv("TOMORROW_IO_API_KEY", "")
+# GEMINI_API_KEY already loaded by visualization service — research reuses it

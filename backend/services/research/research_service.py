@@ -1,0 +1,280 @@
+"""
+Research service for Eura — real-time data that LLMs can't have.
+
+N4 scope:
+  - Weather (Tomorrow.io) — affects outfit recommendations directly
+  - Celebrity style (Gemini Flash + Google Search grounding) — "dress me like SGA"
+
+Deferred: dress code, trends (same pipeline, add when user requests prove need)
+Cut: deep research (too vague to define/test)
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from enum import Enum
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+TOMORROW_IO_API_KEY = os.getenv("TOMORROW_IO_API_KEY", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+
+
+class ResearchType(Enum):
+    WEATHER = "weather"
+    CELEBRITY_STYLE = "celebrity_style"
+
+
+async def research(query: str, research_type: ResearchType, location: str | None = None) -> dict:
+    """
+    Called when intent classifier flags requires_research=True.
+    Eura says "Let me check on that..." before this fires — buys ~1s.
+    """
+    if research_type == ResearchType.WEATHER:
+        return await get_weather(location or query)
+    elif research_type == ResearchType.CELEBRITY_STYLE:
+        return await get_celebrity_style(query)
+    return {"error": f"Research type {research_type} not yet implemented"}
+
+
+# ---------------------------------------------------------------------------
+# Weather — Tomorrow.io
+# ---------------------------------------------------------------------------
+
+# Tomorrow.io weather codes → human-readable descriptions
+# https://docs.tomorrow.io/reference/data-layers-weather-codes
+WEATHER_CODES = {
+    0: "Unknown",
+    1000: "Clear",
+    1100: "Mostly Clear",
+    1101: "Partly Cloudy",
+    1102: "Mostly Cloudy",
+    1001: "Cloudy",
+    2000: "Fog",
+    2100: "Light Fog",
+    4000: "Drizzle",
+    4001: "Rain",
+    4200: "Light Rain",
+    4201: "Heavy Rain",
+    5000: "Snow",
+    5001: "Flurries",
+    5100: "Light Snow",
+    5101: "Heavy Snow",
+    6000: "Freezing Drizzle",
+    6001: "Freezing Rain",
+    6200: "Light Freezing Rain",
+    6201: "Heavy Freezing Rain",
+    7000: "Ice Pellets",
+    7101: "Heavy Ice Pellets",
+    7102: "Light Ice Pellets",
+    8000: "Thunderstorm",
+}
+
+
+def _weather_code_to_description(code: int) -> str:
+    return WEATHER_CODES.get(code, "Unknown")
+
+
+def _weather_to_outfit_context(weather: dict) -> str:
+    """Translate weather data into natural language outfit guidance."""
+    temp = weather.get("feels_like_f", 70)
+    precip = weather.get("precipitation_probability", 0)
+    uv = weather.get("uv_index", 0)
+    desc = weather.get("description", "Unknown")
+
+    parts = [f"{desc}, {temp:.0f}°F"]
+
+    if temp <= 40:
+        parts.append("Heavy layers recommended — coat, scarf, gloves territory")
+    elif temp <= 55:
+        parts.append("Layering weather — jacket or sweater needed")
+    elif temp <= 70:
+        parts.append("Light layers — long sleeves or light jacket")
+    elif temp <= 85:
+        parts.append("Warm — breathable fabrics, short sleeves fine")
+    else:
+        parts.append("Hot — lightweight, breathable, minimal layers")
+
+    if precip >= 60:
+        parts.append(f"High rain chance ({precip}%) — waterproof layer or umbrella")
+    elif precip >= 30:
+        parts.append(f"Some rain risk ({precip}%) — consider a water-resistant option")
+
+    if uv >= 8:
+        parts.append(f"High UV ({uv}) — hat and sunglasses recommended")
+    elif uv >= 5:
+        parts.append(f"Moderate UV ({uv}) — sunglasses helpful")
+
+    return ". ".join(parts)
+
+
+async def get_weather(location: str) -> dict:
+    """
+    Tomorrow.io — structured weather data for outfit context.
+    Feeds into generation engine and coaching prompt.
+    """
+    if not TOMORROW_IO_API_KEY:
+        logger.warning("TOMORROW_IO_API_KEY not set — weather unavailable")
+        return {"error": "Weather API not configured"}
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                "https://api.tomorrow.io/v4/weather/forecast",
+                params={
+                    "location": location,
+                    "apikey": TOMORROW_IO_API_KEY,
+                    "fields": [
+                        "temperature",
+                        "temperatureApparent",
+                        "precipitationProbability",
+                        "uvIndex",
+                        "weatherCode",
+                        "humidity",
+                        "windSpeed",
+                    ],
+                    "timesteps": "1h",
+                    "units": "imperial",
+                },
+            )
+            resp.raise_for_status()
+
+        data = resp.json()
+        hourly = data["timelines"]["hourly"]
+        current = hourly[0]["values"]
+
+        weather = {
+            "feels_like_f": current.get("temperatureApparent", current.get("temperature")),
+            "temperature_f": current.get("temperature"),
+            "precipitation_probability": current.get("precipitationProbability", 0),
+            "uv_index": current.get("uvIndex", 0),
+            "humidity": current.get("humidity"),
+            "wind_speed_mph": current.get("windSpeed"),
+            "weather_code": current.get("weatherCode"),
+            "description": _weather_code_to_description(current.get("weatherCode", 0)),
+            "location": location,
+        }
+        weather["outfit_context"] = _weather_to_outfit_context(weather)
+        return weather
+
+    except httpx.HTTPStatusError as e:
+        logger.error(f"Tomorrow.io API error: {e.response.status_code} — {e.response.text[:200]}")
+        return {"error": f"Weather API returned {e.response.status_code}"}
+    except Exception as e:
+        logger.error(f"Weather lookup failed for '{location}': {e}")
+        return {"error": str(e)}
+
+
+# ---------------------------------------------------------------------------
+# Celebrity Style — Gemini Flash + Google Search grounding
+# ---------------------------------------------------------------------------
+
+CELEBRITY_STYLE_PROMPT = """You are a fashion research assistant. Research this person's style and return EXACTLY ONE valid JSON object with these fields and NOTHING ELSE:
+{
+  "aesthetic": "One-line description of their overall style",
+  "key_pieces": ["signature clothing items they're known for"],
+  "colors": ["colors they frequently wear"],
+  "brands": ["brands they're associated with"],
+  "fit": "general fit preference (e.g., relaxed oversized, tailored slim)",
+  "recent_looks": "brief description of any recent notable outfits"
+}
+
+CRITICAL:
+- Return ONLY the JSON object. No markdown code fences. No duplicate copies.
+- Do NOT include citation markers like [cite: 1, 2] inside string values.
+- Keep each list to 10 items max. Keep string values under 200 chars.
+- Only include information supported by search results. Don't invent details."""
+
+
+def _extract_first_json_object(text: str) -> str:
+    """Extract the first complete top-level {...} block from text.
+
+    Gemini with Google Search grounding sometimes returns the JSON twice
+    (clean + citation-marked) or wraps it in markdown fences. This finds
+    the first balanced brace block and ignores everything else.
+    """
+    # Skip markdown code fence if present
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1] if "\n" in text else text[3:]
+    # Find first {
+    start = text.find("{")
+    if start == -1:
+        return text
+    # Walk braces to find the matching close, respecting string escaping
+    depth = 0
+    in_string = False
+    escape = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if escape:
+            escape = False
+            continue
+        if ch == "\\":
+            escape = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : i + 1]
+    return text[start:]
+
+
+async def get_celebrity_style(name: str) -> dict:
+    """
+    Single Gemini Flash call with Google Search grounding.
+    Replaces the old 3-step SerpAPI → Tavily → gpt-4o-mini chain.
+
+    Args:
+        name: Celebrity or influencer name. Parameter name matches the
+              agent tool schema in services/agent/agent_tools.py.
+    """
+    if not GEMINI_API_KEY:
+        logger.warning("GEMINI_API_KEY not set — celebrity style unavailable")
+        return {"error": "Gemini API not configured"}
+
+    try:
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=GEMINI_API_KEY)
+
+        response = await client.aio.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=f"Research the fashion style of: {name}",
+            config=types.GenerateContentConfig(
+                tools=[types.Tool(google_search=types.GoogleSearch())],
+                system_instruction=CELEBRITY_STYLE_PROMPT,
+                temperature=0.2,
+                max_output_tokens=2000,
+            ),
+        )
+
+        text = response.text.strip()
+        json_block = _extract_first_json_object(text)
+
+        # Strip inline citation markers that break JSON parsing
+        import re
+
+        json_block = re.sub(r"\[cite:\s*[\d,\s]*\]", "", json_block)
+
+        result = json.loads(json_block)
+        result["name"] = name
+        return result
+
+    except json.JSONDecodeError:
+        logger.warning(f"Gemini returned non-JSON for '{name}': {text[:300]}")
+        return {"raw_response": text, "name": name}
+    except Exception as e:
+        logger.error(f"Celebrity style lookup failed for '{name}': {e}")
+        return {"error": str(e)}
