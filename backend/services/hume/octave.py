@@ -12,6 +12,7 @@ Voice consistency: EURA_VOICE_ID is used here AND in Hume EVI Live mode
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 
@@ -28,6 +29,11 @@ EURA_VOICE_ID = "5add9038-28df-40a6-900c-2f736d008ab3"
 
 # Reasonable cap — Octave handles long text fine but bridge lines are short.
 MAX_TEXT_LENGTH = 2000
+
+# Retry config for transient errors (429 rate limits, 5xx)
+_MAX_RETRIES = 4
+_BACKOFF_BASE_SECONDS = 1.0
+_RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
 
 async def synthesize_speech(
@@ -70,18 +76,33 @@ async def synthesize_speech(
     }
 
     async with httpx.AsyncClient(timeout=30.0) as client:
-        try:
-            resp = await client.post(
-                HUME_TTS_URL,
-                headers={
-                    "X-Hume-Api-Key": HUME_API_KEY,
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-            resp.raise_for_status()
-        except httpx.HTTPStatusError as e:
-            logger.error(f"Hume Octave error {e.response.status_code}: {e.response.text[:500]}")
-            raise
+        last_exc: Exception | None = None
+        for attempt in range(_MAX_RETRIES):
+            try:
+                resp = await client.post(
+                    HUME_TTS_URL,
+                    headers={
+                        "X-Hume-Api-Key": HUME_API_KEY,
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
+                resp.raise_for_status()
+                return resp.content
+            except httpx.HTTPStatusError as e:
+                last_exc = e
+                status_code = e.response.status_code
+                if status_code in _RETRYABLE_STATUS and attempt < _MAX_RETRIES - 1:
+                    wait = _BACKOFF_BASE_SECONDS * (2**attempt)
+                    logger.warning(
+                        f"Hume Octave {status_code} (attempt {attempt + 1}/{_MAX_RETRIES}), retrying in {wait:.1f}s"
+                    )
+                    await asyncio.sleep(wait)
+                    continue
+                logger.error(f"Hume Octave error {status_code}: {e.response.text[:500]}")
+                raise
 
-    return resp.content
+    # Should be unreachable — all paths return or raise. Defensive fallback.
+    if last_exc:
+        raise last_exc
+    raise RuntimeError("Hume Octave: retries exhausted without response")
