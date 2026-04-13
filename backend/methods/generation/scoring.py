@@ -1045,10 +1045,15 @@ async def score_outfits_batch(
     weather: str,
     targets: dict | None = None,
     user_profile: dict | None = None,
-    model: str = "gpt-4o",
+    model: str = "gpt-4o-mini",
 ) -> list[dict]:
     """
     Score multiple outfit candidates in a single OpenAI API call.
+
+    Default model is gpt-4o-mini. Production call sites in core.py explicitly
+    pass OUTFIT_SCORING_MODEL (which also defaults to gpt-4o-mini via env var),
+    so this default is a defensive fallback — no behavior change in practice.
+    Historical default was "gpt-4o" which was a landmine for future callers.
     """
     from . import get_openai_client
 

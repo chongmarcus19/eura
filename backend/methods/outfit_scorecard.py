@@ -6,6 +6,7 @@ Provides both single outfit scoring and batch evaluation.
 """
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,12 @@ from typing import Any
 from openai import AsyncOpenAI
 
 from services.llm.openai_client import async_call_with_retry
+
+# Model for scorecard LLM evaluation. Default gpt-4o-mini — the scorecard
+# evaluates 3 structured dimensions backed by deterministic gates + penalties,
+# so gpt-4o is overkill (and ~30x more expensive per call). Override via
+# SCORECARD_MODEL env var for A/B testing.
+_SCORECARD_MODEL = os.getenv("SCORECARD_MODEL", "gpt-4o-mini")
 
 # Add backend to path if not already there
 backend_path = Path(__file__).parent.parent
@@ -260,7 +267,7 @@ class OutfitScorecard:
         # Call LLM
         response = await async_call_with_retry(
             self.client,
-            model="gpt-4o",
+            model=_SCORECARD_MODEL,
             messages=[
                 {"role": "system", "content": "You are a professional fashion stylist evaluating outfit quality."},
                 {"role": "user", "content": prompt},
@@ -311,7 +318,7 @@ class OutfitScorecard:
         # Call LLM
         response = await async_call_with_retry(
             self.client,
-            model="gpt-4o",
+            model=_SCORECARD_MODEL,
             messages=[
                 {"role": "system", "content": "You are a professional fashion stylist evaluating outfit quality."},
                 {"role": "user", "content": prompt},
