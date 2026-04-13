@@ -15,7 +15,7 @@ export default {
     splash: {
       image: "./assets/splash-icon.png",
       resizeMode: "contain",
-      backgroundColor: "#F7F6F3"
+      backgroundColor: "#F7F6F3",
     },
     scheme: "mira",
     ios: {
@@ -25,29 +25,36 @@ export default {
       googleServicesFile: process.env.GOOGLE_SERVICES_PLIST || "./GoogleService-Info.plist",
       usesAppleSignIn: true,
       infoPlist: {
-        NSCameraUsageDescription: "Eura needs access to your camera to help you visualize and analyze your outfits.",
+        NSCameraUsageDescription:
+          "Eura needs access to your camera to help you visualize and analyze your outfits.",
         NSMicrophoneUsageDescription: "Eura uses your microphone for voice interaction.",
-        NSSpeechRecognitionUsageDescription: "Eura uses speech recognition to understand your styling requests and questions.",
-        NSPhotoLibraryUsageDescription: "Eura needs access to your photo library to add clothing items to your closet.",
-        UIBackgroundModes: ['audio'],
+        NSSpeechRecognitionUsageDescription:
+          "Eura uses speech recognition to understand your styling requests and questions.",
+        NSPhotoLibraryUsageDescription:
+          "Eura needs access to your photo library to add clothing items to your closet.",
+        NSLocationWhenInUseUsageDescription:
+          "Eura uses your location to factor in the weather — so she never suggests a linen blazer on a 40-degree day.",
+        UIBackgroundModes: ["audio"],
         ITSAppUsesNonExemptEncryption: false,
         NSAppTransportSecurity: {
           NSAllowsLocalNetworking: true,
         },
         CFBundleURLTypes: [
           {
-            CFBundleURLSchemes: ["mira"]
+            CFBundleURLSchemes: ["mira"],
           },
           {
-            CFBundleURLSchemes: ["com.googleusercontent.apps.987869880702-fs19h7vhrbe6c0snd63r5f962suu4cc8"]
-          }
-        ]
-      }
+            CFBundleURLSchemes: [
+              "com.googleusercontent.apps.987869880702-fs19h7vhrbe6c0snd63r5f962suu4cc8",
+            ],
+          },
+        ],
+      },
     },
     android: {
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
-        backgroundColor: "#F7F6F3"
+        backgroundColor: "#F7F6F3",
       },
       package: "com.mira.app",
       edgeToEdgeEnabled: true,
@@ -55,45 +62,49 @@ export default {
       permissions: [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS"
-      ]
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+      ],
     },
     web: {
-      favicon: "./assets/favicon.png"
+      favicon: "./assets/favicon.png",
     },
     plugins: [
       "expo-camera",
       "expo-audio",
       "expo-image",
+      "expo-location",
       "expo-secure-store",
       "expo-web-browser",
       "expo-apple-authentication",
-      ["@react-native-google-signin/google-signin", {
-        iosUrlScheme: "com.googleusercontent.apps.987869880702-fs19h7vhrbe6c0snd63r5f962suu4cc8"
-      }],
+      [
+        "@react-native-google-signin/google-signin",
+        {
+          iosUrlScheme: "com.googleusercontent.apps.987869880702-fs19h7vhrbe6c0snd63r5f962suu4cc8",
+        },
+      ],
       "@sentry/react-native",
       [
         "expo-build-properties",
         {
           ios: {
             newArchEnabled: true,
-            deploymentTarget: "16.0"
-          }
-        }
+            deploymentTarget: "16.0",
+          },
+        },
       ],
-      "./modules/audio/app.plugin.js"
+      "./modules/audio/app.plugin.js",
     ],
     extra: {
       eas: {
-        projectId: "2d59e31c-4257-4787-8a6c-422c0358f2ef"
-      }
+        projectId: "2d59e31c-4257-4787-8a6c-422c0358f2ef",
+      },
     },
     owner: "miradashionai",
     runtimeVersion: {
-      policy: "appVersion"
+      policy: "appVersion",
     },
     updates: {
-      url: "https://u.expo.dev/2d59e31c-4257-4787-8a6c-422c0358f2ef"
-    }
-  }
+      url: "https://u.expo.dev/2d59e31c-4257-4787-8a6c-422c0358f2ef",
+    },
+  },
 };
