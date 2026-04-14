@@ -63,12 +63,22 @@ async def _download_url(url: str) -> bytes | None:
         return None
 
 
-def _fetch_library_image_url_and_meta(db: ClosetDatabase, item_id: str) -> dict | None:
-    """Get product_library image URL + metadata for a library item."""
+def _fetch_library_image_and_meta(db: ClosetDatabase, item_id: str) -> dict | None:
+    """
+    Get product_library image + metadata. Prefers display_image_data
+    (background-removed by rembg at cache time) over the original image_url.
+    Falls back to downloading image_url if display_image_data is absent
+    (older products cached before polish pipeline was added, or products
+    where rembg failed).
+    """
     with db.get_connection() as conn:
         cur = conn.cursor()
         cur.execute(
-            "SELECT image_url, category, subcategory FROM product_library WHERE id = %s",
+            """
+            SELECT image_url, display_image_data, category, subcategory
+            FROM product_library
+            WHERE id = %s
+            """,
             (item_id,),
         )
         row = cur.fetchone()
@@ -111,9 +121,16 @@ async def _collect_item_bytes(item: dict, db: ClosetDatabase) -> dict | None:
         }
 
     if source == "product_library":
-        meta = _fetch_library_image_url_and_meta(db, item_id) or {}
-        url = meta.get("image_url")
-        img = await _download_url(url) if url else None
+        meta = _fetch_library_image_and_meta(db, item_id) or {}
+        # Prefer the rembg-polished version stored at cache time.
+        # Falls back to downloading the original image_url (possibly
+        # background-heavy) if the polished version is absent.
+        polished = meta.get("display_image_data")
+        if polished:
+            img = bytes(polished)
+        else:
+            url = meta.get("image_url")
+            img = await _download_url(url) if url else None
         if not img:
             return None
         return {

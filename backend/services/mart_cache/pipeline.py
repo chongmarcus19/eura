@@ -147,18 +147,49 @@ async def _tag_and_update(db: ClosetDatabase, product_id: str, image_url: str, t
     return True
 
 
+async def _polish_and_update(db: ClosetDatabase, product_id: str, image_url: str) -> bool:
+    """
+    Download product image, run rembg to remove background, UPDATE
+    display_image_data column. Returns True on success.
+    Non-fatal: failure just means collages fall back to the original
+    (with-background) image URL for this product.
+    """
+    import asyncio
+
+    img_bytes = await _download_image(image_url)
+    if img_bytes is None:
+        return False
+
+    # rembg is sync + CPU-bound — run in executor
+    from services.product_library.polish import polish_image_bytes
+
+    loop = asyncio.get_event_loop()
+    polished = await loop.run_in_executor(None, polish_image_bytes, img_bytes)
+    if polished is None:
+        return False
+
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE product_library SET display_image_data = %s WHERE id = %s",
+            (polished, product_id),
+        )
+    return True
+
+
 async def cache_mart_results(
     mart_results: list[dict],
     db: ClosetDatabase,
     category_hint: str | None = None,
     embed: bool = True,
     tag: bool = True,
+    polish: bool = True,
 ) -> dict:
     """
     Cache a batch of Mart search results into product_library.
 
     Fire-and-forget friendly: wrap in asyncio.create_task() from callers
-    so the user-facing path doesn't block on embedding/tagging.
+    so the user-facing path doesn't block on embedding/tagging/polishing.
 
     Args:
         mart_results: list of product dicts from mart.search_service
@@ -168,14 +199,16 @@ async def cache_mart_results(
                        the product row for filtering.
         embed: if False, skip FashionCLIP embedding (test / seed flows).
         tag: if False, skip Gemini Vision attribute tagging (test / cost-control).
+        polish: if False, skip rembg background removal (test / cost-control).
 
-    Returns: {"inserted": N, "bumped": N, "skipped": N, "failed": N, "tagged": N}.
+    Returns: {"inserted", "bumped", "skipped", "failed", "tagged", "polished"}.
     """
     inserted = 0
     bumped = 0
     skipped = 0
     failed = 0
     tagged = 0
+    polished = 0
 
     for result in mart_results:
         affiliate_url = result.get("product_url", "").strip()
@@ -220,6 +253,14 @@ async def cache_mart_results(
                 if ok:
                     tagged += 1
 
+            # Best-effort background removal via rembg. Failure just means the
+            # collage renderer falls back to the original (with-bg) image URL
+            # for this product — still functional, just less polished.
+            if polish:
+                ok = await _polish_and_update(db, new_pid, image_url)
+                if ok:
+                    polished += 1
+
         except Exception as e:
             failed += 1
             logger.error(
@@ -227,11 +268,15 @@ async def cache_mart_results(
                 exc_info=True,
             )
 
-    logger.info(f"mart cache: inserted={inserted} bumped={bumped} skipped={skipped} failed={failed} tagged={tagged}")
+    logger.info(
+        f"mart cache: inserted={inserted} bumped={bumped} "
+        f"skipped={skipped} failed={failed} tagged={tagged} polished={polished}"
+    )
     return {
         "inserted": inserted,
         "bumped": bumped,
         "skipped": skipped,
         "failed": failed,
         "tagged": tagged,
+        "polished": polished,
     }

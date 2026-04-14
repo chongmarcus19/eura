@@ -154,6 +154,7 @@ async def lifespan(app: FastAPI):
                 "037_add_product_library_caching_columns.sql",
                 "038_extend_inspo_source.sql",
                 "039_add_product_library_attributes.sql",
+                "040_add_product_library_display_image.sql",
             ]
 
             with db.get_connection() as conn:
@@ -255,6 +256,20 @@ async def lifespan(app: FastAPI):
         logger.info("FashionCLIP warmed up")
     except Exception as e:
         logger.warning(f"FashionCLIP warmup failed (non-fatal): {e}")
+
+    # Pre-load rembg model for product image background removal. Loading the
+    # u2net model costs ~2s and ~170MB on first use — warming avoids the hit
+    # on the first Mart cache pipeline run.
+    try:
+        logger.info("Warming up rembg for product polish...")
+        from services.product_library.polish import warmup as rembg_warmup
+
+        if rembg_warmup():
+            logger.info("rembg warmed up")
+        else:
+            logger.warning("rembg warmup returned False (non-fatal)")
+    except Exception as e:
+        logger.warning(f"rembg warmup failed (non-fatal): {e}")
 
     logger.info("Mira Backend API started successfully")
 
