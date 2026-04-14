@@ -1,0 +1,261 @@
+"""
+Inspo API — generates outfit collages for the inspo feed, records user
+feedback (swipes + item taps) for future scoring + commerce attribution.
+
+Scope note: the "outfit selector" in this route is a stub from
+`services.outfit_candidates.selector` (groups candidates into top+bottom+shoes
+combos). The REAL selector lives in `methods/generation/*` (🔴 Marcus
+territory). When Marcus ships proper selection, swap the call site —
+no API contract change.
+
+Routes:
+  POST   /inspo/generate                        — generate N new inspo outfits
+  GET    /inspo/feed                            — list user's inspo outfits (newest first)
+  POST   /inspo/outfits/{outfit_id}/swipe       — record aesthetic swipe
+  POST   /inspo/outfits/{outfit_id}/items/{item_id}/tap  — record commerce tap
+"""
+
+from __future__ import annotations
+
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, Field
+
+from api.auth import get_current_user, rate_limiter
+from services.outfit_candidates import assemble_candidates, select_outfits
+from services.product_library.inspo import (
+    create_inspo_outfit,
+    get_user_inspo_outfits,
+    record_item_tap,
+    record_outfit_swipe,
+)
+from services.storage.closet_db import ClosetDatabase
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/inspo", tags=["Inspo"])
+db = ClosetDatabase()
+
+
+# ---------------------------------------------------------------------------
+# POST /inspo/generate
+# ---------------------------------------------------------------------------
+
+
+class InspoGenerateRequest(BaseModel):
+    count: int = Field(default=5, ge=1, le=20, description="Number of outfits to generate")
+    occasion: str | None = Field(default=None, description="Occasion hint (casual, work, date, ...)")
+    category: str | None = Field(
+        default=None,
+        description="Optional category to anchor on ('top', 'dress', etc.)",
+    )
+    include_mart: bool = Field(default=True, description="Allow live Mart fallback when library is thin")
+    mart_query: str | None = Field(
+        default=None,
+        description="Live Mart query (only fires if include_mart=True)",
+    )
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+@router.post("/generate")
+async def generate_inspo_outfits(
+    request: InspoGenerateRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Assemble candidate items + run the stub selector + persist each outfit.
+    Returns the generated outfits with their new inspo_outfit IDs.
+
+    No collage rendering yet — frontend renders items individually for MVP.
+    """
+    user_id = current_user["user_id"]
+
+    # Rate limit: 10 generations per minute per user
+    is_limited, _, _ = rate_limiter.is_rate_limited(f"inspo_gen:{user_id}", limit=10, window_seconds=60)
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many inspo generations",
+        )
+
+    try:
+        # 1. Assemble a candidate pool across closet + library + Mart
+        #    Pool size scales with outfit count — give the selector headroom.
+        candidates = await assemble_candidates(
+            db,
+            user_id=user_id,
+            category=request.category,
+            include_mart=request.include_mart,
+            mart_query=request.mart_query,
+            pool_size=max(20, request.count * 5),
+        )
+
+        if not candidates:
+            return {
+                "success": True,
+                "data": {"outfits": [], "message": "No candidates available yet."},
+            }
+
+        # 2. Stub selector groups into outfits. Marcus replaces later.
+        outfit_drafts = select_outfits(candidates, count=request.count)
+
+        if not outfit_drafts:
+            return {
+                "success": True,
+                "data": {
+                    "outfits": [],
+                    "message": "Candidates available but not enough variety to build outfits.",
+                },
+            }
+
+        # 3. Persist each outfit, return with IDs
+        persisted = []
+        for draft in outfit_drafts:
+            # Store only the bare item references in the JSONB — the
+            # full candidate objects (with embeddings) would be wasteful.
+            items_for_db = [
+                {
+                    "id": item["id"],
+                    "source": item["source"],
+                    "category": item.get("category"),
+                    "shoppable": item.get("shoppable", False),
+                }
+                for item in draft["items"]
+            ]
+            result = create_inspo_outfit(
+                db,
+                user_id=user_id,
+                items=items_for_db,
+                generation_context={
+                    "occasion": request.occasion,
+                    "category": request.category,
+                    "source_mix": draft["source_mix"],
+                    "selector": "stub_v1",
+                },
+            )
+            if not result.get("success"):
+                logger.warning(f"[INSPO:{user_id[:8]}] create_inspo_outfit failed: {result}")
+                continue
+
+            # Return the full outfit (items with URLs/prices) back to the client
+            persisted.append(
+                {
+                    "outfit_id": result["outfit_id"],
+                    "items": draft["items"],
+                    "score": draft["score"],
+                    "source_mix": draft["source_mix"],
+                    "collage_url": None,  # TODO: async collage render
+                }
+            )
+
+        logger.info(f"[INSPO:{user_id[:8]}] generated {len(persisted)} outfits from {len(candidates)} candidates")
+        return {"success": True, "data": {"outfits": persisted}}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[INSPO:{user_id[:8]}] generate error: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Inspo generation failed",
+        ) from e
+
+
+# ---------------------------------------------------------------------------
+# GET /inspo/feed
+# ---------------------------------------------------------------------------
+
+
+@router.get("/feed")
+async def get_inspo_feed(
+    limit: int = Query(default=20, ge=1, le=100),
+    current_user: dict = Depends(get_current_user),
+):
+    """Return the user's inspo outfits, newest first."""
+    user_id = current_user["user_id"]
+    try:
+        outfits = get_user_inspo_outfits(db, user_id=user_id, limit=limit)
+        # Strip internal DB cols the client doesn't need
+        cleaned = [
+            {
+                "outfit_id": str(o["id"]),
+                "items": o["items"],
+                "collage_url": o.get("collage_url"),
+                "generation_context": o.get("generation_context") or {},
+                "created_at": o["created_at"].isoformat() if o.get("created_at") else None,
+            }
+            for o in outfits
+        ]
+        return {"success": True, "data": {"outfits": cleaned}}
+    except Exception as e:
+        logger.error(f"[INSPO:{user_id[:8]}] feed error: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to load inspo feed",
+        ) from e
+
+
+# ---------------------------------------------------------------------------
+# POST /inspo/outfits/{outfit_id}/swipe
+# ---------------------------------------------------------------------------
+
+
+class SwipeRequest(BaseModel):
+    direction: str = Field(..., description="'like' or 'dislike'")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+@router.post("/outfits/{outfit_id}/swipe")
+async def swipe_outfit(
+    outfit_id: str,
+    request: SwipeRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Record an outfit-level aesthetic swipe (like/dislike)."""
+    user_id = current_user["user_id"]
+    result = record_outfit_swipe(db, user_id=user_id, outfit_id=outfit_id, direction=request.direction)
+    if "error" in result:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=result["error"])
+    return {"success": True, "data": {"swipe_id": result["swipe_id"]}}
+
+
+# ---------------------------------------------------------------------------
+# POST /inspo/outfits/{outfit_id}/items/{item_id}/tap
+# ---------------------------------------------------------------------------
+
+
+class TapRequest(BaseModel):
+    source: str = Field(..., description="'closet' | 'product_library' | 'mart'")
+    affiliate_url: str | None = Field(default=None)
+    source_context: str | None = Field(
+        default="inspo",
+        description="UX surface ('inspo', 'mart_search', 'complete_look', 'celebrity_style')",
+    )
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+@router.post("/outfits/{outfit_id}/items/{item_id}/tap")
+async def tap_item(
+    outfit_id: str,
+    item_id: str,
+    request: TapRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Record an item-level commerce tap."""
+    user_id = current_user["user_id"]
+    result = record_item_tap(
+        db,
+        user_id=user_id,
+        outfit_id=outfit_id,
+        item_id=item_id,
+        source=request.source,
+        affiliate_url=request.affiliate_url,
+        source_context=request.source_context,
+    )
+    if "error" in result:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=result["error"])
+    return {"success": True, "data": {"tap_id": result["tap_id"]}}
