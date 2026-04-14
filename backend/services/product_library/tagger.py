@@ -204,13 +204,17 @@ async def tag_product_image(image_url: str, title: str = "") -> dict:
             f"Product title: {title}" if title else "Product title: (none)",
         ]
 
+        # max_output_tokens=1500 because Gemini 2.5 Flash uses tokens for
+        # internal reasoning before writing the JSON. 400 was too tight —
+        # responses were truncated mid-object (missing closing braces),
+        # causing json.loads() to fail. 1500 leaves generous headroom.
         response = await client.aio.models.generate_content(
             model="gemini-2.5-flash",
             contents=contents,
             config=types.GenerateContentConfig(
                 system_instruction=TAGGER_PROMPT,
                 temperature=0.1,
-                max_output_tokens=400,
+                max_output_tokens=1500,
             ),
         )
 
