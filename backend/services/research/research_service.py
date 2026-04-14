@@ -27,6 +27,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 class ResearchType(Enum):
     WEATHER = "weather"
     CELEBRITY_STYLE = "celebrity_style"
+    VENUE_DRESS_CODE = "venue_dress_code"
 
 
 async def research(query: str, research_type: ResearchType, location: str | None = None) -> dict:
@@ -38,6 +39,8 @@ async def research(query: str, research_type: ResearchType, location: str | None
         return await get_weather(location or query)
     elif research_type == ResearchType.CELEBRITY_STYLE:
         return await get_celebrity_style(query)
+    elif research_type == ResearchType.VENUE_DRESS_CODE:
+        return await get_venue_dress_code(query)
     return {"error": f"Research type {research_type} not yet implemented"}
 
 
@@ -277,4 +280,79 @@ async def get_celebrity_style(name: str) -> dict:
         return {"raw_response": text, "name": name}
     except Exception as e:
         logger.error(f"Celebrity style lookup failed for '{name}': {e}")
+        return {"error": str(e)}
+
+
+# ---------------------------------------------------------------------------
+# Venue Dress Code — Gemini Flash + Google Search grounding
+# ---------------------------------------------------------------------------
+
+VENUE_DRESS_CODE_PROMPT = """You are a fashion research assistant. Research the dress code for the specified venue (club, restaurant, event, hotel, etc.) and return EXACTLY ONE valid JSON object with these fields and NOTHING ELSE:
+{
+  "venue": "Full venue name as confirmed by search",
+  "dress_code_level": "one of: casual, smart-casual, business-casual, cocktail, formal, black-tie",
+  "required": ["specific required items or styles"],
+  "prohibited": ["items or styles not allowed"],
+  "notes": "One sentence summary of the vibe and expectations"
+}
+
+CRITICAL:
+- Return ONLY the JSON object. No markdown code fences. No duplicate copies.
+- Do NOT include citation markers like [cite: 1, 2] inside string values.
+- Keep each list to 10 items max. Keep string values under 200 chars.
+- Only include information supported by search results. If the venue doesn't publish a dress code, pick the most likely level based on venue type and note "Based on venue type, not explicitly published" in notes.
+- If you cannot find the venue, return {"venue": "<query>", "dress_code_level": "unknown", "required": [], "prohibited": [], "notes": "Venue not found in search results."}"""
+
+
+async def get_venue_dress_code(venue: str) -> dict:
+    """
+    Single Gemini Flash call with Google Search grounding.
+    Mirrors get_celebrity_style — same model, same pattern, different prompt.
+
+    Use only for SPECIFIC venues ("Carbone NYC", "Zuma Miami"), not for
+    activities (gym, volleyball) or generic occasions (work, date). Those
+    are handled by the coaching LLM from training data.
+
+    Args:
+        venue: Venue, restaurant, club, or event name. Parameter name
+               matches the agent tool schema in services/agent/agent_tools.py.
+    """
+    if not GEMINI_API_KEY:
+        logger.warning("GEMINI_API_KEY not set — venue dress code unavailable")
+        return {"error": "Gemini API not configured"}
+
+    try:
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=GEMINI_API_KEY)
+
+        response = await client.aio.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=f"Research the dress code for: {venue}",
+            config=types.GenerateContentConfig(
+                tools=[types.Tool(google_search=types.GoogleSearch())],
+                system_instruction=VENUE_DRESS_CODE_PROMPT,
+                temperature=0.2,
+                max_output_tokens=1200,
+            ),
+        )
+
+        text = response.text.strip()
+        json_block = _extract_first_json_object(text)
+
+        # Strip inline citation markers that break JSON parsing
+        import re
+
+        json_block = re.sub(r"\[cite:\s*[\d,\s]*\]", "", json_block)
+
+        result = json.loads(json_block)
+        result["venue"] = venue
+        return result
+
+    except json.JSONDecodeError:
+        logger.warning(f"Gemini returned non-JSON for '{venue}': {text[:300]}")
+        return {"raw_response": text, "venue": venue}
+    except Exception as e:
+        logger.error(f"Venue dress code lookup failed for '{venue}': {e}")
         return {"error": str(e)}
