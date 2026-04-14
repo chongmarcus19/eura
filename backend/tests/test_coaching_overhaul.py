@@ -621,6 +621,66 @@ class TestFSMMutatorWiring:
         ctrl._update_fsm_from_handler_result("general_chat", {"response": "Hey!", "data": None})
         # Should not crash, no state changes
 
+    def test_update_fsm_reads_display_name_from_semantics(self):
+        """Generation handlers put display_name under item["semantics"], not top-level."""
+        ctrl = self._make_controller()
+        result = {
+            "response": "Here's your outfit",
+            "data": {
+                "items": [
+                    {"category": "top", "semantics": {"display_name": "navy oxford shirt"}},
+                    {"category": "pants", "semantics": {"display_name": "slim chinos"}},
+                ],
+            },
+        }
+        ctrl._update_fsm_from_handler_result("generate_outfit", result)
+        mentioned = ctrl.fsm.in_session_state["items_mentioned"]
+        assert "navy oxford shirt" in mentioned
+        assert "slim chinos" in mentioned
+        # Must NOT store bare category labels
+        assert "top" not in mentioned
+        assert "pants" not in mentioned
+
+    def test_update_fsm_reads_occasion_from_params(self):
+        """Occasion comes from classifier params, not handler data."""
+        ctrl = self._make_controller()
+        result = {"response": "ok", "data": {"items": []}}
+        ctrl._update_fsm_from_handler_result(
+            "generate_outfit", result, params={"occasion": "date"}
+        )
+        assert ctrl.fsm.occasion == "date"
+
+    def test_update_fsm_handles_multi_outfit_data(self):
+        """Multi-outfit responses put items inside data['outfits'][i]['items']."""
+        ctrl = self._make_controller()
+        result = {
+            "response": "Here are 2 options",
+            "data": {
+                "outfits": [
+                    {"items": [{"category": "top", "semantics": {"display_name": "white tee"}}]},
+                    {"items": [{"category": "top", "semantics": {"display_name": "black hoodie"}}]},
+                ]
+            },
+        }
+        ctrl._update_fsm_from_handler_result("generate_outfit", result)
+        mentioned = ctrl.fsm.in_session_state["items_mentioned"]
+        assert "white tee" in mentioned
+        assert "black hoodie" in mentioned
+
+    def test_update_fsm_falls_back_to_color_category(self):
+        """When no display_name, fall back to 'color category' not bare category."""
+        ctrl = self._make_controller()
+        result = {
+            "response": "ok",
+            "data": {
+                "items": [
+                    {"category": "blazer", "semantics": {"color": "navy"}},
+                ],
+            },
+        }
+        ctrl._update_fsm_from_handler_result("generate_outfit", result)
+        assert "navy blazer" in ctrl.fsm.in_session_state["items_mentioned"]
+
 
 class TestOnSessionEnd:
     """Transport-layer integration: on_session_end() fires distillation + ENDED transition."""

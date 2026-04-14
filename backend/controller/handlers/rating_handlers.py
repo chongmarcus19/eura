@@ -48,6 +48,12 @@ class RatingHandlersMixin:
         analysis_mode=False → includes numeric score
         """
         if not self.state.current_frame or self.state.is_frame_stale():
+            # Voice Mode: no frame is the norm. Coach blind via coaching prompt
+            # instead of the old hardcoded "step in front of the camera" message.
+            # Camera Mode with no frame still returns the hint — the user opted into
+            # camera coaching, so they need to know a frame is missing.
+            if not self.camera_active:
+                return await self._coach_rating_blind(user_input, analysis_mode)
             return {"response": format_error_response("no_frame"), "data": None}
 
         try:
@@ -125,3 +131,49 @@ class RatingHandlersMixin:
             label = "analysis" if analysis_mode else "rating"
             logger.error(f"Outfit {label} failed: {e}", exc_info=True)
             return {"response": format_error_response("api_error"), "data": None}
+
+    async def _coach_rating_blind(self, user_input: str, analysis_mode: bool) -> dict:
+        """Voice Mode fallback: user asked for a read/rating but we have no frame.
+
+        Runs the request through the coaching prompt so Eura asks naturally
+        what the user is wearing — the Voice Mode behavior described in the
+        coaching prompt section. Avoids the old hardcoded "step in front of
+        the camera" response.
+        """
+        from controller.eura_persona import get_system_prompt
+
+        coaching_ctx = await self._build_coaching_context(user_input)
+        system_msg = get_system_prompt(
+            "rating",
+            self.modality,
+            user_context_block=self._get_taste_context_block(),
+            coaching_context=coaching_ctx,
+        )
+        user_msg = (
+            f'The user just said: "{user_input[:2000]}"\n\n'
+            "You are in Voice Mode — no camera. The user wants feedback on their outfit "
+            "but you can't see it. Ask them to tell you what they're wearing. Be brief "
+            f"{'(1 sentence)' if analysis_mode else '(1-2 sentences; no fake score)'}. "
+            "Do not mention the camera or apologize for not seeing — just pivot to asking."
+        )
+        try:
+            result = await self.llm_client.analyze_with_text_async(
+                prompt=user_msg,
+                max_tokens=80,
+                temperature=0.7,
+                system_message=system_msg,
+            )
+            if isinstance(result, dict):
+                response_text = result.get("response", str(result))
+            else:
+                response_text = str(result)
+            response_text = response_text.strip().strip('"')
+            # Set conversation flow so follow-ups route correctly
+            self.state.set_flow(ConversationFlow.RATING)
+            return {"response": response_text, "data": None}
+        except Exception as e:
+            logger.warning(f"Voice Mode rating coaching failed, using fallback: {e}")
+            return {
+                "response": "Tell me what you're working with — what have you got on right now?",
+                "data": None,
+            }

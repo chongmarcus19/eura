@@ -343,8 +343,10 @@ class MiraController(
 
                         responses.append(result)
                         execution_context[intent_data["intent"]] = result
-                        # Update FSM in-session state from handler results
-                        self._update_fsm_from_handler_result(intent_data["intent"], result)
+                        # Update FSM in-session state from handler results + intent params
+                        self._update_fsm_from_handler_result(
+                            intent_data["intent"], result, intent_data.get("params", {})
+                        )
 
                     except Exception as e:
                         logger.error(f"Handler failed for {intent_data['intent']}: {e}")
@@ -453,33 +455,64 @@ class MiraController(
         except (ImportError, ModuleNotFoundError):
             pass
 
-    def _update_fsm_from_handler_result(self, intent: str, result: dict):
-        """Update FSM in-session state from handler results (items mentioned, decisions)."""
+    def _update_fsm_from_handler_result(
+        self, intent: str, result: dict, params: dict | None = None
+    ):
+        """Update FSM in-session state from handler results and intent params.
+
+        Pulls occasion from intent params (where the classifier stores it) and
+        item display names from the generation result. Handlers return items with
+        `semantics.display_name` not a top-level `display_name`, so we look there
+        first before falling back to category.
+        """
         if not self.fsm:
             return
-        data = result.get("data") if isinstance(result, dict) else None
-        if not data or not isinstance(data, dict):
-            return
 
-        # Track occasion from generation params
-        occasion = data.get("occasion")
+        # Occasion comes from intent params (classifier extracts it).
+        # Fall back to data.occasion for handlers that expose it there directly.
+        params = params or {}
+        data = result.get("data") if isinstance(result, dict) else None
+        occasion = params.get("occasion")
+        if not occasion and isinstance(data, dict):
+            occasion = data.get("occasion")
         if occasion:
             self.fsm.update_in_session_state(occasion=occasion)
 
-        # Track items from generation results
-        items = data.get("items")
-        if items and isinstance(items, list):
-            item_names = [
-                i.get("display_name") or i.get("category", "item")
-                for i in items
-                if isinstance(i, dict)
-            ]
+        # Track items from generation/rating results
+        if isinstance(data, dict):
+            items = data.get("items") or []
+            # Handle multi-outfit results: data["outfits"] is a list of outfit dicts
+            if not items and isinstance(data.get("outfits"), list):
+                for outfit in data["outfits"]:
+                    if isinstance(outfit, dict) and outfit.get("items"):
+                        items.extend(outfit["items"])
+
+            item_names = []
+            for i in items:
+                if not isinstance(i, dict):
+                    continue
+                # Generation handler: display_name lives under semantics
+                semantics = i.get("semantics") or {}
+                name = (
+                    semantics.get("display_name")
+                    or i.get("display_name")
+                    or i.get("name")
+                )
+                if not name:
+                    # Fall back to "color category" (e.g. "navy blazer") if
+                    # display_name is missing — readable in prompts, unlike bare category.
+                    color = semantics.get("color") or i.get("color")
+                    category = i.get("category")
+                    name = f"{color} {category}".strip() if color and category else category
+                if name and name not in item_names:
+                    item_names.append(name)
             if item_names:
                 self.fsm.update_in_session_state(items=item_names)
 
         # Track decisions (outfit selected, item swapped, etc.)
         if intent in ("select_previous", "add_to_closet", "reject_item"):
-            self.fsm.update_in_session_state(decisions=[f"{intent}: {result.get('response', '')[:50]}"])
+            response_text = result.get("response", "") if isinstance(result, dict) else ""
+            self.fsm.update_in_session_state(decisions=[f"{intent}: {response_text[:50]}"])
 
     async def _log_raw_session_turn(self, user_input: str, response: str):
         """Fire-and-forget. Logs every turn to raw_session_logs."""

@@ -24,9 +24,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import io
 import logging
 import sys
 import time
+from contextlib import redirect_stdout
+from datetime import datetime
 from pathlib import Path
 
 # Allow imports from backend/ when run as a script
@@ -212,6 +215,16 @@ async def main() -> int:
         action="store_true",
         help="List available scenarios and exit.",
     )
+    parser.add_argument(
+        "--report",
+        nargs="?",
+        const="auto",
+        default=None,
+        help=(
+            "Write the run to a markdown report file. Pass a path, or omit the value "
+            "to auto-generate one at backend/reports/coaching/<timestamp>.md."
+        ),
+    )
     args = parser.parse_args()
 
     if args.list:
@@ -228,28 +241,79 @@ async def main() -> int:
             print(f"Unknown scenario: {name}. Run --list to see options.")
             return 1
 
-    overall_start = time.monotonic()
-    results = []
-    for name in scenarios_to_run:
-        metrics = await run_scenario(name, SCENARIOS[name], args.user_id, args.camera)
-        results.append(metrics)
+    # Capture all stdout into a buffer when --report is set so we can write it
+    # to a file verbatim. Simpler than threading a writer through every print.
+    capture = io.StringIO() if args.report else None
 
-    # Summary
-    overall_ms = (time.monotonic() - overall_start) * 1000
-    total_turns = sum(r["turn_count"] for r in results)
-    total_errors = sum(r["errors"] for r in results)
-    print(f"\n{'=' * 72}")
-    print("Summary")
-    print("=" * 72)
-    print(f"Scenarios: {len(results)}  |  Turns: {total_turns}  |  Errors: {total_errors}")
-    print(f"Wall time: {overall_ms:.0f}ms")
-    for r in results:
-        avg = r["total_ms"] / r["turn_count"] if r["turn_count"] else 0
-        err = f" ({r['errors']} errors)" if r["errors"] else ""
-        print(
-            f"  {r['scenario']:20s}  {r['turn_count']} turns, "
-            f"avg {avg:.0f}ms/turn, final_state={r['final_state']}{err}"
+    def _emit(text: str = "") -> None:
+        print(text)
+        if capture is not None:
+            capture.write(text + "\n")
+
+    # Redirect run_scenario's prints too
+    async def _run():
+        overall_start = time.monotonic()
+        results = []
+        for name in scenarios_to_run:
+            metrics = await run_scenario(name, SCENARIOS[name], args.user_id, args.camera)
+            results.append(metrics)
+
+        # Summary
+        overall_ms = (time.monotonic() - overall_start) * 1000
+        total_turns = sum(r["turn_count"] for r in results)
+        total_errors = sum(r["errors"] for r in results)
+        print(f"\n{'=' * 72}")
+        print("Summary")
+        print("=" * 72)
+        print(f"Scenarios: {len(results)}  |  Turns: {total_turns}  |  Errors: {total_errors}")
+        print(f"Wall time: {overall_ms:.0f}ms")
+        for r in results:
+            avg = r["total_ms"] / r["turn_count"] if r["turn_count"] else 0
+            err = f" ({r['errors']} errors)" if r["errors"] else ""
+            print(
+                f"  {r['scenario']:20s}  {r['turn_count']} turns, "
+                f"avg {avg:.0f}ms/turn, final_state={r['final_state']}{err}"
+            )
+        return total_errors
+
+    if capture is not None:
+        # Header
+        header = (
+            f"# Coaching Harness Report\n\n"
+            f"- Timestamp: {datetime.now().isoformat(timespec='seconds')}\n"
+            f"- User ID: `{args.user_id}`\n"
+            f"- Camera: {'on (Camera Mode)' if args.camera else 'off (Voice Mode)'}\n"
+            f"- Scenarios: {', '.join(scenarios_to_run)}\n\n"
+            f"```\n"
         )
+        capture.write(header)
+        # Tee stdout: print to terminal AND capture
+        class _Tee(io.StringIO):
+            def write(self, s):
+                sys.__stdout__.write(s)
+                return super().write(s)
+
+        tee = _Tee()
+        with redirect_stdout(tee):
+            total_errors = await _run()
+        capture.write(tee.getvalue())
+        capture.write("```\n")
+
+        # Write to file
+        if args.report == "auto":
+            reports_dir = Path(__file__).parent.parent / "reports" / "coaching"
+            reports_dir.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            mode = "camera" if args.camera else "voice"
+            report_path = reports_dir / f"{stamp}_{mode}.md"
+        else:
+            report_path = Path(args.report)
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(capture.getvalue())
+        print(f"\n📝 Report written to: {report_path}")
+    else:
+        total_errors = await _run()
+
     return 1 if total_errors else 0
 
 
