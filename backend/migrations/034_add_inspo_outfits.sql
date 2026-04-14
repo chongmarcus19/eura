@@ -10,7 +10,7 @@
 
 CREATE TABLE IF NOT EXISTS inspo_outfits (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
 
     -- Items in the outfit. Each entry:
     --   { "id": "uuid", "source": "closet" | "product_library", "category": "top", ... }

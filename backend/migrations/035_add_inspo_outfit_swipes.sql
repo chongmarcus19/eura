@@ -13,7 +13,7 @@
 
 CREATE TABLE IF NOT EXISTS inspo_outfit_swipes (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
     outfit_id UUID NOT NULL REFERENCES inspo_outfits(id) ON DELETE CASCADE,
 
     direction VARCHAR(8) NOT NULL

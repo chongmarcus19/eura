@@ -14,7 +14,7 @@
 
 CREATE TABLE IF NOT EXISTS inspo_item_taps (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
     outfit_id UUID NOT NULL REFERENCES inspo_outfits(id) ON DELETE CASCADE,
 
     -- Polymorphic: item_id references either closet_items(item_id) OR product_library(id).
