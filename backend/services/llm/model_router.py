@@ -72,6 +72,11 @@ MODEL_ROUTES: dict[str, dict[str, str]] = {
     "rating_items": {"provider": "openai", "model": "gpt-4o-mini"},
     "target_inference": {"provider": "openai", "model": "gpt-4o-mini"},
     "research_extraction": {"provider": "openai", "model": "gpt-4o-mini"},
+    # Coaching layer tasks (Phases 2-3)
+    "coaching_read": {"provider": "openai", "model": "gpt-4o"},  # full coaching narration
+    "memory_extraction": {"provider": "openai", "model": "gpt-4o-mini"},  # conversational entries
+    "memory_distillation": {"provider": "openai", "model": "gpt-4o-mini"},  # post-session summary
+    "memory_embedding": {"provider": "openai", "model": "text-embedding-3-small"},  # Tier 2 pgvector
 }
 
 # Env var override pattern: MODEL_ROUTE_<TASK_UPPER>=provider:model

@@ -18,8 +18,16 @@ sys.path.insert(0, str(backend_path))
 from services.llm import OpenAIClient
 from utils.prompt_guard import sanitize_for_prompt
 
-# Research intents — routed to direct tool calls (N10 Stage 1)
-# Stage 2: rename to requires_agent when agentic loop justifies it
+# Research intents — routed to direct tool calls (N10 Stage 1).
+# Stage 2: rename to requires_agent when agentic loop justifies it.
+#
+# Paired with MINI_ONLY_INTENTS (intent_to_state.py) as sibling classification
+# flags on every intent dict. They are orthogonal:
+#   - `requires_research` (this set, positive membership): handler will call
+#     external APIs — Tomorrow.io weather, Gemini+Google Search for celebrities.
+#   - `requires_4o` (MINI_ONLY_INTENTS negation): coaching complexity warrants
+#     gpt-4o over gpt-4o-mini. Transport layer uses this to decide whether
+#     to wait for CV context before calling backend.
 RESEARCH_INTENTS = {
     "weather_check",
     "celebrity_style",

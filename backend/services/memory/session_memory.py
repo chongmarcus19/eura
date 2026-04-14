@@ -14,7 +14,7 @@ Tier 2: pgvector retrieval on specific triggers only.
 import asyncio
 import logging
 
-from controller.model_config import MEMORY_EMBEDDING_MODEL
+from services.llm.model_router import get_model_for_task
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +101,7 @@ async def embed_text_for_memory(text: str, openai_client) -> list:
     Uses OpenAI text-embedding-3-small (1536-dim), NOT FashionCLIP.
     """
     response = await openai_client.async_client.embeddings.create(
-        model=MEMORY_EMBEDDING_MODEL,
+        model=get_model_for_task("memory_embedding"),
         input=text,
     )
     return response.data[0].embedding

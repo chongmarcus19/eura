@@ -12,7 +12,7 @@ import asyncio
 import json
 import logging
 
-from controller.model_config import DISTILLATION_MODEL
+from services.llm.model_router import get_model_for_task
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +60,7 @@ async def distill_session_async(session_id: str, user_id: str):
                 '"decisions_made": [str], "outcome": "satisfied"|"unsatisfied"|"unknown", '
                 '"taste_signals": [{"signal": str, "direction": "positive"|"negative"}]}'
             ),
-            model=DISTILLATION_MODEL,
+            model=get_model_for_task("memory_distillation"),
             response_format={"type": "json_object"},
         )
 

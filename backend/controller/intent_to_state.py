@@ -38,7 +38,19 @@ INTENT_STATE_MAP = {
 }
 
 # Intents that never need gpt-4o — mini handles them directly.
-# Used by intent_classifier to set requires_4o flag (Phase 4).
+# Used by intent_classifier to set `requires_4o` flag (Phase 4).
+#
+# Flag semantics (two orthogonal flags coexist on every classified intent):
+#   - `requires_4o`:       True when the intent is NOT in MINI_ONLY_INTENTS
+#                          (i.e. coaching complexity warrants gpt-4o over mini).
+#                          Consumed by the transport layer (Hume CLM) to decide
+#                          whether to wait for CV context before calling backend.
+#   - `requires_research`: True when the intent IS in RESEARCH_INTENTS (see
+#                          intent_classifier.py — weather_check, celebrity_style).
+#                          Signals that handler execution will call external
+#                          APIs (Tomorrow.io, Gemini+Search grounding).
+#
+# A single intent can be both, neither, or one. They are independent signals.
 MINI_ONLY_INTENTS = {
     "general_chat",
     "acknowledgment",

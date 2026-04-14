@@ -12,7 +12,7 @@ import asyncio
 import logging
 import re
 
-from controller.model_config import EXTRACTION_MODEL
+from services.llm.model_router import get_model_for_task
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +51,7 @@ async def extract_and_save_entries(
                 "Explicit mentions only. Never infer. "
                 'Return JSON: {"items": [{"text": str, "item_type": str, "confidence": float}]}'
             ),
-            model=EXTRACTION_MODEL,
+            model=get_model_for_task("memory_extraction"),
             response_format={"type": "json_object"},
         )
 
