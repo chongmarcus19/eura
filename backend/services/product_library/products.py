@@ -34,6 +34,8 @@ logger = logging.getLogger(__name__)
 # Reasonable cap — celebrity style search / complete-the-look need only a handful.
 MAX_SEARCH_LIMIT = 50
 
+VALID_SOURCE_TYPES = {"editorial", "mart_cached", "direct_affiliate"}
+
 
 # ---------------------------------------------------------------------------
 # CRUD
@@ -47,7 +49,7 @@ def add_product(db: ClosetDatabase, product: dict) -> dict:
     Required fields: name, category, image_url, affiliate_url.
     Optional: brand, subcategory, item_type, formality, color, style, season,
         material, price, currency, merchant, image_embedding, text_embedding,
-        tags (list), semantic_data (dict).
+        tags (list), semantic_data (dict), source_type, times_shown.
 
     Returns {"success": True, "product_id": uuid} or {"error": "..."}.
     """
@@ -56,11 +58,16 @@ def add_product(db: ClosetDatabase, product: dict) -> dict:
     if missing:
         return {"error": f"Missing required fields: {', '.join(missing)}"}
 
+    source_type = product.get("source_type", "editorial")
+    if source_type not in VALID_SOURCE_TYPES:
+        return {"error": f"source_type must be one of {sorted(VALID_SOURCE_TYPES)}"}
+
     cols = [
         "name", "brand", "category", "subcategory", "item_type", "formality",
         "color", "style", "season", "material", "price", "currency",
         "image_url", "affiliate_url", "merchant", "image_embedding",
-        "text_embedding", "tags", "semantic_data", "active",
+        "text_embedding", "tags", "semantic_data", "active", "source_type",
+        "times_shown",
     ]  # fmt: skip
     values = [product.get(c) for c in cols]
 
@@ -69,6 +76,10 @@ def add_product(db: ClosetDatabase, product: dict) -> dict:
         values[cols.index("semantic_data")] = psycopg2.extras.Json(product["semantic_data"])
     if product.get("active") is None:
         values[cols.index("active")] = True
+    if product.get("source_type") is None:
+        values[cols.index("source_type")] = "editorial"
+    if product.get("times_shown") is None:
+        values[cols.index("times_shown")] = 0
 
     placeholders = ", ".join(["%s"] * len(cols))
     sql = f"""
@@ -82,6 +93,38 @@ def add_product(db: ClosetDatabase, product: dict) -> dict:
         cursor.execute(sql, tuple(values))
         row = cursor.fetchone()
     return {"success": True, "product_id": str(row["id"])}
+
+
+def bump_last_seen(db: ClosetDatabase, product_id: str) -> dict:
+    """Update last_seen_at and increment times_shown. Used by Mart cache on re-seen products."""
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            UPDATE product_library
+            SET last_seen_at = NOW(),
+                times_shown = times_shown + 1
+            WHERE id = %s
+            """,
+            (product_id,),
+        )
+        affected = cursor.rowcount
+    return {"success": affected > 0, "affected_rows": affected}
+
+
+def find_product_by_affiliate_url(db: ClosetDatabase, affiliate_url: str) -> dict | None:
+    """
+    Dedup lookup: has this exact product URL been cached before?
+    Returns the existing row (minimal fields) or None. Used by Mart cache.
+    """
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, name, merchant, times_shown FROM product_library WHERE affiliate_url = %s LIMIT 1",
+            (affiliate_url,),
+        )
+        row = cursor.fetchone()
+    return dict(row) if row else None
 
 
 def get_product(db: ClosetDatabase, product_id: str) -> dict | None:

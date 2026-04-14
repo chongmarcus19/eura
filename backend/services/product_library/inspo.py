@@ -28,7 +28,15 @@ from services.storage.closet_db import ClosetDatabase
 logger = logging.getLogger(__name__)
 
 VALID_SWIPE_DIRECTIONS = {"like", "dislike"}
-VALID_TAP_SOURCES = {"closet", "product_library"}
+# Extended in migration 032 to include 'mart' — live Mart items that aren't
+# (yet) in product_library. Most Mart items get cached to product_library,
+# but the source tag on a tap may still be 'mart' if the user interacts
+# before the cache pipeline completes.
+VALID_TAP_SOURCES = {"closet", "product_library", "mart"}
+
+# UX surface that drove the tap (see migration 032). Used for commerce
+# attribution analytics — which screen converts best?
+VALID_SOURCE_CONTEXTS = {"inspo", "mart_search", "complete_look", "celebrity_style"}
 
 
 def create_inspo_outfit(
@@ -131,31 +139,38 @@ def record_item_tap(
     item_id: str,
     source: str,
     affiliate_url: str | None = None,
+    source_context: str | None = None,
 ) -> dict:
     """
     Record an item-level commerce tap. Append-only.
 
     Args:
-        source: "closet" or "product_library"
+        source: "closet" | "product_library" | "mart"
         affiliate_url: captured at tap time for stability. Should be None
                        when source is "closet" (no commerce). For
-                       product_library items, pass the current affiliate_url
-                       so future schema changes don't break historical data.
+                       product_library / mart items, pass the current
+                       affiliate_url so future schema/price changes don't
+                       break historical tap data.
+        source_context: UX surface that drove the tap. One of
+                        "inspo" | "mart_search" | "complete_look" | "celebrity_style".
+                        Nullable. Used for commerce attribution analytics.
 
     Returns {"success": True, "tap_id": uuid} or {"error": "..."}.
     """
     if source not in VALID_TAP_SOURCES:
-        return {"error": f"source must be 'closet' or 'product_library', got {source!r}"}
+        return {"error": f"source must be one of {sorted(VALID_TAP_SOURCES)}, got {source!r}"}
+    if source_context is not None and source_context not in VALID_SOURCE_CONTEXTS:
+        return {"error": f"source_context must be one of {sorted(VALID_SOURCE_CONTEXTS)}, got {source_context!r}"}
 
     with db.get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute(
             """
-            INSERT INTO inspo_item_taps (user_id, outfit_id, item_id, source, affiliate_url)
-            VALUES (%s, %s, %s, %s, %s)
+            INSERT INTO inspo_item_taps (user_id, outfit_id, item_id, source, affiliate_url, source_context)
+            VALUES (%s, %s, %s, %s, %s, %s)
             RETURNING id
             """,
-            (user_id, outfit_id, item_id, source, affiliate_url),
+            (user_id, outfit_id, item_id, source, affiliate_url, source_context),
         )
         row = cursor.fetchone()
     return {"success": True, "tap_id": str(row["id"])}
