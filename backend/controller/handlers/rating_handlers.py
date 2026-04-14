@@ -160,12 +160,18 @@ class RatingHandlersMixin:
             # Eura's voice (partial read + one fix + one reaction) instead
             # of the 5-paragraph structured template.
             base_response = format_rating_response(score_result, tier=tier, analysis_mode=analysis_mode)
+            # Tell the narration whether the occasion came from the user or was
+            # defaulted. When the user provided it (either in this turn's params
+            # or established earlier in the session), the response should commit
+            # — no qualifying questions.
+            occasion_known = bool(user_provided_occasion)
             response_text = await self._narrate_rating_coaching(
                 base_response=base_response,
                 score_result=score_result,
                 user_input=user_input,
                 analysis_mode=analysis_mode,
                 occasion=occasion,
+                occasion_known=occasion_known,
             )
 
             # Store in state for follow-ups
@@ -279,6 +285,7 @@ class RatingHandlersMixin:
         user_input: str,
         analysis_mode: bool,
         occasion: str,
+        occasion_known: bool = False,
     ) -> str:
         """Rewrite a structured rating result in Eura's coaching voice.
 
@@ -316,7 +323,7 @@ class RatingHandlersMixin:
 
             if analysis_mode:
                 length_hint = (
-                    "2-3 short sentences, under 40 words total. NO numeric score. "
+                    "2 short sentences, under 35 words total. NO numeric score. "
                     "One thing that's working + ONE fix + one short reaction question."
                 )
                 score_line = f"(Internal score: {score}/10 — do NOT mention the number to the user.)"
@@ -326,6 +333,17 @@ class RatingHandlersMixin:
                     "('Solid 8.' / 'I'd give it a 7.'), one reason, one short reaction question."
                 )
                 score_line = f"The score to deliver: {score}/10."
+
+            # When the occasion is known, commit to the read. Don't ask qualifying
+            # questions about venue details the user didn't ask to be asked — they
+            # already told us what this is for.
+            if occasion_known:
+                length_hint += (
+                    " The user ALREADY told you the occasion — do NOT ask a qualifying "
+                    "question ('are you getting in the water', 'what time', 'indoors or outdoors'). "
+                    "Commit to the read. The reaction question at the end should be about the "
+                    "outfit (how's that sit, does that feel right), not about venue details."
+                )
 
             user_msg = (
                 f'User said: "{user_input[:400]}"\n'

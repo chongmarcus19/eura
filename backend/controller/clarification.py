@@ -322,22 +322,62 @@ class ClarificationMixin:
 
     def _parse_occasion_response(self, response: str) -> str:
         """Parse user's occasion response into a standard category."""
+        import re
+
         response_lower = response.lower()
 
-        # Check for formal occasions FIRST (interview, wedding have priority)
+        # 1) Check for UNAMBIGUOUS CASUAL signals first — a user saying "errands"
+        #    or "just hanging out" should never be classified as formal, even
+        #    if another keyword fuzzy-matches.
+        unambiguous_casual = [
+            "errand",
+            "errands",
+            "hang out",
+            "hanging out",
+            "around the house",
+            "around the neighborhood",
+            "grocery",
+            "groceries",
+            "coffee run",
+            "running out",
+            "quick trip",
+            "lazy",
+            "lounging",
+            "home",
+        ]
+        if any(kw in response_lower for kw in unambiguous_casual):
+            return "casual"
+
+        # 2) Detect negations so "nothing fancy" / "not formal" / "no dress code"
+        #    don't misclassify as formal. Pattern: (not/nothing/no/don't)
+        #    within 3 words before a formality keyword.
+        formality_words = ("fancy", "formal", "dressy", "elegant", "dressed up")
+        negation_pattern = re.compile(
+            r"\b(not|no|nothing|don'?t|isn'?t)\b[\s\w]{0,20}\b(" + "|".join(formality_words) + r")\b",
+            re.IGNORECASE,
+        )
+        has_negated_formal = bool(negation_pattern.search(response_lower))
+
+        # 3) Check for formal occasions — but ONLY if no negation applies.
+        #    Use word boundaries so "fancy" doesn't match inside "nothing fancy".
         formal_keywords = [
             "interview",
             "wedding",
             "gala",
             "ceremony",
-            "formal",
-            "fancy",
-            "elegant",
-            "special event",
             "funeral",
             "black tie",
+            "special event",
+            "presentation",
+            "client meeting",
+            "court",
         ]
+        # Formality-adjective keywords only fire when NOT negated
+        formality_adjective_keywords = ["formal", "fancy", "elegant", "dressy", "black tie"]
+
         if any(kw in response_lower for kw in formal_keywords):
+            return "formal"
+        if not has_negated_formal and any(kw in response_lower for kw in formality_adjective_keywords):
             return "formal"
 
         occasion_map = {
