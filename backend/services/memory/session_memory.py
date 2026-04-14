@@ -25,7 +25,7 @@ def _sync_load_tier1(user_id: str, db) -> dict:
         cursor = conn.cursor()
 
         # User profile
-        cursor.execute("SELECT * FROM users WHERE id = %s", (user_id,))
+        cursor.execute("SELECT * FROM users WHERE user_id = %s", (user_id,))
         user = cursor.fetchone() or {}
 
         # Last distilled session
@@ -80,11 +80,16 @@ def _sync_load_tier1(user_id: str, db) -> dict:
             except Exception:
                 pass
 
+    # Tolerant to pre-migration schema: users rows may lack style_dna/
+    # gender_preference columns until migration 030 runs. Use .get() for
+    # everything so this never raises, even on an unmigrated DB.
+    # `preferences` and `style_dials` are the legacy columns that carry
+    # taste/aesthetic data in production today.
     return {
-        "taste_ledger": user.get("taste_preferences", {}),
+        "taste_ledger": user.get("preferences") or user.get("taste_preferences") or {},
         "wardrobe_knowledge": [row["text"] for row in wardrobe] if wardrobe else [],
-        "color_palette": user.get("color_palette", {}),
-        "aesthetic_fingerprint": user.get("style_dna", {}),
+        "color_palette": user.get("color_palette") or {},
+        "aesthetic_fingerprint": user.get("style_dna") or user.get("style_dials") or {},
         "last_session_summary": dict(last_session) if last_session else None,
         "gender_preference": user.get("gender_preference"),
     }

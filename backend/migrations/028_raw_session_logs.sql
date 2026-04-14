@@ -3,7 +3,7 @@
 CREATE TABLE IF NOT EXISTS raw_session_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     session_id UUID NOT NULL,
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
     turn_number INTEGER NOT NULL,
     user_turn TEXT,
     eura_response TEXT,

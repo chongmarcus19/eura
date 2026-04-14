@@ -6,7 +6,7 @@
 CREATE TABLE IF NOT EXISTS distilled_sessions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     session_id UUID NOT NULL UNIQUE,
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
     occasion TEXT,
     items_worn JSONB DEFAULT '[]',
     decisions_made JSONB DEFAULT '[]',
