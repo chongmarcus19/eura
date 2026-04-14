@@ -73,30 +73,67 @@ def pick_test_user() -> str:
 
 async def seed_test_products() -> list[str]:
     """
-    Seed the staging DB with category-diverse products for testing.
+    Seed the staging DB via the REAL Mart → product_library cache pipeline.
+    This exercises the actual production path:
+      mart.search_service → cache_mart_results → FashionCLIP embed → DB
 
-    Uses editorial seed products with stable CDN image URLs (Unsplash) so
-    the collage test consistently renders real images without depending on
-    SerpAPI uptime. The Mart → cache pipeline is exercised separately in
-    test_outfit_candidates.py; this test's job is the HTTP route layer.
+    SerpAPI's per-call timeout (3s, hardcoded in production) is aggressive
+    on dev networks. We retry up to 3x per query with backoff. If all
+    queries return only mock results, we fall back to editorial seeding
+    so the rest of the test still runs.
     """
+    import asyncio as _asyncio
+    import os
+
     import numpy as np
 
+    from services.mart.search_service import SearchService
+    from services.mart_cache.pipeline import cache_mart_results
     from services.product_library.products import add_product
     from services.storage.closet_db import ClosetDatabase
 
     db = ClosetDatabase()
     ids: list[str] = []
 
-    # Real image URLs across the 3 required categories. Unsplash is stable
-    # and free. Not representative of Mart affiliate URLs but proves the
-    # download → collage render path works end-to-end.
+    if os.getenv("SERPAPI_KEY"):
+        service = SearchService()
+        for query, cat in [
+            ("white t-shirt mens", "top"),
+            ("dark jeans mens", "pants"),
+            ("white sneakers mens", "shoes"),
+        ]:
+            for attempt in range(3):
+                try:
+                    products = service.search_products(query, max_results=2)
+                    # search_products returns mock data on timeout/error; filter those out.
+                    real = [p for p in products if "example.com" not in (p.get("product_url") or "")]
+                    if real:
+                        summary = await cache_mart_results(real, db, category_hint=cat, embed=True)
+                        logger.info(f"  mart '{query}' attempt {attempt + 1}: {summary}")
+                        break
+                    logger.info(f"  mart '{query}' attempt {attempt + 1}: only mock results, retrying")
+                except Exception as e:
+                    logger.warning(f"  mart '{query}' attempt {attempt + 1} error: {e}")
+                await _asyncio.sleep(1.0)
+
+        with db.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT id FROM product_library WHERE source_type = 'mart_cached' ORDER BY created_at DESC LIMIT 20"
+            )
+            ids = [str(r["id"]) for r in cur.fetchall()]
+
+    if ids:
+        logger.info(f"seeded {len(ids)} products via real Mart pipeline")
+        return ids
+
+    # Fallback when Mart is unreachable
+    logger.info("Mart seed produced 0 products — falling back to editorial Unsplash seed")
     seed_products = [
         ("TEST Editorial Top", "top", "white", "https://images.unsplash.com/photo-1581655353564-df123a1eb820?w=400"),
         ("TEST Editorial Pants", "pants", "indigo", "https://images.unsplash.com/photo-1542272604-787c3835535d?w=400"),
         ("TEST Editorial Shoes", "shoes", "white", "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=400"),
     ]
-
     rng = np.random.default_rng(42)
     for name, category, color, image_url in seed_products:
         emb = rng.standard_normal(512).astype(np.float32)
@@ -116,8 +153,7 @@ async def seed_test_products() -> list[str]:
         )
         if result.get("success"):
             ids.append(result["product_id"])
-
-    logger.info(f"seeded {len(ids)} editorial products with stable image URLs")
+    logger.info(f"seeded {len(ids)} editorial fallback products")
     return ids
 
 
