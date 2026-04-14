@@ -14,6 +14,15 @@ class ClarificationMixin:
 
     # Fields that can be clarified with their questions (multiple variants for variety)
     CLARIFIABLE_FIELDS = {
+        "voice_mode_vibe": {
+            "questions": [
+                "What's the vibe — dressed up or keeping it easy?",
+                "You leaning more polished or relaxed for this?",
+                "Smart casual or laid-back?",
+                "What feel are you going for — sharp or chill?",
+            ],
+            "priority": 0,
+        },
         "occasion": {
             "questions": [
                 "What's the occasion?",
@@ -214,6 +223,12 @@ class ClarificationMixin:
         elif field == "weather":
             weather = self._parse_weather_response(user_input)
             existing_params["weather"] = weather
+        elif field == "voice_mode_vibe":
+            formality = self._parse_formality_response(user_input)
+            existing_params["formality"] = formality
+            # Also capture raw text so downstream prompt sees user's phrasing
+            existing_params["vibe_note"] = user_input
+            logger.info(f"Voice Mode vibe captured: formality={formality}")
 
         # Clear clarification state
         self.state.pending_clarification = None

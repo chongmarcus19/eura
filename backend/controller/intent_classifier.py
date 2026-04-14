@@ -418,7 +418,13 @@ IMPORTANT (general):
 - If user asks "how do I look", "what do you think", "does this work" -> analyze_outfit (general feedback)
 - If user says "rate my outfit", "give me a score", "rate this" -> rate_outfit (explicit numerical rating)
 - If user shares emotions/personal things -> small_talk (e.g., "I'm nervous", "had a rough day")
-- IMPLICIT OUTFIT REQUESTS: If user mentions a specific context/occasion/activity AND a style/formality preference, treat as generate_outfit even without explicit "create outfit" or "what should I wear" language:
+- EMOTION WINS OVER IMPLICIT OCCASION: If the user leads with an emotional frame ("feeling X", "I'm nervous/excited/stressed", "had a rough day", "can't believe", "freaking out"), classify as small_talk EVEN IF they also mention an upcoming event or activity. They are sharing, not requesting an outfit. Examples:
+  * "feeling nervous about tomorrow's interview" → small_talk (NOT generate_outfit — interview is context, not a request)
+  * "I'm stressed about this wedding" → small_talk (NOT generate_outfit)
+  * "had a rough day at work" → small_talk
+  * "just got promoted actually" → small_talk (celebration, not a request)
+  Only route to generate_outfit when the user explicitly pivots to wanting outfit help ("what should I wear", "help me pick something", "build me an outfit").
+- IMPLICIT OUTFIT REQUESTS: If user mentions a specific context/occasion/activity AND a style/formality preference WITHOUT emotional framing, treat as generate_outfit even without explicit "create outfit" or "what should I wear" language:
   * "Just hanging out with friends this weekend, nothing fancy" → generate_outfit (occasion=casual, context=weekend hangout)
   * "Going to the beach tomorrow" → generate_outfit (occasion=beach)
   * "Meeting my parents for dinner, something nice" → generate_outfit (occasion=dinner, style=nice)

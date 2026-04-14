@@ -25,6 +25,15 @@ logger = logging.getLogger(__name__)
 class GenerationHandlersMixin:
     """Mixin providing outfit generation handler methods for MiraController."""
 
+    def _voice_mode_vibe_already_asked(self) -> bool:
+        if self.fsm is None:
+            return False
+        return bool(self.fsm.in_session_state.get("voice_mode_vibe_asked"))
+
+    def _mark_voice_mode_vibe_asked(self) -> None:
+        if self.fsm is not None:
+            self.fsm.in_session_state["voice_mode_vibe_asked"] = True
+
     async def _handle_outfit_generation(self, params: dict, user_input: str, context: dict) -> dict:
         """
         Handle: "Create a casual outfit"
@@ -46,6 +55,20 @@ class GenerationHandlersMixin:
                 return await self._handle_fit_preference_response(user_input)
             if self.state.pending_clarification:
                 return await self._handle_clarification_response(user_input, params)
+
+            # Voice Mode generation gate: before firing the pipeline, ask ONE
+            # qualifying vibe question per session if the user hasn't given
+            # formality / vibe signals. Coaching prompt says never generate in
+            # Voice Mode without understanding what they want.
+            if (
+                not self.camera_active
+                and self.fsm is not None
+                and not params.get("formality")
+                and not self._voice_mode_vibe_already_asked()
+            ):
+                logger.info("Voice Mode gen gate: asking vibe question before generation")
+                self._mark_voice_mode_vibe_asked()
+                return self._ask_clarifying_question("voice_mode_vibe", user_input, params)
 
             # Check if we need to ask for more info (vague request)
             missing_field = self._needs_clarification(params, user_input)
@@ -227,27 +250,31 @@ class GenerationHandlersMixin:
 
             logger.info(f"Generation flow: {len(self.state.generation_history)} suggestions in history")
 
-            # Add proactive suggestion for first generation
-            if len(self.state.generation_history) == 1:
+            # Narration already includes ONE reaction question per coaching prompt.
+            # Text-modality callers still get the canned proactive hint / outcome
+            # prompt so the legacy experience doesn't regress.
+            _is_first_generation = len(self.state.generation_history) == 1
+            _is_voice = self.modality == "voice"
+
+            if _is_first_generation and not _is_voice:
                 response_text = self._add_proactive_hint(response_text, "generation")
 
             # Surface a taste observation if conditions met (max 1 per session).
-            # Skip on first generation — outcome prompt fires there and they'd compete.
-            _is_first_generation = len(self.state.generation_history) == 1
+            # Skip on first generation — outcome prompt / narration already closes the turn.
             if not _is_first_generation:
                 observation = await asyncio.to_thread(self._build_taste_observation)
                 if observation:
                     response_text += f" {observation}"
 
-            # Set awaiting_outcome flag for voice outcome tracking
+            # Set awaiting_outcome flag for voice outcome tracking (state only — the
+            # narrated reaction question already does the conversational work in voice).
             if self.state.last_suggested_outfit:
                 outfit_items = self.state.last_suggested_outfit.get("items", [])
                 if outfit_items:
                     self.state.awaiting_outcome = True
                     self.state.awaiting_outcome_turns = 0
                     self.state.awaiting_outcome_outfit_id = self.state.last_suggested_outfit.get("outfit_id")
-                    # Prompt on first generation only (teaches habit)
-                    if len(self.state.generation_history) == 1:
+                    if _is_first_generation and not _is_voice:
                         from controller.eura_persona import OUTCOME_PROMPTS
 
                         response_text += " " + random.choice(OUTCOME_PROMPTS)
@@ -309,12 +336,10 @@ class GenerationHandlersMixin:
 
             first_generation = generation_count == 1
             verbosity_hint = (
-                "This is the first outfit of the session — give the user a real read "
-                "(2-3 sentences): what you put together, one reason it works for the occasion, "
-                "and an invitation to react."
+                "This is the first outfit of the session — 2 sentences max: name the pieces, "
+                "one reason it works for the occasion, then ONE short reaction question."
                 if first_generation
-                else "This is a follow-up generation — keep it short (1-2 sentences). "
-                "Name the outfit, check in, move on."
+                else "This is a follow-up generation — 1 sentence. Name the outfit, check in, move on."
             )
 
             user_msg = (
@@ -327,6 +352,9 @@ class GenerationHandlersMixin:
                 "- Never say 'I started with X' — that's a template artifact.\n"
                 "- Never mention a score or 'out of 10' — they didn't ask for one.\n"
                 "- Do not list items with 'and a' or wrap in quotes — just name them naturally.\n"
+                "- ONE reaction question maximum at the end. Never stack multiple phrasings "
+                "of the same question (e.g., don't say 'How's that sound? Would you rock it? "
+                "Be honest.'). Pick one and stop.\n"
                 "- Respond as Eura, plain text, no preamble.\n"
             )
 
