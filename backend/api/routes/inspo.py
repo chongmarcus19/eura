@@ -20,10 +20,12 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.auth import get_current_user, rate_limiter
 from services.outfit_candidates import assemble_candidates, select_outfits
+from services.outfit_candidates.collage_render import render_inspo_collage
 from services.product_library.inspo import (
     create_inspo_outfit,
     get_user_inspo_outfits,
@@ -259,3 +261,61 @@ async def tap_item(
     if "error" in result:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=result["error"])
     return {"success": True, "data": {"tap_id": result["tap_id"]}}
+
+
+# ---------------------------------------------------------------------------
+# GET /inspo/outfits/{outfit_id}/collage — render a PNG for the outfit
+# ---------------------------------------------------------------------------
+
+
+@router.get("/outfits/{outfit_id}/collage")
+async def get_outfit_collage(
+    outfit_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Render and return a flat-lay collage PNG for an inspo outfit.
+    Rendered on demand — image bytes returned inline, not stored.
+
+    Fetches item images across sources: closet (DB BYTEA),
+    product_library/mart (download from image_url).
+    """
+    user_id = current_user["user_id"]
+
+    # Load the outfit (scoped to user for auth)
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT items, user_id FROM inspo_outfits WHERE id = %s",
+            (outfit_id,),
+        )
+        row = cursor.fetchone()
+
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Outfit not found")
+    if str(row["user_id"]) != user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your outfit")
+
+    items = row["items"] or []
+    if not items:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Outfit has no items to render",
+        )
+
+    try:
+        png_bytes = await render_inspo_collage(items, db)
+    except Exception as e:
+        logger.error(f"[INSPO:{user_id[:8]}] collage render failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Collage rendering failed",
+        ) from e
+
+    if png_bytes is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="No item images could be resolved for collage",
+        )
+
+    return Response(content=png_bytes, media_type="image/png")
