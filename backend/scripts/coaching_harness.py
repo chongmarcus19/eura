@@ -112,6 +112,14 @@ SCENARIOS: dict[str, dict] = {
             "rate this outfit and save it to my closet",
         ],
     },
+    "selection": {
+        "description": "Selection handlers — validates coaching voice on complementary + compatibility paths.",
+        "turns": [
+            "what goes well with my black blazer?",
+            "do my navy pants and white sneakers go together?",
+            "what would you change about this fit?",
+        ],
+    },
 }
 
 
@@ -120,8 +128,15 @@ SCENARIOS: dict[str, dict] = {
 # ---------------------------------------------------------------------------
 
 
-async def run_scenario(name: str, scenario: dict, user_id: str, camera: bool) -> dict:
-    """Run one scripted scenario turn-by-turn. Returns per-scenario metrics."""
+async def run_scenario(
+    name: str, scenario: dict, user_id: str, camera: bool, frame_bytes: bytes | None = None
+) -> dict:
+    """Run one scripted scenario turn-by-turn. Returns per-scenario metrics.
+
+    If ``frame_bytes`` is provided and ``camera=True``, the frame is set on the
+    controller's session state before each turn so rating / improvement /
+    complementary handlers have something to analyze.
+    """
     header = f"Scenario: {name}  [camera={'on (Camera Mode)' if camera else 'off (Voice Mode)'}]"
     print(f"\n{'=' * 72}")
     print(header)
@@ -131,6 +146,8 @@ async def run_scenario(name: str, scenario: dict, user_id: str, camera: bool) ->
     controller = MiraController(user_id=user_id, modality="voice")
     controller.init_fsm()
     controller.set_camera(camera)
+    if camera and frame_bytes:
+        controller.state.set_frame(frame_bytes)
 
     metrics = {
         "scenario": name,
@@ -211,6 +228,14 @@ async def main() -> int:
         help="Run in Camera Mode (camera_active=True). Default is Voice Mode.",
     )
     parser.add_argument(
+        "--frame",
+        default=None,
+        help=(
+            "Path to an image file to seed as the camera frame on every turn "
+            "(JPEG/PNG/AVIF supported via Pillow). Only meaningful with --camera."
+        ),
+    )
+    parser.add_argument(
         "--list",
         action="store_true",
         help="List available scenarios and exit.",
@@ -241,6 +266,20 @@ async def main() -> int:
             print(f"Unknown scenario: {name}. Run --list to see options.")
             return 1
 
+    # Load frame if provided — Pillow reads AVIF/JPEG/PNG transparently.
+    # We encode to JPEG bytes since downstream vision calls expect JPEG.
+    frame_bytes: bytes | None = None
+    if args.frame:
+        from io import BytesIO
+
+        from PIL import Image
+
+        img = Image.open(args.frame).convert("RGB")
+        buf = BytesIO()
+        img.save(buf, format="JPEG", quality=90)
+        frame_bytes = buf.getvalue()
+        print(f"Loaded frame from {args.frame} ({img.size}, {len(frame_bytes)} bytes JPEG)")
+
     # Capture all stdout into a buffer when --report is set so we can write it
     # to a file verbatim. Simpler than threading a writer through every print.
     capture = io.StringIO() if args.report else None
@@ -255,7 +294,9 @@ async def main() -> int:
         overall_start = time.monotonic()
         results = []
         for name in scenarios_to_run:
-            metrics = await run_scenario(name, SCENARIOS[name], args.user_id, args.camera)
+            metrics = await run_scenario(
+                name, SCENARIOS[name], args.user_id, args.camera, frame_bytes
+            )
             results.append(metrics)
 
         # Summary

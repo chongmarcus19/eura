@@ -26,6 +26,90 @@ logger = logging.getLogger(__name__)
 class SelectionHandlersMixin:
     """Mixin providing selection/rejection/complementary handler methods for MiraController."""
 
+    async def _narrate_selection_coaching(
+        self,
+        base_response: str,
+        user_input: str,
+        structured: dict,
+    ) -> str:
+        """Narrate a selection / complementary / compatibility result in Eura's voice.
+
+        Takes the canned response the formatter produced and rewrites it through
+        the coaching prompt so complementary searches and compatibility checks
+        land in the friend-register ("Those navy chinos would clean this up")
+        rather than retrieval-register ("I found these items that work well").
+
+        Falls back to base_response on any error. One extra LLM call, ~1s.
+
+        `structured` is a compact dict the helper formats into the user message:
+          {"kind": "improvements"|"complementary"|"compatibility", ...fields}
+        """
+        from controller.eura_persona import get_system_prompt
+
+        try:
+            coaching_ctx = await self._build_coaching_context(user_input)
+            system_msg = get_system_prompt(
+                "selection",
+                self.modality,
+                user_context_block=self._get_taste_context_block(),
+                coaching_context=coaching_ctx,
+            )
+
+            kind = structured.get("kind")
+            if kind == "improvements":
+                issues = structured.get("issues", [])
+                issue_text = "; ".join(str(i) for i in issues[:3]) or "no specific issues"
+                data_line = f"Rating feedback to translate: {issue_text}."
+                length_hint = "1 sentence, under 25 words. Pick the ONE most important fix. Never list more than one."
+            elif kind == "complementary":
+                items = structured.get("items", [])
+                seed = structured.get("seed") or "the piece they mentioned"
+                item_labels = ", ".join(str(i) for i in items[:3]) or "nothing in their closet"
+                data_line = f"Seed piece: {seed}. Items retrieved: {item_labels}."
+                length_hint = (
+                    "1-2 sentences, under 30 words. Name ONE specific item from the retrieved list "
+                    "that would work. Never list multiple."
+                )
+            elif kind == "compatibility":
+                item_a = structured.get("item_a", "")
+                item_b = structured.get("item_b", "")
+                score = structured.get("score", 0)
+                reasons = structured.get("reasons", [])
+                reason_text = ". ".join(reasons[:1]) or ""
+                data_line = (
+                    f"Item A: {item_a}. Item B: {item_b}. Score: {score:.2f}. "
+                    f"Top reason: {reason_text}"
+                )
+                length_hint = (
+                    "1 sentence, under 25 words. Give a verdict and stop. "
+                    "Do NOT restate both item names back — the user said them."
+                )
+            else:
+                return base_response
+
+            user_msg = (
+                f'User said: "{user_input[:400]}"\n\n'
+                f"{data_line}\n\n"
+                f"{length_hint}\n"
+                "Respond as Eura, plain text, no preamble, no quotes."
+            )
+
+            result = await self.persona_llm.analyze_with_text_async(
+                prompt=user_msg,
+                max_tokens=120,
+                temperature=0.7,
+                system_message=system_msg,
+            )
+            narrated = (
+                result.get("response", "") if isinstance(result, dict) else str(result)
+            ).strip().strip('"')
+            if not narrated or len(narrated) < 8:
+                return base_response
+            return narrated
+        except Exception as e:
+            logger.warning(f"Selection coaching narration failed, using base: {e}")
+            return base_response
+
     async def _handle_select_previous(self, params: dict, user_input: str, context: dict) -> dict:
         """
         Handle: "The first one", "go back to option 2", "the previous suggestion"
@@ -427,8 +511,14 @@ class SelectionHandlersMixin:
                 "data": improvements,
             }
 
-        # Format suggestions
-        response = "To improve it, I'd suggest: " + "; ".join(improvements[:2]) + "."
+        # Format suggestions — base response is the template; narrate through
+        # coaching prompt so the user hears one punchy fix, not a list.
+        base_response = "To improve it, I'd suggest: " + "; ".join(improvements[:2]) + "."
+        response = await self._narrate_selection_coaching(
+            base_response,
+            user_input,
+            {"kind": "improvements", "issues": improvements},
+        )
 
         return {"response": response, "data": improvements}
 
@@ -605,11 +695,38 @@ class SelectionHandlersMixin:
             # Add images to suggestions
             attach_display_images(self.db, result.get("suggestions", []))
 
-            # Format response
-            response_text = format_complementary_response(result)
+            # Format response — base_response is the template; re-narrate
+            # through coaching prompt so we pick ONE item and commit rather
+            # than listing "X, Y, or Z".
+            base_response = format_complementary_response(result)
+
+            suggestions_list = result.get("suggestions") or []
+            suggestion_labels = []
+            for item in suggestions_list[:3]:
+                sem = item.get("semantic_data") or {}
+                label = (
+                    sem.get("display_name")
+                    or f"{sem.get('color') or item.get('color', '')} {sem.get('base_type') or item.get('category', 'item')}".strip()
+                )
+                if label:
+                    suggestion_labels.append(label)
+
+            seed = result.get("seed_item") or {}
+            seed_sem = seed.get("semantic_data") or {}
+            seed_label = (
+                seed_sem.get("display_name")
+                or f"{seed.get('color', '')} {seed.get('category', '')}".strip()
+                or "the piece"
+            )
+
+            response_text = await self._narrate_selection_coaching(
+                base_response,
+                user_input,
+                {"kind": "complementary", "seed": seed_label, "items": suggestion_labels},
+            )
 
             # Store in state
-            self.state.last_suggested_items = suggestions
+            self.state.last_suggested_items = suggestions_list
 
             # Set conversation flow to SEARCH
             self.state.set_flow(ConversationFlow.SEARCH)
@@ -666,7 +783,8 @@ class SelectionHandlersMixin:
             else:
                 reasons_text = "I don't have enough data on this pairing yet"
 
-            # Format natural response based on score
+            # Format natural response based on score — base verdict is the
+            # template; run it through coaching prompt for friend-voice delivery.
             if score >= 0.7:
                 verdict = f"Your {item_a_name} and {item_b_name} are a great match! {reasons_text}."
             elif score >= 0.5:
@@ -675,6 +793,21 @@ class SelectionHandlersMixin:
                 verdict = f"Your {item_a_name} and {item_b_name} might clash a bit. {reasons_text}."
             else:
                 verdict = f"I don't have compatibility data for your {item_a_name} and {item_b_name} yet. Try wearing them together and I'll learn!"
+
+            # Only narrate when we have an actual score (skip the "no data" path —
+            # its verdict is already clean and specific).
+            if score > 0:
+                verdict = await self._narrate_selection_coaching(
+                    verdict,
+                    user_input,
+                    {
+                        "kind": "compatibility",
+                        "item_a": item_a_name,
+                        "item_b": item_b_name,
+                        "score": score,
+                        "reasons": reasons,
+                    },
+                )
 
             # Encode images for frontend
             from utils.image_utils import get_image_bytes_from_item
