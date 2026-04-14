@@ -1,9 +1,9 @@
-from services.outfit_candidates.anchor import build_user_style_anchor
-from services.outfit_candidates.assembly import assemble_candidates
+from services.outfit_candidates.discovery import discover_candidates
+from services.outfit_candidates.preferences import get_user_preferences
 from services.outfit_candidates.selector import select_outfits
 
 __all__ = [
-    "assemble_candidates",
-    "build_user_style_anchor",
+    "discover_candidates",
+    "get_user_preferences",
     "select_outfits",
 ]

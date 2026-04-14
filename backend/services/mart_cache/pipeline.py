@@ -125,17 +125,40 @@ def _mart_to_product_fields(
     }
 
 
+async def _tag_and_update(db: ClosetDatabase, product_id: str, image_url: str, title: str) -> bool:
+    """
+    Run Gemini Vision tagger on a product, then UPDATE its attributes.
+    Returns True on success. Caller treats failure as non-fatal.
+    """
+    from services.product_library.tagger import tag_product_image
+
+    attrs = await tag_product_image(image_url, title=title)
+    if not attrs:
+        return False
+
+    import psycopg2.extras
+
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE product_library SET attributes = %s WHERE id = %s",
+            (psycopg2.extras.Json(attrs), product_id),
+        )
+    return True
+
+
 async def cache_mart_results(
     mart_results: list[dict],
     db: ClosetDatabase,
     category_hint: str | None = None,
     embed: bool = True,
+    tag: bool = True,
 ) -> dict:
     """
     Cache a batch of Mart search results into product_library.
 
     Fire-and-forget friendly: wrap in asyncio.create_task() from callers
-    so the user-facing path doesn't block on embedding.
+    so the user-facing path doesn't block on embedding/tagging.
 
     Args:
         mart_results: list of product dicts from mart.search_service
@@ -143,14 +166,16 @@ async def cache_mart_results(
         category_hint: best-guess category ("top", "pants", "shoes") from
                        the gap_mapper that generated the query. Stored on
                        the product row for filtering.
-        embed: if False, skip the embedding step (for test / seed flows).
+        embed: if False, skip FashionCLIP embedding (test / seed flows).
+        tag: if False, skip Gemini Vision attribute tagging (test / cost-control).
 
-    Returns a summary dict: {"inserted": N, "bumped": N, "skipped": N, "failed": N}.
+    Returns: {"inserted": N, "bumped": N, "skipped": N, "failed": N, "tagged": N}.
     """
     inserted = 0
     bumped = 0
     skipped = 0
     failed = 0
+    tagged = 0
 
     for result in mart_results:
         affiliate_url = result.get("product_url", "").strip()
@@ -179,11 +204,21 @@ async def cache_mart_results(
 
             fields = _mart_to_product_fields(result, category_hint, image_embedding)
             result_dict = add_product(db, fields)
-            if result_dict.get("success"):
-                inserted += 1
-            else:
+            if not result_dict.get("success"):
                 failed += 1
                 logger.warning(f"add_product rejected mart result: {result_dict.get('error')}")
+                continue
+            inserted += 1
+            new_pid = result_dict["product_id"]
+
+            # Best-effort attribute tagging via Gemini Vision. The product is
+            # already useful (embedded + indexed) without attributes — tagging
+            # failure just means inspo discovery filters won't match this item
+            # until the attributes get backfilled later.
+            if tag:
+                ok = await _tag_and_update(db, new_pid, image_url, result.get("title", ""))
+                if ok:
+                    tagged += 1
 
         except Exception as e:
             failed += 1
@@ -192,5 +227,11 @@ async def cache_mart_results(
                 exc_info=True,
             )
 
-    logger.info(f"mart cache: inserted={inserted} bumped={bumped} skipped={skipped} failed={failed}")
-    return {"inserted": inserted, "bumped": bumped, "skipped": skipped, "failed": failed}
+    logger.info(f"mart cache: inserted={inserted} bumped={bumped} skipped={skipped} failed={failed} tagged={tagged}")
+    return {
+        "inserted": inserted,
+        "bumped": bumped,
+        "skipped": skipped,
+        "failed": failed,
+        "tagged": tagged,
+    }

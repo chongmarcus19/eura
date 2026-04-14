@@ -24,7 +24,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.auth import get_current_user, rate_limiter
-from services.outfit_candidates import assemble_candidates, select_outfits
+from services.outfit_candidates import discover_candidates, select_outfits
 from services.outfit_candidates.collage_render import render_inspo_collage
 from services.product_library.inspo import (
     create_inspo_outfit,
@@ -52,10 +52,12 @@ class InspoGenerateRequest(BaseModel):
         default=None,
         description="Optional category to anchor on ('top', 'dress', etc.)",
     )
-    include_mart: bool = Field(default=True, description="Allow live Mart fallback when library is thin")
-    mart_query: str | None = Field(
+    aesthetic_overrides: list[str] | None = Field(
         default=None,
-        description="Live Mart query (only fires if include_mart=True)",
+        description=(
+            "Override aesthetics for this generation (e.g., from onboarding payload "
+            "before style_dna sync completes). If None, reads from user_style_dna."
+        ),
     )
 
     model_config = ConfigDict(populate_by_name=True)
@@ -83,15 +85,15 @@ async def generate_inspo_outfits(
         )
 
     try:
-        # 1. Assemble a candidate pool across closet + library + Mart
+        # 1. Discover candidates from product_library by structured filter on
+        #    user's stated style preferences (aesthetic, colors, formality).
         #    Pool size scales with outfit count — give the selector headroom.
-        candidates = await assemble_candidates(
+        candidates = discover_candidates(
             db,
             user_id=user_id,
             category=request.category,
-            include_mart=request.include_mart,
-            mart_query=request.mart_query,
-            pool_size=max(20, request.count * 5),
+            aesthetic_overrides=request.aesthetic_overrides,
+            limit=max(20, request.count * 5),
         )
 
         if not candidates:
