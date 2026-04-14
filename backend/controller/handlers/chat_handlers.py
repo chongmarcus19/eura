@@ -54,7 +54,7 @@ class ChatHandlersMixin:
         )
 
         try:
-            result = await self.llm_client.analyze_with_text_async(
+            result = await self.persona_llm.analyze_with_text_async(
                 prompt=user_msg,
                 max_tokens=50,
                 temperature=0.7,
@@ -93,7 +93,7 @@ class ChatHandlersMixin:
                 "Your response:"
             )
 
-            result = await self.llm_client.analyze_with_text_async(
+            result = await self.persona_llm.analyze_with_text_async(
                 prompt=user_msg,
                 max_tokens=100,
                 temperature=0.7,
@@ -215,7 +215,7 @@ Hard-to-pair items: {orphan_desc}.
                     "Your response:"
                 )
 
-            result = await self.llm_client.analyze_with_text_async(
+            result = await self.persona_llm.analyze_with_text_async(
                 prompt=user_msg,
                 max_tokens=250,
                 temperature=0.7,

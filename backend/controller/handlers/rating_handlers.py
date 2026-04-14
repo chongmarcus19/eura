@@ -157,7 +157,7 @@ class RatingHandlersMixin:
             "Do not mention the camera or apologize for not seeing — just pivot to asking."
         )
         try:
-            result = await self.llm_client.analyze_with_text_async(
+            result = await self.persona_llm.analyze_with_text_async(
                 prompt=user_msg,
                 max_tokens=80,
                 temperature=0.7,

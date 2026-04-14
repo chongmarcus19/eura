@@ -358,7 +358,7 @@ class GenerationHandlersMixin:
                 "- Respond as Eura, plain text, no preamble.\n"
             )
 
-            result = await self.llm_client.analyze_with_text_async(
+            result = await self.coaching_read_llm.analyze_with_text_async(
                 prompt=user_msg,
                 max_tokens=180,
                 temperature=0.7,

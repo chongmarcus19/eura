@@ -130,6 +130,12 @@ class MiraController(
         # Initialize database and LLM clients
         self.db = ClosetDatabase()
         self.llm_client = OpenAIClient()
+        # Coaching / persona voice runs through the router (defaults to Gemini
+        # 2.5 Flash per validation; env MODEL_ROUTE_PERSONA_RESPONSE /
+        # MODEL_ROUTE_COACHING_READ overrides at runtime). Lazy so sessions
+        # that never hit a persona handler don't pay the client-init cost.
+        self._persona_llm: object | None = None
+        self._coaching_read_llm: object | None = None
 
         # Taste context cache (avoids repeated DB reads within a session)
         self._taste_context_cache: str | None = None
@@ -164,6 +170,39 @@ class MiraController(
         if self.fsm is None:
             self.fsm = FSMSession(user_id=self.user_id)
         return self.fsm
+
+    @property
+    def persona_llm(self):
+        """Lazily-built PersonaClient for 'persona_response' (chat/smalltalk/
+        fashion knowledge). Falls back to self.llm_client on init failure so
+        handlers never crash if the persona provider is misconfigured."""
+        if self._persona_llm is None:
+            try:
+                from services.llm.persona_client import PersonaClient
+
+                self._persona_llm = PersonaClient("persona_response")
+            except Exception as e:
+                logger.warning(
+                    f"PersonaClient[persona_response] init failed, falling back to OpenAIClient: {e}"
+                )
+                self._persona_llm = self.llm_client
+        return self._persona_llm
+
+    @property
+    def coaching_read_llm(self):
+        """Lazily-built PersonaClient for 'coaching_read' (outfit narration).
+        Same fallback behavior as persona_llm."""
+        if self._coaching_read_llm is None:
+            try:
+                from services.llm.persona_client import PersonaClient
+
+                self._coaching_read_llm = PersonaClient("coaching_read")
+            except Exception as e:
+                logger.warning(
+                    f"PersonaClient[coaching_read] init failed, falling back to OpenAIClient: {e}"
+                )
+                self._coaching_read_llm = self.llm_client
+        return self._coaching_read_llm
 
     def set_camera(self, active: bool):
         """Updates camera state on FSM (the single source of truth).

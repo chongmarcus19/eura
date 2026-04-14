@@ -48,9 +48,13 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "openai_compatible": True,  # Mistral exposes OpenAI-compatible API
     },
     "google": {
-        "base_url": None,  # Uses google-genai SDK, not OpenAI-compatible
+        # Gemini exposes an OpenAI-compatible endpoint for chat completions.
+        # The google-genai SDK is still required for some features (Veo/Imagen,
+        # native batching), but text-generation coaching + persona calls flow
+        # through the OpenAI SDK with this base_url.
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
         "api_key_env": "GEMINI_API_KEY",
-        "openai_compatible": False,
+        "openai_compatible": True,
     },
 }
 
@@ -65,15 +69,22 @@ PROVIDERS: dict[str, dict[str, Any]] = {
 
 MODEL_ROUTES: dict[str, dict[str, str]] = {
     "intent_classification": {"provider": "openai", "model": "gpt-4o-mini"},
-    "persona_response": {"provider": "openai", "model": "gpt-4o-mini"},
+    # Persona + coaching voice → Gemini 2.5 Flash. Validated via
+    # scripts/coaching_harness_compare.py on 2026-04-14: beat gpt-4o-mini on
+    # brevity, zero banned phrases, zero context slips, and matches Mistral's
+    # voice once few-shot examples are in the coaching prompt. Env overrides
+    # still supported via MODEL_ROUTE_PERSONA_RESPONSE etc.
+    "persona_response": {"provider": "google", "model": "gemini-2.5-flash"},
+    "coaching_read": {"provider": "google", "model": "gemini-2.5-flash"},
+    # Scoring/rating/classification tasks stay on OpenAI — validated there,
+    # not re-tested on Gemini yet.
     "batch_scoring": {"provider": "openai", "model": "gpt-4o-mini"},
     "scorecard": {"provider": "openai", "model": "gpt-4o-mini"},
     "rating_photo": {"provider": "openai", "model": "gpt-4o-mini"},
     "rating_items": {"provider": "openai", "model": "gpt-4o-mini"},
     "target_inference": {"provider": "openai", "model": "gpt-4o-mini"},
     "research_extraction": {"provider": "openai", "model": "gpt-4o-mini"},
-    # Coaching layer tasks (Phases 2-3)
-    "coaching_read": {"provider": "openai", "model": "gpt-4o"},  # full coaching narration
+    # Memory tasks — structured JSON, OpenAI is reliable, no reason to switch.
     "memory_extraction": {"provider": "openai", "model": "gpt-4o-mini"},  # conversational entries
     "memory_distillation": {"provider": "openai", "model": "gpt-4o-mini"},  # post-session summary
     "memory_embedding": {"provider": "openai", "model": "text-embedding-3-small"},  # Tier 2 pgvector
