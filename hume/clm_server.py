@@ -45,6 +45,13 @@ app.include_router(sidecar_router)
 
 CLM_API_KEY = ""  # Disabled for sandbox testing — Hume doesn't send auth in playground
 
+# CLM_MODE controls which generator serves /chat/completions.
+#   "mira" (default) → full MiraController coaching loop with cv_context + progress streaming.
+#   "echo"           → echo-bot. Streams "I heard you say: ..." without any LLM calls.
+#                      Use during frontend/UI dev to keep token cost at zero.
+# Toggle via env var: `CLM_MODE=echo python3 clm_server.py`
+CLM_MODE = os.getenv("CLM_MODE", "mira").lower()
+
 
 def verify_auth(request: Request) -> None:
     """Verify Bearer token from Hume matches our CLM_API_KEY."""
@@ -218,16 +225,19 @@ async def chat_completions(request: Request):
         print(f"Last message ({last.get('role')}): {last.get('content', '')[:100]}")
     print(f"-------------------\n")
 
-    # Milestone 3: MiraController with cv_context + progress message streaming.
-    # Echo generator kept above for debugging CLM wiring without touching coaching.
-    generator = generate_mira_response(messages, custom_session_id)
+    # Route based on CLM_MODE env var (default "mira"). "echo" is for
+    # frontend/UI dev to avoid burning tokens on every turn.
+    if CLM_MODE == "echo":
+        generator = generate_echo_response(messages, custom_session_id)
+    else:
+        generator = generate_mira_response(messages, custom_session_id)
 
     return StreamingResponse(generator, media_type="text/event-stream")
 
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "mode": "mira-controller"}
+    return {"status": "ok", "mode": CLM_MODE}
 
 
 if __name__ == "__main__":
@@ -235,6 +245,7 @@ if __name__ == "__main__":
 
     port = int(os.getenv("CLM_PORT", "8100"))
     print(f"Starting Eura CLM server on port {port}")
+    print(f"Mode: {CLM_MODE} (override with CLM_MODE=echo|mira)")
     print(f"Auth: {'enabled' if CLM_API_KEY else 'disabled (set CLM_API_KEY in .env)'}")
     print(f"Endpoint: http://localhost:{port}/chat/completions")
     print(f"\nNext steps:")
