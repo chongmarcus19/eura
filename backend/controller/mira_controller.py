@@ -323,11 +323,24 @@ class MiraController(
             async with async_timeout.timeout(90):
                 # 1. Classify intents (pass flow context for better understanding)
                 with PerfTimer("intent_classification", user_id=self.user_id):
+                    # Build a flat in-session snapshot for the classifier that
+                    # includes fsm.occasion (stored on the FSM top-level, not
+                    # inside in_session_state) as session_occasion so routing
+                    # rules can reference it uniformly.
+                    iss_snapshot = None
+                    if self.fsm:
+                        iss_snapshot = dict(self.fsm.in_session_state)
+                        if self.fsm.occasion:
+                            iss_snapshot["session_occasion"] = self.fsm.occasion
+
                     intents = await classify_intents(
                         user_input=user_input,
                         conversation_history=self.state.conversation_history,
                         pending_clarification=self.state.pending_clarification,
                         current_flow=self.state.current_flow.value,  # NEW: Pass flow state
+                        fsm_state=self.fsm.state.value if self.fsm else None,
+                        camera_active=self.camera_active,
+                        in_session_state=iss_snapshot,
                     )
 
                 # FSM state transition based on primary intent
@@ -552,6 +565,20 @@ class MiraController(
         if intent in ("select_previous", "add_to_closet", "reject_item"):
             response_text = result.get("response", "") if isinstance(result, dict) else ""
             self.fsm.update_in_session_state(decisions=[f"{intent}: {response_text[:50]}"])
+
+        # Phase 1.5: record Eura's last advice so the intent classifier on the
+        # NEXT turn understands the current coaching state. Only store for
+        # intents that produce coaching-voice responses; skip raw chat / CRUD.
+        _coaching_intents = {
+            "analyze_outfit", "rate_outfit", "coaching_read",
+            "suggest_improvements", "find_complementary", "check_compatibility",
+            "fashion_question", "accessory_question", "scent_question",
+            "grooming_question", "generate_outfit", "refine_outfit",
+        }
+        if intent in _coaching_intents:
+            response_text = result.get("response", "") if isinstance(result, dict) else ""
+            if response_text:
+                self.fsm.in_session_state["last_eura_advice"] = response_text[:300]
 
     async def _log_raw_session_turn(self, user_input: str, response: str):
         """Fire-and-forget. Logs every turn to raw_session_logs."""

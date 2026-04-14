@@ -209,12 +209,21 @@ _REGEX_INTENTS = {
 def _try_regex_fast_path(
     user_input: str,
     current_flow: str | None = None,
+    fsm_state: str | None = None,
+    camera_active: bool = False,
 ) -> list[dict] | None:
     """Match clearly-expressed intents via regex, skipping the LLM call.
 
     Returns None if no high-confidence match — caller falls through to LLM.
     Single dict with flow_aware flag per intent controls which patterns fire
     during active flows vs idle-only.
+
+    FSM-aware bypass: during camera-on coaching, reject_item's regex would
+    match "change the top" / "swap the shoes" and block the LLM from routing
+    these to suggest_improvements. Those phrases in a coaching context are
+    improvement requests on the user's live outfit, not rejections of a
+    generated outfit. Skip reject_item regex in that state — the LLM
+    classifier has the right rules to handle it.
     """
     text = user_input.strip()
 
@@ -224,12 +233,17 @@ def _try_regex_fast_path(
         return None
 
     is_active_flow = current_flow and current_flow != "idle"
+    is_camera_coaching = camera_active and fsm_state and fsm_state.startswith("coaching_")
 
     from controller.intent_to_state import MINI_ONLY_INTENTS
 
     for intent, config in _REGEX_INTENTS.items():
         # Skip idle-only patterns during active flows
         if is_active_flow and not config["flow_aware"]:
+            continue
+        # Defer reject_item + select_previous to the LLM during camera coaching
+        # so the LIVE COACHING CONTEXT rules can route them correctly.
+        if is_camera_coaching and intent in ("reject_item", "select_previous"):
             continue
         for pattern in config["patterns"]:
             if pattern.search(text):
@@ -251,6 +265,9 @@ async def classify_intents(
     conversation_history: list[dict] | None = None,
     pending_clarification: str | None = None,
     current_flow: str | None = None,
+    fsm_state: str | None = None,
+    camera_active: bool = False,
+    in_session_state: dict | None = None,
 ) -> list[dict]:
     """
     Classify user intent(s) using OpenAI.
@@ -324,7 +341,9 @@ async def classify_intents(
 
     # Regex fast path for high-confidence intents — skips LLM call (~20-30% of requests)
     # Runs AFTER flow context check so confirmations in active flows aren't intercepted.
-    regex_result = _try_regex_fast_path(user_input, current_flow)
+    regex_result = _try_regex_fast_path(
+        user_input, current_flow, fsm_state=fsm_state, camera_active=camera_active
+    )
     if regex_result is not None:
         logger.info(f"Regex fast-path: {regex_result[0]['intent']}")
         return regex_result
@@ -353,13 +372,42 @@ async def classify_intents(
             f"\nCurrent conversation flow: {current_flow}\nContext: {flow_descriptions.get(current_flow, '')}\n"
         )
 
+    # Live coaching context — FSM state + live frame + in-session memory.
+    # Without this, the classifier treats every turn as message #1 and
+    # misroutes follow-ups ("swap anything?", "more put-together", "good to go?")
+    # that are obviously continuations of the current coaching.
+    coaching_context_str = ""
+    iss = in_session_state or {}
+    items_mentioned = iss.get("items_mentioned") or []
+    last_eura_advice = iss.get("last_eura_advice") or ""
+    session_occasion = iss.get("session_occasion") or ""
+
+    if (fsm_state and fsm_state.startswith("coaching_")) or camera_active:
+        bits = []
+        if fsm_state:
+            bits.append(f"FSM state: {fsm_state}")
+        if camera_active:
+            bits.append(
+                "Camera is ON — Eura can see the user RIGHT NOW wearing their actual outfit. "
+                "Follow-up questions about 'the outfit', 'what I'm wearing', or 'should I swap X' "
+                "refer to what they have on, NOT to a generated outfit."
+            )
+        if items_mentioned:
+            bits.append(f"Items Eura has identified on the user: {', '.join(str(i) for i in items_mentioned[:8])}")
+        if session_occasion:
+            bits.append(f"Occasion already established this session: {session_occasion}")
+        if last_eura_advice:
+            bits.append(f"Eura's most recent advice: \"{last_eura_advice[:200]}\"")
+        if bits:
+            coaching_context_str = "\nLIVE COACHING CONTEXT:\n" + "\n".join(f"- {b}" for b in bits) + "\n"
+
     from controller.eura_persona import get_system_prompt
 
     system_msg = get_system_prompt("intent_classifier")
 
     prompt = f"""Analyze the user's request and identify ALL intents and their parameters.
 
-{f"Recent conversation:{chr(10)}{context_str}{chr(10)}" if context_str else ""}{flow_context_str}
+{f"Recent conversation:{chr(10)}{context_str}{chr(10)}" if context_str else ""}{flow_context_str}{coaching_context_str}
 Available intents:
 - analyze_outfit: User wants general feedback/analysis on their outfit (e.g., "how do I look", "what do you think", "does this look good", "thoughts?", "how's this outfit")
 - rate_outfit: User explicitly wants numerical rating/score (e.g., "rate my outfit", "give me a score", "rate this", "score out of 10")
@@ -417,6 +465,12 @@ IMPORTANT for find_complementary:
 IMPORTANT (general):
 - If user asks "how do I look", "what do you think", "does this work" -> analyze_outfit (general feedback)
 - If user says "rate my outfit", "give me a score", "rate this" -> rate_outfit (explicit numerical rating)
+- CAMERA-ON COACHING CONTINUATIONS (when LIVE COACHING CONTEXT appears above and the FSM state is coaching_*):
+  * "should I swap [anything/the X]?", "would different [shoes/pants/etc] help?", "what about the [X]?", "change the [X]" -> suggest_improvements (the user is wearing the outfit Eura can see — this is an improvement request on what they have on, NOT reject_item on a generated outfit)
+  * "more put-together", "a bit more polished", "cleaner", "tighter" (as a reaction to coaching) -> suggest_improvements (NOT generate_outfit — the user wants to improve what they're wearing)
+  * "good to go?", "am I good?", "is this right?", "does this work now?", "what would help" -> analyze_outfit (continuation of the current coaching read)
+  * reject_item is ONLY valid when Eura has generated an outfit (FSM state = building_outfit with items). Never in coaching_clothing with camera on.
+  * generate_outfit is still valid if the user explicitly asks ("build me an outfit", "create something new", "something totally different")
 - If user shares emotions/personal things -> small_talk (e.g., "I'm nervous", "had a rough day")
 - EMOTION WINS OVER IMPLICIT OCCASION: If the user leads with an emotional frame ("feeling X", "I'm nervous/excited/stressed", "had a rough day", "can't believe", "freaking out"), classify as small_talk EVEN IF they also mention an upcoming event or activity. They are sharing, not requesting an outfit. Examples:
   * "feeling nervous about tomorrow's interview" → small_talk (NOT generate_outfit — interview is context, not a request)

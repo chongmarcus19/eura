@@ -120,6 +120,58 @@ SCENARIOS: dict[str, dict] = {
             "what would you change about this fit?",
         ],
     },
+    # -----------------------------------------------------------------
+    # Multi-turn conversation scenarios. Each simulates a realistic
+    # back-and-forth — first turn is the user's opener, subsequent
+    # turns respond to Eura's likely question or escalate naturally.
+    # Best read in Camera Mode with --frame so ratings / improvements
+    # have something to analyze.
+    # -----------------------------------------------------------------
+    "convo_brunch": {
+        "description": "Multi-turn: casual brunch hangout. User starts vague, gives occasion on ask.",
+        "turns": [
+            "how does this look",
+            "just grabbing brunch with friends",
+            "would different shoes help at all?",
+            "what about accessories?",
+        ],
+    },
+    "convo_date_night": {
+        "description": "Multi-turn: date night at a nicer spot. Tests occasion-driven advice + escalation.",
+        "turns": [
+            "how does this look",
+            "I have a date tonight, dinner at a nice spot",
+            "should I swap anything?",
+            "any cologne suggestions?",
+        ],
+    },
+    "convo_interview": {
+        "description": "Multi-turn: tech interview next day. Tests formality escalation when occasion demands it.",
+        "turns": [
+            "rate my outfit",
+            "I have a tech interview tomorrow",
+            "is this too casual?",
+            "what would you change",
+        ],
+    },
+    "convo_occasion_up_front": {
+        "description": "Multi-turn: occasion named in first message. Gate should skip, full read on turn 1.",
+        "turns": [
+            "how does this look for my beach day tomorrow",
+            "any improvements?",
+            "what about a layer?",
+            "good to go?",
+        ],
+    },
+    "convo_pushback": {
+        "description": "Multi-turn: user pushes back on the read and asks for more polish mid-conversation.",
+        "turns": [
+            "how does this look",
+            "errands, nothing fancy",
+            "yeah but i want to look a bit more put-together",
+            "what would help",
+        ],
+    },
 }
 
 
@@ -160,6 +212,11 @@ async def run_scenario(
     for i, user_text in enumerate(scenario["turns"], 1):
         print(f"\n— Turn {i} —")
         print(f"USER:  {user_text}")
+
+        # Re-seed frame every turn so multi-turn scenarios don't trip the 30s
+        # frame-staleness check during generation-heavy flows.
+        if camera and frame_bytes:
+            controller.state.set_frame(frame_bytes)
 
         state_before = controller.get_fsm_state()
         t0 = time.monotonic()

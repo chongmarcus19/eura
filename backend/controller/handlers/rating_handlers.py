@@ -47,14 +47,21 @@ class RatingHandlersMixin:
         analysis_mode=True  → omits explicit "X out of 10" from voice output
         analysis_mode=False → includes numeric score
         """
-        if not self.state.current_frame or self.state.is_frame_stale():
-            # Voice Mode: no frame is the norm. Coach blind via coaching prompt
-            # instead of the old hardcoded "step in front of the camera" message.
-            # Camera Mode with no frame still returns the hint — the user opted into
-            # camera coaching, so they need to know a frame is missing.
+        # Frame availability check:
+        # - No frame at all: either blind-coach (Voice Mode) or surface the no-frame
+        #   message (Camera Mode — user opted in, needs to know the frame is missing).
+        # - Frame exists but stale: in Camera Mode during active coaching, use it
+        #   anyway. Staleness was designed for auto-capture pipelines; a live
+        #   coaching session with an available frame shouldn't regress to blind
+        #   fallback mid-conversation just because 30s elapsed.
+        if not self.state.current_frame:
             if not self.camera_active:
                 return await self._coach_rating_blind(user_input, analysis_mode)
             return {"response": format_error_response("no_frame"), "data": None}
+
+        # In Voice Mode, still honor staleness — legacy behavior.
+        if not self.camera_active and self.state.is_frame_stale():
+            return await self._coach_rating_blind(user_input, analysis_mode)
 
         try:
             # Occasion resolution for the gate — only USER-PROVIDED signals count.
