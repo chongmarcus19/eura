@@ -307,10 +307,11 @@ def _load_prompt(prompt_name: str) -> str:
 
 def _build_style_preferences_context(user_profile: dict | None) -> str:
     """
-    Build a context string describing user's style preferences from Pinterest.
+    Build a context string describing user's style preferences from Pinterest
+    and aesthetic fingerprint (style_dna).
 
     Args:
-        user_profile: User profile dict with style_preferences
+        user_profile: User profile dict with style_preferences + style_dna
 
     Returns:
         Formatted string to append to prompts, or empty string if no preferences
@@ -318,11 +319,31 @@ def _build_style_preferences_context(user_profile: dict | None) -> str:
     if not user_profile:
         return ""
 
+    style_dna = user_profile.get("style_dna") or {}
     style_prefs = user_profile.get("style_preferences", {})
-    if not style_prefs:
+
+    if not style_dna and not style_prefs:
         return ""
 
     style_parts = []
+
+    # Aesthetic fingerprint — the single most important signal for "coach
+    # within the user's register, not away from it". If the user is streetwear,
+    # oversized fits are correct, not a fix target. If the user is quiet luxury,
+    # loud prints are off-brand. Without this, the scorer drifts toward a
+    # generic "more tailored = better" baseline.
+    broad_category = style_dna.get("broad_category")
+    flavor = style_dna.get("flavor")
+    palette_lean = style_dna.get("palette_lean")
+    avoid = style_dna.get("avoid") or []
+
+    if broad_category or flavor:
+        register = ", ".join(filter(None, [broad_category, flavor]))
+        style_parts.append(f"Aesthetic register: {register}")
+    if palette_lean:
+        style_parts.append(f"Palette lean: {palette_lean}")
+    if avoid:
+        style_parts.append(f"User avoids: {', '.join(str(a) for a in avoid[:3])}")
 
     # Overall style (Pinterest: overall_style, original: preferred_style)
     overall_style = style_prefs.get("overall_style") or style_prefs.get("preferred_style")
@@ -353,9 +374,14 @@ def _build_style_preferences_context(user_profile: dict | None) -> str:
         return ""
 
     return (
-        "\n\nUSER'S PERSONAL STYLE (from their Pinterest):\n"
+        "\n\nUSER'S PERSONAL STYLE:\n"
         + "\n".join(f"- {p}" for p in style_parts)
-        + "\n\nConsider how well this outfit aligns with their personal style preferences."
+        + "\n\nEvaluate and coach WITHIN this register. Do not drift the advice "
+        "toward a different aesthetic. A streetwear user wearing an oversized fit "
+        "is doing streetwear correctly — not something to 'fix'. A quiet-luxury "
+        "user wearing an oversized fit may be off-register — flag it gently. "
+        "The register is the north star; occasion mismatches are the only "
+        "reason to recommend moving away from it."
     )
 
 

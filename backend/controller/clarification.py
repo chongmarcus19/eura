@@ -23,6 +23,18 @@ class ClarificationMixin:
             ],
             "priority": 0,
         },
+        "rating_occasion": {
+            # Populated at runtime by the rating gate — the question is the
+            # coaching-voice partial read ("Striped tee and shorts — where's
+            # this for?"), not a canned template. Defaults here are the
+            # fallback when the vision identification fails.
+            "questions": [
+                "Where's this for?",
+                "What's the occasion?",
+                "Where you headed?",
+            ],
+            "priority": 0,
+        },
         "occasion": {
             "questions": [
                 "What's the occasion?",
@@ -229,18 +241,31 @@ class ClarificationMixin:
             # Also capture raw text so downstream prompt sees user's phrasing
             existing_params["vibe_note"] = user_input
             logger.info(f"Voice Mode vibe captured: formality={formality}")
+        elif field == "rating_occasion":
+            occasion = self._parse_occasion_response(user_input)
+            existing_params["occasion"] = occasion
+            # Persist on FSM so subsequent reads in this session skip the gate
+            if self.fsm is not None:
+                self.fsm.occasion = occasion
+            logger.info(f"Rating occasion captured: {occasion}")
 
         # Clear clarification state
         self.state.pending_clarification = None
         self.state.original_request = None
         self.state.clarification_context = {}
 
-        # Enhance the original request with clarified info
-        # Include both the parsed label (structured hint) and user's raw words (full context)
+        # Route to the resuming handler. Default (and legacy) path is
+        # outfit generation; the rating gate sets resume_handler="rating".
+        resume_handler = existing_params.pop("resume_handler", "generation")
+        analysis_mode = existing_params.pop("resume_analysis_mode", True)
+
         occasion_label = existing_params.get("occasion", "casual")
         enhanced_request = f'{original_request}. Occasion: {occasion_label}. The user specified: "{user_input}"'
 
-        # Now generate with the complete info (recursive call without clarification)
+        if resume_handler == "rating":
+            return await self._rate_or_analyze_outfit(
+                existing_params, enhanced_request, analysis_mode=analysis_mode
+            )
         return await self._handle_outfit_generation(existing_params, enhanced_request, context={})
 
     async def _handle_fit_preference_response(self, user_input: str) -> dict:
