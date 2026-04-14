@@ -147,12 +147,15 @@ async def _tag_and_update(db: ClosetDatabase, product_id: str, image_url: str, t
     return True
 
 
-async def _polish_and_update(db: ClosetDatabase, product_id: str, image_url: str) -> bool:
+async def _polish_and_update(db: ClosetDatabase, product_id: str, image_url: str, category: str | None = None) -> bool:
     """
     Download product image, run rembg to remove background, UPDATE
     display_image_data column. Returns True on success.
-    Non-fatal: failure just means collages fall back to the original
-    (with-background) image URL for this product.
+
+    Routes to category-appropriate segmentation model:
+      - top/outerwear/dress → u2net_cloth_seg (cleanly extracts garment
+        from on-model shots)
+      - pants/shoes/accessories → u2net (general background removal)
     """
     import asyncio
 
@@ -160,11 +163,10 @@ async def _polish_and_update(db: ClosetDatabase, product_id: str, image_url: str
     if img_bytes is None:
         return False
 
-    # rembg is sync + CPU-bound — run in executor
     from services.product_library.polish import polish_image_bytes
 
     loop = asyncio.get_event_loop()
-    polished = await loop.run_in_executor(None, polish_image_bytes, img_bytes)
+    polished = await loop.run_in_executor(None, polish_image_bytes, img_bytes, category)
     if polished is None:
         return False
 
@@ -257,7 +259,7 @@ async def cache_mart_results(
             # collage renderer falls back to the original (with-bg) image URL
             # for this product — still functional, just less polished.
             if polish:
-                ok = await _polish_and_update(db, new_pid, image_url)
+                ok = await _polish_and_update(db, new_pid, image_url, category=category_hint)
                 if ok:
                     polished += 1
 
