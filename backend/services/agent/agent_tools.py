@@ -11,7 +11,7 @@ import asyncio
 import logging
 from datetime import datetime
 
-from services.research.research_service import get_celebrity_style, get_weather
+from services.research.research_service import get_celebrity_style, get_venue_dress_code, get_weather
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +48,25 @@ AGENT_TOOLS = [
                 },
             },
             "required": ["name"],
+        },
+    },
+    {
+        "name": "get_venue_dress_code",
+        "description": (
+            "Look up the dress code for a specific venue, club, restaurant, or event. "
+            "Use ONLY when the user mentions a specific venue name (e.g., 'Carbone NYC', "
+            "'Zuma Miami'). Do NOT use for activities (gym, volleyball, hiking) or "
+            "generic occasions (work, date, brunch) — those are handled by coaching LLM."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "venue": {
+                    "type": "string",
+                    "description": "Venue, restaurant, club, or event name",
+                },
+            },
+            "required": ["venue"],
         },
     },
     {
@@ -125,6 +144,7 @@ def get_current_season(hemisphere: str = "northern") -> dict:
 TOOL_EXECUTORS = {
     "get_weather": get_weather,
     "get_celebrity_style": get_celebrity_style,
+    "get_venue_dress_code": get_venue_dress_code,
     "get_current_season": get_current_season,
 }
 
@@ -132,6 +152,7 @@ TOOL_EXECUTORS = {
 RESEARCH_TOOL_MAP = {
     "weather_check": "get_weather",
     "celebrity_style": "get_celebrity_style",
+    "venue_dress_code": "get_venue_dress_code",
 }
 
 
@@ -144,6 +165,8 @@ def build_tool_input(classification: dict) -> dict:
         return {"location": params.get("location", params.get("weather", ""))}
     elif intent == "celebrity_style":
         return {"name": params.get("celebrity_name", params.get("query", ""))}
+    elif intent == "venue_dress_code":
+        return {"venue": params.get("venue_name", params.get("venue", ""))}
     return {}
 
 

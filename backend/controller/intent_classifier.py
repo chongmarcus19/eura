@@ -23,6 +23,7 @@ from utils.prompt_guard import sanitize_for_prompt
 RESEARCH_INTENTS = {
     "weather_check",
     "celebrity_style",
+    "venue_dress_code",
 }
 
 logger = logging.getLogger(__name__)
@@ -342,6 +343,7 @@ Available intents:
 - fashion_question: General fashion advice or knowledge questions NOT about their current outfit (e.g., "what colors match with navy?", "how do I style a leather jacket?", "what's business casual?", "tell me about denim jackets")
 - weather_check: User asks about weather for outfit planning (e.g., "what's the weather like?", "is it going to rain?", "do I need a jacket for the weather?")
 - celebrity_style: User wants to dress like a specific person (e.g., "dress me like SGA", "I want Rihanna's style", "what does Zendaya wear?")
+- venue_dress_code: User mentions a SPECIFIC venue, club, restaurant, or event and asks about dress code (e.g., "what should I wear to Carbone", "dress code at Zuma Miami", "is Delilah's strict about dress code"). Extract venue_name param. DO NOT use for generic occasions (work, date, brunch) or activities (gym, volleyball, hiking) — those are handled from general knowledge.
 - unclear: Cannot determine what user wants - LAST RESORT only
 
 For each intent found, extract relevant parameters:
@@ -359,6 +361,8 @@ For each intent found, extract relevant parameters:
 - rejected_category: For reject_item - which item category to reject (e.g., "top", "pants", "shoes")
 - item_names: For check_compatibility - list of item names mentioned (e.g., ["navy blazer", "white sneakers"])
 - schedule_date: For schedule_outfit/check_schedule - the date mentioned (e.g., "Saturday", "March 15", "next Tuesday"). Return the natural language date string as-is.
+- venue_name: For venue_dress_code - the specific venue/restaurant/club/event name (e.g., "Carbone", "Zuma Miami", "The Ned NoMad"). Preserve casing and full name.
+- celebrity_name: For celebrity_style - the celebrity or influencer name (e.g., "SGA", "Zendaya", "Rihanna"). Preserve casing.
 
 IMPORTANT for find_complementary:
 - "What pants go with this?" → target_category="pants", seed_scope="item"
