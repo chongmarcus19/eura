@@ -176,6 +176,18 @@ class MiraController(
         """Returns current FSM state name for transport layer to query."""
         return self.fsm.state.value if self.fsm else None
 
+    def on_session_end(self) -> None:
+        """
+        Called by transport layer when the session closes (WebSocket disconnect,
+        Hume EVI session end, or explicit user hangup).
+
+        Transitions FSM to ENDED and fires session distillation (fire-and-forget).
+        Safe to call even if FSM was never initialized. Idempotent.
+        """
+        if self.fsm and self.fsm.state != EuraState.ENDED:
+            self._trigger_distillation()
+            self.fsm.transition(EuraState.ENDED)
+
     def set_frame(self, frame_bytes: bytes):
         """
         Set the current camera frame for analysis.

@@ -620,3 +620,47 @@ class TestFSMMutatorWiring:
         ctrl = self._make_controller()
         ctrl._update_fsm_from_handler_result("general_chat", {"response": "Hey!", "data": None})
         # Should not crash, no state changes
+
+
+class TestOnSessionEnd:
+    """Transport-layer integration: on_session_end() fires distillation + ENDED transition."""
+
+    def _make_controller(self):
+        with patch("controller.mira_controller.ClosetDatabase"), patch(
+            "controller.mira_controller.OpenAIClient"
+        ), patch("controller.mira_controller.UserMemoryModel"):
+            from controller.mira_controller import MiraController
+
+            return MiraController(user_id="test-user-id")
+
+    def test_on_session_end_transitions_to_ended(self):
+        from controller.fsm_session import EuraState
+
+        ctrl = self._make_controller()
+        ctrl.init_fsm()
+        ctrl.fsm.transition(EuraState.COACHING_CLOTHING)
+        with patch("asyncio.create_task"):  # swallow the fire-and-forget
+            ctrl.on_session_end()
+        assert ctrl.fsm.state == EuraState.ENDED
+
+    def test_on_session_end_no_fsm_noop(self):
+        ctrl = self._make_controller()
+        # FSM never initialized — should not crash
+        ctrl.on_session_end()
+
+    def test_on_session_end_idempotent(self):
+        from controller.fsm_session import EuraState
+
+        ctrl = self._make_controller()
+        ctrl.init_fsm()
+        ctrl.fsm.transition(EuraState.ENDED)
+        # Calling again while already ENDED should not trigger distillation again
+        with patch("asyncio.create_task") as mock_task:
+            ctrl.on_session_end()
+            assert mock_task.call_count == 0
+
+    def test_on_session_end_is_public(self):
+        """Transport layer calls this method — must be public API."""
+        from controller.mira_controller import MiraController
+
+        assert not MiraController.on_session_end.__name__.startswith("_")
