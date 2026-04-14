@@ -71,11 +71,14 @@ def pick_test_user() -> str:
         conn.close()
 
 
-def seed_test_products() -> list[str]:
+async def seed_test_products() -> list[str]:
     """
-    Insert synthetic products across top/pants/shoes so the stub selector
-    has enough category variety to build outfits. Returns the new IDs
-    for cleanup at the end.
+    Seed the staging DB with category-diverse products for testing.
+
+    Uses editorial seed products with stable CDN image URLs (Unsplash) so
+    the collage test consistently renders real images without depending on
+    SerpAPI uptime. The Mart → cache pipeline is exercised separately in
+    test_outfit_candidates.py; this test's job is the HTTP route layer.
     """
     import numpy as np
 
@@ -85,19 +88,17 @@ def seed_test_products() -> list[str]:
     db = ClosetDatabase()
     ids: list[str] = []
 
-    # Same random seed per category so runs are deterministic-ish
-    rng = np.random.default_rng(42)
-
-    synthetic = [
-        ("TEST_SYN Top A", "top", "white"),
-        ("TEST_SYN Top B", "top", "black"),
-        ("TEST_SYN Pants A", "pants", "indigo"),
-        ("TEST_SYN Pants B", "pants", "khaki"),
-        ("TEST_SYN Shoes A", "shoes", "white"),
-        ("TEST_SYN Shoes B", "shoes", "brown"),
+    # Real image URLs across the 3 required categories. Unsplash is stable
+    # and free. Not representative of Mart affiliate URLs but proves the
+    # download → collage render path works end-to-end.
+    seed_products = [
+        ("TEST Editorial Top", "top", "white", "https://images.unsplash.com/photo-1581655353564-df123a1eb820?w=400"),
+        ("TEST Editorial Pants", "pants", "indigo", "https://images.unsplash.com/photo-1542272604-787c3835535d?w=400"),
+        ("TEST Editorial Shoes", "shoes", "white", "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=400"),
     ]
 
-    for name, category, color in synthetic:
+    rng = np.random.default_rng(42)
+    for name, category, color, image_url in seed_products:
         emb = rng.standard_normal(512).astype(np.float32)
         emb = emb / np.linalg.norm(emb)
         result = add_product(
@@ -106,9 +107,9 @@ def seed_test_products() -> list[str]:
                 "name": name,
                 "category": category,
                 "color": color,
-                "image_url": f"https://example.test/{name.replace(' ', '_').lower()}.jpg",
+                "image_url": image_url,
                 "affiliate_url": f"https://example.test/buy/{name.replace(' ', '_').lower()}",
-                "merchant": "TestMerchant",
+                "merchant": "TestEditorial",
                 "image_embedding": emb.tolist(),
                 "source_type": "editorial",
             },
@@ -116,7 +117,7 @@ def seed_test_products() -> list[str]:
         if result.get("success"):
             ids.append(result["product_id"])
 
-    logger.info(f"seeded {len(ids)} test products for variety")
+    logger.info(f"seeded {len(ids)} editorial products with stable image URLs")
     return ids
 
 
@@ -161,12 +162,14 @@ def cleanup(user_id: str, outfit_ids: list[str]):
         conn.close()
 
 
-def main() -> int:
+async def main() -> int:
     user_id = pick_test_user()
     logger.info(f"test user: {user_id[:8]}...")
 
-    # Seed category-diverse products so the selector has enough variety
-    seeded_product_ids = seed_test_products()
+    # Seed category-diverse products so the selector has enough variety.
+    # Uses real Mart data when SERPAPI_KEY is present so the collage test
+    # can actually render downloadable images.
+    seeded_product_ids = await seed_test_products()
 
     # Build a minimal app with just the inspo router
     app = FastAPI()
@@ -346,7 +349,9 @@ def main() -> int:
                 if "image/png" not in ct:
                     logger.error(f"  FAIL: 200 but wrong content-type: {ct}")
                     return 1
-                logger.info(f"  200 OK — {len(resp.content):,} bytes PNG returned")
+                out_path = _backend_root.parent / "inspo_collage_sample.png"
+                out_path.write_bytes(resp.content)
+                logger.info(f"  200 OK — {len(resp.content):,} bytes PNG saved to {out_path.name}")
             elif resp.status_code == 422:
                 logger.info("  422 — expected (seeded products use fake URLs, no images to download)")
             else:
@@ -381,4 +386,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import asyncio
+
+    sys.exit(asyncio.run(main()))

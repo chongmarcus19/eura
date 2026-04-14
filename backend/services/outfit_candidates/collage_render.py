@@ -63,40 +63,8 @@ async def _download_url(url: str) -> bytes | None:
         return None
 
 
-def _fetch_closet_image(db: ClosetDatabase, item_id: str) -> bytes | None:
-    """Pull closet item image data from the DB. Prefers display_image_data
-    (background-removed) over the raw image_data."""
-    with db.get_connection() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT COALESCE(display_image_data, image_data) AS img,
-                   category, subcategory, layer_position
-            FROM closet_items
-            WHERE item_id = %s
-            """,
-            (item_id,),
-        )
-        row = cur.fetchone()
-    if not row or not row["img"]:
-        return None
-    return bytes(row["img"])
-
-
-def _fetch_closet_meta(db: ClosetDatabase, item_id: str) -> dict | None:
-    """Get closet item category/subcategory/layer_position for zone mapping."""
-    with db.get_connection() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT category, subcategory, layer_position FROM closet_items WHERE item_id = %s",
-            (item_id,),
-        )
-        row = cur.fetchone()
-    return dict(row) if row else None
-
-
 def _fetch_library_image_url_and_meta(db: ClosetDatabase, item_id: str) -> dict | None:
-    """Get product_library image URL + metadata."""
+    """Get product_library image URL + metadata for a library item."""
     with db.get_connection() as conn:
         cur = conn.cursor()
         cur.execute(
@@ -112,20 +80,34 @@ async def _collect_item_bytes(item: dict, db: ClosetDatabase) -> dict | None:
     Fetch image bytes + metadata for a single outfit item and return the
     dict shape that generate_collage expects. Returns None if the item
     image can't be fetched — caller filters.
+
+    Closet items reuse the existing utils/image_utils helper (handles both
+    the S3 image_url path — transparent PNGs, best for flat-lay — and the
+    DB BYTEA fallback). Product library / Mart items are downloaded via
+    httpx since they're external URLs not stored in closet_items' schema.
     """
     source = item.get("source")
     item_id = item.get("id") or ""
 
     if source == "closet":
-        img = _fetch_closet_image(db, item_id)
+        # Reuse the production bridge path. `prefer_original=True` gets the
+        # transparent (background-removed) PNG, which composites best on
+        # the flat-lay canvas — falling back to display_image_data (JPG
+        # with background) or the raw image_data BYTEA only if S3 URLs
+        # are absent.
+        closet_item = db.get_item(item_id, include_image=True)
+        if not closet_item:
+            return None
+        from utils.image_utils import get_image_bytes_from_item
+
+        img = get_image_bytes_from_item(closet_item, prefer_original=True)
         if not img:
             return None
-        meta = _fetch_closet_meta(db, item_id) or {}
         return {
-            "image_data": img,
-            "category": meta.get("category") or item.get("category", "top"),
-            "subcategory": meta.get("subcategory"),
-            "layer_position": meta.get("layer_position"),
+            "image_data": bytes(img),
+            "category": closet_item.get("category") or item.get("category", "top"),
+            "subcategory": closet_item.get("subcategory"),
+            "layer_position": closet_item.get("layer_position"),
         }
 
     if source == "product_library":
