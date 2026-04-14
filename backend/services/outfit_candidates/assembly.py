@@ -51,6 +51,13 @@ DEFAULT_POOL_SIZE = 20
 # Per-source caps to prevent any one source from dominating the pool.
 MAX_PER_SOURCE_DEFAULT = {"closet": 10, "product_library": 10, "mart": 6}
 
+# Hold references to fire-and-forget cache tasks so they don't get GC'd
+# before completion. In FastAPI request context this is mostly belt-and-
+# suspenders (the event loop keeps tasks alive), but in scripts / tests
+# it's required — a bare asyncio.create_task() can be collected while
+# pending if no reference is held.
+_pending_cache_tasks: set[asyncio.Task] = set()
+
 
 def _score_similarity(anchor: np.ndarray, embedding: np.ndarray | list[float] | None) -> float:
     """Cosine similarity between anchor and embedding. Returns 0.0 if missing."""
@@ -152,10 +159,13 @@ async def _fetch_mart_candidates(
     )
 
     # Fire-and-forget the cache pipeline so the library grows over time.
+    # Track the task in a module-level set so it isn't GC'd before completion.
     if cache and db is not None and products:
         from services.mart_cache.pipeline import cache_mart_results
 
-        asyncio.create_task(cache_mart_results(products, db, category_hint=category_hint))
+        task = asyncio.create_task(cache_mart_results(products, db, category_hint=category_hint))
+        _pending_cache_tasks.add(task)
+        task.add_done_callback(_pending_cache_tasks.discard)
 
     return products
 

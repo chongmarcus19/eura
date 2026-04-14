@@ -242,6 +242,18 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"FASHN warmup failed (non-fatal): {e}")
 
+    # Pre-load FashionCLIP so the first request that needs an embedding
+    # (mart cache pipeline, candidate assembly anchor) doesn't eat a
+    # ~10s cold start. A trivial text embedding forces the lazy singleton.
+    try:
+        logger.info("Warming up FashionCLIP...")
+        from services.computer_vision.fashion_clip import generate_text_embedding
+
+        generate_text_embedding("warmup")
+        logger.info("FashionCLIP warmed up")
+    except Exception as e:
+        logger.warning(f"FashionCLIP warmup failed (non-fatal): {e}")
+
     logger.info("Mira Backend API started successfully")
 
     # Background warm-up: pre-load MiraController import chain so the first
