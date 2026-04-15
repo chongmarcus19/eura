@@ -417,6 +417,41 @@ def build_coaching_prompt(context: dict) -> str:
     else:
         recalled_str = "None — this turn did not reference a past session."
 
+    # Pinterest onboarding signals + dislikes. Previously only the scoring
+    # prompt saw these; coaching voice now does too so Eura reflects the
+    # aesthetic they specifically chose at onboarding and respects explicit
+    # avoids in conversation (not just scoring).
+    style_prefs = context.get("style_preferences") or {}
+    dislikes = context.get("dislikes_constraints") or {}
+
+    overall_style = style_prefs.get("overall_style") or style_prefs.get("preferred_style")
+    aesthetic_refs = style_prefs.get("aesthetic_references") or []
+    style_vibes = style_prefs.get("style_keywords") or style_prefs.get("vibes") or []
+    preferred_fits = style_prefs.get("preferred_fits") or []
+    pinterest_colors = style_prefs.get("color_palette") or style_prefs.get("color_preferences") or []
+
+    pinterest_lines = []
+    if overall_style:
+        pinterest_lines.append(f"Overall style: {overall_style}")
+    if style_vibes:
+        pinterest_lines.append(f"Vibes they picked: {', '.join(str(v) for v in style_vibes[:5])}")
+    if preferred_fits:
+        pinterest_lines.append(f"Preferred fits: {', '.join(str(f) for f in preferred_fits[:3])}")
+    if aesthetic_refs:
+        pinterest_lines.append(f"Aesthetic references: {', '.join(str(r) for r in aesthetic_refs[:3])}")
+    if pinterest_colors:
+        pinterest_lines.append(f"Colors they like: {', '.join(str(c) for c in pinterest_colors[:5])}")
+    pinterest_str = "\n  ".join(pinterest_lines) if pinterest_lines else "not provided"
+
+    avoid_items = dislikes.get("items") or []
+    avoid_attributes = dislikes.get("attributes") or []
+    dislikes_lines = []
+    if avoid_items:
+        dislikes_lines.append(f"Specific items to avoid: {', '.join(str(i) for i in avoid_items[:5])}")
+    if avoid_attributes:
+        dislikes_lines.append(f"Attributes to avoid: {', '.join(str(a) for a in avoid_attributes[:5])}")
+    dislikes_str = "\n  ".join(dislikes_lines) if dislikes_lines else "none recorded"
+
     return f"""{EURA_COACHING_PROMPT}
 
 ---
@@ -440,6 +475,12 @@ Aesthetic fingerprint:
   Avoids: {fp.get('avoid', [])}
   References: {fp.get('references', [])}
 
+From onboarding (Pinterest / style survey):
+  {pinterest_str}
+
+Explicit dislikes / avoids:
+  {dislikes_str}
+
 Color palette: {context.get('color_palette') or 'unknown'}
 Gender preference: {context.get('gender_preference') or 'not set'}
 
@@ -460,6 +501,12 @@ USING MEMORY NATURALLY:
 - If they have a standout moment from a past session ("what worked" field), casually reference it ("the blazer got compliments last time, remember?").
 - If a user mentions upcoming life context (wedding, interview, trip) in a past session and it's still timely, you can surface it.
 - DO NOT recite a profile back at them. Memory should feel natural, like a friend who pays attention, not a CRM reading facts.
+
+USING ONBOARDING SIGNALS:
+- The "From onboarding" block is what they picked on the Pinterest / style survey. Treat it as strong aesthetic intent — if they're quiet-luxury-referenced, don't suggest streetwear moves; if they picked cropped/relaxed fits, don't push tailored slim.
+- Aesthetic references (e.g. "quiet luxury", "80s casual", "workwear") should anchor your register when you coach.
+- The "Explicit dislikes / avoids" block is non-negotiable. Never suggest an item or attribute on this list, even if it's trendy or on camera. If the user is wearing something on their own avoid list, flag it gently ("didn't you say you weren't feeling skinny jeans? — want to swap those?").
+- Don't announce the profile. "You said you like minimal earth tones" = bad. "Those earth tones are working" = right. Use the onboarding signals silently to inform advice, not to recite.
 
 Escalation offered this session: {escalation_offered}
 Escalation declined this session: {escalation_declined}

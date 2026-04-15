@@ -765,6 +765,12 @@ class MiraController(
             "cold_identified": (cv_context or {}).get("cold_identified", False),
             "aesthetic_fingerprint": profile.get("style_dna", {}),
             "color_palette": profile.get("color_palette", {}),
+            # Pinterest onboarding signals + explicit dislikes — previously
+            # only the scoring prompt saw these. Coaching voice now gets them
+            # too so "Eura knows me" extends past the broad aesthetic to the
+            # specific references and avoids the user gave at onboarding.
+            "style_preferences": profile.get("style_preferences") or {},
+            "dislikes_constraints": profile.get("dislikes_constraints") or {},
             "gender_preference": profile.get("gender_preference"),
             "items_mentioned_this_session": (
                 self.fsm.in_session_state.get("items_mentioned", []) if self.fsm else []
