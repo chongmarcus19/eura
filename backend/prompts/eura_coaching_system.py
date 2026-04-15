@@ -369,6 +369,7 @@ def build_coaching_prompt(context: dict) -> str:
     # retrieval. Empty in most turns; when populated, these are PAST sessions
     # the user is referencing ("that interview outfit", "last time").
     recalled = context.get("recalled_sessions") or []
+    tier2_attempted = bool(context.get("tier2_attempted"))
     if recalled:
         recall_lines = []
         for r in recalled[:3]:
@@ -396,6 +397,22 @@ def build_coaching_prompt(context: dict) -> str:
             "what they wore, name the exact items_worn from the top recall. "
             "If similarity is below 0.6 or the occasion doesn't match, say "
             "you're not sure and ask — don't guess."
+        )
+    elif tier2_attempted:
+        # Critical: the user referenced a past session, but NOTHING matched.
+        # Without this explicit instruction, Gemini will fabricate a past
+        # session and "remember" it confidently. That hallucinated content
+        # then gets distilled as real memory — a permanent data-integrity
+        # failure. Say we don't recall, ask a clarifier.
+        recalled_str = (
+            "The user referenced a past session, but NO matching past session "
+            "exists in memory (retrieval fired and came back empty). "
+            "CRITICAL: Do NOT invent a past outfit, occasion, or event. "
+            "Do NOT say 'you wore X' — that would be a fabrication the user "
+            "will notice, and worse, it'll get distilled as real memory. "
+            "Say something like \"I don't think we've done that one together yet — "
+            "want to put one together now?\" or \"Not sure I remember that one — "
+            "tell me about it.\" Be honest about not recalling and pivot to help."
         )
     else:
         recalled_str = "None — this turn did not reference a past session."

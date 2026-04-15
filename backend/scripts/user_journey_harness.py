@@ -248,10 +248,11 @@ async def _run_session(
             "fsm": controller.get_fsm_state(),
         })
 
-    # End session → distillation (normally fire-and-forget). We await it
-    # directly so the report can capture what the pipeline wrote.
+    # End session → drain pending bg tasks, then distill synchronously so
+    # the report captures a complete pipeline state. on_session_end_async
+    # guarantees log writes finish before distillation reads raw_session_logs.
     session_id = controller.state.session_id
-    await distill_session_async(session_id, user_id)
+    await controller.on_session_end_async()
 
     distilled = _fetch_distilled(db, session_id)
     known_facts_after = _fetch_known_facts(db, user_id)

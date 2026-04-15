@@ -89,6 +89,18 @@ Rules:
 - For identity_facts, only include fields the user stated directly. Unknown → null or omit.
 - Empty arrays ([]) are fine when nothing applies. Never invent.
 - Soft rejections MUST have context — a bare "no" isn't a rejection fact, it's noise.
+
+CRITICAL — items_worn must be GARMENTS FROM THIS SESSION ONLY:
+Sometimes Eura references items from PAST sessions in the transcript ("for that
+interview you wore the navy blazer"). Those items are NOT "items_worn" for the
+current session — they're recall content from a different session's memory.
+- items_worn = only garments the user STATED they are wearing, plan to wear,
+  or discussed as part of THIS session's outfit decisions.
+- If Eura says "last time you wore X" and the user responds "okay, what's
+  different this time", X is NOT items_worn for this session. It was last
+  session's memory being recalled.
+- When in doubt, EXCLUDE. Empty items_worn is correct when the session was
+  about planning, discussing, or recalling rather than wearing something specific.
 """
 
 

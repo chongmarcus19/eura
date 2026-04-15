@@ -75,6 +75,24 @@ class GenerationHandlersMixin:
             if missing_field:
                 return self._ask_clarifying_question(missing_field, user_input, params)
 
+            # Cold-start fallback: if the user has fewer than the pipeline's
+            # minimum closet size, create_outfit() would return a hard-gate
+            # error ("You need at least 3 active items..."). That's the wrong
+            # first-session experience. Coach conversationally instead —
+            # suggest pieces from general knowledge + known conversational
+            # wardrobe mentions. Matches the coaching prompt's "Generation
+            # Without Closet (Voice Mode)" block that's been dormant.
+            from methods.retrieval import count_active_items
+
+            _COLD_START_MIN = 3
+            active_count = await asyncio.to_thread(count_active_items, self.user_id)
+            if active_count < _COLD_START_MIN:
+                logger.info(
+                    f"Cold-start fallback: user has {active_count} closet items, "
+                    f"coaching conversationally instead of pipeline generation"
+                )
+                return await self._coach_generate_without_closet(user_input, params)
+
             # Build prompt from user input + params
             prompt = user_input
 
@@ -284,6 +302,79 @@ class GenerationHandlersMixin:
         except Exception as e:
             logger.error(f"Outfit generation failed: {e}", exc_info=True)
             return {"response": format_error_response("api_error"), "data": None}
+
+    async def _coach_generate_without_closet(self, user_input: str, params: dict) -> dict:
+        """Cold-start fallback: build an outfit suggestion through the coaching
+        prompt when the user has no (or few) closet items.
+
+        The full generation pipeline requires ≥3 active closet items — without
+        them it returns a hard-gate error. That's the wrong first-session
+        experience: a new user mentions an occasion and gets a system message.
+        This path generates a coherent spoken suggestion using:
+          - occasion + formality from params (or the FSM)
+          - known_facts (name, occupation)
+          - any conversational wardrobe mentions captured in Tier 1
+          - aesthetic fingerprint / color palette if onboarding happened
+          - general styling knowledge
+
+        Output is a natural-language description of an outfit (e.g. "a crisp
+        white button-down with navy chinos and clean white sneakers") rather
+        than specific closet items. No outfit data payload — this path does
+        not produce a structured outfit since there's nothing to lock in.
+        """
+        from controller.eura_persona import get_system_prompt
+
+        occasion = params.get("occasion") or (self.fsm.occasion if self.fsm else None) or "casual"
+        formality = params.get("formality") or ""
+
+        try:
+            coaching_ctx = await self._build_coaching_context(user_input)
+            system_msg = get_system_prompt(
+                "generation",
+                self.modality,
+                user_context_block=self._get_taste_context_block(),
+                coaching_context=coaching_ctx,
+            )
+
+            user_msg = (
+                f'User said: "{user_input[:400]}"\n'
+                f"Occasion: {occasion}. Formality: {formality or 'not specified'}.\n\n"
+                "They have no closet uploaded yet (or very few items). Give them a "
+                "coherent, specific outfit suggestion in plain language — name the "
+                "garments (e.g. 'crisp white oxford, navy chinos, clean white sneakers'). "
+                "Use their aesthetic fingerprint and any conversational wardrobe items "
+                "you know they own from the session context. "
+                "2-3 sentences, under 40 words. Commit to one suggestion. End with ONE "
+                "short reaction question. Do NOT say 'you need to upload your closet' "
+                "or apologize for missing data — just coach."
+            )
+
+            result = await self.coaching_read_llm.analyze_with_text_async(
+                prompt=user_msg,
+                max_tokens=160,
+                temperature=0.7,
+                system_message=system_msg,
+            )
+            response = (
+                result.get("response", "") if isinstance(result, dict) else str(result)
+            ).strip().strip('"')
+            if not response or len(response) < 10:
+                response = (
+                    "For that, I'd go with a crisp white button-down, navy chinos, "
+                    "and clean white sneakers. How does that sit with you?"
+                )
+
+            self.state.set_flow(ConversationFlow.GENERATION)
+            return {"response": response, "data": None}
+        except Exception as e:
+            logger.warning(f"Cold-start coaching fallback failed: {e}")
+            return {
+                "response": (
+                    "For that, I'd go with a crisp white button-down, navy "
+                    "chinos, and clean white sneakers. How does that sit?"
+                ),
+                "data": None,
+            }
 
     async def _narrate_outfit_coaching_voice(
         self,

@@ -233,7 +233,11 @@ def _try_regex_fast_path(
         return None
 
     is_active_flow = current_flow and current_flow != "idle"
-    is_camera_coaching = camera_active and fsm_state and fsm_state.startswith("coaching_")
+    # Coaching is coaching whether the camera is on or not. A Voice-Mode
+    # session with FSM in coaching_* still needs "swap", "change", "more
+    # put-together" to route to suggest_improvements, not reject_item.
+    # The earlier camera_active guard made voice-only sessions miss this.
+    is_active_coaching = fsm_state and fsm_state.startswith("coaching_")
 
     from controller.intent_to_state import MINI_ONLY_INTENTS
 
@@ -241,9 +245,12 @@ def _try_regex_fast_path(
         # Skip idle-only patterns during active flows
         if is_active_flow and not config["flow_aware"]:
             continue
-        # Defer reject_item + select_previous to the LLM during camera coaching
-        # so the LIVE COACHING CONTEXT rules can route them correctly.
-        if is_camera_coaching and intent in ("reject_item", "select_previous"):
+        # Defer reject_item + select_previous to the LLM during active
+        # coaching so the LIVE COACHING CONTEXT rules can route them
+        # correctly. Previously this fired only on camera-on, which meant
+        # voice-only sessions ("don't suggest skinny jeans, I told you")
+        # still misrouted to reject_item.
+        if is_active_coaching and intent in ("reject_item", "select_previous"):
             continue
         for pattern in config["patterns"]:
             if pattern.search(text):
@@ -466,11 +473,12 @@ IMPORTANT (general):
 - If user asks "how do I look", "what do you think", "does this work" -> analyze_outfit (general feedback)
 - If user says "rate my outfit", "give me a score", "rate this" -> rate_outfit (explicit numerical rating)
 - PAST-SESSION RECALL: If the user asks what they wore / what Eura picked / what they did for a past occasion — "what did I wear for that interview", "what about Sarah's wedding", "what did we pick last time", "remember the fit for X", "what did I do for the date last week" — this is a RECALL of a past session, not a schedule query. Route to fashion_question. The coaching prompt receives Tier 2 recalls automatically, so the handler will have the past outfit in context. Do NOT route to check_schedule — that returns calendar state, which is different from wardrobe memory.
-- CAMERA-ON COACHING CONTINUATIONS (when LIVE COACHING CONTEXT appears above and the FSM state is coaching_*):
-  * "should I swap [anything/the X]?", "would different [shoes/pants/etc] help?", "what about the [X]?", "change the [X]" -> suggest_improvements (the user is wearing the outfit Eura can see — this is an improvement request on what they have on, NOT reject_item on a generated outfit)
-  * "more put-together", "a bit more polished", "cleaner", "tighter" (as a reaction to coaching) -> suggest_improvements (NOT generate_outfit — the user wants to improve what they're wearing)
+- ACTIVE COACHING CONTINUATIONS (when LIVE COACHING CONTEXT appears above and FSM is coaching_*, camera on OR off):
+  * "should I swap [anything/the X]?", "would different [shoes/pants/etc] help?", "what about the [X]?", "change the [X]" -> suggest_improvements (the user is in an active coaching flow — this is an improvement request on what they have on or discussed, NOT reject_item on a generated outfit)
+  * "more put-together", "a bit more polished", "cleaner", "tighter" (as a reaction to coaching) -> suggest_improvements (NOT generate_outfit — the user wants to improve what they're wearing or discussing)
+  * "don't suggest X", "I told you about X", "not X" (referencing a stated preference) -> suggest_improvements (preference reassertion, NOT reject_item)
   * "good to go?", "am I good?", "is this right?", "does this work now?", "what would help" -> analyze_outfit (continuation of the current coaching read)
-  * reject_item is ONLY valid when Eura has generated an outfit (FSM state = building_outfit with items). Never in coaching_clothing with camera on.
+  * reject_item is ONLY valid when Eura has just generated a NEW outfit (FSM state = building_outfit with items in state). Never in coaching_clothing regardless of camera.
   * generate_outfit is still valid if the user explicitly asks ("build me an outfit", "create something new", "something totally different")
 - If user shares emotions/personal things -> small_talk (e.g., "I'm nervous", "had a rough day")
 - EMOTION WINS OVER IMPLICIT OCCASION: If the user leads with an emotional frame ("feeling X", "I'm nervous/excited/stressed", "had a rough day", "can't believe", "freaking out"), classify as small_talk EVEN IF they also mention an upcoming event or activity. They are sharing, not requesting an outfit. Examples:

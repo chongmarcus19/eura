@@ -154,6 +154,18 @@ class MiraController(
         # Tier 2 recalls — populated per-turn when the user references a past
         # session. Reset every turn. Empty list means no recall this turn.
         self._tier2_recalls: list = []
+        # Tier 2 attempted flag — tracks whether retrieval FIRED this turn
+        # (even if it returned no results). Lets the coaching prompt
+        # distinguish "didn't try" from "tried and empty" — critical for
+        # preventing the LLM from fabricating past sessions.
+        self._tier2_attempted: bool = False
+        # Pending background tasks (fire-and-forget log writes, entry
+        # extraction, taste extraction) that need to COMPLETE before
+        # distillation reads from raw_session_logs. Without this, distillation
+        # runs on a partial transcript — the final turns haven't been logged
+        # yet, so their signals (preferences, items, rejections) never reach
+        # the distilled summary.
+        self._pending_bg_tasks: list = []
 
         session_preview = self.state.session_id[:8] if self.state.session_id else "unknown"
         logger.info(f"Initialized MiraController for user {user_id[:8]}... session {session_preview}...")
@@ -223,12 +235,41 @@ class MiraController(
         Called by transport layer when the session closes (WebSocket disconnect,
         Hume EVI session end, or explicit user hangup).
 
-        Transitions FSM to ENDED and fires session distillation (fire-and-forget).
+        Transitions FSM to ENDED. Drains pending fire-and-forget background
+        tasks (raw log writes, conversational entry extraction, taste signal
+        extraction) BEFORE firing distillation so distillation reads a
+        complete transcript. Without the drain, the final N turns are absent
+        from raw_session_logs when distillation runs — preference facts and
+        life context silently go missing.
+
         Safe to call even if FSM was never initialized. Idempotent.
         """
         if self.fsm and self.fsm.state != EuraState.ENDED:
             self._trigger_distillation()
             self.fsm.transition(EuraState.ENDED)
+
+    async def on_session_end_async(self) -> None:
+        """Async variant that AWAITS the background-task drain and distillation
+        before returning. Use this when the caller needs to know the session
+        is fully written to the DB (e.g. the journey harness). The sync
+        variant fires distillation and returns immediately, which is
+        appropriate for the transport layer but leaves a race for tests.
+        """
+        if not self.fsm or self.fsm.state == EuraState.ENDED:
+            return
+        # Drain pending bg tasks — log writes must complete before
+        # distillation reads raw_session_logs.
+        if self._pending_bg_tasks:
+            await asyncio.gather(*self._pending_bg_tasks, return_exceptions=True)
+            self._pending_bg_tasks = []
+        # Now distill synchronously so callers can inspect the written row.
+        try:
+            from services.memory.distillation_service import distill_session_async
+
+            await distill_session_async(self.state.session_id, self.user_id)
+        except Exception as e:
+            logger.warning(f"Distillation (async path) failed: {e}")
+        self.fsm.transition(EuraState.ENDED)
 
     def set_frame(self, frame_bytes: bytes):
         """
@@ -330,6 +371,7 @@ class MiraController(
                 # available by the time the handler needs them. The helper
                 # sets self._tier2_recalls for the current turn.
                 self._tier2_recalls = []
+                self._tier2_attempted = False
                 tier2_task = asyncio.create_task(self._retrieve_tier2_if_triggered(user_input))
 
                 # 1. Classify intents (pass flow context for better understanding)
@@ -443,20 +485,27 @@ class MiraController(
                 self.state.add_to_history(user_input, final_response, intent_names)
 
                 # 5. Extract taste signals and memories (non-blocking, fire-and-forget)
-                asyncio.create_task(
+                # Track all fire-and-forget tasks so on_session_end can drain
+                # them before distillation reads raw_session_logs. Without
+                # this, the final N turns of a session are silently lost from
+                # distillation input — preference_facts, life_facts, and
+                # taste_signals all under-capture as a result.
+                self._pending_bg_tasks.append(asyncio.create_task(
                     self._extract_signals_and_memories(
                         user_input=user_input,
                         response=final_response,
                         intents=intent_names,
                     )
-                )
+                ))
 
                 # 6. Log raw session turn + extract conversational entries (fire-and-forget)
-                asyncio.create_task(self._log_raw_session_turn(user_input, final_response))
+                self._pending_bg_tasks.append(
+                    asyncio.create_task(self._log_raw_session_turn(user_input, final_response))
+                )
                 try:
                     from services.memory.conversational_entry_service import extract_and_save_entries
 
-                    asyncio.create_task(
+                    self._pending_bg_tasks.append(asyncio.create_task(
                         extract_and_save_entries(
                             transcript=user_input,
                             session_id=self.state.session_id,
@@ -464,7 +513,7 @@ class MiraController(
                             db=self.db,
                             llm_client=self.llm_client,
                         )
-                    )
+                    ))
                 except (ImportError, ModuleNotFoundError):
                     pass  # Non-fatal if memory services not available
 
@@ -521,9 +570,13 @@ class MiraController(
         """Detects episodic-recall phrasing and, if present, fires a pgvector
         query against distilled_sessions. Returns 0-3 dicts.
 
-        Non-blocking from the caller's perspective: caller schedules this as
-        a task and awaits it with a bounded timeout. Failure is swallowed —
-        we'd rather answer without the memory than not answer at all.
+        Also sets self._tier2_attempted so the coaching prompt can distinguish
+        "the user didn't reference the past" from "the user referenced the
+        past but we found nothing." The distinction matters: empty retrieval
+        without this flag lets the LLM fabricate past sessions. With the flag
+        + coaching-prompt instruction, it asks a clarifier instead.
+
+        Non-blocking from the caller's perspective. Failure is swallowed.
         """
         try:
             from services.memory.tier2_triggers import detect_tier2_trigger
@@ -531,6 +584,7 @@ class MiraController(
 
             trigger = detect_tier2_trigger(user_input)
             if not trigger:
+                self._tier2_attempted = False
                 return []
 
             # Short trigger strings ("that interview", "Sarah's wedding") embed
@@ -539,6 +593,7 @@ class MiraController(
             # match. Falls back to trigger alone if input was somehow empty.
             embed_query = user_input.strip() if len(user_input.strip()) > len(trigger) else trigger
 
+            self._tier2_attempted = True
             logger.info(f"Tier 2 trigger fired: {trigger[:80]!r}")
             memories = await retrieve_tier2_memory(
                 trigger=embed_query,
@@ -548,19 +603,37 @@ class MiraController(
             )
             if memories:
                 logger.info(f"Tier 2 recalled {len(memories)} session(s) for trigger {trigger[:40]!r}")
+            else:
+                logger.info(f"Tier 2 retrieval EMPTY for trigger {trigger[:40]!r} — coaching prompt will suppress hallucination")
             return memories
         except Exception as e:
             logger.warning(f"Tier 2 retrieval failed (non-fatal): {e}")
+            self._tier2_attempted = False
             return []
 
     def _trigger_distillation(self):
-        """Fire-and-forget session distillation. Called on session end/timeout."""
+        """Fire-and-forget session distillation. Called on session end/timeout.
+
+        Wraps the distillation in an outer task that first drains pending
+        background log-write tasks so distillation sees a complete transcript.
+        Without the drain, the final N turns haven't been written to
+        raw_session_logs when distillation reads it, and their signals
+        (preferences, life context, rejections) never reach the summary.
+        """
         try:
             from services.memory.distillation_service import distill_session_async
 
-            asyncio.create_task(
-                distill_session_async(self.state.session_id, self.user_id)
-            )
+            pending = list(self._pending_bg_tasks)
+            self._pending_bg_tasks = []
+            session_id = self.state.session_id
+            user_id = self.user_id
+
+            async def _drain_then_distill():
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+                await distill_session_async(session_id, user_id)
+
+            asyncio.create_task(_drain_then_distill())
         except (ImportError, ModuleNotFoundError):
             pass
 
@@ -717,6 +790,11 @@ class MiraController(
             # Tier 2 recalls — 0-3 distilled past sessions that the current
             # turn referenced via episodic recall phrasing.
             "recalled_sessions": getattr(self, "_tier2_recalls", []),
+            # True when Tier 2 retrieval actually fired this turn (the user
+            # referenced a past session). Combined with empty recalled_sessions
+            # this tells the coaching prompt "the user asked but we have
+            # nothing — do NOT invent."
+            "tier2_attempted": getattr(self, "_tier2_attempted", False),
             "transcript": user_input,
         }
 
