@@ -28,20 +28,25 @@ def _sync_load_tier1(user_id: str, db) -> dict:
         cursor.execute("SELECT * FROM users WHERE user_id = %s", (user_id,))
         user = cursor.fetchone() or {}
 
-        # Last distilled session
-        last_session = None
+        # Recent distilled sessions — load the last 3 so the coaching prompt
+        # can surface implicit continuity ("you've been doing smart casual
+        # lately") without needing a separate pattern detector. At ~200
+        # words per summary that's ~600 extra prompt tokens, well inside
+        # budget. Fewer than 3 existing sessions is fine — empty tail.
+        recent_sessions = []
         try:
             cursor.execute(
                 """
                 SELECT * FROM distilled_sessions
-                WHERE user_id = %s ORDER BY distilled_at DESC LIMIT 1
+                WHERE user_id = %s ORDER BY distilled_at DESC LIMIT 3
                 """,
                 (user_id,),
             )
-            last_session = cursor.fetchone()
+            recent_sessions = cursor.fetchall() or []
         except Exception:
             # Table may not exist yet if migrations haven't run
             pass
+        last_session = recent_sessions[0] if recent_sessions else None
 
         # Wardrobe knowledge: conversational entries + closet items
         wardrobe = []
@@ -91,6 +96,12 @@ def _sync_load_tier1(user_id: str, db) -> dict:
         "color_palette": user.get("color_palette") or {},
         "aesthetic_fingerprint": user.get("style_dna") or user.get("style_dials") or {},
         "last_session_summary": dict(last_session) if last_session else None,
+        # Recent sessions (up to 3, most-recent first) — gives Eura implicit
+        # continuity. Empty list on first session.
+        "recent_sessions": [dict(s) for s in recent_sessions],
+        # Accumulating identity / life facts. Merged across all sessions by
+        # the distillation service. Flat dict: name, occupation, pronouns, etc.
+        "known_facts": user.get("known_facts") or {},
         "gender_preference": user.get("gender_preference"),
     }
 

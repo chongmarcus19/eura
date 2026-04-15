@@ -2,10 +2,20 @@
 Session Distillation Service.
 
 Fire-and-forget after session ENDED.
-Compresses raw session log into structured summary for Tier 1/2 memory.
-Cost: ~$0.002/session (LLM) + ~$0.0001 (embedding).
+Compresses raw session logs into structured summary for Tier 1/2 memory.
 
-Never raises — failure is logged, not propagated.
+The distillation prompt is the product lever for "what Eura remembers" —
+a friend doesn't recall every outfit, they recall preferences, patterns,
+standout moments, and life context. We extract:
+  - occasion, items_worn, decisions_made, outcome  (the base session facts)
+  - preference_facts    — stable preferences ("I prefer loose fits")
+  - soft_rejections     — rejections WITH context, go into taste_signals
+  - life_facts          — episodic non-styling context ("sister's wedding in May")
+  - what_worked         — specific outcomes ("got compliments on the blazer")
+  - identity_facts      — accumulating across sessions into users.known_facts
+
+Cost: ~$0.002/session (LLM) + ~$0.0001 (embedding). Never raises — failure
+is logged, not propagated.
 """
 
 import asyncio
@@ -15,6 +25,91 @@ import logging
 from services.llm.model_router import get_model_for_task
 
 logger = logging.getLogger(__name__)
+
+
+_DISTILLATION_SYSTEM_MSG = """You are distilling a styling session transcript into a structured summary.
+
+Extract ONLY facts grounded in the transcript. Do NOT infer or invent.
+If a field has no evidence, return an empty list/null.
+
+Return JSON with this exact shape:
+{
+  "occasion": str|null,                   // e.g. "tech interview", "casual brunch", null if unclear
+  "items_worn": [str],                    // specific garments the user wore/planned to wear
+  "decisions_made": [str],                // what was decided ("swapped shorts for chinos")
+  "outcome": "satisfied"|"unsatisfied"|"unknown",
+
+  "taste_signals": [                      // preference direction + reason
+    {"signal": "prefers tailored fits", "direction": "positive"},
+    {"signal": "dislikes oversized tops", "direction": "negative"}
+  ],
+
+  "preference_facts": [                   // stable, durable user preferences — the kind of
+                                          // things a friend remembers about you. Direct
+                                          // quotes when possible.
+    "I hate skinny jeans",
+    "I always feel overdressed at work",
+    "I prefer loose fits"
+  ],
+
+  "soft_rejections": [                    // rejections WITH context, not bare dismissals
+    {"item": "boots", "reason": "said they don't feel like them today"},
+    {"item": "pink oxford", "reason": "wanted something warmer"}
+  ],
+
+  "life_facts": [                         // episodic, non-styling context — upcoming events,
+                                          // life situations, emotional states. NOT wardrobe.
+    "sister's wedding is next month",
+    "new job starting Monday",
+    "always feels anxious about interviews"
+  ],
+
+  "what_worked": [                        // specific positive moments — what got complimented,
+                                          // what felt right, what landed. More specific than
+                                          // just "satisfied."
+    "got compliments on the blazer",
+    "user said they felt confident",
+    "the tonal grey read cleaner than expected"
+  ],
+
+  "identity_facts": {                     // accumulating facts about WHO the user is. These
+                                          // merge into users.known_facts across sessions.
+                                          // Only include what was directly stated.
+    "name": "Marcus",
+    "pronouns": "he/him",
+    "occupation": "software engineer",
+    "relationship_status": null,
+    "body_notes": "prefers relaxed fit through the chest",
+    "location": null
+  }
+}
+
+Rules:
+- Quote the user's own phrasing when possible — "I hate skinny jeans" beats "dislikes slim cuts."
+- For identity_facts, only include fields the user stated directly. Unknown → null or omit.
+- Empty arrays ([]) are fine when nothing applies. Never invent.
+- Soft rejections MUST have context — a bare "no" isn't a rejection fact, it's noise.
+"""
+
+
+def _merge_identity_facts(existing: dict, new: dict) -> dict:
+    """Merge new identity facts into accumulated known_facts.
+
+    Last-write-wins on non-null new values. Preserves prior values when the
+    new extraction has null/missing (i.e. the user didn't restate them this
+    session). List/dict values are replaced wholesale — identity facts are
+    flat strings in practice, so this is fine.
+    """
+    if not isinstance(existing, dict):
+        existing = {}
+    if not isinstance(new, dict):
+        return existing
+    merged = dict(existing)
+    for key, value in new.items():
+        if value is None or value == "" or value == [] or value == {}:
+            continue
+        merged[key] = value
+    return merged
 
 
 async def distill_session_async(session_id: str, user_id: str):
@@ -54,12 +149,7 @@ async def distill_session_async(session_id: str, user_id: str):
 
         summary = await llm.analyze_with_text_async(
             prompt=transcript,
-            system_message=(
-                "Summarize this styling session. Extract key facts only. "
-                'Return JSON: {"occasion": str|null, "items_worn": [str], '
-                '"decisions_made": [str], "outcome": "satisfied"|"unsatisfied"|"unknown", '
-                '"taste_signals": [{"signal": str, "direction": "positive"|"negative"}]}'
-            ),
+            system_message=_DISTILLATION_SYSTEM_MSG,
             model=get_model_for_task("memory_distillation"),
             response_format={"type": "json_object"},
         )
@@ -68,11 +158,21 @@ async def distill_session_async(session_id: str, user_id: str):
             logger.warning(f"Distillation got non-dict summary for session={session_id}: {type(summary)}")
             return
 
-        # Embed for Tier 2 retrieval using general-purpose text embedding
-        embed_text = f"{summary.get('occasion', '')} {' '.join(summary.get('items_worn', []))}"
+        # Embed for Tier 2 retrieval — include life_facts so "sister's wedding"
+        # queries match even when the items aren't the main signal.
+        embed_parts = [
+            summary.get("occasion", "") or "",
+            " ".join(summary.get("items_worn", []) or []),
+            " ".join(summary.get("life_facts", []) or []),
+        ]
+        embed_text = " ".join(p for p in embed_parts if p).strip() or "session"
         embedding = await embed_text_for_memory(embed_text, llm)
 
-        # Write distilled session (sync DB -> thread)
+        identity_facts = summary.get("identity_facts") or {}
+        if not isinstance(identity_facts, dict):
+            identity_facts = {}
+
+        # Write distilled session + merge identity facts into users.known_facts
         def _sync_write():
             with db.get_connection() as conn:
                 cursor = conn.cursor()
@@ -80,8 +180,10 @@ async def distill_session_async(session_id: str, user_id: str):
                     """
                     INSERT INTO distilled_sessions
                     (session_id, user_id, occasion, items_worn, decisions_made,
-                     outcome, taste_signals, session_embedding, turn_count)
-                    VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s, %s::jsonb, %s::vector, %s)
+                     outcome, taste_signals, preference_facts, life_facts,
+                     what_worked, session_embedding, turn_count)
+                    VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s, %s::jsonb,
+                            %s::jsonb, %s::jsonb, %s::jsonb, %s::vector, %s)
                     ON CONFLICT (session_id) DO NOTHING
                     """,
                     (
@@ -91,14 +193,52 @@ async def distill_session_async(session_id: str, user_id: str):
                         json.dumps(summary.get("items_worn", [])),
                         json.dumps(summary.get("decisions_made", [])),
                         summary.get("outcome"),
-                        json.dumps(summary.get("taste_signals", [])),
+                        # Fold soft_rejections into taste_signals as negative
+                        # signals so Tier 1's signal stream has them in one place.
+                        json.dumps(
+                            (summary.get("taste_signals") or [])
+                            + [
+                                {
+                                    "signal": f"declined {r.get('item', 'item')}",
+                                    "direction": "negative",
+                                    "reason": r.get("reason", ""),
+                                }
+                                for r in (summary.get("soft_rejections") or [])
+                                if isinstance(r, dict)
+                            ]
+                        ),
+                        json.dumps(summary.get("preference_facts", [])),
+                        json.dumps(summary.get("life_facts", [])),
+                        json.dumps(summary.get("what_worked", [])),
                         embedding,
                         len(turns),
                     ),
                 )
 
+                # Merge identity_facts into users.known_facts (accumulating)
+                if identity_facts:
+                    cursor.execute(
+                        "SELECT known_facts FROM users WHERE user_id = %s",
+                        (user_id,),
+                    )
+                    row = cursor.fetchone()
+                    existing = {}
+                    if row and row.get("known_facts"):
+                        existing = row["known_facts"] if isinstance(row["known_facts"], dict) else {}
+                    merged = _merge_identity_facts(existing, identity_facts)
+                    if merged != existing:
+                        cursor.execute(
+                            "UPDATE users SET known_facts = %s::jsonb WHERE user_id = %s",
+                            (json.dumps(merged), user_id),
+                        )
+
         await asyncio.to_thread(_sync_write)
-        logger.info(f"Session {session_id[:8]} distilled ({len(turns)} turns)")
+        logger.info(
+            f"Session {session_id[:8]} distilled: "
+            f"{len(turns)} turns, {len(summary.get('preference_facts') or [])} prefs, "
+            f"{len(summary.get('life_facts') or [])} life facts, "
+            f"{len(identity_facts)} identity keys"
+        )
 
     except Exception as e:
         logger.error(f"Distillation failed session={session_id}: {e}")

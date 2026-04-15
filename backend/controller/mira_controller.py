@@ -705,6 +705,8 @@ class MiraController(
             # Phase 3 populates these via Tier 1 memory:
             "wardrobe_knowledge": (self._tier1_memory or {}).get("wardrobe_knowledge", []),
             "last_session_summary": (self._tier1_memory or {}).get("last_session_summary"),
+            "recent_sessions": (self._tier1_memory or {}).get("recent_sessions", []),
+            "known_facts": (self._tier1_memory or {}).get("known_facts", {}),
             "taste_ledger": (self._tier1_memory or {}).get(
                 "taste_ledger", profile.get("taste_preferences", {})
             ),

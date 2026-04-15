@@ -316,23 +316,54 @@ def build_coaching_prompt(context: dict) -> str:
     else:
         wardrobe_str = "No wardrobe data yet — first session or empty closet"
 
-    # Build last session summary
-    last_session = context.get("last_session_summary")
-    if last_session and isinstance(last_session, dict):
-        # Coerce items_worn to list[str] — could be JSON string, None, or other from DB
-        raw_items = last_session.get("items_worn", [])
-        if isinstance(raw_items, str):
-            raw_items = [raw_items]
-        elif not isinstance(raw_items, list):
-            raw_items = []
-        items_str = ", ".join(str(i) for i in raw_items) or "none recorded"
-        last_session_str = (
-            f"Occasion: {last_session.get('occasion', 'unknown')}, "
-            f"Outcome: {last_session.get('outcome', 'unknown')}, "
-            f"Items: {items_str}"
-        )
+    # Build recent sessions summary (last 3 distilled sessions, most-recent first).
+    # Backwards compatible: still accept a legacy last_session_summary dict.
+    recent = context.get("recent_sessions") or []
+    if not recent:
+        legacy = context.get("last_session_summary")
+        if legacy and isinstance(legacy, dict):
+            recent = [legacy]
+
+    def _fmt_list(raw):
+        if isinstance(raw, str):
+            return [raw]
+        if isinstance(raw, list):
+            return [str(i) for i in raw if i is not None]
+        return []
+
+    if recent:
+        session_blocks = []
+        for i, s in enumerate(recent[:3]):
+            if not isinstance(s, dict):
+                continue
+            idx_label = "Last" if i == 0 else f"{i + 1} sessions ago"
+            items = _fmt_list(s.get("items_worn"))
+            prefs = _fmt_list(s.get("preference_facts"))
+            life = _fmt_list(s.get("life_facts"))
+            worked = _fmt_list(s.get("what_worked"))
+            block = (
+                f"  {idx_label}: {s.get('occasion') or 'unknown occasion'} "
+                f"(outcome: {s.get('outcome') or 'unknown'})"
+                f"\n    Items: {', '.join(items[:5]) or 'none recorded'}"
+            )
+            if worked:
+                block += f"\n    What worked: {'; '.join(worked[:2])}"
+            if prefs:
+                block += f"\n    Preferences expressed: {'; '.join(prefs[:3])}"
+            if life:
+                block += f"\n    Life context mentioned: {'; '.join(life[:3])}"
+            session_blocks.append(block)
+        last_session_str = "\n".join(session_blocks) if session_blocks else "First session"
     else:
-        last_session_str = "First session"
+        last_session_str = "First session — no prior history"
+
+    # Known facts about the user (accumulating across sessions).
+    known_facts = context.get("known_facts") or {}
+    if isinstance(known_facts, dict) and known_facts:
+        known_pairs = [f"{k}: {v}" for k, v in known_facts.items() if v not in (None, "", [], {})]
+        known_facts_str = ", ".join(known_pairs) if known_pairs else "nothing stored yet"
+    else:
+        known_facts_str = "nothing stored yet — this may be a first session"
 
     # Tier 2 recalls — surfaced only when the user's turn triggered episodic
     # retrieval. Empty in most turns; when populated, these are PAST sessions
@@ -400,9 +431,18 @@ Decisions made this session: {context.get('decisions_made', [])}
 Open questions: {context.get('open_questions', [])}
 Wardrobe knowledge: {wardrobe_str}
 
-Last session summary: {last_session_str}
+Known facts about this user: {known_facts_str}
+Recent sessions (most recent first):
+{last_session_str}
 Episodic recall (Tier 2): {recalled_str}
 Taste ledger: {context.get('taste_ledger') or 'empty'}
+
+USING MEMORY NATURALLY:
+- If you know their name, use it occasionally — not every sentence.
+- Reference preferences they stated before when relevant ("you mentioned you hate skinny jeans, so...").
+- If they have a standout moment from a past session ("what worked" field), casually reference it ("the blazer got compliments last time, remember?").
+- If a user mentions upcoming life context (wedding, interview, trip) in a past session and it's still timely, you can surface it.
+- DO NOT recite a profile back at them. Memory should feel natural, like a friend who pays attention, not a CRM reading facts.
 
 Escalation offered this session: {escalation_offered}
 Escalation declined this session: {escalation_declined}
