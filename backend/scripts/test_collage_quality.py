@@ -2,17 +2,24 @@
 """
 Multi-sample collage quality probe.
 
-Generates several collages from different product sets so you can visually
-compare quality across:
-  - Different aesthetics (minimalist, streetwear, classic — if tagger finds them)
-  - Different product sources (on-model, flat-lay, isolated)
-  - Different rembg models (u2net vs u2net_cloth_seg) for A/B comparison
+Generates several collages from REAL Mart (SerpAPI Google Shopping) results
+so the test reflects production product photos — not curated stock images.
+Earlier versions used Unsplash URLs which masked source-photo issues
+(stacked collections, lifestyle shots) that real Mart returns DO contain.
+
+For each labeled aesthetic (casual / elevated / sporty), this:
+  1. Hits Mart via SearchService for top, bottom, and shoes queries
+  2. Pulls the first result of each (with a real product URL)
+  3. Runs the full pipeline: cache_mart_results -> embed -> tag (with the
+     single-garment gate) -> rembg polish
+  4. Discovers candidates and renders a collage
 
 Output: N PNGs saved to project root as `collage_NN_<label>.png`.
 
 Usage:
-    cd backend && python -m scripts.test_collage_quality [--samples 3]
+    cd backend && python3 -m scripts.test_collage_quality [--samples 3]
 
+Costs ~9 SerpAPI credits per full run (3 samples x 3 categories).
 Cleans up all seeded products and generated outfits at end.
 """
 
@@ -43,125 +50,73 @@ logging.basicConfig(
 logger = logging.getLogger("collage_quality")
 
 
-# Curated sets of product-shaped dicts with stable Unsplash URLs.
-# Bypasses SerpAPI flakiness — still exercises the FULL pipeline:
-# cache_mart_results → FashionCLIP embed → Gemini tag → rembg polish.
-# URLs intentionally mix flat-lay and on-model shots to test u2net_cloth_seg
-# across both cases.
-PRODUCT_SETS = [
-    # Set 1: casual — mix of on-model and flat-lay
+# Each sample set is 3 live Mart queries — one per category. We pull real
+# Google Shopping results (with real affiliate/product URLs) so the test
+# reflects the distribution of photos production will actually see.
+# Queries biased toward studio / white-background / hanger shots to
+# stack the odds toward single-garment photos; the tagger's
+# single_garment gate filters any stack/collection/lifestyle that slips
+# through.
+QUERY_SETS = [
     (
         "01_casual_mixed",
         [
-            {
-                "title": "Men's White Crewneck T-Shirt",
-                "brand": "Uniqlo",
-                "price": "$19.90",
-                "source": "Uniqlo",
-                "image_url": "https://images.unsplash.com/photo-1583743814966-8936f5b7be1a?w=500",
-                "product_url": "https://example.test/buy/white-tee-1",
-                "product_id": "test_01_top",
-                "_category": "top",
-            },
-            {
-                "title": "Men's Dark Indigo Jeans",
-                "brand": "Levi's",
-                "price": "$79.00",
-                "source": "Levi's",
-                "image_url": "https://images.unsplash.com/photo-1542272604-787c3835535d?w=500",
-                "product_url": "https://example.test/buy/jeans-1",
-                "product_id": "test_01_pants",
-                "_category": "pants",
-            },
-            {
-                "title": "Men's White Leather Sneakers",
-                "brand": "Common Projects",
-                "price": "$420.00",
-                "source": "Common Projects",
-                "image_url": "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=500",
-                "product_url": "https://example.test/buy/sneakers-1",
-                "product_id": "test_01_shoes",
-                "_category": "shoes",
-            },
+            ("top", "men white crewneck t-shirt product photo"),
+            ("pants", "men dark indigo slim jeans front view"),
+            ("shoes", "men white leather sneakers studio shot"),
         ],
     ),
-    # Set 2: elevated
     (
         "02_elevated",
         [
-            {
-                "title": "Men's Oxford Button Down Shirt",
-                "brand": "J.Crew",
-                "price": "$89.50",
-                "source": "J.Crew",
-                "image_url": "https://images.unsplash.com/photo-1596755094514-f87e34085b2c?w=500",
-                "product_url": "https://example.test/buy/oxford-1",
-                "product_id": "test_02_top",
-                "_category": "top",
-            },
-            {
-                "title": "Men's Khaki Chinos",
-                "brand": "Dockers",
-                "price": "$58.00",
-                "source": "Dockers",
-                "image_url": "https://images.unsplash.com/photo-1473966968600-fa801b869a1a?w=500",
-                "product_url": "https://example.test/buy/chinos-1",
-                "product_id": "test_02_pants",
-                "_category": "pants",
-            },
-            {
-                "title": "Men's Brown Leather Loafers",
-                "brand": "Cole Haan",
-                "price": "$180.00",
-                "source": "Cole Haan",
-                "image_url": "https://images.unsplash.com/photo-1533867617858-e7b97e060509?w=500",
-                "product_url": "https://example.test/buy/loafers-1",
-                "product_id": "test_02_shoes",
-                "_category": "shoes",
-            },
+            ("top", "men oxford button down shirt hanger"),
+            ("pants", "men khaki chinos front view product"),
+            ("shoes", "men brown leather loafers studio photo"),
         ],
     ),
-    # Set 3: sportier
     (
         "03_sporty",
         [
-            {
-                "title": "Men's Black Hoodie",
-                "brand": "Nike",
-                "price": "$65.00",
-                "source": "Nike",
-                "image_url": "https://images.unsplash.com/photo-1556821840-3a63f95609a7?w=500",
-                "product_url": "https://example.test/buy/hoodie-1",
-                "product_id": "test_03_top",
-                "_category": "top",
-            },
-            {
-                "title": "Men's Black Joggers",
-                "brand": "Adidas",
-                "price": "$55.00",
-                "source": "Adidas",
-                "image_url": "https://images.unsplash.com/photo-1552902019-ebcd97aa9aa0?w=500",
-                "product_url": "https://example.test/buy/joggers-1",
-                "product_id": "test_03_pants",
-                "_category": "pants",
-            },
-            {
-                "title": "Men's Running Shoes",
-                "brand": "Nike",
-                "price": "$120.00",
-                "source": "Nike",
-                "image_url": "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=500",
-                "product_url": "https://example.test/buy/runners-1",
-                "product_id": "test_03_shoes",
-                "_category": "shoes",
-            },
+            ("top", "men black hoodie plain front product"),
+            ("pants", "men black joggers front view product"),
+            ("shoes", "men black running shoes side view"),
         ],
     ),
 ]
 
 
-async def seed_and_render(label: str, products: list[dict], user_id: str) -> str | None:
-    """Seed mart-shaped dicts → cache pipeline (embed + tag + polish) → outfit → collage."""
+def _fetch_mart_candidates(category: str, query: str, n: int = 8, retries: int = 3) -> list[dict]:
+    """
+    Return up to N real Mart candidates for this query. The caller cycles
+    through them until one passes the tagger's single_garment gate. This
+    mirrors what inspo generation itself will need to do — Mart returns a
+    mix of stacked-collection and single-garment photos, and we want the
+    first photo that's usable, not literally the first result.
+
+    SearchService uses a 3s SerpAPI timeout (fast-path UX). On timeout it
+    quietly returns mock placeholder data; we detect that and retry.
+    """
+    from services.mart.search_service import SearchService
+
+    svc = SearchService()
+    for attempt in range(retries):
+        results = svc.search_products(query=query, max_results=n)
+        real = []
+        for r in results:
+            img = r.get("image_url", "")
+            url = r.get("product_url", "")
+            if img and url and "placeholder.com" not in img and "example.com" not in url:
+                r["_category"] = category
+                real.append(r)
+        if real:
+            return real
+        logger.info(f"  attempt {attempt + 1}/{retries} got only mock/empty for '{query}', retrying...")
+    logger.warning(f"  no usable Mart candidates for '{query}' after {retries} attempts")
+    return []
+
+
+async def seed_and_render(label: str, queries: list[tuple[str, str]], user_id: str) -> str | None:
+    """Live Mart fetch -> cache pipeline (embed + tag-gated + polish) -> outfit -> collage."""
     from services.mart_cache.pipeline import cache_mart_results
     from services.outfit_candidates import discover_candidates, select_outfits
     from services.outfit_candidates.collage_render import render_inspo_collage
@@ -170,12 +125,28 @@ async def seed_and_render(label: str, products: list[dict], user_id: str) -> str
     db = ClosetDatabase()
     logger.info(f"\n=== {label} ===")
 
-    # Cache all products with their category hints (one product per call so
-    # each gets the right category_hint)
-    for product in products:
-        cat = product.pop("_category", None)
-        summary = await cache_mart_results([product], db, category_hint=cat, embed=True, tag=True, polish=True)
-        logger.info(f"  cached '{product['title'][:40]}' ({cat}): {summary}")
+    # For each (category, query) pair, pull N Mart candidates and cache them
+    # one at a time until one passes the single_garment gate. Caps at N so a
+    # category with all-bad photos doesn't burn through the whole result set.
+    for cat, query in queries:
+        candidates = _fetch_mart_candidates(cat, query)
+        for product in candidates:
+            product.pop("_category", None)
+            summary = await cache_mart_results(
+                [product], db, category_hint=cat, embed=True, tag=True, polish=True
+            )
+            if summary["inserted"] >= 1:
+                logger.info(
+                    f"  '{query}' -> '{product.get('title', '')[:50]}' ({cat}): "
+                    f"accepted (after {summary['rejected_multi']} rejects)"
+                )
+                break
+            if summary["rejected_multi"]:
+                logger.info(
+                    f"  '{product.get('title', '')[:50]}' rejected (multi-garment), trying next"
+                )
+        else:
+            logger.warning(f"  NO single-garment photo found for {cat} ('{query}')")
 
     # Discover + build outfit
     candidates = discover_candidates(db, user_id=user_id, limit=20)
@@ -236,8 +207,8 @@ async def main(samples: int):
     logger.info(f"using user {user_id[:8]}...")
 
     try:
-        for label, product_set in PRODUCT_SETS[:samples]:
-            await seed_and_render(label, product_set, user_id)
+        for label, query_list in QUERY_SETS[:samples]:
+            await seed_and_render(label, query_list, user_id)
     finally:
         cleanup_recent()
 

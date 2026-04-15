@@ -125,17 +125,14 @@ def _mart_to_product_fields(
     }
 
 
-async def _tag_and_update(db: ClosetDatabase, product_id: str, image_url: str, title: str) -> bool:
-    """
-    Run Gemini Vision tagger on a product, then UPDATE its attributes.
-    Returns True on success. Caller treats failure as non-fatal.
-    """
+async def _tag_product(image_url: str, title: str) -> dict:
+    """Thin wrapper so callers can read the tagger result before commit."""
     from services.product_library.tagger import tag_product_image
 
-    attrs = await tag_product_image(image_url, title=title)
-    if not attrs:
-        return False
+    return await tag_product_image(image_url, title=title)
 
+
+def _persist_attributes(db: ClosetDatabase, product_id: str, attrs: dict) -> None:
     import psycopg2.extras
 
     with db.get_connection() as conn:
@@ -144,7 +141,6 @@ async def _tag_and_update(db: ClosetDatabase, product_id: str, image_url: str, t
             "UPDATE product_library SET attributes = %s WHERE id = %s",
             (psycopg2.extras.Json(attrs), product_id),
         )
-    return True
 
 
 async def _polish_and_update(db: ClosetDatabase, product_id: str, image_url: str, category: str | None = None) -> bool:
@@ -203,7 +199,11 @@ async def cache_mart_results(
         tag: if False, skip Gemini Vision attribute tagging (test / cost-control).
         polish: if False, skip rembg background removal (test / cost-control).
 
-    Returns: {"inserted", "bumped", "skipped", "failed", "tagged", "polished"}.
+    Returns: {"inserted", "bumped", "skipped", "failed", "tagged", "polished",
+              "rejected_multi"}.
+    rejected_multi counts products dropped because the tagger flagged the
+    photo as containing multiple garments / a collection / a lifestyle scene.
+    Those photos render badly in inspo collages.
     """
     inserted = 0
     bumped = 0
@@ -211,6 +211,7 @@ async def cache_mart_results(
     failed = 0
     tagged = 0
     polished = 0
+    rejected_multi = 0
 
     for result in mart_results:
         affiliate_url = result.get("product_url", "").strip()
@@ -227,6 +228,20 @@ async def cache_mart_results(
                 bump_last_seen(db, existing["id"])
                 bumped += 1
                 continue
+
+            # Tag FIRST so we can reject multi-garment / collection photos
+            # before paying the embed + insert + polish cost. Stack-of-jeans
+            # and collection-grid photos render terribly in inspo collages
+            # (they look like product catalog screenshots, not styled outfits).
+            attrs: dict = {}
+            if tag:
+                attrs = await _tag_product(image_url, result.get("title", ""))
+                if attrs.get("single_garment") is False:
+                    rejected_multi += 1
+                    logger.info(
+                        f"rejected multi-garment photo: {result.get('title', '')[:60]}"
+                    )
+                    continue
 
             # New product — embed + insert
             image_embedding = None
@@ -246,14 +261,10 @@ async def cache_mart_results(
             inserted += 1
             new_pid = result_dict["product_id"]
 
-            # Best-effort attribute tagging via Gemini Vision. The product is
-            # already useful (embedded + indexed) without attributes — tagging
-            # failure just means inspo discovery filters won't match this item
-            # until the attributes get backfilled later.
-            if tag:
-                ok = await _tag_and_update(db, new_pid, image_url, result.get("title", ""))
-                if ok:
-                    tagged += 1
+            # Persist the attributes we already have from the pre-check.
+            if attrs:
+                _persist_attributes(db, new_pid, attrs)
+                tagged += 1
 
             # Best-effort background removal via rembg. Failure just means the
             # collage renderer falls back to the original (with-bg) image URL
@@ -271,8 +282,9 @@ async def cache_mart_results(
             )
 
     logger.info(
-        f"mart cache: inserted={inserted} bumped={bumped} "
-        f"skipped={skipped} failed={failed} tagged={tagged} polished={polished}"
+        f"mart cache: inserted={inserted} bumped={bumped} skipped={skipped} "
+        f"failed={failed} tagged={tagged} polished={polished} "
+        f"rejected_multi={rejected_multi}"
     )
     return {
         "inserted": inserted,
@@ -281,4 +293,5 @@ async def cache_mart_results(
         "failed": failed,
         "tagged": tagged,
         "polished": polished,
+        "rejected_multi": rejected_multi,
     }

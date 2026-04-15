@@ -70,6 +70,7 @@ TAGGER_PROMPT = f"""You are a fashion attribute extractor. Look at this product 
 Return EXACTLY ONE valid JSON object with these fields. NOTHING ELSE.
 
 {{
+  "single_garment": "true if the photo shows ONE wearable garment (on white, on hanger, flat-lay, or worn by a single model). false if it shows multiple stacked/folded items, a collection grid, a lifestyle scene with several pieces visible, or no garment at all",
   "aesthetic": "one of: {", ".join(ALLOWED_AESTHETICS)}",
   "colors": ["primary garment colors, e.g. 'navy', 'white', 'olive'"],
   "vibe": ["1-3 of: {", ".join(ALLOWED_VIBES)}"],
@@ -82,9 +83,11 @@ Return EXACTLY ONE valid JSON object with these fields. NOTHING ELSE.
 CRITICAL:
 - JSON only. No markdown fences. No commentary.
 - Use lowercase strings.
+- single_garment is the FIRST gate — be strict. A stack of 3 folded jeans = false.
+  Two pairs of shoes side-by-side = false. One shirt on a hanger = true.
 - For colors: 1-3 most prominent colors visible on the garment itself (ignore background).
 - For aesthetic: pick the SINGLE best fit.
-- If you genuinely cannot determine a field, omit it from the output."""
+- If you genuinely cannot determine a field (other than single_garment), omit it."""
 
 
 def _extract_first_json_object(text: str) -> str:
@@ -122,6 +125,12 @@ def _extract_first_json_object(text: str) -> str:
 def _validate_and_clean(attrs: dict) -> dict:
     """Coerce LLM output into our schema. Drop fields that don't fit the taxonomy."""
     cleaned: dict = {}
+
+    sg = attrs.get("single_garment")
+    if isinstance(sg, bool):
+        cleaned["single_garment"] = sg
+    elif isinstance(sg, str):
+        cleaned["single_garment"] = sg.strip().lower() in ("true", "yes", "1")
 
     aesthetic = (attrs.get("aesthetic") or "").lower().strip()
     if aesthetic in ALLOWED_AESTHETICS:
