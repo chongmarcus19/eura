@@ -151,6 +151,9 @@ class MiraController(
 
         # Tier 1 memory cache (populated in Phase 3)
         self._tier1_memory: dict | None = None
+        # Tier 2 recalls — populated per-turn when the user references a past
+        # session. Reset every turn. Empty list means no recall this turn.
+        self._tier2_recalls: list = []
 
         session_preview = self.state.session_id[:8] if self.state.session_id else "unknown"
         logger.info(f"Initialized MiraController for user {user_id[:8]}... session {session_preview}...")
@@ -321,6 +324,14 @@ class MiraController(
         _req_perf_start = time.monotonic()
         try:
             async with async_timeout.timeout(90):
+                # 0. Tier 2 episodic recall — if the turn references a past
+                # session ("that interview outfit", "last time"), fire a
+                # pgvector lookup in parallel so retrieved memories are
+                # available by the time the handler needs them. The helper
+                # sets self._tier2_recalls for the current turn.
+                self._tier2_recalls = []
+                tier2_task = asyncio.create_task(self._retrieve_tier2_if_triggered(user_input))
+
                 # 1. Classify intents (pass flow context for better understanding)
                 with PerfTimer("intent_classification", user_id=self.user_id):
                     # Build a flat in-session snapshot for the classifier that
@@ -382,6 +393,16 @@ class MiraController(
                     "fsm_state": self.fsm.state.value if self.fsm else "idle",
                     "cv_context": cv_context,
                 }  # Pass data between handlers
+
+                # Wait for the Tier 2 recall (fired at step 0) so coaching
+                # context can surface retrieved memories to the handlers.
+                # Bounded timeout — we'd rather produce a response without
+                # the memory than block the whole turn on a slow DB query.
+                try:
+                    self._tier2_recalls = await asyncio.wait_for(tier2_task, timeout=2.0)
+                except (asyncio.TimeoutError, Exception) as e:
+                    logger.warning(f"Tier 2 retrieval dropped: {e}")
+                    self._tier2_recalls = []
 
                 for intent_data in intents:
                     try:
@@ -495,6 +516,42 @@ class MiraController(
             except Exception as e:
                 logger.warning(f"Tier 1 memory load failed (non-fatal): {e}")
                 self._tier1_memory = {}
+
+    async def _retrieve_tier2_if_triggered(self, user_input: str) -> list:
+        """Detects episodic-recall phrasing and, if present, fires a pgvector
+        query against distilled_sessions. Returns 0-3 dicts.
+
+        Non-blocking from the caller's perspective: caller schedules this as
+        a task and awaits it with a bounded timeout. Failure is swallowed —
+        we'd rather answer without the memory than not answer at all.
+        """
+        try:
+            from services.memory.tier2_triggers import detect_tier2_trigger
+            from services.memory.session_memory import retrieve_tier2_memory
+
+            trigger = detect_tier2_trigger(user_input)
+            if not trigger:
+                return []
+
+            # Short trigger strings ("that interview", "Sarah's wedding") embed
+            # weakly against full session summaries. Use the trigger to gate
+            # retrieval, but embed the full user turn for a richer semantic
+            # match. Falls back to trigger alone if input was somehow empty.
+            embed_query = user_input.strip() if len(user_input.strip()) > len(trigger) else trigger
+
+            logger.info(f"Tier 2 trigger fired: {trigger[:80]!r}")
+            memories = await retrieve_tier2_memory(
+                trigger=embed_query,
+                user_id=self.user_id,
+                db=self.db,
+                openai_client=self.llm_client,
+            )
+            if memories:
+                logger.info(f"Tier 2 recalled {len(memories)} session(s) for trigger {trigger[:40]!r}")
+            return memories
+        except Exception as e:
+            logger.warning(f"Tier 2 retrieval failed (non-fatal): {e}")
+            return []
 
     def _trigger_distillation(self):
         """Fire-and-forget session distillation. Called on session end/timeout."""
@@ -655,6 +712,9 @@ class MiraController(
             "escalation_declined": list(self.fsm.escalation_declined) if self.fsm else [],
             "current_state": self.fsm.state.value if self.fsm else "idle",
             "context_gaps": "None — you know enough for now",
+            # Tier 2 recalls — 0-3 distilled past sessions that the current
+            # turn referenced via episodic recall phrasing.
+            "recalled_sessions": getattr(self, "_tier2_recalls", []),
             "transcript": user_input,
         }
 

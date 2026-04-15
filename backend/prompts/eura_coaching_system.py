@@ -334,6 +334,41 @@ def build_coaching_prompt(context: dict) -> str:
     else:
         last_session_str = "First session"
 
+    # Tier 2 recalls — surfaced only when the user's turn triggered episodic
+    # retrieval. Empty in most turns; when populated, these are PAST sessions
+    # the user is referencing ("that interview outfit", "last time").
+    recalled = context.get("recalled_sessions") or []
+    if recalled:
+        recall_lines = []
+        for r in recalled[:3]:
+            if not isinstance(r, dict):
+                continue
+            occ = r.get("occasion") or "unknown occasion"
+            items = r.get("items_worn") or []
+            if isinstance(items, str):
+                items = [items]
+            elif not isinstance(items, list):
+                items = []
+            items_str = ", ".join(str(i) for i in items[:4]) or "items unclear"
+            outcome = r.get("outcome") or "unknown outcome"
+            sim = r.get("similarity") or 0
+            recall_lines.append(
+                f"  • {occ} — wore: {items_str}. Outcome: {outcome}. "
+                f"(similarity={sim:.2f})"
+            )
+        recalled_str = (
+            "The user just referenced a past session. Matching recall(s):\n"
+            + "\n".join(recall_lines)
+            + "\n  INSTRUCTIONS: Use the ITEMS_WORN from the recall EXACTLY as "
+            "given above — do NOT substitute items from the wardrobe knowledge "
+            "block, do NOT invent generic descriptions. If the user is asking "
+            "what they wore, name the exact items_worn from the top recall. "
+            "If similarity is below 0.6 or the occasion doesn't match, say "
+            "you're not sure and ask — don't guess."
+        )
+    else:
+        recalled_str = "None — this turn did not reference a past session."
+
     return f"""{EURA_COACHING_PROMPT}
 
 ---
@@ -366,6 +401,7 @@ Open questions: {context.get('open_questions', [])}
 Wardrobe knowledge: {wardrobe_str}
 
 Last session summary: {last_session_str}
+Episodic recall (Tier 2): {recalled_str}
 Taste ledger: {context.get('taste_ledger') or 'empty'}
 
 Escalation offered this session: {escalation_offered}

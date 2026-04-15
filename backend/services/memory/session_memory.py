@@ -139,7 +139,14 @@ async def retrieve_tier2_memory(trigger: str, user_id: str, db, openai_client) -
                 return cursor.fetchall()
 
         results = await asyncio.to_thread(_sync_retrieve)
-        return [dict(r) for r in results if r.get("similarity", 0) > 0.75]
+        # Threshold tuning notes:
+        # - 0.75 was too strict for keyword queries like "that interview" —
+        #   embedding a 2-word phrase against a full-session summary rarely
+        #   clears 0.75 even for exact-topic matches.
+        # - 0.5 surfaces exact-topic matches while still filtering out
+        #   unrelated past sessions. False-positive cost is low: the coaching
+        #   prompt says "if weak match, ask a clarifier instead of guessing."
+        return [dict(r) for r in results if r.get("similarity", 0) > 0.5]
     except Exception as e:
         logger.error(f"Tier 2 retrieval failed: {e}")
         return []

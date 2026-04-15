@@ -465,6 +465,7 @@ IMPORTANT for find_complementary:
 IMPORTANT (general):
 - If user asks "how do I look", "what do you think", "does this work" -> analyze_outfit (general feedback)
 - If user says "rate my outfit", "give me a score", "rate this" -> rate_outfit (explicit numerical rating)
+- PAST-SESSION RECALL: If the user asks what they wore / what Eura picked / what they did for a past occasion — "what did I wear for that interview", "what about Sarah's wedding", "what did we pick last time", "remember the fit for X", "what did I do for the date last week" — this is a RECALL of a past session, not a schedule query. Route to fashion_question. The coaching prompt receives Tier 2 recalls automatically, so the handler will have the past outfit in context. Do NOT route to check_schedule — that returns calendar state, which is different from wardrobe memory.
 - CAMERA-ON COACHING CONTINUATIONS (when LIVE COACHING CONTEXT appears above and the FSM state is coaching_*):
   * "should I swap [anything/the X]?", "would different [shoes/pants/etc] help?", "what about the [X]?", "change the [X]" -> suggest_improvements (the user is wearing the outfit Eura can see — this is an improvement request on what they have on, NOT reject_item on a generated outfit)
   * "more put-together", "a bit more polished", "cleaner", "tighter" (as a reaction to coaching) -> suggest_improvements (NOT generate_outfit — the user wants to improve what they're wearing)

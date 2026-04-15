@@ -172,6 +172,15 @@ SCENARIOS: dict[str, dict] = {
             "what would help",
         ],
     },
+    "convo_tier2_recall": {
+        "description": "Multi-turn: user references past sessions. Tests Tier 2 episodic retrieval.",
+        "turns": [
+            "what did I wear for that interview again",
+            "oh yeah, what about Sarah's wedding — what did we pick for that?",
+            "I have another date tomorrow — what did I do last time?",
+            "just put together what I wore to the interview then",
+        ],
+    },
 }
 
 
