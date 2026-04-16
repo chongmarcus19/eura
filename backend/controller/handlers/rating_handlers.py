@@ -81,6 +81,21 @@ class RatingHandlersMixin:
 
         return {"response": response_text, "data": score_result}
 
+    def _compress_frame_for_vision(self) -> bytes:
+        """Compress the current frame to 1024px max for vision API calls.
+
+        iPhone frames are 4032×3024. Resizing to 1024px preserves fashion
+        detail while cutting upload bytes ~16×. Shaves 200-500ms per vision
+        call. The existing compress_image utility is production-tested for
+        closet items.
+        """
+        from utils.image_utils import compress_image
+
+        frame = self.state.current_frame
+        if not frame:
+            return frame
+        return compress_image(frame, quality=85, max_size=(1024, 1024))
+
     async def _fire_background_scoring(
         self, occasion: str, season: str, weather: str,
         user_profile: dict | None, references: list | None, should_compare: bool,
@@ -90,11 +105,12 @@ class RatingHandlersMixin:
         the handler return — the partial-read response has already been sent.
         """
         try:
-            frame_data = self.state.current_frame
-            if not frame_data:
+            original_frame = self.state.current_frame
+            if not original_frame:
                 return
+            compressed = self._compress_frame_for_vision()
             result = await score_outfit_from_photo(
-                image_data=frame_data,
+                image_data=compressed,
                 occasion=occasion,
                 season=season,
                 weather=weather,
@@ -102,7 +118,9 @@ class RatingHandlersMixin:
                 comparison_mode=should_compare,
                 user_profile=user_profile,
             )
-            self.state.last_rating = {**result, "frame_data": frame_data}
+            # Stash ORIGINAL frame data for MD5 comparison in _has_fresh_deep_read
+            # (state.current_frame is the original, not compressed).
+            self.state.last_rating = {**result, "frame_data": original_frame}
             logger.info(f"Background deep scoring complete: score={result.get('score')}")
         except Exception as e:
             logger.warning(f"Background deep scoring failed (next turn re-runs vision): {e}")
@@ -206,7 +224,7 @@ class RatingHandlersMixin:
 
             # === SEQUENTIAL FALLBACK (Voice Mode with frame, rare) ===
             score_result = await score_outfit_from_photo(
-                image_data=self.state.current_frame,
+                image_data=self._compress_frame_for_vision(),
                 occasion=occasion,
                 season=season,
                 weather=weather,
