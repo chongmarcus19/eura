@@ -38,16 +38,38 @@ class RatingHandlersMixin:
         """
         return await self._rate_or_analyze_outfit(params, user_input, analysis_mode=False)
 
+    def _frame_hash(self, frame_data: bytes | None = None) -> str | None:
+        """MD5 of frame bytes for cache keying."""
+        data = frame_data or self.state.current_frame
+        return hashlib.md5(data).hexdigest() if data else None
+
     def _has_fresh_deep_read(self) -> bool:
-        """Check if a stashed deep-scoring result from the parallel
-        architecture matches the current frame. Frame-hash match + populated."""
-        lr = self.state.last_rating
-        if not lr or not lr.get("frame_data") or not self.state.current_frame:
+        """Check if a stashed deep-scoring result (from parallel architecture
+        or vision cache) matches the current frame."""
+        import time
+
+        fh = self._frame_hash()
+        if not fh:
             return False
-        return (
-            hashlib.md5(lr["frame_data"]).hexdigest()
-            == hashlib.md5(self.state.current_frame).hexdigest()
-        )
+
+        # Primary path: state.last_rating populated by background scoring
+        lr = self.state.last_rating
+        if lr and lr.get("frame_data"):
+            if self._frame_hash(lr["frame_data"]) == fh:
+                return True
+
+        # Secondary path: vision_cache on MiraController (covers edge cases
+        # where last_rating was cleared or a different handler path ran)
+        vc = getattr(self, "_vision_cache", {})
+        if fh in vc:
+            ts, cached_result = vc[fh]
+            if time.monotonic() - ts < 30:  # 30s TTL
+                self.state.last_rating = {**cached_result, "frame_data": self.state.current_frame}
+                return True
+            else:
+                del vc[fh]  # expired
+
+        return False
 
     async def _narrate_from_stashed_rating(
         self, user_input: str, analysis_mode: bool, params: dict | None = None
@@ -118,9 +140,15 @@ class RatingHandlersMixin:
                 comparison_mode=should_compare,
                 user_profile=user_profile,
             )
+            import time
+
             # Stash ORIGINAL frame data for MD5 comparison in _has_fresh_deep_read
             # (state.current_frame is the original, not compressed).
             self.state.last_rating = {**result, "frame_data": original_frame}
+            # Also write to the vision_cache for secondary cache path
+            fh = self._frame_hash(original_frame)
+            if fh and hasattr(self, "_vision_cache"):
+                self._vision_cache[fh] = (time.monotonic(), result)
             logger.info(f"Background deep scoring complete: score={result.get('score')}")
         except Exception as e:
             logger.warning(f"Background deep scoring failed (next turn re-runs vision): {e}")
@@ -266,6 +294,12 @@ class RatingHandlersMixin:
             )
 
             self.state.last_rating = {**score_result, "frame_data": self.state.current_frame}
+            # Also populate vision cache for cross-handler coverage
+            import time
+
+            fh = self._frame_hash()
+            if fh and hasattr(self, "_vision_cache"):
+                self._vision_cache[fh] = (time.monotonic(), score_result)
             self.state.set_flow(ConversationFlow.RATING)
             logger.info(f"Set conversation flow to RATING{' (via analysis)' if analysis_mode else ''}")
 

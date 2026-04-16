@@ -154,6 +154,15 @@ class MiraController(
         # Tier 2 recalls — populated per-turn when the user references a past
         # session. Reset every turn. Empty list means no recall this turn.
         self._tier2_recalls: list = []
+        # Vision result cache — keyed on frame MD5, 30s TTL. Prevents
+        # re-running the 5-7s gpt-4o vision call when multiple turns ask
+        # about the same frame (e.g. "how does this look" → "what would you
+        # change?" → "what about the shoes?"). The main cache path is via
+        # state.last_rating (populated by the parallel architecture's
+        # background scoring). This is a secondary cache that covers edge
+        # cases where last_rating gets cleared or a different handler path
+        # runs. Shape: {frame_md5: (timestamp, score_result_dict)}
+        self._vision_cache: dict[str, tuple[float, dict]] = {}
         # Tier 2 attempted flag — tracks whether retrieval FIRED this turn
         # (even if it returned no results). Lets the coaching prompt
         # distinguish "didn't try" from "tried and empty" — critical for
