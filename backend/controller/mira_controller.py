@@ -301,10 +301,89 @@ class MiraController(
         Set the current camera frame for analysis.
         Called by voice agent when processing video frames.
 
+        Also fires pre-emptive vision scoring if camera is active and no
+        recent scoring exists for this frame. The user hasn't spoken yet —
+        by the time they do, the scoring result may already be stashed on
+        state.last_rating, making Turn 1 a narration-only response (~1s).
+
         Args:
             frame_bytes: JPEG/PNG encoded image bytes
         """
         self.state.set_frame(frame_bytes)
+        if self.camera_active:
+            self._pre_score_frame()
+
+    def _pre_score_frame(self):
+        """Fire background outfit scoring speculatively — before user speaks.
+
+        Triple-debounced to prevent per-frame scoring spam:
+        1. _has_fresh_deep_read() — frame already scored (hash match)
+        2. _pre_score_running — task already in flight
+        3. 30s time cooldown — at most one speculative call per 30s window
+           (reviewer R1: consecutive frames have different bytes even on a
+           static camera, so hash-based debounce alone is insufficient)
+        """
+        import time as _time
+
+        if not self.camera_active or not self.state.current_frame:
+            return
+        # Can't call _has_fresh_deep_read here — it's on the rating mixin.
+        # Check last_rating + frame hash directly.
+        if self.state.last_rating and self.state.last_rating.get("frame_data"):
+            import hashlib
+
+            stashed_hash = hashlib.md5(self.state.last_rating["frame_data"]).hexdigest()
+            current_hash = hashlib.md5(self.state.current_frame).hexdigest()
+            if stashed_hash == current_hash:
+                return
+        if getattr(self, "_pre_score_running", False):
+            return
+        if _time.monotonic() - getattr(self, "_last_pre_score_time", 0) < 30:
+            return
+
+        self._pre_score_running = True
+        occasion = (self.fsm.occasion if self.fsm else None) or "casual"
+
+        async def _run():
+            try:
+                from methods.rating import score_outfit_from_photo
+                from utils.image_utils import compress_image
+
+                frame = self.state.current_frame
+                if not frame:
+                    return
+                compressed = compress_image(frame, quality=85, max_size=(1024, 1024))
+                await self._ensure_user_profile_cached()
+                user_profile = self._get_cached_user_profile()
+                result = await score_outfit_from_photo(
+                    image_data=compressed,
+                    occasion=occasion,
+                    season=self.state.context.get("season", "current"),
+                    weather=self.state.context.get("weather", "mild"),
+                    user_profile=user_profile,
+                )
+                self.state.last_rating = {
+                    **result,
+                    "frame_data": frame,
+                    "_scored_occasion": occasion,
+                }
+                # Write to vision cache too
+                import hashlib
+
+                fh = hashlib.md5(frame).hexdigest()
+                if hasattr(self, "_vision_cache"):
+                    self._vision_cache[fh] = (_time.monotonic(), result)
+                logger.info(f"Pre-emptive scoring complete: score={result.get('score')}, occasion={occasion}")
+            except Exception as e:
+                logger.debug(f"Pre-emptive scoring failed (non-fatal): {e}")
+            finally:
+                self._pre_score_running = False
+                self._last_pre_score_time = _time.monotonic()
+
+        try:
+            asyncio.create_task(_run())
+        except RuntimeError:
+            pass  # No event loop (sync context)
 
     async def process_user_request(
         self, user_input: str, return_full_result: bool = False, cv_context: dict | None = None

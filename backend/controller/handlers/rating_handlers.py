@@ -43,31 +43,52 @@ class RatingHandlersMixin:
         data = frame_data or self.state.current_frame
         return hashlib.md5(data).hexdigest() if data else None
 
-    def _has_fresh_deep_read(self) -> bool:
-        """Check if a stashed deep-scoring result (from parallel architecture
-        or vision cache) matches the current frame."""
+    def _has_fresh_deep_read(self, require_occasion_match: bool = True) -> bool:
+        """Check if a stashed deep-scoring result (from parallel architecture,
+        pre-emptive scoring, or vision cache) matches the current frame AND
+        occasion context.
+
+        require_occasion_match (reviewer R5): when True, verifies that the
+        stashed result's _scored_occasion matches the current FSM occasion.
+        A casual-scored result won't serve an interview request even if the
+        frame hash matches. For TestFlight, uses exact string match; post-
+        TestFlight can upgrade to occasion-class matching.
+        """
         import time
 
         fh = self._frame_hash()
         if not fh:
             return False
 
+        current_occasion = (self.fsm.occasion if self.fsm else None) or "casual"
+
+        def _occasion_matches(result: dict) -> bool:
+            if not require_occasion_match:
+                return True
+            scored = result.get("_scored_occasion")
+            if not scored:
+                return True  # legacy result without occasion tag — accept
+            return scored == current_occasion
+
         # Primary path: state.last_rating populated by background scoring
         lr = self.state.last_rating
         if lr and lr.get("frame_data"):
-            if self._frame_hash(lr["frame_data"]) == fh:
+            if self._frame_hash(lr["frame_data"]) == fh and _occasion_matches(lr):
                 return True
 
-        # Secondary path: vision_cache on MiraController (covers edge cases
-        # where last_rating was cleared or a different handler path ran)
+        # Secondary path: vision_cache on MiraController
         vc = getattr(self, "_vision_cache", {})
         if fh in vc:
             ts, cached_result = vc[fh]
-            if time.monotonic() - ts < 30:  # 30s TTL
-                self.state.last_rating = {**cached_result, "frame_data": self.state.current_frame}
+            if time.monotonic() - ts < 30 and _occasion_matches(cached_result):
+                self.state.last_rating = {
+                    **cached_result,
+                    "frame_data": self.state.current_frame,
+                    "_scored_occasion": cached_result.get("_scored_occasion"),
+                }
                 return True
-            else:
-                del vc[fh]  # expired
+            elif time.monotonic() - ts >= 30:
+                del vc[fh]
 
         return False
 
@@ -86,7 +107,7 @@ class RatingHandlersMixin:
         )
         user_provided_occasion = params.get("occasion") or (self.fsm.occasion if self.fsm else None)
 
-        base_response = format_rating_response(score_result, tier="full", analysis_mode=analysis_mode)
+        base_response = format_rating_response(score_result, tier=3, analysis_mode=analysis_mode)
         response_text = await self._narrate_rating_coaching(
             base_response=base_response,
             score_result=score_result,
@@ -144,7 +165,7 @@ class RatingHandlersMixin:
 
             # Stash ORIGINAL frame data for MD5 comparison in _has_fresh_deep_read
             # (state.current_frame is the original, not compressed).
-            self.state.last_rating = {**result, "frame_data": original_frame}
+            self.state.last_rating = {**result, "frame_data": original_frame, "_scored_occasion": occasion}
             # Also write to the vision_cache for secondary cache path
             fh = self._frame_hash(original_frame)
             if fh and hasattr(self, "_vision_cache"):
@@ -185,20 +206,25 @@ class RatingHandlersMixin:
             return await self._coach_rating_blind(user_input, analysis_mode)
 
         try:
-            # === DEEP-READ CONSUMPTION PATH (reviewer C1) ===
-            # If the parallel architecture's background scoring already
-            # completed and matches the current frame, skip vision entirely.
-            # This is what makes Turn 2 instant (~1-2s narration only).
-            if self._has_fresh_deep_read():
-                logger.info("Deep-read cache hit — narrating from stashed last_rating")
-                return await self._narrate_from_stashed_rating(
-                    user_input, analysis_mode, params
-                )
-
-            # === OCCASION RESOLUTION ===
+            # === OCCASION RESOLUTION (must run BEFORE deep-read check) ===
             params_occasion = params.get("occasion")
             fsm_occasion = self.fsm.occasion if self.fsm else None
             user_provided_occasion = params_occasion or fsm_occasion
+
+            # === DEEP-READ CONSUMPTION PATH (reviewer C1 + R4) ===
+            # If the parallel/pre-emptive architecture's background scoring
+            # already completed and matches the current frame + occasion,
+            # skip vision entirely. Makes follow-up turns instant (~1-2s).
+            #
+            # R4: ONLY consume when occasion is user-provided. Pre-scores
+            # with occasion="casual" (the default) should NOT serve
+            # occasion-unknown cases — those need the partial-read flow
+            # to ask the user first. This prevents wrong-occasion advice.
+            if user_provided_occasion and self._has_fresh_deep_read():
+                logger.info("Deep-read cache hit (occasion known) — narrating from stashed last_rating")
+                return await self._narrate_from_stashed_rating(
+                    user_input, analysis_mode, params
+                )
             occasion = user_provided_occasion or self.state.context.get("occasion", "casual")
             if self.fsm is not None and not self.fsm.occasion and user_provided_occasion:
                 self.fsm.occasion = occasion
@@ -293,7 +319,7 @@ class RatingHandlersMixin:
                 occasion_known=occasion_known,
             )
 
-            self.state.last_rating = {**score_result, "frame_data": self.state.current_frame}
+            self.state.last_rating = {**score_result, "frame_data": self.state.current_frame, "_scored_occasion": occasion}
             # Also populate vision cache for cross-handler coverage
             import time
 
