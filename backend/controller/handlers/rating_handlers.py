@@ -219,6 +219,7 @@ class RatingHandlersMixin:
                 images=[self.state.current_frame],
                 max_tokens=60,
                 temperature=0.3,
+                detail="low",
             )
             piece_summary = (
                 id_result.get("response", "") if isinstance(id_result, dict) else str(id_result)
