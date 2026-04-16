@@ -77,10 +77,14 @@ interface UseEuraSidecarReturn {
   sendAddToContext: (imageBytes: Uint8Array) => void;
 }
 
-// Derive sidecar WebSocket URL from API base URL
-function getSidecarUrl(sessionId: string): string {
+// Derive sidecar WebSocket URL from API base URL.
+// Includes JWT token as query param so the sidecar can resolve user_id
+// and MiraController loads the right closet/memory/profile.
+async function getSidecarUrl(sessionId: string): Promise<string> {
   const base = API_BASE_URL.replace(/^http/, "ws");
-  return `${base}/ws/${sessionId}`;
+  const token = await ensureValidToken();
+  const url = `${base}/ws/${sessionId}`;
+  return token ? `${url}?token=${encodeURIComponent(token)}` : url;
 }
 
 const BINARY_CAMERA_FRAME = 0x01;
@@ -288,13 +292,13 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
   }, []);
 
   const connectSidecar = useCallback(
-    (sessionId: string) => {
+    async (sessionId: string) => {
       if (wsRef.current) {
         wsRef.current.close();
       }
 
-      const url = getSidecarUrl(sessionId);
-      console.log(`[Sidecar] Connecting to ${url}`);
+      const url = await getSidecarUrl(sessionId);
+      console.log(`[Sidecar] Connecting to ${url.split("?")[0]}`);
 
       const ws = new WebSocket(url);
       ws.onopen = () => {

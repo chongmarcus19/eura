@@ -135,9 +135,15 @@ def _attach_controller_to_session(session_id: str) -> MiraController:
     """
     session = sessions.get_or_create(session_id)
     if session.controller is None:
-        # TODO: resolve user_id from auth token — hardcoded for sandbox.
+        # user_id is resolved from the JWT token sent by the frontend when
+        # the sidecar WebSocket connects. If the sidecar hasn't connected yet
+        # (or no token was sent), fall back to a dev-only placeholder.
         if not session.user_id:
-            session.user_id = "test-user"
+            session.user_id = os.getenv("DEV_USER_ID", "test-user")
+            logger.warning(
+                f"[{session_id}] No authenticated user_id — using fallback '{session.user_id}'. "
+                f"Set DEV_USER_ID env var or ensure the frontend sends a JWT token via the sidecar."
+            )
         controller = MiraController(user_id=session.user_id, session_id=session_id, modality="voice")
         controller.init_fsm()
         session.controller = controller

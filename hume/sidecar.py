@@ -330,13 +330,27 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     The iOS app connects here with a session_id that matches the Hume EVI
     session. This allows the CLM handler to push outfit data to the right client.
 
-    URL: ws://host:port/ws/{session_id}
+    URL: ws://host:port/ws/{session_id}?token={jwt}
     """
     await websocket.accept()
     session = sessions.get_or_create(session_id)
     session.websocket = websocket
 
-    logger.info(f"[{session_id}] WebSocket connected")
+    # Resolve user_id from JWT token (sent as query param by the frontend).
+    # MiraController needs a real user_id to load the correct closet, memory,
+    # and profile. Without this, everything runs under "test-user".
+    token = websocket.query_params.get("token")
+    if token and not session.user_id:
+        try:
+            from api.auth import decode_token
+
+            payload = decode_token(token)
+            session.user_id = payload.get("user_id")
+            logger.info(f"[{session_id}] Authenticated user: {session.user_id}")
+        except Exception as e:
+            logger.warning(f"[{session_id}] Token decode failed (continuing as anonymous): {e}")
+
+    logger.info(f"[{session_id}] WebSocket connected (user={session.user_id})")
 
     # Signal that sidecar is ready
     await session.send({"type": "agent_ready"})
