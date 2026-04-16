@@ -3,6 +3,8 @@ Rating handler mixin — outfit analysis and rating.
 Covers photo-based and item-based outfit scoring.
 """
 
+import asyncio
+import hashlib
 import logging
 from datetime import datetime
 
@@ -36,6 +38,75 @@ class RatingHandlersMixin:
         """
         return await self._rate_or_analyze_outfit(params, user_input, analysis_mode=False)
 
+    def _has_fresh_deep_read(self) -> bool:
+        """Check if a stashed deep-scoring result from the parallel
+        architecture matches the current frame. Frame-hash match + populated."""
+        lr = self.state.last_rating
+        if not lr or not lr.get("frame_data") or not self.state.current_frame:
+            return False
+        return (
+            hashlib.md5(lr["frame_data"]).hexdigest()
+            == hashlib.md5(self.state.current_frame).hexdigest()
+        )
+
+    async def _narrate_from_stashed_rating(
+        self, user_input: str, analysis_mode: bool, params: dict | None = None
+    ) -> dict:
+        """Consume a stashed deep-scoring result from state.last_rating —
+        skip vision entirely, just narrate. This is the delivery path for the
+        parallel architecture's background scoring result."""
+        params = params or {}
+        score_result = self.state.last_rating
+        occasion = (
+            params.get("occasion")
+            or (self.fsm.occasion if self.fsm else None)
+            or self.state.context.get("occasion", "casual")
+        )
+        user_provided_occasion = params.get("occasion") or (self.fsm.occasion if self.fsm else None)
+
+        base_response = format_rating_response(score_result, tier="full", analysis_mode=analysis_mode)
+        response_text = await self._narrate_rating_coaching(
+            base_response=base_response,
+            score_result=score_result,
+            user_input=user_input,
+            analysis_mode=analysis_mode,
+            occasion=occasion,
+            occasion_known=bool(user_provided_occasion),
+        )
+        self.state.set_flow(ConversationFlow.RATING)
+        logger.info(f"Narrated from stashed deep-read (parallel hit)")
+
+        if self.modality != "voice":
+            response_text = self._add_proactive_hint(response_text, "rating", score_result)
+
+        return {"response": response_text, "data": score_result}
+
+    async def _fire_background_scoring(
+        self, occasion: str, season: str, weather: str,
+        user_profile: dict | None, references: list | None, should_compare: bool,
+    ) -> None:
+        """Fire the full score_outfit_from_photo in the background and stash
+        the result on state.last_rating when it completes. This task outlives
+        the handler return — the partial-read response has already been sent.
+        """
+        try:
+            frame_data = self.state.current_frame
+            if not frame_data:
+                return
+            result = await score_outfit_from_photo(
+                image_data=frame_data,
+                occasion=occasion,
+                season=season,
+                weather=weather,
+                reference_images=references,
+                comparison_mode=should_compare,
+                user_profile=user_profile,
+            )
+            self.state.last_rating = {**result, "frame_data": frame_data}
+            logger.info(f"Background deep scoring complete: score={result.get('score')}")
+        except Exception as e:
+            logger.warning(f"Background deep scoring failed (next turn re-runs vision): {e}")
+
     async def _rate_or_analyze_outfit(
         self,
         params: dict,
@@ -46,57 +117,61 @@ class RatingHandlersMixin:
 
         analysis_mode=True  → omits explicit "X out of 10" from voice output
         analysis_mode=False → includes numeric score
+
+        Architecture (camera-on path):
+        - Deep-read consumption: if state.last_rating has a stashed result
+          from a previous parallel call AND frame matches, skip vision
+          entirely → narrate from cache (~1-2s).
+        - Parallel partial-read: fire a fast vision ID + full scoring in
+          parallel. Return the partial read in ~2-3s. Full scoring stashes
+          on last_rating in the background for the next turn to consume.
+        - Case A (occasion unknown): partial read asks occasion.
+        - Case B (occasion known): partial read gives warm reaction, no
+          question. Next turn consumes the deep read.
         """
-        # Frame availability check:
-        # - No frame at all: either blind-coach (Voice Mode) or surface the no-frame
-        #   message (Camera Mode — user opted in, needs to know the frame is missing).
-        # - Frame exists but stale: in Camera Mode during active coaching, use it
-        #   anyway. Staleness was designed for auto-capture pipelines; a live
-        #   coaching session with an available frame shouldn't regress to blind
-        #   fallback mid-conversation just because 30s elapsed.
+        # Frame availability check
         if not self.state.current_frame:
             if not self.camera_active:
                 return await self._coach_rating_blind(user_input, analysis_mode)
             return {"response": format_error_response("no_frame"), "data": None}
 
-        # In Voice Mode, still honor staleness — legacy behavior.
         if not self.camera_active and self.state.is_frame_stale():
             return await self._coach_rating_blind(user_input, analysis_mode)
 
         try:
-            # Occasion resolution for the gate — only USER-PROVIDED signals count.
-            # state.context.occasion has a default of "casual" baked in, so
-            # treating it as "known" would never trigger the gate. The gate
-            # fires only when both the intent classifier AND the FSM lack an
-            # occasion the user actually said.
+            # === DEEP-READ CONSUMPTION PATH (reviewer C1) ===
+            # If the parallel architecture's background scoring already
+            # completed and matches the current frame, skip vision entirely.
+            # This is what makes Turn 2 instant (~1-2s narration only).
+            if self._has_fresh_deep_read():
+                logger.info("Deep-read cache hit — narrating from stashed last_rating")
+                return await self._narrate_from_stashed_rating(
+                    user_input, analysis_mode, params
+                )
+
+            # === OCCASION RESOLUTION ===
             params_occasion = params.get("occasion")
             fsm_occasion = self.fsm.occasion if self.fsm else None
             user_provided_occasion = params_occasion or fsm_occasion
-
-            if (
-                self.camera_active
-                and not user_provided_occasion
-                and self.fsm is not None
-                and not self.fsm.in_session_state.get("rating_occasion_asked")
-            ):
-                self.fsm.in_session_state["rating_occasion_asked"] = True
-                logger.info("Camera Mode rating gate: asking occasion before scoring")
-                return await self._ask_rating_occasion_gate(user_input, params, analysis_mode)
-
-            # For scoring, fall back to state.context's "casual" default so the
-            # scorer has something to work with. Mirror onto FSM so follow-up
-            # reads this session use the same context without re-triggering
-            # the gate.
             occasion = user_provided_occasion or self.state.context.get("occasion", "casual")
-            if self.fsm is not None and not self.fsm.occasion:
+            if self.fsm is not None and not self.fsm.occasion and user_provided_occasion:
                 self.fsm.occasion = occasion
 
             season = params.get("season", self.state.context.get("season", "current"))
             weather = params.get("weather", self.state.context.get("weather", "mild"))
 
+            # Profile + aesthetic fingerprint (cached)
+            await self._ensure_user_profile_cached()
+            user_profile = self._get_cached_user_profile()
+            if hasattr(self, "_ensure_tier1_loaded"):
+                await self._ensure_tier1_loaded()
+                tier1 = getattr(self, "_tier1_memory", None) or {}
+                aesthetic = tier1.get("aesthetic_fingerprint") or {}
+                if aesthetic and user_profile is not None:
+                    user_profile = {**user_profile, "style_dna": aesthetic}
+
             # Comparison intent
             should_compare = any(kw in user_input.lower() for kw in RATING_COMPARISON_KEYWORDS)
-
             references = None
             if should_compare and self.state.has_references():
                 references = self.state.get_usable_references("outfit_comparison")
@@ -105,25 +180,31 @@ class RatingHandlersMixin:
                 if not references and analysis_mode:
                     references = self.state.reference_images[:1]
 
-                if references:
-                    logger.info(f"Using {len(references)} reference(s) for {'analysis' if analysis_mode else 'rating'}")
+            # === CAMERA-ACTIVE PARALLEL ARCHITECTURE ===
+            if self.camera_active:
+                # Fire the full scoring in the background NOW — it'll stash
+                # on last_rating when done, even after we return the partial.
+                scoring_task = asyncio.create_task(
+                    self._fire_background_scoring(
+                        occasion, season, weather, user_profile,
+                        references, should_compare,
+                    )
+                )
+                # Track the task so session-end drain catches it
+                if hasattr(self, "_pending_bg_tasks"):
+                    self._pending_bg_tasks.append(scoring_task)
 
-            # Fetch user profile (cached for session)
-            await self._ensure_user_profile_cached()
-            user_profile = self._get_cached_user_profile()
+                if not user_provided_occasion and self.fsm is not None and not self.fsm.in_session_state.get("rating_occasion_asked"):
+                    # === CASE A: OCCASION UNKNOWN — partial read + ask ===
+                    self.fsm.in_session_state["rating_occasion_asked"] = True
+                    logger.info("Parallel Case A: partial read + occasion ask (deep scoring in background)")
+                    return await self._ask_rating_occasion_gate(user_input, params, analysis_mode)
+                else:
+                    # === CASE B: OCCASION KNOWN — warm reaction, no question ===
+                    logger.info("Parallel Case B: warm partial read (deep scoring in background)")
+                    return await self._camera_partial_read_warm(user_input, occasion, analysis_mode)
 
-            # Inject aesthetic fingerprint (style_dna) from Tier 1 memory so
-            # the scorer coaches within the user's register instead of drifting
-            # toward a generic "more tailored = better" baseline. The cached
-            # user_profile doesn't carry style_dna — it lives on Tier 1 memory.
-            if hasattr(self, "_ensure_tier1_loaded"):
-                await self._ensure_tier1_loaded()
-                tier1 = getattr(self, "_tier1_memory", None) or {}
-                aesthetic = tier1.get("aesthetic_fingerprint") or {}
-                if aesthetic and user_profile is not None:
-                    user_profile = {**user_profile, "style_dna": aesthetic}
-
-            # Score
+            # === SEQUENTIAL FALLBACK (Voice Mode with frame, rare) ===
             score_result = await score_outfit_from_photo(
                 image_data=self.state.current_frame,
                 occasion=occasion,
@@ -155,15 +236,7 @@ class RatingHandlersMixin:
                 session_rating_count=session_rating_count,
             )
 
-            # Format response — canned template is the fallback, narrate it
-            # through the coaching prompt so Camera Mode ratings land in
-            # Eura's voice (partial read + one fix + one reaction) instead
-            # of the 5-paragraph structured template.
             base_response = format_rating_response(score_result, tier=tier, analysis_mode=analysis_mode)
-            # Tell the narration whether the occasion came from the user or was
-            # defaulted. When the user provided it (either in this turn's params
-            # or established earlier in the session), the response should commit
-            # — no qualifying questions.
             occasion_known = bool(user_provided_occasion)
             response_text = await self._narrate_rating_coaching(
                 base_response=base_response,
@@ -174,15 +247,10 @@ class RatingHandlersMixin:
                 occasion_known=occasion_known,
             )
 
-            # Store in state for follow-ups
             self.state.last_rating = {**score_result, "frame_data": self.state.current_frame}
-
-            # Set conversation flow
             self.state.set_flow(ConversationFlow.RATING)
             logger.info(f"Set conversation flow to RATING{' (via analysis)' if analysis_mode else ''}")
 
-            # Voice modality already got a single reaction question from the
-            # narration pass. Only text modality needs the canned proactive hint.
             if self.modality != "voice":
                 response_text = self._add_proactive_hint(response_text, "rating", score_result)
 
@@ -192,6 +260,60 @@ class RatingHandlersMixin:
             label = "analysis" if analysis_mode else "rating"
             logger.error(f"Outfit {label} failed: {e}", exc_info=True)
             return {"response": format_error_response("api_error"), "data": None}
+
+    async def _camera_partial_read_warm(
+        self, user_input: str, occasion: str, analysis_mode: bool
+    ) -> dict:
+        """Case B: occasion is known. Return a warm partial read (~1-2s)
+        with no question. The deep scoring fires in the background and
+        stashes on last_rating for the user's next turn to consume.
+
+        CRITICAL: no vision ID call here. The gpt-4o vision call takes 3-5s
+        even at detail="low" — that defeats the sub-2s partial-read goal.
+        Instead, use a single fast persona_llm text call (Gemini, ~1s) that
+        gives a warm acknowledgment without specific item identification.
+        The deep scoring (running in background) provides the item-level
+        detail on the user's next turn.
+        """
+        from controller.eura_persona import get_system_prompt
+
+        try:
+            coaching_ctx = await self._build_coaching_context(user_input)
+            system_msg = get_system_prompt(
+                "rating",
+                self.modality,
+                user_context_block=self._get_taste_context_block(),
+                coaching_context=coaching_ctx,
+            )
+            warm_prompt = (
+                f'User said: "{user_input[:400]}"\n'
+                f"Occasion: {occasion}.\n"
+                "Camera is on — you can see the user. Give a WARM 1-sentence "
+                "reaction (under 15 words) — react to the overall energy for "
+                "the occasion. End with 'let me take a closer look' or "
+                "'give me a sec.' Do NOT coach, score, or name specific items. "
+                "This is a quick acknowledgment — the full read comes next."
+            )
+            result = await self.persona_llm.analyze_with_text_async(
+                prompt=warm_prompt,
+                max_tokens=60,
+                temperature=0.7,
+                system_message=system_msg,
+            )
+            response_text = (
+                result.get("response", "") if isinstance(result, dict) else str(result)
+            ).strip().strip('"')
+            if not response_text or len(response_text) < 8:
+                response_text = f"Okay, I like where this is going for {occasion}. Give me a sec."
+        except Exception as e:
+            logger.warning(f"Warm partial-read narration failed: {e}")
+            response_text = f"Okay, I like where this is going for {occasion}. Give me a sec."
+
+        self.state.set_flow(ConversationFlow.RATING)
+        return {
+            "response": response_text,
+            "data": {"partial_read": True, "deep_scoring_pending": True},
+        }
 
     async def _ask_rating_occasion_gate(
         self, user_input: str, params: dict, analysis_mode: bool
@@ -207,30 +329,10 @@ class RatingHandlersMixin:
         scoring is deferred, so total first-turn latency ends up roughly
         comparable to the old unconditional scoring path.
         """
-        # Lightweight vision ID — ask for a 1-sentence description, not a score
-        try:
-            id_result = await self.llm_client.analyze_with_vision_async(
-                prompt=(
-                    "In ONE short sentence (under 15 words), name the main garments "
-                    "visible in this photo and their general fit ('striped tee, "
-                    "relaxed shorts'). Do NOT score, critique, or recommend anything. "
-                    "Just name what you see."
-                ),
-                images=[self.state.current_frame],
-                max_tokens=60,
-                temperature=0.3,
-                detail="low",
-            )
-            piece_summary = (
-                id_result.get("response", "") if isinstance(id_result, dict) else str(id_result)
-            ).strip().strip('"')
-            if not piece_summary or len(piece_summary) < 5:
-                piece_summary = "what you've got on"
-        except Exception as e:
-            logger.warning(f"Rating gate vision ID failed, using generic: {e}")
-            piece_summary = "what you've got on"
-
-        # Coaching-voice partial read + ask
+        # FAST partial read — text-only persona call (~1s), NO vision ID.
+        # The gpt-4o vision call takes 3-5s even at detail="low" which defeats
+        # the sub-2s partial-read goal. The deep scoring (running in background)
+        # provides item-level detail when the user responds with the occasion.
         from controller.eura_persona import get_system_prompt
 
         try:
@@ -243,15 +345,16 @@ class RatingHandlersMixin:
             )
             gate_prompt = (
                 f'User said: "{user_input[:400]}"\n'
-                f"What you can see: {piece_summary}.\n\n"
-                "Give a SHORT partial read (positive, under 15 words — 'clean casual', "
-                "'the vibe works', etc.) then ask ONE question: where they're headed / "
-                "what the occasion is. Never coach an occasion you don't know — the full "
-                "read comes after they answer. No numeric score. 2 sentences max, under 30 words."
+                "Camera is on — you can see the user wearing an outfit. "
+                "Give a SHORT warm acknowledgment (under 15 words — 'I see you', "
+                "'okay let's see', etc.) then ask ONE question: where they're "
+                "headed / what the occasion is. Do NOT name specific items — "
+                "the detailed read comes after they answer. No score. "
+                "2 sentences max, under 25 words total."
             )
             result = await self.persona_llm.analyze_with_text_async(
                 prompt=gate_prompt,
-                max_tokens=100,
+                max_tokens=80,
                 temperature=0.7,
                 system_message=system_msg,
             )
@@ -259,10 +362,10 @@ class RatingHandlersMixin:
                 result.get("response", "") if isinstance(result, dict) else str(result)
             ).strip().strip('"')
             if not response_text or len(response_text) < 8:
-                response_text = f"{piece_summary.capitalize()} — where's this for?"
+                response_text = "Okay, I see you. Where's this for?"
         except Exception as e:
             logger.warning(f"Rating gate coaching narration failed: {e}")
-            response_text = f"{piece_summary.capitalize()} — where's this for?"
+            response_text = "Okay, I see you. Where's this for?"
 
         # Stash the gate state so the clarification response routes back to
         # rating (not generation) and preserves analysis_mode.
