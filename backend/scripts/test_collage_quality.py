@@ -69,7 +69,7 @@ QUERY_SETS = [
     (
         "02_elevated",
         [
-            ("top", "men oxford button down shirt hanger"),
+            ("top", "mens oxford button down shirt blue"),
             ("pants", "men khaki chinos front view product"),
             ("shoes", "men brown leather loafers studio photo"),
         ],
@@ -128,6 +128,9 @@ async def seed_and_render(label: str, queries: list[tuple[str, str]], user_id: s
     # For each (category, query) pair, pull N Mart candidates and cache them
     # one at a time until one passes the single_garment gate. Caps at N so a
     # category with all-bad photos doesn't burn through the whole result set.
+    # Track the affiliate URLs we accepted so we can scope the outfit to
+    # JUST this sample's items (not the accumulated catalog across samples).
+    sample_affiliate_urls: list[str] = []
     for cat, query in queries:
         candidates = _fetch_mart_candidates(cat, query)
         for product in candidates:
@@ -140,6 +143,7 @@ async def seed_and_render(label: str, queries: list[tuple[str, str]], user_id: s
                     f"  '{query}' -> '{product.get('title', '')[:50]}' ({cat}): "
                     f"accepted (after {summary['rejected_multi']} rejects)"
                 )
+                sample_affiliate_urls.append(product.get("product_url", ""))
                 break
             if summary["rejected_multi"]:
                 logger.info(
@@ -148,9 +152,16 @@ async def seed_and_render(label: str, queries: list[tuple[str, str]], user_id: s
         else:
             logger.warning(f"  NO single-garment photo found for {cat} ('{query}')")
 
-    # Discover + build outfit
-    candidates = discover_candidates(db, user_id=user_id, limit=20)
+    # Discover is catalog-wide; we restrict to THIS sample's items so the
+    # test renders what the aesthetic fixture just seeded, not whatever
+    # earlier samples left behind. Production inspo generation will do an
+    # analogous scope — curated pool per request.
+    full_pool = discover_candidates(db, user_id=user_id, limit=50)
+    candidates = [c for c in full_pool if c.get("affiliate_url") in sample_affiliate_urls]
+    logger.info(f"  pool: {len(candidates)} items (from {len(full_pool)} catalog-wide)")
     outfits = select_outfits(candidates, count=1)
+    if outfits:
+        logger.info(f"  selected items: {[(i['id'][:8], i['category']) for i in outfits[0]['items']]}")
     if not outfits:
         logger.warning("  no outfits built — catalog too thin")
         return None

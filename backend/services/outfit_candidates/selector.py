@@ -32,6 +32,7 @@ create_inspo_outfit.
 from __future__ import annotations
 
 import logging
+import random
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,17 @@ REQUIRED_CATEGORIES: list[set[str]] = [TOP_CATEGORIES, BOTTOM_CATEGORIES, SHOE_C
 
 
 def _group_by_category(candidates: list[dict]) -> dict[str, list[dict]]:
-    """Bucket candidates by category, sorted within each bucket by score DESC."""
+    """
+    Bucket candidates by category, sorted within each bucket by score DESC.
+
+    For ties in score (common today — product_library candidates arrive with
+    score=0.0 until the real generation scorer lands), shuffle so repeated
+    calls produce different outfits. Without this, the discovery SQL's
+    `times_shown DESC` ordering creates a stable-sort bias that reshows the
+    same items to returning users. The real selector in
+    methods/generation/inspo.py (anchor-based) will replace this whole
+    module — treat this as a placeholder behavior until then.
+    """
     buckets: dict[str, list[dict]] = {}
     for c in candidates:
         cat = (c.get("category") or "").lower().strip()
@@ -58,6 +69,7 @@ def _group_by_category(candidates: list[dict]) -> dict[str, list[dict]]:
             continue
         buckets.setdefault(cat, []).append(c)
     for cat in buckets:
+        random.shuffle(buckets[cat])
         buckets[cat].sort(key=lambda x: x.get("score", 0.0), reverse=True)
     return buckets
 
