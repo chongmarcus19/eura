@@ -198,15 +198,17 @@ class MiraController(
         """
         if self.fsm is None:
             self.fsm = FSMSession(user_id=self.user_id)
-            # Pre-warm Tier 1 memory in background — saves 1.3s on first
-            # coaching turn. Fire-and-forget; if it fails, the lazy path
-            # inside _ensure_tier1_loaded still works. Guarded because
-            # init_fsm can be called from sync test contexts where no
-            # event loop is running.
+            # Pre-warm Tier 1 memory + user profile in background — saves
+            # ~2.3s combined on the first coaching turn of the session. The
+            # DB queries run during app startup / camera positioning; by the
+            # time the user speaks, both caches are warm.
+            # Guarded because init_fsm can be called from sync test contexts
+            # where no event loop is running.
             try:
                 asyncio.create_task(self._ensure_tier1_loaded())
+                asyncio.create_task(asyncio.to_thread(self._get_cached_user_profile))
             except RuntimeError:
-                pass  # No running event loop — lazy load path handles it
+                pass  # No running event loop — lazy load paths handle it
         return self.fsm
 
     @property
