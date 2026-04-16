@@ -100,9 +100,132 @@ def polish_image_bytes(image_bytes: bytes, category: str | None = None) -> bytes
 
 def warmup() -> bool:
     """
-    Trigger model load for BOTH models on demand (app lifespan). Returns
+    Trigger model load for BOTH rembg models on demand (app lifespan). Returns
     True if at least the default BG removal session loaded.
     """
     bg_ok = _get_session(BG_REMOVAL_MODEL) is not None
     _get_session(CLOTH_SEG_MODEL)  # also warm, but don't require
     return bg_ok
+
+
+# ============================================================================
+# FASHN-based polish: extracts the garment from on-model product photos.
+#
+# On-model shots (person wearing the item) are common from Mart/SerpAPI.
+# rembg removes the BACKGROUND but keeps the person → collage shows legs,
+# hands, torso through the cutout. FASHN does human parsing → we can extract
+# just the garment class matching the product's category.
+#
+# FASHN fails on non-worn items (flat-lay, hanger, studio-on-white) because
+# there's no body to parse. This is actually useful: a None return is the
+# natural signal to fall back to rembg.
+# ============================================================================
+
+# FASHN class IDs (from clothing_segmentor_fashn.py)
+_FASHN_CLASS_TOP = 3
+_FASHN_CLASS_DRESS = 4
+_FASHN_CLASS_SKIRT = 5
+_FASHN_CLASS_PANTS = 6
+_FASHN_CLASS_LEFT_SHOE = 13
+_FASHN_CLASS_RIGHT_SHOE = 14
+_FASHN_CLASS_HAT = 9
+_FASHN_CLASS_BELT = 7
+_FASHN_CLASS_BAG = 8
+
+_FASHN_CATEGORY_TO_CLASSES: dict[str, list[int]] = {
+    "top": [_FASHN_CLASS_TOP],
+    "outerwear": [_FASHN_CLASS_TOP],
+    "dress": [_FASHN_CLASS_DRESS],
+    "skirt": [_FASHN_CLASS_SKIRT],
+    "pants": [_FASHN_CLASS_PANTS],
+    "shorts": [_FASHN_CLASS_PANTS],
+    "shoes": [_FASHN_CLASS_LEFT_SHOE, _FASHN_CLASS_RIGHT_SHOE],
+}
+
+# If category unknown or not mapped, extract all clothing classes.
+_FASHN_ALL_CLOTHING = [
+    _FASHN_CLASS_TOP, _FASHN_CLASS_DRESS, _FASHN_CLASS_SKIRT,
+    _FASHN_CLASS_PANTS, _FASHN_CLASS_LEFT_SHOE, _FASHN_CLASS_RIGHT_SHOE,
+]
+
+_fashn_model = None
+_fashn_lock = threading.Lock()
+
+
+def _get_fashn_model():
+    global _fashn_model
+    if _fashn_model is not None:
+        return _fashn_model
+    with _fashn_lock:
+        if _fashn_model is not None:
+            return _fashn_model
+        try:
+            from fashn_human_parser import FashnHumanParser
+
+            logger.info("Loading FASHN Human Parser for product polish...")
+            _fashn_model = FashnHumanParser()
+            logger.info("FASHN Human Parser ready for product polish")
+            return _fashn_model
+        except ImportError:
+            logger.warning("fashn-human-parser not installed — FASHN polish disabled")
+            return None
+        except Exception as e:
+            logger.error(f"FASHN model load failed: {e}")
+            return None
+
+
+def polish_image_bytes_fashn(image_bytes: bytes, category: str | None = None) -> bytes | None:
+    """
+    Extract the garment from an on-model product photo using FASHN.
+
+    Returns transparent-PNG bytes of JUST the garment (no person, no
+    background), or None if FASHN can't find clothing (non-worn photo,
+    wrong category, model load failure). Callers should fall back to
+    rembg on None.
+
+    Synchronous and CPU-bound — callers should wrap in asyncio executor.
+    """
+    if not image_bytes:
+        return None
+
+    model = _get_fashn_model()
+    if model is None:
+        return None
+
+    try:
+        import io
+
+        import numpy as np
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        img_np = np.array(img)
+
+        seg_map = model.predict(img_np)
+
+        target_classes = _FASHN_CATEGORY_TO_CLASSES.get(
+            (category or "").lower(), _FASHN_ALL_CLOTHING
+        )
+        mask = np.zeros(seg_map.shape[:2], dtype=np.uint8)
+        for cls_id in target_classes:
+            mask = np.maximum(mask, (seg_map == cls_id).astype(np.uint8) * 255)
+
+        if mask.sum() == 0:
+            return None
+
+        # Require minimum coverage — tiny masks are noise not garments.
+        total_pixels = mask.shape[0] * mask.shape[1]
+        clothing_pixels = np.count_nonzero(mask)
+        if clothing_pixels / total_pixels < 0.02:
+            logger.debug(f"FASHN mask too small ({clothing_pixels}/{total_pixels})")
+            return None
+
+        rgba = np.dstack([img_np, mask])
+        out = Image.fromarray(rgba, mode="RGBA")
+        buf = io.BytesIO()
+        out.save(buf, format="PNG")
+        return buf.getvalue()
+
+    except Exception as e:
+        logger.warning(f"FASHN polish failed: {type(e).__name__}: {e}")
+        return None

@@ -145,13 +145,19 @@ def _persist_attributes(db: ClosetDatabase, product_id: str, attrs: dict) -> Non
 
 async def _polish_and_update(db: ClosetDatabase, product_id: str, image_url: str, category: str | None = None) -> bool:
     """
-    Download product image, run rembg to remove background, UPDATE
-    display_image_data column. Returns True on success.
+    Download product image, extract garment, UPDATE display_image_data.
 
-    Routes to category-appropriate segmentation model:
-      - top/outerwear/dress → u2net_cloth_seg (cleanly extracts garment
-        from on-model shots)
-      - pants/shoes/accessories → u2net (general background removal)
+    Dual-mode:
+      1. Try FASHN first — human-parser-based extraction that returns
+         JUST the garment from on-model shots (no person, no background).
+         Best for Mart product photos where a model is wearing the item.
+      2. Fall back to rembg if FASHN returns None (flat-lay, hanger,
+         studio-on-white shots where there's no body to parse). rembg
+         removes background but keeps hands/model if present.
+
+    Net effect: on-model shots get clean garment-only cutouts (FASHN),
+    everything else gets background-removed cutouts (rembg). Both are
+    transparent PNGs stored in display_image_data.
     """
     import asyncio
 
@@ -159,10 +165,16 @@ async def _polish_and_update(db: ClosetDatabase, product_id: str, image_url: str
     if img_bytes is None:
         return False
 
-    from services.product_library.polish import polish_image_bytes
-
     loop = asyncio.get_event_loop()
-    polished = await loop.run_in_executor(None, polish_image_bytes, img_bytes, category)
+
+    from services.product_library.polish import polish_image_bytes, polish_image_bytes_fashn
+
+    polished = await loop.run_in_executor(None, polish_image_bytes_fashn, img_bytes, category)
+    if polished is not None:
+        logger.debug(f"FASHN polish succeeded for {product_id[:8]} ({category})")
+    else:
+        polished = await loop.run_in_executor(None, polish_image_bytes, img_bytes, category)
+
     if polished is None:
         return False
 
