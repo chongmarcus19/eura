@@ -43,6 +43,24 @@ class RatingHandlersMixin:
         data = frame_data or self.state.current_frame
         return hashlib.md5(data).hexdigest() if data else None
 
+    def _resolve_occasion(self, params: dict | None = None, default: str = "casual") -> tuple[str, bool]:
+        """Unified occasion resolution. Returns (occasion, is_user_provided).
+
+        Three sources in priority order:
+          1. params["occasion"] — extracted by intent classifier from user's request
+          2. self.fsm.occasion — set earlier in session
+          3. default fallback — "casual" (NOT a user signal)
+        """
+        params = params or {}
+        params_occasion = params.get("occasion")
+        fsm_occasion = self.fsm.occasion if self.fsm else None
+        user_provided = params_occasion or fsm_occasion
+        return (user_provided or default, bool(user_provided))
+
+    def _current_occasion(self) -> str:
+        """Shorthand for current occasion (for cache checks)."""
+        return (self.fsm.occasion if self.fsm else None) or "casual"
+
     def _has_fresh_deep_read(self, require_occasion_match: bool = True) -> bool:
         """Check if a stashed deep-scoring result (from parallel architecture,
         pre-emptive scoring, or vision cache) matches the current frame AND
@@ -60,7 +78,7 @@ class RatingHandlersMixin:
         if not fh:
             return False
 
-        current_occasion = (self.fsm.occasion if self.fsm else None) or "casual"
+        current_occasion = self._current_occasion()
 
         def _occasion_matches(result: dict) -> bool:
             if not require_occasion_match:
@@ -209,9 +227,7 @@ class RatingHandlersMixin:
 
         try:
             # === OCCASION RESOLUTION (must run BEFORE deep-read check) ===
-            params_occasion = params.get("occasion")
-            fsm_occasion = self.fsm.occasion if self.fsm else None
-            user_provided_occasion = params_occasion or fsm_occasion
+            occasion, user_provided_occasion = self._resolve_occasion(params)
 
             # === DEEP-READ CONSUMPTION PATH (reviewer C1 + R4) ===
             # If the parallel/pre-emptive architecture's background scoring
@@ -227,7 +243,7 @@ class RatingHandlersMixin:
                 return await self._narrate_from_stashed_rating(
                     user_input, analysis_mode, params
                 )
-            occasion = user_provided_occasion or self.state.context.get("occasion", "casual")
+            # Mirror onto FSM so subsequent reads this session skip the gate
             if self.fsm is not None and not self.fsm.occasion and user_provided_occasion:
                 self.fsm.occasion = occasion
 

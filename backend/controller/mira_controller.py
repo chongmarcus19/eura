@@ -701,6 +701,10 @@ class MiraController(
 
             self._tier2_attempted = True
             logger.info(f"Tier 2 trigger fired: {trigger[:80]!r}")
+            # Intentionally uses self.llm_client (OpenAI) not persona_llm (Gemini)
+            # because Tier 2 retrieval needs text-embedding-3-small embeddings
+            # which must match the embeddings stored in distilled_sessions.
+            # Switching to Gemini here would break vector similarity.
             memories = await retrieve_tier2_memory(
                 trigger=embed_query,
                 user_id=self.user_id,

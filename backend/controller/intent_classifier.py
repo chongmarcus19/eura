@@ -135,8 +135,8 @@ _REGEX_INTENTS = {
     "analyze_outfit": {
         "flow_aware": False,
         "patterns": [
-            re.compile(r"^how do(es)? (this|i|it) look\b", re.I),
-            re.compile(r"^how'?s this look\b", re.I),
+            re.compile(r"^how do(es)? (this|i|it) look(?!\s+like)\b", re.I),
+            re.compile(r"^how'?s this look(?!\s+like)\b", re.I),
             re.compile(r"^what do you think\b", re.I),
             re.compile(r"^does this (look|work)\b", re.I),
             re.compile(r"^thoughts on (this|my)\b", re.I),
@@ -386,7 +386,7 @@ async def classify_intents(
     # misroutes follow-ups ("swap anything?", "more put-together", "good to go?")
     # that are obviously continuations of the current coaching.
     coaching_context_str = ""
-    iss = in_session_state or {}
+    iss = in_session_state if isinstance(in_session_state, dict) else {}
     items_mentioned = iss.get("items_mentioned") or []
     last_eura_advice = iss.get("last_eura_advice") or ""
     session_occasion = iss.get("session_occasion") or ""

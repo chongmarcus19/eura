@@ -191,8 +191,13 @@ The mental model: a good bartender. Remembers what you drink. Asks one question 
 }
 
 # Backwards compat — any code reading EURA_COACHING_PROMPT directly gets the
-# full concatenated prompt. build_coaching_prompt() assembles conditionally.
-EURA_COACHING_PROMPT = "\n\n---\n\n".join(_PROMPT_SECTIONS.values())
+# full concatenated prompt. Computed fresh so runtime changes to
+# _PROMPT_SECTIONS are reflected. build_coaching_prompt() is the primary
+# entry point and assembles conditionally.
+def _build_full_prompt() -> str:
+    return "\n\n---\n\n".join(_PROMPT_SECTIONS.values())
+
+EURA_COACHING_PROMPT = _build_full_prompt()
 
 # Which sections are ALWAYS included vs conditional
 _CORE_SECTIONS = [
@@ -352,14 +357,22 @@ def build_coaching_prompt(context: dict) -> str:
     # prompt saw these; coaching voice now does too so Eura reflects the
     # aesthetic they specifically chose at onboarding and respects explicit
     # avoids in conversation (not just scoring).
-    style_prefs = context.get("style_preferences") or {}
-    dislikes = context.get("dislikes_constraints") or {}
+    style_prefs = context.get("style_preferences") if isinstance(context.get("style_preferences"), dict) else {}
+    dislikes = context.get("dislikes_constraints") if isinstance(context.get("dislikes_constraints"), dict) else {}
+
+    def _as_list(val) -> list:
+        """Coerce to list — handles None, str, dict, or already-list."""
+        if isinstance(val, list):
+            return val
+        if isinstance(val, str):
+            return [val]
+        return []
 
     overall_style = style_prefs.get("overall_style") or style_prefs.get("preferred_style")
-    aesthetic_refs = style_prefs.get("aesthetic_references") or []
-    style_vibes = style_prefs.get("style_keywords") or style_prefs.get("vibes") or []
-    preferred_fits = style_prefs.get("preferred_fits") or []
-    pinterest_colors = style_prefs.get("color_palette") or style_prefs.get("color_preferences") or []
+    aesthetic_refs = _as_list(style_prefs.get("aesthetic_references"))
+    style_vibes = _as_list(style_prefs.get("style_keywords") or style_prefs.get("vibes"))
+    preferred_fits = _as_list(style_prefs.get("preferred_fits"))
+    pinterest_colors = _as_list(style_prefs.get("color_palette") or style_prefs.get("color_preferences"))
 
     pinterest_lines = []
     if overall_style:
@@ -374,8 +387,8 @@ def build_coaching_prompt(context: dict) -> str:
         pinterest_lines.append(f"Colors they like: {', '.join(str(c) for c in pinterest_colors[:5])}")
     pinterest_str = "\n  ".join(pinterest_lines) if pinterest_lines else "not provided"
 
-    avoid_items = dislikes.get("items") or []
-    avoid_attributes = dislikes.get("attributes") or []
+    avoid_items = _as_list(dislikes.get("items"))
+    avoid_attributes = _as_list(dislikes.get("attributes"))
     dislikes_lines = []
     if avoid_items:
         dislikes_lines.append(f"Specific items to avoid: {', '.join(str(i) for i in avoid_items[:5])}")
