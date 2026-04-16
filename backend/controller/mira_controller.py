@@ -190,9 +190,23 @@ class MiraController(
         return self.fsm.camera_active if self.fsm else False
 
     def init_fsm(self) -> FSMSession:
-        """Lazily creates FSMSession. Called by transport layer at session start."""
+        """Lazily creates FSMSession. Called by transport layer at session start.
+
+        Also pre-warms Tier 1 memory in the background so the first coaching
+        turn of the session doesn't pay the 1.3s DB query cost. By the time
+        the user speaks, Tier 1 is already in memory.
+        """
         if self.fsm is None:
             self.fsm = FSMSession(user_id=self.user_id)
+            # Pre-warm Tier 1 memory in background — saves 1.3s on first
+            # coaching turn. Fire-and-forget; if it fails, the lazy path
+            # inside _ensure_tier1_loaded still works. Guarded because
+            # init_fsm can be called from sync test contexts where no
+            # event loop is running.
+            try:
+                asyncio.create_task(self._ensure_tier1_loaded())
+            except RuntimeError:
+                pass  # No running event loop — lazy load path handles it
         return self.fsm
 
     @property

@@ -316,50 +316,25 @@ class RatingHandlersMixin:
     async def _camera_partial_read_warm(
         self, user_input: str, occasion: str, analysis_mode: bool
     ) -> dict:
-        """Case B: occasion is known. Return a warm partial read (~1-2s)
-        with no question. The deep scoring fires in the background and
-        stashes on last_rating for the user's next turn to consume.
+        """Case B: occasion is known. Return a warm transition phrase
+        immediately (~0ms). NO LLM call — this is a bridge, not a coaching
+        read. The deep scoring fires in the background and stashes on
+        last_rating for the user's next turn to consume.
 
-        CRITICAL: no vision ID call here. The gpt-4o vision call takes 3-5s
-        even at detail="low" — that defeats the sub-2s partial-read goal.
-        Instead, use a single fast persona_llm text call (Gemini, ~1s) that
-        gives a warm acknowledgment without specific item identification.
-        The deep scoring (running in background) provides the item-level
-        detail on the user's next turn.
+        Reviewer validated: this transitional phrase is formulaic enough to
+        template. "Got it, brunch. Let me take a closer look." The real
+        coaching personality shows up on the next turn when she delivers the
+        deep read. Saving the ~1s Gemini call here makes Turn 2 feel instant.
         """
-        from controller.eura_persona import get_system_prompt
+        import random
 
-        try:
-            coaching_ctx = await self._build_coaching_context(user_input)
-            system_msg = get_system_prompt(
-                "rating",
-                self.modality,
-                user_context_block=self._get_taste_context_block(),
-                coaching_context=coaching_ctx,
-            )
-            warm_prompt = (
-                f'User said: "{user_input[:400]}"\n'
-                f"Occasion: {occasion}.\n"
-                "Camera is on — you can see the user. Give a WARM 1-sentence "
-                "reaction (under 15 words) — react to the overall energy for "
-                "the occasion. End with 'let me take a closer look' or "
-                "'give me a sec.' Do NOT coach, score, or name specific items. "
-                "This is a quick acknowledgment — the full read comes next."
-            )
-            result = await self.persona_llm.analyze_with_text_async(
-                prompt=warm_prompt,
-                max_tokens=60,
-                temperature=0.7,
-                system_message=system_msg,
-            )
-            response_text = (
-                result.get("response", "") if isinstance(result, dict) else str(result)
-            ).strip().strip('"')
-            if not response_text or len(response_text) < 8:
-                response_text = f"Okay, I like where this is going for {occasion}. Give me a sec."
-        except Exception as e:
-            logger.warning(f"Warm partial-read narration failed: {e}")
-            response_text = f"Okay, I like where this is going for {occasion}. Give me a sec."
+        templates = [
+            f"Got it, {occasion}. Let me take a closer look.",
+            f"Okay, {occasion}. Give me a sec.",
+            f"Alright, {occasion} — let me look at this.",
+            f"{occasion.capitalize()}, nice. One sec.",
+        ]
+        response_text = random.choice(templates)
 
         self.state.set_flow(ConversationFlow.RATING)
         return {

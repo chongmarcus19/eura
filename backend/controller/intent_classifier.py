@@ -135,10 +135,12 @@ _REGEX_INTENTS = {
     "analyze_outfit": {
         "flow_aware": False,
         "patterns": [
-            re.compile(r"^how do i look\b", re.I),
+            re.compile(r"^how do(es)? (this|i|it) look\b", re.I),
+            re.compile(r"^how'?s this look\b", re.I),
             re.compile(r"^what do you think\b", re.I),
             re.compile(r"^does this (look|work)\b", re.I),
             re.compile(r"^thoughts on (this|my)\b", re.I),
+            re.compile(r"^am i good\b", re.I),
         ],
     },
     # === Additional idle-only intents ===
