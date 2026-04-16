@@ -128,16 +128,18 @@ class RatingHandlersMixin:
         """Compress the current frame to 1024px max for vision API calls.
 
         iPhone frames are 4032×3024. Resizing to 1024px preserves fashion
-        detail while cutting upload bytes ~16×. Shaves 200-500ms per vision
-        call. The existing compress_image utility is production-tested for
-        closet items.
+        detail while cutting upload bytes ~16×. Falls back to the original
+        frame if compression fails (corrupt image, OOM, etc.).
         """
-        from utils.image_utils import compress_image
-
         frame = self.state.current_frame
         if not frame:
             return frame
-        return compress_image(frame, quality=85, max_size=(1024, 1024))
+        try:
+            from utils.image_utils import compress_image
+
+            return compress_image(frame, quality=85, max_size=(1024, 1024))
+        except Exception:
+            return frame
 
     async def _fire_background_scoring(
         self, occasion: str, season: str, weather: str,

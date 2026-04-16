@@ -348,7 +348,10 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
             session.user_id = payload.get("user_id")
             logger.info(f"[{session_id}] Authenticated user: {session.user_id}")
         except Exception as e:
-            logger.warning(f"[{session_id}] Token decode failed (continuing as anonymous): {e}")
+            # decode_token raises HTTPException on invalid/expired tokens.
+            # HTTPException is meaningless in WebSocket context — catch it
+            # and degrade gracefully to anonymous rather than crashing.
+            logger.warning(f"[{session_id}] Token decode failed (continuing as anonymous): {type(e).__name__}: {e}")
 
     logger.info(f"[{session_id}] WebSocket connected (user={session.user_id})")
 

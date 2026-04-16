@@ -26,10 +26,13 @@ Protocol:
 
 import asyncio
 import json
+import logging
 import os
 import sys
 import time
 import uuid
+
+logger = logging.getLogger(__name__)
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, HTTPException
@@ -128,18 +131,29 @@ _TIER1_GRACE_SEC = 0.4
 _TIER2_MID_SEC = 4.0
 
 
-def _attach_controller_to_session(session_id: str) -> MiraController:
+async def _attach_controller_to_session(session_id: str) -> MiraController:
     """Look up the sidecar Session and attach a MiraController if missing.
     Sharing the controller across CLM and sidecar lets camera frames and
     session-end events mutate the same instance the CLM calls.
+
+    Waits briefly for the sidecar to resolve user_id from JWT before
+    falling back to a dev placeholder. The sidecar WebSocket typically
+    connects before the first CLM call, but under fast networks the
+    CLM POST can arrive first.
     """
     session = sessions.get_or_create(session_id)
     if session.controller is None:
-        # user_id is resolved from the JWT token sent by the frontend when
-        # the sidecar WebSocket connects. If the sidecar hasn't connected yet
-        # (or no token was sent), fall back to a dev-only placeholder.
+        # Give the sidecar up to 500ms to set user_id from JWT.
+        # Normally the WebSocket connects before the first CLM call,
+        # but under race conditions the CLM fires first.
         if not session.user_id:
-            session.user_id = os.getenv("DEV_USER_ID", "test-user")
+            for _ in range(5):
+                await asyncio.sleep(0.1)
+                if session.user_id:
+                    break
+
+        if not session.user_id:
+            session.user_id = os.getenv("DEV_USER_ID") or "test-user"
             logger.warning(
                 f"[{session_id}] No authenticated user_id — using fallback '{session.user_id}'. "
                 f"Set DEV_USER_ID env var or ensure the frontend sends a JWT token via the sidecar."
@@ -172,7 +186,7 @@ async def generate_mira_response(messages: list[dict], custom_session_id: str | 
 
     session_id = custom_session_id or "default"
     session = sessions.get_or_create(session_id)
-    controller = _attach_controller_to_session(session_id)
+    controller = await _attach_controller_to_session(session_id)
     cv_context = session.latest_cv_context
 
     # Start controller call in background so we can race it against timers.

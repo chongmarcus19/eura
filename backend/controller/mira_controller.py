@@ -589,6 +589,8 @@ class MiraController(
                 self.state.add_to_history(user_input, final_response, intent_names)
 
                 # 5. Extract taste signals and memories (non-blocking, fire-and-forget)
+                # Prune completed tasks to prevent unbounded list growth on long sessions.
+                self._pending_bg_tasks = [t for t in self._pending_bg_tasks if not t.done()]
                 # Track all fire-and-forget tasks so on_session_end can drain
                 # them before distillation reads raw_session_logs. Without
                 # this, the final N turns of a session are silently lost from
