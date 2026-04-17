@@ -266,20 +266,21 @@ async def generate_echo_response(messages: list[dict], custom_session_id: str | 
 # Live coaching generator — routes through MiraController
 # ---------------------------------------------------------------------------
 
-# Eager import at module load so the heavy import chain (FashionCLIP, coaching
-# modules, model router) runs at server startup, not on first user request.
-# This eliminates the cold-start timeout that was causing Hume to disconnect.
-try:
-    from controller.mira_controller import MiraController
-
-    _MIRA_AVAILABLE = True
-except Exception as e:
-    logger.warning(f"MiraController import failed (live mode unavailable): {e}")
-    MiraController = None  # type: ignore
-    _MIRA_AVAILABLE = False
-
-# Cache controllers per session so conversation state persists across turns.
+# MiraController is imported lazily on first request because the import chain
+# (FashionCLIP model download, coaching modules) is too heavy for Railway's
+# container startup timeout. A background warm-up task runs after server start
+# to pre-load it so the first user request doesn't pay the cold-start cost.
+_MiraController = None  # populated by lazy import or background warm-up
 _controllers: dict = {}
+
+
+def _get_mira_controller_class():
+    """Lazy import of MiraController. Cached after first call."""
+    global _MiraController
+    if _MiraController is None:
+        from controller.mira_controller import MiraController
+        _MiraController = MiraController
+    return _MiraController
 
 
 async def generate_live_response(messages: list[dict], custom_session_id: str | None):
@@ -290,10 +291,7 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     and the user would hear "Give me a sec. Hey what are we working on?"
     as one sentence. Just wait for the controller and stream the result.
     """
-    if not _MIRA_AVAILABLE:
-        yield make_chunk("I'm having trouble starting up. Try again in a moment.", finish_reason="stop")
-        yield "data: [DONE]\n\n"
-        return
+    MiraController = _get_mira_controller_class()
 
     user_text = ""
     for msg in reversed(messages):

@@ -237,6 +237,21 @@ async def lifespan(app: FastAPI):
 
     logger.info("Mira Backend API started successfully")
 
+    # Background warm-up: pre-load MiraController import chain so the first
+    # Hume CLM request doesn't pay the cold-start cost (FashionCLIP download,
+    # model loading, etc.). Runs AFTER the server is accepting connections.
+    import asyncio
+
+    async def _warmup_mira():
+        try:
+            from api.routes.hume import _get_mira_controller_class
+            _get_mira_controller_class()
+            logger.info("MiraController warm-up complete")
+        except Exception as e:
+            logger.warning(f"MiraController warm-up failed (will retry on first request): {e}")
+
+    asyncio.create_task(_warmup_mira())
+
     yield
 
     # Shutdown
