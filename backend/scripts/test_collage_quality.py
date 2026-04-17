@@ -117,8 +117,9 @@ def _fetch_mart_candidates(category: str, query: str, n: int = 8, retries: int =
 
 async def seed_and_render(label: str, queries: list[tuple[str, str]], user_id: str) -> str | None:
     """Live Mart fetch -> cache pipeline (embed + tag-gated + polish) -> outfit -> collage."""
+    from methods.generation.inspo import create_inspo_outfits, product_to_generation_item
     from services.mart_cache.pipeline import cache_mart_results
-    from services.outfit_candidates import discover_candidates, select_outfits
+    from services.outfit_candidates import discover_candidates
     from services.outfit_candidates.collage_render import render_inspo_collage
     from services.storage.closet_db import ClosetDatabase
 
@@ -159,14 +160,20 @@ async def seed_and_render(label: str, queries: list[tuple[str, str]], user_id: s
     full_pool = discover_candidates(db, user_id=user_id, limit=50)
     candidates = [c for c in full_pool if c.get("affiliate_url") in sample_affiliate_urls]
     logger.info(f"  pool: {len(candidates)} items (from {len(full_pool)} catalog-wide)")
-    outfits = select_outfits(candidates, count=1)
+
+    # Real generation: convert to generation item shape, run styled generation
+    pool = [product_to_generation_item(c) for c in candidates]
+    outfits = create_inspo_outfits(pool, count=1)
     if outfits:
-        logger.info(f"  selected items: {[(i['id'][:8], i['category']) for i in outfits[0]['items']]}")
+        logger.info(
+            f"  outfit: {[(i['item_id'][:8], i['category']) for i in outfits[0]['items']]} "
+            f"score={outfits[0]['score']:.3f}"
+        )
     if not outfits:
         logger.warning("  no outfits built — catalog too thin")
         return None
 
-    items = [{"id": i["id"], "source": i["source"]} for i in outfits[0]["items"]]
+    items = [{"id": i["item_id"], "source": i.get("source", "product_library")} for i in outfits[0]["items"]]
     png = await render_inspo_collage(items, db, canvas_size=(800, 1000))
     if not png:
         logger.warning("  collage render returned None")

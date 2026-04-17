@@ -1,12 +1,11 @@
 """
-Inspo API — generates outfit collages for the inspo feed, records user
-feedback (swipes + item taps) for future scoring + commerce attribution.
+Inspo API — generates styled outfit collages for the inspo feed, records
+user feedback (swipes + item taps) for future scoring + commerce attribution.
 
-Scope note: the "outfit selector" in this route is a stub from
-`services.outfit_candidates.selector` (groups candidates into top+bottom+shoes
-combos). The REAL selector lives in `methods/generation/*` (🔴 Marcus
-territory). When Marcus ships proper selection, swap the call site —
-no API contract change.
+Generation uses the same scoring/anchor/complementary logic as create_outfit
+(methods/generation/) but with orchestration tailored to inspo needs:
+batch generation, style rotation, source-agnostic pool. See
+methods/generation/inspo.py for the orchestration.
 
 Routes:
   POST   /inspo/generate                        — generate N new inspo outfits
@@ -24,7 +23,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.auth import get_current_user, rate_limiter
-from services.outfit_candidates import discover_candidates, select_outfits
+from methods.generation.inspo import create_inspo_outfits, product_to_generation_item
+from services.outfit_candidates import discover_candidates
 from services.outfit_candidates.collage_render import render_inspo_collage
 from services.product_library.inspo import (
     create_inspo_outfit,
@@ -87,13 +87,13 @@ async def generate_inspo_outfits(
     try:
         # 1. Discover candidates from product_library by structured filter on
         #    user's stated style preferences (aesthetic, colors, formality).
-        #    Pool size scales with outfit count — give the selector headroom.
+        #    Pool size scales with outfit count — give the generator headroom.
         candidates = discover_candidates(
             db,
             user_id=user_id,
             category=request.category,
             aesthetic_overrides=request.aesthetic_overrides,
-            limit=max(20, request.count * 5),
+            limit=max(20, request.count * 8),
         )
 
         if not candidates:
@@ -102,8 +102,15 @@ async def generate_inspo_outfits(
                 "data": {"outfits": [], "message": "No candidates available yet."},
             }
 
-        # 2. Stub selector groups into outfits. Marcus replaces later.
-        outfit_drafts = select_outfits(candidates, count=request.count)
+        # 2. Convert to generation item shape and run styled generation.
+        #    Uses the same scoring/anchor/complementary logic as create_outfit
+        #    but with batch + style rotation orchestration.
+        pool = [product_to_generation_item(c) for c in candidates]
+        outfit_drafts = create_inspo_outfits(
+            pool,
+            count=request.count,
+            occasion=request.occasion,
+        )
 
         if not outfit_drafts:
             return {
@@ -117,12 +124,10 @@ async def generate_inspo_outfits(
         # 3. Persist each outfit, return with IDs
         persisted = []
         for draft in outfit_drafts:
-            # Store only the bare item references in the JSONB — the
-            # full candidate objects (with embeddings) would be wasteful.
             items_for_db = [
                 {
-                    "id": item["id"],
-                    "source": item["source"],
+                    "id": item["item_id"],
+                    "source": item.get("source", "product_library"),
                     "category": item.get("category"),
                     "shoppable": item.get("shoppable", False),
                 }
@@ -136,21 +141,22 @@ async def generate_inspo_outfits(
                     "occasion": request.occasion,
                     "category": request.category,
                     "source_mix": draft["source_mix"],
-                    "selector": "stub_v1",
+                    "selector": "inspo_v1",
+                    "score": draft["score"],
+                    "anchor_id": draft.get("anchor_id"),
                 },
             )
             if not result.get("success"):
                 logger.warning(f"[INSPO:{user_id[:8]}] create_inspo_outfit failed: {result}")
                 continue
 
-            # Return the full outfit (items with URLs/prices) back to the client
             persisted.append(
                 {
                     "outfit_id": result["outfit_id"],
                     "items": draft["items"],
                     "score": draft["score"],
                     "source_mix": draft["source_mix"],
-                    "collage_url": None,  # TODO: async collage render
+                    "collage_url": None,
                 }
             )
 
