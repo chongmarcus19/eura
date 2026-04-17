@@ -266,30 +266,34 @@ async def generate_echo_response(messages: list[dict], custom_session_id: str | 
 # Live coaching generator — routes through MiraController
 # ---------------------------------------------------------------------------
 
-# Cache controllers per session so conversation state persists across turns.
-_controllers: dict[str, "MiraController"] = {}
+# Eager import at module load so the heavy import chain (FashionCLIP, coaching
+# modules, model router) runs at server startup, not on first user request.
+# This eliminates the cold-start timeout that was causing Hume to disconnect.
+try:
+    from controller.mira_controller import MiraController
 
-# Latency masking thresholds (seconds). If the controller doesn't respond
-# within the grace period, a progress message is streamed so TTS isn't silent.
-_TIER1_GRACE_SEC = 0.4
-_TIER2_MID_SEC = 4.0
+    _MIRA_AVAILABLE = True
+except Exception as e:
+    logger.warning(f"MiraController import failed (live mode unavailable): {e}")
+    MiraController = None  # type: ignore
+    _MIRA_AVAILABLE = False
+
+# Cache controllers per session so conversation state persists across turns.
+_controllers: dict = {}
 
 
 async def generate_live_response(messages: list[dict], custom_session_id: str | None):
     """Route through MiraController — real Eura coaching.
 
-    Imports are lazy (inside the generator) because MiraController pulls in
-    heavy dependencies (FashionCLIP, coaching modules). On Railway cold start,
-    this import chain can take 10-30s. We yield a progress chunk FIRST so
-    Hume's CLM timeout doesn't kill the connection before imports finish.
+    Hume's CLM protocol: the entire SSE stream becomes ONE TTS utterance.
+    No progress/filler messages — they'd concatenate with the real response
+    and the user would hear "Give me a sec. Hey what are we working on?"
+    as one sentence. Just wait for the controller and stream the result.
     """
-    # Yield an immediate SSE chunk so Hume doesn't timeout during cold start.
-    # This buys us time for the import chain + controller init.
-    yield make_chunk(" ")
-    await asyncio.sleep(0.01)
-
-    from controller.mira_controller import MiraController
-    from controller.eura_persona import get_progress_message
+    if not _MIRA_AVAILABLE:
+        yield make_chunk("I'm having trouble starting up. Try again in a moment.", finish_reason="stop")
+        yield "data: [DONE]\n\n"
+        return
 
     user_text = ""
     for msg in reversed(messages):
@@ -329,22 +333,19 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     controller = _controllers[session_id]
     cv_context = session.latest_cv_context if hasattr(session, "latest_cv_context") else None
 
-    # Race controller against latency-masking timers
-    controller_task = asyncio.create_task(
-        controller.process_user_request(user_text, cv_context=cv_context)
-    )
-
+    # Await the full response — no filler. Hume concatenates all SSE chunks
+    # into one TTS utterance, so streaming filler + response produces garbled
+    # speech ("Give me a sec Hey what are we working on").
     try:
-        result = await asyncio.wait_for(asyncio.shield(controller_task), timeout=_TIER1_GRACE_SEC)
+        result = await asyncio.wait_for(
+            controller.process_user_request(user_text, cv_context=cv_context),
+            timeout=30.0,
+        )
     except asyncio.TimeoutError:
-        yield make_chunk(get_progress_message("default"))
-        try:
-            result = await asyncio.wait_for(
-                asyncio.shield(controller_task), timeout=_TIER2_MID_SEC - _TIER1_GRACE_SEC
-            )
-        except asyncio.TimeoutError:
-            yield make_chunk(" " + get_progress_message("default", extended=True))
-            result = await controller_task
+        result = "Sorry, I'm taking too long. Can you try again?"
+    except Exception as e:
+        logger.error(f"[{session_id}] Controller error: {type(e).__name__}: {e}")
+        result = "I had a hiccup. Can you say that again?"
 
     if isinstance(result, dict):
         response_text = result.get("response", "")
