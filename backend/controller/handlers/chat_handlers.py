@@ -237,16 +237,35 @@ Hard-to-pair items: {orphan_desc}.
             }
 
     async def _handle_unclear_request(self, params: dict, user_input: str, context: dict) -> dict:
-        """Handle: Cannot understand what user wants - ABSOLUTE LAST RESORT"""
+        """Handle: Cannot understand what user wants - ABSOLUTE LAST RESORT.
 
-        # Short, natural responses - rotate to feel less robotic
-        responses = [
-            "Sorry, I didn't catch that. Could you say it again?",
-            "Hmm, I'm not sure what you mean. Could you rephrase that?",
-            "I didn't quite get that. What would you like help with?",
-            "Could you say that differently? I want to make sure I understand.",
+        Two modes:
+        1. Genuinely unclear (garbled speech, fragments): ask to repeat
+        2. Off-topic (cookie recipes, math, non-fashion): deflect warmly
+        Users should NEVER hear silence. Always return something.
+        """
+        input_lower = user_input.lower().strip()
+
+        # Detect obviously off-topic requests and deflect warmly
+        off_topic_signals = [
+            "recipe", "math", "code", "programming", "homework",
+            "weather forecast", "news", "stocks", "sports score",
+            "translate", "calculate", "write me a",
         ]
+        if any(sig in input_lower for sig in off_topic_signals):
+            deflections = [
+                "Ha, I'm better with outfits than that. What are you getting dressed for?",
+                "That's a bit outside my lane! I'm all about style. What are you wearing today?",
+                "I'll leave that to someone else — want to talk outfits instead?",
+            ]
+            return {"response": random.choice(deflections), "data": None}
 
+        # Genuinely unclear — ask to rephrase, stay warm
+        responses = [
+            "I didn't quite catch that — what are you working on?",
+            "Say that again for me? I want to make sure I get it right.",
+            "Hmm, I missed that. What can I help you with?",
+        ]
         return {"response": random.choice(responses), "data": None}
 
     async def _handle_wardrobe_analytics(self, params: dict, user_input: str, context: dict) -> dict:

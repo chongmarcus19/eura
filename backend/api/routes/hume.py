@@ -283,6 +283,27 @@ def _get_mira_controller_class():
     return _MiraController
 
 
+def _strip_hume_emotions(text: str) -> str:
+    """Strip Hume's prosody/emotion annotations from user text.
+
+    Hume appends emotion metadata like:
+      "Can you see me? {somewhat interested, slightly confused}"
+    This pollutes intent classification and coaching context. Strip it.
+    The emotion data is potentially useful but should be a separate field,
+    not mixed into the transcript.
+    """
+    import re
+    return re.sub(r"\s*\{[^}]*\}\s*$", "", text).strip()
+
+
+_HUME_GREETING_PATTERNS = (
+    "speak your greeting",
+    "greet the user",
+    "introduce yourself",
+    "say hello",
+)
+
+
 async def generate_live_response(messages: list[dict], custom_session_id: str | None):
     """Route through MiraController — real Eura coaching.
 
@@ -304,31 +325,50 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         yield "data: [DONE]\n\n"
         return
 
-    session_id = custom_session_id or "default"
+    # Strip Hume emotion annotations before any processing
+    user_text = _strip_hume_emotions(user_text)
+
+    # Fast path: intercept Hume's greeting instruction. Hume sends
+    # "Speak your greeting to the user" on chat start — skip the full
+    # classification pipeline (~1.5s) and return a greeting directly.
+    if any(p in user_text.lower() for p in _HUME_GREETING_PATTERNS):
+        greeting = "Hey! What are we working on today?"
+        for word in greeting.split(" "):
+            yield make_chunk(f" {word}" if word != "Hey!" else word)
+            await asyncio.sleep(0.02)
+        yield make_chunk("", finish_reason="stop")
+        yield "data: [DONE]\n\n"
+        return
+
+    # Generate a real UUID when Hume doesn't send custom_session_id.
+    # "default" isn't a valid UUID — crashes conversational_entry_service,
+    # raw_session_logs, and breaks the entire memory pipeline.
+    session_id = custom_session_id or str(uuid.uuid4())
     session = sessions.get_or_create(session_id)
 
-    # Get or create controller for this session
-    if session_id not in _controllers:
-        # The CLM session ID (from Hume) differs from the sidecar session ID
-        # (set by the frontend before Hume connects). The sidecar session has
-        # the JWT-decoded user_id; the CLM session doesn't. Look across all
-        # active sessions for one with a real user_id.
-        user_id = session.user_id
-        if not user_id:
-            for s in sessions._sessions.values():
-                if s.user_id and s.session_id != session_id:
-                    user_id = s.user_id
-                    logger.info(f"[{session_id}] Borrowed user_id={user_id} from sidecar session {s.session_id}")
-                    session.user_id = user_id
-                    break
-        if not user_id:
-            user_id = os.getenv("DEV_USER_ID") or "test-user"
-            logger.warning(f"[{session_id}] No authenticated user_id — using fallback '{user_id}'")
+    # Resolve user_id — borrow from sidecar session if CLM session lacks it.
+    user_id = session.user_id
+    if not user_id:
+        for s in sessions._sessions.values():
+            if s.user_id and s.session_id != session_id:
+                user_id = s.user_id
+                session.user_id = user_id
+                break
+    if not user_id:
+        user_id = os.getenv("DEV_USER_ID") or "test-user"
+        logger.warning(f"[{session_id}] No authenticated user_id — using fallback '{user_id}'")
+
+    # Cache controllers by USER_ID, not session_id. Hume creates a new
+    # chatId on every reconnect, which would create a new controller and
+    # lose all in-session state (FSM, conversation history, coaching context).
+    # Keying by user_id preserves state across Hume reconnects.
+    if user_id not in _controllers:
         controller = MiraController(user_id=user_id, session_id=session_id, modality="voice")
         controller.init_fsm()
-        _controllers[session_id] = controller
+        _controllers[user_id] = controller
+        logger.info(f"[{session_id}] Created new controller for user {user_id}")
 
-    controller = _controllers[session_id]
+    controller = _controllers[user_id]
     cv_context = session.latest_cv_context if hasattr(session, "latest_cv_context") else None
 
     # Await the full response — no filler. Hume concatenates all SSE chunks

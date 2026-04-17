@@ -206,6 +206,15 @@ _REGEX_INTENTS = {
             re.compile(r"^(tuck or untuck|sleeve roll|roll my sleeves)", re.I),
         ],
     },
+    # Identity / personal questions — route to general_chat so the coaching
+    # prompt's known_facts block can answer ("Your name is Marcus").
+    "general_chat": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^(what('?s| is) my name|do you (know|remember) (my name|me|who i am))", re.I),
+            re.compile(r"^who am i\b", re.I),
+        ],
+    },
 }
 
 
