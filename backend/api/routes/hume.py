@@ -276,7 +276,18 @@ _TIER2_MID_SEC = 4.0
 
 
 async def generate_live_response(messages: list[dict], custom_session_id: str | None):
-    """Route through MiraController — real Eura coaching."""
+    """Route through MiraController — real Eura coaching.
+
+    Imports are lazy (inside the generator) because MiraController pulls in
+    heavy dependencies (FashionCLIP, coaching modules). On Railway cold start,
+    this import chain can take 10-30s. We yield a progress chunk FIRST so
+    Hume's CLM timeout doesn't kill the connection before imports finish.
+    """
+    # Yield an immediate SSE chunk so Hume doesn't timeout during cold start.
+    # This buys us time for the import chain + controller init.
+    yield make_chunk(" ")
+    await asyncio.sleep(0.01)
+
     from controller.mira_controller import MiraController
     from controller.eura_persona import get_progress_message
 
