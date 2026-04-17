@@ -177,7 +177,8 @@ async def seed_and_render(label: str, queries: list[tuple[str, str]], user_id: s
         return None
 
     items = [{"id": i["item_id"], "source": i.get("source", "product_library")} for i in outfits[0]["items"]]
-    png = await render_inspo_collage(items, db, canvas_size=(800, 1000))
+    canvas_h = 1400 if len(items) >= 4 else 1100
+    png = await render_inspo_collage(items, db, canvas_size=(800, canvas_h))
     if not png:
         logger.warning("  collage render returned None")
         return None

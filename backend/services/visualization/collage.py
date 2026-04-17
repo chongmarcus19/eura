@@ -70,9 +70,9 @@ HAT_WIDTH_FRAC = 0.18
 SIDE_ACCENT_WIDTH_FRAC = 0.13  # Small — jewelry/watches are detail items
 SIDE_ACCENT_ITEM_MAX_H = 0.10  # Each side accent item max 10% canvas height
 
-TOP_MAX_HEIGHT_FRAC = 0.36
-BOTTOM_MAX_HEIGHT_FRAC = 0.48
-FULL_MAX_HEIGHT_FRAC = 0.55
+TOP_MAX_HEIGHT_FRAC = 0.28
+BOTTOM_MAX_HEIGHT_FRAC = 0.32
+FULL_MAX_HEIGHT_FRAC = 0.45
 SINGLE_ITEM_FRAC = 0.50
 
 CROSS_ZONE_MIN_RATIO = 0.75
@@ -219,11 +219,12 @@ def generate_collage(
     # -- Body-column height compression ----------------------------------------
     # Only vertical body zones need compression; SIDE_ACCENT floats to the side.
     ZONE_HEIGHT_FRAC = {
-        "HAT": 0.12,
+        "HAT": 0.10,
+        "OUTER": 0.24,
         "TOP": TOP_MAX_HEIGHT_FRAC,
         "BOTTOM": BOTTOM_MAX_HEIGHT_FRAC,
         "FULL": FULL_MAX_HEIGHT_FRAC,
-        "FEET": 0.18,
+        "FEET": 0.15,
     }
     active_body_zones = [z for z in ("HAT", "TOP", "FULL", "BOTTOM", "FEET") if zone_buckets[z]]
     total_frac = sum(ZONE_HEIGHT_FRAC[z] for z in active_body_zones)
@@ -242,13 +243,14 @@ def generate_collage(
     top_max_h = int(ch * TOP_MAX_HEIGHT_FRAC * compress)
     bottom_max_h = int(ch * BOTTOM_MAX_HEIGHT_FRAC * compress)
 
+    outer_max_h = int(ch * 0.24 * compress)
     ZONE_SIZING = {
         "HAT": (int(cw * HAT_WIDTH_FRAC), int(ch * 0.12 * compress)),
         "TOP": (body_width, top_max_h),
         "BOTTOM": (body_width, bottom_max_h),
         "FULL": (int(cw * FULL_WIDTH_FRAC), int(ch * FULL_MAX_HEIGHT_FRAC * compress)),
-        "OUTER": (int(cw * OUTER_WIDTH_FRAC), top_max_h),
-        "FEET": (int(cw * FEET_WIDTH_FRAC), int(ch * 0.18 * compress)),
+        "OUTER": (int(cw * OUTER_WIDTH_FRAC), outer_max_h),
+        "FEET": (int(cw * FEET_WIDTH_FRAC), int(ch * 0.15 * compress)),
         "BAG": (int(cw * BAG_WIDTH_FRAC), int(ch * 0.15 * compress)),
         "SIDE_ACCENT": (int(cw * SIDE_ACCENT_WIDTH_FRAC), int(ch * SIDE_ACCENT_ITEM_MAX_H)),
     }
@@ -282,7 +284,10 @@ def generate_collage(
 
     # -- Build vertical stack (body column only) ------------------------------
     # SIDE_ACCENT and BAG are placed separately — they don't affect body height.
-    BODY_ZONES = ("HAT", "TOP", "FULL", "BOTTOM", "FEET")
+    # OUTER gets its own row above TOP (not layered behind it) so each piece
+    # is clearly visible — important for inspo collages where Gemini polish
+    # will restyle the layout into a Pinterest flat-lay.
+    BODY_ZONES = ("HAT", "OUTER", "TOP", "FULL", "BOTTOM", "FEET")
 
     rows = []
     for zone_name in BODY_ZONES:
@@ -332,12 +337,7 @@ def generate_collage(
 
     # -- Paste onto canvas in z-order -----------------------------------------
 
-    # 1) OUTER behind everything
-    if "OUTER" in rendered and "TOP" in zone_cy:
-        for img in rendered["OUTER"]:
-            _paste_centered(canvas, img, int(cw * OUTER_X_CENTER), zone_cy["TOP"], has_shadow=shadow_enabled)
-
-    # 2) Main body items
+    # Main body items (OUTER is now its own row, not layered behind TOP)
     for zone_name, img, cx, cy in paste_cmds:
         _paste_centered(canvas, img, cx, cy, has_shadow=shadow_enabled)
 
