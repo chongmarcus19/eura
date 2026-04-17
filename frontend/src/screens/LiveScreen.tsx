@@ -232,13 +232,18 @@ export function LiveScreen() {
     disconnectSidecar();
   }, [disconnectVoice, disconnectSidecar]);
 
-  // Connect sidecar — use Hume chatId if available, otherwise generate a local ID
+  // Connect sidecar — use Hume chatId when available. Only fall back to a
+  // local ID when Hume is fully disconnected (not "connecting") to avoid
+  // the noisy connect→disconnect→reconnect cycle in the logs.
   const localSessionIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (chatId && connectionStatus === "connected") {
+      // Hume connected + chat started → sidecar uses Hume's session ID
       connectSidecar(chatId);
-    } else if (connectionStatus !== "connected" && interactionMode === "voice") {
-      // Connect sidecar independently for data-only mode (e.g. auto-capture without voice)
+    } else if (connectionStatus === "disconnected" && interactionMode === "voice") {
+      // Hume fully disconnected — connect sidecar independently for data-only
+      // (e.g. auto-capture without voice). Skip during "connecting" state to
+      // avoid a premature local-ID connection that gets immediately replaced.
       if (!localSessionIdRef.current) {
         localSessionIdRef.current = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       }
@@ -393,6 +398,16 @@ export function LiveScreen() {
     })();
   }, []);
 
+  // Pre-connect Hume when the Live screen mounts so the voice connection
+  // is ready by the time the user taps the orb. This burns a small amount
+  // of Hume EVI minutes (~idle connection cost) but eliminates the 2-3s
+  // connection delay on orb tap.
+  useEffect(() => {
+    if (interactionMode === "voice" && connectionStatus === "disconnected") {
+      connect();
+    }
+  }, []);  // eslint-disable-line react-hooks/exhaustive-deps — mount-only
+
   // Camera visibility is now purely local state
   // Camera stays on in voice mode regardless of voice connection (needed for frame capture)
   useEffect(() => {
@@ -416,6 +431,9 @@ export function LiveScreen() {
   const handleConnect = async () => {
     if (connectionStatus === "connected") {
       await disconnect();
+    } else if (connectionStatus === "connecting") {
+      // Don't toggle during connection — just wait
+      return;
     } else {
       await connect();
       try {
