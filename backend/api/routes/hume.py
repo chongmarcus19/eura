@@ -29,6 +29,12 @@ router = APIRouter(tags=["Hume EVI"])
 
 CLM_API_KEY = os.getenv("CLM_API_KEY", "")
 
+# CLM_MODE controls which generator serves /chat/completions.
+#   "live" (default)  → full Eura coaching loop via MiraController.
+#   "echo"            → echo-bot. Zero LLM calls. For frontend/UI dev.
+# Toggle via env var on Railway or in backend/.env.
+CLM_MODE = os.getenv("CLM_MODE", "live").lower()
+
 
 def verify_clm_auth(request: Request) -> None:
     """Verify Bearer token from Hume matches our CLM_API_KEY."""
@@ -257,22 +263,87 @@ async def generate_echo_response(messages: list[dict], custom_session_id: str | 
 
 
 # ---------------------------------------------------------------------------
-# Coaching integration placeholder
+# Live coaching generator — routes through MiraController
 # ---------------------------------------------------------------------------
-#
-# When coaching logic is ready, add a generate_coaching_response() here
-# that calls the coaching module instead of echoing. Then swap the generator
-# in the /chat/completions endpoint below.
-#
+
+# Cache controllers per session so conversation state persists across turns.
+_controllers: dict[str, "MiraController"] = {}
+
+# Latency masking thresholds (seconds). If the controller doesn't respond
+# within the grace period, a progress message is streamed so TTS isn't silent.
+_TIER1_GRACE_SEC = 0.4
+_TIER2_MID_SEC = 4.0
+
+
+async def generate_live_response(messages: list[dict], custom_session_id: str | None):
+    """Route through MiraController — real Eura coaching."""
+    from controller.mira_controller import MiraController
+    from controller.eura_persona import get_progress_message
+
+    user_text = ""
+    for msg in reversed(messages):
+        if msg.get("role") == "user":
+            user_text = msg.get("content", "")
+            break
+
+    if not user_text:
+        yield make_chunk("I didn't catch that, could you say it again?", finish_reason="stop")
+        yield "data: [DONE]\n\n"
+        return
+
+    session_id = custom_session_id or "default"
+    session = sessions.get_or_create(session_id)
+
+    # Get or create controller for this session
+    if session_id not in _controllers:
+        user_id = session.user_id or os.getenv("DEV_USER_ID") or "test-user"
+        if not session.user_id:
+            logger.warning(f"[{session_id}] No authenticated user_id — using fallback '{user_id}'")
+        controller = MiraController(user_id=user_id, session_id=session_id, modality="voice")
+        controller.init_fsm()
+        _controllers[session_id] = controller
+
+    controller = _controllers[session_id]
+    cv_context = session.latest_cv_context if hasattr(session, "latest_cv_context") else None
+
+    # Race controller against latency-masking timers
+    controller_task = asyncio.create_task(
+        controller.process_user_request(user_text, cv_context=cv_context)
+    )
+
+    try:
+        result = await asyncio.wait_for(asyncio.shield(controller_task), timeout=_TIER1_GRACE_SEC)
+    except asyncio.TimeoutError:
+        yield make_chunk(get_progress_message("default"))
+        try:
+            result = await asyncio.wait_for(
+                asyncio.shield(controller_task), timeout=_TIER2_MID_SEC - _TIER1_GRACE_SEC
+            )
+        except asyncio.TimeoutError:
+            yield make_chunk(" " + get_progress_message("default", extended=True))
+            result = await controller_task
+
+    if isinstance(result, dict):
+        response_text = result.get("response", "")
+    else:
+        response_text = result or ""
+
+    words = response_text.split(" ")
+    for i, word in enumerate(words):
+        chunk_text = word if i == 0 else f" {word}"
+        yield make_chunk(chunk_text)
+        await asyncio.sleep(0.02)
+
+    yield make_chunk("", finish_reason="stop")
+    yield "data: [DONE]\n\n"
 
 
 @router.post("/chat/completions")
 async def chat_completions(request: Request):
     """Hume CLM endpoint — receives conversation, returns SSE stream.
 
-    NOTE: This is the LEGACY route mounted on the main backend (api.eura.style).
-    The primary CLM server is hume/clm_server.py deployed on Railway with
-    CLM_MODE routing. This route exists as a fallback and for local testing.
+    Routes through MiraController (live coaching) or echo-bot based on
+    the CLM_MODE env var. Default is "live".
     """
     verify_clm_auth(request)
     body = await request.json()
@@ -281,12 +352,15 @@ async def chat_completions(request: Request):
     messages = body.get("messages", [])
     custom_session_id = request.query_params.get("custom_session_id")
 
-    logger.info(f"CLM request — session: {custom_session_id}, messages: {len(messages)}")
+    logger.info(f"CLM request [{CLM_MODE}] — session: {custom_session_id}, messages: {len(messages)}")
     if messages:
         last = messages[-1]
         logger.info(f"  Last ({last.get('role')}): {last.get('content', '')[:100]}")
 
-    generator = generate_echo_response(messages, custom_session_id)
+    if CLM_MODE == "echo":
+        generator = generate_echo_response(messages, custom_session_id)
+    else:
+        generator = generate_live_response(messages, custom_session_id)
     return StreamingResponse(generator, media_type="text/event-stream")
 
 
