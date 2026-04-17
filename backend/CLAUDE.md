@@ -1,5 +1,7 @@
-# Mira Backend
-<!-- Last verified: 2026-03-03 -->
+# Eura Backend
+<!-- Last verified: 2026-04-15 -->
+
+FastAPI backend for Eura, the GRWM voice-first AI stylist. The product is **Eura**; the codebase still uses "mira" in many file/class names (e.g. `MiraController`) — keep filenames as-is, but write user-facing strings as Eura.
 
 ## Running
 ```bash
@@ -68,14 +70,20 @@ def some_method(...) -> dict:
 ```
 
 ## Key Rules
-- Prompt templates live in `methods/prompts/*.txt` — prefer editing prompts over code
-- `generation.py` (~4234 lines) and `mira_controller.py` (~3384 lines) are the largest files — read agent.md before modifying
+- Prompt templates live in `methods/prompts/*.txt` and `services/llm/prompts/*.txt` — prefer editing prompts over code
+- `methods/generation/` (8 modules + `__init__`, ~6,060 lines) and `controller/handlers/` (6 mixins + `__init__`, ~2,638 lines) are the largest critical surfaces. `controller/mira_controller.py` itself is a thin 392-line router.
 - Tests in `tests/` use real DB (no test database) — be careful with test data
 - Test imports: `sys.path.insert(0, str(Path(__file__).parent.parent))`
 
 ## File Risk Levels
-**CRITICAL** (breaks multiple systems): `api/main.py`, `api/routes/closet.py`, `api/routes/outfits.py`, `controller/mira_controller.py`, `methods/generation.py`, `services/storage/closet_db.py`
-**MODERATE** (affects direct dependents): `api/auth.py`, `api/routes/conversation.py`, `controller/intent_classifier.py`, `methods/rating.py`
+**CRITICAL** (breaks multiple systems): `api/main.py`, `api/routes/closet.py`, `api/routes/outfits.py`, `controller/mira_controller.py`, `controller/handlers/`, `methods/generation/`, `services/storage/closet_db.py`
+**MODERATE** (affects direct dependents): `api/auth.py`, `api/routes/conversation.py`, `controller/intent_classifier.py`, `methods/rating.py`, `services/llm/openai_client.py`
 **SAFE** (isolated changes): `api/schemas.py`, `methods/prompts/`, `controller/response_formatter.py`
 
-## For detailed patterns, see `agent.md` files in each subdirectory.
+## Eura-specific Context
+- Outfit generation is a **tool Eura uses during coaching**, not the product itself. The coaching conversation is the differentiator; the relationship loop is the moat.
+- DJ mode (voice/text, no camera) is the default session state — camera is opt-in. CV pipeline only fires when `camera_active=True`.
+- Closet builds **passively** from sessions. Don't treat closet upload as a prerequisite to anything.
+- The `MiraController.process_user_request()` signature is the contract `hume/clm_server.py` depends on — adding optional kwargs is safe; changing existing params is not.
+
+For detailed patterns in each subsystem, see the `CLAUDE.md` in each subdirectory.
