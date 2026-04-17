@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from api.auth import get_current_user, rate_limiter
 from methods.generation.inspo import create_inspo_outfits, product_to_generation_item
 from services.outfit_candidates import discover_candidates
-from services.outfit_candidates.collage_render import render_inspo_collage
+from services.outfit_candidates.collage_render import render_inspo_collage, render_inspo_flatlay
 from services.product_library.inspo import (
     create_inspo_outfit,
     get_user_inspo_outfits,
@@ -312,7 +312,12 @@ async def get_outfit_collage(
         )
 
     try:
-        png_bytes = await render_inspo_collage(items, db)
+        # Primary: Gemini-composed Depop-style flat-lay
+        png_bytes = await render_inspo_flatlay(items, db)
+        # Fallback: deterministic Python renderer
+        if png_bytes is None:
+            logger.info(f"[INSPO:{user_id[:8]}] Gemini flatlay failed, falling back to Python renderer")
+            png_bytes = await render_inspo_collage(items, db)
     except Exception as e:
         logger.error(f"[INSPO:{user_id[:8]}] collage render failed: {e}", exc_info=True)
         raise HTTPException(

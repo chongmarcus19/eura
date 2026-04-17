@@ -1,27 +1,18 @@
 """
 Polymorphic collage renderer for inspo outfits.
 
-Bridges the gap between:
-  - Inspo outfit items, which come from {closet, product_library, mart} and
-    reference images in different ways (DB bytes vs external URL), and
-  - services.visualization.collage.generate_collage which expects a list of
-    dicts with raw `image_data` bytes for each item.
+Two rendering paths:
+  1. render_inspo_collage — deterministic Python renderer (fast, free, fallback)
+  2. render_inspo_flatlay — Gemini-composed Pinterest/Depop-style flat-lay
+     (sends individual cutouts as labeled images, Gemini arranges them)
 
-Flow:
-  1. For each outfit item, fetch image bytes:
-     - source='closet'     → closet_items table BYTEA (or display_image_data)
-     - source='product_library' → download via image_url
-     - source='mart'       → download via image_url
-  2. Map to the shape `generate_collage` expects (image_data, category, etc.)
-  3. Run the existing flat-lay renderer
-  4. Return PNG bytes
+render_inspo_flatlay is the primary path for user-facing inspo collages.
+render_inspo_collage is the fallback if Gemini fails or for non-user-facing
+contexts (tests, thumbnails, debug).
 
-Known limitation: product_library and Mart images typically have opaque
-backgrounds (original product photography), not the background-removed
-transparent PNGs that make flat-lay collages pop. The output will look
-OK but less clean than pure-closet collages. Future improvement: run
-rembg on product images before compositing (too slow for per-request
-rendering, could be done async at cache time in the Mart pipeline).
+Both paths share the same image collection logic (_collect_item_bytes) which
+fetches from closet (DB BYTEA), product_library (display_image_data or URL),
+or mart (URL).
 """
 
 from __future__ import annotations
@@ -201,3 +192,118 @@ async def render_inspo_collage(
         lambda: generate_collage(collage_items, canvas_size=canvas_size),
     )
     return png_bytes
+
+
+# ---------------------------------------------------------------------------
+# Gemini flat-lay composition (primary path for user-facing inspo)
+# ---------------------------------------------------------------------------
+
+# Locked-in prompt — Depop style, chosen by both cofounders after A/B test.
+_FLATLAY_PROMPT = (
+    "You are given {n} individual clothing item cutouts. Compose them into "
+    "a single outfit flat-lay photo like a Depop listing or outfit-of-the-day "
+    "post. Rules:\n"
+    "- Arrange as if someone casually but intentionally placed them on a clean surface\n"
+    "- Natural overlap between pieces — not a grid, not perfectly aligned\n"
+    "- Each item at a slight natural angle\n"
+    "- Clean, bright, white background\n"
+    "- Preserve each garment EXACTLY as shown — same color, fabric, pattern\n"
+    "- Do NOT generate extra items or duplicates\n"
+    "- Make it look effortless and curated, like a fashion blogger's photo"
+)
+
+
+async def render_inspo_flatlay(
+    outfit_items: list[dict],
+    db: ClosetDatabase,
+) -> bytes | None:
+    """
+    Compose a Pinterest/Depop-style flat-lay by sending individual item
+    cutouts to Gemini as separate labeled images.
+
+    This is the primary rendering path for user-facing inspo collages.
+    Falls back to None on any Gemini failure — caller should try
+    render_inspo_collage as fallback.
+
+    Args:
+        outfit_items: items from inspo_outfits.items — each dict has
+            `id`, `source`, optional `category`.
+        db: ClosetDatabase instance
+
+    Returns:
+        PNG bytes of the Gemini-composed flat-lay, or None on failure.
+    """
+    import os
+
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        logger.warning("GEMINI_API_KEY not set — flatlay rendering disabled")
+        return None
+
+    # Collect individual item cutouts
+    sem = asyncio.Semaphore(4)
+
+    async def _collect(item):
+        async with sem:
+            return await _collect_item_bytes(item, db)
+
+    results = await asyncio.gather(*(_collect(it) for it in outfit_items))
+    collected = [(outfit_items[i], r) for i, r in enumerate(results) if r is not None]
+
+    if len(collected) < 2:
+        logger.warning(f"only {len(collected)} items resolved — need at least 2 for flatlay")
+        return None
+
+    # Build Gemini content: labeled images + prompt
+    try:
+        from google import genai
+        from google.genai import types
+
+        contents = []
+        for i, (orig_item, item_data) in enumerate(collected):
+            cat = (item_data.get("category") or "item").upper()
+            name = orig_item.get("name") or orig_item.get("category") or "item"
+            contents.append(f"IMAGE {i + 1} — {cat} ({name[:50]}):")
+            contents.append(types.Part.from_bytes(
+                data=item_data["image_data"],
+                mime_type="image/png",
+            ))
+
+        contents.append(_FLATLAY_PROMPT.format(n=len(collected)))
+
+        model_id = os.getenv("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image")
+        client = genai.Client(api_key=api_key)
+
+        response = await client.aio.models.generate_content(
+            model=model_id,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                response_modalities=["TEXT", "IMAGE"],
+                temperature=0.2,
+            ),
+        )
+
+        if not response.candidates:
+            logger.warning("Gemini flatlay returned no candidates")
+            return None
+
+        for candidate in response.candidates:
+            content = getattr(candidate, "content", None)
+            if not content or not content.parts:
+                continue
+            for part in content.parts:
+                inline = getattr(part, "inline_data", None)
+                if inline and inline.data:
+                    data = inline.data
+                    if isinstance(data, str):
+                        import base64
+                        data = base64.b64decode(data)
+                    logger.info(f"Gemini flatlay composed {len(collected)} items ({len(data):,} bytes)")
+                    return data
+
+        logger.warning("Gemini flatlay returned no image in response")
+        return None
+
+    except Exception as e:
+        logger.warning(f"Gemini flatlay failed ({type(e).__name__}): {e}")
+        return None
