@@ -307,8 +307,20 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
 
     # Get or create controller for this session
     if session_id not in _controllers:
-        user_id = session.user_id or os.getenv("DEV_USER_ID") or "test-user"
-        if not session.user_id:
+        # The CLM session ID (from Hume) differs from the sidecar session ID
+        # (set by the frontend before Hume connects). The sidecar session has
+        # the JWT-decoded user_id; the CLM session doesn't. Look across all
+        # active sessions for one with a real user_id.
+        user_id = session.user_id
+        if not user_id:
+            for s in sessions._sessions.values():
+                if s.user_id and s.session_id != session_id:
+                    user_id = s.user_id
+                    logger.info(f"[{session_id}] Borrowed user_id={user_id} from sidecar session {s.session_id}")
+                    session.user_id = user_id
+                    break
+        if not user_id:
+            user_id = os.getenv("DEV_USER_ID") or "test-user"
             logger.warning(f"[{session_id}] No authenticated user_id — using fallback '{user_id}'")
         controller = MiraController(user_id=user_id, session_id=session_id, modality="voice")
         controller.init_fsm()
@@ -414,7 +426,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
             elif "bytes" in message:
                 await handle_binary(session, message["bytes"])
 
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, RuntimeError):
         logger.info(f"[{session_id}] Sidecar WebSocket disconnected")
     except Exception as e:
         logger.error(f"[{session_id}] Sidecar WebSocket error: {e}")
