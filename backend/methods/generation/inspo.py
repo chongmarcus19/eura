@@ -262,6 +262,34 @@ def _pick_anchor(
     return candidates[0]
 
 
+def _pick_best_for_layer(
+    layer: str,
+    pool: list[dict],
+    used: set[str],
+    anchor_tone: str,
+) -> dict | None:
+    """Find the best-scoring unused item in a given layer slot."""
+    candidates = [
+        i for i in pool
+        if i["layer_position"] == layer and i["item_id"] not in used
+    ]
+    if not candidates:
+        return None
+
+    for c in candidates:
+        c_tone = c.get("semantic_data", {}).get("tone", "neutral")
+        tone_bonus = 0.1 if c_tone == anchor_tone or c_tone == "neutral" or anchor_tone == "neutral" else 0.0
+        c["_outfit_score"] = c.get("composite_score", 0.0) + tone_bonus
+
+    candidates.sort(key=lambda x: x.get("_outfit_score", 0.0), reverse=True)
+    return candidates[0]
+
+
+# Minimum composite_score for optional layers to be worth adding.
+# Prevents low-scoring items from dragging down the outfit.
+_OPTIONAL_LAYER_FLOOR = 0.35
+
+
 def _build_outfit_around_anchor(
     anchor: dict,
     pool: list[dict],
@@ -269,48 +297,93 @@ def _build_outfit_around_anchor(
     used_item_ids: set[str],
 ) -> list[dict] | None:
     """
-    Given an anchor item, pick complementary items for the remaining slots.
+    Given an anchor item, pick complementary items for remaining slots.
 
-    Required slots: base (top), bottom (pants), feet (shoes).
-    If anchor fills one of these, fill the rest from the pool.
+    Phase 1 — Required slots: base (top), bottom (pants), feet (shoes).
+    Phase 2 — Suggested layers: outer (jacket/coat), mid (sweater/cardigan).
+              Only attached if the item scores above _OPTIONAL_LAYER_FLOOR
+              AND improves the overall outfit score.
+    Phase 3 — Optional layers: accent (accessories, bag, hat).
+              Same gating as phase 2 but even more conservative.
+
+    This mirrors create_outfit's greedy-attach strategy: build the
+    required core first, then add layers that make it better.
     """
     required_layers = {"base", "bottom", "feet"}
     outfit = [anchor]
     filled = {anchor["layer_position"]}
     used = {anchor["item_id"]} | used_item_ids
+    anchor_tone = anchor.get("semantic_data", {}).get("tone", "neutral")
 
-    remaining = required_layers - filled
-    for layer in remaining:
-        # Find best-scoring item in this layer that isn't already used
-        candidates = [
-            i for i in pool
-            if i["layer_position"] == layer and i["item_id"] not in used
-        ]
-        if not candidates:
+    # Phase 1: fill required slots
+    for layer in required_layers - filled:
+        pick = _pick_best_for_layer(layer, pool, used, anchor_tone)
+        if pick is None:
             continue
-
-        # Score: composite_score + tone compatibility with anchor
-        anchor_tone = anchor.get("semantic_data", {}).get("tone", "neutral")
-        for c in candidates:
-            c_tone = c.get("semantic_data", {}).get("tone", "neutral")
-            tone_bonus = 0.1 if c_tone == anchor_tone or c_tone == "neutral" or anchor_tone == "neutral" else 0.0
-            c["_outfit_score"] = c.get("composite_score", 0.0) + tone_bonus
-
-        candidates.sort(key=lambda x: x.get("_outfit_score", 0.0), reverse=True)
-        pick = candidates[0]
         outfit.append(pick)
         used.add(pick["item_id"])
         filled.add(layer)
 
-    # Must have at least top + bottom + shoes (or dress + shoes)
+    # Must have the core before considering layers
     has_full = any(i["layer_position"] == "full" for i in outfit)
-    if has_full and "feet" in filled:
-        return outfit
-    if filled >= {"base", "bottom", "feet"}:
-        return outfit
+    if not has_full and not filled >= {"base", "bottom", "feet"}:
+        logger.debug(f"inspo: incomplete outfit, filled={filled}")
+        return None
 
-    logger.debug(f"inspo: incomplete outfit, filled={filled}, needed={required_layers}")
-    return None
+    # Compute baseline outfit score before attaching optional layers
+    baseline_score = score_outfit_against_targets(outfit, targets).get("composite_score", 0.0)
+
+    # Phase 2: suggested layers (outer, mid) — add if they improve the outfit
+    suggested_layers = ["outer", "mid"]
+
+    # Weather/formality hints: cool weather or formal occasions make outer
+    # more likely to help
+    target_formality = targets.get("target_formality", 5)
+    weather = (targets.get("weather") or "Mild").lower()
+    cool_weather = weather in ("cool", "cold", "chilly", "rainy")
+
+    for layer in suggested_layers:
+        if layer in filled:
+            continue
+        pick = _pick_best_for_layer(layer, pool, used, anchor_tone)
+        if pick is None:
+            continue
+        if pick.get("composite_score", 0.0) < _OPTIONAL_LAYER_FLOOR:
+            continue
+
+        # For outerwear in warm weather + casual: skip unless it scores well
+        if layer == "outer" and not cool_weather and target_formality < 6:
+            if pick.get("composite_score", 0.0) < 0.55:
+                continue
+
+        # Test: does adding this layer improve the outfit?
+        test_outfit = outfit + [pick]
+        test_score = score_outfit_against_targets(test_outfit, targets).get("composite_score", 0.0)
+        if test_score > baseline_score:
+            outfit.append(pick)
+            used.add(pick["item_id"])
+            filled.add(layer)
+            baseline_score = test_score
+            logger.debug(f"inspo: attached {layer} ({pick['item_id'][:8]}), score {baseline_score:.3f}")
+
+    # Phase 3: optional layers (accent) — conservative, only high-scoring items
+    for layer in ["accent"]:
+        if layer in filled:
+            continue
+        pick = _pick_best_for_layer(layer, pool, used, anchor_tone)
+        if pick is None:
+            continue
+        if pick.get("composite_score", 0.0) < 0.50:
+            continue
+        test_outfit = outfit + [pick]
+        test_score = score_outfit_against_targets(test_outfit, targets).get("composite_score", 0.0)
+        if test_score > baseline_score:
+            outfit.append(pick)
+            used.add(pick["item_id"])
+            filled.add(layer)
+            baseline_score = test_score
+
+    return outfit
 
 
 def create_inspo_outfits(

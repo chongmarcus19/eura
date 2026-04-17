@@ -64,6 +64,7 @@ QUERY_SETS = [
             ("top", "men white crewneck t-shirt product photo"),
             ("pants", "men dark indigo slim jeans front view"),
             ("shoes", "men white leather sneakers studio shot"),
+            ("outerwear", "men denim jacket blue product photo"),
         ],
     ),
     (
@@ -72,6 +73,7 @@ QUERY_SETS = [
             ("top", "mens oxford button down shirt blue"),
             ("pants", "men khaki chinos front view product"),
             ("shoes", "men brown leather loafers studio photo"),
+            ("outerwear", "men navy blazer front product photo"),
         ],
     ),
     (
@@ -80,6 +82,7 @@ QUERY_SETS = [
             ("top", "men black hoodie plain front product"),
             ("pants", "men black joggers front view product"),
             ("shoes", "men black running shoes side view"),
+            ("outerwear", "men black windbreaker jacket front product"),
         ],
     ),
 ]
