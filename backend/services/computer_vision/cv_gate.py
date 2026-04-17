@@ -117,7 +117,7 @@ async def run_cv_pipeline(frame_data: bytes, user_id: str) -> dict:
                 for emb in embeddings:
                     cursor.execute(
                         """
-                        SELECT id, category, color, style, description,
+                        SELECT item_id, category, color, style, description,
                                1 - (embedding <=> %s::vector) AS similarity
                         FROM closet_items
                         WHERE user_id = %s AND lifecycle_state = 'ACTIVE'

@@ -46,7 +46,7 @@ app = FastAPI(title="Eura CLM Server", description="Hume EVI Custom Language Mod
 from sidecar import router as sidecar_router, sessions
 app.include_router(sidecar_router)
 
-CLM_API_KEY = ""  # Disabled for sandbox testing — Hume doesn't send auth in playground
+CLM_API_KEY = os.getenv("CLM_API_KEY", "")  # Set in .env or Railway env vars to enable auth
 
 # CLM_MODE controls which generator serves /chat/completions.
 #   "live" (default)  → full Eura coaching loop with cv_context + progress streaming.

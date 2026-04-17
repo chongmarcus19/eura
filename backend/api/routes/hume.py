@@ -268,9 +268,16 @@ async def generate_echo_response(messages: list[dict], custom_session_id: str | 
 
 @router.post("/chat/completions")
 async def chat_completions(request: Request):
-    """Hume CLM endpoint — receives conversation, returns SSE stream."""
+    """Hume CLM endpoint — receives conversation, returns SSE stream.
+
+    NOTE: This is the LEGACY route mounted on the main backend (api.eura.style).
+    The primary CLM server is hume/clm_server.py deployed on Railway with
+    CLM_MODE routing. This route exists as a fallback and for local testing.
+    """
     verify_clm_auth(request)
     body = await request.json()
+    if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
+        raise HTTPException(status_code=400, detail="Invalid CLM payload: expected {messages: [...]}")
     messages = body.get("messages", [])
     custom_session_id = request.query_params.get("custom_session_id")
 
@@ -293,7 +300,19 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     session = sessions.get_or_create(session_id)
     session.websocket = websocket
 
-    logger.info(f"[{session_id}] Sidecar WebSocket connected")
+    # Resolve user_id from JWT token query param (same pattern as hume/sidecar.py)
+    token = websocket.query_params.get("token")
+    if token and not session.user_id:
+        try:
+            from api.auth import decode_token
+
+            payload = decode_token(token)
+            session.user_id = payload.get("sub") or payload.get("user_id")
+            logger.info(f"[{session_id}] Authenticated user: {session.user_id}")
+        except Exception as e:
+            logger.warning(f"[{session_id}] Token decode failed: {type(e).__name__}: {e}")
+
+    logger.info(f"[{session_id}] Sidecar WebSocket connected (user={session.user_id})")
     await session.send({"type": "agent_ready"})
 
     try:
@@ -320,16 +339,23 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
 
 
 # ---------------------------------------------------------------------------
-# Debug endpoints
+# Debug endpoints — gated behind DEBUG_ROUTES_ENABLED env var
 # ---------------------------------------------------------------------------
+
+_DEBUG_ENABLED = os.getenv("DEBUG_ROUTES_ENABLED", "").lower() in ("1", "true", "yes")
+
 
 @router.get("/sessions")
 async def list_sessions():
+    if not _DEBUG_ENABLED:
+        raise HTTPException(status_code=404, detail="Not found")
     return {"active": sessions.active_count, "sessions": sessions.list_sessions()}
 
 
 @router.post("/test/push-outfit/{session_id}")
 async def test_push_outfit(session_id: str):
+    if not _DEBUG_ENABLED:
+        raise HTTPException(status_code=404, detail="Not found")
     session = sessions.get(session_id)
     if not session or not session.is_connected:
         return {"error": f"No connected session: {session_id}"}

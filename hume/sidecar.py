@@ -345,7 +345,10 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
             from api.auth import decode_token
 
             payload = decode_token(token)
-            session.user_id = payload.get("user_id")
+            # JWT stores user_id under "sub" claim (see api/auth.py:80).
+            # decode_token returns the raw payload; get_current_user extracts
+            # "sub" into "user_id" but we're calling decode_token directly.
+            session.user_id = payload.get("sub") or payload.get("user_id")
             logger.info(f"[{session_id}] Authenticated user: {session.user_id}")
         except Exception as e:
             # decode_token raises HTTPException on invalid/expired tokens.
