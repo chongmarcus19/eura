@@ -23,7 +23,11 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.auth import get_current_user, rate_limiter
-from methods.generation.inspo import create_inspo_outfits, product_to_generation_item
+from methods.generation.inspo import (
+    _load_swipe_feedback,
+    create_inspo_outfits,
+    product_to_generation_item,
+)
 from services.outfit_candidates import discover_candidates
 from services.outfit_candidates.collage_render import render_inspo_collage, render_inspo_flatlay
 from services.product_library.inspo import (
@@ -102,14 +106,34 @@ async def generate_inspo_outfits(
                 "data": {"outfits": [], "message": "No candidates available yet."},
             }
 
-        # 2. Convert to generation item shape and run styled generation.
-        #    Uses the same scoring/anchor/complementary logic as create_outfit
-        #    but with batch + style rotation orchestration.
+        # 2. Read user's aesthetics from style_dna for personalized rotation.
+        #    Also load recent swipe feedback to nudge scoring.
+        user_aesthetics: list[str] = []
+        try:
+            dna = db.get_user_style_preferences(user_id)
+            if dna:
+                sp = dna.get("style_preferences") or {}
+                picks = sp.get("preferred_vibes") or sp.get("aesthetic_references") or sp.get("aesthetics") or []
+                if isinstance(picks, list):
+                    user_aesthetics = [str(a).lower().strip() for a in picks if a][:5]
+        except Exception:
+            pass
+
+        swipe_feedback = None
+        try:
+            swipe_feedback = _load_swipe_feedback(db, user_id)
+        except Exception:
+            pass
+
+        # 3. Convert to generation item shape and run styled generation.
+        #    Personalized rotation + swipe feedback applied to scoring.
         pool = [product_to_generation_item(c) for c in candidates]
         outfit_drafts = create_inspo_outfits(
             pool,
             count=request.count,
             occasion=request.occasion,
+            user_aesthetics=user_aesthetics or request.aesthetic_overrides,
+            swipe_feedback=swipe_feedback,
         )
 
         if not outfit_drafts:

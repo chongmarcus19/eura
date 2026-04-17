@@ -164,9 +164,8 @@ def product_to_generation_item(row: dict) -> dict:
 # Inspo orchestration
 # ============================================================================
 
-# Rotating occasion prompts for feed variety. Each generates a different
-# target spec, so batch outfits span different aesthetics/formality levels.
-_ROTATION_PROMPTS = [
+# Generic rotation prompts — used as FALLBACK when the user has no style_dna.
+_GENERIC_ROTATION_PROMPTS = [
     "casual weekend outfit",
     "smart casual dinner",
     "relaxed streetwear",
@@ -177,23 +176,104 @@ _ROTATION_PROMPTS = [
     "preppy weekend brunch",
 ]
 
+# Aesthetic → rotation variants. When a user's style_dna says "streetwear",
+# we rotate through streetwear-flavored prompts instead of generic ones.
+_AESTHETIC_ROTATIONS: dict[str, list[str]] = {
+    "minimalist": ["clean minimalist casual", "minimalist smart casual", "minimalist elevated everyday", "minimalist monochrome"],
+    "streetwear": ["relaxed streetwear", "elevated street style", "sporty street casual", "streetwear layered look"],
+    "classic": ["classic casual", "classic smart casual", "classic date night", "classic preppy weekend"],
+    "bohemian": ["bohemian casual", "boho relaxed weekend", "bohemian layered look", "boho elevated everyday"],
+    "edgy": ["edgy casual", "edgy night out", "edgy smart casual", "edgy monochrome"],
+    "preppy": ["preppy weekend brunch", "preppy smart casual", "preppy elevated everyday", "preppy date night"],
+    "athleisure": ["sporty athleisure", "athleisure elevated", "sporty casual weekend", "athleisure smart casual"],
+    "rugged": ["rugged casual", "rugged outdoor", "rugged elevated weekend", "rugged layered look"],
+    "smart-casual": ["smart casual dinner", "smart casual date", "smart casual weekend", "smart casual elevated"],
+}
 
-def _pick_targets_for_rotation(index: int) -> dict:
+# Vibe words → target_vibes mapping for aesthetic-derived prompts.
+_AESTHETIC_VIBES: dict[str, list[str]] = {
+    "minimalist": ["clean", "structured", "subdued"],
+    "streetwear": ["casual", "bold", "relaxed"],
+    "classic": ["polished", "elegant", "structured"],
+    "bohemian": ["relaxed", "earthy", "playful"],
+    "edgy": ["edgy", "bold", "monochrome"],
+    "preppy": ["polished", "clean", "structured"],
+    "athleisure": ["sporty", "casual", "relaxed"],
+    "rugged": ["earthy", "casual", "relaxed"],
+    "smart-casual": ["polished", "casual", "clean"],
+}
+
+_AESTHETIC_FORMALITY: dict[str, int] = {
+    "minimalist": 5,
+    "streetwear": 3,
+    "classic": 6,
+    "bohemian": 3,
+    "edgy": 4,
+    "preppy": 5,
+    "athleisure": 2,
+    "rugged": 3,
+    "smart-casual": 5,
+}
+
+
+def _build_personalized_rotations(user_aesthetics: list[str]) -> list[str]:
     """
-    Pick a fast-path target spec for this rotation index. Uses FAST_PATH_TARGETS
-    when available, otherwise constructs a lightweight target dict.
+    Build rotation prompts from the user's top aesthetics. If the user likes
+    [streetwear, minimalist], we interleave streetwear and minimalist variants
+    so the feed shows both in alternating fashion.
     """
-    prompt = _ROTATION_PROMPTS[index % len(_ROTATION_PROMPTS)]
+    if not user_aesthetics:
+        return _GENERIC_ROTATION_PROMPTS
+
+    prompts: list[str] = []
+    aesthetic_queues = []
+    for aesthetic in user_aesthetics[:3]:  # Cap at 3 aesthetics
+        variants = _AESTHETIC_ROTATIONS.get(aesthetic.lower())
+        if variants:
+            aesthetic_queues.append(list(variants))
+
+    if not aesthetic_queues:
+        return _GENERIC_ROTATION_PROMPTS
+
+    # Round-robin interleave: [street1, mini1, street2, mini2, ...]
+    max_len = max(len(q) for q in aesthetic_queues)
+    for i in range(max_len):
+        for q in aesthetic_queues:
+            if i < len(q):
+                prompts.append(q[i])
+
+    return prompts
+
+
+def _pick_targets_for_rotation(
+    index: int,
+    user_aesthetics: list[str] | None = None,
+) -> dict:
+    """
+    Pick a target spec for this rotation index. Personalizes based on user's
+    aesthetics from style_dna when available.
+    """
+    rotations = _build_personalized_rotations(user_aesthetics or [])
+    prompt = rotations[index % len(rotations)]
 
     # Try fast-path first (deterministic, no LLM cost)
     for key, targets in FAST_PATH_TARGETS.items():
         if key in prompt:
             return {**targets, "_inspo_prompt": prompt}
 
-    # Default: casual-ish with the prompt's vibes
+    # Derive targets from the aesthetic in the prompt
+    aesthetic = None
+    for a in (user_aesthetics or []):
+        if a.lower() in prompt.lower():
+            aesthetic = a.lower()
+            break
+
+    vibes = _AESTHETIC_VIBES.get(aesthetic, ["casual", "relaxed"])
+    formality = _AESTHETIC_FORMALITY.get(aesthetic, 4)
+
     return {
-        "target_formality": 4,
-        "target_vibes": ["casual", "relaxed"],
+        "target_formality": formality,
+        "target_vibes": vibes,
         "target_palette": ["navy", "white", "gray", "olive", "black"],
         "risk_tolerance": 0.3,
         "occasion": "casual",
@@ -205,6 +285,146 @@ def _pick_targets_for_rotation(index: int) -> dict:
         "explicit_color_requested": False,
         "_inspo_prompt": prompt,
     }
+
+
+# ============================================================================
+# Swipe feedback — read past likes/dislikes to boost/penalize attributes
+# ============================================================================
+
+
+def _load_swipe_feedback(db, user_id: str, lookback: int = 30) -> dict:
+    """
+    Read recent swipe history and extract attribute signals.
+
+    Returns:
+        {
+            "liked_aesthetics": ["streetwear", "minimalist"],
+            "disliked_aesthetics": ["preppy"],
+            "liked_colors": ["black", "navy"],
+            "disliked_colors": ["pink"],
+            "liked_formality_avg": 4.2,
+            "disliked_formality_avg": 7.0,
+            "total_likes": 12,
+            "total_dislikes": 3,
+        }
+    """
+    with db.get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT s.direction, o.items, o.generation_context
+            FROM inspo_outfit_swipes s
+            JOIN inspo_outfits o ON o.id = s.outfit_id
+            WHERE s.user_id = %s
+              AND s.swiped_at > NOW() - INTERVAL '%s days'
+            ORDER BY s.swiped_at DESC
+            LIMIT 100
+            """,
+            (user_id, lookback),
+        )
+        rows = cur.fetchall()
+
+    liked_aesthetics: list[str] = []
+    disliked_aesthetics: list[str] = []
+    liked_colors: list[str] = []
+    disliked_colors: list[str] = []
+    liked_formalities: list[float] = []
+    disliked_formalities: list[float] = []
+
+    for row in rows:
+        direction = row["direction"]
+        ctx = row.get("generation_context") or {}
+        # Extract aesthetic from generation context or item attributes
+        aesthetic = ctx.get("aesthetic")
+        if aesthetic:
+            if direction == "like":
+                liked_aesthetics.append(aesthetic)
+            else:
+                disliked_aesthetics.append(aesthetic)
+
+        # Extract from items' attributes if available
+        items = row.get("items") or []
+        for item in items:
+            attrs = item.get("attributes") or {}
+            if attrs.get("aesthetic"):
+                if direction == "like":
+                    liked_aesthetics.append(attrs["aesthetic"])
+                else:
+                    disliked_aesthetics.append(attrs["aesthetic"])
+            for c in (attrs.get("colors") or []):
+                if direction == "like":
+                    liked_colors.append(c)
+                else:
+                    disliked_colors.append(c)
+            f = attrs.get("formality")
+            if isinstance(f, (int, float)):
+                if direction == "like":
+                    liked_formalities.append(float(f))
+                else:
+                    disliked_formalities.append(float(f))
+
+    return {
+        "liked_aesthetics": liked_aesthetics,
+        "disliked_aesthetics": disliked_aesthetics,
+        "liked_colors": liked_colors,
+        "disliked_colors": disliked_colors,
+        "liked_formality_avg": (
+            sum(liked_formalities) / len(liked_formalities)
+            if liked_formalities else None
+        ),
+        "disliked_formality_avg": (
+            sum(disliked_formalities) / len(disliked_formalities)
+            if disliked_formalities else None
+        ),
+        "total_likes": sum(1 for r in rows if r["direction"] == "like"),
+        "total_dislikes": sum(1 for r in rows if r["direction"] == "dislike"),
+    }
+
+
+def _apply_swipe_feedback(
+    pool: list[dict],
+    feedback: dict,
+) -> list[dict]:
+    """
+    Adjust composite_score in-place based on swipe feedback signals.
+
+    Liked attributes get a boost, disliked get a penalty. Effects are
+    small (±0.05-0.10) so they nudge rather than dominate — the base
+    scoring still matters most.
+    """
+    if feedback["total_likes"] + feedback["total_dislikes"] < 3:
+        return pool  # Not enough signal to act on
+
+    # Count aesthetics to find strong signals
+    from collections import Counter
+    liked_aes = Counter(feedback["liked_aesthetics"])
+    disliked_aes = Counter(feedback["disliked_aesthetics"])
+    liked_cols = set(feedback["liked_colors"][:20])
+    disliked_cols = set(feedback["disliked_colors"][:10])
+
+    for item in pool:
+        adjustment = 0.0
+        attrs = item.get("semantic_data") or {}
+
+        # Aesthetic boost/penalty
+        item_aesthetic = (attrs.get("aesthetic") or item.get("style") or "").lower()
+        if item_aesthetic and liked_aes.get(item_aesthetic, 0) >= 2:
+            adjustment += 0.08
+        if item_aesthetic and disliked_aes.get(item_aesthetic, 0) >= 2:
+            adjustment -= 0.10
+
+        # Color boost/penalty
+        item_color = (attrs.get("color") or "").lower()
+        if item_color in liked_cols:
+            adjustment += 0.05
+        if item_color in disliked_cols:
+            adjustment -= 0.05
+
+        item["composite_score"] = item.get("composite_score", 0.0) + adjustment
+        if adjustment != 0:
+            item["_swipe_adjustment"] = adjustment
+
+    return pool
 
 
 def _score_pool(
@@ -391,6 +611,8 @@ def create_inspo_outfits(
     count: int = 5,
     user_profile: dict | None = None,
     occasion: str | None = None,
+    user_aesthetics: list[str] | None = None,
+    swipe_feedback: dict | None = None,
 ) -> list[dict[str, Any]]:
     """
     Generate N styled outfits from a pre-built item pool.
@@ -408,6 +630,11 @@ def create_inspo_outfits(
         occasion: Optional occasion hint. If set, all outfits target this
                   occasion. If None, outfits rotate through different
                   aesthetics for feed variety.
+        user_aesthetics: User's preferred aesthetics from style_dna (e.g.,
+                  ["streetwear", "minimalist"]). Drives personalized rotation
+                  prompts so a streetwear user sees streetwear-flavored outfits.
+        swipe_feedback: Output of _load_swipe_feedback(). If provided, liked
+                  attributes get score boosts and disliked get penalties.
 
     Returns:
         List of outfit dicts sorted by score DESC:
@@ -429,15 +656,20 @@ def create_inspo_outfits(
     used_anchor_ids: set[str] = set()
 
     for i in range(count):
-        # Style rotation: each outfit gets different targets unless occasion is pinned
+        # Style rotation: personalized by user_aesthetics when available
         if occasion:
-            targets = FAST_PATH_TARGETS.get(occasion, _pick_targets_for_rotation(0))
+            targets = FAST_PATH_TARGETS.get(occasion, _pick_targets_for_rotation(0, user_aesthetics))
             targets = {**targets, "_inspo_prompt": occasion}
         else:
-            targets = _pick_targets_for_rotation(i)
+            targets = _pick_targets_for_rotation(i, user_aesthetics)
 
         # Score the full pool against this rotation's targets
         scored_pool = _score_pool([{**item} for item in pool], targets, user_profile)
+
+        # Apply swipe feedback — nudge scores based on past likes/dislikes
+        if swipe_feedback:
+            scored_pool = _apply_swipe_feedback(scored_pool, swipe_feedback)
+            scored_pool.sort(key=lambda x: x.get("composite_score", 0.0), reverse=True)
 
         # Pick anchor (rotate — don't reuse anchors across batch)
         anchor = _pick_anchor(scored_pool, targets, used_anchor_ids)
