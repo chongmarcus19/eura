@@ -16,7 +16,8 @@ interface ThemeContextType {
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const systemColorScheme = useColorScheme() ?? "light";
+  const rawScheme = useColorScheme();
+  const systemColorScheme: ColorScheme = rawScheme === "dark" ? "dark" : "light";
   const [theme, setTheme] = useState<Theme>("system");
 
   const colorScheme: ColorScheme = theme === "system" ? systemColorScheme : theme;

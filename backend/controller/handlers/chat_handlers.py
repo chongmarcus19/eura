@@ -37,8 +37,12 @@ class ChatHandlersMixin:
         # For thanks, confirmations, and unknown - use LLM for natural response
         from controller.eura_persona import get_system_prompt
 
+        coaching_ctx = await self._build_coaching_context(user_input)
         system_msg = get_system_prompt(
-            "general_chat", self.modality, user_context_block=self._get_taste_context_block()
+            "general_chat",
+            self.modality,
+            user_context_block=self._get_taste_context_block(),
+            coaching_context=coaching_ctx,
         )
         user_msg = (
             f'The user just said: "{user_input[:2000]}"\n\n'
@@ -50,7 +54,7 @@ class ChatHandlersMixin:
         )
 
         try:
-            result = await self.llm_client.analyze_with_text_async(
+            result = await self.persona_llm.analyze_with_text_async(
                 prompt=user_msg,
                 max_tokens=50,
                 temperature=0.7,
@@ -75,8 +79,12 @@ class ChatHandlersMixin:
             # Use OpenAI for empathetic, context-aware responses
             from controller.eura_persona import get_system_prompt
 
+            coaching_ctx = await self._build_coaching_context(user_input)
             system_msg = get_system_prompt(
-                "small_talk", self.modality, user_context_block=self._get_taste_context_block()
+                "small_talk",
+                self.modality,
+                user_context_block=self._get_taste_context_block(),
+                coaching_context=coaching_ctx,
             )
             user_msg = (
                 f'The user just said: "{user_input[:2000]}"\n\n'
@@ -85,7 +93,7 @@ class ChatHandlersMixin:
                 "Your response:"
             )
 
-            result = await self.llm_client.analyze_with_text_async(
+            result = await self.persona_llm.analyze_with_text_async(
                 prompt=user_msg,
                 max_tokens=100,
                 temperature=0.7,
@@ -183,7 +191,13 @@ Hard-to-pair items: {orphan_desc}.
             # sits closer to the identity block
             taste_block = self._get_taste_context_block()
             combined_context = (taste_block + "\n\n" + closet_context).strip() if taste_block else closet_context
-            system_msg = get_system_prompt("fashion_question", self.modality, user_context_block=combined_context)
+            coaching_ctx = await self._build_coaching_context(user_input)
+            system_msg = get_system_prompt(
+                "fashion_question",
+                self.modality,
+                user_context_block=combined_context,
+                coaching_context=coaching_ctx,
+            )
             if needs_closet:
                 user_msg = (
                     f'The user asked: "{user_input[:2000]}"\n\n'
@@ -201,7 +215,7 @@ Hard-to-pair items: {orphan_desc}.
                     "Your response:"
                 )
 
-            result = await self.llm_client.analyze_with_text_async(
+            result = await self.persona_llm.analyze_with_text_async(
                 prompt=user_msg,
                 max_tokens=250,
                 temperature=0.7,

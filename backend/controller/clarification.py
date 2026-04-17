@@ -14,6 +14,27 @@ class ClarificationMixin:
 
     # Fields that can be clarified with their questions (multiple variants for variety)
     CLARIFIABLE_FIELDS = {
+        "voice_mode_vibe": {
+            "questions": [
+                "What's the vibe — dressed up or keeping it easy?",
+                "You leaning more polished or relaxed for this?",
+                "Smart casual or laid-back?",
+                "What feel are you going for — sharp or chill?",
+            ],
+            "priority": 0,
+        },
+        "rating_occasion": {
+            # Populated at runtime by the rating gate — the question is the
+            # coaching-voice partial read ("Striped tee and shorts — where's
+            # this for?"), not a canned template. Defaults here are the
+            # fallback when the vision identification fails.
+            "questions": [
+                "Where's this for?",
+                "What's the occasion?",
+                "Where you headed?",
+            ],
+            "priority": 0,
+        },
         "occasion": {
             "questions": [
                 "What's the occasion?",
@@ -214,18 +235,37 @@ class ClarificationMixin:
         elif field == "weather":
             weather = self._parse_weather_response(user_input)
             existing_params["weather"] = weather
+        elif field == "voice_mode_vibe":
+            formality = self._parse_formality_response(user_input)
+            existing_params["formality"] = formality
+            # Also capture raw text so downstream prompt sees user's phrasing
+            existing_params["vibe_note"] = user_input
+            logger.info(f"Voice Mode vibe captured: formality={formality}")
+        elif field == "rating_occasion":
+            occasion = self._parse_occasion_response(user_input)
+            existing_params["occasion"] = occasion
+            # Persist on FSM so subsequent reads in this session skip the gate
+            if self.fsm is not None:
+                self.fsm.occasion = occasion
+            logger.info(f"Rating occasion captured: {occasion}")
 
         # Clear clarification state
         self.state.pending_clarification = None
         self.state.original_request = None
         self.state.clarification_context = {}
 
-        # Enhance the original request with clarified info
-        # Include both the parsed label (structured hint) and user's raw words (full context)
+        # Route to the resuming handler. Default (and legacy) path is
+        # outfit generation; the rating gate sets resume_handler="rating".
+        resume_handler = existing_params.pop("resume_handler", "generation")
+        analysis_mode = existing_params.pop("resume_analysis_mode", True)
+
         occasion_label = existing_params.get("occasion", "casual")
         enhanced_request = f'{original_request}. Occasion: {occasion_label}. The user specified: "{user_input}"'
 
-        # Now generate with the complete info (recursive call without clarification)
+        if resume_handler == "rating":
+            return await self._rate_or_analyze_outfit(
+                existing_params, enhanced_request, analysis_mode=analysis_mode
+            )
         return await self._handle_outfit_generation(existing_params, enhanced_request, context={})
 
     async def _handle_fit_preference_response(self, user_input: str) -> dict:
@@ -282,22 +322,62 @@ class ClarificationMixin:
 
     def _parse_occasion_response(self, response: str) -> str:
         """Parse user's occasion response into a standard category."""
+        import re
+
         response_lower = response.lower()
 
-        # Check for formal occasions FIRST (interview, wedding have priority)
+        # 1) Check for UNAMBIGUOUS CASUAL signals first — a user saying "errands"
+        #    or "just hanging out" should never be classified as formal, even
+        #    if another keyword fuzzy-matches.
+        unambiguous_casual = [
+            "errand",
+            "errands",
+            "hang out",
+            "hanging out",
+            "around the house",
+            "around the neighborhood",
+            "grocery",
+            "groceries",
+            "coffee run",
+            "running out",
+            "quick trip",
+            "lazy",
+            "lounging",
+            "home",
+        ]
+        if any(kw in response_lower for kw in unambiguous_casual):
+            return "casual"
+
+        # 2) Detect negations so "nothing fancy" / "not formal" / "no dress code"
+        #    don't misclassify as formal. Pattern: (not/nothing/no/don't)
+        #    within 3 words before a formality keyword.
+        formality_words = ("fancy", "formal", "dressy", "elegant", "dressed up")
+        negation_pattern = re.compile(
+            r"\b(not|no|nothing|don'?t|isn'?t)\b[\s\w]{0,20}\b(" + "|".join(formality_words) + r")\b",
+            re.IGNORECASE,
+        )
+        has_negated_formal = bool(negation_pattern.search(response_lower))
+
+        # 3) Check for formal occasions — but ONLY if no negation applies.
+        #    Use word boundaries so "fancy" doesn't match inside "nothing fancy".
         formal_keywords = [
             "interview",
             "wedding",
             "gala",
             "ceremony",
-            "formal",
-            "fancy",
-            "elegant",
-            "special event",
             "funeral",
             "black tie",
+            "special event",
+            "presentation",
+            "client meeting",
+            "court",
         ]
+        # Formality-adjective keywords only fire when NOT negated
+        formality_adjective_keywords = ["formal", "fancy", "elegant", "dressy", "black tie"]
+
         if any(kw in response_lower for kw in formal_keywords):
+            return "formal"
+        if not has_negated_formal and any(kw in response_lower for kw in formality_adjective_keywords):
             return "formal"
 
         occasion_map = {

@@ -25,6 +25,15 @@ logger = logging.getLogger(__name__)
 class GenerationHandlersMixin:
     """Mixin providing outfit generation handler methods for MiraController."""
 
+    def _voice_mode_vibe_already_asked(self) -> bool:
+        if self.fsm is None:
+            return False
+        return bool(self.fsm.in_session_state.get("voice_mode_vibe_asked"))
+
+    def _mark_voice_mode_vibe_asked(self) -> None:
+        if self.fsm is not None:
+            self.fsm.in_session_state["voice_mode_vibe_asked"] = True
+
     async def _handle_outfit_generation(self, params: dict, user_input: str, context: dict) -> dict:
         """
         Handle: "Create a casual outfit"
@@ -47,10 +56,42 @@ class GenerationHandlersMixin:
             if self.state.pending_clarification:
                 return await self._handle_clarification_response(user_input, params)
 
+            # Voice Mode generation gate: before firing the pipeline, ask ONE
+            # qualifying vibe question per session if the user hasn't given
+            # formality / vibe signals. Coaching prompt says never generate in
+            # Voice Mode without understanding what they want.
+            if (
+                not self.camera_active
+                and self.fsm is not None
+                and not params.get("formality")
+                and not self._voice_mode_vibe_already_asked()
+            ):
+                logger.info("Voice Mode gen gate: asking vibe question before generation")
+                self._mark_voice_mode_vibe_asked()
+                return self._ask_clarifying_question("voice_mode_vibe", user_input, params)
+
             # Check if we need to ask for more info (vague request)
             missing_field = self._needs_clarification(params, user_input)
             if missing_field:
                 return self._ask_clarifying_question(missing_field, user_input, params)
+
+            # Cold-start fallback: if the user has fewer than the pipeline's
+            # minimum closet size, create_outfit() would return a hard-gate
+            # error ("You need at least 3 active items..."). That's the wrong
+            # first-session experience. Coach conversationally instead —
+            # suggest pieces from general knowledge + known conversational
+            # wardrobe mentions. Matches the coaching prompt's "Generation
+            # Without Closet (Voice Mode)" block that's been dormant.
+            from methods.retrieval import count_active_items
+
+            _COLD_START_MIN = 3
+            active_count = await asyncio.to_thread(count_active_items, self.user_id)
+            if active_count < _COLD_START_MIN:
+                logger.info(
+                    f"Cold-start fallback: user has {active_count} closet items, "
+                    f"coaching conversationally instead of pipeline generation"
+                )
+                return await self._coach_generate_without_closet(user_input, params)
 
             # Build prompt from user input + params
             prompt = user_input
@@ -200,6 +241,13 @@ class GenerationHandlersMixin:
                 generation_count=_fresh_gen_count + 1,  # +1: current not in history yet
             )
 
+            # Re-narrate through coaching prompt so the response uses Eura's voice,
+            # strips raw slot names (e.g. "evening_event"), and respects brevity rules.
+            # Single extra LLM call, ~1s latency. Worth it for coaching voice consistency.
+            response_text = await self._narrate_outfit_coaching_voice(
+                response_text, outfit_result, user_input, generation_count=_fresh_gen_count + 1
+            )
+
             # Store in state (legacy field)
             self.state.last_suggested_outfit = outfit_result
             # Persist per-slot candidates for fast refinement/rejection
@@ -220,27 +268,31 @@ class GenerationHandlersMixin:
 
             logger.info(f"Generation flow: {len(self.state.generation_history)} suggestions in history")
 
-            # Add proactive suggestion for first generation
-            if len(self.state.generation_history) == 1:
+            # Narration already includes ONE reaction question per coaching prompt.
+            # Text-modality callers still get the canned proactive hint / outcome
+            # prompt so the legacy experience doesn't regress.
+            _is_first_generation = len(self.state.generation_history) == 1
+            _is_voice = self.modality == "voice"
+
+            if _is_first_generation and not _is_voice:
                 response_text = self._add_proactive_hint(response_text, "generation")
 
             # Surface a taste observation if conditions met (max 1 per session).
-            # Skip on first generation — outcome prompt fires there and they'd compete.
-            _is_first_generation = len(self.state.generation_history) == 1
+            # Skip on first generation — outcome prompt / narration already closes the turn.
             if not _is_first_generation:
                 observation = await asyncio.to_thread(self._build_taste_observation)
                 if observation:
                     response_text += f" {observation}"
 
-            # Set awaiting_outcome flag for voice outcome tracking
+            # Set awaiting_outcome flag for voice outcome tracking (state only — the
+            # narrated reaction question already does the conversational work in voice).
             if self.state.last_suggested_outfit:
                 outfit_items = self.state.last_suggested_outfit.get("items", [])
                 if outfit_items:
                     self.state.awaiting_outcome = True
                     self.state.awaiting_outcome_turns = 0
                     self.state.awaiting_outcome_outfit_id = self.state.last_suggested_outfit.get("outfit_id")
-                    # Prompt on first generation only (teaches habit)
-                    if len(self.state.generation_history) == 1:
+                    if _is_first_generation and not _is_voice:
                         from controller.eura_persona import OUTCOME_PROMPTS
 
                         response_text += " " + random.choice(OUTCOME_PROMPTS)
@@ -250,6 +302,178 @@ class GenerationHandlersMixin:
         except Exception as e:
             logger.error(f"Outfit generation failed: {e}", exc_info=True)
             return {"response": format_error_response("api_error"), "data": None}
+
+    async def _coach_generate_without_closet(self, user_input: str, params: dict) -> dict:
+        """Cold-start fallback: build an outfit suggestion through the coaching
+        prompt when the user has no (or few) closet items.
+
+        The full generation pipeline requires ≥3 active closet items — without
+        them it returns a hard-gate error. That's the wrong first-session
+        experience: a new user mentions an occasion and gets a system message.
+        This path generates a coherent spoken suggestion using:
+          - occasion + formality from params (or the FSM)
+          - known_facts (name, occupation)
+          - any conversational wardrobe mentions captured in Tier 1
+          - aesthetic fingerprint / color palette if onboarding happened
+          - general styling knowledge
+
+        Output is a natural-language description of an outfit (e.g. "a crisp
+        white button-down with navy chinos and clean white sneakers") rather
+        than specific closet items. No outfit data payload — this path does
+        not produce a structured outfit since there's nothing to lock in.
+        """
+        from controller.eura_persona import get_system_prompt
+
+        occasion = params.get("occasion") or (self.fsm.occasion if self.fsm else None) or "casual"
+        formality = params.get("formality") or ""
+
+        try:
+            coaching_ctx = await self._build_coaching_context(user_input)
+            system_msg = get_system_prompt(
+                "generation",
+                self.modality,
+                user_context_block=self._get_taste_context_block(),
+                coaching_context=coaching_ctx,
+            )
+
+            user_msg = (
+                f'User said: "{user_input[:400]}"\n'
+                f"Occasion: {occasion}. Formality: {formality or 'not specified'}.\n\n"
+                "They have no closet uploaded yet (or very few items). Give them a "
+                "coherent, specific outfit suggestion in plain language — name the "
+                "garments (e.g. 'crisp white oxford, navy chinos, clean white sneakers'). "
+                "Use their aesthetic fingerprint and any conversational wardrobe items "
+                "you know they own from the session context. "
+                "2-3 sentences, under 40 words. Commit to one suggestion. End with ONE "
+                "short reaction question. Do NOT say 'you need to upload your closet' "
+                "or apologize for missing data — just coach."
+            )
+
+            result = await self.coaching_read_llm.analyze_with_text_async(
+                prompt=user_msg,
+                max_tokens=160,
+                temperature=0.7,
+                system_message=system_msg,
+            )
+            response = (
+                result.get("response", "") if isinstance(result, dict) else str(result)
+            ).strip().strip('"')
+            if not response or len(response) < 10:
+                response = (
+                    "For that, I'd go with a crisp white button-down, navy chinos, "
+                    "and clean white sneakers. How does that sit with you?"
+                )
+
+            self.state.set_flow(ConversationFlow.GENERATION)
+            return {"response": response, "data": None}
+        except Exception as e:
+            logger.warning(f"Cold-start coaching fallback failed: {e}")
+            return {
+                "response": (
+                    "For that, I'd go with a crisp white button-down, navy "
+                    "chinos, and clean white sneakers. How does that sit?"
+                ),
+                "data": None,
+            }
+
+    async def _narrate_outfit_coaching_voice(
+        self,
+        base_response: str,
+        outfit_result: dict,
+        user_input: str,
+        generation_count: int,
+    ) -> str:
+        """Rewrite a generated outfit response in Eura's coaching voice.
+
+        The formatter in response_formatter.py produces structured but sometimes
+        leaky output (raw slot names like "evening_event", template-y phrasing
+        like "I started with X — it's a great starting point for Y"). Running
+        it through the coaching prompt as a final narration step gives us:
+          - Eura's voice consistently
+          - Slot-leak scrubbing ("evening_event" → "the evening")
+          - Brevity enforcement from the coaching prompt
+          - Voice/Camera Mode awareness (e.g., "let me see" vs blind coaching)
+
+        Falls back to the base response on any error. One extra LLM call (~1s).
+        """
+        from controller.eura_persona import get_system_prompt
+
+        try:
+            items = outfit_result.get("items") or []
+            if not items:
+                return base_response
+
+            # Build a compact item summary for the LLM — just enough for it to
+            # narrate naturally without needing the full outfit_result dict.
+            def _item_label(item: dict) -> str:
+                semantics = item.get("semantics") or {}
+                name = semantics.get("display_name") or item.get("display_name")
+                if name:
+                    return name
+                color = semantics.get("color") or item.get("color") or ""
+                category = item.get("category") or "item"
+                return f"{color} {category}".strip()
+
+            item_labels = ", ".join(_item_label(i) for i in items)
+            score = outfit_result.get("score") or outfit_result.get("composite_score")
+
+            coaching_ctx = await self._build_coaching_context(user_input)
+            system_msg = get_system_prompt(
+                "generation",
+                self.modality,
+                user_context_block=self._get_taste_context_block(),
+                coaching_context=coaching_ctx,
+            )
+
+            first_generation = generation_count == 1
+            verbosity_hint = (
+                "This is the first outfit of the session — 2 sentences max: name the pieces, "
+                "one reason it works for the occasion, then ONE short reaction question."
+                if first_generation
+                else "This is a follow-up generation — 1 sentence. Name the outfit, check in, move on."
+            )
+
+            user_msg = (
+                f'User said: "{user_input[:500]}"\n\n'
+                f"You put together this outfit: {item_labels}.\n"
+                f"{verbosity_hint}\n\n"
+                "STRICT RULES:\n"
+                "- Never output raw slot names (anything with underscores like 'evening_event' "
+                "or 'social_occasion'). Say 'the evening' or 'a party' instead.\n"
+                "- Never say 'I started with X' — that's a template artifact.\n"
+                "- Never mention a score or 'out of 10' — they didn't ask for one.\n"
+                "- Do not list items with 'and a' or wrap in quotes — just name them naturally.\n"
+                "- ONE reaction question maximum at the end. Never stack multiple phrasings "
+                "of the same question (e.g., don't say 'How's that sound? Would you rock it? "
+                "Be honest.'). Pick one and stop.\n"
+                "- Respond as Eura, plain text, no preamble.\n"
+            )
+
+            result = await self.coaching_read_llm.analyze_with_text_async(
+                prompt=user_msg,
+                max_tokens=180,
+                temperature=0.7,
+                system_message=system_msg,
+            )
+            narrated = (
+                result.get("response", "") if isinstance(result, dict) else str(result)
+            ).strip().strip('"')
+            # Guard: if the LLM returns empty or something obviously broken, fall back.
+            if not narrated or len(narrated) < 15:
+                return base_response
+            # Log both side-by-side at debug — useful while iterating on the prompt.
+            logger.debug(
+                "Coaching narration:\n  BEFORE: %s\n  AFTER:  %s", base_response[:150], narrated[:150]
+            )
+            # Preserve score metadata (optional outcome prompts etc.) by suffixing the
+            # narrated version rather than fully replacing — but only if base had
+            # trailing hint material ("Would you rock this?") that belongs on the end.
+            # For now, full replacement; the caller adds outcome prompts separately.
+            _ = score  # silence unused-warning; available if we later want to surface it
+            return narrated
+        except Exception as e:
+            logger.warning(f"Coaching narration failed, using base response: {e}")
+            return base_response
 
     async def _generate_multiple_outfits(
         self,

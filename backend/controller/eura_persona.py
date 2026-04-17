@@ -130,6 +130,7 @@ def get_system_prompt(
     handler: str,
     modality: str = "text",
     user_context_block: str = "",
+    coaching_context: dict | None = None,
 ) -> str:
     """
     Compose the system message content for a specific handler.
@@ -140,7 +141,18 @@ def get_system_prompt(
         handler: One of the keys in _HANDLER_LAYERS.
         modality: "text" or "voice". Voice appends brevity modifier.
         user_context_block: Pre-formatted string appended verbatim (caller owns formatting).
+        coaching_context: If provided and handler is not intent_classifier/combiner,
+            delegates to the new comprehensive coaching prompt (Phase 2).
+            Handlers opt in by passing this dict from _build_coaching_context().
     """
+    # NEW: Delegate to coaching prompt when context is provided.
+    # intent_classifier and combiner keep their existing minimal prompts.
+    if coaching_context and handler not in ("intent_classifier", "combiner"):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        return build_coaching_prompt(coaching_context)
+
+    # EXISTING: Fall through to modular prompt composition for backwards compatibility
     if handler not in _HANDLER_LAYERS:
         import logging
 

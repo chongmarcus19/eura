@@ -18,8 +18,16 @@ sys.path.insert(0, str(backend_path))
 from services.llm import OpenAIClient
 from utils.prompt_guard import sanitize_for_prompt
 
-# Research intents — routed to direct tool calls (N10 Stage 1)
-# Stage 2: rename to requires_agent when agentic loop justifies it
+# Research intents — routed to direct tool calls (N10 Stage 1).
+# Stage 2: rename to requires_agent when agentic loop justifies it.
+#
+# Paired with MINI_ONLY_INTENTS (intent_to_state.py) as sibling classification
+# flags on every intent dict. They are orthogonal:
+#   - `requires_research` (this set, positive membership): handler will call
+#     external APIs — Tomorrow.io weather, Gemini+Google Search for celebrities.
+#   - `requires_4o` (MINI_ONLY_INTENTS negation): coaching complexity warrants
+#     gpt-4o over gpt-4o-mini. Transport layer uses this to decide whether
+#     to wait for CV context before calling backend.
 RESEARCH_INTENTS = {
     "weather_check",
     "celebrity_style",
@@ -128,10 +136,12 @@ _REGEX_INTENTS = {
     "analyze_outfit": {
         "flow_aware": False,
         "patterns": [
-            re.compile(r"^how do i look\b", re.I),
+            re.compile(r"^how do(es)? (this|i|it) look(?!\s+like)\b", re.I),
+            re.compile(r"^how'?s this look(?!\s+like)\b", re.I),
             re.compile(r"^what do you think\b", re.I),
             re.compile(r"^does this (look|work)\b", re.I),
             re.compile(r"^thoughts on (this|my)\b", re.I),
+            re.compile(r"^am i good\b", re.I),
         ],
     },
     # === Additional idle-only intents ===
@@ -174,18 +184,49 @@ _REGEX_INTENTS = {
             re.compile(r"^(what|show).*(most versatile|most worn|least worn)\b", re.I),
         ],
     },
+    # === Escalation layer intents (coaching FSM) ===
+    # These use ^ or question-word prefixes to avoid firing on incidental mentions.
+    "accessory_question": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^(what|which|any)\b.*(watch|belt|jewelry|bracelet|necklace|ring|accessori)", re.I),
+        ],
+    },
+    "scent_question": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^(what|which|any|suggest|recommend)\b.*(cologne|perfume|fragrance|scent)", re.I),
+            re.compile(r"^(cologne|perfume|fragrance)\b", re.I),
+        ],
+    },
+    "grooming_question": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(r"^(should i|how should i|any)\b.*(hair|grooming|tuck|sleeve|cuff)", re.I),
+            re.compile(r"^(tuck or untuck|sleeve roll|roll my sleeves)", re.I),
+        ],
+    },
 }
 
 
 def _try_regex_fast_path(
     user_input: str,
     current_flow: str | None = None,
+    fsm_state: str | None = None,
+    camera_active: bool = False,
 ) -> list[dict] | None:
     """Match clearly-expressed intents via regex, skipping the LLM call.
 
     Returns None if no high-confidence match — caller falls through to LLM.
     Single dict with flow_aware flag per intent controls which patterns fire
     during active flows vs idle-only.
+
+    FSM-aware bypass: during camera-on coaching, reject_item's regex would
+    match "change the top" / "swap the shoes" and block the LLM from routing
+    these to suggest_improvements. Those phrases in a coaching context are
+    improvement requests on the user's live outfit, not rejections of a
+    generated outfit. Skip reject_item regex in that state — the LLM
+    classifier has the right rules to handle it.
     """
     text = user_input.strip()
 
@@ -195,14 +236,36 @@ def _try_regex_fast_path(
         return None
 
     is_active_flow = current_flow and current_flow != "idle"
+    # Coaching is coaching whether the camera is on or not. A Voice-Mode
+    # session with FSM in coaching_* still needs "swap", "change", "more
+    # put-together" to route to suggest_improvements, not reject_item.
+    # The earlier camera_active guard made voice-only sessions miss this.
+    is_active_coaching = fsm_state and fsm_state.startswith("coaching_")
+
+    from controller.intent_to_state import MINI_ONLY_INTENTS
 
     for intent, config in _REGEX_INTENTS.items():
         # Skip idle-only patterns during active flows
         if is_active_flow and not config["flow_aware"]:
             continue
+        # Defer reject_item + select_previous to the LLM during active
+        # coaching so the LIVE COACHING CONTEXT rules can route them
+        # correctly. Previously this fired only on camera-on, which meant
+        # voice-only sessions ("don't suggest skinny jeans, I told you")
+        # still misrouted to reject_item.
+        if is_active_coaching and intent in ("reject_item", "select_previous"):
+            continue
         for pattern in config["patterns"]:
             if pattern.search(text):
-                return [{"intent": intent, "params": {}, "priority": 1}]
+                return [
+                    {
+                        "intent": intent,
+                        "params": {},
+                        "priority": 1,
+                        "requires_research": intent in RESEARCH_INTENTS,
+                        "requires_4o": intent not in MINI_ONLY_INTENTS,
+                    }
+                ]
 
     return None
 
@@ -212,6 +275,9 @@ async def classify_intents(
     conversation_history: list[dict] | None = None,
     pending_clarification: str | None = None,
     current_flow: str | None = None,
+    fsm_state: str | None = None,
+    camera_active: bool = False,
+    in_session_state: dict | None = None,
 ) -> list[dict]:
     """
     Classify user intent(s) using OpenAI.
@@ -285,7 +351,9 @@ async def classify_intents(
 
     # Regex fast path for high-confidence intents — skips LLM call (~20-30% of requests)
     # Runs AFTER flow context check so confirmations in active flows aren't intercepted.
-    regex_result = _try_regex_fast_path(user_input, current_flow)
+    regex_result = _try_regex_fast_path(
+        user_input, current_flow, fsm_state=fsm_state, camera_active=camera_active
+    )
     if regex_result is not None:
         logger.info(f"Regex fast-path: {regex_result[0]['intent']}")
         return regex_result
@@ -314,13 +382,42 @@ async def classify_intents(
             f"\nCurrent conversation flow: {current_flow}\nContext: {flow_descriptions.get(current_flow, '')}\n"
         )
 
+    # Live coaching context — FSM state + live frame + in-session memory.
+    # Without this, the classifier treats every turn as message #1 and
+    # misroutes follow-ups ("swap anything?", "more put-together", "good to go?")
+    # that are obviously continuations of the current coaching.
+    coaching_context_str = ""
+    iss = in_session_state if isinstance(in_session_state, dict) else {}
+    items_mentioned = iss.get("items_mentioned") or []
+    last_eura_advice = iss.get("last_eura_advice") or ""
+    session_occasion = iss.get("session_occasion") or ""
+
+    if (fsm_state and fsm_state.startswith("coaching_")) or camera_active:
+        bits = []
+        if fsm_state:
+            bits.append(f"FSM state: {fsm_state}")
+        if camera_active:
+            bits.append(
+                "Camera is ON — Eura can see the user RIGHT NOW wearing their actual outfit. "
+                "Follow-up questions about 'the outfit', 'what I'm wearing', or 'should I swap X' "
+                "refer to what they have on, NOT to a generated outfit."
+            )
+        if items_mentioned:
+            bits.append(f"Items Eura has identified on the user: {', '.join(str(i) for i in items_mentioned[:8])}")
+        if session_occasion:
+            bits.append(f"Occasion already established this session: {session_occasion}")
+        if last_eura_advice:
+            bits.append(f"Eura's most recent advice: \"{last_eura_advice[:200]}\"")
+        if bits:
+            coaching_context_str = "\nLIVE COACHING CONTEXT:\n" + "\n".join(f"- {b}" for b in bits) + "\n"
+
     from controller.eura_persona import get_system_prompt
 
     system_msg = get_system_prompt("intent_classifier")
 
     prompt = f"""Analyze the user's request and identify ALL intents and their parameters.
 
-{f"Recent conversation:{chr(10)}{context_str}{chr(10)}" if context_str else ""}{flow_context_str}
+{f"Recent conversation:{chr(10)}{context_str}{chr(10)}" if context_str else ""}{flow_context_str}{coaching_context_str}
 Available intents:
 - analyze_outfit: User wants general feedback/analysis on their outfit (e.g., "how do I look", "what do you think", "does this look good", "thoughts?", "how's this outfit")
 - rate_outfit: User explicitly wants numerical rating/score (e.g., "rate my outfit", "give me a score", "rate this", "score out of 10")
@@ -343,6 +440,9 @@ Available intents:
 - fashion_question: General fashion advice or knowledge questions NOT about their current outfit (e.g., "what colors match with navy?", "how do I style a leather jacket?", "what's business casual?", "tell me about denim jackets")
 - weather_check: User asks about weather for outfit planning (e.g., "what's the weather like?", "is it going to rain?", "do I need a jacket for the weather?")
 - celebrity_style: User wants to dress like a specific person (e.g., "dress me like SGA", "I want Rihanna's style", "what does Zendaya wear?")
+- accessory_question: User asks about accessories, watches, jewelry, belts for their outfit (e.g., "what watch should I wear with this?", "which belt?", "any jewelry suggestions?", "what bag goes with this?")
+- scent_question: User asks about fragrance, cologne, perfume, deodorant (e.g., "what cologne for a date?", "any fragrance suggestions?", "what perfume goes with this vibe?")
+- grooming_question: User asks about grooming, hair styling, or small detail finishing touches (e.g., "should I do something with my hair?", "any grooming tips?", "should I roll my sleeves?", "tuck or untuck?")
 - venue_dress_code: User mentions a SPECIFIC venue, club, restaurant, or event and asks about dress code (e.g., "what should I wear to Carbone", "dress code at Zuma Miami", "is Delilah's strict about dress code"). Extract venue_name param. DO NOT use for generic occasions (work, date, brunch) or activities (gym, volleyball, hiking) — those are handled from general knowledge.
 - unclear: Cannot determine what user wants - LAST RESORT only
 
@@ -378,8 +478,22 @@ IMPORTANT for find_complementary:
 IMPORTANT (general):
 - If user asks "how do I look", "what do you think", "does this work" -> analyze_outfit (general feedback)
 - If user says "rate my outfit", "give me a score", "rate this" -> rate_outfit (explicit numerical rating)
+- PAST-SESSION RECALL: If the user asks what they wore / what Eura picked / what they did for a past occasion — "what did I wear for that interview", "what about Sarah's wedding", "what did we pick last time", "remember the fit for X", "what did I do for the date last week" — this is a RECALL of a past session, not a schedule query. Route to fashion_question. The coaching prompt receives Tier 2 recalls automatically, so the handler will have the past outfit in context. Do NOT route to check_schedule — that returns calendar state, which is different from wardrobe memory.
+- ACTIVE COACHING CONTINUATIONS (when LIVE COACHING CONTEXT appears above and FSM is coaching_*, camera on OR off):
+  * "should I swap [anything/the X]?", "would different [shoes/pants/etc] help?", "what about the [X]?", "change the [X]" -> suggest_improvements (the user is in an active coaching flow — this is an improvement request on what they have on or discussed, NOT reject_item on a generated outfit)
+  * "more put-together", "a bit more polished", "cleaner", "tighter" (as a reaction to coaching) -> suggest_improvements (NOT generate_outfit — the user wants to improve what they're wearing or discussing)
+  * "don't suggest X", "I told you about X", "not X" (referencing a stated preference) -> suggest_improvements (preference reassertion, NOT reject_item)
+  * "good to go?", "am I good?", "is this right?", "does this work now?", "what would help" -> analyze_outfit (continuation of the current coaching read)
+  * reject_item is ONLY valid when Eura has just generated a NEW outfit (FSM state = building_outfit with items in state). Never in coaching_clothing regardless of camera.
+  * generate_outfit is still valid if the user explicitly asks ("build me an outfit", "create something new", "something totally different")
 - If user shares emotions/personal things -> small_talk (e.g., "I'm nervous", "had a rough day")
-- IMPLICIT OUTFIT REQUESTS: If user mentions a specific context/occasion/activity AND a style/formality preference, treat as generate_outfit even without explicit "create outfit" or "what should I wear" language:
+- EMOTION WINS OVER IMPLICIT OCCASION: If the user leads with an emotional frame ("feeling X", "I'm nervous/excited/stressed", "had a rough day", "can't believe", "freaking out"), classify as small_talk EVEN IF they also mention an upcoming event or activity. They are sharing, not requesting an outfit. Examples:
+  * "feeling nervous about tomorrow's interview" → small_talk (NOT generate_outfit — interview is context, not a request)
+  * "I'm stressed about this wedding" → small_talk (NOT generate_outfit)
+  * "had a rough day at work" → small_talk
+  * "just got promoted actually" → small_talk (celebration, not a request)
+  Only route to generate_outfit when the user explicitly pivots to wanting outfit help ("what should I wear", "help me pick something", "build me an outfit").
+- IMPLICIT OUTFIT REQUESTS: If user mentions a specific context/occasion/activity AND a style/formality preference WITHOUT emotional framing, treat as generate_outfit even without explicit "create outfit" or "what should I wear" language:
   * "Just hanging out with friends this weekend, nothing fancy" → generate_outfit (occasion=casual, context=weekend hangout)
   * "Going to the beach tomorrow" → generate_outfit (occasion=beach)
   * "Meeting my parents for dinner, something nice" → generate_outfit (occasion=dinner, style=nice)
@@ -394,6 +508,9 @@ IMPORTANT (general):
 - "the first one", "go back to option 2" -> select_previous with selection_index
 - suggest_improvements is for feedback on user's OWN photo/outfit, NOT for changing Eura's suggestions
 - "schedule this for Saturday", "save this outfit for tomorrow", "put this on my calendar" → schedule_outfit (NOT add_to_closet). add_to_closet is for adding NEW clothing items to the wardrobe. schedule_outfit is for booking an EXISTING generated outfit to a date.
+- "what watch should I wear", "which belt", "any jewelry" -> accessory_question (NOT fashion_question — this is about THEIR outfit, not general knowledge)
+- "cologne", "perfume", "fragrance", "scent" -> scent_question
+- "hair", "grooming", "tuck or untuck", "roll my sleeves" -> grooming_question
 - If multiple intents, order by logical execution priority (1 = first)
 - Extract all parameters mentioned in the request
 - For vague references like "that one", "it", note in params
@@ -457,6 +574,8 @@ User's message: "{user_input}" """
             return [{"intent": "unclear", "params": {}, "priority": 1}]
 
         # Ensure all required fields
+        from controller.intent_to_state import MINI_ONLY_INTENTS
+
         validated_intents = []
         for intent_data in intents:
             if not isinstance(intent_data, dict) or "intent" not in intent_data:
@@ -469,6 +588,7 @@ User's message: "{user_input}" """
                     "params": intent_data.get("params", {}),
                     "priority": intent_data.get("priority", 999),
                     "requires_research": intent_name in RESEARCH_INTENTS,
+                    "requires_4o": intent_name not in MINI_ONLY_INTENTS,
                 }
             )
 

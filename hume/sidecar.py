@@ -47,6 +47,13 @@ class Session:
     websocket: Optional[WebSocket] = None
     connected_at: float = field(default_factory=time.time)
     user_id: Optional[str] = None  # Resolved from auth token later
+    # MiraController instance per session — created on first CLM request,
+    # shared with sidecar so camera frames + session end can mutate its state.
+    controller: Optional[object] = None  # type: Optional[MiraController]
+    # Latest CV context produced from the most recent camera frame.
+    # Updated asynchronously by BINARY_CAMERA_FRAME handler, read by CLM
+    # when calling process_user_request(cv_context=...).
+    latest_cv_context: Optional[dict] = None
 
     @property
     def is_connected(self) -> bool:
@@ -144,6 +151,7 @@ INBOUND_TYPES = {
     "mic_muted",
     "auto_mode",
     "visualize_outfit",
+    "camera_state",
 }
 
 # Binary message type prefixes (frontend → backend)
@@ -176,8 +184,39 @@ async def handle_inbound(session: Session, message: dict) -> None:
         logger.info(f"[{session.session_id}] Visualize request: {len(item_ids)} items, {gender}")
         # TODO: Trigger visualization pipeline, send visualization_result back
 
+    elif msg_type == "camera_state":
+        active = bool(message.get("active", False))
+        logger.info(f"[{session.session_id}] Camera {'on' if active else 'off'}")
+        # Propagate to MiraController so coaching prompt gets the right Voice/Camera Mode.
+        # set_camera() auto-inits FSM if needed — safe to call pre-controller-attach.
+        if session.controller is not None:
+            session.controller.set_camera(active)
+        # Clear stale CV context when camera turns off.
+        if not active:
+            session.latest_cv_context = None
+
     else:
         logger.warning(f"[{session.session_id}] Unknown message type: {msg_type}")
+
+
+async def _update_cv_context(session: Session, frame_bytes: bytes) -> None:
+    """Fire-and-forget helper: run CV pipeline and cache result on session."""
+    try:
+        from services.computer_vision.cv_gate import run_cv_pipeline
+
+        # A frame arriving implies camera is on. Flag the controller so the
+        # coaching prompt switches from Voice Mode to Camera Mode.
+        if session.controller is not None and not session.controller.camera_active:
+            session.controller.set_camera(True)
+
+        session.latest_cv_context = await run_cv_pipeline(frame_bytes, session.user_id)
+        logger.debug(
+            f"[{session.session_id}] CV context updated: "
+            f"source={session.latest_cv_context.get('source')}, "
+            f"items={len(session.latest_cv_context.get('items', []))}"
+        )
+    except Exception as e:
+        logger.warning(f"[{session.session_id}] CV pipeline failed (non-fatal): {e}")
 
 
 async def handle_binary(session: Session, data: bytes) -> None:
@@ -191,7 +230,15 @@ async def handle_binary(session: Session, data: bytes) -> None:
 
     if msg_type == BINARY_CAMERA_FRAME:
         logger.info(f"[{session.session_id}] Camera frame received: {len(payload)} bytes")
-        # TODO: Forward to auto-capture pipeline
+        # Run CV pipeline asynchronously and cache result on session.
+        # CLM will pick up the freshest cv_context on next user turn.
+        if session.user_id:
+            try:
+                from services.computer_vision.cv_gate import run_cv_pipeline
+
+                asyncio.create_task(_update_cv_context(session, bytes(payload)))
+            except ImportError:
+                logger.debug(f"[{session.session_id}] cv_gate not available")
 
     elif msg_type == BINARY_ADD_TO_CLOSET:
         logger.info(f"[{session.session_id}] Add to closet: {len(payload)} bytes")
@@ -283,13 +330,33 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     The iOS app connects here with a session_id that matches the Hume EVI
     session. This allows the CLM handler to push outfit data to the right client.
 
-    URL: ws://host:port/ws/{session_id}
+    URL: ws://host:port/ws/{session_id}?token={jwt}
     """
     await websocket.accept()
     session = sessions.get_or_create(session_id)
     session.websocket = websocket
 
-    logger.info(f"[{session_id}] WebSocket connected")
+    # Resolve user_id from JWT token (sent as query param by the frontend).
+    # MiraController needs a real user_id to load the correct closet, memory,
+    # and profile. Without this, everything runs under "test-user".
+    token = websocket.query_params.get("token")
+    if token and not session.user_id:
+        try:
+            from api.auth import decode_token
+
+            payload = decode_token(token)
+            # JWT stores user_id under "sub" claim (see api/auth.py:80).
+            # decode_token returns the raw payload; get_current_user extracts
+            # "sub" into "user_id" but we're calling decode_token directly.
+            session.user_id = payload.get("sub") or payload.get("user_id")
+            logger.info(f"[{session_id}] Authenticated user: {session.user_id}")
+        except Exception as e:
+            # decode_token raises HTTPException on invalid/expired tokens.
+            # HTTPException is meaningless in WebSocket context — catch it
+            # and degrade gracefully to anonymous rather than crashing.
+            logger.warning(f"[{session_id}] Token decode failed (continuing as anonymous): {type(e).__name__}: {e}")
+
+    logger.info(f"[{session_id}] WebSocket connected (user={session.user_id})")
 
     # Signal that sidecar is ready
     await session.send({"type": "agent_ready"})
@@ -314,6 +381,13 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     except Exception as e:
         logger.error(f"[{session_id}] WebSocket error: {e}")
     finally:
+        # Trigger session-end work on MiraController: distillation + FSM ENDED.
+        # Safe no-op if controller was never attached.
+        if session.controller is not None:
+            try:
+                session.controller.on_session_end()
+            except Exception as e:
+                logger.warning(f"[{session_id}] on_session_end failed (non-fatal): {e}")
         session.websocket = None
         sessions.remove(session_id)
 
