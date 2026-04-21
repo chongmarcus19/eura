@@ -6,6 +6,7 @@ Covers general conversation, fashion Q&A, and wardrobe analytics.
 import base64
 import logging
 import random
+import re
 
 from controller.intent_classifier import classify_chat_type
 from controller.response_formatter import (
@@ -23,6 +24,30 @@ class ChatHandlersMixin:
         """Handle: Greetings, thanks, casual conversation"""
 
         chat_type = classify_chat_type(user_input)
+
+        # Identity-question fast path: if the user is asking about their own
+        # name and we have it in known_facts, answer directly without the LLM
+        # round-trip. This prevents "I don't, actually!" when we know the name.
+        input_lower = (user_input or "").lower().strip()
+        identity_signals = (
+            "my name", "know me", "who i am", "remember me", "who am i",
+        )
+        if any(sig in input_lower for sig in identity_signals):
+            await self._ensure_tier1_loaded()
+            tier1 = getattr(self, "_tier1_memory", None) or {}
+            known_facts = tier1.get("known_facts") or {}
+            name = (
+                known_facts.get("name")
+                or known_facts.get("first_name")
+                or known_facts.get("preferred_name")
+            )
+            if name:
+                return {
+                    "response": f"Yeah — you're {name}. What are we working on?",
+                    "data": None,
+                }
+            # Fall through to LLM if we don't have the name — the coaching
+            # prompt can still answer gracefully with the rest of known_facts.
 
         # For simple greetings/thanks/goodbye, use quick hardcoded responses
         # These are so common that LLM would be overkill
@@ -47,6 +72,10 @@ class ChatHandlersMixin:
         user_msg = (
             f'The user just said: "{user_input[:2000]}"\n\n'
             "Respond naturally and briefly (1 sentence max).\n"
+            "- If they're asking about themselves (their name, who they are, "
+            "what you remember about them): answer from the known_facts block "
+            "in your coaching context. Only say you don't know if known_facts "
+            "is genuinely empty for that field.\n"
             "- If they're saying thanks: acknowledge warmly\n"
             "- If they're confirming (yes, ok, sure): acknowledge and ask what's next\n"
             "- Otherwise: respond and keep it fashion-related if relevant\n\n"
@@ -68,6 +97,11 @@ class ChatHandlersMixin:
             response_text = response_text.strip().strip('"')
         except Exception as e:
             logger.warning(f"LLM failed for general_chat, using fallback: {e}")
+            response_text = format_general_chat_response(chat_type)
+
+        # Never return an empty response — ambiguous interjections
+        # ("What.", "yeah sure.") sometimes make the LLM return blank.
+        if not response_text:
             response_text = format_general_chat_response(chat_type)
 
         return {"response": response_text, "data": None}
@@ -322,3 +356,210 @@ Hard-to-pair items: {orphan_desc}.
         except Exception as e:
             logger.error(f"Wardrobe analytics handler failed: {e}")
             return {"response": "I had trouble analyzing your wardrobe. Let me try again later!", "data": None}
+
+    async def _handle_celebrity_style(self, params: dict, user_input: str, context: dict) -> dict:
+        """Handle: 'dress me like SGA', 'what does Zendaya wear'.
+
+        Calls the research service (Gemini Flash + Google Search grounding)
+        to pull the celebrity's current aesthetic, then narrates the answer
+        through the coaching prompt so it sounds like Eura — not like a
+        search summary.
+        """
+        from controller.eura_persona import get_system_prompt
+        from services.research.research_service import get_celebrity_style
+
+        name = (params or {}).get("celebrity_name") or (params or {}).get("query") or ""
+        name = str(name).strip()
+        if not name:
+            return {
+                "response": "Who are we pulling from? Tell me the name and I'll read the vibe.",
+                "data": None,
+            }
+
+        # Safety guard: if the classifier routed a brand name as a celebrity,
+        # reroute to general chat rather than burning a Gemini call + returning
+        # "Uniqlo wears a tee with jeans" nonsense.
+        _BRAND_NAMES = {
+            "uniqlo", "uni clo", "uni qlo", "nike", "adidas", "new balance",
+            "jordan", "supreme", "stussy", "patagonia", "arcteryx", "arc'teryx",
+            "arc teryx", "dior", "gucci", "prada", "balenciaga", "loewe",
+            "miu miu", "celine", "the row", "bottega", "bode",
+            "aime leon dore", "ald", "a.l.d.", "a l d", "noah", "kith",
+            "cdg", "comme des garcons", "comme des garçons", "issey miyake",
+            "carhartt", "dickies", "levi's", "levis", "levi", "muji", "acne",
+            "rick owens", "j.crew", "j crew", "jcrew", "madewell", "everlane",
+            "zara", "h&m", "h and m", "cos", "reformation", "aritzia",
+        }
+        normalized = re.sub(r"\s+", " ", name.lower()).strip(" .")
+        if normalized in _BRAND_NAMES:
+            logger.info(f"celebrity_style rerouted — '{name}' is a brand, not a person")
+            return await self._handle_general_chat(params, user_input, context)
+
+        research = await get_celebrity_style(name)
+        if not isinstance(research, dict) or research.get("error"):
+            logger.warning(f"celebrity_style research failed for '{name}': {research}")
+            return {
+                "response": (
+                    f"I couldn't pull much on {name} right now — tell me which looks of theirs "
+                    "you're drawn to and I'll work from that."
+                ),
+                "data": None,
+            }
+
+        # Build a compact summary for the LLM to narrate. Skip raw_response /
+        # citation noise — only pass fields the coaching prompt can riff on.
+        bits = []
+        if research.get("aesthetic"):
+            bits.append(f"aesthetic: {research['aesthetic']}")
+        if research.get("fit"):
+            bits.append(f"fit: {research['fit']}")
+        key_pieces = research.get("key_pieces") or []
+        if key_pieces:
+            bits.append(f"signature pieces: {', '.join(str(p) for p in key_pieces[:6])}")
+        colors = research.get("colors") or []
+        if colors:
+            bits.append(f"palette: {', '.join(str(c) for c in colors[:6])}")
+        brands = research.get("brands") or []
+        if brands:
+            bits.append(f"brands: {', '.join(str(b) for b in brands[:6])}")
+        if research.get("recent_looks"):
+            bits.append(f"recent looks: {research['recent_looks']}")
+
+        if not bits:
+            return {
+                "response": (
+                    f"I pulled on {name} but didn't get enough detail. Tell me which outfit of "
+                    "theirs you're thinking of and I'll steer from there."
+                ),
+                "data": None,
+            }
+
+        coaching_ctx = await self._build_coaching_context(user_input)
+        system_msg = get_system_prompt(
+            "general_chat",
+            self.modality,
+            user_context_block=self._get_taste_context_block(),
+            coaching_context=coaching_ctx,
+        )
+
+        research_summary = "\n".join(f"- {b}" for b in bits)
+        user_msg = (
+            f'The user asked about dressing like {name}. Research findings:\n{research_summary}\n\n'
+            f'User\'s exact phrasing: "{user_input[:400]}"\n\n'
+            "Translate this into ONE concrete outfit blueprint the user could copy — "
+            "name the pieces (silhouette + color), call out one signature move that "
+            "makes it read as them, and end with ONE short question (vibe check, "
+            "do they own any of the core pieces, or which of their looks is the anchor). "
+            "2-3 sentences. Do NOT list the research fields. Do NOT claim the user owns "
+            "specific items. Be specific, not generic."
+        )
+
+        try:
+            result = await self.persona_llm.analyze_with_text_async(
+                prompt=user_msg,
+                max_tokens=180,
+                temperature=0.7,
+                system_message=system_msg,
+            )
+            if isinstance(result, dict):
+                response_text = result.get("response", str(result))
+            else:
+                response_text = str(result)
+            response_text = response_text.strip().strip('"')
+        except Exception as e:
+            logger.warning(f"celebrity_style narration failed: {e}")
+            first_piece = key_pieces[0] if key_pieces else None
+            fallback = (
+                f"{name}'s vibe is {research.get('aesthetic', 'distinctive')}"
+                + (f" — built around {first_piece}" if first_piece else "")
+                + ". Which of their looks are you leaning toward?"
+            )
+            response_text = fallback
+
+        return {"response": response_text, "data": {"research": research}}
+
+    async def _handle_venue_dress_code(self, params: dict, user_input: str, context: dict) -> dict:
+        """Handle: 'what should I wear to Carbone', 'dress code at Zuma Miami'.
+
+        Calls the research service for the specific venue, then narrates
+        through the coaching prompt. Same pattern as celebrity_style.
+        """
+        from controller.eura_persona import get_system_prompt
+        from services.research.research_service import get_venue_dress_code
+
+        venue = (params or {}).get("venue_name") or (params or {}).get("venue") or ""
+        venue = str(venue).strip()
+        if not venue:
+            return {
+                "response": "Which spot? Give me the name and I'll pull the dress code.",
+                "data": None,
+            }
+
+        research = await get_venue_dress_code(venue)
+        if not isinstance(research, dict) or research.get("error"):
+            logger.warning(f"venue_dress_code research failed for '{venue}': {research}")
+            return {
+                "response": (
+                    f"I couldn't pull the dress code for {venue} right now. Do you know the "
+                    "vibe — smart casual, cocktail, something stricter?"
+                ),
+                "data": None,
+            }
+
+        if research.get("dress_code_level") == "unknown":
+            return {
+                "response": (
+                    f"I couldn't find a published dress code for {venue}. What do you know "
+                    "about it — bar, restaurant, club? I'll steer from there."
+                ),
+                "data": {"research": research},
+            }
+
+        bits = [f"dress code level: {research.get('dress_code_level')}"]
+        required = research.get("required") or []
+        if required:
+            bits.append(f"required: {', '.join(str(r) for r in required[:6])}")
+        prohibited = research.get("prohibited") or []
+        if prohibited:
+            bits.append(f"prohibited: {', '.join(str(p) for p in prohibited[:6])}")
+        if research.get("notes"):
+            bits.append(f"notes: {research['notes']}")
+
+        coaching_ctx = await self._build_coaching_context(user_input)
+        system_msg = get_system_prompt(
+            "general_chat",
+            self.modality,
+            user_context_block=self._get_taste_context_block(),
+            coaching_context=coaching_ctx,
+        )
+
+        research_summary = "\n".join(f"- {b}" for b in bits)
+        user_msg = (
+            f'The user asked about the dress code for {venue}. Research findings:\n{research_summary}\n\n'
+            f'User\'s exact phrasing: "{user_input[:400]}"\n\n'
+            "Translate this into a concrete outfit direction — name the pieces the user "
+            "should target, call out anything to avoid, and end with ONE short question "
+            "about what they're working with. 2-3 sentences. Do NOT list raw fields. "
+            "Do NOT claim the user owns specific items."
+        )
+
+        try:
+            result = await self.persona_llm.analyze_with_text_async(
+                prompt=user_msg,
+                max_tokens=180,
+                temperature=0.7,
+                system_message=system_msg,
+            )
+            if isinstance(result, dict):
+                response_text = result.get("response", str(result))
+            else:
+                response_text = str(result)
+            response_text = response_text.strip().strip('"')
+        except Exception as e:
+            logger.warning(f"venue_dress_code narration failed: {e}")
+            level = research.get("dress_code_level", "smart casual")
+            response_text = (
+                f"{venue} reads {level}. What do you already have that could anchor this?"
+            )
+
+        return {"response": response_text, "data": {"research": research}}

@@ -340,35 +340,50 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         yield "data: [DONE]\n\n"
         return
 
-    # Generate a real UUID when Hume doesn't send custom_session_id.
-    # "default" isn't a valid UUID — crashes conversational_entry_service,
-    # raw_session_logs, and breaks the entire memory pipeline.
-    session_id = custom_session_id or str(uuid.uuid4())
-    session = sessions.get_or_create(session_id)
-
-    # Resolve user_id — borrow from sidecar session if CLM session lacks it.
-    user_id = session.user_id
+    # Resolve user_id first — prefer the sidecar session matching Hume's
+    # custom_session_id; else borrow from any connected sidecar session.
+    user_id: Optional[str] = None
+    if custom_session_id:
+        matching = sessions.get(custom_session_id)
+        if matching and matching.user_id:
+            user_id = matching.user_id
     if not user_id:
         for s in sessions._sessions.values():
-            if s.user_id and s.session_id != session_id:
+            if s.is_connected and s.user_id:
                 user_id = s.user_id
-                session.user_id = user_id
                 break
     if not user_id:
         user_id = os.getenv("DEV_USER_ID") or "test-user"
-        logger.warning(f"[{session_id}] No authenticated user_id — using fallback '{user_id}'")
+        logger.warning(f"No authenticated user_id — using fallback '{user_id}'")
+
+    # Resolve session_id. Reuse the cached controller's session_id when we
+    # have one so memory writes (raw_session_logs, conversational_entries,
+    # distilled_sessions) all key off a single UUID across Hume reconnects —
+    # Hume mints a fresh chatId on each reconnect which otherwise fragments
+    # the memory pipeline into single-turn sessions.
+    cached = _controllers.get(user_id)
+    if cached is not None:
+        session_id = cached.state.session_id
+    elif custom_session_id:
+        session_id = custom_session_id
+    else:
+        session_id = str(uuid.uuid4())
+
+    session = sessions.get_or_create(session_id)
+    if not session.user_id:
+        session.user_id = user_id
 
     # Cache controllers by USER_ID, not session_id. Hume creates a new
     # chatId on every reconnect, which would create a new controller and
     # lose all in-session state (FSM, conversation history, coaching context).
-    # Keying by user_id preserves state across Hume reconnects.
-    if user_id not in _controllers:
+    if cached is None:
         controller = MiraController(user_id=user_id, session_id=session_id, modality="voice")
         controller.init_fsm()
         _controllers[user_id] = controller
         logger.info(f"[{session_id}] Created new controller for user {user_id}")
-
     controller = _controllers[user_id]
+
+    logger.info(f"CLM resolved — session={session_id} user={user_id}")
     cv_context = session.latest_cv_context if hasattr(session, "latest_cv_context") else None
 
     # Await the full response — no filler. Hume concatenates all SSE chunks

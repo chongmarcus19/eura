@@ -6,6 +6,7 @@ Covers photo-based and item-based outfit scoring.
 import asyncio
 import hashlib
 import logging
+import re
 from datetime import datetime
 
 from controller.constants import RATING_COMPARISON_KEYWORDS
@@ -556,12 +557,28 @@ class RatingHandlersMixin:
     async def _coach_rating_blind(self, user_input: str, analysis_mode: bool) -> dict:
         """Voice Mode fallback: user asked for a read/rating but we have no frame.
 
-        Runs the request through the coaching prompt so Eura asks naturally
-        what the user is wearing — the Voice Mode behavior described in the
-        coaching prompt section. Avoids the old hardcoded "step in front of
-        the camera" response.
+        Two paths depending on whether the user already described their outfit:
+          (a) If the user named garments in the same turn ("blue Tommy Hilfiger
+              jacket, grey shirt, brown Nike sweats, rate this"), coach on
+              that verbal outfit through the coaching prompt — never echo it
+              back as "Okay, I heard you say you're in a…".
+          (b) If the user asked for a read without describing anything, ask
+              them what they have on.
         """
         from controller.eura_persona import get_system_prompt
+
+        # Loose heuristic — same ownership pattern used by
+        # conversational_entry_service but broadened to cover standalone
+        # description turns ("I'm in X", "wearing X", bare noun lists).
+        _GARMENT_RE = re.compile(
+            r"\b(shirt|blazer|jacket|pants|jeans|shoes|sneakers|boots|dress|skirt|"
+            r"sweater|hoodie|coat|belt|watch|bag|hat|scarf|tie|suit|shorts|top|"
+            r"cardigan|vest|polo|chinos|trousers|loafers|sandals|heels|oxford|"
+            r"bomber|parka|henley|flannel|denim|khakis|joggers|slides|sweats|"
+            r"tee|t-shirt|tshirt|button-?down|button-?up|tank)\b",
+            re.IGNORECASE,
+        )
+        described_outfit = bool(_GARMENT_RE.search(user_input or ""))
 
         coaching_ctx = await self._build_coaching_context(user_input)
         system_msg = get_system_prompt(
@@ -570,13 +587,27 @@ class RatingHandlersMixin:
             user_context_block=self._get_taste_context_block(),
             coaching_context=coaching_ctx,
         )
-        user_msg = (
-            f'The user just said: "{user_input[:2000]}"\n\n'
-            "You are in Voice Mode — no camera. The user wants feedback on their outfit "
-            "but you can't see it. Ask them to tell you what they're wearing. Be brief "
-            f"{'(1 sentence)' if analysis_mode else '(1-2 sentences; no fake score)'}. "
-            "Do not mention the camera or apologize for not seeing — just pivot to asking."
-        )
+
+        if described_outfit:
+            user_msg = (
+                f'The user just described what they\'re wearing and asked for a read: "{user_input[:2000]}"\n\n'
+                "You are in Voice Mode — no camera, but they TOLD YOU the outfit. "
+                "Coach on it directly. Do NOT echo the description back "
+                "('Okay, I heard you say you\'re in a…'). Pick ONE thing that works, "
+                "ONE thing you'd tighten, and name a specific fix. "
+                f"Keep it {'to 1-2 sentences, no numeric score' if analysis_mode else 'to 2 sentences; no numeric score — you have no visual'}. "
+                "If something is ambiguous (fit, color tone, occasion), ask ONE short "
+                "question instead of guessing."
+            )
+        else:
+            user_msg = (
+                f'The user just said: "{user_input[:2000]}"\n\n'
+                "You are in Voice Mode — no camera. The user wants feedback on their outfit "
+                "but you can't see it and they haven't described it. Ask them to tell you "
+                "what they're wearing. Be brief "
+                f"{'(1 sentence)' if analysis_mode else '(1-2 sentences; no fake score)'}. "
+                "Do not mention the camera or apologize for not seeing — just pivot to asking."
+            )
         try:
             result = await self.persona_llm.analyze_with_text_async(
                 prompt=user_msg,

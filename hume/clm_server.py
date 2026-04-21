@@ -184,7 +184,10 @@ async def generate_mira_response(messages: list[dict], custom_session_id: str | 
         yield "data: [DONE]\n\n"
         return
 
-    session_id = custom_session_id or "default"
+    # Generate a real UUID when Hume doesn't send custom_session_id.
+    # The literal "default" breaks downstream DB writes (raw_session_logs,
+    # conversational_entries, distilled_sessions) that expect a UUID type.
+    session_id = custom_session_id or str(uuid.uuid4())
     session = sessions.get_or_create(session_id)
     controller = await _attach_controller_to_session(session_id)
     cv_context = session.latest_cv_context

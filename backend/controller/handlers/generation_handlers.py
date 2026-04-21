@@ -58,17 +58,34 @@ class GenerationHandlersMixin:
 
             # Voice Mode generation gate: before firing the pipeline, ask ONE
             # qualifying vibe question per session if the user hasn't given
-            # formality / vibe signals. Coaching prompt says never generate in
-            # Voice Mode without understanding what they want.
+            # a vibe signal. Mirrors rating_handlers._resolve_occasion so that
+            # occasion alone ("going to dinner") isn't enough — "dinner" could
+            # be smart casual, a nice spot, or a first date. Require formality
+            # or style, or a prior vibe signal captured this session.
+            in_session = self.fsm.in_session_state if self.fsm is not None else {}
+            has_vibe = bool(
+                params.get("formality")
+                or params.get("style")
+                or in_session.get("formality")
+                or in_session.get("style")
+            )
             if (
                 not self.camera_active
                 and self.fsm is not None
-                and not params.get("formality")
+                and not has_vibe
                 and not self._voice_mode_vibe_already_asked()
             ):
                 logger.info("Voice Mode gen gate: asking vibe question before generation")
                 self._mark_voice_mode_vibe_asked()
                 return self._ask_clarifying_question("voice_mode_vibe", user_input, params)
+
+            # Stash vibe signals on the FSM so the gate doesn't re-fire on
+            # follow-up turns after the user has already told us the vibe.
+            if self.fsm is not None:
+                if params.get("formality"):
+                    self.fsm.in_session_state["formality"] = params["formality"]
+                if params.get("style"):
+                    self.fsm.in_session_state["style"] = params["style"]
 
             # Check if we need to ask for more info (vague request)
             missing_field = self._needs_clarification(params, user_input)
@@ -336,14 +353,35 @@ class GenerationHandlersMixin:
                 coaching_context=coaching_ctx,
             )
 
+            # Only allow possessive phrasing ("your navy blazer") when we have
+            # ground-truth items — from Tier 1 wardrobe knowledge or items the
+            # user mentioned this session. Without those, the coaching prompt
+            # will invent ownership ("those dark-wash jeans you like") because
+            # it's trying to sound warm. Force generic phrasing instead.
+            known_items_count = (
+                len(coaching_ctx.get("wardrobe_knowledge") or [])
+                + len(coaching_ctx.get("items_mentioned_this_session") or [])
+            )
+            ownership_rule = (
+                "You MAY reference items they've told you they own, but only "
+                "ones that appear explicitly in the session context above."
+                if known_items_count > 0
+                else "They have NOT told you about any specific items yet. "
+                "Phrase the suggestion generically — 'I'd go with a crisp "
+                "white button-down…' or 'try a soft knit with dark wash "
+                "jeans…'. Do NOT use 'your [item]' or imply ownership "
+                "('those [items] you like', 'your favorite [item]'). "
+                "Describe an outfit, don't claim they own it."
+            )
+
             user_msg = (
                 f'User said: "{user_input[:400]}"\n'
                 f"Occasion: {occasion}. Formality: {formality or 'not specified'}.\n\n"
                 "They have no closet uploaded yet (or very few items). Give them a "
                 "coherent, specific outfit suggestion in plain language — name the "
                 "garments (e.g. 'crisp white oxford, navy chinos, clean white sneakers'). "
-                "Use their aesthetic fingerprint and any conversational wardrobe items "
-                "you know they own from the session context. "
+                f"{ownership_rule} "
+                "Use their aesthetic fingerprint if one is available. "
                 "2-3 sentences, under 40 words. Commit to one suggestion. End with ONE "
                 "short reaction question. Do NOT say 'you need to upload your closet' "
                 "or apologize for missing data — just coach."

@@ -115,7 +115,10 @@ _REGEX_INTENTS = {
             re.compile(r"^(make|create|build|put together|suggest|give me)\b.*(outfit|look|ensemble)", re.I),
             re.compile(r"^let'?s?\s+(make|create|build|put together)\b.*(outfit|look|ensemble)", re.I),
             re.compile(r"^what should i wear\b", re.I),
-            re.compile(r"^(style|dress) me\b", re.I),
+            # Exclude "dress me like [someone]" — that's celebrity_style,
+            # not a generic outfit request. The LLM classifier routes it
+            # correctly from the full prompt.
+            re.compile(r"^(style|dress) me\b(?!\s+(like|as)\s+\S)", re.I),
         ],
     },
     "rate_outfit": {
@@ -208,11 +211,31 @@ _REGEX_INTENTS = {
     },
     # Identity / personal questions — route to general_chat so the coaching
     # prompt's known_facts block can answer ("Your name is Marcus").
+    # Also intercept brand-preference mentions before the LLM classifier
+    # can misroute them to celebrity_style (Uniqlo is not a person).
+    # And ambiguous interjections ("what.", "yeah sure.", "huh?") so they
+    # get a warm short response instead of empty output via unclear.
     "general_chat": {
-        "flow_aware": False,
+        "flow_aware": True,
         "patterns": [
             re.compile(r"^(what('?s| is) my name|do you (know|remember) (my name|me|who i am))", re.I),
             re.compile(r"^who am i\b", re.I),
+            re.compile(r"^(what|huh|wait|hm+|um+|uh+|hmm+|sorry|say that again)[.!?]*\s*$", re.I),
+            re.compile(r"^(yeah|yep|yup|sure|ok(ay)?|alright|sounds good|cool|fine|right)[.!, ]*\s*(sure|cool|good|thanks)?[.!]*\s*$", re.I),
+            re.compile(r"^(no+|nope|nah)[.!, ]*\s*(thanks|thank you)?[.!]*\s*$", re.I),
+            # Brand-preference mentions. Use \s* between syllables for brand
+            # names Hume frequently mis-transcribes as two words
+            # ("uni clo" / "uni qlo" for Uniqlo, "new balance" stays multi-word).
+            re.compile(
+                r"^i\s+(really\s+)?(like|love|am into|'?m into|rock|wear|live in|fw|mess with)\s+"
+                r"(uni\s*[cq]lo|uniqlo u|u by uniqlo|"
+                r"nike|adidas|new\s+balance|jordan|supreme|stussy|patagonia|arc'?\s*teryx|"
+                r"dior|gucci|prada|balenciaga|loewe|miu\s+miu|celine|the\s+row|bottega|bode|"
+                r"aime\s+leon\s+dore|a\.?\s?l\.?\s?d\.?|noah|kith|cdg|comme\s+des\s+gar[cç]ons|"
+                r"issey\s+miyake|carhartt|dickies|levi'?s?|muji|acne|rick\s+owens|"
+                r"j\.?\s*crew|madewell|everlane|zara|h\s*&\s*m|cos|reformation|aritzia)\b",
+                re.I,
+            ),
         ],
     },
 }
@@ -246,10 +269,14 @@ def _try_regex_fast_path(
 
     is_active_flow = current_flow and current_flow != "idle"
     # Coaching is coaching whether the camera is on or not. A Voice-Mode
-    # session with FSM in coaching_* still needs "swap", "change", "more
-    # put-together" to route to suggest_improvements, not reject_item.
-    # The earlier camera_active guard made voice-only sessions miss this.
-    is_active_coaching = fsm_state and fsm_state.startswith("coaching_")
+    # session with FSM in coaching_* or building_outfit still needs "swap",
+    # "change", "more put-together", "I don't like jeans" to route to
+    # suggest_improvements / refine_outfit — NOT reject_item. The building
+    # state especially: "I don't like X" there is a preference correction
+    # on the in-progress outfit, not a command to swap a specific slot.
+    is_active_coaching = fsm_state and (
+        fsm_state.startswith("coaching_") or fsm_state == "building_outfit"
+    )
 
     from controller.intent_to_state import MINI_ONLY_INTENTS
 
@@ -401,7 +428,10 @@ async def classify_intents(
     last_eura_advice = iss.get("last_eura_advice") or ""
     session_occasion = iss.get("session_occasion") or ""
 
-    if (fsm_state and fsm_state.startswith("coaching_")) or camera_active:
+    if (
+        (fsm_state and (fsm_state.startswith("coaching_") or fsm_state == "building_outfit"))
+        or camera_active
+    ):
         bits = []
         if fsm_state:
             bits.append(f"FSM state: {fsm_state}")
@@ -448,7 +478,7 @@ Available intents:
 - small_talk: Casual conversation, sharing feelings/emotions, personal updates (e.g., "I had a bad day", "feeling tired", "excited for my date", "just got promoted")
 - fashion_question: General fashion advice or knowledge questions NOT about their current outfit (e.g., "what colors match with navy?", "how do I style a leather jacket?", "what's business casual?", "tell me about denim jackets")
 - weather_check: User asks about weather for outfit planning (e.g., "what's the weather like?", "is it going to rain?", "do I need a jacket for the weather?")
-- celebrity_style: User wants to dress like a specific person (e.g., "dress me like SGA", "I want Rihanna's style", "what does Zendaya wear?")
+- celebrity_style: User wants to dress like a specific PERSON — a celebrity, athlete, musician, actor, or influencer (e.g., "dress me like SGA", "I want Rihanna's style", "what does Zendaya wear?"). DO NOT use for BRANDS (Uniqlo, Nike, Supreme, Dior, Aime Leon Dore, etc.) — brand mentions are style/taste signals, route to general_chat or small_talk. "I really like Uniqlo", "I'm into Dior", "my Supreme stuff" → general_chat (taste preference), NOT celebrity_style.
 - accessory_question: User asks about accessories, watches, jewelry, belts for their outfit (e.g., "what watch should I wear with this?", "which belt?", "any jewelry suggestions?", "what bag goes with this?")
 - scent_question: User asks about fragrance, cologne, perfume, deodorant (e.g., "what cologne for a date?", "any fragrance suggestions?", "what perfume goes with this vibe?")
 - grooming_question: User asks about grooming, hair styling, or small detail finishing touches (e.g., "should I do something with my hair?", "any grooming tips?", "should I roll my sleeves?", "tuck or untuck?")
@@ -488,7 +518,7 @@ IMPORTANT (general):
 - If user asks "how do I look", "what do you think", "does this work" -> analyze_outfit (general feedback)
 - If user says "rate my outfit", "give me a score", "rate this" -> rate_outfit (explicit numerical rating)
 - PAST-SESSION RECALL: If the user asks what they wore / what Eura picked / what they did for a past occasion — "what did I wear for that interview", "what about Sarah's wedding", "what did we pick last time", "remember the fit for X", "what did I do for the date last week" — this is a RECALL of a past session, not a schedule query. Route to fashion_question. The coaching prompt receives Tier 2 recalls automatically, so the handler will have the past outfit in context. Do NOT route to check_schedule — that returns calendar state, which is different from wardrobe memory.
-- ACTIVE COACHING CONTINUATIONS (when LIVE COACHING CONTEXT appears above and FSM is coaching_*, camera on OR off):
+- ACTIVE COACHING CONTINUATIONS (when LIVE COACHING CONTEXT appears above and FSM is coaching_* or building_outfit, camera on OR off):
   * "should I swap [anything/the X]?", "would different [shoes/pants/etc] help?", "what about the [X]?", "change the [X]" -> suggest_improvements (the user is in an active coaching flow — this is an improvement request on what they have on or discussed, NOT reject_item on a generated outfit)
   * "more put-together", "a bit more polished", "cleaner", "tighter" (as a reaction to coaching) -> suggest_improvements (NOT generate_outfit — the user wants to improve what they're wearing or discussing)
   * "don't suggest X", "I told you about X", "not X" (referencing a stated preference) -> suggest_improvements (preference reassertion, NOT reject_item)

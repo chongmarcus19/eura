@@ -98,6 +98,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
   onAutoSnapRequestRef.current = options.onAutoSnapRequest;
 
   const wsRef = useRef<WebSocket | null>(null);
+  const currentSessionIdRef = useRef<string | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [isAgentReady, setIsAgentReady] = useState(false);
 
@@ -293,10 +294,23 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
 
   const connectSidecar = useCallback(
     async (sessionId: string) => {
+      // Skip if we're already connected (or connecting) to this session.
+      // Prevents thrashing when the caller's effect re-fires with the same
+      // session_id — each reconnect wipes controller state on the backend.
+      if (
+        currentSessionIdRef.current === sessionId &&
+        wsRef.current &&
+        (wsRef.current.readyState === WebSocket.OPEN ||
+          wsRef.current.readyState === WebSocket.CONNECTING)
+      ) {
+        return;
+      }
+
       if (wsRef.current) {
         wsRef.current.close();
       }
 
+      currentSessionIdRef.current = sessionId;
       const url = await getSidecarUrl(sessionId);
       console.log(`[Sidecar] Connecting to ${url.split("?")[0]}`);
 
@@ -313,6 +327,9 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
         console.log("[Sidecar] Disconnected");
         setIsConnected(false);
         setIsAgentReady(false);
+        if (wsRef.current === ws) {
+          currentSessionIdRef.current = null;
+        }
       };
 
       wsRef.current = ws;
@@ -325,6 +342,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
       wsRef.current.close();
       wsRef.current = null;
     }
+    currentSessionIdRef.current = null;
     setIsConnected(false);
     setIsAgentReady(false);
   }, []);
