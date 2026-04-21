@@ -72,6 +72,9 @@ _HANDLER_TIMEOUTS = {
     "accessory_question": 10,
     "scent_question": 10,
     "grooming_question": 10,
+    # Research intents — include external API + narration latency
+    "celebrity_style": 20,
+    "venue_dress_code": 20,
 }  # Default for unlisted handlers (e.g. _handle_unclear_request): 15s
 
 
@@ -956,6 +959,9 @@ class MiraController(
             "accessory_question": self._handle_fashion_question,
             "scent_question": self._handle_fashion_question,
             "grooming_question": self._handle_fashion_question,
+            # Research intents — call external APIs, narrate through coaching voice
+            "celebrity_style": self._handle_celebrity_style,
+            "venue_dress_code": self._handle_venue_dress_code,
         }
 
         handler = handlers.get(intent, self._handle_unclear_request)
