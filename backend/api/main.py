@@ -145,6 +145,7 @@ async def lifespan(app: FastAPI):
                 "029_distilled_sessions.sql",
                 "030_style_dna_columns.sql",
                 "031_enriched_memory.sql",
+                "032_taste_identity.sql",
             ]
 
             with db.get_connection() as conn:

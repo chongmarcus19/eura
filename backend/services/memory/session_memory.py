@@ -92,7 +92,14 @@ def _sync_load_tier1(user_id: str, db) -> dict:
     # taste/aesthetic data in production today.
     return {
         "taste_ledger": user.get("preferences") or user.get("taste_preferences") or {},
-        "wardrobe_knowledge": [row["text"] for row in wardrobe] if wardrobe else [],
+        # Phase A §1.2: preserve source tag so the prompt can tier confidence
+        # (closet = assertive, conversational = hedged, else = uncategorized).
+        # The coaching prompt's _format_wardrobe_for_prompt consumes this shape;
+        # legacy list[str] callers are tolerated but should migrate.
+        "wardrobe_knowledge": (
+            [{"text": row["text"], "source": row.get("source") or "unknown"} for row in wardrobe]
+            if wardrobe else []
+        ),
         "color_palette": user.get("color_palette") or {},
         "aesthetic_fingerprint": user.get("style_dna") or user.get("style_dials") or {},
         "last_session_summary": dict(last_session) if last_session else None,
@@ -103,6 +110,10 @@ def _sync_load_tier1(user_id: str, db) -> dict:
         # the distillation service. Flat dict: name, occupation, pronouns, etc.
         "known_facts": user.get("known_facts") or {},
         "gender_preference": user.get("gender_preference"),
+        # Phase A §2.4: three-register taste articulation. None = never extracted
+        # (first-session consultation gate reads this); dict with confidence
+        # >= 0.5 surfaces in the coaching prompt as the TASTE IDENTITY block.
+        "taste_identity": user.get("taste_identity"),
     }
 
 

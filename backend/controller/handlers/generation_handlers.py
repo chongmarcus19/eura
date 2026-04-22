@@ -22,6 +22,23 @@ from methods.retrieval import get_closet_items, get_matching_items
 logger = logging.getLogger(__name__)
 
 
+def _cold_start_fallback_line(occasion: str | None) -> str:
+    """Last-resort phrasing when the coaching LLM fails in cold-start generation.
+    Phase A §1.6: no prescriptive hardcoded outfit. When occasion is unset (or
+    is the default 'casual' placeholder), ask for it. When occasion is known,
+    apologize softly and keep the conversation moving so we don't pretend the
+    user didn't already tell us what they're doing."""
+    if not occasion or occasion.strip().lower() == "casual":
+        return (
+            "Tell me the occasion and I'll build from there — "
+            "wedding, dinner, office is a different read each time."
+        )
+    return (
+        f"Let me try that {occasion} read again — "
+        "any colors or pieces you're drawn to?"
+    )
+
+
 class GenerationHandlersMixin:
     """Mixin providing outfit generation handler methods for MiraController."""
 
@@ -377,9 +394,9 @@ class GenerationHandlersMixin:
             user_msg = (
                 f'User said: "{user_input[:400]}"\n'
                 f"Occasion: {occasion}. Formality: {formality or 'not specified'}.\n\n"
-                "They have no closet uploaded yet (or very few items). Give them a "
-                "coherent, specific outfit suggestion in plain language — name the "
-                "garments (e.g. 'crisp white oxford, navy chinos, clean white sneakers'). "
+                "They have no closet uploaded yet — suggest items, don't recall items. "
+                "Give them a coherent, specific outfit suggestion in plain language — "
+                "name garment types and colors, not brands. "
                 f"{ownership_rule} "
                 "Use their aesthetic fingerprint if one is available. "
                 "2-3 sentences, under 40 words. Commit to one suggestion. End with ONE "
@@ -397,20 +414,19 @@ class GenerationHandlersMixin:
                 result.get("response", "") if isinstance(result, dict) else str(result)
             ).strip().strip('"')
             if not response or len(response) < 10:
-                response = (
-                    "For that, I'd go with a crisp white button-down, navy chinos, "
-                    "and clean white sneakers. How does that sit with you?"
-                )
+                # Phase A §1.6: no more hardcoded prescriptive fallback outfit.
+                # If the LLM returned nothing usable, pick a fallback that
+                # respects what we already know. When occasion is unset (only
+                # the default "casual"), asking for it is honest. When occasion
+                # IS set, asking again ignores the user and feels broken.
+                response = _cold_start_fallback_line(occasion)
 
             self.state.set_flow(ConversationFlow.GENERATION)
             return {"response": response, "data": None}
         except Exception as e:
             logger.warning(f"Cold-start coaching fallback failed: {e}")
             return {
-                "response": (
-                    "For that, I'd go with a crisp white button-down, navy "
-                    "chinos, and clean white sneakers. How does that sit?"
-                ),
+                "response": _cold_start_fallback_line(occasion),
                 "data": None,
             }
 

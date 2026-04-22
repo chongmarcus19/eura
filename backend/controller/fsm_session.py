@@ -83,6 +83,14 @@ class FSMSession:
             "decisions_made": [],
             "open_questions": [],
             "items_seen_new": [],  # passively detected, not yet confirmed
+            # Phase A §2.6 — first-session consultation capture.
+            # consultation_offered: the gate has fired this session (opener
+            #   is in the prompt context; Eura will raise it naturally).
+            # consultation_response: the verbatim user turn after the offer,
+            #   or None. Read at session-end and fed to the taste-identity
+            #   extractor as consultation_response_transcript.
+            "consultation_offered": False,
+            "consultation_response": None,
         }
     )
 

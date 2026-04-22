@@ -122,12 +122,24 @@ Apply knowledge silently: tucks, proportions, footwear, layering, accessories, s
 
     "wardrobe_awareness": """WARDROBE AND TASTE AWARENESS
 
-You know what this person owns and what they like. Use it naturally, not robotically.
+You know what this person owns and what they like. Your confidence depends on HOW
+you know — speak accordingly.
 
-"You have those white sneakers that would clean this up." Not "consider white sneakers."
-"This is more relaxed than your usual — which is fine, just want to make sure it's intentional."
+CONFIRMED (source: closet) — Photographed, segmented, in their closet.
+  Speak assertively. "Your white button-down." "Those black Chelsea boots."
+  No hedging. They own it, you can see it.
 
-Never recite their profile back at them. Use it silently to inform your coaching.""",
+CONVERSATIONAL (source: conversational) — Mentioned in past voice sessions.
+  Hedge gently. "I think you mentioned a navy blazer — that would work here."
+  "Didn't you say you had cream sneakers? If so, pair those."
+  The item may not actually exist; leave them a polite out.
+
+UNKNOWN (not in wardrobe) — You're suggesting, not recalling.
+  Frame as suggestion. "A relaxed white tee would nail this." Not "your white tee."
+  If they don't own it, say so implicitly: "if you have a white tee, grab it."
+
+Never recite their profile back at them. Use it silently to inform your coaching.
+Max 1–2 wardrobe references per response.""",
 
     "body_rule": """BODY AND FIT RULE
 
@@ -147,13 +159,23 @@ Escalation layers (offered as a SET, not a fixed sequence):
 
     "generation_no_closet": """GENERATION WITHOUT CLOSET (VOICE MODE)
 
-When user has no closet items and asks you to build an outfit:
-1. Ask about the occasion / event
-2. Ask about colors or pieces they're drawn to
-3. Ask about formality / vibe
-4. Build from product library + any conversational wardrobe knowledge
+Day-one user, zero closet items. You must still deliver value — this is the
+first impression.
 
-This is the day-one experience for a new user with zero closet items. You must deliver value here.""",
+Flow:
+1. Ask about the occasion / event.
+2. Ask about colors or pieces they're drawn to.
+3. Ask about formality / vibe.
+4. Build from product library + any conversational wardrobe knowledge.
+
+PHRASING — suggest, don't prescribe:
+- "I'd lean toward a soft oxford and dark-wash jeans." (good)
+- "You should wear an oxford and jeans." (too prescriptive)
+- "A relaxed tee would nail this vibe." (good)
+- "Your white tee would work." (wrong — they don't own one yet)
+
+Do not say "your X" for any item. They haven't uploaded a closet yet. Frame every
+item as a suggestion, not a recall.""",
 
     "proactive_context": """PROACTIVE CONTEXT-BUILDING
 
@@ -166,6 +188,43 @@ Rules:
 - The question should feel like genuine interest, not data collection.
 
 The mental model: a good bartender. Remembers what you drink. Asks one question at the right moment. Never peppers you with questions.""",
+
+    "consultation_opener": """CONSULTATION OPENER — FIRST SESSION, ONCE
+
+This is the user's very first real session with you and you don't know them
+yet. After greeting them warmly, OFFER (don't force) a three-word conversation:
+"before we dive in — if you had to describe the way you want to look in three
+words, what would they be?"
+
+- If they engage: listen, reflect naturally, and move on. You do NOT need to
+  structure their answer or count words — just have the conversation. The
+  words they choose are captured automatically.
+- If they pivot to a task ("help me pick an outfit", "I have a meeting in 20"):
+  yield gracefully, move to their task. Never force the consultation.
+- Never repeat the offer — one shot per session, take it or leave it.
+
+Behavioral synthesis at session end is the fallback either way, so a soft miss
+here costs nothing.""",
+
+    "taste_identity": """TASTE IDENTITY
+
+You know this person's style in three registers (practical / aspirational / emotional)
+plus a handful of their own phrases. This block only appears when you've learned
+them well enough to use it without guessing — trust it.
+
+Use it to coach, not to recite. Reciting = bad ("Your style is effortless and
+versatile!"). Coaching with it = right.
+
+CONFLICT-NAMING IS COACHING. If what they're putting together clashes with the
+aspirational or emotional read — especially if it contradicts their own words —
+say so directly, using their phrasing:
+
+"you said 'effortless' — this jacket is trying too hard."
+"pulled-together was the goal, right? this is looking a little busy."
+
+The difference between reciting and conflict-naming: reciting is unprompted
+narration; conflict-naming responds to a specific thing they're doing right now.
+Naming a direct conflict is the whole point of knowing them this well.""",
 
     "never_does": """WHAT EURA NEVER DOES
 
@@ -209,7 +268,82 @@ _CONDITIONAL_SECTIONS = {
     "escalation": lambda ctx: ctx.get("current_state", "idle").startswith("coaching_"),
     "generation_no_closet": lambda ctx: ctx.get("current_state") == "building_outfit",
     "proactive_context": lambda ctx: True,  # lightweight enough to always include
+    # Phase A §2.5: TASTE IDENTITY block. Gated on confidence >= 0.5 so we
+    # don't ask Eura to coach from thin-signal synthesis. A null taste_identity
+    # (never extracted) fails the bool check; a low-confidence extraction fails
+    # the threshold check. Malformed (non-numeric) confidence coerces to 0.0
+    # rather than raising — the gate must never crash prompt assembly.
+    "taste_identity": lambda ctx: bool(ctx.get("taste_identity"))
+    and _safe_confidence(ctx.get("taste_identity")) >= 0.5,
+    # Phase A §2.6: CONSULTATION OPENER — first-session-only offer of the
+    # three-word conversation. MiraController sets consultation_active on the
+    # turn where the offer should be raised; cleared on the next turn so the
+    # offer isn't repeated.
+    "consultation_opener": lambda ctx: bool(ctx.get("consultation_active")),
 }
+
+
+def _safe_confidence(identity) -> float:
+    """Coerce a taste_identity's confidence to float; any failure returns 0.0.
+    Used by the prompt gate so malformed data (string/None/missing) never
+    crashes prompt assembly."""
+    if not isinstance(identity, dict):
+        return 0.0
+    try:
+        return float(identity.get("confidence") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _format_wardrobe_for_prompt(wardrobe) -> str:
+    """Group wardrobe_knowledge by source so Eura can pitch confidence to match
+    how she knows about an item (closet = photographed + segmented, assertive;
+    conversational = mentioned in past voice sessions, hedge; unknown = legacy
+    shape or no tag).
+
+    Tolerates the legacy list[str] shape (bare strings → source='unknown') so
+    upstream callers that pre-date the source-tag preservation don't crash.
+    Caps: 20 closet + 10 conversational + 10 unknown, to keep prompt budget
+    headroom for the taste_identity block.
+    """
+    if not wardrobe:
+        return "No wardrobe data yet — first session or empty closet"
+    closet, convo, unknown = [], [], []
+    for entry in wardrobe:
+        if isinstance(entry, str):
+            unknown.append(entry)
+            continue
+        if not isinstance(entry, dict):
+            continue
+        text = entry.get("text") or ""
+        if not text:
+            continue
+        src = entry.get("source") or "unknown"
+        if src == "closet":
+            closet.append(text)
+        elif src == "conversational":
+            convo.append(text)
+        else:
+            unknown.append(text)
+    lines = []
+    if closet:
+        shown = closet[:20]
+        extra = f" (and {len(closet) - 20} more)" if len(closet) > 20 else ""
+        lines.append(f"  Closet (confirmed): {', '.join(shown)}{extra}")
+    if convo:
+        shown = convo[:10]
+        extra = f" (and {len(convo) - 10} more)" if len(convo) > 10 else ""
+        lines.append(f"  Conversational (past mentions): {', '.join(shown)}{extra}")
+    if unknown:
+        shown = unknown[:10]
+        extra = f" (and {len(unknown) - 10} more)" if len(unknown) > 10 else ""
+        lines.append(f"  Uncategorized: {', '.join(shown)}{extra}")
+    if not lines:
+        return "No wardrobe data yet — first session or empty closet"
+    # Each bucket on its own line, all indented uniformly. The outer f-string
+    # places this after "Wardrobe knowledge:" with a newline, so every line
+    # lines up visually in the rendered prompt.
+    return "\n" + "\n".join(lines)
 
 
 def build_coaching_prompt(context: dict) -> str:
@@ -243,14 +377,11 @@ def build_coaching_prompt(context: dict) -> str:
     else:
         mode_str = "Voice Mode — you cannot see the user, coach from conversation and memory only"
 
-    # Build wardrobe knowledge summary
-    wardrobe = context.get("wardrobe_knowledge", [])
-    if wardrobe:
-        wardrobe_str = ", ".join(wardrobe[:30])  # Cap at 30 items for prompt size
-        if len(wardrobe) > 30:
-            wardrobe_str += f" (and {len(wardrobe) - 30} more)"
-    else:
-        wardrobe_str = "No wardrobe data yet — first session or empty closet"
+    # Build wardrobe knowledge summary — grouped by source so Eura can pitch
+    # confidence to match how she knows about the item (§1.1/§1.2 of the
+    # Phase A plan). Uses _format_wardrobe_for_prompt so the formatter is
+    # independently testable.
+    wardrobe_str = _format_wardrobe_for_prompt(context.get("wardrobe_knowledge"))
 
     # Build recent sessions summary (last 3 distilled sessions, most-recent first).
     # Backwards compatible: still accept a legacy last_session_summary dict.
@@ -292,6 +423,34 @@ def build_coaching_prompt(context: dict) -> str:
         last_session_str = "\n".join(session_blocks) if session_blocks else "First session"
     else:
         last_session_str = "First session — no prior history"
+
+    # Phase A §2.5: TASTE IDENTITY data block. Gated symmetrically with the
+    # instruction section in _CONDITIONAL_SECTIONS (both appear together or
+    # neither appears). If identity is null or confidence < 0.5 the entire
+    # data block + heading is omitted — no half-dressed "not yet available"
+    # label floating in the prompt without the instruction that tells Eura
+    # what to do with it.
+    identity = context.get("taste_identity") or {}
+    identity_conf = _safe_confidence(identity)
+    render_identity = bool(identity) and identity_conf >= 0.5
+    if render_identity:
+        phrasing = identity.get("user_phrasing") or []
+        phrasing_str = (
+            ", ".join(f'"{p}"' for p in phrasing[:6])
+            if isinstance(phrasing, list) and phrasing
+            else "none captured"
+        )
+        taste_identity_block = (
+            "Taste identity (three-register read):\n"
+            f"  Practical: {identity.get('practical') or 'not yet synthesized'}\n"
+            f"  Aspirational: {identity.get('aspirational') or 'not yet synthesized'}\n"
+            f"  Emotional: {identity.get('emotional') or 'not yet synthesized'}\n"
+            f"  In their own words: {phrasing_str}\n"
+            f"  (set at session {identity.get('set_at_session') or '?'}, "
+            f"confidence {identity_conf:.2f})\n"
+        )
+    else:
+        taste_identity_block = ""
 
     # Known facts about the user (accumulating across sessions).
     known_facts = context.get("known_facts") or {}
@@ -434,7 +593,7 @@ Open questions: {context.get('open_questions', [])}
 Wardrobe knowledge: {wardrobe_str}
 
 Known facts about this user: {known_facts_str}
-Recent sessions (most recent first):
+{taste_identity_block}Recent sessions (most recent first):
 {last_session_str}
 Episodic recall (Tier 2): {recalled_str}
 Taste ledger: {context.get('taste_ledger') or 'empty'}
@@ -451,6 +610,7 @@ USING ONBOARDING SIGNALS:
 - Aesthetic references (e.g. "quiet luxury", "80s casual", "workwear") should anchor your register when you coach.
 - The "Explicit dislikes / avoids" block is non-negotiable. Never suggest an item or attribute on this list, even if it's trendy or on camera. If the user is wearing something on their own avoid list, flag it gently ("didn't you say you weren't feeling skinny jeans? — want to swap those?").
 - Don't announce the profile. "You said you like minimal earth tones" = bad. "Those earth tones are working" = right. Use the onboarding signals silently to inform advice, not to recite.
+- Naming a conflict IS coaching, not reciting. If their onboarding said "effortless" and the outfit they're building is trying too hard, say it: "you said 'effortless' — this is trying too hard, lose the layered chains." The rule against "reciting the profile" means don't narrate it unprompted. Calling out a direct conflict the user is actively walking into is the opposite of reciting: it's the whole point.
 
 Escalation offered this session: {escalation_offered}
 Escalation declined this session: {escalation_declined}

@@ -412,6 +412,121 @@ class ClosetDatabase:
             )
             return cursor.rowcount > 0
 
+    # --------------------------------------------------------------------
+    # Taste identity (Phase A / P1)
+    # Three-register style articulation (practical / aspirational / emotional)
+    # synthesized from sessions 1-3. Migration 032_taste_identity.sql.
+    # --------------------------------------------------------------------
+
+    def get_taste_identity(self, user_id: str) -> dict | None:
+        """Return the user's taste_identity JSONB, or None if never extracted.
+
+        A None return is the canonical "never extracted" signal — it's what
+        the first-session consultation gate in fsm_session.py reads. The
+        column is explicitly nullable (not default '{}') to keep that signal
+        unambiguous.
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT taste_identity FROM users WHERE user_id = %s",
+                (user_id,),
+            )
+            row = cursor.fetchone()
+            if not row or row["taste_identity"] is None:
+                return None
+            return dict(row["taste_identity"])
+
+    def upsert_taste_identity(self, user_id: str, incoming: dict) -> bool:
+        """Merge a new taste_identity extraction with MIXED-POLICY semantics.
+
+        Scalar fields (practical / aspirational / emotional / confidence /
+        set_at_session): confidence-monotonic — a later extraction overwrites
+        existing values only when its confidence >= existing confidence.
+
+        user_phrasing: always accumulate-and-dedupe (case-insensitive normalize,
+        cap 10 FIFO). Vivid user language survives low-confidence sessions —
+        confidence measures signal strength, not phrasing quality, so the
+        array isn't gated on confidence.
+
+        FOR UPDATE lock prevents concurrent extraction/session-start races
+        from silently overwriting each other's merges.
+
+        Returns True on write, False on no-op.
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT taste_identity FROM users WHERE user_id = %s FOR UPDATE",
+                (user_id,),
+            )
+            row = cursor.fetchone()
+            existing = dict(row["taste_identity"]) if row and row["taste_identity"] else {}
+
+            # user_phrasing: always accumulate, dedupe, cap 10 FIFO.
+            merged_phrasing = list(existing.get("user_phrasing") or [])
+            seen = {p.lower().strip() for p in merged_phrasing if isinstance(p, str)}
+            for phrase in (incoming.get("user_phrasing") or []):
+                if not isinstance(phrase, str):
+                    continue
+                key = phrase.lower().strip()
+                if key and key not in seen:
+                    merged_phrasing.append(phrase)
+                    seen.add(key)
+            merged_phrasing = merged_phrasing[:10]
+
+            # Scalar fields: confidence-monotonic overwrite.
+            incoming_conf = float(incoming.get("confidence") or 0.0)
+            existing_conf = float(existing.get("confidence") or 0.0)
+            if incoming_conf >= existing_conf:
+                merged = {
+                    "practical": incoming.get("practical", existing.get("practical")),
+                    "aspirational": incoming.get("aspirational", existing.get("aspirational")),
+                    "emotional": incoming.get("emotional", existing.get("emotional")),
+                    "confidence": incoming_conf,
+                    "set_at_session": incoming.get(
+                        "set_at_session", existing.get("set_at_session")
+                    ),
+                }
+            else:
+                merged = {
+                    "practical": existing.get("practical"),
+                    "aspirational": existing.get("aspirational"),
+                    "emotional": existing.get("emotional"),
+                    "confidence": existing_conf,
+                    "set_at_session": existing.get("set_at_session"),
+                }
+            merged["user_phrasing"] = merged_phrasing
+
+            cursor.execute(
+                "UPDATE users SET taste_identity = %s WHERE user_id = %s",
+                (Json(merged), user_id),
+            )
+            # UPDATE returns rowcount==0 when no users row exists for user_id
+            # (deleted user, or a test fixture that didn't seed users). The
+            # FOR UPDATE lock only blocks the row if it exists. Caller treats
+            # False as "write didn't happen" — surface a warning so a silent
+            # no-op doesn't get logged as a successful extraction downstream.
+            wrote = cursor.rowcount > 0
+            if not wrote:
+                logger.warning(
+                    f"upsert_taste_identity: no users row for user_id={user_id[:8]} — "
+                    f"write skipped (rowcount=0)"
+                )
+            return wrote
+
+    def count_distilled_sessions(self, user_id: str) -> int:
+        """Total distilled sessions for a user. Used by the first-session
+        consultation gate (fires only when identity IS NULL AND count == 0)."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT COUNT(*) AS n FROM distilled_sessions WHERE user_id = %s",
+                (user_id,),
+            )
+            row = cursor.fetchone()
+            return int(row["n"]) if row else 0
+
     def insert_outcome(self, user_id: str, outfit_id: str, outcome: str, notes: str = None) -> bool:
         """Insert outcome into outfit_outcomes table.
 
