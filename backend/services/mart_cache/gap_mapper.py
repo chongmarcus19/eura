@@ -29,6 +29,7 @@ backend_path = Path(__file__).parent.parent.parent
 if str(backend_path) not in sys.path:
     sys.path.insert(0, str(backend_path))
 
+from services.product_library.constants import ALLOWED_AESTHETICS
 from services.storage.closet_db import ClosetDatabase
 
 logger = logging.getLogger(__name__)
@@ -43,12 +44,6 @@ DEFAULT_TARGET_PER_CELL = 10
 # Accessories and bags are optional — lower priority to fill.
 CORE_CATEGORIES = ["top", "pants", "shoes", "outerwear"]
 OPTIONAL_CATEGORIES = ["accessories", "bag", "hat"]
-
-# Aesthetics we support (must match tagger's ALLOWED_AESTHETICS).
-AESTHETICS = [
-    "minimalist", "streetwear", "classic", "bohemian", "edgy",
-    "preppy", "athleisure", "rugged", "smart-casual",
-]
 
 # Genders to cover — right now the catalog is heavily mens. Womens coverage
 # needs seeding too. Neutral = unisex/universal basics.
@@ -129,7 +124,7 @@ def identify_gaps(
     gens = genders or ["mens"]
 
     gaps: list[CatalogGap] = []
-    for aesthetic in AESTHETICS:
+    for aesthetic in ALLOWED_AESTHETICS:
         for category in cats:
             current = distribution.get((aesthetic, category), 0)
             if current >= target_per_cell:
@@ -371,25 +366,39 @@ async def execute_gap_fill(
         summary["queries_run"] = queries_run
         return summary
 
+    import asyncio
+
     from services.mart.search_service import SearchService
     from services.mart_cache.pipeline import cache_mart_results
 
     svc = SearchService()
 
+    # Flatten to (gap, query) tuples, cap at max_queries_total
+    todo: list[tuple[CatalogGap, str]] = []
     for gap, queries in plan:
         for q in queries:
-            if max_queries_total and queries_run >= max_queries_total:
-                logger.info(f"gap_mapper: hit max_queries_total ({max_queries_total}), stopping")
-                return summary
+            if max_queries_total and len(todo) >= max_queries_total:
+                break
+            todo.append((gap, q))
+        if max_queries_total and len(todo) >= max_queries_total:
+            break
 
-            queries_run += 1
+    # Bounded concurrency. SerpAPI + Gemini + rembg together can saturate
+    # the DB pool (max=30 connections) or rate limits if unbounded.
+    _CONCURRENCY = 4
+    sem = asyncio.Semaphore(_CONCURRENCY)
+
+    async def _process_one(gap: CatalogGap, query: str) -> dict:
+        async with sem:
             try:
-                results = svc.search_products(query=q, max_results=2)
+                loop = asyncio.get_event_loop()
+                # SerpAPI client is sync/blocking — hand to executor
+                results = await loop.run_in_executor(
+                    None, lambda: svc.search_products(query=query, max_results=2)
+                )
                 if not results:
-                    summary["skipped"] += 1
-                    continue
+                    return {"skipped": 1}
 
-                # Take first result with valid image
                 picked = None
                 for r in results:
                     img = r.get("image_url", "")
@@ -397,23 +406,27 @@ async def execute_gap_fill(
                     if img and url and "placeholder" not in img:
                         picked = r
                         break
-
                 if not picked:
-                    summary["skipped"] += 1
-                    continue
+                    return {"skipped": 1}
 
                 cache_result = await cache_mart_results(
                     [picked], db,
                     category_hint=gap.category,
                     embed=True, tag=True, polish=True,
                 )
-                summary["inserted"] += cache_result.get("inserted", 0)
-                summary["rejected"] += cache_result.get("rejected_multi", 0)
-                summary["skipped"] += cache_result.get("skipped", 0)
-
+                return {
+                    "inserted": cache_result.get("inserted", 0),
+                    "rejected": cache_result.get("rejected_multi", 0),
+                    "skipped": cache_result.get("skipped", 0),
+                }
             except Exception as e:
-                logger.error(f"gap_mapper: query '{q}' failed: {e}")
-                summary["skipped"] += 1
+                logger.error(f"gap_mapper: query '{query}' failed: {e}")
+                return {"skipped": 1}
 
-    summary["queries_run"] = queries_run
+    results = await asyncio.gather(*(_process_one(g, q) for g, q in todo))
+
+    for r in results:
+        for k, v in r.items():
+            summary[k] = summary.get(k, 0) + v
+    summary["queries_run"] = len(todo)
     return summary

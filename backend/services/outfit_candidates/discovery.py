@@ -31,8 +31,8 @@ backend_path = Path(__file__).parent.parent.parent
 if str(backend_path) not in sys.path:
     sys.path.insert(0, str(backend_path))
 
-from methods.generation.inspo import _AESTHETIC_ADJACENCY
 from services.outfit_candidates.preferences import get_user_preferences
+from services.product_library.constants import AESTHETIC_ADJACENCY
 from services.storage.closet_db import ClosetDatabase
 
 logger = logging.getLogger(__name__)
@@ -89,7 +89,7 @@ def _build_filter_sql(prefs: dict, category: str | None) -> tuple[str, list[Any]
         # but score lower unless they're genuinely versatile.
         widened = set(prefs["aesthetics"])
         for a in prefs["aesthetics"]:
-            widened |= _AESTHETIC_ADJACENCY.get(a, set())
+            widened |= AESTHETIC_ADJACENCY.get(a, set())
         clauses.append(
             "(attributes->>'aesthetic' = ANY(%s)"
             " OR attributes->'compatible_aesthetics' ?| %s)"

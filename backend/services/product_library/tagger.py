@@ -29,19 +29,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 logger = logging.getLogger(__name__)
 
 
-# Fixed taxonomies — mirror what onboarding StyleStep + style_dna use,
-# so user prefs and product tags match cleanly.
-ALLOWED_AESTHETICS = [
-    "minimalist",
-    "streetwear",
-    "classic",
-    "bohemian",
-    "edgy",
-    "preppy",
-    "athleisure",
-    "rugged",
-    "smart-casual",
-]
+from services.product_library.constants import ALLOWED_AESTHETICS
 
 ALLOWED_VIBES = [
     "clean",

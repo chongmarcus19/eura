@@ -26,6 +26,8 @@ from typing import Any
 
 import numpy as np
 
+from services.product_library.constants import AESTHETIC_ADJACENCY
+
 from .anchor import calculate_item_boldness, determine_anchor, get_overall_boldness
 from .scoring import score_item_against_targets, score_outfit_against_targets
 from .targets import FAST_PATH_TARGETS
@@ -232,26 +234,10 @@ _AESTHETIC_PALETTES: dict[str, list[str]] = {
 
 _DEFAULT_PALETTE = ["navy", "white", "gray", "olive", "black"]
 
-# Aesthetic adjacency — which aesthetics share enough DNA that items
-# from one can work in outfits targeting the other. Used for:
-#   1. Mild boost instead of full penalty in scoring
-#   2. Style stretch rotation — push users toward adjacent aesthetics
 # Style stretch: every Nth outfit in a batch uses an adjacent aesthetic
 # to gently push the user outside their comfort zone.
 _STYLE_STRETCH_INTERVAL = 5  # Every 5th outfit is a stretch
 _STYLE_STRETCH_MIN_BATCH = 4  # Don't stretch in tiny batches
-
-_AESTHETIC_ADJACENCY: dict[str, set[str]] = {
-    "minimalist": {"classic", "smart-casual"},
-    "streetwear": {"edgy", "athleisure"},
-    "classic": {"preppy", "smart-casual", "minimalist"},
-    "bohemian": {"rugged"},
-    "edgy": {"streetwear", "rugged"},
-    "preppy": {"classic", "smart-casual"},
-    "athleisure": {"streetwear", "rugged"},
-    "rugged": {"edgy", "athleisure", "bohemian"},
-    "smart-casual": {"classic", "preppy", "minimalist"},
-}
 
 
 def _pick_stretch_aesthetic(user_aesthetics: list[str]) -> str | None:
@@ -265,7 +251,7 @@ def _pick_stretch_aesthetic(user_aesthetics: list[str]) -> str | None:
     user_set = set(a.lower() for a in user_aesthetics)
     adjacent: set[str] = set()
     for a in user_set:
-        adjacent |= _AESTHETIC_ADJACENCY.get(a, set())
+        adjacent |= AESTHETIC_ADJACENCY.get(a, set())
     # Remove the user's own aesthetics — stretch means something new
     adjacent -= user_set
     if not adjacent:
@@ -589,7 +575,7 @@ def _score_pool(
             elif item_aesthetic:
                 # Check if this item's aesthetic is adjacent to any target
                 adjacent = any(
-                    item_aesthetic in _AESTHETIC_ADJACENCY.get(ta, set())
+                    item_aesthetic in AESTHETIC_ADJACENCY.get(ta, set())
                     for ta in target_aesthetics
                 )
                 if adjacent:
