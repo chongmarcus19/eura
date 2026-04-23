@@ -242,14 +242,18 @@ class TestCoachingPrompt:
         assert "navy blazer" in prompt
         assert "white sneakers" in prompt
 
-    def test_wardrobe_cap_at_30(self):
+    def test_wardrobe_cap_uncategorized_at_10(self):
+        # Phase A §1.2: the formatter buckets by source. Bare strings (legacy
+        # shape, tolerated by the formatter) land in "Uncategorized", capped
+        # at 10. The new source-tagged shape caps closet at 20, conversational
+        # at 10 — covered in test_wardrobe_formatter.py.
         from prompts.eura_coaching_system import build_coaching_prompt
 
         items = [f"item_{i}" for i in range(50)]
         prompt = build_coaching_prompt(self._make_context(wardrobe_knowledge=items))
-        assert "item_29" in prompt
-        assert "item_30" not in prompt
-        assert "and 20 more" in prompt
+        assert "item_9" in prompt
+        assert "item_10" not in prompt
+        assert "and 40 more" in prompt
 
     def test_transcript_injected(self):
         from prompts.eura_coaching_system import build_coaching_prompt
@@ -453,6 +457,8 @@ class TestBuildCoachingContext:
             "wardrobe_knowledge",
             "last_session_summary",
             "taste_ledger",
+            "taste_identity",
+            "consultation_active",
             "escalation_offered",
             "escalation_declined",
             "current_state",

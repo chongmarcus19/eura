@@ -4,6 +4,7 @@ Handles taste ledger signals, user profile caching, and outcome feedback.
 """
 
 import asyncio
+import json
 import logging
 import re
 from datetime import datetime
@@ -426,3 +427,334 @@ class TasteContextMixin:
             )
         except Exception as e:
             logger.warning(f"Rejection extraction failed (non-fatal): {e}")
+
+    # ------------------------------------------------------------------
+    # Phase A §2.3 — Taste identity extraction
+    # ------------------------------------------------------------------
+
+    async def _extract_taste_identity(
+        self,
+        user_id: str,
+        session_count: int,
+        consultation_response_transcript: str | None = None,
+    ) -> dict | None:
+        """Synthesize a three-register taste identity (practical/aspirational/
+        emotional) from the first three sessions.
+
+        Fires at end of session 1-3 only; identity is a foundation artifact,
+        not a rolling average. Beyond session 3, style drift is the ledger's
+        job.
+
+        When consultation_response_transcript is present (FSM first-session
+        consultation gate fired and captured the user's reply), it's the
+        primary source of user_phrasing with confidence 0.85. Without it,
+        behavioral synthesis from distilled_sessions + conversational_entries
+        yields confidence 0.40-0.65 depending on signal strength.
+
+        Returns the written identity dict on success, None on any failure
+        (graceful degradation — the prompt path handles a null identity).
+        """
+        if session_count < 1 or session_count > 3:
+            return None
+
+        try:
+            # Short-circuit: if session 2 and session 1 already extracted at
+            # confidence >= 0.5 without a new consultation transcript, skip
+            # the incremental run (plan §2.7).
+            if session_count == 2 and consultation_response_transcript is None:
+                existing = await asyncio.to_thread(self.db.get_taste_identity, user_id)
+                if existing and float(existing.get("confidence") or 0.0) >= 0.5:
+                    return existing
+
+            # Gather behavioral signal: last 3 distilled sessions + last N
+            # conversational entries.  We intentionally avoid raw_session_logs
+            # (not indexed for runtime read per storage CLAUDE.md).
+            distilled = await asyncio.to_thread(
+                self._fetch_recent_distilled_for_identity, user_id
+            )
+            convo_entries = await asyncio.to_thread(
+                self._fetch_recent_conversational_for_identity, user_id
+            )
+
+            prompt = _build_identity_extraction_prompt(
+                distilled_rows=distilled,
+                conversational_entries=convo_entries,
+                consultation_transcript=consultation_response_transcript,
+                session_count=session_count,
+            )
+
+            result = await self.llm_client.analyze_with_text_async(
+                prompt=prompt,
+                max_tokens=500,
+                temperature=0.1,
+                model="gpt-4o-mini",
+                response_format={"type": "json_object"},
+            )
+            if not isinstance(result, dict):
+                return None
+
+            # Defensive unwrap: both LLM clients (openai_client, persona_client)
+            # fall back to `{"response": <content>, "_finish_reason": ...}` when
+            # JSON parsing fails. If we got that shape, try to parse the inner
+            # string ourselves before treating the extraction as incomplete.
+            result = _unwrap_llm_json_response(result)
+
+            # Product-review v3: user_phrasing is the PRIMARY coaching
+            # reference; synthesized_anchor is a one-sentence natural-language
+            # summary Eura can surface; practical/aspirational/emotional are
+            # internal-only labels used by Eura's reasoning but never spoken
+            # to the user.
+            practical = (result.get("practical") or "").strip()
+            aspirational = (result.get("aspirational") or "").strip()
+            emotional = (result.get("emotional") or "").strip()
+            synthesized_anchor = (result.get("synthesized_anchor") or "").strip()
+            phrasing = result.get("user_phrasing") or []
+            if not isinstance(phrasing, list):
+                phrasing = []
+            phrasing = [p.strip() for p in phrasing if isinstance(p, str) and p.strip()]
+
+            # Discard on incomplete output. synthesized_anchor is REQUIRED —
+            # it's the single field the coaching prompt actually surfaces to
+            # Eura, and the _CONDITIONAL_SECTIONS gate refuses to render the
+            # block without it. Accepting anchor-less extractions would write
+            # rows that can never be read back. Secondary content (either
+            # full register model OR user_phrasing) is also required so the
+            # identity isn't just a bare sentence with nothing behind it.
+            has_internal_model = bool(practical and aspirational and emotional)
+            if not synthesized_anchor:
+                logger.info(
+                    f"Taste identity extraction for {user_id[:8]} session {session_count} "
+                    f"missing synthesized_anchor — discarding (nothing for the "
+                    f"prompt to surface)"
+                )
+                return None
+            if not (has_internal_model or phrasing):
+                logger.info(
+                    f"Taste identity extraction for {user_id[:8]} session {session_count} "
+                    f"has anchor but no register model and no user_phrasing — "
+                    f"discarding (anchor alone is too thin)"
+                )
+                return None
+
+            # Confidence rubric (plan §2.3)
+            has_consultation = bool(consultation_response_transcript and phrasing)
+            strong_behavioral = len(distilled) >= 3 and sum(
+                len((r.get("preference_facts") or [])) for r in distilled
+            ) >= 3
+            if has_consultation:
+                confidence = 0.85
+            elif strong_behavioral:
+                confidence = 0.65
+            else:
+                confidence = 0.40
+
+            payload = {
+                "practical": practical,
+                "aspirational": aspirational,
+                "emotional": emotional,
+                "synthesized_anchor": synthesized_anchor,
+                "user_phrasing": phrasing,
+                "set_at_session": session_count,
+                "confidence": confidence,
+            }
+
+            wrote = await asyncio.to_thread(
+                self.db.upsert_taste_identity, user_id, payload
+            )
+            if not wrote:
+                # upsert_taste_identity already logged the rowcount=0 warning;
+                # return None so callers don't treat this as a successful write.
+                return None
+            # Invalidate the 5-min taste-context cache so Tier 1 picks up the
+            # new identity on next session load.
+            self._taste_context_cache = None
+            logger.info(
+                f"Taste identity extracted for {user_id[:8]} at session "
+                f"{session_count}, confidence={confidence:.2f}, "
+                f"phrasing_count={len(phrasing)}"
+            )
+            return payload
+        except Exception as e:
+            logger.warning(f"Taste identity extraction failed (non-fatal): {e}")
+            return None
+
+    def _fetch_recent_distilled_for_identity(self, user_id: str) -> list[dict]:
+        """Last up-to-3 distilled sessions with identity-relevant fields.
+
+        Note: distilled_sessions uses `distilled_at` (see migration 029),
+        NOT `created_at` — double-check against migrations before renaming.
+        """
+        try:
+            with self.db.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    """
+                    SELECT occasion, outcome, preference_facts, life_facts,
+                           what_worked
+                    FROM distilled_sessions
+                    WHERE user_id = %s
+                    ORDER BY distilled_at DESC
+                    LIMIT 3
+                    """,
+                    (user_id,),
+                )
+                return [dict(r) for r in cursor.fetchall()]
+        except Exception as e:
+            logger.warning(f"Identity distilled-session read failed: {e}")
+            return []
+
+    def _fetch_recent_conversational_for_identity(self, user_id: str) -> list[str]:
+        """Last up-to-20 conversational entries (user's own phrasing)."""
+        try:
+            with self.db.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    """
+                    SELECT text FROM conversational_entries
+                    WHERE user_id = %s
+                    ORDER BY created_at DESC
+                    LIMIT 20
+                    """,
+                    (user_id,),
+                )
+                return [r["text"] for r in cursor.fetchall() if r.get("text")]
+        except Exception as e:
+            logger.warning(f"Identity conversational read failed: {e}")
+            return []
+
+    # NOTE: _build_identity_extraction_prompt has been moved to module scope
+    # below — it doesn't depend on instance state and is easier to test as a
+    # pure function.
+
+
+def _unwrap_llm_json_response(result: dict) -> dict:
+    """If `result` is the LLM-client fallback shape ({"response": "<text>",
+    "_finish_reason": ...} — produced when the client couldn't parse JSON
+    itself), try to parse the inner string and return it. Otherwise return
+    `result` unchanged. Never raises.
+
+    This handles the case where the LLM returned JSON text but the response
+    format wasn't honored (model glitch, provider quirk, leading whitespace
+    that confuses the parser). Without this unwrap, downstream field reads
+    like .get("practical") return None and extraction is silently discarded
+    as "incomplete."
+
+    Note: the same failure mode affects _extract_signals_and_memories and
+    other LLM-JSON callers in this codebase — apply this pattern uniformly
+    in a follow-up.
+    """
+    if not isinstance(result, dict):
+        return result
+    response_str = result.get("response")
+    if not isinstance(response_str, str):
+        return result
+    # Only attempt unwrap when the dict is the fallback shape, not a normal
+    # dict that happens to contain a "response" key.
+    fallback_keys = set(result.keys()) - {"_finish_reason"}
+    if fallback_keys != {"response"}:
+        return result
+    cleaned = response_str.strip()
+    if cleaned.startswith("```json"):
+        cleaned = cleaned[len("```json"):].rstrip("`").strip()
+    elif cleaned.startswith("```"):
+        cleaned = cleaned.strip("`").strip()
+    try:
+        parsed = json.loads(cleaned)
+    except (json.JSONDecodeError, ValueError):
+        return result
+    return parsed if isinstance(parsed, dict) else result
+
+
+def _build_identity_extraction_prompt(
+    distilled_rows: list[dict],
+    conversational_entries: list[str],
+    consultation_transcript: str | None,
+    session_count: int,
+) -> str:
+    """Compose the extraction prompt. Pure function — exercised by unit tests
+    without any controller/LLM fixture."""
+
+    def _fmt_list(v):
+        if isinstance(v, list):
+            return "; ".join(str(x) for x in v if x is not None)
+        if isinstance(v, str):
+            return v
+        return ""
+
+    distilled_summary = "\n".join(
+        f"- Session {i + 1}: occasion={r.get('occasion') or 'unknown'}, "
+        f"outcome={r.get('outcome') or 'unknown'}, "
+        f"preferences=[{_fmt_list(r.get('preference_facts'))}], "
+        f"life_context=[{_fmt_list(r.get('life_facts'))}], "
+        f"what_worked=[{_fmt_list(r.get('what_worked'))}]"
+        for i, r in enumerate(distilled_rows)
+    ) or "(no distilled sessions yet)"
+
+    convo_text = sanitize_for_prompt(
+        "\n".join(f"- {e}" for e in conversational_entries[:20]),
+        max_len=2000,
+    ) if conversational_entries else "(no conversational entries)"
+
+    consultation_block = ""
+    if consultation_transcript:
+        consultation_block = (
+            "\n\nFIRST-SESSION CONSULTATION (primary source of user_phrasing):\n"
+            f'Eura had a short conversation with the user about how they like '
+            f"to dress (not a quiz — natural questions about what they wear "
+            f"when they feel good, how they want to step it up, etc). The "
+            f"user's reply, verbatim:\n"
+            f'"{sanitize_for_prompt(consultation_transcript, max_len=1000)}"\n\n'
+            "Prioritize extracting user_phrasing from this reply. If the user "
+            "pivoted or declined, extract whatever vivid fragments you can "
+            "and fall back to behavioral synthesis for the register fields."
+        )
+
+    return (
+        f"You are extracting a TASTE IDENTITY for a user at the end of "
+        f"their session {session_count} with Eura, an AI style coach. "
+        f"The identity is how Eura reasons internally about this person's "
+        f"style — the user never sees or hears the structured fields.\n\n"
+        f"DISTILLED SESSION SIGNALS (last {len(distilled_rows)}):\n"
+        f"{distilled_summary}\n\n"
+        f"CONVERSATIONAL WARDROBE ENTRIES (user's own phrasing):\n"
+        f"{convo_text}"
+        f"{consultation_block}\n\n"
+        "Return STRICT JSON:\n"
+        "{\n"
+        '  "user_phrasing":       ["<3-6 verbatim fragments the user actually '
+        'said about how they like to dress, how they want to feel, or what '
+        'they admire>"],\n'
+        '  "synthesized_anchor":  "<one natural English sentence summarizing '
+        'the direction — e.g. \'intentional simplicity — taste without '
+        'announcement\' or \'effortless dressed-up, never overdone\'. This '
+        'is what Eura references in coaching.>",\n'
+        '  "practical":           "<6-10 words — internal label: what they '
+        'actually wear day-to-day>",\n'
+        '  "aspirational":        "<6-10 words — internal label: what '
+        'they\'re reaching for>",\n'
+        '  "emotional":           "<6-10 words — internal label: how they '
+        'want to feel in their clothes>"\n'
+        "}\n\n"
+        "EXTRACTION PRIORITIES (in order):\n"
+        "1. user_phrasing is PRIMARY. Pull the user's actual sentences or "
+        "short phrases. If they said \"I want to look like I tried without "
+        "trying\", that exact phrase goes in — do not paraphrase, do not "
+        "compress. Capture rhythm and voice. Empty array beats invented "
+        "phrases.\n"
+        "2. synthesized_anchor is what Eura will actually surface in the "
+        "coaching prompt. One sentence, natural English, captures the "
+        "direction. Derive it from user_phrasing when possible.\n"
+        "3. practical / aspirational / emotional are INTERNAL labels. The "
+        "user will never hear them. Treat them as Eura's private analysis — "
+        "they must differ from each other and be specific, but they do not "
+        "need to be user-language.\n\n"
+        "RULES:\n"
+        "- user_phrasing entries must be VERBATIM fragments the user said. "
+        "Do not invent phrases. If the user never said anything distinctive, "
+        "return [].\n"
+        "- synthesized_anchor must read as natural English — not a bullet "
+        "list, not an adjective triple, not a framework fill-in.\n"
+        "- Keep each internal register field to one sentence, natural "
+        "English, no lists.\n"
+        "- No preamble, no explanation, JSON only."
+    )

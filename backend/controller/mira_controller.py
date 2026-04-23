@@ -31,6 +31,7 @@ from controller.handlers.selection_handlers import SelectionHandlersMixin
 from controller.image_processing import ImageProcessingMixin
 from controller.intent_classifier import classify_intents
 from controller.response_combiner import combine_responses
+from controller.response_rewriter import rewrite_assertive_conversational
 from controller.response_formatter import format_error_response
 from controller.fsm_session import EuraState, FSMSession
 from controller.intent_to_state import INTENT_STATE_MAP
@@ -46,6 +47,25 @@ from services.llm import OpenAIClient
 from services.storage import ClosetDatabase
 
 logger = logging.getLogger(__name__)
+
+
+def _safe_confidence(identity) -> float:
+    """Coerce a taste_identity dict's `confidence` to float; any failure
+    returns 0.0 (equivalent to "below all thresholds"). Used on the DB-read
+    path where JSON values may have drifted from schema (manual ops patch,
+    unrelated migration bug, tests seeding garbage). Never raises so callers
+    can keep confidence comparisons inline without try/except ceremony.
+
+    Mirrors the helper in prompts/eura_coaching_system.py — duplicated
+    deliberately to keep the controller independent of the prompts layer.
+    """
+    if not isinstance(identity, dict):
+        return 0.0
+    try:
+        return float(identity.get("confidence") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
 
 # Per-handler execution timeouts (seconds).
 # Prevents a single hung handler from consuming the full 90s global timeout.
@@ -413,12 +433,21 @@ class MiraController(
 
         logger.info(f"Processing request: {user_input[:100]}")
 
-        # Check for duplicate request (within 5 seconds)
+        # Check for duplicate request (within 5 seconds). This runs BEFORE
+        # the consultation capture/gate so that network retransmits of the
+        # same turn don't (a) get captured as the consultation response,
+        # locking out the user's real answer; or (b) re-fire the gate.
         if self.state.is_duplicate_request(user_input, window_seconds=5):
             logger.info("Duplicate request detected, using cached response")
             last_interaction = self.state.get_last_interaction()
             if last_interaction:
                 return last_interaction["mira"]
+
+        # Phase A §2.6 — first-session consultation gate + capture. Runs on
+        # non-duplicate turns only; a retransmitted "hi" must not claim the
+        # capture slot ahead of the user's real three-word reply.
+        self._capture_consultation_response_if_pending(user_input)
+        await self._maybe_offer_consultation()
 
         # Check for session timeout (15 min inactivity)
         if self.state.is_session_expired(timeout_minutes=15):
@@ -587,6 +616,21 @@ class MiraController(
                             conversation_history=self.state.conversation_history,
                         )
 
+                # 3b. Post-processing: rewrite assertive phrasing on
+                # conversational-only wardrobe items ("your navy blazer" →
+                # "that navy blazer you mentioned"). Phase A validation cycle
+                # showed the coaching LLM reliably violates the source-tier
+                # hedging rule when building outfits from conversational
+                # items, even after prompt iteration. The rewriter is a
+                # pure-function safety net — O(items × response_length) per
+                # turn, no LLM or DB calls. Only rewrites items that are
+                # conversational-only in the Tier 1 wardrobe. Closet items
+                # (visually confirmed) are left alone.
+                final_response = rewrite_assertive_conversational(
+                    final_response,
+                    (self._tier1_memory or {}).get("wardrobe_knowledge", []),
+                )
+
                 # 4. Update conversation history
                 intent_names = [i["intent"] for i in intents]
                 self.state.add_to_history(user_input, final_response, intent_names)
@@ -724,6 +768,87 @@ class MiraController(
             self._tier2_attempted = False
             return []
 
+    def _capture_consultation_response_if_pending(self, user_input: str) -> None:
+        """Phase A §2.6 — if the consultation opener was raised last turn,
+        this turn's user_input IS the consultation response. Capture it
+        verbatim; session-end extraction reads it via fsm.in_session_state.
+        No-op when the gate never fired or a response was already captured.
+        """
+        if not self.fsm:
+            return
+        ins = self.fsm.in_session_state
+        if not isinstance(ins, dict):
+            return
+        if ins.get("consultation_offered") and ins.get("consultation_response") is None:
+            # Guard against blank/whitespace-only input (silent turn, VAD
+            # false-positive, empty transcription). Without this, the first
+            # noisy-silent turn after the opener would lock the capture slot
+            # and the user's real three-word reply would be ignored.
+            stripped = (user_input or "").strip()
+            if not stripped:
+                return
+            # Keep it compact — 500 chars is more than any real three-word
+            # reply needs and bounds the size of the end-of-session extractor
+            # prompt slot. Sanitization happens at extraction time.
+            ins["consultation_response"] = user_input[:500]
+            # Clear consultation_active so the opener isn't raised again this
+            # turn — the opener gate is a one-shot.
+            ins["_consultation_active_this_turn"] = False
+
+    async def _maybe_offer_consultation(self) -> None:
+        """Phase A §2.6 — fire the first-session consultation gate at most
+        once per session. Sets `_consultation_active_this_turn=True` so the
+        coaching prompt raises the opener this turn only; clears on the next
+        turn via the capture path.
+
+        Gate conditions (plan §2.6):
+          - identity IS NULL (never extracted)
+          - distilled_sessions count == 0 (true first session)
+          - consultation_offered NOT already set this session (one-shot)
+
+        Hot-path cost: reads Tier 1 memory first (already loaded on session
+        start), only falls back to DB when Tier 1 is indeterminate (not yet
+        loaded AND identity unknown). For any returning user Tier 1 tells us
+        identity is non-null and we short-circuit with zero DB calls.
+
+        Fire-and-forget on DB errors — a failed gate costs nothing because
+        behavioral synthesis at session end is the primary extraction path.
+        """
+        if not self.fsm:
+            return
+        ins = self.fsm.in_session_state
+        if not isinstance(ins, dict) or ins.get("consultation_offered"):
+            return
+
+        # Prefer Tier 1 memory (loaded once per session) over DB.
+        tier1 = self._tier1_memory or {}
+        if tier1.get("taste_identity") is not None:
+            return  # Returning user with identity — no gate.
+
+        # Tier 1 either says identity is None OR isn't loaded yet. A None
+        # from Tier 1 is authoritative (the loader returns None explicitly).
+        # If tier1 is empty (loader hasn't run), we fall through to DB so
+        # the gate still works on the very first turn of a very-cold start.
+        try:
+            if not tier1:
+                identity = await asyncio.to_thread(
+                    self.db.get_taste_identity, self.user_id
+                )
+                if identity is not None:
+                    return
+            distilled_count = await asyncio.to_thread(
+                self.db.count_distilled_sessions, self.user_id
+            )
+            if distilled_count > 0:
+                return
+            ins["consultation_offered"] = True
+            ins["_consultation_active_this_turn"] = True
+            logger.info(
+                f"First-session consultation gate fired for {self.user_id[:8]}"
+            )
+        except Exception as e:
+            logger.warning(f"Consultation gate check failed (non-fatal): {e}")
+
     def _trigger_distillation(self):
         """Fire-and-forget session distillation. Called on session end/timeout.
 
@@ -741,10 +866,49 @@ class MiraController(
             session_id = self.state.session_id
             user_id = self.user_id
 
+            # Capture consultation response (Phase A §2.6) before session
+            # state is torn down. Reads the verbatim capture from in-session
+            # state; None if the consultation gate didn't fire this session.
+            consultation_response = None
+            if self.fsm and isinstance(self.fsm.in_session_state, dict):
+                consultation_response = self.fsm.in_session_state.get("consultation_response")
+
+            # Cheap pre-check: if identity is already settled at consultation
+            # confidence (0.85), we're done forever — skip the whole extraction
+            # branch including the count query. Identity is a foundation
+            # artifact; style drift is the ledger's job.
+            existing_identity = (self._tier1_memory or {}).get("taste_identity")
+            identity_settled = bool(
+                existing_identity and _safe_confidence(existing_identity) >= 0.85
+            )
+
             async def _drain_then_distill():
                 if pending:
                     await asyncio.gather(*pending, return_exceptions=True)
+                # distill_session_async awaits asyncio.to_thread(_sync_write)
+                # which uses `with db.get_connection()` → auto-commits before
+                # the coroutine returns. By the time we run count below, the
+                # distilled_sessions row is committed and visible.
                 await distill_session_async(session_id, user_id)
+                if identity_settled:
+                    return
+                # Phase A §2.7 — taste identity extraction chains after
+                # distillation so the freshest distilled_sessions row is
+                # visible. Fire-and-forget; errors are non-fatal.
+                try:
+                    new_count = await asyncio.to_thread(
+                        self.db.count_distilled_sessions, user_id
+                    )
+                    if 1 <= new_count <= 3:
+                        await self._extract_taste_identity(
+                            user_id=user_id,
+                            session_count=new_count,
+                            consultation_response_transcript=consultation_response,
+                        )
+                except Exception as extraction_err:
+                    logger.warning(
+                        f"Taste identity extraction skipped: {extraction_err}"
+                    )
 
             asyncio.create_task(_drain_then_distill())
         except (ImportError, ModuleNotFoundError):
@@ -901,6 +1065,18 @@ class MiraController(
             "known_facts": (self._tier1_memory or {}).get("known_facts", {}),
             "taste_ledger": (self._tier1_memory or {}).get(
                 "taste_ledger", profile.get("taste_preferences", {})
+            ),
+            # Phase A §2.4 — Tier 1 loads taste_identity; this surfaces it to
+            # build_coaching_prompt, which gates the TASTE IDENTITY block on
+            # confidence >= 0.5. None = never extracted (consultation gate reads).
+            "taste_identity": (self._tier1_memory or {}).get("taste_identity"),
+            # Phase A §2.6 — consultation opener flag. True ONLY on the turn
+            # where the gate fired (so Eura raises the opener once and the
+            # opener section is absent on all other turns).
+            "consultation_active": bool(
+                self.fsm
+                and isinstance(self.fsm.in_session_state, dict)
+                and self.fsm.in_session_state.get("_consultation_active_this_turn")
             ),
             "escalation_offered": list(self.fsm.escalation_offered) if self.fsm else [],
             "escalation_declined": list(self.fsm.escalation_declined) if self.fsm else [],

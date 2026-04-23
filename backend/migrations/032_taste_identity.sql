@@ -1,0 +1,42 @@
+-- Taste identity: the three-register articulation of a user's style
+-- (practical / aspirational / emotional) synthesized from sessions 1-3.
+--
+-- NULLABLE by design — a NULL value is the "never extracted" signal that
+-- the first-session consultation gate reads. An empty object '{}' would be
+-- ambiguous ("ran and found nothing" vs "never ran"). Do not change this
+-- default without updating controller/fsm_session.py consultation gate.
+--
+-- Shape (product-review v3):
+-- {
+--   "user_phrasing":       ["I want to look like I tried without trying",
+--                           "not too fashion-y"],   -- PRIMARY — user's own
+--                                                   -- sentences, surfaced in
+--                                                   -- the coaching prompt
+--   "synthesized_anchor":  "intentional simplicity — taste without announcement",
+--                                                   -- One natural sentence
+--                                                   -- Eura references in
+--                                                   -- coaching (SURFACE)
+--   "practical":           "versatile pieces for work and weekend",
+--   "aspirational":        "effortless, quiet luxury energy",
+--   "emotional":           "want to feel pulled-together without trying",
+--                                                   -- The three register
+--                                                   -- fields are INTERNAL
+--                                                   -- labels; never spoken
+--                                                   -- to the user
+--   "set_at_session": 3,
+--   "confidence":     0.72
+-- }
+--
+-- Overwrite semantics (in controller, not SQL):
+--   scalar fields (practical/aspirational/emotional/confidence/set_at_session):
+--     confidence-monotonic — later extractions overwrite only when their
+--     confidence is >= existing.
+--   user_phrasing: always accumulate-and-dedupe (case-insensitive normalize,
+--     cap 10 FIFO). Vivid user language survives low-confidence sessions.
+--
+-- Prompt inclusion threshold: the coaching prompt only surfaces this block
+-- when confidence >= 0.5. Below that it exists as data but Eura doesn't
+-- reference it — avoids putting words in the user's mouth on thin evidence.
+
+ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS taste_identity JSONB;

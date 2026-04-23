@@ -1,0 +1,1483 @@
+"""Unit suite for Phase A P1 — Taste Identity Framework.
+
+Covers:
+- upsert_taste_identity mixed-policy (confidence-monotonic scalars + accumulate
+  user_phrasing with dedupe + FIFO cap 10)
+- get_taste_identity null semantics
+- count_distilled_sessions
+- Prompt conditional gate (confidence >= 0.5 threshold, null handling)
+- Data block rendering in the outer f-string
+- _build_coaching_context surfaces taste_identity and consultation_active
+- FSM consultation state fields
+- _extract_taste_identity validation + confidence rubric
+- Consultation gate + capture flow
+
+These tests stub the LLM client and DB so no network / database access is
+required. The simulated-persona quality gate (plan §2.8.3) and three live
+voice sessions (§2.8.4) are founder-executed.
+"""
+
+from pathlib import Path
+import sys
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+
+# ---------------------------------------------------------------------------
+# Prompt-level gate + rendering
+# ---------------------------------------------------------------------------
+
+
+class TestPromptConditional:
+    def _ctx(self, identity):
+        return {"taste_identity": identity}
+
+    def test_null_identity_no_block(self):
+        # After the symmetric-gating fix, a null identity produces NEITHER the
+        # instruction section NOR a "not yet available" data label — both are
+        # omitted, since either alone is confusing to the LLM.
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        p = build_coaching_prompt(self._ctx(None))
+        assert "TASTE IDENTITY" not in p
+        assert "Taste identity" not in p
+        assert "In their own words" not in p
+
+    def test_below_threshold_no_block(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        identity = {
+            "practical": "x",
+            "aspirational": "y",
+            "emotional": "z",
+            "confidence": 0.49,
+        }
+        p = build_coaching_prompt(self._ctx(identity))
+        assert "TASTE IDENTITY" not in p
+        assert "Taste identity" not in p
+
+    def test_high_confidence_but_blank_anchor_no_block(self):
+        # Priority #4: an identity with high confidence and full register
+        # labels but a MISSING synthesized_anchor (legacy / pre-v3 row, or
+        # any row that somehow got past the storage invariant) must NOT
+        # render the section. Otherwise Eura is told to coach against
+        # identity with nothing to surface → "Their direction: still
+        # learning their style" alongside "coach against this direction".
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        identity = {
+            "practical": "versatile pieces",
+            "aspirational": "quiet luxury",
+            "emotional": "pulled-together",
+            "confidence": 0.85,
+            "set_at_session": 3,
+            # no synthesized_anchor
+        }
+        p = build_coaching_prompt(self._ctx(identity))
+        assert "TASTE IDENTITY" not in p
+        assert "Their direction" not in p
+        # And the unreachable fallback phrase is gone for good.
+        assert "still learning their style" not in p
+
+    def test_empty_anchor_string_also_blocks_render(self):
+        # Defensive: explicit empty/whitespace anchor should also block,
+        # not render an empty "Their direction: ".
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        identity = {
+            "practical": "p",
+            "aspirational": "a",
+            "emotional": "e",
+            "synthesized_anchor": "   ",
+            "user_phrasing": ["something"],
+            "confidence": 0.85,
+        }
+        p = build_coaching_prompt(self._ctx(identity))
+        assert "TASTE IDENTITY" not in p
+
+    def test_at_threshold_block_renders(self):
+        # Product-review v3: the taste_identity section surfaces
+        # synthesized_anchor and user_phrasing (user-facing), and gives Eura
+        # the three-register coaching guidance. The internal
+        # practical/aspirational/emotional labels MUST NOT appear in the
+        # rendered prompt surface.
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        identity = {
+            "practical": "versatile pieces for work and weekend",
+            "aspirational": "effortless quiet luxury",
+            "emotional": "pulled-together without trying",
+            "synthesized_anchor": "intentional simplicity — taste without announcement",
+            "user_phrasing": [
+                "I want to look like I tried without trying",
+                "not too fashion-y",
+            ],
+            "confidence": 0.50,
+            "set_at_session": 3,
+        }
+        p = build_coaching_prompt(self._ctx(identity))
+        assert "TASTE IDENTITY" in p  # instruction heading still present
+        # Surface: the anchor and the user's own words, rendered verbatim.
+        assert "intentional simplicity" in p
+        assert "tried without trying" in p
+        # Three-register coaching guidance present (case-insensitive so
+        # the test doesn't care whether the headers are upper or title case).
+        lower = p.lower()
+        assert "implicit anchoring" in lower
+        assert "soft reference" in lower
+        assert "explicit callback" in lower
+        # Internal labels must NOT leak into the prompt surface.
+        assert "versatile pieces for work and weekend" not in p
+        assert "effortless quiet luxury" not in p
+        assert "pulled-together without trying" not in p
+
+    def test_confidence_as_string_coerces_safely(self):
+        # Malformed incoming confidence (string) must not crash the gate.
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        identity = {
+            "practical": "x",
+            "aspirational": "y",
+            "emotional": "z",
+            "confidence": "not-a-number",
+        }
+        p = build_coaching_prompt(self._ctx(identity))
+        # Falls back to 0.0 → below threshold → block fully omitted (no crash).
+        assert "TASTE IDENTITY" not in p
+        assert "Taste identity" not in p
+
+
+# ---------------------------------------------------------------------------
+# Consultation opener gate
+# ---------------------------------------------------------------------------
+
+
+class TestConsultationOpener:
+    def test_inactive_no_opener(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        p = build_coaching_prompt({})
+        assert "FIRST-SESSION CONSULTATION" not in p
+
+    def test_active_raises_opener(self):
+        # Product-review v3: the opener is a conversational 2-3 questions
+        # block, not a "three-word quiz". The phrase "three words" must NOT
+        # appear anywhere in the consultation instruction.
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        p = build_coaching_prompt({"consultation_active": True})
+        assert "FIRST-SESSION CONSULTATION" in p
+        # At least one of the natural questions must be present.
+        assert (
+            "feel really good" in p
+            or "walk in" in p
+            or "step it up" in p
+            or "admire" in p
+        )
+        # Quiz phrasing banned.
+        assert "three words" not in p
+        assert "three-word" not in p
+        assert "three adjectives" not in p
+
+
+# ---------------------------------------------------------------------------
+# DB upsert mixed-policy semantics
+# ---------------------------------------------------------------------------
+
+
+class TestUpsertMixedPolicy:
+    """Exercise the merge logic directly via a fake cursor/connection pair."""
+
+    def _mk_db(self, existing):
+        """Build a ClosetDatabase with a fake connection that returns `existing`
+        as the row on SELECT FOR UPDATE, and records the UPDATE payload."""
+        from services.storage.closet_db import ClosetDatabase
+
+        captured = {}
+
+        cursor = MagicMock()
+        cursor.fetchone.return_value = (
+            {"taste_identity": existing} if existing is not None else None
+        )
+        cursor.rowcount = 1
+
+        def _execute(sql, params):
+            if sql.strip().startswith("UPDATE"):
+                captured["payload"] = params[0]  # Json(merged)
+
+        cursor.execute.side_effect = _execute
+
+        conn = MagicMock()
+        conn.cursor.return_value = cursor
+
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _fake_ctx():
+            yield conn
+
+        db = ClosetDatabase.__new__(ClosetDatabase)
+        db.get_connection = _fake_ctx
+        return db, captured
+
+    def _payload(self, captured):
+        """psycopg2.extras.Json wraps the dict in .adapted — unwrap for asserts."""
+        p = captured["payload"]
+        return p.adapted if hasattr(p, "adapted") else p
+
+    def test_higher_confidence_overwrites_scalars(self):
+        existing = {
+            "practical": "old practical",
+            "aspirational": "old aspirational",
+            "emotional": "old emotional",
+            "synthesized_anchor": "old anchor",
+            "user_phrasing": ["alpha"],
+            "confidence": 0.40,
+            "set_at_session": 1,
+        }
+        db, captured = self._mk_db(existing)
+        db.upsert_taste_identity(
+            "u1",
+            {
+                "practical": "new practical",
+                "aspirational": "new aspirational",
+                "emotional": "new emotional",
+                "synthesized_anchor": "new anchor",
+                "user_phrasing": ["beta"],
+                "confidence": 0.70,
+                "set_at_session": 2,
+            },
+        )
+        got = self._payload(captured)
+        assert got["practical"] == "new practical"
+        assert got["aspirational"] == "new aspirational"
+        assert got["confidence"] == 0.70
+        assert got["set_at_session"] == 2
+
+    def test_lower_confidence_does_not_overwrite_scalars(self):
+        existing = {
+            "practical": "strong practical",
+            "aspirational": "strong aspirational",
+            "emotional": "strong emotional",
+            "synthesized_anchor": "strong anchor",
+            "user_phrasing": ["alpha"],
+            "confidence": 0.85,
+            "set_at_session": 1,
+        }
+        db, captured = self._mk_db(existing)
+        db.upsert_taste_identity(
+            "u1",
+            {
+                "practical": "weak practical",
+                "aspirational": "weak aspirational",
+                "emotional": "weak emotional",
+                "synthesized_anchor": "weak anchor",
+                "user_phrasing": ["beta"],
+                "confidence": 0.40,
+                "set_at_session": 2,
+            },
+        )
+        got = self._payload(captured)
+        # Scalars kept from existing
+        assert got["practical"] == "strong practical"
+        assert got["confidence"] == 0.85
+        assert got["set_at_session"] == 1
+
+    def test_user_phrasing_accumulates_on_lower_confidence(self):
+        # Low confidence must NOT block phrasing accumulation.
+        existing = {
+            "practical": "strong",
+            "aspirational": "strong",
+            "emotional": "strong",
+            "synthesized_anchor": "existing anchor",
+            "user_phrasing": ["alpha", "beta"],
+            "confidence": 0.85,
+        }
+        db, captured = self._mk_db(existing)
+        # Phrasing-only update (no anchor in incoming). Existing anchor
+        # preserved by the merge; storage invariant passes because the
+        # existing row has an anchor.
+        db.upsert_taste_identity(
+            "u1",
+            {
+                "practical": "weak",
+                "aspirational": "weak",
+                "emotional": "weak",
+                "user_phrasing": ["gamma", "delta"],
+                "confidence": 0.30,
+            },
+        )
+        got = self._payload(captured)
+        assert got["user_phrasing"] == ["alpha", "beta", "gamma", "delta"]
+
+    def test_user_phrasing_dedupes_case_insensitively(self):
+        existing = {
+            "synthesized_anchor": "existing",
+            "user_phrasing": ["Effortless"],
+            "confidence": 0.6,
+        }
+        db, captured = self._mk_db(existing)
+        db.upsert_taste_identity(
+            "u1",
+            {
+                "practical": "p",
+                "aspirational": "a",
+                "emotional": "e",
+                "synthesized_anchor": "new",
+                "user_phrasing": ["effortless", "EFFORTLESS", "pulled-together"],
+                "confidence": 0.7,
+            },
+        )
+        got = self._payload(captured)
+        lowered = [p.lower() for p in got["user_phrasing"]]
+        assert lowered.count("effortless") == 1
+        assert "pulled-together" in lowered
+
+    def test_user_phrasing_capped_at_10_fifo(self):
+        existing = {
+            "synthesized_anchor": "existing",
+            "user_phrasing": [f"phrase_{i}" for i in range(9)],
+            "confidence": 0.6,
+        }
+        db, captured = self._mk_db(existing)
+        db.upsert_taste_identity(
+            "u1",
+            {
+                "practical": "p",
+                "aspirational": "a",
+                "emotional": "e",
+                "user_phrasing": ["new_a", "new_b", "new_c"],
+                "confidence": 0.7,
+            },
+        )
+        got = self._payload(captured)
+        assert len(got["user_phrasing"]) == 10
+        # FIFO: earliest nine retained + first new = 10
+        assert got["user_phrasing"][0] == "phrase_0"
+        assert got["user_phrasing"][-1] == "new_a"
+
+    def test_no_existing_row_accepts_incoming(self):
+        db, captured = self._mk_db(None)
+        wrote = db.upsert_taste_identity(
+            "u1",
+            {
+                "practical": "p",
+                "aspirational": "a",
+                "emotional": "e",
+                "synthesized_anchor": "a brand-new anchor",
+                "user_phrasing": ["x"],
+                "confidence": 0.5,
+                "set_at_session": 1,
+            },
+        )
+        assert wrote is True
+        got = self._payload(captured)
+        assert got["practical"] == "p"
+        assert got["synthesized_anchor"] == "a brand-new anchor"
+        assert got["user_phrasing"] == ["x"]
+
+    def test_new_row_without_anchor_is_rejected(self):
+        # Follow-up #3: storage invariant — a brand-new identity with no
+        # synthesized_anchor is dead data (the prompt can't render it),
+        # refuse to write.
+        db, captured = self._mk_db(None)
+        wrote = db.upsert_taste_identity(
+            "u1",
+            {
+                "practical": "p",
+                "aspirational": "a",
+                "emotional": "e",
+                "user_phrasing": ["x"],
+                "confidence": 0.5,
+                "set_at_session": 1,
+                # no synthesized_anchor
+            },
+        )
+        assert wrote is False
+        # No UPDATE was issued.
+        assert "payload" not in captured
+
+    def test_synthesized_anchor_merges_with_scalar_fields(self):
+        # Product-review v3: synthesized_anchor joins the scalar
+        # confidence-monotonic group because its freshness tracks the same
+        # signal as the register labels (a sharper extraction produces a
+        # sharper anchor).
+        existing = {
+            "practical": "old p",
+            "aspirational": "old a",
+            "emotional": "old e",
+            "synthesized_anchor": "old summary",
+            "confidence": 0.40,
+        }
+        db, captured = self._mk_db(existing)
+        db.upsert_taste_identity(
+            "u1",
+            {
+                "practical": "new p",
+                "aspirational": "new a",
+                "emotional": "new e",
+                "synthesized_anchor": "new summary",
+                "user_phrasing": ["fresh phrase"],
+                "confidence": 0.65,
+            },
+        )
+        got = self._payload(captured)
+        # Higher confidence overwrites the anchor.
+        assert got["synthesized_anchor"] == "new summary"
+        # Phrasing still accumulates (not overwritten).
+        assert "fresh phrase" in got["user_phrasing"]
+
+    def test_synthesized_anchor_preserved_on_lower_confidence_run(self):
+        existing = {
+            "practical": "strong p",
+            "aspirational": "strong a",
+            "emotional": "strong e",
+            "synthesized_anchor": "strong summary",
+            "confidence": 0.85,
+        }
+        db, captured = self._mk_db(existing)
+        db.upsert_taste_identity(
+            "u1",
+            {
+                "practical": "weak p",
+                "aspirational": "weak a",
+                "emotional": "weak e",
+                "synthesized_anchor": "weak summary",
+                "user_phrasing": ["new words"],
+                "confidence": 0.40,
+            },
+        )
+        got = self._payload(captured)
+        # Anchor from the lower-confidence run is ignored.
+        assert got["synthesized_anchor"] == "strong summary"
+        # But user_phrasing still accumulates — that's the whole point of
+        # the mixed-policy merge.
+        assert "new words" in got["user_phrasing"]
+
+
+# ---------------------------------------------------------------------------
+# FSM in-session state fields
+# ---------------------------------------------------------------------------
+
+
+class TestFSMConsultationFields:
+    def test_default_fields_present(self):
+        from controller.fsm_session import FSMSession
+
+        fsm = FSMSession(user_id="u1")
+        assert fsm.in_session_state.get("consultation_offered") is False
+        assert fsm.in_session_state.get("consultation_response") is None
+
+    def test_state_count_unchanged(self):
+        # Plan explicitly preserves the 10-state FSM so test_coaching_overhaul
+        # FSM transition matrix doesn't churn.
+        from controller.fsm_session import EuraState
+
+        assert len([s for s in EuraState]) == 10
+
+
+# ---------------------------------------------------------------------------
+# _extract_taste_identity — validation + confidence
+# ---------------------------------------------------------------------------
+
+
+class TestExtractTasteIdentity:
+    """Directly exercise the extraction method on a stubbed controller."""
+
+    def _make_mixin_host(self):
+        """Build a minimal instance that has the mixin methods + stub deps."""
+        from controller.taste_context import TasteContextMixin
+
+        host = TasteContextMixin()
+        host.db = MagicMock()
+        host.llm_client = MagicMock()
+        host.llm_client.analyze_with_text_async = AsyncMock()
+        host._taste_context_cache = None
+        return host
+
+    @pytest.mark.asyncio
+    async def test_out_of_range_session_short_circuits(self):
+        host = self._make_mixin_host()
+        for bad_count in (-1, 0, 4, 99):
+            assert (
+                await host._extract_taste_identity("u1", bad_count) is None
+            ), f"bad_count={bad_count} should short-circuit"
+        host.llm_client.analyze_with_text_async.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_incomplete_llm_output_discarded(self):
+        host = self._make_mixin_host()
+        host.db.get_taste_identity.return_value = None
+        host._fetch_recent_distilled_for_identity = MagicMock(return_value=[])
+        host._fetch_recent_conversational_for_identity = MagicMock(return_value=[])
+        host.llm_client.analyze_with_text_async.return_value = {
+            "practical": "versatile",
+            # aspirational + emotional missing
+        }
+        result = await host._extract_taste_identity("u1", 1)
+        assert result is None
+        host.db.upsert_taste_identity.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_confidence_consultation_path(self):
+        host = self._make_mixin_host()
+        host.db.get_taste_identity.return_value = None
+        host._fetch_recent_distilled_for_identity = MagicMock(return_value=[])
+        host._fetch_recent_conversational_for_identity = MagicMock(return_value=[])
+        host.llm_client.analyze_with_text_async.return_value = {
+            "practical": "versatile pieces",
+            "aspirational": "effortless luxury",
+            "emotional": "pulled-together",
+            "synthesized_anchor": "effortless quiet luxury — never obvious",
+            "user_phrasing": ["effortless", "pulled-together"],
+        }
+        result = await host._extract_taste_identity(
+            "u1",
+            session_count=1,
+            consultation_response_transcript="I want to look effortless and pulled-together",
+        )
+        assert result is not None
+        assert result["confidence"] == 0.85
+        assert result["set_at_session"] == 1
+        host.db.upsert_taste_identity.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_confidence_strong_behavioral(self):
+        host = self._make_mixin_host()
+        host.db.get_taste_identity.return_value = None
+        host._fetch_recent_distilled_for_identity = MagicMock(
+            return_value=[
+                {"preference_facts": ["a", "b"]},
+                {"preference_facts": ["c"]},
+                {"preference_facts": ["d"]},
+            ]
+        )
+        host._fetch_recent_conversational_for_identity = MagicMock(return_value=[])
+        host.llm_client.analyze_with_text_async.return_value = {
+            "practical": "p",
+            "aspirational": "a",
+            "emotional": "e",
+            "synthesized_anchor": "behavioral anchor from three sessions",
+            "user_phrasing": [],
+        }
+        result = await host._extract_taste_identity("u1", 3)
+        assert result is not None
+        assert result["confidence"] == 0.65  # strong behavioral, no consultation
+
+    @pytest.mark.asyncio
+    async def test_confidence_weak_behavioral(self):
+        host = self._make_mixin_host()
+        host.db.get_taste_identity.return_value = None
+        host._fetch_recent_distilled_for_identity = MagicMock(return_value=[])
+        host._fetch_recent_conversational_for_identity = MagicMock(return_value=[])
+        host.llm_client.analyze_with_text_async.return_value = {
+            "practical": "p",
+            "aspirational": "a",
+            "emotional": "e",
+            "synthesized_anchor": "weak anchor",
+            "user_phrasing": [],
+        }
+        result = await host._extract_taste_identity("u1", 1)
+        assert result is not None
+        assert result["confidence"] == 0.40
+
+    @pytest.mark.asyncio
+    async def test_register_only_extraction_is_discarded(self):
+        # Follow-up #5: even with full register labels, an extraction that
+        # has no synthesized_anchor is discarded — the coaching prompt has
+        # nothing to surface.
+        host = self._make_mixin_host()
+        host.db.get_taste_identity.return_value = None
+        host._fetch_recent_distilled_for_identity = MagicMock(return_value=[])
+        host._fetch_recent_conversational_for_identity = MagicMock(return_value=[])
+        host.llm_client.analyze_with_text_async.return_value = {
+            "practical": "p",
+            "aspirational": "a",
+            "emotional": "e",
+            # no synthesized_anchor
+            "user_phrasing": [],
+        }
+        result = await host._extract_taste_identity("u1", 1)
+        assert result is None
+        host.db.upsert_taste_identity.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_anchor_only_without_registers_or_phrasing_is_discarded(self):
+        # The bar is: anchor + (registers OR phrasing). An anchor with
+        # neither supporting input is too thin to be useful.
+        host = self._make_mixin_host()
+        host.db.get_taste_identity.return_value = None
+        host._fetch_recent_distilled_for_identity = MagicMock(return_value=[])
+        host._fetch_recent_conversational_for_identity = MagicMock(return_value=[])
+        host.llm_client.analyze_with_text_async.return_value = {
+            "synthesized_anchor": "bare anchor with nothing behind it",
+            "practical": "",
+            "aspirational": "",
+            "emotional": "",
+            "user_phrasing": [],
+        }
+        result = await host._extract_taste_identity("u1", 1)
+        assert result is None
+        host.db.upsert_taste_identity.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_session_2_skips_when_session_1_high_confidence(self):
+        host = self._make_mixin_host()
+        # Existing identity from session 1 with high confidence
+        host.db.get_taste_identity.return_value = {
+            "practical": "p",
+            "confidence": 0.85,
+        }
+        result = await host._extract_taste_identity("u1", session_count=2)
+        # Short-circuit: returns existing, no LLM call
+        assert result is not None
+        assert result["confidence"] == 0.85
+        host.llm_client.analyze_with_text_async.assert_not_called()
+
+    def test_prompt_builder_includes_consultation_block_when_provided(self):
+        # _build_identity_extraction_prompt is now a module-level pure
+        # function (see taste_context.py bottom).
+        from controller.taste_context import _build_identity_extraction_prompt
+
+        prompt = _build_identity_extraction_prompt(
+            distilled_rows=[],
+            conversational_entries=[],
+            consultation_transcript="effortless and pulled-together",
+            session_count=1,
+        )
+        assert "FIRST-SESSION CONSULTATION" in prompt
+        assert "effortless and pulled-together" in prompt
+
+    def test_prompt_builder_omits_consultation_block_when_none(self):
+        from controller.taste_context import _build_identity_extraction_prompt
+
+        prompt = _build_identity_extraction_prompt(
+            distilled_rows=[],
+            conversational_entries=[],
+            consultation_transcript=None,
+            session_count=1,
+        )
+        assert "FIRST-SESSION CONSULTATION" not in prompt
+
+    def test_prompt_builder_requests_synthesized_anchor_and_phrasing(self):
+        # Product-review v3: the extractor must produce synthesized_anchor
+        # (a natural-English sentence Eura surfaces) and prioritize
+        # user_phrasing over the internal three-register model.
+        from controller.taste_context import _build_identity_extraction_prompt
+
+        prompt = _build_identity_extraction_prompt(
+            distilled_rows=[],
+            conversational_entries=[],
+            consultation_transcript=None,
+            session_count=1,
+        )
+        assert "synthesized_anchor" in prompt
+        assert "user_phrasing" in prompt
+        # The rules must state user_phrasing is primary and internal labels
+        # are internal-only.
+        assert "PRIMARY" in prompt
+        assert "INTERNAL" in prompt
+
+    def test_prompt_builder_uses_conversational_framing_for_consultation(self):
+        # The extraction prompt should NOT refer back to a "three words"
+        # question — the consultation is conversational now.
+        from controller.taste_context import _build_identity_extraction_prompt
+
+        prompt = _build_identity_extraction_prompt(
+            distilled_rows=[],
+            conversational_entries=[],
+            consultation_transcript="I feel good in clean, simple fits",
+            session_count=1,
+        )
+        assert "three words" not in prompt
+        assert "three-word" not in prompt
+
+    @pytest.mark.asyncio
+    async def test_extraction_accepts_anchor_plus_phrasing_without_full_registers(self):
+        # If the LLM produces a usable synthesized_anchor + user_phrasing but
+        # fails on one of the internal labels, the extraction should still
+        # land — the user-facing surface is covered. (Pre-v3 this was
+        # discarded; the registers were required.)
+        host = self._make_mixin_host()
+        host.db.get_taste_identity.return_value = None
+        host.db.upsert_taste_identity.return_value = True
+        host._fetch_recent_distilled_for_identity = MagicMock(return_value=[])
+        host._fetch_recent_conversational_for_identity = MagicMock(return_value=[])
+        host.llm_client.analyze_with_text_async.return_value = {
+            "practical": "day-to-day basics",
+            # aspirational + emotional left empty
+            "aspirational": "",
+            "emotional": "",
+            "synthesized_anchor": "clean simple fits, nothing loud",
+            "user_phrasing": ["clean simple fits", "nothing loud"],
+        }
+        result = await host._extract_taste_identity("u1", 1)
+        assert result is not None
+        assert result["synthesized_anchor"] == "clean simple fits, nothing loud"
+        host.db.upsert_taste_identity.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_end_to_end_extraction_payload_renders_cleanly_in_prompt(self):
+        # Follow-up #6: an extraction payload that the extractor method
+        # returns must render cleanly through build_coaching_prompt. This
+        # joins the two layers (previously tested in isolation only) so a
+        # schema drift between extractor output and prompt renderer can't
+        # pass both layers silently.
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        host = self._make_mixin_host()
+        host.db.get_taste_identity.return_value = None
+        host.db.upsert_taste_identity.return_value = True
+        host._fetch_recent_distilled_for_identity = MagicMock(return_value=[])
+        host._fetch_recent_conversational_for_identity = MagicMock(return_value=[])
+        host.llm_client.analyze_with_text_async.return_value = {
+            "practical": "versatile pieces",
+            "aspirational": "effortless luxury",
+            "emotional": "pulled-together",
+            "synthesized_anchor": "intentional simplicity, never loud",
+            "user_phrasing": ["I don't want to look like I'm trying"],
+        }
+        identity = await host._extract_taste_identity(
+            "u1",
+            session_count=1,
+            consultation_response_transcript="I just want to look good without announcing it",
+        )
+        assert identity is not None
+
+        # Simulate Tier 1 surfacing the identity into the coaching context.
+        ctx = {"taste_identity": identity}
+        prompt = build_coaching_prompt(ctx)
+
+        # Section included with anchor + phrasing surfaced.
+        assert "TASTE IDENTITY" in prompt
+        assert "intentional simplicity, never loud" in prompt
+        assert "I don't want to look like I'm trying" in prompt
+        # Internal register labels NOT surfaced.
+        assert "versatile pieces" not in prompt
+        assert "effortless luxury" not in prompt
+        assert "pulled-together" not in prompt
+        # Unreached-code phrases never appear.
+        assert "still learning their style" not in prompt
+        assert "no direct quotes yet" not in prompt
+
+
+# ---------------------------------------------------------------------------
+# Controller consultation gate + capture (flagged as untested in review)
+# ---------------------------------------------------------------------------
+
+
+class TestConsultationGateAndCapture:
+    """Exercises MiraController._maybe_offer_consultation and
+    _capture_consultation_response_if_pending. Uses the same ClosetDatabase/
+    OpenAIClient/UserMemoryModel patching pattern as test_coaching_overhaul."""
+
+    def _make_controller(self, taste_identity=None, tier1_loaded=True):
+        """Build a controller with an initialized FSM and a stubbed DB.
+
+        - tier1_loaded=True  → self._tier1_memory has the taste_identity value
+          and the gate short-circuits without hitting DB.
+        - tier1_loaded=False → self._tier1_memory is {} (empty), so the gate
+          falls through to DB. taste_identity is returned from db.get_taste_identity.
+        """
+        with patch("controller.mira_controller.ClosetDatabase"), patch(
+            "controller.mira_controller.OpenAIClient"
+        ), patch("controller.mira_controller.UserMemoryModel"):
+            from controller.mira_controller import MiraController
+
+            ctrl = MiraController(user_id="test-user-id-deadbeef")
+            ctrl.init_fsm()
+            ctrl._user_profile_cache = {}
+            ctrl._tier1_memory = {"taste_identity": taste_identity} if tier1_loaded else {}
+            return ctrl
+
+    @pytest.mark.asyncio
+    async def test_gate_fires_for_cold_start_user(self):
+        ctrl = self._make_controller(taste_identity=None, tier1_loaded=True)
+        ctrl.db.count_distilled_sessions = MagicMock(return_value=0)
+        await ctrl._maybe_offer_consultation()
+        ins = ctrl.fsm.in_session_state
+        assert ins["consultation_offered"] is True
+        assert ins["_consultation_active_this_turn"] is True
+
+    @pytest.mark.asyncio
+    async def test_gate_skips_when_tier1_has_identity(self):
+        """Hot-path: returning user. Identity in Tier 1 → no DB hit, gate skips."""
+        ctrl = self._make_controller(
+            taste_identity={"practical": "x", "confidence": 0.8},
+            tier1_loaded=True,
+        )
+        ctrl.db.get_taste_identity = MagicMock()
+        ctrl.db.count_distilled_sessions = MagicMock()
+        await ctrl._maybe_offer_consultation()
+        assert ctrl.fsm.in_session_state.get("consultation_offered") is False
+        # Critical: Tier 1 short-circuit means ZERO DB calls on returning user.
+        ctrl.db.get_taste_identity.assert_not_called()
+        ctrl.db.count_distilled_sessions.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_gate_skips_when_distilled_count_positive(self):
+        """User with no identity but existing distilled sessions — not a true
+        first session (probably a partial prior session)."""
+        ctrl = self._make_controller(taste_identity=None, tier1_loaded=True)
+        ctrl.db.count_distilled_sessions = MagicMock(return_value=2)
+        await ctrl._maybe_offer_consultation()
+        assert ctrl.fsm.in_session_state.get("consultation_offered") is False
+
+    @pytest.mark.asyncio
+    async def test_gate_falls_through_to_db_when_tier1_empty(self):
+        """Cold-start path: Tier 1 not loaded yet. Gate falls through to DB
+        for both identity and count."""
+        ctrl = self._make_controller(tier1_loaded=False)
+        ctrl.db.get_taste_identity = MagicMock(return_value=None)
+        ctrl.db.count_distilled_sessions = MagicMock(return_value=0)
+        await ctrl._maybe_offer_consultation()
+        assert ctrl.fsm.in_session_state.get("consultation_offered") is True
+        ctrl.db.get_taste_identity.assert_called_once()
+        ctrl.db.count_distilled_sessions.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_gate_is_one_shot_per_session(self):
+        """Second call after offer should early-return without re-firing."""
+        ctrl = self._make_controller(taste_identity=None, tier1_loaded=True)
+        ctrl.db.count_distilled_sessions = MagicMock(return_value=0)
+        await ctrl._maybe_offer_consultation()
+        count1 = ctrl.db.count_distilled_sessions.call_count
+        await ctrl._maybe_offer_consultation()
+        count2 = ctrl.db.count_distilled_sessions.call_count
+        assert count2 == count1, "second call must not hit DB again"
+
+    @pytest.mark.asyncio
+    async def test_gate_db_error_is_non_fatal(self):
+        ctrl = self._make_controller(tier1_loaded=False)
+        ctrl.db.get_taste_identity = MagicMock(side_effect=RuntimeError("boom"))
+        # Should not raise
+        await ctrl._maybe_offer_consultation()
+        # Gate didn't fire because it errored out
+        assert ctrl.fsm.in_session_state.get("consultation_offered") is False
+
+    def test_capture_fills_response_on_first_reply(self):
+        ctrl = self._make_controller()
+        ctrl.fsm.in_session_state["consultation_offered"] = True
+        ctrl._capture_consultation_response_if_pending("effortless, pulled-together, versatile")
+        assert (
+            ctrl.fsm.in_session_state["consultation_response"]
+            == "effortless, pulled-together, versatile"
+        )
+        # Flag cleared so opener doesn't re-raise on this turn.
+        assert ctrl.fsm.in_session_state.get("_consultation_active_this_turn") is False
+
+    def test_capture_is_idempotent_after_first_reply(self):
+        ctrl = self._make_controller()
+        ctrl.fsm.in_session_state["consultation_offered"] = True
+        ctrl._capture_consultation_response_if_pending("first reply")
+        ctrl._capture_consultation_response_if_pending("second reply — should be ignored")
+        assert ctrl.fsm.in_session_state["consultation_response"] == "first reply"
+
+    def test_capture_no_op_when_gate_never_fired(self):
+        ctrl = self._make_controller()
+        # consultation_offered=False by default
+        ctrl._capture_consultation_response_if_pending("random user input")
+        assert ctrl.fsm.in_session_state["consultation_response"] is None
+
+    def test_capture_truncates_at_500(self):
+        ctrl = self._make_controller()
+        ctrl.fsm.in_session_state["consultation_offered"] = True
+        ctrl._capture_consultation_response_if_pending("x" * 1000)
+        assert len(ctrl.fsm.in_session_state["consultation_response"]) == 500
+
+    def test_capture_noops_on_empty_or_whitespace_input(self):
+        # Reviewer catch: capturing empty/whitespace-only input locks the slot
+        # and blocks the user's real reply from ever being captured. After
+        # fix #3 the capture is a no-op on blank input; the slot stays open
+        # for the next substantive turn.
+        ctrl = self._make_controller()
+        ctrl.fsm.in_session_state["consultation_offered"] = True
+        ctrl._capture_consultation_response_if_pending("")
+        assert ctrl.fsm.in_session_state["consultation_response"] is None
+        ctrl._capture_consultation_response_if_pending("   \n\t  ")
+        assert ctrl.fsm.in_session_state["consultation_response"] is None
+        # Real reply on a later turn still captures.
+        ctrl._capture_consultation_response_if_pending("effortless, pulled-together")
+        assert (
+            ctrl.fsm.in_session_state["consultation_response"]
+            == "effortless, pulled-together"
+        )
+
+    def test_capture_no_op_without_fsm(self):
+        # Guards the early-return when init_fsm hasn't been called.
+        with patch("controller.mira_controller.ClosetDatabase"), patch(
+            "controller.mira_controller.OpenAIClient"
+        ), patch("controller.mira_controller.UserMemoryModel"):
+            from controller.mira_controller import MiraController
+
+            ctrl = MiraController(user_id="test-user-id")
+            # deliberately no init_fsm
+            ctrl._capture_consultation_response_if_pending("hello")
+            # No crash, no state change (there's no state to change)
+
+
+# ---------------------------------------------------------------------------
+# Distillation chain extension (flagged as untested in review)
+# ---------------------------------------------------------------------------
+
+
+class TestDistillationChainExtraction:
+    """The _trigger_distillation extension chains _extract_taste_identity after
+    distill_session_async when the new distilled count is 1-3. This test drives
+    the chain end-to-end with stubs so the wiring (closure, kwargs, short-circuit)
+    is exercised."""
+
+    def _make_controller(self, taste_identity=None):
+        with patch("controller.mira_controller.ClosetDatabase"), patch(
+            "controller.mira_controller.OpenAIClient"
+        ), patch("controller.mira_controller.UserMemoryModel"):
+            from controller.mira_controller import MiraController
+
+            ctrl = MiraController(user_id="test-user-id-chain")
+            ctrl.init_fsm()
+            ctrl._tier1_memory = {"taste_identity": taste_identity}
+            ctrl._user_profile_cache = {}
+            ctrl._pending_bg_tasks = []
+            return ctrl
+
+    @pytest.mark.asyncio
+    async def test_extraction_fires_with_consultation_response_kwarg(self):
+        """Happy path: distill completes, count==1, extraction called with
+        the consultation_response captured before task creation."""
+        ctrl = self._make_controller(taste_identity=None)
+        ctrl.fsm.in_session_state["consultation_response"] = "effortless, pulled-together"
+        ctrl.db.count_distilled_sessions = MagicMock(return_value=1)
+        ctrl._extract_taste_identity = AsyncMock(return_value={"confidence": 0.85})
+
+        with patch(
+            "services.memory.distillation_service.distill_session_async",
+            new_callable=AsyncMock,
+        ) as mock_distill:
+            ctrl._trigger_distillation()
+            # Drain the created task so we can assert on it
+            import asyncio as _aio
+
+            pending = [t for t in _aio.all_tasks() if t is not _aio.current_task()]
+            await _aio.gather(*pending, return_exceptions=True)
+
+        mock_distill.assert_called_once()
+        ctrl._extract_taste_identity.assert_called_once()
+        call_kwargs = ctrl._extract_taste_identity.call_args.kwargs
+        assert call_kwargs["session_count"] == 1
+        assert call_kwargs["consultation_response_transcript"] == "effortless, pulled-together"
+
+    @pytest.mark.asyncio
+    async def test_extraction_skipped_when_identity_settled(self):
+        """Settled identity (confidence >= 0.85) short-circuits before count
+        query runs — no wasted work for returning users."""
+        ctrl = self._make_controller(
+            taste_identity={"practical": "x", "confidence": 0.85}
+        )
+        ctrl.db.count_distilled_sessions = MagicMock()
+        ctrl._extract_taste_identity = AsyncMock()
+
+        with patch(
+            "services.memory.distillation_service.distill_session_async",
+            new_callable=AsyncMock,
+        ):
+            ctrl._trigger_distillation()
+            import asyncio as _aio
+
+            pending = [t for t in _aio.all_tasks() if t is not _aio.current_task()]
+            await _aio.gather(*pending, return_exceptions=True)
+
+        ctrl.db.count_distilled_sessions.assert_not_called()
+        ctrl._extract_taste_identity.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_extraction_skipped_when_count_out_of_range(self):
+        """Session 4+: count > 3, extractor not called (matches plan §2.7)."""
+        ctrl = self._make_controller(taste_identity=None)
+        ctrl.db.count_distilled_sessions = MagicMock(return_value=4)
+        ctrl._extract_taste_identity = AsyncMock()
+
+        with patch(
+            "services.memory.distillation_service.distill_session_async",
+            new_callable=AsyncMock,
+        ):
+            ctrl._trigger_distillation()
+            import asyncio as _aio
+
+            pending = [t for t in _aio.all_tasks() if t is not _aio.current_task()]
+            await _aio.gather(*pending, return_exceptions=True)
+
+        ctrl._extract_taste_identity.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Schema smoke test: migration 032 + SQL column names in extractor queries
+# ---------------------------------------------------------------------------
+
+
+class TestSchemaSmoke:
+    """Syntax + column-shape checks that don't need a live DB.
+
+    Catches the class of bug where the extractor SELECTs a column name that
+    doesn't exist on the table — unit tests that mock db.get_connection can
+    never catch this.
+    """
+
+    def test_migration_032_syntax_is_parseable(self):
+        # Minimal smoke: file exists, is valid SQL that ALTERs users with
+        # taste_identity JSONB. No live DB — we just verify the text.
+        from pathlib import Path
+
+        migration = (
+            Path(__file__).parent.parent
+            / "migrations"
+            / "032_taste_identity.sql"
+        ).read_text()
+        assert "ALTER TABLE users" in migration
+        assert "taste_identity" in migration
+        assert "JSONB" in migration
+        assert "ADD COLUMN IF NOT EXISTS" in migration, (
+            "migration must be idempotent — uses IF NOT EXISTS per convention"
+        )
+        # Explicitly nullable: no DEFAULT clause, no NOT NULL.
+        assert "DEFAULT" not in migration.upper().split("TASTE_IDENTITY", 1)[1].split(";")[0]
+
+    def test_migration_032_registered_in_main(self):
+        from pathlib import Path
+
+        main_py = (Path(__file__).parent.parent / "api" / "main.py").read_text()
+        assert '"032_taste_identity.sql"' in main_py, (
+            "migration must be registered in api/main.py migration_files list"
+        )
+
+    def test_extraction_tokens_exclusive_to_taste_identity_section(self):
+        # Follow-up #10: {synthesized_anchor} and {user_phrasing} are
+        # substituted globally on the assembled prompt_body in
+        # build_coaching_prompt. If any OTHER section (now or in the
+        # future) uses the same literal tokens, the substitution will
+        # leak into that section unexpectedly. This test enforces
+        # exclusivity at the source level.
+        from prompts.eura_coaching_system import _PROMPT_SECTIONS
+
+        token_owners = {"{synthesized_anchor}": [], "{user_phrasing}": []}
+        for name, body in _PROMPT_SECTIONS.items():
+            for token in token_owners:
+                if token in body:
+                    token_owners[token].append(name)
+        for token, owners in token_owners.items():
+            assert owners == ["taste_identity"], (
+                f"{token} must appear only in the taste_identity section; "
+                f"found in: {owners}"
+            )
+
+    def test_extractor_prompt_documents_all_five_fields(self):
+        # Follow-up #11: the extractor prompt's JSON output schema must
+        # list every field the acceptance rule + upsert merge know about.
+        # If the documented shape drifts from what the code expects, the
+        # LLM will produce payloads the system silently drops.
+        from controller.taste_context import _build_identity_extraction_prompt
+
+        prompt = _build_identity_extraction_prompt(
+            distilled_rows=[],
+            conversational_entries=[],
+            consultation_transcript=None,
+            session_count=1,
+        )
+        for field in (
+            "user_phrasing",
+            "synthesized_anchor",
+            "practical",
+            "aspirational",
+            "emotional",
+        ):
+            assert field in prompt, f"extractor prompt missing field: {field}"
+
+    def test_long_phrase_truncated_in_render(self):
+        # Follow-up #7: an individual user_phrasing entry is capped at 80
+        # chars when rendered into the prompt body. The extractor prompt
+        # asks for short verbatim fragments, but we don't trust it — a
+        # runaway phrase would bloat the coaching prompt.
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        long_phrase = "x" * 200
+        ctx = {
+            "taste_identity": {
+                "synthesized_anchor": "anchor present",
+                "user_phrasing": [long_phrase],
+                "confidence": 0.85,
+            }
+        }
+        p = build_coaching_prompt(ctx)
+        # Full 200-char string must not appear; truncated 80-char version
+        # with a trailing ellipsis must appear.
+        assert long_phrase not in p
+        assert ("x" * 80 + "…") in p
+
+    def test_banned_phrases_not_in_coaching_prompt_module(self):
+        # Product-review v3: quiz phrasing and identity-reveal lines MUST
+        # NOT appear anywhere in the coaching prompt source. This guards
+        # against future edits reintroducing the phrasing the review called
+        # out.
+        from pathlib import Path
+
+        prompt_src = (
+            Path(__file__).parent.parent / "prompts" / "eura_coaching_system.py"
+        ).read_text()
+        # Quiz framing — the consultation is conversational, not a word count.
+        assert "three words" not in prompt_src
+        assert "three-word" not in prompt_src
+        assert "three adjectives" not in prompt_src
+        # Identity-reveal phrasing — Eura never announces the identity back.
+        assert "your style identity is" not in prompt_src
+        assert "your three words are" not in prompt_src
+
+    def test_extractor_queries_use_real_column_names(self):
+        """The extractor reads preference_facts/life_facts/what_worked from
+        distilled_sessions and text from conversational_entries. These column
+        names must match the schema — otherwise runtime extraction silently
+        returns empty rows and falls back to 'no distilled sessions yet'.
+        """
+        from pathlib import Path
+
+        # Pull the column list from migrations 029 (distilled_sessions) and
+        # 031 (which ADDs preference_facts/life_facts/what_worked).
+        migrations_dir = Path(__file__).parent.parent / "migrations"
+        distilled_sql = (migrations_dir / "029_distilled_sessions.sql").read_text()
+        enriched_sql = (migrations_dir / "031_enriched_memory.sql").read_text()
+        convo_sql = (migrations_dir / "027_conversational_entries.sql").read_text()
+
+        # Columns referenced by _fetch_recent_distilled_for_identity:
+        assert "occasion" in distilled_sql
+        assert "outcome" in distilled_sql
+        assert "preference_facts" in enriched_sql
+        assert "life_facts" in enriched_sql
+        assert "what_worked" in enriched_sql
+
+        # Column referenced by _fetch_recent_conversational_for_identity:
+        assert "text" in convo_sql.lower()
+        # Ordering columns:
+        # distilled_sessions uses `distilled_at` (migration 029), NOT created_at.
+        # conversational_entries uses `created_at` (migration 027).
+        assert "distilled_at" in distilled_sql, (
+            "distilled_sessions schema has changed — the extractor ORDER BY "
+            "must be updated at taste_context.py _fetch_recent_distilled_for_identity"
+        )
+        assert "created_at" in convo_sql
+
+
+# ---------------------------------------------------------------------------
+# Duplicate-turn interaction with consultation capture (reviewer catch #6/#7)
+# ---------------------------------------------------------------------------
+
+
+class TestDuplicateTurnVsConsultation:
+    """Verifies that a retransmitted duplicate turn does NOT claim the
+    consultation-response slot. Without the ordering fix, a network retry of
+    the user's first "hi" would get captured as the consultation response,
+    locking out the real three-word reply on the subsequent turn.
+    """
+
+    def _make_controller(self):
+        with patch("controller.mira_controller.ClosetDatabase"), patch(
+            "controller.mira_controller.OpenAIClient"
+        ), patch("controller.mira_controller.UserMemoryModel"):
+            from controller.mira_controller import MiraController
+
+            ctrl = MiraController(user_id="test-user-dup")
+            ctrl.init_fsm()
+            ctrl._user_profile_cache = {}
+            ctrl._tier1_memory = {"taste_identity": None}
+            return ctrl
+
+    @pytest.mark.asyncio
+    async def test_duplicate_turn_does_not_capture_consultation(self):
+        """Simulate: gate fires on turn 1, then a duplicate 'hi' retransmit,
+        then the user's real three-word reply. The duplicate must not claim
+        the capture slot.
+        """
+        ctrl = self._make_controller()
+        # Simulate the state after turn 1: offer has fired, no response yet.
+        ctrl.fsm.in_session_state["consultation_offered"] = True
+        ctrl.fsm.in_session_state["_consultation_active_this_turn"] = True
+        # Prime both the duplicate-hash cache AND the conversation history so
+        # the second is_duplicate_request call returns True (needs a prior
+        # interaction with a recent timestamp + matching hash).
+        ctrl.state.is_duplicate_request("hi", window_seconds=5)
+        ctrl.state.add_to_history("hi", "Hey — before we dive in...", ["general_chat"])
+
+        # Second turn is a retransmit of "hi" — the real process_user_request
+        # would short-circuit before reaching capture/gate. Simulate that by
+        # calling capture ONLY on the non-duplicate path; on the duplicate
+        # path it must not run.
+        is_dup = ctrl.state.is_duplicate_request("hi", window_seconds=5)
+        assert is_dup, "test precondition: identical turn within 5s window"
+
+        # With the reordering fix, duplicate short-circuits BEFORE capture.
+        # Simulate that by skipping capture on dup and asserting the slot
+        # stays None.
+        if not is_dup:
+            ctrl._capture_consultation_response_if_pending("hi")
+        assert ctrl.fsm.in_session_state["consultation_response"] is None
+
+        # Third turn: real reply, not a duplicate. Capture runs and stores it.
+        ctrl._capture_consultation_response_if_pending(
+            "effortless, pulled-together, versatile"
+        )
+        assert (
+            ctrl.fsm.in_session_state["consultation_response"]
+            == "effortless, pulled-together, versatile"
+        )
+
+    @pytest.mark.asyncio
+    async def test_process_user_request_orders_dup_check_before_capture(self):
+        """Direct assertion on the source: the duplicate-check call MUST
+        appear before the consultation capture/gate in process_user_request.
+        This test is a source-level guard against someone reordering them
+        back; the behavioral test above plus this one together lock the fix.
+        """
+        from pathlib import Path
+
+        src = (
+            Path(__file__).parent.parent / "controller" / "mira_controller.py"
+        ).read_text()
+        # Find the positions of the two markers. Both must exist; dup-check
+        # index must come before capture-call index.
+        dup_idx = src.find("is_duplicate_request(user_input, window_seconds=5)")
+        capture_idx = src.find("_capture_consultation_response_if_pending(user_input)")
+        assert dup_idx > 0, "dup-check call site moved or renamed"
+        assert capture_idx > 0, "capture call site moved or renamed"
+        assert dup_idx < capture_idx, (
+            "Reviewer catch #6: duplicate-request check MUST run before "
+            "consultation capture. A retransmit of the first turn would "
+            "otherwise claim the consultation_response slot."
+        )
+
+
+# ---------------------------------------------------------------------------
+# Wrapped LLM JSON response path (reviewer catch #2/#8)
+# ---------------------------------------------------------------------------
+
+
+class TestWrappedLLMJSONResponse:
+    """Both openai_client and persona_client fall back to {"response": content,
+    "_finish_reason": ...} when they can't parse JSON themselves. The extractor
+    must unwrap this shape before reading the extraction fields.
+    """
+
+    def _make_mixin_host(self):
+        from controller.taste_context import TasteContextMixin
+
+        host = TasteContextMixin()
+        host.db = MagicMock()
+        host.llm_client = MagicMock()
+        host.llm_client.analyze_with_text_async = AsyncMock()
+        host._taste_context_cache = None
+        return host
+
+    def test_unwrap_fallback_shape_returns_parsed(self):
+        from controller.taste_context import _unwrap_llm_json_response
+
+        inner = (
+            '{"practical": "versatile pieces", "aspirational": "effortless", '
+            '"emotional": "pulled-together", "user_phrasing": ["effortless"]}'
+        )
+        result = _unwrap_llm_json_response(
+            {"response": inner, "_finish_reason": "stop"}
+        )
+        assert result["practical"] == "versatile pieces"
+        assert result["user_phrasing"] == ["effortless"]
+
+    def test_unwrap_handles_markdown_code_fences(self):
+        # Some providers wrap JSON in ```json ... ``` even with json_object mode.
+        from controller.taste_context import _unwrap_llm_json_response
+
+        inner = '```json\n{"practical": "x", "aspirational": "y", "emotional": "z"}\n```'
+        result = _unwrap_llm_json_response(
+            {"response": inner, "_finish_reason": "stop"}
+        )
+        assert result.get("practical") == "x"
+
+    def test_unwrap_passthrough_on_already_parsed(self):
+        from controller.taste_context import _unwrap_llm_json_response
+
+        parsed = {"practical": "p", "aspirational": "a", "emotional": "e"}
+        result = _unwrap_llm_json_response(parsed)
+        assert result is parsed  # identity — don't reconstruct
+
+    def test_unwrap_returns_original_on_unparseable_inner(self):
+        from controller.taste_context import _unwrap_llm_json_response
+
+        fallback = {"response": "sorry I can't help with that", "_finish_reason": "stop"}
+        result = _unwrap_llm_json_response(fallback)
+        # Unparseable → keep the fallback shape so downstream .get("practical")
+        # returns None and the extraction is correctly discarded as incomplete.
+        assert result == fallback
+
+    def test_unwrap_does_not_eat_legitimate_response_key(self):
+        # Defensive: if the LLM's JSON legitimately has a "response" key among
+        # others, don't treat it as the fallback shape.
+        from controller.taste_context import _unwrap_llm_json_response
+
+        legit = {"response": "hey", "practical": "x"}
+        result = _unwrap_llm_json_response(legit)
+        assert result is legit
+
+    @pytest.mark.asyncio
+    async def test_extract_taste_identity_handles_wrapped_json(self):
+        """End-to-end: extractor receives wrapped fallback shape and still
+        produces a valid identity write. Without the unwrap this path would
+        silently return None."""
+        host = self._make_mixin_host()
+        host.db.get_taste_identity.return_value = None
+        host.db.upsert_taste_identity.return_value = True
+        host._fetch_recent_distilled_for_identity = MagicMock(return_value=[])
+        host._fetch_recent_conversational_for_identity = MagicMock(return_value=[])
+        inner_json = (
+            '{"practical": "versatile pieces for work and weekend", '
+            '"aspirational": "effortless quiet luxury", '
+            '"emotional": "pulled-together without trying", '
+            '"synthesized_anchor": "effortless quiet luxury — never obvious", '
+            '"user_phrasing": ["effortless", "pulled-together"]}'
+        )
+        host.llm_client.analyze_with_text_async.return_value = {
+            "response": inner_json,
+            "_finish_reason": "stop",
+        }
+        result = await host._extract_taste_identity(
+            "u1",
+            session_count=1,
+            consultation_response_transcript="I want to look effortless and pulled-together",
+        )
+        assert result is not None
+        assert result["practical"].startswith("versatile")
+        assert result["confidence"] == 0.85  # consultation path
+        host.db.upsert_taste_identity.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Malformed confidence in distillation pre-check (reviewer catch #1/#9)
+# ---------------------------------------------------------------------------
+
+
+class TestMalformedConfidenceInDistillation:
+    """_trigger_distillation reads confidence from Tier 1 memory and does
+    `>= 0.85`. Before the fix this used a raw float() call that raised
+    ValueError on a malformed DB JSON value, skipping distillation entirely.
+    """
+
+    def _make_controller(self, confidence_value):
+        with patch("controller.mira_controller.ClosetDatabase"), patch(
+            "controller.mira_controller.OpenAIClient"
+        ), patch("controller.mira_controller.UserMemoryModel"):
+            from controller.mira_controller import MiraController
+
+            ctrl = MiraController(user_id="test-user-malformed")
+            ctrl.init_fsm()
+            ctrl._tier1_memory = {
+                "taste_identity": {
+                    "practical": "x",
+                    "aspirational": "y",
+                    "emotional": "z",
+                    "confidence": confidence_value,  # garbage type
+                }
+            }
+            ctrl._user_profile_cache = {}
+            ctrl._pending_bg_tasks = []
+            return ctrl
+
+    def test_safe_confidence_returns_zero_on_string(self):
+        from controller.mira_controller import _safe_confidence
+
+        assert _safe_confidence({"confidence": "not-a-number"}) == 0.0
+        assert _safe_confidence({"confidence": None}) == 0.0
+        assert _safe_confidence({"confidence": ""}) == 0.0
+        assert _safe_confidence({}) == 0.0
+        assert _safe_confidence(None) == 0.0
+
+    def test_safe_confidence_passes_through_valid_float(self):
+        from controller.mira_controller import _safe_confidence
+
+        assert _safe_confidence({"confidence": 0.85}) == 0.85
+        assert _safe_confidence({"confidence": 1}) == 1.0
+        assert _safe_confidence({"confidence": "0.75"}) == 0.75
+
+    @pytest.mark.asyncio
+    async def test_trigger_distillation_does_not_raise_on_malformed_confidence(self):
+        """Integration: the path that previously threw ValueError inside
+        _trigger_distillation must now complete and schedule the async task.
+        Async because _trigger_distillation calls asyncio.create_task, which
+        requires a running event loop."""
+        ctrl = self._make_controller(confidence_value="not-a-number")
+        with patch(
+            "services.memory.distillation_service.distill_session_async",
+            new_callable=AsyncMock,
+        ):
+            # Pre-fix: this call raised ValueError because float("not-a-number")
+            # propagated past the (ImportError, ModuleNotFoundError) except.
+            ctrl._trigger_distillation()
+            # Let the scheduled task run and settle so warnings stay out of
+            # the test report.
+            import asyncio as _aio
+
+            pending = [t for t in _aio.all_tasks() if t is not _aio.current_task()]
+            await _aio.gather(*pending, return_exceptions=True)
+        # If we got here, no exception — distillation was scheduled even
+        # though confidence was garbage.
+
+
+# ---------------------------------------------------------------------------
+# Cold-start fallback line branches (reviewer catch #10)
+# ---------------------------------------------------------------------------
+
+
+class TestColdStartFallbackLine:
+    """Two branches: occasion unset/"casual" → ask; occasion known → apologize
+    and keep context. Direct test of the fallback-phrasing helper so regressions
+    in voice copy are caught even without the full cold-start generation path."""
+
+    def test_none_occasion_asks_for_it(self):
+        from controller.handlers.generation_handlers import _cold_start_fallback_line
+
+        line = _cold_start_fallback_line(None)
+        assert "occasion" in line.lower()
+        # Pivot phrasing; we're explicitly asking
+        assert "tell me" in line.lower() or "what's the occasion" in line.lower()
+
+    def test_empty_occasion_asks_for_it(self):
+        from controller.handlers.generation_handlers import _cold_start_fallback_line
+
+        assert "occasion" in _cold_start_fallback_line("").lower()
+
+    def test_default_casual_treated_as_unknown(self):
+        # When the FSM defaults to "casual" (our placeholder for "unknown"),
+        # we still ask for the occasion — "casual" is not specific enough
+        # to coach against.
+        from controller.handlers.generation_handlers import _cold_start_fallback_line
+
+        line = _cold_start_fallback_line("casual")
+        assert "occasion" in line.lower()
+
+    def test_known_occasion_does_not_re_ask(self):
+        # With a specific occasion set, the fallback must NOT pivot to
+        # "tell me the occasion" — that ignores what the user already said.
+        from controller.handlers.generation_handlers import _cold_start_fallback_line
+
+        line = _cold_start_fallback_line("wedding")
+        assert "wedding" in line.lower()
+        assert "tell me the occasion" not in line.lower()
+
+    def test_known_occasion_invites_more_signal(self):
+        # The apologetic branch should still keep the conversation moving,
+        # not dead-end with a static apology.
+        from controller.handlers.generation_handlers import _cold_start_fallback_line
+
+        line = _cold_start_fallback_line("office")
+        # Either asks for color/piece, or a "try again" hook — anything that
+        # keeps the turn open.
+        assert (
+            "color" in line.lower()
+            or "piece" in line.lower()
+            or "try that" in line.lower()
+        )
