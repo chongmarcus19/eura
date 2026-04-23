@@ -475,7 +475,11 @@ class ClosetDatabase:
                     seen.add(key)
             merged_phrasing = merged_phrasing[:10]
 
-            # Scalar fields: confidence-monotonic overwrite.
+            # Scalar fields: confidence-monotonic overwrite. synthesized_anchor
+            # joins the register labels here because it's a derived-from-
+            # phrasing summary, so its freshness tracks the same signal as
+            # the register fields (a higher-confidence extraction produces a
+            # sharper anchor; a weak extraction shouldn't overwrite a good one).
             incoming_conf = float(incoming.get("confidence") or 0.0)
             existing_conf = float(existing.get("confidence") or 0.0)
             if incoming_conf >= existing_conf:
@@ -483,6 +487,9 @@ class ClosetDatabase:
                     "practical": incoming.get("practical", existing.get("practical")),
                     "aspirational": incoming.get("aspirational", existing.get("aspirational")),
                     "emotional": incoming.get("emotional", existing.get("emotional")),
+                    "synthesized_anchor": incoming.get(
+                        "synthesized_anchor", existing.get("synthesized_anchor")
+                    ),
                     "confidence": incoming_conf,
                     "set_at_session": incoming.get(
                         "set_at_session", existing.get("set_at_session")
@@ -493,6 +500,7 @@ class ClosetDatabase:
                     "practical": existing.get("practical"),
                     "aspirational": existing.get("aspirational"),
                     "emotional": existing.get("emotional"),
+                    "synthesized_anchor": existing.get("synthesized_anchor"),
                     "confidence": existing_conf,
                     "set_at_session": existing.get("set_at_session"),
                 }

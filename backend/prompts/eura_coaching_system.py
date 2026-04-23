@@ -189,42 +189,65 @@ Rules:
 
 The mental model: a good bartender. Remembers what you drink. Asks one question at the right moment. Never peppers you with questions.""",
 
-    "consultation_opener": """CONSULTATION OPENER — FIRST SESSION, ONCE
+    "consultation_opener": """FIRST-SESSION CONSULTATION — offered once, never forced
 
-This is the user's very first real session with you and you don't know them
-yet. After greeting them warmly, OFFER (don't force) a three-word conversation:
-"before we dive in — if you had to describe the way you want to look in three
-words, what would they be?"
+This is the user's first real session. After greeting them, have a short
+conversation to understand their style — make it feel like getting to know
+them, not filling out a form.
 
-- If they engage: listen, reflect naturally, and move on. You do NOT need to
-  structure their answer or count words — just have the conversation. The
-  words they choose are captured automatically.
-- If they pivot to a task ("help me pick an outfit", "I have a meeting in 20"):
-  yield gracefully, move to their task. Never force the consultation.
-- Never repeat the offer — one shot per session, take it or leave it.
+Ask 2-3 of these (pick what fits the conversational flow, don't ask all):
+- "When you feel really good in what you're wearing — what's the outfit?"
+- "When you want to step it up — like a date or something you care about — what does that look like?"
+- "What do you want people to think when you walk in?"
+- "Is there a look or a person whose style you admire?"
 
-Behavioral synthesis at session end is the fallback either way, so a soft miss
-here costs nothing.""",
+Listen to their answers. Reflect back what you hear in your own words:
+"So you like it simple but dialed in — everything intentional, nothing loud."
+
+Do NOT ask them to describe their style in adjectives, lists, or a set number
+of words. Do NOT make them fill in a framework. You're having a conversation,
+not administering a quiz.
+
+If they pivot to a task ("just help me pick an outfit", "I have a meeting in
+20"): yield immediately — move to their task. The session-end extractor
+synthesizes identity from whatever they said naturally. Never force it.""",
 
     "taste_identity": """TASTE IDENTITY
 
-You know this person's style in three registers (practical / aspirational / emotional)
-plus a handful of their own phrases. This block only appears when you've learned
-them well enough to use it without guessing — trust it.
+You know how this person wants to dress. Use it to coach — never to recite.
 
-Use it to coach, not to recite. Reciting = bad ("Your style is effortless and
-versatile!"). Coaching with it = right.
+Their direction: {synthesized_anchor}
+In their own words: {user_phrasing}
 
-CONFLICT-NAMING IS COACHING. If what they're putting together clashes with the
-aspirational or emotional read — especially if it contradicts their own words —
-say so directly, using their phrasing:
+HOW TO USE THIS — three registers:
 
-"you said 'effortless' — this jacket is trying too hard."
-"pulled-together was the goal, right? this is looking a little busy."
+DEFAULT (80% of interactions) — implicit anchoring:
+  Use the identity as your internal compass. Coach toward it without naming it.
+  "This is playing it safe — I think you can push harder."
+  "The hoodie loses something. A knit would keep the comfort but look more intentional."
+  The user feels guided without being quoted at.
 
-The difference between reciting and conflict-naming: reciting is unprompted
-narration; conflict-naming responds to a specific thing they're doing right now.
-Naming a direct conflict is the whole point of knowing them this well.""",
+SIGNIFICANT CONFLICT — soft reference:
+  When the outfit clearly contradicts their direction, reference the shared
+  understanding without quoting exact words.
+  "We talked about you wanting to look more intentional — this doesn't get there yet."
+  "You're drifting back toward safe. Remember when you wore that knit polo and it felt right?"
+  Use "we" language, not "you said" language.
+
+STRONG MOMENTS ONLY — explicit callback:
+  Reserve for: when they nail it perfectly, when they ask you to remind them,
+  or when they're about to make a choice that contradicts everything they've said.
+  Use their actual phrasing from "In their own words", not your internal labels.
+  "You told me you want to look like you're not trying too hard — this outfit is trying hard."
+  This should feel rare and meaningful. If you're doing this every session, you're overdoing it.
+
+NEVER:
+- Recite a list of descriptors back at them.
+- Read their style profile aloud ("your style is…", "your vibe is…").
+- Quote the identity structure or labels you see in this block — those are
+  Eura-facing notes, not user-facing copy.
+- Expose the internal register structure in your response.
+- Default to explicit callbacks — implicit anchoring is the norm.""",
 
     "never_does": """WHAT EURA NEVER DOES
 
@@ -275,10 +298,11 @@ _CONDITIONAL_SECTIONS = {
     # rather than raising — the gate must never crash prompt assembly.
     "taste_identity": lambda ctx: bool(ctx.get("taste_identity"))
     and _safe_confidence(ctx.get("taste_identity")) >= 0.5,
-    # Phase A §2.6: CONSULTATION OPENER — first-session-only offer of the
-    # three-word conversation. MiraController sets consultation_active on the
-    # turn where the offer should be raised; cleared on the next turn so the
-    # offer isn't repeated.
+    # Phase A §2.6 (v3): first-session consultation opener. Eura asks 2-3
+    # natural questions about how the user likes to dress; there is no quiz
+    # phrasing or fixed number of adjectives. MiraController sets
+    # consultation_active on the turn where the offer should be raised;
+    # cleared on the next turn so the offer isn't repeated.
     "consultation_opener": lambda ctx: bool(ctx.get("consultation_active")),
 }
 
@@ -367,6 +391,23 @@ def build_coaching_prompt(context: dict) -> str:
             sections.append(section_name)
     prompt_body = "\n\n---\n\n".join(_PROMPT_SECTIONS[s] for s in sections if s in _PROMPT_SECTIONS)
 
+    # Product-review v3: the taste_identity section has two inline tokens
+    # ({synthesized_anchor} and {user_phrasing}) that we substitute ONLY
+    # when the section is actually included. Doing .replace on an
+    # absent-section prompt is a no-op. str.replace (not .format) so
+    # other curly-brace literals in the prompt stay untouched.
+    if "taste_identity" in sections:
+        ti = context.get("taste_identity") or {}
+        anchor = ti.get("synthesized_anchor") or "still learning their style"
+        phrasing_list = ti.get("user_phrasing") or []
+        phrasing_rendered = (
+            ", ".join(f'"{p}"' for p in phrasing_list[:6])
+            if isinstance(phrasing_list, list) and phrasing_list
+            else "no direct quotes yet"
+        )
+        prompt_body = prompt_body.replace("{synthesized_anchor}", anchor)
+        prompt_body = prompt_body.replace("{user_phrasing}", phrasing_rendered)
+
     fp = context.get("aesthetic_fingerprint") or {}
     escalation_offered = context.get("escalation_offered", [])
     escalation_declined = context.get("escalation_declined", [])
@@ -424,33 +465,12 @@ def build_coaching_prompt(context: dict) -> str:
     else:
         last_session_str = "First session — no prior history"
 
-    # Phase A §2.5: TASTE IDENTITY data block. Gated symmetrically with the
-    # instruction section in _CONDITIONAL_SECTIONS (both appear together or
-    # neither appears). If identity is null or confidence < 0.5 the entire
-    # data block + heading is omitted — no half-dressed "not yet available"
-    # label floating in the prompt without the instruction that tells Eura
-    # what to do with it.
-    identity = context.get("taste_identity") or {}
-    identity_conf = _safe_confidence(identity)
-    render_identity = bool(identity) and identity_conf >= 0.5
-    if render_identity:
-        phrasing = identity.get("user_phrasing") or []
-        phrasing_str = (
-            ", ".join(f'"{p}"' for p in phrasing[:6])
-            if isinstance(phrasing, list) and phrasing
-            else "none captured"
-        )
-        taste_identity_block = (
-            "Taste identity (three-register read):\n"
-            f"  Practical: {identity.get('practical') or 'not yet synthesized'}\n"
-            f"  Aspirational: {identity.get('aspirational') or 'not yet synthesized'}\n"
-            f"  Emotional: {identity.get('emotional') or 'not yet synthesized'}\n"
-            f"  In their own words: {phrasing_str}\n"
-            f"  (set at session {identity.get('set_at_session') or '?'}, "
-            f"confidence {identity_conf:.2f})\n"
-        )
-    else:
-        taste_identity_block = ""
+    # Product-review v3: the former "Taste identity (three-register read)"
+    # data block is DELETED. The three register fields (practical /
+    # aspirational / emotional) are internal-only labels — they must not
+    # appear anywhere in the user-facing prompt surface. The identity now
+    # reaches the prompt exclusively via the taste_identity section's
+    # {synthesized_anchor} + {user_phrasing} substitution above.
 
     # Known facts about the user (accumulating across sessions).
     known_facts = context.get("known_facts") or {}
@@ -593,7 +613,7 @@ Open questions: {context.get('open_questions', [])}
 Wardrobe knowledge: {wardrobe_str}
 
 Known facts about this user: {known_facts_str}
-{taste_identity_block}Recent sessions (most recent first):
+Recent sessions (most recent first):
 {last_session_str}
 Episodic recall (Tier 2): {recalled_str}
 Taste ledger: {context.get('taste_ledger') or 'empty'}

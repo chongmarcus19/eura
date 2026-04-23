@@ -499,15 +499,28 @@ class TasteContextMixin:
             # string ourselves before treating the extraction as incomplete.
             result = _unwrap_llm_json_response(result)
 
+            # Product-review v3: user_phrasing is the PRIMARY coaching
+            # reference; synthesized_anchor is a one-sentence natural-language
+            # summary Eura can surface; practical/aspirational/emotional are
+            # internal-only labels used by Eura's reasoning but never spoken
+            # to the user.
             practical = (result.get("practical") or "").strip()
             aspirational = (result.get("aspirational") or "").strip()
             emotional = (result.get("emotional") or "").strip()
+            synthesized_anchor = (result.get("synthesized_anchor") or "").strip()
             phrasing = result.get("user_phrasing") or []
             if not isinstance(phrasing, list):
                 phrasing = []
             phrasing = [p.strip() for p in phrasing if isinstance(p, str) and p.strip()]
 
-            if not (practical and aspirational and emotional):
+            # Discard on incomplete output. We accept the extraction if it
+            # has EITHER a full three-register internal model OR a usable
+            # synthesized_anchor plus user_phrasing — the anchor + phrasing
+            # is what the coaching prompt actually surfaces, so an anchor-
+            # only extraction is still useful if the internal labels failed.
+            has_internal_model = bool(practical and aspirational and emotional)
+            has_surface_content = bool(synthesized_anchor and phrasing)
+            if not (has_internal_model or has_surface_content):
                 logger.info(
                     f"Taste identity extraction for {user_id[:8]} session {session_count} "
                     f"returned incomplete fields — discarding"
@@ -530,6 +543,7 @@ class TasteContextMixin:
                 "practical": practical,
                 "aspirational": aspirational,
                 "emotional": emotional,
+                "synthesized_anchor": synthesized_anchor,
                 "user_phrasing": phrasing,
                 "set_at_session": session_count,
                 "confidence": confidence,
@@ -676,8 +690,10 @@ def _build_identity_extraction_prompt(
     if consultation_transcript:
         consultation_block = (
             "\n\nFIRST-SESSION CONSULTATION (primary source of user_phrasing):\n"
-            f'The user was asked "if you had to describe the way you want to '
-            f'look in three words, what would they be?" and replied verbatim:\n'
+            f'Eura had a short conversation with the user about how they like '
+            f"to dress (not a quiz — natural questions about what they wear "
+            f"when they feel good, how they want to step it up, etc). The "
+            f"user's reply, verbatim:\n"
             f'"{sanitize_for_prompt(consultation_transcript, max_len=1000)}"\n\n'
             "Prioritize extracting user_phrasing from this reply. If the user "
             "pivoted or declined, extract whatever vivid fragments you can "
@@ -687,8 +703,8 @@ def _build_identity_extraction_prompt(
     return (
         f"You are extracting a TASTE IDENTITY for a user at the end of "
         f"their session {session_count} with Eura, an AI style coach. "
-        f"Taste identity is a three-register read on how they want to look, "
-        f"built from THEIR OWN WORDS where possible.\n\n"
+        f"The identity is how Eura reasons internally about this person's "
+        f"style — the user never sees or hears the structured fields.\n\n"
         f"DISTILLED SESSION SIGNALS (last {len(distilled_rows)}):\n"
         f"{distilled_summary}\n\n"
         f"CONVERSATIONAL WARDROBE ENTRIES (user's own phrasing):\n"
@@ -696,19 +712,40 @@ def _build_identity_extraction_prompt(
         f"{consultation_block}\n\n"
         "Return STRICT JSON:\n"
         "{\n"
-        '  "practical":     "<6-10 words on what they actually wear / will wear>",\n'
-        '  "aspirational":  "<6-10 words on what they\'re reaching for>",\n'
-        '  "emotional":     "<6-10 words on how they want to feel in their clothes>",\n'
-        '  "user_phrasing": ["<3-6 verbatim words or short phrases from the '
-        'user\'s own language>"]\n'
+        '  "user_phrasing":       ["<3-6 verbatim fragments the user actually '
+        'said about how they like to dress, how they want to feel, or what '
+        'they admire>"],\n'
+        '  "synthesized_anchor":  "<one natural English sentence summarizing '
+        'the direction — e.g. \'intentional simplicity — taste without '
+        'announcement\' or \'effortless dressed-up, never overdone\'. This '
+        'is what Eura references in coaching.>",\n'
+        '  "practical":           "<6-10 words — internal label: what they '
+        'actually wear day-to-day>",\n'
+        '  "aspirational":        "<6-10 words — internal label: what '
+        'they\'re reaching for>",\n'
+        '  "emotional":           "<6-10 words — internal label: how they '
+        'want to feel in their clothes>"\n'
         "}\n\n"
+        "EXTRACTION PRIORITIES (in order):\n"
+        "1. user_phrasing is PRIMARY. Pull the user's actual sentences or "
+        "short phrases. If they said \"I want to look like I tried without "
+        "trying\", that exact phrase goes in — do not paraphrase, do not "
+        "compress. Capture rhythm and voice. Empty array beats invented "
+        "phrases.\n"
+        "2. synthesized_anchor is what Eura will actually surface in the "
+        "coaching prompt. One sentence, natural English, captures the "
+        "direction. Derive it from user_phrasing when possible.\n"
+        "3. practical / aspirational / emotional are INTERNAL labels. The "
+        "user will never hear them. Treat them as Eura's private analysis — "
+        "they must differ from each other and be specific, but they do not "
+        "need to be user-language.\n\n"
         "RULES:\n"
-        "- user_phrasing must be VERBATIM fragments the user said. Do not "
-        "invent phrases. If the user never said anything distinctive, return "
-        "an empty array rather than filler.\n"
-        "- practical / aspirational / emotional should DIFFER from each other; "
-        "if they'd be identical, the signal is too thin — compress into one "
-        "clear field and leave the others short.\n"
-        "- Keep each register field to one sentence, natural English, no lists.\n"
+        "- user_phrasing entries must be VERBATIM fragments the user said. "
+        "Do not invent phrases. If the user never said anything distinctive, "
+        "return [].\n"
+        "- synthesized_anchor must read as natural English — not a bullet "
+        "list, not an adjective triple, not a framework fill-in.\n"
+        "- Keep each internal register field to one sentence, natural "
+        "English, no lists.\n"
         "- No preamble, no explanation, JSON only."
     )

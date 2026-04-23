@@ -6,12 +6,23 @@
 -- ambiguous ("ran and found nothing" vs "never ran"). Do not change this
 -- default without updating controller/fsm_session.py consultation gate.
 --
--- Shape:
+-- Shape (product-review v3):
 -- {
---   "practical":      "versatile pieces for work and weekend",
---   "aspirational":   "effortless, quiet luxury energy",
---   "emotional":      "want to feel pulled-together without trying",
---   "user_phrasing":  ["effortless", "pulled-together", "versatile"],
+--   "user_phrasing":       ["I want to look like I tried without trying",
+--                           "not too fashion-y"],   -- PRIMARY — user's own
+--                                                   -- sentences, surfaced in
+--                                                   -- the coaching prompt
+--   "synthesized_anchor":  "intentional simplicity — taste without announcement",
+--                                                   -- One natural sentence
+--                                                   -- Eura references in
+--                                                   -- coaching (SURFACE)
+--   "practical":           "versatile pieces for work and weekend",
+--   "aspirational":        "effortless, quiet luxury energy",
+--   "emotional":           "want to feel pulled-together without trying",
+--                                                   -- The three register
+--                                                   -- fields are INTERNAL
+--                                                   -- labels; never spoken
+--                                                   -- to the user
 --   "set_at_session": 3,
 --   "confidence":     0.72
 -- }
