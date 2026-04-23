@@ -6,6 +6,13 @@ users to validate that Eura adapts based on taste identity — not just
 whether the schema works, but whether the product experience actually
 differs.
 
+WARNING: re-running this script OVERWRITES backend/reports/coaching/
+phase_a_taste_identity_test.md. The machine-generated scenario tables
+are always safe to regenerate; the hand-added narrative blocks at the
+top (Validation cycle, Fixes landed) and near the end (Remaining gap)
+are cycle-specific context and will be wiped. Either save a copy
+before re-running, or re-add the narrative after.
+
 What this does NOT test:
 - First-session consultation flow (bypassed by pre-populating identity).
 - Taste identity extraction quality (pre-populated, not extracted).
