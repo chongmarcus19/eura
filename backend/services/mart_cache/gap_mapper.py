@@ -317,15 +317,23 @@ async def plan_gap_fill(
     if max_gaps:
         gaps = gaps[:max_gaps]
 
+    # LLM calls run in parallel — independent gaps, I/O-bound
+    import asyncio
+
+    results = await asyncio.gather(
+        *(generate_queries_for_gap(gap) for gap in gaps),
+        return_exceptions=True,
+    )
+
     plan: list[tuple[CatalogGap, list[str]]] = []
-    for gap in gaps:
-        queries = await generate_queries_for_gap(gap)
-        if queries:
-            plan.append((gap, queries))
-            logger.info(
-                f"gap_mapper: {gap.aesthetic}/{gap.category}/{gap.gender} "
-                f"({gap.current_count}→{gap.target_count}) → {len(queries)} queries"
-            )
+    for gap, queries in zip(gaps, results):
+        if isinstance(queries, Exception) or not queries:
+            continue
+        plan.append((gap, queries))
+        logger.info(
+            f"gap_mapper: {gap.aesthetic}/{gap.category}/{gap.gender} "
+            f"({gap.current_count}→{gap.target_count}) → {len(queries)} queries"
+        )
 
     return plan
 

@@ -185,8 +185,11 @@ def _cutout_passes_quality(png_bytes: bytes, product_id: str) -> bool:
             )
             return False
 
-        total_pixels = w * h
-        opaque_pixels = sum(1 for p in alpha.getdata() if p > 0)
+        import numpy as np
+
+        alpha_arr = np.asarray(alpha)
+        total_pixels = alpha_arr.size
+        opaque_pixels = int(np.count_nonzero(alpha_arr))
         coverage = opaque_pixels / total_pixels if total_pixels else 0
 
         if coverage < _MIN_ALPHA_COVERAGE:

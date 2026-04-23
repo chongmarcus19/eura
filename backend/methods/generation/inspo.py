@@ -234,7 +234,7 @@ _DEFAULT_PALETTE = ["navy", "white", "gray", "olive", "black"]
 
 # Aesthetic adjacency — which aesthetics share enough DNA that items
 # from one can work in outfits targeting the other. Used for:
-#   1. Mild boost instead of full penalty in scoring (Bug 4 fix)
+#   1. Mild boost instead of full penalty in scoring
 #   2. Style stretch rotation — push users toward adjacent aesthetics
 # Style stretch: every Nth outfit in a batch uses an adjacent aesthetic
 # to gently push the user outside their comfort zone.
@@ -316,6 +316,15 @@ _CONTEXT_FORMALITY_ADJUSTMENTS: list[tuple[str, int]] = [
 ]
 
 
+# Inverted index: rotation prompt → aesthetic. O(1) lookup instead of
+# iterating every (aesthetic, variants) pair per prompt.
+_PROMPT_TO_AESTHETIC: dict[str, str] = {
+    prompt: aesthetic
+    for aesthetic, variants in _AESTHETIC_ROTATIONS.items()
+    for prompt in variants
+}
+
+
 def _identify_aesthetic_from_prompt(
     prompt: str,
     user_aesthetics: list[str] | None,
@@ -323,23 +332,20 @@ def _identify_aesthetic_from_prompt(
     """
     Identify which aesthetic a rotation prompt belongs to.
 
-    Checks rotation lists first (exact), then user aesthetics in prompt,
+    Checks exact match first, then user aesthetics in prompt,
     then known aesthetic names in prompt (for generic fallback prompts).
     """
-    # Exact match against known rotation lists
-    for aesthetic, variants in _AESTHETIC_ROTATIONS.items():
-        if prompt in variants:
-            return aesthetic
+    exact = _PROMPT_TO_AESTHETIC.get(prompt)
+    if exact:
+        return exact
 
-    # User aesthetic appears in prompt text
+    prompt_lower = prompt.lower()
     for a in (user_aesthetics or []):
-        if a.lower() in prompt.lower():
+        if a.lower() in prompt_lower:
             return a.lower()
 
-    # Known aesthetic name appears in prompt (covers generic prompts like
-    # "relaxed streetwear" when user has no style_dna)
     for a in _AESTHETIC_ROTATIONS:
-        if a in prompt.lower():
+        if a in prompt_lower:
             return a
 
     return None
@@ -348,21 +354,24 @@ def _identify_aesthetic_from_prompt(
 def _pick_targets_for_rotation(
     index: int,
     user_aesthetics: list[str] | None = None,
+    rotations: list[str] | None = None,
 ) -> dict:
     """
     Pick a target spec for this rotation index. Personalizes based on user's
     aesthetics from style_dna when available.
 
     Does NOT use FAST_PATH_TARGETS — those are designed for user-typed
-    occasion strings ("casual outfit", "date night") where substring
-    matching is appropriate. Inspo rotation prompts like "classic casual"
-    or "sporty street casual" all contain "casual" as a substring, which
-    collapsed every persona to identical generic targets (Bug 1).
+    occasion strings where substring matching is appropriate. Inspo rotation
+    prompts like "classic casual" or "sporty street casual" all contain
+    "casual", which would collapse every persona to identical generic targets.
+    Instead, identifies the aesthetic from rotation ownership and derives
+    targets from the aesthetic-specific maps.
 
-    Instead, identifies the aesthetic directly from the rotation list
-    ownership and derives targets from the aesthetic-specific maps.
+    `rotations` can be passed to avoid rebuilding the same rotation list
+    per outfit in a batch (see `create_inspo_outfits`).
     """
-    rotations = _build_personalized_rotations(user_aesthetics or [])
+    if rotations is None:
+        rotations = _build_personalized_rotations(user_aesthetics or [])
     prompt = rotations[index % len(rotations)]
 
     # Identify the aesthetic driving this prompt
@@ -891,6 +900,10 @@ def create_inspo_outfits(
     outfits: list[dict] = []
     used_anchor_ids: set[str] = set()
 
+    # Build rotations once per batch — they're constant across the N outfits.
+    # Stretch outfits get their own single-element rotation built inline.
+    primary_rotations = _build_personalized_rotations(user_aesthetics or [])
+
     for i in range(count):
         # Style stretch: every Nth outfit targets an adjacent aesthetic
         # to push the user slightly outside their comfort zone (the
@@ -906,15 +919,20 @@ def create_inspo_outfits(
         if is_stretch:
             stretch_aesthetic = _pick_stretch_aesthetic(user_aesthetics)
             effective_aesthetics = [stretch_aesthetic] if stretch_aesthetic else user_aesthetics
+            rotations = _build_personalized_rotations(effective_aesthetics or [])
         else:
             effective_aesthetics = user_aesthetics
+            rotations = primary_rotations
 
         # Style rotation: personalized by user_aesthetics when available
         if occasion:
-            targets = FAST_PATH_TARGETS.get(occasion, _pick_targets_for_rotation(0, effective_aesthetics))
+            targets = FAST_PATH_TARGETS.get(
+                occasion,
+                _pick_targets_for_rotation(0, effective_aesthetics, rotations=rotations),
+            )
             targets = {**targets, "_inspo_prompt": occasion}
         else:
-            targets = _pick_targets_for_rotation(i, effective_aesthetics)
+            targets = _pick_targets_for_rotation(i, effective_aesthetics, rotations=rotations)
 
         if is_stretch and stretch_aesthetic:
             targets["_is_stretch"] = True
