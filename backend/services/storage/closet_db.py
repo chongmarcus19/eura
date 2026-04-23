@@ -452,6 +452,13 @@ class ClosetDatabase:
         FOR UPDATE lock prevents concurrent extraction/session-start races
         from silently overwriting each other's merges.
 
+        Storage-boundary invariant (product-review v3): we refuse to write a
+        brand-new identity that has no synthesized_anchor. The coaching
+        prompt can't render without an anchor, so an anchor-less "new"
+        identity is dead data. On an existing identity we still accept
+        updates that only carry user_phrasing (the accumulation path) —
+        the merge preserves the existing anchor.
+
         Returns True on write, False on no-op.
         """
         with self.get_connection() as conn:
@@ -462,6 +469,16 @@ class ClosetDatabase:
             )
             row = cursor.fetchone()
             existing = dict(row["taste_identity"]) if row and row["taste_identity"] else {}
+
+            # Storage invariant: no anchor on NEW rows.
+            incoming_anchor = (incoming.get("synthesized_anchor") or "").strip()
+            existing_anchor = (existing.get("synthesized_anchor") or "").strip()
+            if not incoming_anchor and not existing_anchor:
+                logger.warning(
+                    f"upsert_taste_identity refused: no synthesized_anchor for "
+                    f"user_id={user_id[:8]} and no existing identity to merge into"
+                )
+                return False
 
             # user_phrasing: always accumulate, dedupe, cap 10 FIFO.
             merged_phrasing = list(existing.get("user_phrasing") or [])

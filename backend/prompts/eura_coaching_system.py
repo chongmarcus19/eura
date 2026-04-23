@@ -291,13 +291,21 @@ _CONDITIONAL_SECTIONS = {
     "escalation": lambda ctx: ctx.get("current_state", "idle").startswith("coaching_"),
     "generation_no_closet": lambda ctx: ctx.get("current_state") == "building_outfit",
     "proactive_context": lambda ctx: True,  # lightweight enough to always include
-    # Phase A §2.5: TASTE IDENTITY block. Gated on confidence >= 0.5 so we
-    # don't ask Eura to coach from thin-signal synthesis. A null taste_identity
-    # (never extracted) fails the bool check; a low-confidence extraction fails
-    # the threshold check. Malformed (non-numeric) confidence coerces to 0.0
-    # rather than raising — the gate must never crash prompt assembly.
-    "taste_identity": lambda ctx: bool(ctx.get("taste_identity"))
-    and _safe_confidence(ctx.get("taste_identity")) >= 0.5,
+    # Phase A §2.5 / v3: TASTE IDENTITY block. Gated on BOTH confidence AND
+    # the presence of renderable surface content (synthesized_anchor). A
+    # high-confidence row with a blank anchor is unusable — it would render
+    # as "Their direction: still learning their style" alongside the
+    # instruction to coach against identity. Gate requires:
+    #  - dict exists, AND
+    #  - confidence >= 0.5 (so we don't coach from thin synthesis), AND
+    #  - synthesized_anchor is a non-empty string (the field Eura actually
+    #    surfaces). Without this, the section includes its coaching guidance
+    #    but has no usable data to coach against.
+    "taste_identity": lambda ctx: (
+        bool(ctx.get("taste_identity"))
+        and _safe_confidence(ctx.get("taste_identity")) >= 0.5
+        and bool(((ctx.get("taste_identity") or {}).get("synthesized_anchor") or "").strip())
+    ),
     # Phase A §2.6 (v3): first-session consultation opener. Eura asks 2-3
     # natural questions about how the user likes to dress; there is no quiz
     # phrasing or fixed number of adjectives. MiraController sets
@@ -396,15 +404,28 @@ def build_coaching_prompt(context: dict) -> str:
     # when the section is actually included. Doing .replace on an
     # absent-section prompt is a no-op. str.replace (not .format) so
     # other curly-brace literals in the prompt stay untouched.
+    #
+    # The _CONDITIONAL_SECTIONS gate above guarantees synthesized_anchor is a
+    # non-empty string when this branch runs, so no fallback is needed for
+    # the anchor itself. user_phrasing may still be empty (gate doesn't
+    # require it), and we fall back to a neutral "no direct quotes yet"
+    # label for that case. Per-entry length is capped to 80 chars so a
+    # runaway "phrase" from the extractor can't bloat the prompt.
     if "taste_identity" in sections:
         ti = context.get("taste_identity") or {}
-        anchor = ti.get("synthesized_anchor") or "still learning their style"
+        anchor = (ti.get("synthesized_anchor") or "").strip()
         phrasing_list = ti.get("user_phrasing") or []
-        phrasing_rendered = (
-            ", ".join(f'"{p}"' for p in phrasing_list[:6])
-            if isinstance(phrasing_list, list) and phrasing_list
-            else "no direct quotes yet"
-        )
+        if isinstance(phrasing_list, list) and phrasing_list:
+            capped = [
+                (p[:80] + "…") if isinstance(p, str) and len(p) > 80 else p
+                for p in phrasing_list[:6]
+                if isinstance(p, str) and p.strip()
+            ]
+            phrasing_rendered = (
+                ", ".join(f'"{p}"' for p in capped) if capped else "no direct quotes yet"
+            )
+        else:
+            phrasing_rendered = "no direct quotes yet"
         prompt_body = prompt_body.replace("{synthesized_anchor}", anchor)
         prompt_body = prompt_body.replace("{user_phrasing}", phrasing_rendered)
 

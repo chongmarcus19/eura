@@ -59,6 +59,45 @@ class TestPromptConditional:
         assert "TASTE IDENTITY" not in p
         assert "Taste identity" not in p
 
+    def test_high_confidence_but_blank_anchor_no_block(self):
+        # Priority #4: an identity with high confidence and full register
+        # labels but a MISSING synthesized_anchor (legacy / pre-v3 row, or
+        # any row that somehow got past the storage invariant) must NOT
+        # render the section. Otherwise Eura is told to coach against
+        # identity with nothing to surface → "Their direction: still
+        # learning their style" alongside "coach against this direction".
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        identity = {
+            "practical": "versatile pieces",
+            "aspirational": "quiet luxury",
+            "emotional": "pulled-together",
+            "confidence": 0.85,
+            "set_at_session": 3,
+            # no synthesized_anchor
+        }
+        p = build_coaching_prompt(self._ctx(identity))
+        assert "TASTE IDENTITY" not in p
+        assert "Their direction" not in p
+        # And the unreachable fallback phrase is gone for good.
+        assert "still learning their style" not in p
+
+    def test_empty_anchor_string_also_blocks_render(self):
+        # Defensive: explicit empty/whitespace anchor should also block,
+        # not render an empty "Their direction: ".
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        identity = {
+            "practical": "p",
+            "aspirational": "a",
+            "emotional": "e",
+            "synthesized_anchor": "   ",
+            "user_phrasing": ["something"],
+            "confidence": 0.85,
+        }
+        p = build_coaching_prompt(self._ctx(identity))
+        assert "TASTE IDENTITY" not in p
+
     def test_at_threshold_block_renders(self):
         # Product-review v3: the taste_identity section surfaces
         # synthesized_anchor and user_phrasing (user-facing), and gives Eura
@@ -192,6 +231,7 @@ class TestUpsertMixedPolicy:
             "practical": "old practical",
             "aspirational": "old aspirational",
             "emotional": "old emotional",
+            "synthesized_anchor": "old anchor",
             "user_phrasing": ["alpha"],
             "confidence": 0.40,
             "set_at_session": 1,
@@ -203,6 +243,7 @@ class TestUpsertMixedPolicy:
                 "practical": "new practical",
                 "aspirational": "new aspirational",
                 "emotional": "new emotional",
+                "synthesized_anchor": "new anchor",
                 "user_phrasing": ["beta"],
                 "confidence": 0.70,
                 "set_at_session": 2,
@@ -219,6 +260,7 @@ class TestUpsertMixedPolicy:
             "practical": "strong practical",
             "aspirational": "strong aspirational",
             "emotional": "strong emotional",
+            "synthesized_anchor": "strong anchor",
             "user_phrasing": ["alpha"],
             "confidence": 0.85,
             "set_at_session": 1,
@@ -230,6 +272,7 @@ class TestUpsertMixedPolicy:
                 "practical": "weak practical",
                 "aspirational": "weak aspirational",
                 "emotional": "weak emotional",
+                "synthesized_anchor": "weak anchor",
                 "user_phrasing": ["beta"],
                 "confidence": 0.40,
                 "set_at_session": 2,
@@ -247,10 +290,14 @@ class TestUpsertMixedPolicy:
             "practical": "strong",
             "aspirational": "strong",
             "emotional": "strong",
+            "synthesized_anchor": "existing anchor",
             "user_phrasing": ["alpha", "beta"],
             "confidence": 0.85,
         }
         db, captured = self._mk_db(existing)
+        # Phrasing-only update (no anchor in incoming). Existing anchor
+        # preserved by the merge; storage invariant passes because the
+        # existing row has an anchor.
         db.upsert_taste_identity(
             "u1",
             {
@@ -265,7 +312,11 @@ class TestUpsertMixedPolicy:
         assert got["user_phrasing"] == ["alpha", "beta", "gamma", "delta"]
 
     def test_user_phrasing_dedupes_case_insensitively(self):
-        existing = {"user_phrasing": ["Effortless"], "confidence": 0.6}
+        existing = {
+            "synthesized_anchor": "existing",
+            "user_phrasing": ["Effortless"],
+            "confidence": 0.6,
+        }
         db, captured = self._mk_db(existing)
         db.upsert_taste_identity(
             "u1",
@@ -273,6 +324,7 @@ class TestUpsertMixedPolicy:
                 "practical": "p",
                 "aspirational": "a",
                 "emotional": "e",
+                "synthesized_anchor": "new",
                 "user_phrasing": ["effortless", "EFFORTLESS", "pulled-together"],
                 "confidence": 0.7,
             },
@@ -284,6 +336,7 @@ class TestUpsertMixedPolicy:
 
     def test_user_phrasing_capped_at_10_fifo(self):
         existing = {
+            "synthesized_anchor": "existing",
             "user_phrasing": [f"phrase_{i}" for i in range(9)],
             "confidence": 0.6,
         }
@@ -306,7 +359,30 @@ class TestUpsertMixedPolicy:
 
     def test_no_existing_row_accepts_incoming(self):
         db, captured = self._mk_db(None)
-        db.upsert_taste_identity(
+        wrote = db.upsert_taste_identity(
+            "u1",
+            {
+                "practical": "p",
+                "aspirational": "a",
+                "emotional": "e",
+                "synthesized_anchor": "a brand-new anchor",
+                "user_phrasing": ["x"],
+                "confidence": 0.5,
+                "set_at_session": 1,
+            },
+        )
+        assert wrote is True
+        got = self._payload(captured)
+        assert got["practical"] == "p"
+        assert got["synthesized_anchor"] == "a brand-new anchor"
+        assert got["user_phrasing"] == ["x"]
+
+    def test_new_row_without_anchor_is_rejected(self):
+        # Follow-up #3: storage invariant — a brand-new identity with no
+        # synthesized_anchor is dead data (the prompt can't render it),
+        # refuse to write.
+        db, captured = self._mk_db(None)
+        wrote = db.upsert_taste_identity(
             "u1",
             {
                 "practical": "p",
@@ -315,11 +391,12 @@ class TestUpsertMixedPolicy:
                 "user_phrasing": ["x"],
                 "confidence": 0.5,
                 "set_at_session": 1,
+                # no synthesized_anchor
             },
         )
-        got = self._payload(captured)
-        assert got["practical"] == "p"
-        assert got["user_phrasing"] == ["x"]
+        assert wrote is False
+        # No UPDATE was issued.
+        assert "payload" not in captured
 
     def test_synthesized_anchor_merges_with_scalar_fields(self):
         # Product-review v3: synthesized_anchor joins the scalar
@@ -452,6 +529,7 @@ class TestExtractTasteIdentity:
             "practical": "versatile pieces",
             "aspirational": "effortless luxury",
             "emotional": "pulled-together",
+            "synthesized_anchor": "effortless quiet luxury — never obvious",
             "user_phrasing": ["effortless", "pulled-together"],
         }
         result = await host._extract_taste_identity(
@@ -480,6 +558,7 @@ class TestExtractTasteIdentity:
             "practical": "p",
             "aspirational": "a",
             "emotional": "e",
+            "synthesized_anchor": "behavioral anchor from three sessions",
             "user_phrasing": [],
         }
         result = await host._extract_taste_identity("u1", 3)
@@ -496,11 +575,51 @@ class TestExtractTasteIdentity:
             "practical": "p",
             "aspirational": "a",
             "emotional": "e",
+            "synthesized_anchor": "weak anchor",
             "user_phrasing": [],
         }
         result = await host._extract_taste_identity("u1", 1)
         assert result is not None
         assert result["confidence"] == 0.40
+
+    @pytest.mark.asyncio
+    async def test_register_only_extraction_is_discarded(self):
+        # Follow-up #5: even with full register labels, an extraction that
+        # has no synthesized_anchor is discarded — the coaching prompt has
+        # nothing to surface.
+        host = self._make_mixin_host()
+        host.db.get_taste_identity.return_value = None
+        host._fetch_recent_distilled_for_identity = MagicMock(return_value=[])
+        host._fetch_recent_conversational_for_identity = MagicMock(return_value=[])
+        host.llm_client.analyze_with_text_async.return_value = {
+            "practical": "p",
+            "aspirational": "a",
+            "emotional": "e",
+            # no synthesized_anchor
+            "user_phrasing": [],
+        }
+        result = await host._extract_taste_identity("u1", 1)
+        assert result is None
+        host.db.upsert_taste_identity.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_anchor_only_without_registers_or_phrasing_is_discarded(self):
+        # The bar is: anchor + (registers OR phrasing). An anchor with
+        # neither supporting input is too thin to be useful.
+        host = self._make_mixin_host()
+        host.db.get_taste_identity.return_value = None
+        host._fetch_recent_distilled_for_identity = MagicMock(return_value=[])
+        host._fetch_recent_conversational_for_identity = MagicMock(return_value=[])
+        host.llm_client.analyze_with_text_async.return_value = {
+            "synthesized_anchor": "bare anchor with nothing behind it",
+            "practical": "",
+            "aspirational": "",
+            "emotional": "",
+            "user_phrasing": [],
+        }
+        result = await host._extract_taste_identity("u1", 1)
+        assert result is None
+        host.db.upsert_taste_identity.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_session_2_skips_when_session_1_high_confidence(self):
@@ -597,6 +716,50 @@ class TestExtractTasteIdentity:
         assert result is not None
         assert result["synthesized_anchor"] == "clean simple fits, nothing loud"
         host.db.upsert_taste_identity.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_end_to_end_extraction_payload_renders_cleanly_in_prompt(self):
+        # Follow-up #6: an extraction payload that the extractor method
+        # returns must render cleanly through build_coaching_prompt. This
+        # joins the two layers (previously tested in isolation only) so a
+        # schema drift between extractor output and prompt renderer can't
+        # pass both layers silently.
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        host = self._make_mixin_host()
+        host.db.get_taste_identity.return_value = None
+        host.db.upsert_taste_identity.return_value = True
+        host._fetch_recent_distilled_for_identity = MagicMock(return_value=[])
+        host._fetch_recent_conversational_for_identity = MagicMock(return_value=[])
+        host.llm_client.analyze_with_text_async.return_value = {
+            "practical": "versatile pieces",
+            "aspirational": "effortless luxury",
+            "emotional": "pulled-together",
+            "synthesized_anchor": "intentional simplicity, never loud",
+            "user_phrasing": ["I don't want to look like I'm trying"],
+        }
+        identity = await host._extract_taste_identity(
+            "u1",
+            session_count=1,
+            consultation_response_transcript="I just want to look good without announcing it",
+        )
+        assert identity is not None
+
+        # Simulate Tier 1 surfacing the identity into the coaching context.
+        ctx = {"taste_identity": identity}
+        prompt = build_coaching_prompt(ctx)
+
+        # Section included with anchor + phrasing surfaced.
+        assert "TASTE IDENTITY" in prompt
+        assert "intentional simplicity, never loud" in prompt
+        assert "I don't want to look like I'm trying" in prompt
+        # Internal register labels NOT surfaced.
+        assert "versatile pieces" not in prompt
+        assert "effortless luxury" not in prompt
+        assert "pulled-together" not in prompt
+        # Unreached-code phrases never appear.
+        assert "still learning their style" not in prompt
+        assert "no direct quotes yet" not in prompt
 
 
 # ---------------------------------------------------------------------------
@@ -887,6 +1050,69 @@ class TestSchemaSmoke:
             "migration must be registered in api/main.py migration_files list"
         )
 
+    def test_extraction_tokens_exclusive_to_taste_identity_section(self):
+        # Follow-up #10: {synthesized_anchor} and {user_phrasing} are
+        # substituted globally on the assembled prompt_body in
+        # build_coaching_prompt. If any OTHER section (now or in the
+        # future) uses the same literal tokens, the substitution will
+        # leak into that section unexpectedly. This test enforces
+        # exclusivity at the source level.
+        from prompts.eura_coaching_system import _PROMPT_SECTIONS
+
+        token_owners = {"{synthesized_anchor}": [], "{user_phrasing}": []}
+        for name, body in _PROMPT_SECTIONS.items():
+            for token in token_owners:
+                if token in body:
+                    token_owners[token].append(name)
+        for token, owners in token_owners.items():
+            assert owners == ["taste_identity"], (
+                f"{token} must appear only in the taste_identity section; "
+                f"found in: {owners}"
+            )
+
+    def test_extractor_prompt_documents_all_five_fields(self):
+        # Follow-up #11: the extractor prompt's JSON output schema must
+        # list every field the acceptance rule + upsert merge know about.
+        # If the documented shape drifts from what the code expects, the
+        # LLM will produce payloads the system silently drops.
+        from controller.taste_context import _build_identity_extraction_prompt
+
+        prompt = _build_identity_extraction_prompt(
+            distilled_rows=[],
+            conversational_entries=[],
+            consultation_transcript=None,
+            session_count=1,
+        )
+        for field in (
+            "user_phrasing",
+            "synthesized_anchor",
+            "practical",
+            "aspirational",
+            "emotional",
+        ):
+            assert field in prompt, f"extractor prompt missing field: {field}"
+
+    def test_long_phrase_truncated_in_render(self):
+        # Follow-up #7: an individual user_phrasing entry is capped at 80
+        # chars when rendered into the prompt body. The extractor prompt
+        # asks for short verbatim fragments, but we don't trust it — a
+        # runaway phrase would bloat the coaching prompt.
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        long_phrase = "x" * 200
+        ctx = {
+            "taste_identity": {
+                "synthesized_anchor": "anchor present",
+                "user_phrasing": [long_phrase],
+                "confidence": 0.85,
+            }
+        }
+        p = build_coaching_prompt(ctx)
+        # Full 200-char string must not appear; truncated 80-char version
+        # with a trailing ellipsis must appear.
+        assert long_phrase not in p
+        assert ("x" * 80 + "…") in p
+
     def test_banned_phrases_not_in_coaching_prompt_module(self):
         # Product-review v3: quiz phrasing and identity-reveal lines MUST
         # NOT appear anywhere in the coaching prompt source. This guards
@@ -1110,6 +1336,7 @@ class TestWrappedLLMJSONResponse:
             '{"practical": "versatile pieces for work and weekend", '
             '"aspirational": "effortless quiet luxury", '
             '"emotional": "pulled-together without trying", '
+            '"synthesized_anchor": "effortless quiet luxury — never obvious", '
             '"user_phrasing": ["effortless", "pulled-together"]}'
         )
         host.llm_client.analyze_with_text_async.return_value = {

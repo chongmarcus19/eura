@@ -513,17 +513,26 @@ class TasteContextMixin:
                 phrasing = []
             phrasing = [p.strip() for p in phrasing if isinstance(p, str) and p.strip()]
 
-            # Discard on incomplete output. We accept the extraction if it
-            # has EITHER a full three-register internal model OR a usable
-            # synthesized_anchor plus user_phrasing — the anchor + phrasing
-            # is what the coaching prompt actually surfaces, so an anchor-
-            # only extraction is still useful if the internal labels failed.
+            # Discard on incomplete output. synthesized_anchor is REQUIRED —
+            # it's the single field the coaching prompt actually surfaces to
+            # Eura, and the _CONDITIONAL_SECTIONS gate refuses to render the
+            # block without it. Accepting anchor-less extractions would write
+            # rows that can never be read back. Secondary content (either
+            # full register model OR user_phrasing) is also required so the
+            # identity isn't just a bare sentence with nothing behind it.
             has_internal_model = bool(practical and aspirational and emotional)
-            has_surface_content = bool(synthesized_anchor and phrasing)
-            if not (has_internal_model or has_surface_content):
+            if not synthesized_anchor:
                 logger.info(
                     f"Taste identity extraction for {user_id[:8]} session {session_count} "
-                    f"returned incomplete fields — discarding"
+                    f"missing synthesized_anchor — discarding (nothing for the "
+                    f"prompt to surface)"
+                )
+                return None
+            if not (has_internal_model or phrasing):
+                logger.info(
+                    f"Taste identity extraction for {user_id[:8]} session {session_count} "
+                    f"has anchor but no register model and no user_phrasing — "
+                    f"discarding (anchor alone is too thin)"
                 )
                 return None
 
