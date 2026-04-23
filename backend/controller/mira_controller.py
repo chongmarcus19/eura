@@ -31,6 +31,7 @@ from controller.handlers.selection_handlers import SelectionHandlersMixin
 from controller.image_processing import ImageProcessingMixin
 from controller.intent_classifier import classify_intents
 from controller.response_combiner import combine_responses
+from controller.response_rewriter import rewrite_assertive_conversational
 from controller.response_formatter import format_error_response
 from controller.fsm_session import EuraState, FSMSession
 from controller.intent_to_state import INTENT_STATE_MAP
@@ -614,6 +615,21 @@ class MiraController(
                             original_request=user_input,
                             conversation_history=self.state.conversation_history,
                         )
+
+                # 3b. Post-processing: rewrite assertive phrasing on
+                # conversational-only wardrobe items ("your navy blazer" →
+                # "that navy blazer you mentioned"). Phase A validation cycle
+                # showed the coaching LLM reliably violates the source-tier
+                # hedging rule when building outfits from conversational
+                # items, even after prompt iteration. The rewriter is a
+                # pure-function safety net — O(items × response_length) per
+                # turn, no LLM or DB calls. Only rewrites items that are
+                # conversational-only in the Tier 1 wardrobe. Closet items
+                # (visually confirmed) are left alone.
+                final_response = rewrite_assertive_conversational(
+                    final_response,
+                    (self._tier1_memory or {}).get("wardrobe_knowledge", []),
+                )
 
                 # 4. Update conversation history
                 intent_names = [i["intent"] for i in intents]

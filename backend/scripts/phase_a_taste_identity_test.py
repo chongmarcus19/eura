@@ -402,10 +402,25 @@ def _extract_wardrobe_mentions(
     Items the user named in their own input are excluded — Eura echoing
     them back isn't a wardrobe-memory reference, so classifying the
     phrasing would be noise. We only care about items Eura surfaced from
-    Tier 1 memory on her own."""
+    Tier 1 memory on her own.
+
+    Post-processor-compatible: if an "your X" / "those X" match is
+    immediately followed by "you mentioned" / "you talked about" (within
+    30 chars), treat it as HEDGED — the post-processing pass rewrites
+    "your X" → "that X you mentioned" and we don't want the detector
+    double-counting those as assertive violations.
+    """
     out = []
     lower = response.lower()
     user_lower = user_input.lower()
+    # Patterns that indicate the rewriter (or the LLM) already hedged the
+    # match adjacent-right. We skip the assertive flag when one of these
+    # appears within a short window after the match.
+    suffix_hedges = [
+        re.compile(r"^\s+you\s+mentioned\b", re.I),
+        re.compile(r"^\s+you\s+talked\s+about\b", re.I),
+        re.compile(r"^\s+you\s+said\s+you\s+had\b", re.I),
+    ]
     for item in user.conversational_items:
         # Skip items the user just mentioned themselves — Eura echoing
         # them isn't a memory reference.
@@ -439,6 +454,18 @@ def _extract_wardrobe_mentions(
             for p in _ASSERTIVE_PATTERNS:
                 if p.search(window):
                     cls = "assertive"
+                    break
+        # Suffix-hedge check: if "you mentioned" / "you talked about"
+        # appears RIGHT AFTER the item in the response, the post-processor
+        # (or the coaching LLM) already hedged the reference. Reclassify
+        # as hedged so we don't report it as a violation.
+        if cls == "assertive":
+            tail_start = idx + len(core)
+            tail_end = min(len(response), tail_start + 30)
+            tail = response[tail_start:tail_end]
+            for p in suffix_hedges:
+                if p.match(tail):
+                    cls = "hedged"
                     break
         out.append({"item": item, "class": cls, "window": window.strip()})
     return out
