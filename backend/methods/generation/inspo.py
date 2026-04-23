@@ -215,6 +215,63 @@ _AESTHETIC_FORMALITY: dict[str, int] = {
     "smart-casual": 5,
 }
 
+# Per-aesthetic color palettes — 20% of the composite score weight.
+# Each palette reflects the natural color DNA of the aesthetic so scoring
+# differentiates personas instead of giving everyone the same palette.
+_AESTHETIC_PALETTES: dict[str, list[str]] = {
+    "minimalist": ["black", "white", "gray", "cream", "navy"],
+    "streetwear": ["black", "white", "olive", "gray", "red"],
+    "classic": ["navy", "white", "khaki", "burgundy", "gray"],
+    "bohemian": ["brown", "cream", "olive", "rust", "terracotta"],
+    "edgy": ["black", "white", "gray", "red", "silver"],
+    "preppy": ["navy", "white", "pink", "green", "khaki"],
+    "athleisure": ["black", "gray", "white", "navy", "neon"],
+    "rugged": ["brown", "olive", "khaki", "navy", "charcoal"],
+    "smart-casual": ["navy", "white", "gray", "charcoal", "cream"],
+}
+
+_DEFAULT_PALETTE = ["navy", "white", "gray", "olive", "black"]
+
+# Aesthetic adjacency — which aesthetics share enough DNA that items
+# from one can work in outfits targeting the other. Used for:
+#   1. Mild boost instead of full penalty in scoring (Bug 4 fix)
+#   2. Style stretch rotation — push users toward adjacent aesthetics
+# Style stretch: every Nth outfit in a batch uses an adjacent aesthetic
+# to gently push the user outside their comfort zone.
+_STYLE_STRETCH_INTERVAL = 5  # Every 5th outfit is a stretch
+_STYLE_STRETCH_MIN_BATCH = 4  # Don't stretch in tiny batches
+
+_AESTHETIC_ADJACENCY: dict[str, set[str]] = {
+    "minimalist": {"classic", "smart-casual"},
+    "streetwear": {"edgy", "athleisure"},
+    "classic": {"preppy", "smart-casual", "minimalist"},
+    "bohemian": {"rugged"},
+    "edgy": {"streetwear", "rugged"},
+    "preppy": {"classic", "smart-casual"},
+    "athleisure": {"streetwear", "rugged"},
+    "rugged": {"edgy", "athleisure", "bohemian"},
+    "smart-casual": {"classic", "preppy", "minimalist"},
+}
+
+
+def _pick_stretch_aesthetic(user_aesthetics: list[str]) -> str | None:
+    """
+    Pick an adjacent aesthetic for the style stretch slot.
+
+    Collects all adjacencies for the user's aesthetics, removes the user's
+    own aesthetics, and picks one at random. Returns None if no adjacencies
+    exist (caller falls back to user's own aesthetics).
+    """
+    user_set = set(a.lower() for a in user_aesthetics)
+    adjacent: set[str] = set()
+    for a in user_set:
+        adjacent |= _AESTHETIC_ADJACENCY.get(a, set())
+    # Remove the user's own aesthetics — stretch means something new
+    adjacent -= user_set
+    if not adjacent:
+        return None
+    return random.choice(sorted(adjacent))
+
 
 def _build_personalized_rotations(user_aesthetics: list[str]) -> list[str]:
     """
@@ -245,6 +302,49 @@ def _build_personalized_rotations(user_aesthetics: list[str]) -> list[str]:
     return prompts
 
 
+# Formality adjustments for context words in rotation prompts.
+# Checked in order — first match wins. "smart casual" before "casual"
+# so "classic smart casual" gets +1, not -1.
+_CONTEXT_FORMALITY_ADJUSTMENTS: list[tuple[str, int]] = [
+    ("smart casual", +1),
+    ("date night", +2),
+    ("night out", +2),
+    ("elevated", +2),
+    ("relaxed", -1),
+    ("casual", -1),
+    ("sporty", -1),
+]
+
+
+def _identify_aesthetic_from_prompt(
+    prompt: str,
+    user_aesthetics: list[str] | None,
+) -> str | None:
+    """
+    Identify which aesthetic a rotation prompt belongs to.
+
+    Checks rotation lists first (exact), then user aesthetics in prompt,
+    then known aesthetic names in prompt (for generic fallback prompts).
+    """
+    # Exact match against known rotation lists
+    for aesthetic, variants in _AESTHETIC_ROTATIONS.items():
+        if prompt in variants:
+            return aesthetic
+
+    # User aesthetic appears in prompt text
+    for a in (user_aesthetics or []):
+        if a.lower() in prompt.lower():
+            return a.lower()
+
+    # Known aesthetic name appears in prompt (covers generic prompts like
+    # "relaxed streetwear" when user has no style_dna)
+    for a in _AESTHETIC_ROTATIONS:
+        if a in prompt.lower():
+            return a
+
+    return None
+
+
 def _pick_targets_for_rotation(
     index: int,
     user_aesthetics: list[str] | None = None,
@@ -252,29 +352,38 @@ def _pick_targets_for_rotation(
     """
     Pick a target spec for this rotation index. Personalizes based on user's
     aesthetics from style_dna when available.
+
+    Does NOT use FAST_PATH_TARGETS — those are designed for user-typed
+    occasion strings ("casual outfit", "date night") where substring
+    matching is appropriate. Inspo rotation prompts like "classic casual"
+    or "sporty street casual" all contain "casual" as a substring, which
+    collapsed every persona to identical generic targets (Bug 1).
+
+    Instead, identifies the aesthetic directly from the rotation list
+    ownership and derives targets from the aesthetic-specific maps.
     """
     rotations = _build_personalized_rotations(user_aesthetics or [])
     prompt = rotations[index % len(rotations)]
 
-    # Try fast-path first (deterministic, no LLM cost)
-    for key, targets in FAST_PATH_TARGETS.items():
-        if key in prompt:
-            return {**targets, "_inspo_prompt": prompt}
-
-    # Derive targets from the aesthetic in the prompt
-    aesthetic = None
-    for a in (user_aesthetics or []):
-        if a.lower() in prompt.lower():
-            aesthetic = a.lower()
-            break
+    # Identify the aesthetic driving this prompt
+    aesthetic = _identify_aesthetic_from_prompt(prompt, user_aesthetics)
 
     vibes = _AESTHETIC_VIBES.get(aesthetic, ["casual", "relaxed"])
     formality = _AESTHETIC_FORMALITY.get(aesthetic, 4)
 
+    # Apply formality adjustment based on context words in the prompt.
+    # Creates variety within an aesthetic: "relaxed streetwear" (formality 2)
+    # vs "elevated street style" (formality 5).
+    prompt_lower = prompt.lower()
+    for context, adj in _CONTEXT_FORMALITY_ADJUSTMENTS:
+        if context in prompt_lower:
+            formality = max(1, min(10, formality + adj))
+            break
+
     return {
         "target_formality": formality,
         "target_vibes": vibes,
-        "target_palette": ["navy", "white", "gray", "olive", "black"],
+        "target_palette": _AESTHETIC_PALETTES.get(aesthetic, _DEFAULT_PALETTE),
         "risk_tolerance": 0.3,
         "occasion": "casual",
         "season": "All seasons",
@@ -284,6 +393,7 @@ def _pick_targets_for_rotation(
         "anchor_reason": "",
         "explicit_color_requested": False,
         "_inspo_prompt": prompt,
+        "_aesthetic": aesthetic,
     }
 
 
@@ -431,8 +541,21 @@ def _score_pool(
     pool: list[dict],
     targets: dict,
     user_profile: dict | None = None,
+    user_aesthetics: list[str] | None = None,
 ) -> list[dict]:
-    """Score every item in the pool against targets. Returns pool sorted by composite_score DESC."""
+    """
+    Score every item in the pool against targets + aesthetic alignment.
+
+    Base scoring (formality/vibes/palette) comes from the shared
+    score_item_against_targets(). On top of that, inspo adds an aesthetic
+    alignment bonus: items whose tagger-assigned aesthetic matches the
+    user's preferred aesthetics get a boost, mismatches get a penalty.
+
+    This is what makes a streetwear user's feed look different from a
+    minimalist user's — same catalog, different scores.
+    """
+    target_aesthetics = set(a.lower() for a in (user_aesthetics or []))
+
     for item in pool:
         scores = score_item_against_targets(item, targets, user_profile)
         item["target_score"] = scores
@@ -442,6 +565,31 @@ def _score_pool(
         item["dimensional_boldness"] = boldness
         item["boldness"] = get_overall_boldness(boldness)
 
+        # Aesthetic alignment: the key differentiator between personas.
+        # Without this, all personas score items similarly because the
+        # base scoring only checks formality/vibes/palette.
+        #
+        # Symmetric: +0.20 match, -0.20 mismatch, +0.05 adjacent.
+        # Adjacent aesthetics (streetwear↔edgy, classic↔preppy) share
+        # enough DNA that their items shouldn't be penalized as hard.
+        if target_aesthetics:
+            item_aesthetic = (item.get("style") or "").lower()
+            if item_aesthetic in target_aesthetics:
+                item["composite_score"] += 0.20
+                item["_aesthetic_boost"] = 0.20
+            elif item_aesthetic:
+                # Check if this item's aesthetic is adjacent to any target
+                adjacent = any(
+                    item_aesthetic in _AESTHETIC_ADJACENCY.get(ta, set())
+                    for ta in target_aesthetics
+                )
+                if adjacent:
+                    item["composite_score"] += 0.05
+                    item["_aesthetic_boost"] = 0.05
+                else:
+                    item["composite_score"] -= 0.20
+                    item["_aesthetic_boost"] = -0.20
+
     pool.sort(key=lambda x: x.get("composite_score", 0.0), reverse=True)
     return pool
 
@@ -450,14 +598,20 @@ def _pick_anchor(
     pool: list[dict],
     targets: dict,
     used_anchor_ids: set[str],
+    user_aesthetics: list[str] | None = None,
 ) -> dict | None:
     """
     Pick the best anchor item from the pool.
 
     Anchor selection priorities:
-      1. Highest boldness item NOT already used as anchor in this batch
-      2. Falls back to highest composite_score if no bold items remain
-      3. Returns None if pool is exhausted
+      1. Filter to target category (if determinable from prompt)
+      2. Among candidates, prefer items matching user aesthetics
+      3. Rank by boldness within aesthetic-matching set
+      4. Fall back to full candidate set if no aesthetic matches exist
+
+    The anchor is the "hero" piece of the outfit — it should match the
+    user's taste. A Rockstar graphic tee should not anchor a Classic
+    persona's outfit even if it's the boldest item in the catalog.
     """
     # Determine which category to anchor on
     anchor_info = determine_anchor(
@@ -476,6 +630,17 @@ def _pick_anchor(
     candidates = [i for i in candidates if i["item_id"] not in used_anchor_ids]
     if not candidates:
         return None
+
+    # Prefer items whose aesthetic matches the user's preferences.
+    # A classic user should anchor on a polo or oxford, not a graphic tee.
+    target_aesthetics = set(a.lower() for a in (user_aesthetics or []))
+    if target_aesthetics:
+        aesthetic_matches = [
+            c for c in candidates
+            if (c.get("style") or "").lower() in target_aesthetics
+        ]
+        if aesthetic_matches:
+            candidates = aesthetic_matches
 
     # Pick boldest item as anchor (statement pieces make more interesting outfits)
     candidates.sort(key=lambda x: x.get("boldness", 0.0), reverse=True)
@@ -606,6 +771,77 @@ def _build_outfit_around_anchor(
     return outfit
 
 
+# Core layers used for outfit dedup — accessories and outerwear don't
+# count because swapping a jacket doesn't make it a "different outfit."
+_CORE_LAYERS = frozenset({"base", "bottom", "feet"})
+
+
+def _get_core_item_ids(outfit_items: list[dict]) -> set[str]:
+    """Extract item IDs for core layers (top, bottom, shoes)."""
+    return {
+        item["item_id"]
+        for item in outfit_items
+        if item.get("layer_position") in _CORE_LAYERS
+    }
+
+
+def _outfit_too_similar(
+    candidate: list[dict],
+    existing_outfits: list[dict],
+) -> bool:
+    """
+    Check if a candidate outfit is too similar to any existing outfit.
+
+    Rule: at least 1 core item (top/bottom/shoes) must differ.
+    Same hoodie + different pants = OK (1 core item different).
+    Same hoodie + same pants + different shoes = OK.
+    Same hoodie + same pants + same shoes = too similar.
+    """
+    candidate_core = _get_core_item_ids(candidate)
+    if not candidate_core:
+        return False
+
+    for existing in existing_outfits:
+        existing_core = _get_core_item_ids(existing["items"])
+        shared = candidate_core & existing_core
+        # If ALL core items are the same, it's too similar
+        if shared == candidate_core and shared == existing_core:
+            return True
+
+    return False
+
+
+def _spread_similar_outfits(outfits: list[dict]) -> list[dict]:
+    """
+    Reorder outfits so similar ones aren't adjacent in the feed.
+
+    Two outfits that share 2+ core items shouldn't appear back-to-back.
+    Uses greedy placement: for each slot, pick the outfit least similar
+    to the previous one. Preserves rough score ordering.
+    """
+    if len(outfits) <= 2:
+        return outfits
+
+    # Start with the highest-scoring outfit
+    result = [outfits[0]]
+    remaining = list(outfits[1:])
+
+    while remaining:
+        prev_core = _get_core_item_ids(result[-1]["items"])
+        # Score each remaining outfit by how different it is from previous
+        best_idx = 0
+        best_diff = -1
+        for idx, outfit in enumerate(remaining):
+            outfit_core = _get_core_item_ids(outfit["items"])
+            diff_count = len(outfit_core - prev_core) + len(prev_core - outfit_core)
+            if diff_count > best_diff:
+                best_diff = diff_count
+                best_idx = idx
+        result.append(remaining.pop(best_idx))
+
+    return result
+
+
 def create_inspo_outfits(
     pool: list[dict],
     count: int = 5,
@@ -656,15 +892,37 @@ def create_inspo_outfits(
     used_anchor_ids: set[str] = set()
 
     for i in range(count):
+        # Style stretch: every Nth outfit targets an adjacent aesthetic
+        # to push the user slightly outside their comfort zone (the
+        # "Challenge" step in the Taste Loop). Swipe data feeds back —
+        # liked stretches expand the user's taste graph over time.
+        is_stretch = (
+            user_aesthetics
+            and count >= _STYLE_STRETCH_MIN_BATCH
+            and i > 0
+            and i % _STYLE_STRETCH_INTERVAL == _STYLE_STRETCH_INTERVAL - 1
+        )
+
+        if is_stretch:
+            stretch_aesthetic = _pick_stretch_aesthetic(user_aesthetics)
+            effective_aesthetics = [stretch_aesthetic] if stretch_aesthetic else user_aesthetics
+        else:
+            effective_aesthetics = user_aesthetics
+
         # Style rotation: personalized by user_aesthetics when available
         if occasion:
-            targets = FAST_PATH_TARGETS.get(occasion, _pick_targets_for_rotation(0, user_aesthetics))
+            targets = FAST_PATH_TARGETS.get(occasion, _pick_targets_for_rotation(0, effective_aesthetics))
             targets = {**targets, "_inspo_prompt": occasion}
         else:
-            targets = _pick_targets_for_rotation(i, user_aesthetics)
+            targets = _pick_targets_for_rotation(i, effective_aesthetics)
+
+        if is_stretch and stretch_aesthetic:
+            targets["_is_stretch"] = True
+            targets["_stretch_from"] = user_aesthetics
+            targets["_stretch_to"] = stretch_aesthetic
 
         # Score the full pool against this rotation's targets
-        scored_pool = _score_pool([{**item} for item in pool], targets, user_profile)
+        scored_pool = _score_pool([{**item} for item in pool], targets, user_profile, effective_aesthetics)
 
         # Apply swipe feedback — nudge scores based on past likes/dislikes
         if swipe_feedback:
@@ -672,7 +930,7 @@ def create_inspo_outfits(
             scored_pool.sort(key=lambda x: x.get("composite_score", 0.0), reverse=True)
 
         # Pick anchor (rotate — don't reuse anchors across batch)
-        anchor = _pick_anchor(scored_pool, targets, used_anchor_ids)
+        anchor = _pick_anchor(scored_pool, targets, used_anchor_ids, effective_aesthetics)
         if anchor is None:
             logger.info(f"inspo: no more anchors available at rotation {i}")
             break
@@ -681,6 +939,13 @@ def create_inspo_outfits(
         # Build outfit around anchor
         outfit_items = _build_outfit_around_anchor(anchor, scored_pool, targets, set())
         if outfit_items is None:
+            continue
+
+        # Dedup: at least 1 core item (top/bottom/shoes) must differ from
+        # every previous outfit in the batch. Same hoodie + different pants
+        # is fine. Same hoodie + same pants + same shoes is too close.
+        if outfits and _outfit_too_similar(outfit_items, outfits):
+            logger.debug(f"inspo: outfit {i} too similar to existing, skipping")
             continue
 
         # Score the full outfit composition
@@ -700,8 +965,9 @@ def create_inspo_outfits(
             "anchor_id": anchor["item_id"],
         })
 
-    # Sort by score descending
-    outfits.sort(key=lambda o: o["score"], reverse=True)
+    # Sort so similar outfits aren't adjacent in the feed. Two outfits
+    # that share 2 of 3 core items are fine if separated by other outfits.
+    outfits = _spread_similar_outfits(outfits)
     logger.info(
         f"inspo: generated {len(outfits)}/{count} outfits from {len(pool)} items "
         f"(scores: {[round(o['score'], 3) for o in outfits]})"

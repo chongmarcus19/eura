@@ -199,18 +199,36 @@ async def render_inspo_collage(
 # ---------------------------------------------------------------------------
 
 # Locked-in prompt — Depop style, chosen by both cofounders after A/B test.
+# Tightened for fidelity: stronger preservation language, no redrawing.
 _FLATLAY_PROMPT = (
     "You are given {n} individual clothing item cutouts. Compose them into "
     "a single outfit flat-lay photo like a Depop listing or outfit-of-the-day "
-    "post. Rules:\n"
+    "post.\n\n"
+    "ABSOLUTE RULES (must follow):\n"
+    "- PRESERVE each garment's exact photographic detail — same colors, fabric "
+    "weave, prints, graphics, stitching, and texture. Do NOT redraw, smooth, "
+    "re-render, or stylize any item. Copy the pixels as shown.\n"
+    "- Do NOT generate extra items or duplicates. The output must contain "
+    "exactly {n} garments — no more, no less.\n"
+    "- Do NOT add tags, labels, text, or watermarks.\n\n"
+    "LAYOUT RULES:\n"
     "- Arrange as if someone casually but intentionally placed them on a clean surface\n"
     "- Natural overlap between pieces — not a grid, not perfectly aligned\n"
-    "- Each item at a slight natural angle\n"
-    "- Clean, bright, white background\n"
-    "- Preserve each garment EXACTLY as shown — same color, fabric, pattern\n"
-    "- Do NOT generate extra items or duplicates\n"
-    "- Make it look effortless and curated, like a fashion blogger's photo"
+    "- Each item at a slight natural angle (5-15 degrees max)\n"
+    "- Overlap should not hide more than 25% of any item — each piece must remain clearly identifiable\n"
+    "- Clean, bright, neutral background (white, cream, or light beige surface)\n"
+    "- Soft natural shadow under each item for depth\n\n"
+    "Make it look effortless and curated, like a stylist's Instagram flat-lay."
 )
+
+# Lower temperature = more deterministic output. We want the model to paste
+# cutouts, not creatively reinterpret them. 0.0 is too rigid (no composition
+# variation); 0.1 keeps the model honest while allowing layout variety.
+_FLATLAY_TEMPERATURE = 0.1
+
+# Google's guidance: more input images → more hallucination risk. Cap at 5
+# so Gemini doesn't try to invent a 6th item or merge two into one.
+_FLATLAY_MAX_ITEMS = 5
 
 
 async def render_inspo_flatlay(
@@ -254,6 +272,15 @@ async def render_inspo_flatlay(
         logger.warning(f"only {len(collected)} items resolved — need at least 2 for flatlay")
         return None
 
+    # Cap input items — Gemini hallucinates more with 6+ images. Prioritize
+    # core layers (top, bottom, shoes) and outerwear; drop optional accents.
+    if len(collected) > _FLATLAY_MAX_ITEMS:
+        _LAYER_PRIORITY = {"base": 0, "bottom": 1, "feet": 2, "full": 0, "outer": 3, "mid": 4, "accent": 5}
+        collected.sort(key=lambda c: _LAYER_PRIORITY.get((c[0].get("layer_position") or "accent").lower(), 9))
+        dropped = len(collected) - _FLATLAY_MAX_ITEMS
+        collected = collected[:_FLATLAY_MAX_ITEMS]
+        logger.info(f"flatlay: capped to {_FLATLAY_MAX_ITEMS} items (dropped {dropped} accent/secondary layers)")
+
     # Build Gemini content: labeled images + prompt
     try:
         from google import genai
@@ -279,7 +306,7 @@ async def render_inspo_flatlay(
             contents=contents,
             config=types.GenerateContentConfig(
                 response_modalities=["TEXT", "IMAGE"],
-                temperature=0.2,
+                temperature=_FLATLAY_TEMPERATURE,
             ),
         )
 

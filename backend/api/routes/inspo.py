@@ -300,25 +300,42 @@ async def tap_item(
 # ---------------------------------------------------------------------------
 
 
+def _hash_outfit_items(items: list[dict]) -> str:
+    """
+    Stable hash of the outfit's item IDs for cache invalidation.
+    Sorted so order doesn't affect the hash — the same items in a different
+    order should produce the same collage.
+    """
+    import hashlib
+
+    ids = sorted(str(it.get("id") or it.get("item_id") or "") for it in items)
+    return hashlib.md5("|".join(ids).encode()).hexdigest()
+
+
 @router.get("/outfits/{outfit_id}/collage")
 async def get_outfit_collage(
     outfit_id: str,
+    force_refresh: bool = Query(default=False, description="Bypass cache, re-render"),
     current_user: dict = Depends(get_current_user),
 ):
     """
     Render and return a flat-lay collage PNG for an inspo outfit.
-    Rendered on demand — image bytes returned inline, not stored.
 
-    Fetches item images across sources: closet (DB BYTEA),
-    product_library/mart (download from image_url).
+    Caches results — first render hits Gemini ($0.01, 5s), subsequent views
+    return cached bytes. Cache invalidates automatically if the outfit's
+    items list changes (detected via MD5 hash). Pass ?force_refresh=true
+    to skip cache and re-render.
     """
     user_id = current_user["user_id"]
 
-    # Load the outfit (scoped to user for auth)
+    # Load the outfit + any cached collage
     with db.get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT items, user_id FROM inspo_outfits WHERE id = %s",
+            """
+            SELECT items, user_id, cached_collage_data, collage_items_hash
+            FROM inspo_outfits WHERE id = %s
+            """,
             (outfit_id,),
         )
         row = cursor.fetchone()
@@ -335,13 +352,24 @@ async def get_outfit_collage(
             detail="Outfit has no items to render",
         )
 
+    # Cache check — serve cached bytes if items haven't changed
+    current_hash = _hash_outfit_items(items)
+    if (
+        not force_refresh
+        and row.get("cached_collage_data") is not None
+        and row.get("collage_items_hash") == current_hash
+    ):
+        logger.info(f"[INSPO:{user_id[:8]}] collage cache HIT for outfit {outfit_id[:8]}")
+        return Response(content=bytes(row["cached_collage_data"]), media_type="image/png")
+
+    # Cache miss — render and store
     try:
-        # Primary: Gemini-composed Depop-style flat-lay
+        renderer_used = "gemini"
         png_bytes = await render_inspo_flatlay(items, db)
-        # Fallback: deterministic Python renderer
         if png_bytes is None:
             logger.info(f"[INSPO:{user_id[:8]}] Gemini flatlay failed, falling back to Python renderer")
             png_bytes = await render_inspo_collage(items, db)
+            renderer_used = "python"
     except Exception as e:
         logger.error(f"[INSPO:{user_id[:8]}] collage render failed: {e}", exc_info=True)
         raise HTTPException(
@@ -354,5 +382,27 @@ async def get_outfit_collage(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="No item images could be resolved for collage",
         )
+
+    # Store in cache — best effort, don't fail the request if DB write fails
+    try:
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE inspo_outfits
+                SET cached_collage_data = %s,
+                    cached_collage_renderer = %s,
+                    cached_collage_generated_at = NOW(),
+                    collage_items_hash = %s
+                WHERE id = %s
+                """,
+                (png_bytes, renderer_used, current_hash, outfit_id),
+            )
+        logger.info(
+            f"[INSPO:{user_id[:8]}] cached collage for outfit {outfit_id[:8]} "
+            f"({renderer_used}, {len(png_bytes)} bytes)"
+        )
+    except Exception as e:
+        logger.warning(f"[INSPO:{user_id[:8]}] failed to cache collage: {e}")
 
     return Response(content=png_bytes, media_type="image/png")

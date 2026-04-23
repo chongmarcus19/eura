@@ -155,6 +155,7 @@ async def lifespan(app: FastAPI):
                 "038_extend_inspo_source.sql",
                 "039_add_product_library_attributes.sql",
                 "040_add_product_library_display_image.sql",
+                "041_add_inspo_collage_cache.sql",
             ]
 
             with db.get_connection() as conn:

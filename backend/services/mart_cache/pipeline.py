@@ -143,6 +143,67 @@ def _persist_attributes(db: ClosetDatabase, product_id: str, attrs: dict) -> Non
         )
 
 
+# Minimum content dimensions after alpha crop. Cutouts smaller than this
+# will look blurry/pixelated in a 900x1200 collage.
+_MIN_CONTENT_DIM = 150  # px on either axis
+_MIN_ALPHA_COVERAGE = 0.05  # at least 5% of pixels should be garment
+_MAX_ALPHA_COVERAGE = 0.95  # >95% means background removal probably failed
+
+
+def _cutout_passes_quality(png_bytes: bytes, product_id: str) -> bool:
+    """
+    Validate a polished cutout before persisting to product_library.
+
+    Rejects:
+      - Content too small (< 150px on either axis after alpha crop)
+      - Alpha coverage too low (< 5%, probably just noise)
+      - Alpha coverage too high (> 95%, bg removal probably failed)
+    """
+    try:
+        import io
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(png_bytes))
+        if img.mode != "RGBA":
+            return True  # No alpha channel to check — accept as-is
+
+        w, h = img.size
+        alpha = img.getchannel("A")
+        bbox = alpha.getbbox()
+
+        if bbox is None:
+            logger.debug(f"cutout {product_id[:8]}: fully transparent — rejected")
+            return False
+
+        content_w = bbox[2] - bbox[0]
+        content_h = bbox[3] - bbox[1]
+
+        if content_w < _MIN_CONTENT_DIM or content_h < _MIN_CONTENT_DIM:
+            logger.debug(
+                f"cutout {product_id[:8]}: content too small "
+                f"({content_w}x{content_h} < {_MIN_CONTENT_DIM}px) — rejected"
+            )
+            return False
+
+        total_pixels = w * h
+        opaque_pixels = sum(1 for p in alpha.getdata() if p > 0)
+        coverage = opaque_pixels / total_pixels if total_pixels else 0
+
+        if coverage < _MIN_ALPHA_COVERAGE:
+            logger.debug(f"cutout {product_id[:8]}: alpha coverage too low ({coverage:.1%}) — rejected")
+            return False
+
+        if coverage > _MAX_ALPHA_COVERAGE:
+            logger.debug(f"cutout {product_id[:8]}: alpha coverage too high ({coverage:.1%}, bg removal may have failed) — rejected")
+            return False
+
+        return True
+
+    except Exception as e:
+        logger.warning(f"cutout quality check failed for {product_id[:8]}: {e}")
+        return True  # Don't block on quality check errors
+
+
 async def _polish_and_update(db: ClosetDatabase, product_id: str, image_url: str, category: str | None = None) -> bool:
     """
     Download product image, extract garment, UPDATE display_image_data.
@@ -169,13 +230,32 @@ async def _polish_and_update(db: ClosetDatabase, product_id: str, image_url: str
 
     from services.product_library.polish import polish_image_bytes, polish_image_bytes_fashn
 
+    # Categories where rembg gives bad results on on-model shots — it removes
+    # the background but keeps the person's body visible through the garment.
+    # For these, FASHN is the only viable extractor. If FASHN fails, skip
+    # the cutout entirely rather than storing a person-shaped cutout.
+    _FASHN_ONLY_CATEGORIES = frozenset({"top", "outerwear", "dress"})
+
+    cat_lower = (category or "").lower()
     polished = await loop.run_in_executor(None, polish_image_bytes_fashn, img_bytes, category)
     if polished is not None:
         logger.debug(f"FASHN polish succeeded for {product_id[:8]} ({category})")
+    elif cat_lower in _FASHN_ONLY_CATEGORIES:
+        # FASHN failed on a top/outerwear/dress — rembg would keep the person
+        # visible, which looks terrible in collages. Skip the cutout.
+        logger.debug(f"FASHN failed for {product_id[:8]} ({category}), skipping rembg fallback (on-model risk)")
+        polished = None
     else:
+        # Shoes, pants, accessories — rembg works fine as fallback
         polished = await loop.run_in_executor(None, polish_image_bytes, img_bytes, category)
 
     if polished is None:
+        return False
+
+    # Quality gate: reject cutouts that are too small or badly segmented.
+    # Bad cutouts look terrible in Gemini collages — better to fall back
+    # to the original image_url than store a garbled cutout.
+    if not _cutout_passes_quality(polished, product_id):
         return False
 
     with db.get_connection() as conn:
@@ -252,6 +332,12 @@ async def cache_mart_results(
                     rejected_multi += 1
                     logger.info(
                         f"rejected multi-garment photo: {result.get('title', '')[:60]}"
+                    )
+                    continue
+                if attrs.get("inappropriate_content") is True:
+                    skipped += 1
+                    logger.info(
+                        f"rejected inappropriate content: {result.get('title', '')[:60]}"
                     )
                     continue
 

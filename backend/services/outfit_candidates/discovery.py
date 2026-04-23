@@ -31,6 +31,7 @@ backend_path = Path(__file__).parent.parent.parent
 if str(backend_path) not in sys.path:
     sys.path.insert(0, str(backend_path))
 
+from methods.generation.inspo import _AESTHETIC_ADJACENCY
 from services.outfit_candidates.preferences import get_user_preferences
 from services.storage.closet_db import ClosetDatabase
 
@@ -65,7 +66,7 @@ def _build_filter_sql(prefs: dict, category: str | None) -> tuple[str, list[Any]
     Build a parametrized WHERE clause from the user prefs dict.
     Returns (where_sql, params_list).
     """
-    clauses = ["active = TRUE"]
+    clauses = ["active = TRUE", "display_image_data IS NOT NULL"]
     params: list[Any] = []
 
     if category:
@@ -73,7 +74,27 @@ def _build_filter_sql(prefs: dict, category: str | None) -> tuple[str, list[Any]
         params.append(category)
 
     if prefs["aesthetics"]:
-        clauses.append("attributes->>'aesthetic' = ANY(%s)")
+        # Two-layer aesthetic matching:
+        #
+        # 1. Primary aesthetic matches user's aesthetics OR their adjacencies
+        #    (Option C — catches cross-aesthetic basics like blue jeans tagged
+        #    "classic" being shown to a streetwear user)
+        #
+        # 2. Item's compatible_aesthetics overlaps with user's aesthetics
+        #    (Option A — tagger-assigned per-item compatibility, more precise
+        #    than blanket adjacency)
+        #
+        # Scoring still ranks the user's primary aesthetics higher via the
+        # +0.20 aesthetic boost. Adjacent/compatible items enter the pool
+        # but score lower unless they're genuinely versatile.
+        widened = set(prefs["aesthetics"])
+        for a in prefs["aesthetics"]:
+            widened |= _AESTHETIC_ADJACENCY.get(a, set())
+        clauses.append(
+            "(attributes->>'aesthetic' = ANY(%s)"
+            " OR attributes->'compatible_aesthetics' ?| %s)"
+        )
+        params.append(list(widened))
         params.append(prefs["aesthetics"])
 
     if prefs["preferred_colors"]:

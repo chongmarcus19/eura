@@ -71,7 +71,9 @@ Return EXACTLY ONE valid JSON object with these fields. NOTHING ELSE.
 
 {{
   "single_garment": "true if the photo shows ONE wearable garment (on white, on hanger, flat-lay, or worn by a single model). false if it shows multiple stacked/folded items, a collection grid, a lifestyle scene with several pieces visible, or no garment at all",
-  "aesthetic": "one of: {", ".join(ALLOWED_AESTHETICS)}",
+  "aesthetic": "PRIMARY aesthetic — one of: {", ".join(ALLOWED_AESTHETICS)}",
+  "compatible_aesthetics": ["OTHER aesthetics this item could work in — 0-3 from the same list. Plain basics (white tees, blue jeans, white sneakers) are compatible with many aesthetics. Statement pieces (graphic tees, leather jackets) usually fit only 1-2."],
+  "inappropriate_content": "true ONLY if the garment displays drug references, slurs, hate symbols, explicit imagery, or violent content. false otherwise. Marketing brand names and fashion graphics are NOT inappropriate.",
   "colors": ["primary garment colors, e.g. 'navy', 'white', 'olive'"],
   "vibe": ["1-3 of: {", ".join(ALLOWED_VIBES)}"],
   "formality": "integer 1-10 (1=very casual sleepwear, 10=black tie)",
@@ -86,7 +88,21 @@ CRITICAL:
 - single_garment is the FIRST gate — be strict. A stack of 3 folded jeans = false.
   Two pairs of shoes side-by-side = false. One shirt on a hanger = true.
 - For colors: 1-3 most prominent colors visible on the garment itself (ignore background).
-- For aesthetic: pick the SINGLE best fit.
+- For aesthetic: pick the SINGLE best fit. Use these distinctions:
+  - streetwear: graphic tees, hoodies, cargo pants, chunky sneakers, oversized fits, logos
+  - edgy: leather jackets, all-black, studs/hardware, moto boots, distressed denim
+  - classic: oxford shirts, polos, blazers, chinos, loafers, clean lines, no logos
+  - preppy: pastel polos, cable knit, boat shoes, madras plaid, crests/embroidery
+  - minimalist: plain basics, neutral tones, no pattern, clean silhouettes, unbranded
+  - athleisure: joggers, performance fabrics, sneakers, hoodies (sporty not logo-heavy)
+  - smart-casual: button-downs with chinos, unstructured blazers, leather sneakers
+  - rugged: workwear, flannels, boots, waxed jackets, earth tones, utility pockets
+  - bohemian: flowing fabrics, earth/warm tones, embroidery, fringe, layered textures
+- For compatible_aesthetics: list OTHER aesthetics (not the primary) where this item would fit.
+  Examples: plain white tee → aesthetic: minimalist, compatible: ["streetwear", "classic", "smart-casual"].
+  Graphic hoodie → aesthetic: streetwear, compatible: ["edgy"]. Navy blazer → aesthetic: classic, compatible: ["smart-casual", "preppy"].
+  Omit or use empty list for very niche items.
+- For inappropriate_content: flag drug references, slurs, hate symbols, explicit imagery. NOT fashion branding.
 - If you genuinely cannot determine a field (other than single_garment), omit it."""
 
 
@@ -135,6 +151,23 @@ def _validate_and_clean(attrs: dict) -> dict:
     aesthetic = (attrs.get("aesthetic") or "").lower().strip()
     if aesthetic in ALLOWED_AESTHETICS:
         cleaned["aesthetic"] = aesthetic
+
+    compat = attrs.get("compatible_aesthetics") or []
+    if isinstance(compat, list):
+        valid_compat = [
+            str(a).lower().strip()
+            for a in compat
+            if str(a).lower().strip() in ALLOWED_AESTHETICS
+            and str(a).lower().strip() != aesthetic  # don't duplicate primary
+        ]
+        if valid_compat:
+            cleaned["compatible_aesthetics"] = valid_compat[:3]
+
+    ic = attrs.get("inappropriate_content")
+    if isinstance(ic, bool):
+        cleaned["inappropriate_content"] = ic
+    elif isinstance(ic, str):
+        cleaned["inappropriate_content"] = ic.strip().lower() in ("true", "yes", "1")
 
     colors = attrs.get("colors") or []
     if isinstance(colors, list):
