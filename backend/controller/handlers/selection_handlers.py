@@ -669,6 +669,17 @@ class SelectionHandlersMixin:
                         items = get_closet_items(user_id=self.user_id, category=seed_category)
 
                     if not items:
+                        # If the user asked a bare escalation question like
+                        # "what about shoes?" the intent classifier routes
+                        # here with no seed_item_desc — don't emit
+                        # "I don't see any  in your closet" (empty string
+                        # interpolation). Ask what they're pairing with
+                        # instead so coaching can continue naturally.
+                        if not seed_item_desc or not seed_item_desc.strip():
+                            return {
+                                "response": "What are you pairing them with?",
+                                "data": None,
+                            }
                         return {
                             "response": f"I don't see any {seed_item_desc} in your closet. Would you like to add some?",
                             "data": None,

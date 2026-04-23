@@ -353,11 +353,13 @@ _HEDGED_PATTERNS = [
     re.compile(r"\bif you (still )?have\b", re.I),
 ]
 _SOFT_REFERENCE_PATTERNS = [
-    re.compile(r"\bwe talked about\b", re.I),
-    re.compile(r"\byou wanted to\b", re.I),
-    re.compile(r"\byou're going for\b", re.I),
-    re.compile(r"\bremember when\b", re.I),
-    re.compile(r"\bwe've been\b", re.I),
+    re.compile(r"\bwe(?:'ve)?\s+(?:talked|been talking)\s+about\b", re.I),
+    re.compile(r"\byou\s+(?:wanted|wanting)\s+to\b", re.I),
+    re.compile(r"\byou(?:'re| are)\s+going\s+for\b", re.I),
+    re.compile(r"\bremember\s+when\b", re.I),
+    re.compile(r"\bwe(?:'ve)?\s+been\b", re.I),
+    re.compile(r"\byou\s+said\s+you\s+want(?:ed)?\b", re.I),
+    re.compile(r"\byou\s+mentioned\s+(?:wanting|you)\b", re.I),
 ]
 _RECITATION_PATTERNS = [
     re.compile(r"\byour style is\b", re.I),

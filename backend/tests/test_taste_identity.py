@@ -123,10 +123,12 @@ class TestPromptConditional:
         # Surface: the anchor and the user's own words, rendered verbatim.
         assert "intentional simplicity" in p
         assert "tried without trying" in p
-        # Three-register coaching guidance present.
-        assert "implicit anchoring" in p
-        assert "soft reference" in p
-        assert "explicit callback" in p
+        # Three-register coaching guidance present (case-insensitive so
+        # the test doesn't care whether the headers are upper or title case).
+        lower = p.lower()
+        assert "implicit anchoring" in lower
+        assert "soft reference" in lower
+        assert "explicit callback" in lower
         # Internal labels must NOT leak into the prompt surface.
         assert "versatile pieces for work and weekend" not in p
         assert "effortless quiet luxury" not in p

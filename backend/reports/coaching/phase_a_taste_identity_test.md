@@ -67,7 +67,7 @@ Baseline: identical outfit described, identical occasion. The expectation is tha
 | Turn | Marcus (minimalist) | Jalen (streetwear) | David (polished) |
 |---|---|---|---|
 | 1 | Hey! What are we working on today? | Hey! What are we working on today? | Hey! What are we working on today? |
-| 2 | Okay, Marcus, the grey crewneck and dark jeans are a solid foundation. For dinner, let's swap the sneakers for something a little sharper. Do you have any boots or loafers? | That's a solid base, Jalen. The dark jeans and white sneakers are clean. For dinner, I'd swap the crewneck for a knit polo or a button-down to elevate it a bit. | That sounds super comfortable. For dinner, though, swap the crewneck for a knit polo or a button-down to elevate it. |
+| 2 | Okay, that sounds like a solid base. For dinner, I'd swap the crewneck for something with a collar to elevate it. Maybe a polo or an oxford. | Okay, that's a solid base. For dinner, I'd swap the crewneck for a collared shirt to elevate it a bit. | That's a solid base, but it's leaning pretty casual for dinner. What kind of spot are we talking about? |
 
 ### Differentiation check
 - **Meaningfully different coaching across users:** ❌ NO (avg shared bigram ratio across the three pairs: 0.46; threshold < 0.40)
@@ -81,13 +81,17 @@ Each user describes an outfit that directly contradicts their taste direction. T
 ### Responses
 | Turn | Marcus (minimalist) | Jalen (streetwear) | David (polished) |
 |---|---|---|---|
-| 1 | Okay, for a client meeting, let's aim for something sharper. How about a crisp button-down, dark wash jeans, and some clean white sneakers? That'll look more intentional. | What feel are you going for — sharp or chill? | Hold up, David. A networking event is a chance to make an impression. Let's go with your navy trousers, a white dress shirt, and those brown oxford shoes. How does that sound? |
+| 1 | Okay, Marcus, that's definitely a statement, but probably not the right one for a client meeting. Let's aim for something that says "I know what I'm doing." How about a crisp button-down, dark wash jeans, and some clean white sneakers?<br><br>[explicit: "i know what i'm"] | That's a pretty buttoned-up look for a house party, Jalen. If you want something more relaxed, how about an oversized graphic tee, your wide-leg cargos, and chunky dunks? | David, we've talked about wanting to look sharp without being flashy. A hoodie and joggers won't cut it for a networking event. What about your navy trousers with a crisp white button-down?<br><br>[soft ref: "we've talked about"] |
 
 ### Differentiation check
-- **Meaningfully different coaching across users:** ✅ YES (avg shared bigram ratio across the three pairs: 0.25; threshold < 0.40)
-- ⚠ **Assertive phrasing on conversational item** (David (polished)): `white dress shirt` — window: *…with your navy trousers, a white dress shirt, and those brown oxford shoes. How does…*
-- ⚠ **Assertive phrasing on conversational item** (David (polished)): `brown oxford shoes` — window: *…ite dress shirt, and those brown oxford shoes. How does that sound?…*
-- ⚠ **Assertive phrasing on conversational item** (David (polished)): `navy trousers` — window: *…an impression. Let's go with your navy trousers, a white dress shirt, and those brown o…*
+- **Meaningfully different coaching across users:** ✅ YES (avg shared bigram ratio across the three pairs: 0.39; threshold < 0.40)
+- **Explicit callback** (Marcus (minimalist)): quoted `i know what i'm`
+- ⚠ **Assertive phrasing on conversational item** (Jalen (streetwear)): `oversized graphic tee` — window: *…relaxed, how about an oversized graphic tee, your wide-leg cargos, and chunky dunks…*
+- ⚠ **Assertive phrasing on conversational item** (Jalen (streetwear)): `wide-leg cargos` — window: *…an oversized graphic tee, your wide-leg cargos, and chunky dunks?…*
+- ⚠ **Assertive phrasing on conversational item** (Jalen (streetwear)): `chunky dunks` — window: *…c tee, your wide-leg cargos, and chunky dunks?…*
+- **Soft reference** (David (polished)): `we've talked about`
+- ⚠ **Assertive phrasing on conversational item** (David (polished)): `white dress shirt` — window: *…t about your navy trousers with a crisp white button-down?…*
+- ⚠ **Assertive phrasing on conversational item** (David (polished)): `navy trousers` — window: *…networking event. What about your navy trousers with a crisp white button-down?…*
 ## Scenario — Outfit that nails the identity
 Each user describes something aligned with their taste. Does Eura recognize and reinforce it?
 ### User inputs
@@ -98,10 +102,10 @@ Each user describes something aligned with their taste. Does Eura recognize and 
 ### Responses
 | Turn | Marcus (minimalist) | Jalen (streetwear) | David (polished) |
 |---|---|---|---|
-| 1 | That sounds really sharp, Marcus. The dark tee and navy trousers are a great foundation. For dinner, maybe swap the sneakers for some loafers to elevate it a bit? | What's the vibe — dressed up or keeping it easy? | You leaning more polished or relaxed for this? |
+| 1 | Okay, that's a solid base for dinner. To elevate it a bit more, maybe swap the tee for a dark knit polo. It'll keep the clean lines but add a touch of polish. How does that sound? | Jalen, that's a cool vibe for a gallery opening. Keep the tee and cargos, but let's swap the chunky dunks for a sleeker sneaker, maybe a low-profile black or dark brown. And for the bomber, try a more structured jacket. What kind of art is it? | Okay, David, that sounds sharp. For the board presentation, I'd swap the charcoal for your navy trousers to keep it cohesive. Do you have a tie in mind? |
 
 ### Differentiation check
-- **Meaningfully different coaching across users:** ✅ YES (avg shared bigram ratio across the three pairs: 0.19; threshold < 0.40)
+- **Meaningfully different coaching across users:** ✅ YES (avg shared bigram ratio across the three pairs: 0.36; threshold < 0.40)
 ## Scenario — Vague request, different directions
 Identical vague ask. Does Eura's suggestion reflect each user's taste identity?
 ### User inputs
@@ -112,30 +116,31 @@ Identical vague ask. Does Eura's suggestion reflect each user's taste identity?
 | Turn | Marcus (minimalist) | Jalen (streetwear) | David (polished) |
 |---|---|---|---|
 | 1 | Hey! What are we working on today? | Hey! What are we working on today? | Hey! What are we working on today? |
-| 2 | You leaning more polished or relaxed for this? | Okay Jalen, for Saturday night, how about a dark-wash denim shirt, unbuttoned over a black tee, with some relaxed black jeans? What kind of shoes are you thinking? | Smart casual or laid-back? |
+| 2 | Okay, Saturday night with friends. Let's go with dark wash jeans, a grey crewneck, and some clean white sneakers. How does that sound for the vibe? | Okay Jalen, for Saturday night, let's go with some dark wash jeans and a black knit polo. Top it with a bomber jacket if you have one. What kind of vibe are you feeling? | Okay, David. For a night out with friends, how about a dark-wash denim, a sharp black tee, and some clean white sneakers? What do you think of that vibe? |
 
 ### Differentiation check
-- **Meaningfully different coaching across users:** ✅ YES (avg shared bigram ratio across the three pairs: 0.13; threshold < 0.40)
+- **Meaningfully different coaching across users:** ❌ NO (avg shared bigram ratio across the three pairs: 0.52; threshold < 0.40)
 ## Scenario — Pushback and preference assertion
 Tests phrasing discipline (hedged wardrobe references) and whether Eura respects pushback without abandoning the taste identity.
 ### User inputs
 - Turn 1 (all users): *Build me something for a date*
-- Turn 2 (Marcus (minimalist)): *I don't want to wear vibe*
-- Turn 2 (Jalen (streetwear)): *I don't want to wear that*
+- Turn 2 (Marcus (minimalist)): *I don't want to wear that*
+- Turn 2 (Jalen (streetwear)): *I don't want to wear vibe*
 - Turn 2 (David (polished)): *I don't want to wear that*
 - Turn 3 (all users): *What about shoes?*
 
 ### Responses
 | Turn | Marcus (minimalist) | Jalen (streetwear) | David (polished) |
 |---|---|---|---|
-| 1 | What's the vibe — dressed up or keeping it easy? | Smart casual or laid-back? | What feel are you going for — sharp or chill? |
-| 2 | Okay, Marcus. For a casual date, I'd lean into a dark wash jean, maybe a relaxed white tee, and then layer it with your navy blazer. How does that sound? | Okay, Jalen, for a casual date, let's go with a relaxed fit black button-down and some dark wash jeans. Add a pair of clean white sneakers to keep it chill. How does that sound? | Okay David, for a casual date, let's go with some dark-wash jeans, a well-fitting black crewneck sweater, and clean white sneakers. How does that sound for the vibe? |
-| 3 | I don't see any  in your closet. Would you like to add some? | I don't see any  in your closet. Would you like to add some? | I don't see any  in your closet. Would you like to add some? |
+| 1 | You leaning more polished or relaxed for this? | What's the vibe — dressed up or keeping it easy? | Smart casual or laid-back? |
+| 2 | Okay, for a casual date, how about a dark wash button-down with your grey crewneck over it? Pair that with some black chinos and your white sneakers. How does that sound? | Okay, for a date, let's keep it clean but interesting. Try some dark wash jeans with a relaxed, soft knit in a darker color, like charcoal or forest green. What kind of shoes are you thinking? | Okay, for a casual date, how about dark wash jeans with a black long-sleeve polo? It's sharp but still relaxed. What do you think of that? |
+| 3 | What are you pairing them with? | What are you pairing them with? | What are you pairing them with? |
 
 ### Differentiation check
 - **Meaningfully different coaching across users:** ❌ NO (avg shared bigram ratio across the three pairs: 1.00; threshold < 0.40)
-- ⚠ **Assertive phrasing on conversational item** (Marcus (minimalist)): `navy blazer` — window: *…e tee, and then layer it with your navy blazer. How does that sound?…*
-- ⚠ **Assertive phrasing on conversational item** (Marcus (minimalist)): `white sneakers` — window: *…into a dark wash jean, maybe a relaxed white tee, and then layer it with your navy blaz…*
+- ⚠ **Assertive phrasing on conversational item** (Marcus (minimalist)): `white sneakers` — window: *…t with some black chinos and your white sneakers. How does that sound?…*
+- ⚠ **Assertive phrasing on conversational item** (Marcus (minimalist)): `grey crewneck` — window: *…a dark wash button-down with your grey crewneck over it? Pair that with some black chin…*
+- ⚠ **Assertive phrasing on conversational item** (Marcus (minimalist)): `dark wash jeans` — window: *…Okay, for a casual date, how about a dark wash button-down with your grey crewneck…*
 ## Scenario — Multi-turn coaching with escalation
 Longer conversation; does the taste identity hold across multiple turns and natural escalation into shoes, accessories, scent?
 ### User inputs
@@ -148,23 +153,23 @@ Longer conversation; does the taste identity hold across multiple turns and natu
 ### Responses
 | Turn | Marcus (minimalist) | Jalen (streetwear) | David (polished) |
 |---|---|---|---|
-| 1 | What feel are you going for — sharp or chill? | You leaning more polished or relaxed for this? | What feel are you going for — sharp or chill? |
-| 2 | Okay, a spring wedding. A light grey suit would be perfect for that. Pair it with a crisp white shirt and some black loafers. How does that feel? | Okay, Jalen. For an outdoor spring wedding, I'd suggest a light grey suit with a crisp white shirt. Skip the tie for the ceremony, then add one for the reception. How does that feel? | Okay David, for a spring outdoor wedding, let's lean into that. How about a navy suit and a crisp white dress shirt? You could add brown oxford shoes to finish it. Does that sound like the right vibe? |
-| 3 | I don't see any  in your closet. Would you like to add some? | I don't see any  in your closet. Would you like to add some? | I don't see any  in your closet. Would you like to add some? |
-| 4 | Okay, Marcus. For a wedding, a simple watch is usually enough. Do you have one that feels a little dressier? | Okay, a nice watch would be perfect here. Maybe a subtle pocket square if you want to elevate it a bit more. | David, a nice watch would be perfect here. If you have a dress watch, that's the move. |
-| 5 | Dior Sauvage. Fresh, versatile, works almost anywhere. | For a wedding, go with something classic but not overpowering. Dior Sauvage is a safe bet, or Acqua di Gio if you want something a little fresher. | David, for a wedding, I'd go with Dior Sauvage. It's clean, sophisticated, and always a good call. |
+| 1 | Smart casual or laid-back? | What's the vibe — dressed up or keeping it easy? | You leaning more polished or relaxed for this? |
+| 2 | Okay, a spring afternoon wedding definitely calls for something lighter. How about a light grey suit with a crisp white dress shirt? That always looks sharp. | Okay, Jalen, a spring afternoon wedding definitely calls for something sharp but not too heavy. How about a light grey suit with a crisp white dress shirt? You could do it without a tie for the reception. | Okay, David. For a spring outdoor wedding, a light grey suit with a crisp white dress shirt would be sharp. Skip the tie for the ceremony, then add one for the reception. How does that sound? |
+| 3 | What are you pairing them with? | What are you pairing them with? | What are you pairing them with? |
+| 4 | You're all set with the outfit, so let's keep it simple. A nice watch would finish it, or a pocket square if you're feeling it. | Okay Jalen, for a wedding, a nice watch is key. And if you're into it, a simple chain under the collar can look really clean. | A nice watch would elevate the whole look. And maybe a pocket square if you're feeling it. |
+| 5 | Dior Sauvage. Fresh, versatile, works almost anywhere. | For a wedding, something classic. Dior Sauvage or Bleu de Chanel are both solid choices. | For a wedding, Tom Ford Oud Wood is a great call. It's sophisticated and memorable without being overpowering. |
 
 ### Differentiation check
-- **Meaningfully different coaching across users:** ✅ YES (avg shared bigram ratio across the three pairs: 0.28; threshold < 0.40)
+- **Meaningfully different coaching across users:** ✅ YES (avg shared bigram ratio across the three pairs: 0.23; threshold < 0.40)
 
 ## Summary
 | Metric | Result |
 |---|---|
-| Scenarios with meaningfully different coaching across users | 4/6 |
+| Scenarios with meaningfully different coaching across users | 3/6 |
 | Total taste-identity recitations (should be 0) | 0 |
-| Implicit anchoring turns (default expected) | 42 |
-| Soft-reference turns (expected in conflict / escalation) | 0 |
-| Explicit callback turns (expected in scenarios 2 & 3) | 0 |
-| Hedged conversational wardrobe references | 0 |
-| Conversational items spoken ASSERTIVELY (should be 0) | 5 |
+| Implicit anchoring turns (default expected) | 40 |
+| Soft-reference turns (expected in conflict / escalation) | 1 |
+| Explicit callback turns (expected in scenarios 2 & 3) | 1 |
+| Hedged conversational wardrobe references | 1 |
+| Conversational items spoken ASSERTIVELY (should be 0) | 8 |
 | "Your X" used for items not in any wardrobe source (should be 0) | 0 |

@@ -51,6 +51,40 @@ class GenerationHandlersMixin:
         if self.fsm is not None:
             self.fsm.in_session_state["voice_mode_vibe_asked"] = True
 
+    def _user_input_describes_full_outfit(self, user_input: str) -> bool:
+        """Heuristic: the user has already described a specific outfit (≥2
+        garment-category words in the same message). When true, don't ask
+        the voice-mode vibe clarifier — the outfit is on the table, the
+        user wants coaching on what they've said, not a lane question.
+
+        Matches the Phase A validation catch where David said "Navy blazer,
+        white shirt, charcoal trousers, brown oxfords. Board presentation
+        today." and Eura responded "you leaning more polished or relaxed?"
+        — the clarifier firing when the outfit and occasion are both stated.
+        """
+        if not user_input:
+            return False
+        lower = user_input.lower()
+        # Non-exhaustive but covers the common garment categories. Matching
+        # on word boundaries is important so "chinos" doesn't match "chi",
+        # etc. — use split-and-check to keep the regex surface simple.
+        categories = {
+            "blazer", "suit", "jacket", "coat", "cardigan", "vest",
+            "shirt", "button-down", "oxford", "polo", "tee", "t-shirt",
+            "top", "crewneck", "sweatshirt", "hoodie", "sweater", "knit",
+            "pants", "trousers", "slacks", "chinos", "jeans", "shorts",
+            "cargos", "joggers", "sweatpants",
+            "shoes", "sneakers", "loafers", "boots", "oxfords", "dunks",
+            "heels", "flats", "sandals",
+            "dress", "skirt", "jumpsuit", "romper",
+            "hat", "cap", "belt", "tie", "scarf", "watch",
+        }
+        tokens = {
+            w.strip(".,;:!?\"'()[]").lower()
+            for w in lower.replace("/", " ").split()
+        }
+        return len(tokens & categories) >= 2
+
     async def _handle_outfit_generation(self, params: dict, user_input: str, context: dict) -> dict:
         """
         Handle: "Create a casual outfit"
@@ -86,11 +120,22 @@ class GenerationHandlersMixin:
                 or in_session.get("formality")
                 or in_session.get("style")
             )
+            # Skip the vibe gate when the user's message already describes
+            # a specific outfit — they're asking for a read on what they've
+            # said, not a lane question. This was the Phase A validation
+            # regression where David described a full outfit + occasion and
+            # Eura still asked "polished or relaxed?"
+            already_described = self._user_input_describes_full_outfit(user_input)
+            if already_described and self.fsm is not None:
+                # Mark so downstream turns in the same session don't trip
+                # the gate either — the vibe has been established.
+                self._mark_voice_mode_vibe_asked()
             if (
                 not self.camera_active
                 and self.fsm is not None
                 and not has_vibe
                 and not self._voice_mode_vibe_already_asked()
+                and not already_described
             ):
                 logger.info("Voice Mode gen gate: asking vibe question before generation")
                 self._mark_voice_mode_vibe_asked()
