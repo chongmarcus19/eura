@@ -38,34 +38,38 @@ from google.genai import types  # noqa: E402
 
 PROMPTS = [
     (
-        "01_minimal",
-        "Subtle polish on this outfit flat-lay. Keep every garment EXACTLY as "
-        "shown — same color, pattern, cut, and proportions. Only improvements "
-        "allowed: soften harsh edges, add a barely-visible drop shadow under "
-        "each item, warm the overall tone slightly. Do not restyle, recolor, "
-        "or redraw any item.",
+        "01_pinterest_clean",
+        "Arrange these clothing items as a curated outfit flat-lay in the style "
+        "of a Pinterest outfit inspiration post. Lay each piece out naturally "
+        "with slight angles and casual overlap between adjacent items — like "
+        "clothes styled on a clean white surface. Keep each garment's exact "
+        "appearance (color, fabric, pattern, shape). Clean white or very light "
+        "background. Subtle shadows to anchor items. The goal is a layout "
+        "someone would screenshot and save.",
     ),
     (
-        "02_light_shadow",
-        "Take this outfit flat-lay and render it as if shot from above on a "
-        "warm beige paper surface with soft natural window light. Preserve "
-        "each garment's exact appearance (color, fabric, pattern, shape). "
-        "Only add: the paper background texture, soft cast shadows, and a "
-        "subtle warmth to the overall image.",
+        "02_depop_natural",
+        "Restyle this as a Depop-style outfit flat-lay photo. Natural "
+        "arrangement — items slightly overlapping, casual angles (5-10 degrees), "
+        "like someone laid them out on their bed for a photo. Clean bright "
+        "lighting, white/off-white background. Preserve every garment exactly "
+        "as shown — same color, pattern, fabric. Make it look effortless and "
+        "curated, not like a product grid.",
     ),
     (
-        "03_editorial",
-        "Restyle this outfit flat-lay as a minimalist editorial fashion "
-        "composition. Light overlap between pieces is fine for visual flow, "
-        "but do NOT change any garment's color, pattern, fabric, silhouette, "
-        "or proportions. Add a muted neutral backdrop and soft shadow "
-        "anchoring each item. The items themselves must look identical to "
-        "the input.",
+        "03_styled_flatlay",
+        "Create a styled outfit flat-lay composition from these items. "
+        "Arrange them with intentional overlap — jacket collar over the shirt "
+        "neckline, shirt hem touching the pants waistband, shoes below the pant "
+        "cuffs. Slight rotation on each piece for a natural, editorial feel. "
+        "Clean minimal background. Preserve each garment's exact appearance. "
+        "This should look like a fashion blogger's outfit-of-the-day post.",
     ),
 ]
 
 MODEL_ID = os.getenv("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image")
 INPUT_PATH = _project_root / os.getenv("PRESERVE_INPUT", "collage_01_casual_mixed.png")
+INPUT_PATH_2 = _project_root / "collage_03_sporty.png"  # Second outfit for variety
 
 
 def run_variant(client: genai.Client, label: str, prompt: str, image_bytes: bytes) -> Path | None:
