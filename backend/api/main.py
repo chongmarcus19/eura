@@ -76,6 +76,7 @@ from api.routes import (
     conversation_router,
     daily_snaps_router,
     hume_router,
+    inspo_router,
     mart_router,
     memories_router,
     outfits_router,
@@ -146,6 +147,15 @@ async def lifespan(app: FastAPI):
                 "030_style_dna_columns.sql",
                 "031_enriched_memory.sql",
                 "032_taste_identity.sql",
+                "033_add_product_library.sql",
+                "034_add_inspo_outfits.sql",
+                "035_add_inspo_outfit_swipes.sql",
+                "036_add_inspo_item_taps.sql",
+                "037_add_product_library_caching_columns.sql",
+                "038_extend_inspo_source.sql",
+                "039_add_product_library_attributes.sql",
+                "040_add_product_library_display_image.sql",
+                "041_add_inspo_collage_cache.sql",
             ]
 
             with db.get_connection() as conn:
@@ -235,6 +245,32 @@ async def lifespan(app: FastAPI):
         logger.info("FASHN segmentor warmed up")
     except Exception as e:
         logger.warning(f"FASHN warmup failed (non-fatal): {e}")
+
+    # Pre-load FashionCLIP so the first request that needs an embedding
+    # (mart cache pipeline, candidate assembly anchor) doesn't eat a
+    # ~10s cold start. A trivial text embedding forces the lazy singleton.
+    try:
+        logger.info("Warming up FashionCLIP...")
+        from services.computer_vision.fashion_clip import generate_text_embedding
+
+        generate_text_embedding("warmup")
+        logger.info("FashionCLIP warmed up")
+    except Exception as e:
+        logger.warning(f"FashionCLIP warmup failed (non-fatal): {e}")
+
+    # Pre-load rembg model for product image background removal. Loading the
+    # u2net model costs ~2s and ~170MB on first use — warming avoids the hit
+    # on the first Mart cache pipeline run.
+    try:
+        logger.info("Warming up rembg for product polish...")
+        from services.product_library.polish import warmup as rembg_warmup
+
+        if rembg_warmup():
+            logger.info("rembg warmed up")
+        else:
+            logger.warning("rembg warmup returned False (non-fatal)")
+    except Exception as e:
+        logger.warning(f"rembg warmup failed (non-fatal): {e}")
 
     logger.info("Mira Backend API started successfully")
 
@@ -408,6 +444,7 @@ app.include_router(color_analysis_router)
 app.include_router(conversation_router)
 app.include_router(daily_snaps_router)
 app.include_router(hume_router)
+app.include_router(inspo_router)
 app.include_router(mart_router)
 app.include_router(memories_router)
 app.include_router(outfits_router)
