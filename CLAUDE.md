@@ -1,43 +1,86 @@
 # Eura
-<!-- Last verified: 2026-04-15 -->
+<!-- Last verified: 2026-04-28 -->
 
-Eura is a voice-first AI style coach for iOS (GRWM format). Users talk to her
-while getting dressed — she sees them through the camera, coaches their outfit,
-and learns their taste over time. The codebase still uses "Mira" in many filenames.
+Eura is a voice-first, taste-first AI style coach for iOS. Users tap a button to
+talk to her, and she explicitly looks through the camera only when invited
+("Eura, look at this" / "rate me"). She learns taste through conversation —
+there is no closet to populate, no inventory to manage. The codebase still uses
+"Mira" in many filenames.
+
+The product's center of gravity is the **fashion knowledge layer** — stylist-level
+judgment about proportion, color, occasion, layering, and brand positioning. That
+layer is what makes Eura visibly better than ChatGPT from session one.
+
 See `docs/analysis/EURA_PRODUCT_REPORT_UPDATED.md` and `docs/plans/EURA_CLAUDE_CODE_PLAN.md` for full context.
 
 ## Do Not Modify Without Explicit Ask
-These files are high-risk and affect multiple systems. Never edit as a side effect of adjacent work:
+
+### Active high-risk files
+Critical, in active use, affect multiple systems. Never edit as a side effect of adjacent work:
 - `backend/controller/mira_controller.py` (392 lines — thin orchestration router)
 - `backend/controller/handlers/` (6 handler mixins + `__init__.py`, ~2,638 lines — handler logic)
-- `backend/methods/generation/` (8 modules + `__init__.py`, ~6,060 lines — outfit generation core)
-- `backend/methods/outfit_scorecard.py` (533 lines — outfit quality evaluation)
+- `backend/prompts/eura_coaching_system.py` (coaching system prompt — taste identity, phrasing discipline)
 - `backend/api/auth.py` (372 lines — JWT auth, password hashing, rate limiter)
 - `backend/services/storage/closet_db.py` (2,257 lines — ThreadedConnectionPool, all DB access)
 - `backend/services/storage/schema.sql` (canonical DB schema)
 - `backend/migrations/*.sql` (applied migrations)
-- `hume/clm_server.py` (200 lines) — CLM endpoint + WebSocket sidecar (voice migration sandbox)
-- `hume/sidecar.py` (379 lines) — WebSocket data channel replacement for LiveKit
+- `hume/clm_server.py` (200 lines) — CLM endpoint + WebSocket sidecar
+- `hume/sidecar.py` (379 lines) — WebSocket data channel for visual artifacts
+
+### Dormant files
+Behind a feature gate or retired. Do not modify because they're not in active use, not because they're load-bearing:
+- `backend/methods/generation/` (8 modules + `__init__.py`, ~6,060 lines — outfit generation pipeline; disabled behind runtime gate)
+- `backend/methods/outfit_scorecard.py` (533 lines — outfit quality evaluation; dormant)
 
 ## Architecture
 ```
 iOS App (Expo/React Native)
     ↓ REST (https://api.eura.style)
+    ↓ Button-activated mic (no wake word, no always-on)
+    ↓ Camera invoked explicitly per request (no continuous capture)
 FastAPI Backend (port 8000)
-    ├── api/routes/        19 route files (HTTP interface)
-    ├── controller/        Intent classification, session state, response formatting
-    ├── methods/           Fashion AI logic (generation, rating, retrieval)
-    ├── services/storage/  PostgreSQL + pgvector (ThreadedConnectionPool)
-    ├── services/llm/      OpenAI client (sync + AsyncOpenAI for controller/API layer)
-    └── services/computer_vision/   FashionCLIP embeddings, FASHN/SegFormer segmentation
+    ├── api/routes/             19 route files (HTTP interface)
+    ├── controller/             Intent classification, session state, response formatting
+    ├── prompts/                Coaching system prompts (eura_coaching_system.py)
+    │                           + fashion_reasoning.py (planned — structured fashion knowledge)
+    ├── services/fashion/       Fashion knowledge layer (in development — center of gravity)
+    ├── services/computer_vision/   Invocation-only vision scoring (gpt-4o on explicit camera invoke)
+    ├── methods/                Fashion AI logic (generation pipeline dormant — see "Dormant files")
+    ├── services/storage/       PostgreSQL + pgvector (ThreadedConnectionPool)
+    └── services/llm/           OpenAI / Gemini clients (sync + async)
 
 Hume EVI Voice (hume/)
     → CLM endpoint wraps MiraController (hume/clm_server.py)
-    → WebSocket sidecar for outfit cards/data (hume/sidecar.py)
-    → Hume handles STT/TTS/VAD as single service (replacing LiveKit + Deepgram + OpenAI TTS + Silero)
+    → Coaching LLM is Gemini 2.5 Flash (not GPT-4o)
+    → WebSocket sidecar for visual artifacts (hume/sidecar.py)
+    → Hume handles STT/TTS/VAD as a single service
 ```
 
-The `livekit/` directory has been removed — voice transport is migrating to Hume EVI (track N11.4 in `EURA_CLAUDE_CODE_PLAN.md`).
+Voice transport runs on Hume EVI. The previous LiveKit + Deepgram STT + OpenAI TTS + Silero VAD stack has been retired; the `livekit/` directory has been removed.
+
+Computer vision is **invocation-only** — there is no continuous CV pipeline, no FashionCLIP embedding loop, no passive capture. The camera turns on for a 2–3 second window when the user explicitly asks ("Eura, look at this" / "rate me"), one follow-up look is allowed, then it's off.
+
+## Roadmap
+Current phase priorities. Where work is happening now:
+
+1. **Phase A — Foundation:** ✅ Shipped (taste identity, phrasing discipline)
+2. **Phase B — Fashion Knowledge:** 🔄 Current priority (`services/fashion/`, `prompts/fashion_reasoning.py`)
+3. **Phase C — Visual Output + Mart v1:** Next
+4. **Phase D — Camera Invocation:** Next (parallel with C; replaces the retired passive-closet-building Phase D)
+5. **Phase E — Proactive Outreach:** Planned
+6. **Phase F — Expand to Women:** Planned (post-validation)
+
+## Key Product Decisions
+Resolved decisions that should shape suggestions and design:
+
+- **Taste-first, not closet-first.** No structured closet of any kind. No uploads, no inventory grid, no per-item catalog records. Wardrobe learning is conversational; Mart purchases are history, not inventory.
+- **Fashion knowledge layer is the product's center of gravity.** Structured as conditional decision trees with exceptions (not prose). Highest build priority.
+- **Explicit camera invocation (Meta Ray-Ban model)**, not continuous capture. Camera off by default; clear UI signal when active.
+- **Button-activated voice**, not wake word. No "Hey Eura," no always-on mic.
+- **A2 positioning:** relationship at the door, discovery inside.
+- **Men-first launch** (under validation via interviews).
+- **Conversational wardrobe learning replaces all closet ingestion.**
+- **Visual artifacts are fire-and-forget** — never block voice on card rendering.
 
 ## Development Commands
 ```bash
@@ -108,15 +151,25 @@ GitHub Actions workflow at `.github/workflows/ci.yml`. Runs on push/PR to `main`
 - **Frontend Type Check**: Node 20, `npx tsc --noEmit`
 
 ## Eura Improvement Principles
-- Instrument before optimizing — add logging before changing thresholds
-- Try a better prompt before a more expensive model (gpt-4o is 15-20× more expensive than mini)
-- Taste Ledger extraction is explicitly conservative — never infer preferences from occasion requests
-- **Dual scoring paths** (TO BE UNIFIED — see N9 in `EURA_CLAUDE_CODE_PLAN.md`):
-  - `methods/generation/scoring.py` → `score_outfits_batch()` (gpt-4o-mini, env-configurable)
-  - `methods/outfit_scorecard.py` → `OutfitScorecard.evaluate_batch()` (gpt-4o, hardcoded)
-  - Toggled by `USE_SCORECARD_GENERATION` flag in `methods/generation/__init__.py`
-  - Changes to one do NOT apply to the other — unify before adding model routing
-- Voice layer changes must ship with session-position verbosity awareness (first outfit = full explanation, subsequent = abbreviated, rapid iteration = minimal)
-- Voice pipeline N-plan tracks (N0.2, N1, N2, N7, N10) now target `hume/` since `livekit/agent.py` was removed
+
+### Product principles
+- **Fashion knowledge is the product** — Eura's coaching must be visibly better than ChatGPT from session one. The difference is conditionals, opinions, and taste-relative application, not generic advice.
+- **No closet, no friction** — Eura learns wardrobe through conversation and patterns, not inventory. Every closet app in the space is failing because users won't populate the closet. Items live as facts in `known_facts` ("user mentioned navy blazer"); Mart purchases are logged as history, not catalog entries.
+- **Eura only looks when invited** — explicit camera invocation (Meta Ray-Ban model), never passive capture. Privacy is a competitive advantage.
+- **Demonstrate taste, don't claim it** — daily outputs must pass the "would a real stylist say this?" test.
+- **Phrasing discipline by evidence level** (two-tier — there are no closet-confirmed items):
+  - Conversational mention → hedged ("you said you have a navy blazer…")
+  - Mart-purchased / unknown owned → higher confidence vs. suggested ("your navy blazer" vs. "try a navy blazer")
+- **Visual artifacts are fire-and-forget** — never block the voice path on card rendering or Mart fetches.
+
+### Engineering principles
+- Instrument before optimizing — add logging before changing thresholds.
+- Try a better prompt before a more expensive model. Coaching runs on Gemini 2.5 Flash; vision scoring on gpt-4o (invocation-only). Don't reach for gpt-4o on the coaching path without a strong reason.
+- Taste Ledger extraction is explicitly conservative — never infer preferences from occasion requests.
+- Voice layer changes must ship with session-position verbosity awareness (first outfit = full explanation, subsequent = abbreviated, rapid iteration = minimal).
+
+### Dormant — do not extend
+- The dual scoring paths (`methods/generation/scoring.py` and `methods/outfit_scorecard.py`) and the blend ratio in `methods/generation/core.py` are behind the generation feature gate and not in active use. Don't unify, tune, or extend them as side work.
+- N-plan tracks targeting `livekit/` are obsolete — that stack has been retired.
 
 Subdirectory CLAUDE.md files provide detailed context for high-complexity areas. Claude Code reads these automatically when working in those directories.
