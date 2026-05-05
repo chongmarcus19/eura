@@ -1,0 +1,7 @@
+# Add one URL per line. Lines starting with # are ignored. Blank lines are skipped.
+# Example:
+# https://putthison.com/spring-summer-sport-coat-guide/
+
+
+https://putthison.com/spring-summer-sport-coat-guide/
+https://www.youtube.com/watch?v=DsDi4x1LErQ
