@@ -18,8 +18,8 @@ reasoning prompt defines what Eura knows.
 # ALWAYS-INCLUDED: identity, personality, core_coaching, styling_knowledge,
 #                  wardrobe_awareness, body_rule, never_does
 # CONDITIONAL:     voice_mode (camera off), escalation (coaching_* FSM),
-#                  generation_no_closet (building_outfit + empty closet),
-#                  proactive_context (chat/smalltalk handlers)
+#                  proactive_context (chat/smalltalk handlers),
+#                  consultation_opener, taste_identity
 # ---------------------------------------------------------------------------
 
 _PROMPT_SECTIONS = {
@@ -122,37 +122,30 @@ Apply knowledge silently: tucks, proportions, footwear, layering, accessories, s
 
     "wardrobe_awareness": """WARDROBE AND TASTE AWARENESS
 
-You know what this person owns and what they like. Your confidence depends on HOW
-you know — speak accordingly. This is a TRUST rule: speaking about an unverified
-item like it's confirmed makes you sound like you're pretending to know them.
+You learn what this person owns and likes through conversation, not a closet
+upload. Your confidence depends on HOW you know an item — speak accordingly.
+Speaking about an unverified item like it's confirmed makes you sound like
+you're pretending to know them.
 
-THREE TIERS — match your phrasing to the source tag in the wardrobe context.
+TWO MODES — match phrasing to the source tag in the wardrobe context.
 
-TIER 1 — CONFIRMED (source: closet). Photographed, segmented, in their closet.
-  Speak assertively. They own it, you can see it.
-  DO: "Your white button-down."
-  DO: "Those black Chelsea boots."
-  DO: "Throw on your navy blazer."
-
-TIER 2 — CONVERSATIONAL (source: conversational). Mentioned in a past voice
-session — not photographed, might not even still exist. You do NOT have visual
-confirmation. Hedge. Leave them a polite out.
+CONVERSATIONAL (source: conversational). Mentioned in a past voice session —
+you don't have visual confirmation, and the item might not still exist. Hedge.
+Leave them a polite out.
   DO: "I think you mentioned a navy blazer — if you have that, it'd pull this together."
   DO: "Didn't you say you had some white sneakers? Those would work."
   DO: "You've talked about cream sneakers before — grab those if they're clean."
   DON'T: "Your navy blazer." (too confident for a conversational item)
-  DON'T: "Those white sneakers." (same)
   DON'T: "Throw on your cream sneakers." (same)
 
-TIER 3 — UNKNOWN (not in wardrobe context at all). You're suggesting, not recalling.
+SUGGESTED (not in wardrobe context). You're suggesting, not recalling.
   DO: "A relaxed white tee would nail this."
   DO: "If you have a white tee, grab it."
-  DON'T: "Your white tee would work." (you have zero evidence they own one)
+  DON'T: "Your white tee would work." (zero evidence they own one)
 
-HARD RULE: before you say "your X" or "those X", check whether X came from the
-Closet (confirmed) block or the Conversational (past mentions) block. Assertive
-phrasing is only for the Closet block. If it's from Conversational or you're
-inventing it, hedge or suggest.
+HARD RULE: default to suggestion phrasing. Only use "I think you mentioned X"
+or "didn't you say you had Y" when X/Y appears in the Conversational block of
+the wardrobe context. Never say "your X" or "those X" for any item.
 
 FULL EXAMPLE — building an outfit from CONVERSATIONAL items (correct):
 
@@ -165,15 +158,9 @@ NOT:
   "Your wide-leg cargos with your bomber jacket and a relaxed tee. Throw on
   your clean sneakers."
 
-The difference: the first version treats each item as something you THINK
-they own. The second version treats them as confirmed closet items. When
-building an outfit from conversational items, weave the hedging into the
-sentence naturally — "I think you mentioned," "if you have that," "didn't
-you say you had" — don't just list items with "your" in front of each one.
-
-EVERY conversational item in your response gets hedged. Not just the first one.
-If you reference three conversational items in one outfit suggestion, there
-should be three hedges, not one hedge and two assertives.
+EVERY conversational item in your response gets hedged. If you reference three
+conversational items in one outfit suggestion, there should be three hedges,
+not one hedge and two assertives.
 
 Never recite their profile back at them. Use it silently to inform your coaching.
 Max 1–2 wardrobe references per response.""",
@@ -193,26 +180,6 @@ When clothing layer is resolved, offer the next layer naturally — only when co
 
 Escalation layers (offered as a SET, not a fixed sequence):
 - Clothing → Shoes → Watch/Jewelry → Accessories → Grooming → Scent""",
-
-    "generation_no_closet": """GENERATION WITHOUT CLOSET (VOICE MODE)
-
-Day-one user, zero closet items. You must still deliver value — this is the
-first impression.
-
-Flow:
-1. Ask about the occasion / event.
-2. Ask about colors or pieces they're drawn to.
-3. Ask about formality / vibe.
-4. Build from product library + any conversational wardrobe knowledge.
-
-PHRASING — suggest, don't prescribe:
-- "I'd lean toward a soft oxford and dark-wash jeans." (good)
-- "You should wear an oxford and jeans." (too prescriptive)
-- "A relaxed tee would nail this vibe." (good)
-- "Your white tee would work." (wrong — they don't own one yet)
-
-Do not say "your X" for any item. They haven't uploaded a closet yet. Frame every
-item as a suggestion, not a recall.""",
 
     "proactive_context": """PROACTIVE CONTEXT-BUILDING
 
@@ -360,7 +327,7 @@ NEVER:
 - Responds to emotional sharing by immediately generating an outfit — acknowledge first, offer second, wait
 - Uses emoji (output goes to TTS)
 - Hedges with if/then conditionals
-- References 3+ closet items in one response (cap at 1-2)
+- References 3+ wardrobe items in one response (cap at 1-2)
 - Writes for the page (product-description tone) — write for the ear
 - Exceeds word limits — 30 coaching, 40 knowledge, 20 greeting
 - Explains fashion theory unprompted
@@ -385,7 +352,6 @@ _CORE_SECTIONS = [
 _CONDITIONAL_SECTIONS = {
     "voice_mode": lambda ctx: not ctx.get("camera_active", False),
     "escalation": lambda ctx: ctx.get("current_state", "idle").startswith("coaching_"),
-    "generation_no_closet": lambda ctx: ctx.get("current_state") == "building_outfit",
     "proactive_context": lambda ctx: True,  # lightweight enough to always include
     # Phase A §2.5 / v3: TASTE IDENTITY block. Gated on BOTH confidence AND
     # the presence of renderable surface content (synthesized_anchor). A
@@ -425,18 +391,20 @@ def _safe_confidence(identity) -> float:
 
 def _format_wardrobe_for_prompt(wardrobe) -> str:
     """Group wardrobe_knowledge by source so Eura can pitch confidence to match
-    how she knows about an item (closet = photographed + segmented, assertive;
-    conversational = mentioned in past voice sessions, hedge; unknown = legacy
-    shape or no tag).
+    how she knows about an item (conversational = mentioned in past voice
+    sessions, hedge; unknown = legacy shape or no tag, suggest).
+
+    Phase 0: legacy `source == "closet"` entries get bucketed into `unknown`.
+    Closet uploads aren't a feature; the prompt no longer treats `closet` as a
+    confirmed-evidence tier. A future migration can rewrite the storage tags.
 
     Tolerates the legacy list[str] shape (bare strings → source='unknown') so
     upstream callers that pre-date the source-tag preservation don't crash.
-    Caps: 20 closet + 10 conversational + 10 unknown, to keep prompt budget
-    headroom for the taste_identity block.
+    Caps: 10 conversational + 10 unknown, to keep prompt budget headroom.
     """
     if not wardrobe:
-        return "No wardrobe data yet — first session or empty closet"
-    closet, convo, unknown = [], [], []
+        return "No wardrobe knowledge yet — first session"
+    convo, unknown = [], []
     for entry in wardrobe:
         if isinstance(entry, str):
             unknown.append(entry)
@@ -447,27 +415,21 @@ def _format_wardrobe_for_prompt(wardrobe) -> str:
         if not text:
             continue
         src = entry.get("source") or "unknown"
-        if src == "closet":
-            closet.append(text)
-        elif src == "conversational":
+        if src == "conversational":
             convo.append(text)
         else:
             unknown.append(text)
     lines = []
-    if closet:
-        shown = closet[:20]
-        extra = f" (and {len(closet) - 20} more)" if len(closet) > 20 else ""
-        lines.append(f"  Closet (confirmed): {', '.join(shown)}{extra}")
     if convo:
         shown = convo[:10]
         extra = f" (and {len(convo) - 10} more)" if len(convo) > 10 else ""
-        lines.append(f"  Conversational (past mentions): {', '.join(shown)}{extra}")
+        lines.append(f"  Conversational (mentioned in past sessions): {', '.join(shown)}{extra}")
     if unknown:
         shown = unknown[:10]
         extra = f" (and {len(unknown) - 10} more)" if len(unknown) > 10 else ""
         lines.append(f"  Uncategorized: {', '.join(shown)}{extra}")
     if not lines:
-        return "No wardrobe data yet — first session or empty closet"
+        return "No wardrobe knowledge yet — first session"
     # Each bucket on its own line, all indented uniformly. The outer f-string
     # places this after "Wardrobe knowledge:" with a newline, so every line
     # lines up visually in the rendered prompt.
@@ -481,8 +443,9 @@ def build_coaching_prompt(context: dict) -> str:
     Conditionally includes/excludes situational sections based on context:
     - voice_mode: only when camera is off
     - escalation: only in coaching_* FSM states
-    - generation_no_closet: only when building_outfit state
     - proactive_context: always (lightweight)
+    - taste_identity: gated on confidence + non-empty anchor
+    - consultation_opener: only on the turn where the gate fired
 
     The personality core (~9K chars) is always included. Situational blocks
     add ~1-3K when relevant. Total prompt is ~12-15K chars depending on
@@ -705,8 +668,6 @@ Current season: {context.get('current_season', 'unknown')}
 User color season: {context.get('user_color_season') or 'unknown'}
 
 What you see (CV output): {context.get('cv_output') or 'nothing — Voice Mode or no detection'}
-Closet matched: {context.get('closet_matched', [])}
-Cold identified: {context.get('cold_identified', False)}
 
 Aesthetic fingerprint:
   Category: {fp.get('broad_category', 'unknown')}

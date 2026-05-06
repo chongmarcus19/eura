@@ -273,17 +273,63 @@ Hard-to-pair items: {orphan_desc}.
     async def _handle_unclear_request(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: Cannot understand what user wants - ABSOLUTE LAST RESORT.
 
-        Two modes:
-        1. Genuinely unclear (garbled speech, fragments): ask to repeat
-        2. Off-topic (cookie recipes, math, non-fashion): deflect warmly
+        Three modes:
+        1. Fashion-adjacent severed intents (Phase 0 — outfit creation, closet
+           management, scheduling): redirect to what Eura can do, not generic
+           deflection. Without this, "create me an outfit" gets "I didn't catch
+           that" — the product sounds broken.
+        2. Off-topic (cookie recipes, math, non-fashion): deflect warmly.
+        3. Genuinely unclear (garbled speech, fragments): ask to repeat.
         Users should NEVER hear silence. Always return something.
         """
         input_lower = user_input.lower().strip()
 
-        # Detect obviously off-topic requests and deflect warmly
+        # Mode 1: Fashion-adjacent severed intents — redirect, don't deflect.
+        outfit_create_re = re.compile(
+            r"\b(create|make|build|put together)\b.*\b(outfit|look|fit)\b"
+            r"|\b(style me|dress me)\b"
+            r"|\b(need|i need|help me with|help me put together|put together)\b.*\b(outfit|look|fit)\b"
+            r"|\bwhat should i wear\b",
+            re.I,
+        )
+        # Closet management — narrow to phrases that explicitly mention closet/wardrobe
+        # OR pair add/remove/delete with closet/wardrobe (not "add to my list" etc.).
+        closet_re = re.compile(
+            r"\b(my\s+)?(closet|wardrobe)\b"
+            r"|\b(add|save)\s+(this|it|that)\s+to\s+(my\s+)?(closet|wardrobe)\b"
+            r"|\b(remove|delete|get rid of)\b.*\b(closet|wardrobe)\b"
+            r"|\bmost versatile\b|\bbest basics\b|\bmy staples\b",
+            re.I,
+        )
+        schedule_re = re.compile(
+            r"\bschedule (this|my|the|it)\b|\bcalendar\b|\bplanned for\b|\bsave (this|it) for\b",
+            re.I,
+        )
+
+        if outfit_create_re.search(input_lower):
+            outfit_redirects = [
+                "I'm not building full outfits yet — show me what you're wearing and I'll coach you through it.",
+                "Outfit-from-scratch isn't my thing right now. Throw on something and I'll help you sharpen it.",
+            ]
+            return {"response": random.choice(outfit_redirects), "data": None}
+
+        if closet_re.search(input_lower):
+            closet_redirects = [
+                "Closet upload isn't a thing for me — just tell me about pieces you have. What's the outfit?",
+                "I don't keep an inventory. Talk to me about what you've got and I'll remember the rest.",
+            ]
+            return {"response": random.choice(closet_redirects), "data": None}
+
+        if schedule_re.search(input_lower):
+            return {
+                "response": "I don't do calendars yet. What are you getting dressed for today?",
+                "data": None,
+            }
+
+        # Mode 2: Off-topic deflection.
         off_topic_signals = [
             "recipe", "math", "code", "programming", "homework",
-            "weather forecast", "news", "stocks", "sports score",
+            "news", "stocks", "sports score",
             "translate", "calculate", "write me a",
         ]
         if any(sig in input_lower for sig in off_topic_signals):
@@ -294,7 +340,7 @@ Hard-to-pair items: {orphan_desc}.
             ]
             return {"response": random.choice(deflections), "data": None}
 
-        # Genuinely unclear — ask to rephrase, stay warm
+        # Mode 3: Genuinely unclear — ask to rephrase, stay warm.
         responses = [
             "I didn't quite catch that — what are you working on?",
             "Say that again for me? I want to make sure I get it right.",
@@ -477,6 +523,124 @@ Hard-to-pair items: {orphan_desc}.
             response_text = fallback
 
         return {"response": response_text, "data": {"research": research}}
+
+    async def _handle_weather_check(self, params: dict, user_input: str, context: dict) -> dict:
+        """Handle: User asks about weather for outfit planning.
+
+        Pulls Tomorrow.io conditions via research_service.get_weather() and narrates
+        through Eura's coaching voice. Returns one concrete layer/fabric direction
+        plus a short follow-up question about plans.
+
+        Location resolution chain (voice-first, asking is the LAST resort):
+          1. params (LLM-extracted)
+          2. user_input post-preposition parse ("in <Place>", "at <Place>")
+          3. tier1 known_facts (location / city / home_city)
+          4. ask
+        """
+        from controller.eura_persona import get_system_prompt
+        from services.research.research_service import get_weather
+
+        location = await self._resolve_weather_location(params, user_input)
+        if not location:
+            return {
+                "response": "Where are you? I'll pull the conditions and read the right layer for you.",
+                "data": None,
+            }
+
+        research = await get_weather(location)
+        if not isinstance(research, dict) or research.get("error"):
+            logger.warning(f"weather_check research failed for '{location}': {research}")
+            return {
+                "response": "Weather isn't loading right now — what's it feel like out there?",
+                "data": None,
+            }
+
+        coaching_ctx = await self._build_coaching_context(user_input)
+        system_msg = get_system_prompt(
+            "general_chat",
+            self.modality,
+            user_context_block=self._get_taste_context_block(),
+            coaching_context=coaching_ctx,
+        )
+
+        user_msg = (
+            f'The user asked about the weather in {location}. Conditions:\n'
+            f"- {research.get('temperature_f', '?')}°F (feels like {research.get('feels_like_f', '?')}°F)\n"
+            f"- {research.get('description', 'unknown')}\n"
+            f"- {research.get('outfit_context', '')}\n\n"
+            f'User\'s exact phrasing: "{user_input[:400]}"\n\n'
+            "Translate this into ONE concrete outfit direction — name the layer/fabric "
+            "they should target, call out anything to avoid (e.g. light fabric in rain), "
+            "and end with ONE short question about their plans. 2–3 sentences."
+        )
+
+        try:
+            result = await self.persona_llm.analyze_with_text_async(
+                prompt=user_msg,
+                max_tokens=180,
+                temperature=0.7,
+                system_message=system_msg,
+            )
+            if isinstance(result, dict):
+                response_text = result.get("response", str(result))
+            else:
+                response_text = str(result)
+            response_text = response_text.strip().strip('"')
+        except Exception as e:
+            logger.warning(f"weather_check narration failed: {e}")
+            outfit_ctx = research.get("outfit_context", "")
+            response_text = (
+                f"{research.get('description', 'Conditions in')} {location} — {outfit_ctx}. "
+                "What are you getting dressed for?"
+            )
+
+        return {"response": response_text, "data": {"weather": research, "location": location}}
+
+    # Words that look like locations after a preposition but aren't.
+    # Voice STT regularly emits "is it cold outside" / "for today" — feeding
+    # these to Tomorrow.io returns garbage. Treat as "no location".
+    _WEATHER_LOC_STOPWORDS = {
+        "outside", "out", "today", "tomorrow", "tonight", "now", "later",
+        "here", "home", "work", "all", "him", "her", "me", "us", "them",
+        "real", "sure", "now", "real",
+    }
+
+    async def _resolve_weather_location(self, params: dict, user_input: str) -> str:
+        """Best-effort location resolution. Returns empty string if all paths fail.
+
+        Order: params → input parse → known_facts → empty (caller asks).
+        Only `params.get("location")` is consulted from the LLM-extracted dict;
+        `params.get("weather")` is the weather *descriptor* (rainy/cold) per the
+        classifier prompt and would feed garbage to Tomorrow.io if used as a
+        location.
+        """
+        candidate = (params.get("location") or "").strip()
+        if candidate and candidate.lower() not in self._WEATHER_LOC_STOPWORDS:
+            return candidate
+
+        # Match prepositions case-insensitively (voice STT often lowercase).
+        # Capture up to 3 words; reject pure stopword matches downstream.
+        m = re.search(
+            r"\b(?:in|at|for)\s+([a-zA-Z][a-zA-Z\-']*(?:\s+[a-zA-Z][a-zA-Z\-']*){0,2})\b",
+            user_input,
+            re.IGNORECASE,
+        )
+        if m:
+            captured = m.group(1).strip()
+            # Reject if every captured word is a stopword (e.g. "for today").
+            words = captured.lower().split()
+            if words and not all(w in self._WEATHER_LOC_STOPWORDS for w in words):
+                return captured
+
+        await self._ensure_tier1_loaded()
+        tier1 = getattr(self, "_tier1_memory", None) or {}
+        known_facts = tier1.get("known_facts") or {}
+        for key in ("location", "city", "home_city"):
+            val = known_facts.get(key)
+            if val:
+                return str(val).strip()
+
+        return ""
 
     async def _handle_venue_dress_code(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: 'what should I wear to Carbone', 'dress code at Zuma Miami'.

@@ -16,9 +16,7 @@ INTENT_STATE_MAP = {
     "find_complementary": EuraState.COACHING_CLOTHING,
     "check_compatibility": EuraState.COACHING_CLOTHING,
     "fashion_question": EuraState.COACHING_CLOTHING,
-    "generate_outfit": EuraState.BUILDING_OUTFIT,
-    "refine_outfit": EuraState.BUILDING_OUTFIT,
-    # New intents (added to classifier in Phase 1D)
+    # Escalation layer
     # coaching_read intentionally omitted — analyze_outfit already covers those patterns
     "accessory_question": EuraState.COACHING_ACCESSORIES,
     "scent_question": EuraState.COACHING_ACCESSORIES,
@@ -29,12 +27,11 @@ INTENT_STATE_MAP = {
     "research_request": EuraState.RESEARCHING,
     "weather_check": EuraState.RESEARCHING,
     "celebrity_style": EuraState.RESEARCHING,
+    "venue_dress_code": EuraState.RESEARCHING,
     "sleep_request": EuraState.SLEEP,
     "session_end": EuraState.ENDED,
     # Unmapped intents (no state change, execute within current state):
-    # general_chat, small_talk, add_to_closet, remove_from_closet,
-    # get_item_info, show_closet, wardrobe_analytics, schedule_outfit,
-    # check_schedule, select_previous, reject_item
+    # general_chat, small_talk
 }
 
 # Intents that never need gpt-4o — mini handles them directly.

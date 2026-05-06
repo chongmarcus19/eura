@@ -1,7 +1,9 @@
 # Backend Services — Storage (PostgreSQL + pgvector)
-<!-- Last verified: 2026-04-15 -->
+<!-- Last verified: 2026-05-05 -->
 
-The single source of truth for everything Eura persists: users, closet items (with FashionCLIP embeddings), outfits, conversational entries, raw session logs, taste ledger, outcome logs. Every other module reads/writes via this layer.
+The single source of truth for everything Eura persists: users, conversational entries, raw session logs, distilled sessions, taste ledger, outcome logs, product library. Every other module reads/writes via this layer.
+
+**Phase 0 (May 2026)** severed routing into the closet-management pipeline. The `closet_items` table remains in the schema and historical rows are still readable, but no live handler writes new rows. Treat the table as legacy and don't extend it.
 
 ## Layout
 ```
@@ -18,7 +20,7 @@ Migrations live in `backend/migrations/*.sql` and run on startup via `api/main.p
 | Table | Purpose | Notes |
 |---|---|---|
 | `users` | accounts, gender_preference, style_dna JSONB | UUID PK |
-| `closet_items` | camera-confirmed items | `image_embedding vector(512)` (FashionCLIP), `semantic_data JSONB`, `lifecycle_state` |
+| `closet_items` | LEGACY — camera-confirmed items from the dormant closet pipeline | `image_embedding vector(512)` (FashionCLIP), `semantic_data JSONB`, `lifecycle_state`. Do not extend; reads still work for historical data |
 | `conversational_entries` | wardrobe knowledge from conversation ("I have a navy blazer") | append-only, no photo |
 | `raw_session_logs` | every turn of every session | future training data, never queried at runtime |
 | `distilled_sessions` | Haiku summaries | feeds Tier 1/Tier 2 memory |
@@ -63,7 +65,7 @@ Railway kills idle connections at 120-300s, so keepalive params are set in the p
 - [ ] Vector indexes use `lists = 100` — fine up to ~100K items; tune later.
 
 ## Eura context
-- **Wardrobe knowledge vs closet entries**: `conversational_entries` are fuzzy ("grey boots"); `closet_items` are camera-confirmed with embeddings. Both inform Eura's coaching. Don't conflate them.
+- **Wardrobe knowledge** lives in `conversational_entries` and `known_facts` (in the distilled-session pipeline). `closet_items` is legacy — Eura no longer treats it as a confirmed-evidence tier in the coaching prompt (Phase 0). New wardrobe knowledge enters via conversation, not upload.
 - **Outcome logging is the highest-signal taste data.** Treat `outfit_outcomes` like sacred — never delete, never silently overwrite.
 - The `style_dna` JSONB on `users` is editable by user during onboarding only. Post-onboarding, drift detection updates it via session distillation.
 
