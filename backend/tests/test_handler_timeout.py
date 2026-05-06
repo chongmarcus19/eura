@@ -21,27 +21,22 @@ class TestHandlerTimeouts:
     """Tests for the per-handler timeout mechanism."""
 
     def test_all_handlers_have_timeouts(self):
-        """Every handler in the dispatch map should have an explicit timeout."""
+        """Every Phase-0 kept handler in the dispatch map should have an explicit timeout."""
         expected_handlers = {
-            "generate_outfit",
-            "refine_outfit",
-            "select_previous",
-            "reject_item",
             "rate_outfit",
             "analyze_outfit",
             "find_complementary",
             "check_compatibility",
             "suggest_improvements",
-            "add_to_closet",
-            "remove_from_closet",
-            "get_item_info",
-            "show_closet",
-            "wardrobe_analytics",
             "general_chat",
             "small_talk",
             "fashion_question",
-            "schedule_outfit",
-            "check_schedule",
+            "accessory_question",
+            "scent_question",
+            "grooming_question",
+            "celebrity_style",
+            "venue_dress_code",
+            "weather_check",
         }
         for handler in expected_handlers:
             assert handler in _HANDLER_TIMEOUTS, f"Missing timeout for handler: {handler}"
@@ -51,6 +46,7 @@ class TestHandlerTimeouts:
         for intent, timeout in _HANDLER_TIMEOUTS.items():
             assert 1 <= timeout <= 60, f"Unreasonable timeout for {intent}: {timeout}s"
 
+    @pytest.mark.skip(reason="Phase 0 — generate_outfit removed; rewrite when generation returns")
     def test_generation_has_highest_timeout(self):
         """Generation and refine are the slowest handlers — should get the most time."""
         gen = _HANDLER_TIMEOUTS["generate_outfit"]

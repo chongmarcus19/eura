@@ -1,7 +1,9 @@
 # Eura Backend
-<!-- Last verified: 2026-04-15 -->
+<!-- Last verified: 2026-05-05 -->
 
-FastAPI backend for Eura, the GRWM voice-first AI stylist. The product is **Eura**; the codebase still uses "mira" in many file/class names (e.g. `MiraController`) — keep filenames as-is, but write user-facing strings as Eura.
+FastAPI backend for Eura, the voice-first, taste-first AI style coach. The product is **Eura**; the codebase still uses "mira" in many file/class names (e.g. `MiraController`) — keep filenames as-is, but write user-facing strings as Eura.
+
+**Phase 0 (May 2026)** severed routing for closet management, outfit generation, and scheduling. The handler files (`closet_handlers.py`, `generation_handlers.py`, `scheduling_handlers.py`) and `methods/generation/` remain on disk and stay in `MiraController`'s mixin inheritance to keep dormant cross-handler call sites resolvable, but no user phrase routes to them. `_handle_unclear_request` redirects fashion-adjacent phrases ("create me an outfit", "show my closet", "schedule this") to coaching mode rather than generic deflection.
 
 ## Running
 ```bash
@@ -71,19 +73,21 @@ def some_method(...) -> dict:
 
 ## Key Rules
 - Prompt templates live in `methods/prompts/*.txt` and `services/llm/prompts/*.txt` — prefer editing prompts over code
-- `methods/generation/` (8 modules + `__init__`, ~6,060 lines) and `controller/handlers/` (6 mixins + `__init__`, ~2,638 lines) are the largest critical surfaces. `controller/mira_controller.py` itself is a thin 392-line router.
+- `controller/handlers/` (6 mixins + `__init__`, ~2,638 lines) is the largest live surface. `controller/mira_controller.py` is a thin orchestration router.
+- `methods/generation/` and the closet/scheduling handlers are routing-severed Phase 0 — files stay, no live entry points. Do not extend.
 - Tests in `tests/` use real DB (no test database) — be careful with test data
 - Test imports: `sys.path.insert(0, str(Path(__file__).parent.parent))`
 
 ## File Risk Levels
-**CRITICAL** (breaks multiple systems): `api/main.py`, `api/routes/closet.py`, `api/routes/outfits.py`, `controller/mira_controller.py`, `controller/handlers/`, `methods/generation/`, `services/storage/closet_db.py`
+**CRITICAL** (breaks multiple systems): `api/main.py`, `controller/mira_controller.py`, `controller/handlers/chat_handlers.py`, `controller/handlers/rating_handlers.py`, `controller/handlers/selection_handlers.py`, `controller/image_processing.py`, `services/storage/closet_db.py`, `prompts/eura_coaching_system.py`
 **MODERATE** (affects direct dependents): `api/auth.py`, `api/routes/conversation.py`, `controller/intent_classifier.py`, `methods/rating.py`, `services/llm/openai_client.py`
 **SAFE** (isolated changes): `api/schemas.py`, `methods/prompts/`, `controller/response_formatter.py`
+**ROUTING-SEVERED Phase 0** (do not extend): `controller/handlers/closet_handlers.py`, `controller/handlers/generation_handlers.py`, `controller/handlers/scheduling_handlers.py`, `methods/generation/`
 
 ## Eura-specific Context
-- Outfit generation is a **tool Eura uses during coaching**, not the product itself. The coaching conversation is the differentiator; the relationship loop is the moat.
-- DJ mode (voice/text, no camera) is the default session state — camera is opt-in. CV pipeline only fires when `camera_active=True`.
-- Closet builds **passively** from sessions. Don't treat closet upload as a prerequisite to anything.
+- **Taste-first, not closet-first.** No closet upload, no inventory grid. Eura learns wardrobe through conversation. Items live as facts in `known_facts` and `wardrobe_knowledge` (source: conversational), not as catalog records.
+- Voice-first by default. Camera is invocation-only — turns on when the user explicitly asks ("rate me", "look at this"), CV pipeline only fires when `camera_active=True`.
+- The fashion knowledge layer (`services/fashion/`, planned) is the product's center of gravity — stylist-level conditional reasoning that makes Eura visibly better than ChatGPT.
 - The `MiraController.process_user_request()` signature is the contract `hume/clm_server.py` depends on — adding optional kwargs is safe; changing existing params is not.
 
 For detailed patterns in each subsystem, see the `CLAUDE.md` in each subdirectory.

@@ -362,13 +362,12 @@ class TestNewIntents:
 
 
 class TestRequires4o:
+    @pytest.mark.skip(reason="Phase 0 — generate_outfit regex severed; requires_4o still True for kept intents")
     def test_general_chat_does_not_require_4o(self):
         from controller.intent_classifier import _try_regex_fast_path
 
-        # general_chat goes through classify_chat_type, not regex.
-        # Test via regex for an intent that IS in MINI_ONLY_INTENTS:
-        # small_talk doesn't have a regex, so test a mapped one.
-        # Instead, test that generate_outfit DOES require 4o:
+        # generate_outfit was used as a stand-in for "regex match that requires_4o".
+        # Use a kept intent (analyze_outfit) once the test is rewritten.
         result = _try_regex_fast_path("build me an outfit")
         assert result is not None
         assert result[0]["requires_4o"] is True
@@ -380,6 +379,7 @@ class TestRequires4o:
         assert result is not None
         assert result[0]["requires_4o"] is True
 
+    @pytest.mark.skip(reason="Phase 0 — show_closet routing severed (closet management retired)")
     def test_show_closet_requires_4o(self):
         """show_closet is not in MINI_ONLY_INTENTS, so requires_4o should be True."""
         from controller.intent_classifier import _try_regex_fast_path

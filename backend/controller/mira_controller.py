@@ -70,31 +70,21 @@ def _safe_confidence(identity) -> float:
 # Per-handler execution timeouts (seconds).
 # Prevents a single hung handler from consuming the full 90s global timeout.
 _HANDLER_TIMEOUTS = {
-    "generate_outfit": 45,
-    "refine_outfit": 45,
-    "select_previous": 10,
-    "reject_item": 15,
     "rate_outfit": 20,
     "analyze_outfit": 20,
     "find_complementary": 20,
     "check_compatibility": 15,
     "suggest_improvements": 15,
-    "add_to_closet": 15,
-    "remove_from_closet": 10,
-    "get_item_info": 10,
-    "show_closet": 10,
-    "wardrobe_analytics": 15,
     "fashion_question": 10,
     "general_chat": 10,
     "small_talk": 10,
-    "schedule_outfit": 10,
-    "check_schedule": 10,
     "accessory_question": 10,
     "scent_question": 10,
     "grooming_question": 10,
     # Research intents — include external API + narration latency
     "celebrity_style": 20,
     "venue_dress_code": 20,
+    "weather_check": 20,
 }  # Default for unlisted handlers (e.g. _handle_unclear_request): 15s
 
 
@@ -543,18 +533,25 @@ class MiraController(
                         # a stale state like BUILDING_OUTFIT during casual conversation.
                         self.fsm.transition(EuraState.IDLE)
 
-                # Handle clarification responses specially
+                # Phase 0: clarification_response was the bridge into outfit generation,
+                # which is no longer routed. A stale `pending_clarification` on a
+                # session that pre-dated the deploy could otherwise reach
+                # `_handle_outfit_generation` and produce an outfit. Fall through
+                # to unclear so the user gets the fashion-aware redirect instead.
                 if intents and intents[0]["intent"] == "clarification_response":
-                    # Route to outfit generation which handles clarification
-                    result = await self._handle_outfit_generation(
-                        params=intents[0].get("params", {}), user_input=user_input, context={}
+                    logger.warning(
+                        "Phase 0: clarification_response severed — falling through to unclear "
+                        "(stale pending_clarification on session)"
                     )
-                    self.state.add_to_history(user_input, result["response"], ["clarification_response"])
-
-                    # Return full result with data if requested (for images)
+                    self.state.pending_clarification = None
+                    response = await self._handle_unclear_request({}, user_input, {})
+                    # Log under "unclear" — the user-visible behavior is now an
+                    # unclear/redirect response, and downstream signal extraction
+                    # should not treat this as a clarification flow.
+                    self.state.add_to_history(user_input, response["response"], ["unclear"])
                     if return_full_result:
-                        return result
-                    return result["response"]
+                        return response
+                    return response["response"]
 
                 # Handle unclear requests
                 if not intents or intents[0]["intent"] == "unclear":
@@ -1114,23 +1111,12 @@ class MiraController(
         handlers = {
             "analyze_outfit": self._handle_outfit_analysis,
             "rate_outfit": self._handle_outfit_rating,
-            "generate_outfit": self._handle_outfit_generation,
-            "refine_outfit": self._handle_refine_outfit,
-            "select_previous": self._handle_select_previous,
-            "reject_item": self._handle_reject_item,
             "suggest_improvements": self._handle_improvement_suggestions,
             "find_complementary": self._handle_complementary_search,
             "check_compatibility": self._handle_check_compatibility,
-            "add_to_closet": self._handle_closet_addition,
-            "remove_from_closet": self._handle_closet_removal,
-            "get_item_info": self._handle_item_info_request,
-            "show_closet": self._handle_show_closet,
-            "wardrobe_analytics": self._handle_wardrobe_analytics,
             "general_chat": self._handle_general_chat,
             "small_talk": self._handle_small_talk,
             "fashion_question": self._handle_fashion_question,
-            "schedule_outfit": self._handle_schedule_outfit,
-            "check_schedule": self._handle_check_schedule,
             # Escalation layer intents — reuse existing handlers
             "accessory_question": self._handle_fashion_question,
             "scent_question": self._handle_fashion_question,
@@ -1138,6 +1124,7 @@ class MiraController(
             # Research intents — call external APIs, narrate through coaching voice
             "celebrity_style": self._handle_celebrity_style,
             "venue_dress_code": self._handle_venue_dress_code,
+            "weather_check": self._handle_weather_check,
         }
 
         handler = handlers.get(intent, self._handle_unclear_request)

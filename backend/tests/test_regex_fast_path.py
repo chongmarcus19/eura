@@ -16,6 +16,7 @@ from controller.intent_classifier import _try_regex_fast_path
 class TestRegexFastPathPositives:
     """True positives — these should match."""
 
+    @pytest.mark.skip(reason="Phase 0 — generate_outfit routing severed; returns to taxonomy in a future phase")
     @pytest.mark.parametrize(
         "text,expected",
         [
@@ -48,6 +49,7 @@ class TestRegexFastPathPositives:
         assert result is not None
         assert result[0]["intent"] == expected
 
+    @pytest.mark.skip(reason="Phase 0 — show_closet routing severed (closet management retired)")
     @pytest.mark.parametrize(
         "text,expected",
         [
@@ -77,6 +79,7 @@ class TestRegexFastPathPositives:
         assert result is not None
         assert result[0]["intent"] == expected
 
+    @pytest.mark.skip(reason="Phase 0 — add_to_closet routing severed (closet management retired)")
     @pytest.mark.parametrize(
         "text,expected",
         [
@@ -111,6 +114,7 @@ class TestRegexFastPathNegatives:
         result = _try_regex_fast_path(text)
         assert result is None
 
+    @pytest.mark.skip(reason="Phase 0 — reject_item and wardrobe_analytics routing severed")
     @pytest.mark.parametrize(
         "text,expected_intent",
         [
@@ -134,11 +138,14 @@ class TestRegexFastPathFlowBypass:
         assert result is None
 
     def test_idle_flow_allows_regex(self):
-        result = _try_regex_fast_path("make me an outfit", current_flow="idle")
+        # Phase 0: "make me an outfit" no longer matches any regex (generate_outfit removed).
+        # Use a kept intent's pattern instead.
+        result = _try_regex_fast_path("rate my outfit", current_flow="idle")
         assert result is not None
 
     def test_no_flow_allows_regex(self):
-        result = _try_regex_fast_path("make me an outfit", current_flow=None)
+        # Phase 0: same as above — use a kept intent.
+        result = _try_regex_fast_path("rate my outfit", current_flow=None)
         assert result is not None
 
 
