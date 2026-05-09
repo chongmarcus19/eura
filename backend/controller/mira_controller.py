@@ -227,35 +227,48 @@ class MiraController(
     @property
     def persona_llm(self):
         """Lazily-built PersonaClient for 'persona_response' (chat/smalltalk/
-        fashion knowledge). Falls back to self.llm_client on init failure so
-        handlers never crash if the persona provider is misconfigured."""
-        if self._persona_llm is None:
-            try:
-                from services.llm.persona_client import PersonaClient
+        fashion knowledge).
 
-                self._persona_llm = PersonaClient("persona_response")
-            except Exception as e:
-                logger.warning(
-                    f"PersonaClient[persona_response] init failed, falling back to OpenAIClient: {e}"
-                )
-                self._persona_llm = self.llm_client
+        Fallback policy: when the route's provider is openai-compatible
+        (openai/mistral/google), init failure falls back to self.llm_client
+        so handlers don't crash on a recoverable misconfig. When the route
+        is anthropic, init failure RAISES — silent demotion to OpenAI would
+        erase the model-specific behaviors (S09d honesty, opener discipline,
+        prompt caching) that the route was switched to anthropic for."""
+        if self._persona_llm is None:
+            self._persona_llm = self._build_persona_client("persona_response")
         return self._persona_llm
 
     @property
     def coaching_read_llm(self):
         """Lazily-built PersonaClient for 'coaching_read' (outfit narration).
-        Same fallback behavior as persona_llm."""
+        Same fallback policy as persona_llm — anthropic route fails fast,
+        openai-compat falls back to self.llm_client."""
         if self._coaching_read_llm is None:
-            try:
-                from services.llm.persona_client import PersonaClient
-
-                self._coaching_read_llm = PersonaClient("coaching_read")
-            except Exception as e:
-                logger.warning(
-                    f"PersonaClient[coaching_read] init failed, falling back to OpenAIClient: {e}"
-                )
-                self._coaching_read_llm = self.llm_client
+            self._coaching_read_llm = self._build_persona_client("coaching_read")
         return self._coaching_read_llm
+
+    def _build_persona_client(self, task: str):
+        """Instantiate PersonaClient for `task`, with provider-specific
+        fallback policy. Raises on anthropic init failure (silent demotion
+        to OpenAI hides Haiku-specific behavior wins). For openai-compatible
+        providers, logs and falls back to self.llm_client."""
+        from services.llm.model_router import get_route
+        from services.llm.persona_client import PersonaClient
+
+        provider = get_route(task)["provider"]
+        try:
+            return PersonaClient(task)
+        except Exception as e:
+            if provider == "anthropic":
+                logger.error(
+                    f"PersonaClient[{task}] init failed on anthropic route: {e}. "
+                    f"Failing fast — silent fallback to OpenAI would erase the "
+                    f"model-specific behaviors this route depends on."
+                )
+                raise
+            logger.warning(f"PersonaClient[{task}] init failed, falling back to OpenAIClient: {e}")
+            return self.llm_client
 
     def set_camera(self, active: bool):
         """Updates camera state on FSM (the single source of truth).

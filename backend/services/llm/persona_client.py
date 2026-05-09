@@ -144,12 +144,19 @@ class PersonaClient:
             }
             if system_message is not None:
                 kwargs["system"] = self._anthropic_system_blocks(system_message)
-            # response_format is OpenAI-only. The few callers that use
-            # response_format={"type": "json_object"} go through OpenAIClient,
-            # not PersonaClient — coaching tasks don't need it. We log if it
-            # appears so unexpected use surfaces.
+            # response_format is OpenAI-specific (e.g. {"type": "json_object"}).
+            # Anthropic has no 1:1 equivalent on this client, so silently
+            # falling through to plaintext parsing breaks the "drop-in
+            # replacement" contract for any caller that depended on
+            # structured-output guarantees. Fail loudly instead.
             if response_format:
-                logger.warning(f"PersonaClient[{self.task}] response_format ignored on anthropic provider")
+                raise NotImplementedError(
+                    f"PersonaClient[{self.task}]: response_format is not supported on the "
+                    f"anthropic provider (response_format={response_format!r}). Coaching "
+                    f"tasks don't use it; if a JSON-output caller is being routed here, "
+                    f"either move that task to OpenAIClient or implement an Anthropic "
+                    f"JSON-mode equivalent in this client."
+                )
             try:
                 response = await self._client.messages.create(**kwargs)
             except Exception as e:
