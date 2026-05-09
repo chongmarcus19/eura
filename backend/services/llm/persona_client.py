@@ -7,15 +7,26 @@ handlers can swap `self.llm_client.analyze_with_text_async` → `self.persona_ll
 without touching call-site shapes.
 
 Supported providers:
-  - openai    (default)
-  - mistral   (OpenAI-compatible endpoint)
-  - google    (Gemini OpenAI-compat endpoint, thinking disabled by default)
+  - openai     (default)
+  - mistral    (OpenAI-compatible endpoint)
+  - google     (Gemini OpenAI-compat endpoint, thinking disabled by default)
+  - anthropic  (native SDK, ephemeral prompt-cache on system prompt prefix)
 
 Thinking-token handling for Gemini:
   Gemini 2.5 models burn 200-500 "thinking" tokens before emitting visible
   output — both latency and cost tax. This client injects
   `thinking_config.thinking_budget=0` on every Gemini request so max_tokens
   maps 1:1 to visible output.
+
+Prompt caching for Anthropic:
+  The coaching system prompt is ~16-22K characters. The stable prefix (the
+  personality core, conditional sections, taste identity) is identical across
+  turns within a session; only the SESSION CONTEXT block at the bottom varies
+  per turn (transcript, items_mentioned_this_session, etc.). PersonaClient
+  splits the system prompt at the "SESSION CONTEXT" boundary and applies
+  cache_control: ephemeral to the stable prefix block. Turn 1 pays 1.25x input
+  on the prefix (cache write); turns 2+ pay 0.10x on cache reads. ~75% input
+  cost reduction across a 10-turn session.
 """
 
 from __future__ import annotations
@@ -32,6 +43,11 @@ from services.llm.model_router import PROVIDERS, get_route
 logger = logging.getLogger(__name__)
 
 _REQUEST_TIMEOUT = 30.0
+
+# Marker that separates the stable system-prompt prefix from the per-turn
+# SESSION CONTEXT block in build_coaching_prompt(). Used by the Anthropic
+# branch to split the system prompt for prefix caching.
+_SESSION_CONTEXT_MARKER = "\n\n---\n\nSESSION CONTEXT"
 
 
 class PersonaClient:
@@ -53,23 +69,25 @@ class PersonaClient:
         self.model = route["model"]
 
         provider_cfg = PROVIDERS[self.provider]
-        if not provider_cfg["openai_compatible"]:
-            raise NotImplementedError(
-                f"PersonaClient only supports OpenAI-compatible providers. "
-                f"Got {self.provider} for task={task}."
-            )
-
         api_key = os.getenv(provider_cfg["api_key_env"])
         if not api_key:
-            raise ValueError(
-                f"Missing {provider_cfg['api_key_env']} for provider={self.provider} task={task}"
+            raise ValueError(f"Missing {provider_cfg['api_key_env']} for provider={self.provider} task={task}")
+
+        if self.provider == "anthropic":
+            from anthropic import AsyncAnthropic  # lazy import — keeps module loadable when SDK absent
+
+            self._client = AsyncAnthropic(api_key=api_key, timeout=_REQUEST_TIMEOUT)
+        elif provider_cfg["openai_compatible"]:
+            kwargs: dict[str, Any] = {"api_key": api_key, "timeout": _REQUEST_TIMEOUT}
+            if provider_cfg["base_url"]:
+                kwargs["base_url"] = provider_cfg["base_url"]
+            self._client = AsyncOpenAI(**kwargs)
+        else:
+            raise NotImplementedError(
+                f"PersonaClient does not support provider={self.provider} for task={task}. "
+                f"Add a branch in __init__ + analyze_with_text_async."
             )
 
-        kwargs: dict[str, Any] = {"api_key": api_key, "timeout": _REQUEST_TIMEOUT}
-        if provider_cfg["base_url"]:
-            kwargs["base_url"] = provider_cfg["base_url"]
-
-        self._client = AsyncOpenAI(**kwargs)
         logger.info(f"PersonaClient[{task}] → {self.provider}:{self.model}")
 
     def _gemini_extra_body(self) -> dict | None:
@@ -77,6 +95,31 @@ class PersonaClient:
         if self.provider != "google":
             return None
         return {"extra_body": {"google": {"thinking_config": {"thinking_budget": 0}}}}
+
+    @staticmethod
+    def _anthropic_system_blocks(system_message: str) -> list[dict]:
+        """Split the system prompt into a cached prefix + per-turn suffix.
+
+        build_coaching_prompt() concatenates the stable personality content
+        and a per-turn SESSION CONTEXT block separated by the marker
+        "\\n\\n---\\n\\nSESSION CONTEXT". Splitting there lets us mark only
+        the stable prefix as cacheable — the per-turn suffix changes every
+        turn (transcript, items_mentioned_this_session, etc.) and would
+        invalidate the cache if included in the cached block.
+
+        Falls back to caching the whole prompt if the marker isn't present
+        (caller used a non-coaching system prompt; cache hits are unlikely
+        but we don't lose the no-cache baseline).
+        """
+        if _SESSION_CONTEXT_MARKER in system_message:
+            stable, volatile = system_message.split(_SESSION_CONTEXT_MARKER, 1)
+            return [
+                {"type": "text", "text": stable, "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": _SESSION_CONTEXT_MARKER + volatile},
+            ]
+        return [
+            {"type": "text", "text": system_message, "cache_control": {"type": "ephemeral"}},
+        ]
 
     async def analyze_with_text_async(
         self,
@@ -87,13 +130,63 @@ class PersonaClient:
         model: str | None = None,
         response_format: dict | None = None,
     ) -> dict:
-        """Drop-in replacement for OpenAIClient.analyze_with_text_async."""
+        """Drop-in replacement for OpenAIClient.analyze_with_text_async.
+
+        Returns dict with `response` (text or parsed JSON keys), `_finish_reason`,
+        and (Anthropic only) cache usage telemetry under `_cache`.
+        """
+        if self.provider == "anthropic":
+            kwargs: dict[str, Any] = {
+                "model": model or self.model,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+            if system_message is not None:
+                kwargs["system"] = self._anthropic_system_blocks(system_message)
+            # response_format is OpenAI-only. The few callers that use
+            # response_format={"type": "json_object"} go through OpenAIClient,
+            # not PersonaClient — coaching tasks don't need it. We log if it
+            # appears so unexpected use surfaces.
+            if response_format:
+                logger.warning(f"PersonaClient[{self.task}] response_format ignored on anthropic provider")
+            try:
+                response = await self._client.messages.create(**kwargs)
+            except Exception as e:
+                logger.error(f"PersonaClient[{self.task}] call failed: {type(e).__name__}: {e}")
+                raise
+
+            finish_reason = response.stop_reason
+            if finish_reason == "max_tokens":
+                logger.warning(
+                    f"PersonaClient[{self.task}] response truncated (stop=max_tokens). "
+                    f"Consider raising max_tokens (current={max_tokens})."
+                )
+            # Anthropic returns content as a list of typed blocks (text, tool_use, ...).
+            # Coaching only emits text blocks; concatenate any present.
+            content = "".join(getattr(b, "text", "") or "" for b in response.content)
+
+            usage = getattr(response, "usage", None)
+            cache_info = (
+                {
+                    "cache_read": getattr(usage, "cache_read_input_tokens", 0) or 0,
+                    "cache_write": getattr(usage, "cache_creation_input_tokens", 0) or 0,
+                    "input": getattr(usage, "input_tokens", 0) or 0,
+                    "output": getattr(usage, "output_tokens", 0) or 0,
+                }
+                if usage
+                else None
+            )
+
+            return self._parse_text_or_json(content, finish_reason, cache_info)
+
+        # OpenAI-compatible path (openai, mistral, google)
         messages = []
         if system_message is not None:
             messages.append({"role": "system", "content": system_message})
         messages.append({"role": "user", "content": prompt})
 
-        kwargs: dict[str, Any] = {
+        kwargs = {
             "model": model or self.model,
             "messages": messages,
             "max_tokens": max_tokens,
@@ -120,9 +213,21 @@ class PersonaClient:
             )
         content = response.choices[0].message.content or ""
 
-        # Match OpenAIClient._parse_json_response: return parsed JSON if the
-        # content is JSON (handlers using response_format=json_object rely on
-        # this), otherwise return {"response": content}.
+        return self._parse_text_or_json(content, finish_reason, cache_info=None)
+
+    @staticmethod
+    def _parse_text_or_json(
+        content: str,
+        finish_reason: str | None,
+        cache_info: dict | None = None,
+    ) -> dict:
+        """Match OpenAIClient._parse_json_response shape across providers.
+
+        Returns parsed JSON when the content is JSON (handlers using
+        response_format=json_object rely on this), otherwise returns
+        {"response": content}. Both forms include `_finish_reason` and,
+        when present, `_cache` telemetry.
+        """
         cleaned = content.strip()
         if cleaned.startswith("```json"):
             cleaned = cleaned.replace("```json", "").replace("```", "").strip()
@@ -132,10 +237,15 @@ class PersonaClient:
             parsed = json.loads(cleaned)
             if isinstance(parsed, dict):
                 parsed["_finish_reason"] = finish_reason
+                if cache_info is not None:
+                    parsed["_cache"] = cache_info
                 return parsed
         except json.JSONDecodeError:
             pass
-        return {"response": content, "_finish_reason": finish_reason}
+        result: dict[str, Any] = {"response": content, "_finish_reason": finish_reason}
+        if cache_info is not None:
+            result["_cache"] = cache_info
+        return result
 
     async def close(self):
         """Close the underlying connection pool."""

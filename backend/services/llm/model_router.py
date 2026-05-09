@@ -56,6 +56,14 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "api_key_env": "GEMINI_API_KEY",
         "openai_compatible": True,
     },
+    "anthropic": {
+        # Anthropic uses its own SDK (not OpenAI-compat) so PersonaClient takes
+        # a separate code path. Caching uses cache_control: ephemeral on the
+        # system prompt — see PersonaClient._anthropic_system_blocks.
+        "base_url": None,
+        "api_key_env": "ANTHROPIC_API_KEY",
+        "openai_compatible": False,
+    },
 }
 
 
@@ -69,13 +77,13 @@ PROVIDERS: dict[str, dict[str, Any]] = {
 
 MODEL_ROUTES: dict[str, dict[str, str]] = {
     "intent_classification": {"provider": "openai", "model": "gpt-4o-mini"},
-    # Persona + coaching voice → Gemini 2.5 Flash. Validated via
-    # scripts/coaching_harness_compare.py on 2026-04-14: beat gpt-4o-mini on
-    # brevity, zero banned phrases, zero context slips, and matches Mistral's
-    # voice once few-shot examples are in the coaching prompt. Env overrides
-    # still supported via MODEL_ROUTE_PERSONA_RESPONSE etc.
-    "persona_response": {"provider": "google", "model": "gemini-2.5-flash"},
-    "coaching_read": {"provider": "google", "model": "gemini-2.5-flash"},
+    # Persona + coaching voice → Claude Haiku 4.5. Switched from Gemini 2.5
+    # Flash on 2026-05-08 after the Phase 1 model comparison harness showed
+    # Haiku unlocks behaviors Flash never managed (S09d honesty, 0% "Okay"
+    # opener, S01 reference-faithful arc) at comparable cached cost.
+    # Env overrides still supported via MODEL_ROUTE_PERSONA_RESPONSE etc.
+    "persona_response": {"provider": "anthropic", "model": "claude-haiku-4-5-20251001"},
+    "coaching_read": {"provider": "anthropic", "model": "claude-haiku-4-5-20251001"},
     # Scoring/rating/classification tasks stay on OpenAI — validated there,
     # not re-tested on Gemini yet.
     "batch_scoring": {"provider": "openai", "model": "gpt-4o-mini"},
