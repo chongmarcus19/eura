@@ -25,6 +25,9 @@ mediapipe>=0.10.0  # For face detection in skin tone analysis
 # OpenAI Integration
 openai>=1.0.0
 
+# Anthropic Integration (coaching voice path runs Claude Haiku 4.5 via PersonaClient)
+anthropic>=0.40.0
+
 # Token-efficient LLM prompt encoding
 python-toon>=0.1.3
 

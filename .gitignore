@@ -311,3 +311,9 @@ log_mira_2.txt
 /test_*.png
 /gemini_polish_*.png
 /zoom_*.png
+
+# Claude Code personal overrides (not shared with team)
+.claude/settings.local.json
+
+# Coaching harness markdown reports — local artifacts from manual runs
+backend/tests/harness/results/
