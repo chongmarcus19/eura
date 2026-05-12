@@ -64,6 +64,31 @@ def test_section_appears_in_volatile_region_below_session_context_marker():
     )
 
 
+def test_style_exploration_about_corridor_surfaces_real_seed_entry():
+    """Reviewer regression: 'tell me about corridor' derives style_exploration,
+    which only allows education / cultural_context / planning actionability.
+    seed_005 (Corridor) was previously labeled actionability_level=shopping
+    which silently filtered it out of every style_exploration query about
+    the brand. After the seed fix, the entry must surface for this canonical
+    user phrasing.
+
+    This test goes through the REAL seed file (not a fixture), so it locks
+    the data-shape contract in addition to the selector behavior."""
+    ctx = _base_context(
+        intent="fashion_question",
+        current_state="IDLE",
+        transcript="tell me about corridor",
+    )
+    prompt = build_coaching_prompt(ctx)
+    assert "RELEVANT STYLING KNOWLEDGE" in prompt, (
+        "seed_005 should surface for a style_exploration query about Corridor"
+    )
+    # The seed entry's eura_voice content references "interesting-without-loud"
+    # / "camp collars". Either signature confirms seed_005 was picked.
+    lowered = prompt.lower()
+    assert "corridor" in lowered or "camp collar" in lowered or "interesting" in lowered
+
+
 def test_no_matching_entries_drops_section_silently():
     """User says something with no fashion content + no coaching state →
     selector returns [] → section absent from assembled prompt."""

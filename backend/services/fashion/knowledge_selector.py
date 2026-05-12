@@ -13,16 +13,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from prompts.fashion_reasoning import estimate_rendered_tokens
 from services.fashion.knowledge_store import (
     _STOPWORDS,
     _tokenize,
     get_entries,
 )
-
-# Default formatted-output budget per entry (rough — char_count / 4 estimate).
-# Used by _estimate_tokens; not a hard cap, just an approximation.
-_VOICE_TOKEN_PER_ENTRY = 60
-_TEXT_TOKEN_PER_ENTRY = 160
 
 
 def select_knowledge(
@@ -216,7 +212,11 @@ def _score_entry(
 
     # Hard filter — conditions (directive entries only)
     if entry.get("type") == "directive":
-        conditions = entry.get("conditions") or {}
+        # Type-guard: malformed entries with non-dict conditions (list, string)
+        # must not raise AttributeError on .get() below. Per the selector's
+        # "Never raises" contract, treat malformed conditions as absent.
+        raw_conditions = entry.get("conditions")
+        conditions = raw_conditions if isinstance(raw_conditions, dict) else {}
         # occasion: must overlap if entry constrains it and context provides it
         cond_occasions = conditions.get("occasion") or []
         if (
@@ -343,9 +343,8 @@ def _taste_overlaps(cond_taste: list[str], user_directions: set[str]) -> bool:
 
 
 def _estimate_tokens(entry: dict[str, Any], modality: str) -> int:
-    """Rough token estimate for the rendered output. Uses fixed budgets per
-    modality — more predictable than re-rendering and counting chars, and the
-    selector cap is a soft budget anyway."""
-    if modality == "text":
-        return _TEXT_TOKEN_PER_ENTRY
-    return _VOICE_TOKEN_PER_ENTRY
+    """Token estimate for the rendered output, delegated to the formatter so
+    real entry size drives the budget. Text-mode entries with long guidance
+    can exceed the fixed-constant approximation by 2x+ on real-corpus content,
+    so we render once per selected entry (~5 entries per call, ~1ms total)."""
+    return estimate_rendered_tokens(entry, modality)

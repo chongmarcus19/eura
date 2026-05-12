@@ -45,6 +45,21 @@ def test_price_range_parsed_into_min_max(tmp_path):
     assert record["price_max"] == 200
 
 
+def test_price_range_parsed_with_en_dash_separator(tmp_path):
+    """The regex explicitly accepts U+2013 en-dash because Phase 3 sourcing came
+    from mixed-source content. If en-dash parsing breaks, brands sourced from
+    those feeds silently lose price_min/price_max and budget filters miss them."""
+    f = tmp_path / "brand_graph.jsonl"
+    # Use the en-dash (U+2013) escape — NOT ASCII hyphen.
+    # Literal en-dash would trip ruff's RUF001 (ambiguous unicode in string).
+    price_range = "$80\u2013200"
+    _write_graph(f, [{"brand": "x", "price_range": price_range}])
+    g = BrandGraph(path=f)
+    record = g.get_brand("x")
+    assert record["price_min"] == 80, f"en-dash price_range failed to parse min; got {record!r}"
+    assert record["price_max"] == 200, f"en-dash price_range failed to parse max; got {record!r}"
+
+
 def test_price_range_explicit_min_max_not_overwritten(tmp_path):
     f = tmp_path / "brand_graph.jsonl"
     _write_graph(

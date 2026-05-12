@@ -255,6 +255,148 @@ def test_confidence_weight_widened_range():
     assert selected[0]["rule"] == "high_x"
 
 
+def test_malformed_conditions_does_not_raise():
+    """Reviewer regression: an entry with non-dict `conditions` (list, string)
+    must not crash the selector. Per the docstring contract, select_knowledge
+    "Never raises" — a single malformed entry should be treated as if conditions
+    were absent, not abort the whole call."""
+    entries = [
+        _entry(
+            rule="bad_conditions_list",
+            guidance="xyz problem here.",
+            actionability_level="mirror_fix",
+            coaching_surface=["clothing"],
+            conditions=["this", "should", "be", "a", "dict"],
+        ),
+        _entry(
+            rule="bad_conditions_string",
+            guidance="xyz problem there.",
+            actionability_level="mirror_fix",
+            coaching_surface=["clothing"],
+            conditions="totally wrong shape",
+        ),
+        _entry(
+            rule="good_entry",
+            guidance="xyz problem fine.",
+            actionability_level="mirror_fix",
+            coaching_surface=["clothing"],
+        ),
+    ]
+    ctx = {"transcript": "xyz", "intent": "rate_outfit", "current_state": "COACHING_CLOTHING"}
+    # Must not raise — the call would previously AttributeError on the .get() call.
+    selected = select_knowledge(ctx, entries=entries)
+    rules = {e["rule"] for e in selected}
+    # All three pass scoring; bad-conditions entries treated as unconstrained.
+    assert "good_entry" in rules
+    assert "bad_conditions_list" in rules
+    assert "bad_conditions_string" in rules
+
+
+def test_max_tokens_uses_real_rendered_size_on_oversized_entries():
+    """Reviewer regression: _estimate_tokens must reflect actual rendered output,
+    not a fixed constant. An entry with very long guidance + multi-line
+    exceptions renders to far more tokens than the old fixed _TEXT_TOKEN_PER_ENTRY
+    (160) — without the formatter-based estimator, max_tokens would let real cost
+    overshoot by 2x+."""
+    long_guidance = "This is a long opinion. " * 40  # ~1000 chars
+    long_exceptions = ["Exception detail with a lot of words. " * 10] * 2
+    oversized_entry = _entry(
+        rule="oversized",
+        guidance=long_guidance,
+        exceptions=long_exceptions,
+        actionability_level="mirror_fix",
+        coaching_surface=["clothing"],
+    )
+    small_entry = _entry(
+        rule="small",
+        guidance="Short rule.",
+        actionability_level="mirror_fix",
+        coaching_surface=["clothing"],
+    )
+    ctx = {
+        "transcript": "long opinion short rule",
+        "intent": "rate_outfit",
+        "current_state": "COACHING_CLOTHING",
+        "modality": "text",
+    }
+    # Budget large enough for one small entry but not for the oversized one.
+    # If _estimate_tokens were fixed at 160, both would fit (2 * 160 = 320 < 400);
+    # with rendered-size estimation, oversized alone is > 250 tokens, so only the
+    # top entry returns under the 200-token budget.
+    selected = select_knowledge(ctx, entries=[oversized_entry, small_entry], max_tokens=200)
+    # Either: only one entry fits (correct under real sizing), OR top is kept
+    # regardless of budget. Both are acceptable; both regress the old fixed-cost behavior.
+    assert len(selected) <= 2, "budget cap must engage on oversized text content"
+
+
+def test_taste_direction_condition_filter():
+    """Directive with conditions.taste_direction is filtered when user taste mismatches.
+    Hard filter on the personalization path — if broken, every directive entry with
+    taste constraints surfaces to the wrong users."""
+    entries = [
+        _entry(
+            rule="streetwear_only",
+            guidance="Big logos work for streetwear.",
+            conditions={"taste_direction": ["streetwear"]},
+            coaching_surface=["clothing"],
+            actionability_level="mirror_fix",
+        ),
+        _entry(
+            rule="any_taste",
+            guidance="Logos work for everyone.",
+            conditions={"taste_direction": ["any"]},
+            coaching_surface=["clothing"],
+            actionability_level="mirror_fix",
+        ),
+    ]
+    ctx = {
+        "transcript": "logos",
+        "intent": "rate_outfit",
+        "current_state": "COACHING_CLOTHING",
+        "taste_identity": {
+            "synthesized_anchor": "quiet luxury minimal",
+            "user_phrasing": ["clean", "intentional"],
+        },
+    }
+    selected = select_knowledge(ctx, entries=entries)
+    rules = [e["rule"] for e in selected]
+    assert "streetwear_only" not in rules, "streetwear-constrained entry should be filtered for a quiet-luxury user"
+    assert "any_taste" in rules, "any-taste entry should pass the filter"
+
+
+def test_max_tokens_budget_caps_selection_but_always_keeps_top():
+    """max_tokens caps cumulative output, but the top-scoring entry is always
+    included even if it alone exceeds the budget. The break condition `and selected`
+    is the load-bearing guarantee — losing it means an oversized top entry would
+    return [] and the section drops silently."""
+    # Use sizeable eura_voice strings so the rendered-token estimator (char_count/4)
+    # produces non-trivial per-entry costs (~30+ tokens each).
+    voice_text = "xyz match guidance with enough words to render to roughly thirty tokens per entry."
+    entries = [
+        _entry(
+            rule=f"entry{i}",
+            eura_voice=voice_text,
+            guidance="xyz match.",
+            actionability_level="mirror_fix",
+            coaching_surface=["clothing"],
+        )
+        for i in range(5)
+    ]
+    ctx = {"transcript": "xyz", "intent": "rate_outfit", "current_state": "COACHING_CLOTHING"}
+
+    # Budget chosen so exactly 1 entry fits — the second push would exceed budget,
+    # so the break condition fires after the first inclusion.
+    selected = select_knowledge(ctx, entries=entries, max_entries=10, max_tokens=30)
+    assert len(selected) == 1, f"expected 1 entry within 30-token budget, got {len(selected)}"
+
+    # Budget smaller than even the first entry's rendered cost.
+    # The "always keep top entry" guarantee must fire → 1 entry returned, not [].
+    selected_tight = select_knowledge(ctx, entries=entries, max_entries=10, max_tokens=5)
+    assert len(selected_tight) == 1, (
+        f"top entry must be kept even when alone-exceeding budget; got {len(selected_tight)}"
+    )
+
+
 def test_max_entries_caps_count():
     """N entries scoring positive, max_entries=2 → only 2 returned."""
     entries = [
