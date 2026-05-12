@@ -34,16 +34,28 @@ _singleton: BrandGraph | None = None
 _PRICE_RANGE_RE = re.compile("\\$?\\s*(\\d+)\\s*[-\u2013]\\s*\\$?\\s*(\\d+)")
 
 
+def _normalize_lookup_key(value: str) -> str:
+    """Collapse spaces, hyphens, and underscores to a single underscore so
+    "Alex Mill", "alex-mill", "alex_mill" and "ALEX  MILL" all hash the same.
+    Used for both the slug index and the alias index."""
+    return re.sub(r"[\s_-]+", "_", value.strip().lower()).strip("_")
+
+
 class BrandGraph:
     """In-memory brand lookup table.
 
     Brands keyed by lowercased slug. Stores parsed numeric price bounds
     alongside the original `price_range` string so filter queries don't
     re-parse per call.
+
+    Secondary `aliases` index maps normalized alternate names (and
+    `full_name`) back to canonical slugs so user phrasing like "Alex Mill"
+    or "the row" resolves without forcing the speaker to use the slug.
     """
 
     def __init__(self, path: Path | None = None) -> None:
         self.brands: dict[str, dict[str, Any]] = {}
+        self.aliases: dict[str, str] = {}
         if path is None:
             path = Path(__file__).parent / "data" / "brand_graph.jsonl"
         self._load(path)
@@ -72,10 +84,36 @@ class BrandGraph:
                     key = slug.strip().lower()
                     self._enrich(record)
                     self.brands[key] = record
+                    self._index_aliases(record, key, line_num)
         except OSError as e:
             logger.warning(f"brand_graph: read failed for {path}: {e}; graph is empty")
             return
-        logger.info(f"brand_graph: loaded {len(self.brands)} brands from {path.name}")
+        logger.info(f"brand_graph: loaded {len(self.brands)} brands ({len(self.aliases)} aliases) from {path.name}")
+
+    def _index_aliases(self, record: dict[str, Any], canonical_key: str, line_num: int) -> None:
+        """Index `full_name` and every entry in `aliases` to the canonical slug.
+        Conflicting aliases (same normalized form pointing to different brands)
+        are skipped with a warning so the first brand to claim them wins —
+        deterministic by file order, debuggable from logs."""
+        candidates: list[str] = []
+        full_name = record.get("full_name")
+        if isinstance(full_name, str) and full_name.strip():
+            candidates.append(full_name)
+        raw_aliases = record.get("aliases")
+        if isinstance(raw_aliases, list):
+            candidates.extend(a for a in raw_aliases if isinstance(a, str) and a.strip())
+        for candidate in candidates:
+            norm = _normalize_lookup_key(candidate)
+            if not norm or norm == canonical_key:
+                continue
+            existing = self.aliases.get(norm)
+            if existing is not None and existing != canonical_key:
+                logger.warning(
+                    f"brand_graph: alias {candidate!r} (line {line_num}) already maps to "
+                    f"{existing!r}; ignoring duplicate from {canonical_key!r}"
+                )
+                continue
+            self.aliases[norm] = canonical_key
 
     @staticmethod
     def _enrich(record: dict[str, Any]) -> None:
@@ -96,10 +134,32 @@ class BrandGraph:
             pass
 
     def get_brand(self, slug: str) -> dict[str, Any] | None:
-        """Return the brand record by slug (case-insensitive). None if unknown."""
+        """Return the brand record by slug, full_name, or alias.
+
+        Case-, whitespace-, and separator-insensitive: "alex_mill",
+        "Alex Mill", "alex-mill", and "ALEX  MILL" all resolve to the same
+        record. Falls through to the alias index when the direct slug lookup
+        misses, so user phrasing like "the row" or "ami paris" resolves
+        without forcing the speaker to use the canonical slug.
+        """
         if not isinstance(slug, str):
             return None
-        return self.brands.get(slug.strip().lower())
+        direct = self.brands.get(slug.strip().lower())
+        if direct is not None:
+            return direct
+        norm = _normalize_lookup_key(slug)
+        if not norm:
+            return None
+        # Try normalized form against the canonical slug index first
+        # (handles "Alex Mill" → "alex_mill" canonical slug).
+        canonical = self.brands.get(norm)
+        if canonical is not None:
+            return canonical
+        # Then fall back to the alias index (handles full_name / aliases).
+        alias_target = self.aliases.get(norm)
+        if alias_target is not None:
+            return self.brands.get(alias_target)
+        return None
 
     def get_adjacencies(self, slug: str, depth: int = 1) -> list[dict[str, Any]]:
         """Return brands adjacent to `slug`. depth=1 returns direct adjacencies;
@@ -111,7 +171,10 @@ class BrandGraph:
         start = self.get_brand(slug)
         if start is None:
             return []
-        start_key = slug.strip().lower()
+        # Use the canonical slug from the resolved record, not the user input —
+        # the input may be an alias or full_name ("Alex Mill") that doesn't
+        # match self.brands' keys directly.
+        start_key = str(start.get("brand", slug)).strip().lower()
 
         visited: set[str] = {start_key}
         queue: deque[tuple[str, int]] = deque([(start_key, 0)])

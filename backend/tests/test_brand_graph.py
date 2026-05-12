@@ -103,6 +103,30 @@ def test_get_adjacencies_depth_2_transitive(tmp_path):
     assert set(transitive) == {"percival", "asket"}
 
 
+def test_get_adjacencies_works_when_called_via_alias(tmp_path):
+    """Regression: get_adjacencies() resolves the start record through the
+    alias index but used to key the BFS off the raw input string. Calling
+    with a full_name or alias must return the real adjacencies, not [].
+
+    This catches the failure mode where get_brand('Alex Mill') succeeds but
+    get_adjacencies('Alex Mill') silently returns [] because 'alex mill'
+    isn't a key in self.brands."""
+    f = tmp_path / "brand_graph.jsonl"
+    _write_graph(
+        f,
+        [
+            {"brand": "alex_mill", "full_name": "Alex Mill", "adjacencies": ["corridor"]},
+            {"brand": "corridor", "full_name": "Corridor"},
+        ],
+    )
+    g = BrandGraph(path=f)
+    # Sanity: canonical slug works
+    assert [b["brand"] for b in g.get_adjacencies("alex_mill")] == ["corridor"]
+    # Alias / full_name must also work
+    assert [b["brand"] for b in g.get_adjacencies("Alex Mill")] == ["corridor"]
+    assert [b["brand"] for b in g.get_adjacencies("alex-mill")] == ["corridor"]
+
+
 def test_get_adjacencies_missing_target_dropped(tmp_path, caplog):
     """corridor lists 'gone' as adjacent but 'gone' isn't in the graph — should
     be skipped silently with a debug log, returning whatever real adjacencies exist."""
@@ -172,6 +196,71 @@ def test_missing_file_yields_empty_graph_with_warning(tmp_path, caplog):
         g = BrandGraph(path=f)
     assert g.brands == {}
     assert any("does not exist" in r.message for r in caplog.records)
+
+
+def test_get_brand_resolves_separator_variants_to_canonical_slug(tmp_path):
+    """User phrasing rarely matches the underscore slug exactly. 'Alex Mill',
+    'alex-mill', 'ALEX  MILL' must all resolve to the canonical 'alex_mill'
+    record without requiring an explicit alias entry."""
+    f = tmp_path / "brand_graph.jsonl"
+    _write_graph(f, [{"brand": "alex_mill", "full_name": "Alex Mill", "tier": "accessible"}])
+    g = BrandGraph(path=f)
+    # Direct slug still works
+    assert g.get_brand("alex_mill") is not None
+    # Whitespace, hyphen, mixed case, multi-space
+    assert g.get_brand("Alex Mill") is not None
+    assert g.get_brand("alex-mill") is not None
+    assert g.get_brand("ALEX  MILL") is not None
+    # full_name auto-aliased
+    assert g.get_brand("Alex Mill")["brand"] == "alex_mill"
+
+
+def test_get_brand_resolves_explicit_aliases(tmp_path):
+    """Brands carry an `aliases: list[str]` field for known alternate names
+    (legal name, regional suffix, common misspellings). Lookup by any alias
+    returns the canonical record. Also exercises that aliases survive the
+    same normalization as the primary slug lookup."""
+    f = tmp_path / "brand_graph.jsonl"
+    _write_graph(
+        f,
+        [
+            {
+                "brand": "the_row",
+                "full_name": "The Row",
+                "aliases": ["The Row NYC", "Row"],
+                "tier": "luxury",
+            }
+        ],
+    )
+    g = BrandGraph(path=f)
+    # full_name
+    assert g.get_brand("The Row")["brand"] == "the_row"
+    # alias entries
+    assert g.get_brand("the row nyc")["brand"] == "the_row"
+    assert g.get_brand("ROW")["brand"] == "the_row"
+    # unrelated name still misses
+    assert g.get_brand("the_row_unknown_suffix") is None
+
+
+def test_alias_conflict_keeps_first_wins_and_warns(tmp_path, caplog):
+    """When two brands try to claim the same alias (likely real once Phase 3
+    populates the graph — overlapping legal names, similar full_names),
+    first-loaded wins so behavior is deterministic by file order, and the
+    conflict is logged so it can be debugged."""
+    f = tmp_path / "brand_graph.jsonl"
+    _write_graph(
+        f,
+        [
+            {"brand": "brand_a", "full_name": "First", "aliases": ["shared"]},
+            {"brand": "brand_b", "full_name": "Second", "aliases": ["shared"]},
+        ],
+    )
+    with caplog.at_level("WARNING"):
+        g = BrandGraph(path=f)
+    # First brand wins the alias
+    assert g.get_brand("shared")["brand"] == "brand_a"
+    # Warning was emitted naming the loser
+    assert any("brand_b" in r.message and "shared" in r.message for r in caplog.records)
 
 
 def test_singleton_returns_same_instance(monkeypatch):
