@@ -1,0 +1,89 @@
+# URLs that have produced at least one rule in output/entries.jsonl.
+# This file is a human-readable record — the miner derives its skip-list
+# from entries.jsonl directly, not from this file. Order preserves the
+# sequence in which URLs were originally queued.
+
+https://putthison.com/spring-summer-sport-coat-guide/
+https://www.youtube.com/watch?v=DsDi4x1LErQ
+https://www.youtube.com/watch?v=L2G1SKd0z0w
+transcript:streetwear-origins-pbs.txt
+https://www.fashionbeans.com/article/history-of-mens-fashion/
+https://www.highsnobiety.com/p/menswear-trends-2025/
+https://www.youtube.com/watch?v=MLy7r9_z5jM
+https://www.youtube.com/watch?v=p_p9-5I0p2U
+https://www.highsnobiety.com/p/best-workwear-for-men/
+https://www.stitchfashion.com/home//the-politics-of-the-workwear-trend
+https://fazbuy.com/blogs/news/the-wealth-signal-paradox-why-quiet-luxury-is-now-loudly-middle-class
+https://dieworkwear.com/2020/08/13/so-ordered-the-messy-nature-of-dress-codes/
+https://putthison.com/get-you-a-man-who-can-do-both/
+https://putthison.com/dress-for-a-role-style-lessons-from-a-costume-designer/
+https://www.youtube.com/watch?v=nl9kDuK6Qss
+https://www.youtube.com/watch?v=Pxeeh-caTJg&t=600s
+https://www.youtube.com/watch?v=xhv4JySL75Y
+https://www.youtube.com/watch?v=SNjfZ5NKndc
+https://thevou.com/blog/current-fashion-trends-men/
+https://www.tygmag.com/articles/quietluxury
+https://www.youtube.com/watch?v=DWmnbUo8dlA
+https://www.youtube.com/watch?v=ZaRIx54uywI
+https://www.youtube.com/watch?v=E8IZBjAksj0
+https://www.youtube.com/watch?v=Ivf30SCTnik
+https://www.youtube.com/watch?v=yn06qfuYNn0
+https://www.youtube.com/watch?v=MIloRXiBMQo
+https://www.youtube.com/watch?v=B1FCL7TYVIg
+https://www.youtube.com/watch?v=s6wM6X0-LGc
+https://www.youtube.com/watch?v=0mQgDFpZrhk
+https://www.youtube.com/watch?v=VzHlZYJlr8Q
+https://www.youtube.com/watch?v=FrFITQFjFXI
+https://www.youtube.com/watch?v=KO725Q15NPk
+
+# Batch mined 2026-05-09T21-59
+https://www.youtube.com/watch?v=ULZfs_wwmLE
+https://www.youtube.com/watch?v=6Zn-t1HMOII
+https://www.youtube.com/watch?v=QGGx9LzqP7Q
+https://www.youtube.com/watch?v=AadxlP3kEmI
+https://www.youtube.com/watch?v=0JtnbgtbQfE
+https://www.themodestman.com/15-subtle-accessories-that-elevate-mens-outfits/
+https://www.themodestman.com/suits-vs-tuxedos/
+https://www.themodestman.com/spring-colors-for-men/
+https://henrydavidsen.com/warm-cool-complexions/
+https://www.grailed.com/drycleanonly/what-is-japanese-americana
+https://www.highsnobiety.com/p/best-japanese-clothing-brands/
+https://www.yokogaomag.com/editorial/japanese-streetwear-brand-guide
+https://www.themodestman.com/style-tips-for-short-men-to-look-dominant/
+https://www.themodestman.com/how-bigger-men-can-dress-sharp/
+https://www.themodestman.com/fitted-mens-clothing/
+
+# Batch mined 2026-05-09T19-06
+https://bespokeunit.com/shoes/styles/
+https://www.pivotimage.com/blog/best-first-date-outfits-for-guys
+https://www.robertorevillalondon.com/blog/what-to-wear-on-a-first-date-mens-edition
+https://www.themodestman.com/what-to-wear-on-first-date/
+https://www.pivotimage.com/blog/fast-fashion-for-men-zara-vs-hm-vs-uniqlo
+https://www.opumo.com/magazine/best-affordable-menswear-brands/
+https://blacklapel.com/blogs/the-compass/how-dress-shirts-should-fit-the-complete-guide
+https://www.oliverwicks.com/article/the-ideal-fit
+https://manofmany.com/style/mens-jeans-guide
+https://www.apetogentleman.com/new-rules-of-mens-jeans/
+https://www.gentlemansgazette.com/bomber-flight-jacket-guide/
+https://www.realmenrealstyle.com/identify-quality-clothing/
+https://www.gentlemanwithin.com/how-to-tuck-in-your-shirt/
+https://www.sumissura.com/en-us/blog/french-tuck
+
+# Recovered from skipped on retry 2026-05-09
+https://westwoodhart.com/blogs/westwood-hart/best-colors-skin-tone-mens-fashion-guide
+https://styledbyscience.com/how-to-check-for-well-made-seams/
+
+# Batch mined 2026-05-12T05-15 (dieworkwear via transcript; rest fresh)
+transcript:dieworkwear.txt
+https://i-d.co/article/asap-rocky-style-best-outfits-fashion/
+https://www.youtube.com/watch?v=ZKUcXCy9dZE
+https://www.highsnobiety.com/p/shai-gilgeous-alexander-interview/
+https://www.dazeddigital.com/fashion/article/62068/1/shai-gilgeous-alexander-dazed-spring-2024-cover-interview
+https://www.fashionbeans.com/article/jacob-elordi-style/
+https://forteseries.com/blogs/news/dressing-like-jacob-elordi-the-key-to-mastering-relaxed-luxury
+https://www.youtube.com/watch?v=97knoK48U2s
+https://www.youtube.com/watch?v=1X4agNj7_QM
+https://putthison.com/q-and-answer-ten-in-between-shoes/
+https://putthison.com/the-shoes-i-wear-most-and-you-may-find-useful/
+https://putthison.com/the-seven-shoe-wardrobe-the-longer-i-write-about/
+https://putthison.com/useful-fall-winter-shoes/

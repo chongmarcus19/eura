@@ -1,4 +1,18 @@
-output/
 .env
 __pycache__/
 *.pyc
+
+# Lab-notebook artifacts (raw API responses, pending state). Kept locally
+# for recovery and debugging; regeneratable, not part of the shipped corpus.
+output/current/extraction_traces.jsonl
+output/current/dedup_traces.jsonl
+output/current/merge_proposals.json
+output/current/merge_review.md
+
+# Per-run snapshots and old backups. Kept locally for chronological
+# browsing, but duplicate git's natural history of entries.jsonl so
+# they're not tracked.
+output/runs/
+output/archive/
+
+# Process logs are also excluded by the root .gitignore's *.log rule.

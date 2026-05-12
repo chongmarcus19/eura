@@ -1,0 +1,7 @@
+# URLs that the miner attempted but could not extract from. Don't re-add
+# these to urls.txt without addressing the noted reason — e.g., grab the
+# transcript or article text manually and reference it via
+# `transcript:<filename>` after dropping the .txt under sources/transcripts/.
+#
+# All URLs in this file are commented out so accidentally appending the
+# file to urls.txt won't queue a known-broken URL.

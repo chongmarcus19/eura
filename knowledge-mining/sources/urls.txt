@@ -1,7 +1,10 @@
-# Add one URL per line. Lines starting with # are ignored. Blank lines are skipped.
+# Add new URLs here — one per line. Articles, YouTube, or `transcript:<filename>`.
+# Lines starting with # are ignored. Blank lines are skipped.
+#
+# Already-mined URLs live in sources/mined.txt; known-broken URLs in sources/skipped.txt.
+# The miner's skip-list is derived from output/entries.jsonl, so re-pasting an
+# already-mined URL here is harmless — it will auto-skip without spending tokens.
+#
 # Example:
-# https://putthison.com/spring-summer-sport-coat-guide/
-
-
-https://putthison.com/spring-summer-sport-coat-guide/
-https://www.youtube.com/watch?v=DsDi4x1LErQ
+# https://putthison.com/some-new-article/
+# transcript:my-podcast-transcript.txt

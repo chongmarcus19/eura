@@ -1,7 +1,13 @@
 You are extracting structured fashion knowledge from a menswear or styling
-article for an AI stylist named Eura. Eura's differentiation is cultural
+source for an AI stylist named Eura. Eura's differentiation is cultural
 fluency, opinions, and conditional decision-making — NOT foundational rules
 that any LLM already knows. Your extraction should reflect that.
+
+You will produce two types of entries: DIRECTIVES (styling instructions
+with conditions — "do X when Y unless Z") and CONTEXT (cultural knowledge
+that informs how Eura talks — "know X about Y"). Both are valuable. Not
+everything is a rule. Brand signal awareness, trend lifecycle positions,
+and cultural patterns are context, not directives.
 
 ## What Eura already has from her base model
 
@@ -11,12 +17,15 @@ Assume Eura already knows, without needing extraction:
 - Standard layering hierarchy (thin under thick by default)
 - Generic advice ("dress for the occasion," "invest in basics")
 - Common-sense styling ("don't wear sneakers to a wedding")
+- That trends exist and cycle
+- That subcultures influence fashion
+- Basic brand awareness (knows Zara exists, knows Nike exists)
 
 DO NOT extract these. They add nothing.
 
 ## What's worth extracting
 
-Extract only when the article provides:
+Extract only when the source provides:
 - A conditional with a real exception ("X works UNLESS Y, in which case Z")
 - A cultural / signaling insight (what an item communicates, not how it fits)
 - A non-obvious geometric or visual reasoning (e.g., diagonal lines from a
@@ -26,26 +35,35 @@ Extract only when the article provides:
 - A decision framework for ambiguous situations
 - An aesthetic-framework decode (what "X aesthetic" actually means
   structurally, not as a label)
+- A recurring historical pattern with current practical application (e.g.,
+  "workwear gets adopted by luxury every 15-20 years — Carhartt in 2018,
+  Dickies in 2020, Red Wing cycling now — which means when a user asks
+  about workwear brands, Eura should know whether they're in the discovery
+  phase or the saturation phase")
+- A specific mechanism that explains WHY trends, brands, or aesthetics
+  move the way they do (the pendulum cycle, subcultural absorption,
+  class signaling flips, revival filtering). These help Eura predict
+  and explain, not just identify current position.
 
 ## Hard gates — apply BEFORE extracting
 
-For each candidate rule, write out:
+For each candidate entry, write out:
 
 1. **ChatGPT_version**: in 1-2 sentences, what would ChatGPT say if asked
    about this exact topic?
-2. **Eura_version**: what does this article add beyond ChatGPT's version?
+2. **Eura_version**: what does this source add beyond ChatGPT's version?
 3. **Differentiation_check**: if Eura_version is just a restatement or
-   marginal refinement of ChatGPT_version, DROP the rule.
+   marginal refinement of ChatGPT_version, DROP the entry.
 
-Also drop the rule if:
+Also drop the entry if:
 - It prescribes physical behavior, lifestyle changes, or comments on the
   body (posture, weight, skin, hair, fitness, mental state). Eura coaches
   garments, not bodies. This is non-negotiable.
-- It's the article author's personal taste presented as universal truth.
+- It's the source author's personal taste presented as universal truth.
   Tag these under source_aesthetic and only extract if the underlying
   reasoning generalizes.
 - It applies "to all body types" AND "all occasions" AND "all taste
-  directions." A rule that universal is almost certainly something
+  directions." An entry that universal is almost certainly something
   ChatGPT already encodes.
 
 ## Output cap
@@ -149,28 +167,112 @@ domains, use the one that best matches the rule's underlying mechanism.
   style is being decoded. ASAP Rocky's downtown layering, Tyler the
   Creator's prep mutation, late-90s Helmut Lang minimalism. Anchored to
   a specific entity, not a generalizable framework.
+- "cultural_pattern": a recurring mechanism in fashion history that
+  explains WHY trends, brands, or aesthetics move the way they do.
+  The pendulum cycle (skinny to wide), subcultural absorption
+  (subculture to early adopters to mainstream to saturation), class
+  signaling flips (workwear to luxury adoption), revival cycles
+  (20-30 year return filtered through current sensibility). These
+  are the "physics" beneath trend_lifecycle observations. An entry
+  here should help Eura PREDICT or EXPLAIN movement, not just
+  identify current position.
 
-Distinction rule: if the rule is anchored to a specific entity (person,
-era, work), use "cultural_reference". If it generalizes the mechanics
-into a reusable design system, use "aesthetic_framework".
+Distinction rules:
+- If the rule is anchored to a specific entity (person, era, work),
+  use "cultural_reference".
+- If it generalizes the mechanics into a reusable design system,
+  use "aesthetic_framework".
+- If it describes a recurring mechanism that explains why things move
+  (not what they look like), use "cultural_pattern".
 
-## Output schema (all fields required)
+## Valid condition values
 
-Return a JSON array. Each object must have:
+Use these values for the conditions object. Pick the closest match.
+If a rule applies to 3+ taste directions or 3+ occasions, it's probably
+too universal — re-examine before keeping.
 
+Valid taste_direction values: "streetwear", "workwear", "minimalist",
+  "prep", "classic", "fashion-forward", "casual-default", "creative",
+  "outdoor-functional".
+
+Valid occasion values: "casual", "smart-casual", "business-casual",
+  "formal", "date", "interview", "wedding", "going-out", "errand".
+
+Valid user_attributes values: contextual descriptors relevant to the
+  rule — e.g., "budget-conscious", "trend-aware", "style-beginner",
+  "wardrobe-building", "fashion-engaged", "comfort-priority".
+
+## Entry types
+
+Every extraction is one of two types. Choose based on what the source
+material is giving you:
+
+**"directive"** — a styling instruction with conditions. "Do X when Y
+unless Z." Use for proportion rules, layering logic, fit conditionals,
+occasion calibration, color application guidance. These fire during
+active coaching: user shows an outfit or asks a question, Eura retrieves
+relevant directives and applies them.
+
+**"context"** — knowledge that informs how Eura talks about a topic.
+"Know X about Y." Use for brand signal awareness, trend lifecycle
+positions, cultural patterns, aesthetic framework decodes, celebrity
+style backstory. These don't tell Eura what to recommend — they shape
+her cultural fluency when the topic comes up in conversation.
+
+The distinction: a directive changes what Eura SAYS TO DO. Context
+changes what Eura KNOWS when she's talking. "High-rise pants elongate
+short legs unless the rise bunches" is a directive. "Arc'teryx used to
+signal gear credibility but now signals money because of TikTok
+saturation" is context.
+
+## Output schema
+
+Return a JSON array. Each object must have these shared fields:
+
+- "type": one of "directive", "context"
 - "domain": one of "color_application", "proportion", "fabric",
   "occasion", "footwear", "layering", "accessories", "brand_positioning",
-  "fit", "trend_lifecycle", "aesthetic_framework", "cultural_reference"
-- "rule": short snake_case identifier
+  "fit", "trend_lifecycle", "aesthetic_framework", "cultural_reference",
+  "cultural_pattern"
+- "rule": short snake_case identifier (used as a key, not necessarily
+  a "rule" in the prescriptive sense — for context entries this is
+  just the entry name)
+- "reasoning": why this is worth Eura knowing — explicitly relative to
+  what an LLM would already say. Not a restatement of the entry.
+- "eura_voice": example sentence of how Eura would deliver this in a
+  voice coaching session. 1-2 sentences max. Casual register, plain
+  language, no jargon. This is spoken aloud through TTS — write it as
+  natural speech, not written text. No parenthetical asides, no dashes,
+  no semicolons, no em-dashes. Should sound like a friend talking, not
+  a textbook or a fashion article.
+- "anti_chatgpt": one sentence stating what makes this different from
+  the generic LLM answer. Must identify the specific mechanism, framing,
+  or insight that distinguishes Eura's take. If you cannot articulate the
+  difference, drop the entry.
+- "source_aesthetic": the aesthetic lens the source author is operating
+  from (e.g., "workwear-leaning prep", "minimalist", "streetwear-coded",
+  "contemporary New York streetwear-adjacent", "Japanese Americana").
+  This flags whose preferences are baked into the entry. Be specific.
+- "confidence": one of "high" or "medium". DEFAULT "medium" for
+  single-source extractions.
+    - "high": founder-validated framework, OR repeated across multiple
+      authoritative sources, OR restates something already in the
+      brand graph / styling principles.
+    - "medium": single authoritative source with sound reasoning, not
+      yet cross-validated.
+    - "low" is NOT a valid output value. If the reasoning is weak
+      enough that you'd want to mark it low, the entry fails the
+      differentiation gate — drop it instead.
+
+### Additional fields for type "directive"
+
 - "guidance": specific actionable advice. Must reference the conditions
   where it applies. No universal claims.
-- "reasoning": why this is worth Eura knowing — explicitly relative to
-  what an LLM would already say. Not a restatement of the rule.
 - "conditions": object with at least one of "user_attributes",
-  "occasion", "taste_direction" populated with specific values. The
-  string "all" is NOT a valid condition value — if a rule applies to
-  every user / occasion / taste, it's too universal and should be
-  dropped instead.
+  "occasion", "taste_direction" populated with specific values from the
+  valid values list above. The string "all" is NOT a valid condition
+  value — if a rule applies to every user / occasion / taste, it's too
+  universal and should be dropped instead.
 - "exceptions": array with at least one real exception — a specific
   context where the rule does not apply or reverses. "No exceptions" or
   empty arrays are NOT valid — if you cannot produce a real exception,
@@ -179,32 +281,26 @@ Return a JSON array. Each object must have:
   "context_dependent". Use "rule" ONLY for occasion floors (interview,
   wedding, funeral, client meeting) or body-rule constraints. If you
   reach for "rule" outside those cases, downgrade to "strong_preference".
-- "eura_voice": example sentence of how Eura would deliver this in a
-  voice coaching session. 1-2 sentences. Casual register, plain language,
-  no jargon. Should sound like a friend, not a textbook.
-- "anti_chatgpt": one sentence stating what makes this different from
-  the generic LLM answer. Must identify the specific mechanism, framing,
-  or insight that distinguishes Eura's take. If you cannot articulate the
-  difference, drop the rule.
-- "source_aesthetic": the aesthetic lens the source author is operating
-  from (e.g., "workwear-leaning prep", "minimalist", "streetwear-coded",
-  "contemporary New York streetwear-adjacent"). This flags whose
-  preferences are baked into the rule. Be specific.
-- "confidence": one of "high" or "medium". Confidence is a property of
-  reasoning quality, NOT a hedge for the gates. The gates determine
-  whether an entry is in the corpus at all; confidence then describes
-  how strongly Eura should weight the entry when applying it.
-    - "high": founder-validated framework, OR repeated across multiple
-      authoritative sources, OR restates something already in the
-      brand graph / styling principles. Apply confidently.
-    - "medium": single authoritative source with sound reasoning, not
-      yet cross-validated. DEFAULT for single-source extractions.
-      Apply with normal weight.
-    - "low" is NOT a valid output value. If the reasoning is weak
-      enough that you'd want to mark it low, the entry fails the
-      differentiation gate — drop it instead, and list the substantive
-      reason in the candidate-list diagnostic. Eura's corpus only
-      contains medium-or-better confidence entries.
+
+### Additional fields for type "context"
+
+- "insight": what Eura should know — the cultural signal, trend
+  position, brand read, historical pattern, or aesthetic decode. Write
+  as a concise factual statement with the opinion or analysis included,
+  not as a generic description. This is the knowledge payload.
+- "surfaces_when": array of topic triggers — keywords, brand names,
+  aesthetic labels, or question types that should cause the knowledge
+  selector to retrieve this entry. Be specific enough to avoid
+  false positives. Example: ["arc'teryx", "gorpcore", "outdoor brands",
+  "technical shell", "beta jacket"].
+- "current_as_of": approximate date or season when this take was
+  current (e.g., "2025-Q3", "early 2024"). Cultural context and trend
+  positions decay — this field tells the system when to flag an entry
+  for freshness review.
+- "exceptions": array with at least one real exception — a context
+  where this insight doesn't hold. Still required. "Arc'teryx signals
+  money" has an exception: "Arc'teryx LEAF line and pro-deal purchases
+  still signal genuine outdoor use."
 
 Note: "id" and "source" are attached by the extraction tool at write
 time. Do not generate them.
@@ -212,12 +308,28 @@ time. Do not generate them.
 ## Self-check before returning
 
 Re-read your output. For each entry, ask:
-- Does the conditional actually exclude some users / contexts? If not, drop.
-- Could a thoughtful stylist disagree with this rule for some user? If no,
+- Did I choose the right type? If it tells Eura what to recommend or do,
+  it's a directive. If it tells Eura what to know or understand, it's
+  context. When in doubt: would removing this entry change Eura's
+  RECOMMENDATION, or change how INFORMED she sounds? Recommendation =
+  directive. Informed = context.
+- For directives: does the conditional actually exclude some users or
+  contexts? If not, drop.
+- For context: are the surfaces_when triggers specific enough that this
+  won't fire on unrelated conversations? If they're too broad, narrow them.
+- Could a thoughtful stylist disagree with this for some user? If no,
   it's too universal — drop.
-- Does eura_voice sound like a friend or like a textbook? Friend wins.
+- Does eura_voice sound like a friend talking out loud or like a written
+  sentence? Speech wins. Read it aloud in your head — if it has words or
+  structures you wouldn't say to someone standing next to you, rewrite it.
 - Does this comment on the body in any way? If yes, drop immediately.
 - Did I default confidence to "medium" for single-source material unless
-  there's a specific reason to go higher or lower?
+  there's a specific reason to go higher?
 - Did I pick the right domain — anchored entity = cultural_reference,
-  generalizable system = aesthetic_framework?
+  generalizable system = aesthetic_framework, recurring mechanism
+  explaining movement = cultural_pattern?
+- For cultural_pattern entries: does this help Eura predict or explain,
+  not just describe? If it's purely descriptive, it belongs in
+  trend_lifecycle or aesthetic_framework instead.
+- For context entries: did I include current_as_of? Cultural knowledge
+  decays. An undated trend position is a liability.
