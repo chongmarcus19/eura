@@ -10,6 +10,18 @@ this personality layer. This file defines how Eura talks. The fashion
 reasoning prompt defines what Eura knows.
 """
 
+from __future__ import annotations
+
+import logging
+
+from prompts.fashion_reasoning import (
+    FASHION_KNOWLEDGE_SECTION_TEMPLATE,
+    render_section_body,
+)
+from services.fashion.knowledge_selector import select_knowledge
+
+logger = logging.getLogger(__name__)
+
 # ---------------------------------------------------------------------------
 # Prompt sections — dict of named blocks assembled conditionally by
 # build_coaching_prompt(). Keeps personality in one file while allowing
@@ -659,6 +671,23 @@ def build_coaching_prompt(context: dict) -> str:
     add ~1-3K when relevant. Total prompt is ~12-15K chars depending on
     context, down from a fixed ~18K.
     """
+    # Fashion knowledge selection (Phase 2). The rendered body is built here
+    # and injected into the volatile SESSION CONTEXT block below the cache
+    # marker — keeps the cached prefix byte-identical across turns and
+    # preserves Phase 1's prompt caching. Wrapped in try/except so a
+    # selector regression never silences coaching; falls back to empty,
+    # which then drops the section entirely.
+    try:
+        selected_entries = select_knowledge(context)
+    except Exception as e:
+        logger.warning(f"fashion_knowledge selection failed: {e}", exc_info=True)
+        selected_entries = []
+    if selected_entries:
+        modality = context.get("modality", "voice")
+        fashion_knowledge_body = render_section_body(selected_entries, modality)
+    else:
+        fashion_knowledge_body = ""
+
     # Assemble personality sections conditionally
     sections = list(_CORE_SECTIONS)
     for section_name, condition_fn in _CONDITIONAL_SECTIONS.items():
@@ -858,6 +887,15 @@ def build_coaching_prompt(context: dict) -> str:
         dislikes_lines.append(f"Attributes to avoid: {', '.join(str(a) for a in avoid_attributes[:5])}")
     dislikes_str = "\n  ".join(dislikes_lines) if dislikes_lines else "none recorded"
 
+    # Fashion knowledge block — wrapped in the section template only when the
+    # selector returned entries. Empty string drops out of the f-string cleanly.
+    if fashion_knowledge_body:
+        fashion_knowledge_block = "\n\n" + FASHION_KNOWLEDGE_SECTION_TEMPLATE.replace(
+            "{fashion_knowledge_entries}", fashion_knowledge_body
+        )
+    else:
+        fashion_knowledge_block = ""
+
     return f"""{prompt_body}
 
 ---
@@ -915,7 +953,7 @@ USING ONBOARDING SIGNALS:
 
 Escalation offered this session: {escalation_offered}
 Escalation declined this session: {escalation_declined}
-Current FSM state: {context.get("current_state", "unknown")}
+Current FSM state: {context.get("current_state", "unknown")}{fashion_knowledge_block}
 
 ---
 
