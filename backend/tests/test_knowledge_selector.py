@@ -98,7 +98,9 @@ def test_camera_lag_scenario_outfit_check_fires_without_camera_active():
 def test_allowed_actionability_per_moment():
     assert sel._allowed_actionability_levels("outfit_check") == {"mirror_fix", "planning"}
     assert sel._allowed_actionability_levels("style_exploration") == {"education", "cultural_context", "planning"}
-    assert sel._allowed_actionability_levels("shopping") == {"shopping", "mirror_fix"}
+    # cultural_context added to the shopping allowlist intentionally: brand/positioning
+    # context ("is X played out?") is useful mid-purchase, not just during style exploration.
+    assert sel._allowed_actionability_levels("shopping") == {"shopping", "mirror_fix", "cultural_context"}
     # general allows everything
     assert sel._allowed_actionability_levels("general") == {
         "mirror_fix",
@@ -329,22 +331,28 @@ def test_max_tokens_uses_real_rendered_size_on_oversized_entries():
     assert len(selected) <= 2, "budget cap must engage on oversized text content"
 
 
-def test_taste_direction_condition_filter():
-    """Directive with conditions.taste_direction is filtered when user taste mismatches.
-    Hard filter on the personalization path — if broken, every directive entry with
-    taste constraints surfaces to the wrong users."""
+def test_taste_direction_condition_is_boost_not_gate():
+    """conditions.taste_direction is a soft BOOST, not a hard gate (changed 2026-05:
+    the hard filter silently dropped legitimate entries when the user's anchor didn't
+    tokenize to the exact tag — see knowledge_selector._score_entry). Contract now:
+    a taste mismatch does NOT exclude an entry, and a taste match ranks an entry
+    ABOVE an otherwise-identical non-matching peer."""
+    # Identical guidance/keywords so the taste boost is the ONLY differentiator.
+    # The mismatching entry is listed FIRST, so if the boost did nothing (tie),
+    # stable sort would keep it first — the assertion below only passes if the
+    # boost actually reorders them.
     entries = [
         _entry(
-            rule="streetwear_only",
-            guidance="Big logos work for streetwear.",
+            rule="logos_mismatch",
+            guidance="Logos work with logos.",
             conditions={"taste_direction": ["streetwear"]},
             coaching_surface=["clothing"],
             actionability_level="mirror_fix",
         ),
         _entry(
-            rule="any_taste",
-            guidance="Logos work for everyone.",
-            conditions={"taste_direction": ["any"]},
+            rule="logos_match",
+            guidance="Logos work with logos.",
+            conditions={"taste_direction": ["minimalist"]},
             coaching_surface=["clothing"],
             actionability_level="mirror_fix",
         ),
@@ -354,14 +362,20 @@ def test_taste_direction_condition_filter():
         "intent": "rate_outfit",
         "current_state": "COACHING_CLOTHING",
         "taste_identity": {
-            "synthesized_anchor": "quiet luxury minimal",
+            # "minimalist" appears verbatim so _taste_overlaps matches the
+            # ["minimalist"]-tagged entry (substring match against the anchor).
+            "synthesized_anchor": "quiet luxury minimalist",
             "user_phrasing": ["clean", "intentional"],
         },
     }
     selected = select_knowledge(ctx, entries=entries)
     rules = [e["rule"] for e in selected]
-    assert "streetwear_only" not in rules, "streetwear-constrained entry should be filtered for a quiet-luxury user"
-    assert "any_taste" in rules, "any-taste entry should pass the filter"
+    # Not a gate: the streetwear-tagged entry is NOT excluded for a minimalist user.
+    assert "logos_mismatch" in rules, "taste mismatch must NOT exclude — taste is a boost, not a gate"
+    # Is a boost: the taste-matching entry ranks above the otherwise-identical peer.
+    assert rules.index("logos_match") < rules.index("logos_mismatch"), (
+        "taste-matched entry should outrank an equal-keyword peer that doesn't match taste"
+    )
 
 
 def test_max_tokens_budget_caps_selection_but_always_keeps_top():

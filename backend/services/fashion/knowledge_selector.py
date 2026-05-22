@@ -11,6 +11,7 @@ call.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from prompts.fashion_reasoning import estimate_rendered_tokens
@@ -20,12 +21,15 @@ from services.fashion.knowledge_store import (
     get_entries,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def select_knowledge(
     context: dict[str, Any],
     entries: list[dict[str, Any]] | None = None,
     max_entries: int = 5,
     max_tokens: int = 800,
+    min_score: float = 0.08,
 ) -> list[dict[str, Any]]:
     """Select coaching-relevant entries from the knowledge corpus.
 
@@ -35,8 +39,15 @@ def select_knowledge(
       camera_active (optional; defaults False).
 
     Returns entries sorted by descending relevance, capped at max_entries
-    and approximate max_tokens. Empty list when no entries match — caller
-    drops the section and Eura falls back to her general fashion knowledge.
+    and approximate max_tokens. Empty list when no entry crosses `min_score` —
+    caller drops the section and Eura falls back to her general fashion
+    knowledge.
+
+    `min_score`: floor that filters out incidental single-token matches.
+    Calibrated against current corpus: noise queries ("hey what's up",
+    weather) peak around 0.10; legitimate queries top out at 0.13–0.29.
+    Default 0.08 sits just below the noise band so weak-but-real hits survive.
+    Pass 0.0 to disable.
 
     Never raises. The caller (`build_coaching_prompt`) wraps this in try/except
     anyway, but the function itself is defensive.
@@ -54,6 +65,7 @@ def select_knowledge(
     occasion = _normalize(context.get("occasion"))
     taste_directions = _user_taste_directions(context.get("taste_identity"))
 
+    current_state = context.get("current_state")
     scored: list[tuple[float, dict[str, Any]]] = []
     for entry in entries:
         score = _score_entry(
@@ -64,8 +76,9 @@ def select_knowledge(
             coaching_moment=coaching_moment,
             occasion=occasion,
             user_taste_directions=taste_directions,
+            current_state=current_state,
         )
-        if score > 0:
+        if score > min_score:
             scored.append((score, entry))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
@@ -161,7 +174,7 @@ def _allowed_actionability_levels(coaching_moment: str) -> set[str]:
     if coaching_moment == "style_exploration":
         return {"education", "cultural_context", "planning"}
     if coaching_moment == "shopping":
-        return {"shopping", "mirror_fix"}
+        return {"shopping", "mirror_fix", "cultural_context"}
     # general
     return {"mirror_fix", "planning", "education", "shopping", "cultural_context"}
 
@@ -197,20 +210,49 @@ def _score_entry(
     coaching_moment: str,
     occasion: str | None,
     user_taste_directions: set[str],
+    current_state: str | None = None,
 ) -> float:
-    """Compute a relevance score. 0.0 means the entry was filtered out."""
+    """Compute a relevance score. 0.0 means the entry was filtered out.
+
+    `current_state`: optional FSM state. When the user is actively in a
+    coaching FSM state (camera-off COACHING_*), applies an actionability
+    multiplier — see _ACTIONABILITY_FSM_MULTIPLIERS. Defaults to None so any
+    caller that doesn't pass it keeps the prior scoring behavior. Grep
+    confirms `select_knowledge` is the only call site today; the default is
+    defensive insurance for future tests and callers."""
 
     # Hard filter — actionability
     entry_act = entry.get("actionability_level")
     if entry_act is not None and entry_act not in allowed_act:
         return 0.0
 
-    # Hard filter — surface
+    # Surface bias — soft penalty (not hard gate) when the entry's
+    # coaching_surface doesn't overlap with the FSM-allowed surfaces. This
+    # was previously a hard `return 0.0` filter; the C1/C2 surfaces_when
+    # expansion eval showed it was blocking 15/28 high-value entries from
+    # ever surfacing during COACHING_CLOTHING (e.g. dark_rinse_denim and
+    # date_outfit_calibration tagged `['occasion']` only). Same pattern as
+    # the taste filter we softened earlier: a strong keyword match should
+    # still win even if the entry's intended FSM surface doesn't line up.
+    # Entries with no coaching_surface tag bypass this — only tagged
+    # entries with a mismatch take the penalty.
     entry_surfaces = entry.get("coaching_surface")
-    if allowed_surfaces is not None and entry_surfaces and not (set(entry_surfaces) & allowed_surfaces):
-        return 0.0
+    surface_mismatch = allowed_surfaces is not None and entry_surfaces and not (set(entry_surfaces) & allowed_surfaces)
 
-    # Hard filter — conditions (directive entries only)
+    # Conditions (directive entries only): occasion stays a hard gate (it's
+    # a factual constraint — a "wedding" rule shouldn't surface for a "bar"
+    # query). Taste was previously also a hard gate but caused legitimate
+    # entries to silently disappear when the user's `synthesized_anchor`
+    # didn't tokenize to the exact vocabulary on the entry — e.g. an anchor
+    # of "Clean foundation with subtle elevation" misses an entry tagged
+    # `taste_direction: ["minimalist"]` even though those describe the same
+    # user. The qualitative eval (mirror_01 / Marcus) exposed this: minimalist
+    # profile got 0 entries while streetwear/classic profiles got 5. Now a
+    # taste match BOOSTS the score rather than gates retrieval — if the user
+    # happens to share vocabulary with the rule's intended audience, the
+    # entry surfaces higher, but a vocabulary miss no longer kills the
+    # retrieval entirely.
+    taste_match = False
     if entry.get("type") == "directive":
         # Type-guard: malformed entries with non-dict conditions (list, string)
         # must not raise AttributeError on .get() below. Per the selector's
@@ -227,16 +269,17 @@ def _score_entry(
             and occasion not in cond_occasions
         ):
             return 0.0
-        # taste_direction: case-insensitive substring match against any
+        # taste_direction: soft boost, not a gate. Flag the match here and
+        # apply the multiplier below alongside domain/confidence weights.
         cond_taste = conditions.get("taste_direction") or []
         if (
             isinstance(cond_taste, list)
             and cond_taste
             and "any" not in cond_taste
             and user_taste_directions
-            and not _taste_overlaps(cond_taste, user_taste_directions)
+            and _taste_overlaps(cond_taste, user_taste_directions)
         ):
-            return 0.0
+            taste_match = True
 
     # Keyword match score — count overlap with pre-computed keyword set
     entry_keywords: set[str] = entry.get("_precomputed_keywords") or set()
@@ -264,7 +307,25 @@ def _score_entry(
     confidence = entry.get("confidence", "medium")
     confidence_weight = _CONFIDENCE_WEIGHTS.get(confidence, 1.0)
 
-    return keyword_score * domain_boost * confidence_weight
+    # Taste-match boost — slightly above 1.0 so a profile-aligned entry
+    # outranks a profile-neutral peer with similar keyword overlap, but small
+    # enough not to overwhelm domain/confidence signal. Calibrated so an
+    # entry that matches taste tops a peer that doesn't on ties.
+    taste_boost = _TASTE_MATCH_BOOST if taste_match else 1.0
+
+    # Actionability bias during active coaching (Step 1b — see comment block
+    # on _ACTIONABILITY_FSM_MULTIPLIERS). Camera-off COACHING_* states fall
+    # through to coaching_moment="general" with no hard filter; this soft
+    # multiplier ranks mirror_fix/planning above cultural_context/education
+    # in those cases without changing the camera-on outfit_check path.
+    actionability_bias = 1.0
+    if current_state in _ACTIVE_COACHING_STATES and entry_act is not None:
+        actionability_bias = _ACTIONABILITY_FSM_MULTIPLIERS.get(entry_act, 1.0)
+
+    # Surface mismatch soft penalty (see comment on entry_surfaces filter).
+    surface_penalty = _SURFACE_MISMATCH_PENALTY if surface_mismatch else 1.0
+
+    return keyword_score * domain_boost * confidence_weight * taste_boost * actionability_bias * surface_penalty
 
 
 _DOMAIN_BOOSTS: dict[str, frozenset[str]] = {
@@ -287,6 +348,45 @@ _CONFIDENCE_WEIGHTS: dict[str, float] = {
     "medium": 1.0,
     "low": 0.5,
 }
+
+# Multiplier applied when the entry's conditions.taste_direction overlaps with
+# the user's synthesized_anchor + user_phrasing tokens. Soft boost rather than
+# hard gate (see comments in _score_entry). Small enough that a strong-keyword
+# off-taste entry can still beat a weak-keyword on-taste one — keyword density
+# is the primary relevance signal; taste is a tiebreaker.
+_TASTE_MATCH_BOOST: float = 1.3
+
+
+# Multiplicative bias on the actionability axis when the user is actively in
+# a coaching FSM state (camera-off COACHING_CLOTHING, COACHING_ACCESSORIES,
+# COACHING_GROOMING). The existing `_allowed_actionability_levels` hard filter
+# only catches camera-on outfit_check; these states otherwise fall through to
+# coaching_moment="general" with no bias. The qualitative eval surfaced cultural
+# entries (e.g. blundstone_chelsea_wearability_loop) ranking above on-topic
+# planning entries (date_outfit_calibration_sweet_spot) in those cases — this
+# closes the gap softly without changing the existing hard filter.
+_ACTIVE_COACHING_STATES: frozenset[str] = frozenset({"COACHING_CLOTHING", "COACHING_ACCESSORIES", "COACHING_GROOMING"})
+
+_ACTIONABILITY_FSM_MULTIPLIERS: dict[str, float] = {
+    "mirror_fix": 1.5,
+    "planning": 1.25,
+    "cultural_context": 0.6,
+    "education": 0.85,
+    # shopping passes through at 1.0 — it's situational and shouldn't be
+    # penalized during clothing/accessories coaching (user may pivot to a
+    # purchase question mid-coaching).
+}
+
+# Multiplier applied when an entry's `coaching_surface` is set but doesn't
+# overlap with the FSM-allowed surfaces (e.g. `['occasion']` only while user
+# is in COACHING_CLOTHING). Soft penalty instead of the hard return-0 filter
+# we had in iteration 1. Calibrated against the C1/C2 eval data:
+#   - 2-token weak match (~0.10 base) × 0.6 → 0.060 → below min_score 0.08
+#   - 3-token medium match (~0.18 base) × 0.6 → 0.108 → above min_score, surfaces
+#   - 4-token strong match (~0.25 base) × 0.6 → 0.150 → surfaces comfortably
+# So the penalty preserves the surface signal as a ranking nudge while
+# letting strong keyword matches override the surface tag.
+_SURFACE_MISMATCH_PENALTY: float = 0.6
 
 
 # ---------------------------------------------------------------------------
@@ -348,3 +448,81 @@ def _estimate_tokens(entry: dict[str, Any], modality: str) -> int:
     can exceed the fixed-constant approximation by 2x+ on real-corpus content,
     so we render once per selected entry (~5 entries per call, ~1ms total)."""
     return estimate_rendered_tokens(entry, modality)
+
+
+# ---------------------------------------------------------------------------
+# Celebrity-decode framework floor
+# ---------------------------------------------------------------------------
+#
+# Keyword scoring is name-token driven, so "dress like <someone we have no
+# entry for>" scores 0 against every entry and the selector correctly returns
+# nothing person-specific. Without a floor, Eura then answers from bare
+# base-model knowledge with no decode method. This post-selection step injects
+# the generic `celebrity_style_decode_framework` so she at least has the 5-part
+# method to structure the answer. It is orchestration, NOT a scoring change:
+# it runs after select_knowledge, only on celebrity-style queries, and only
+# when no person-specific decode already surfaced.
+
+_CELEBRITY_FRAMEWORK_RULE = "celebrity_style_decode_framework"
+
+# Transcript signals for a "dress like <someone>" question when the intent
+# classifier didn't tag it `celebrity_style`. Kept tight (no bare "look like")
+# to avoid false-firing on generic "I want to look like I tried" phrasing.
+_CELEBRITY_QUERY_SIGNALS: tuple[str, ...] = (
+    "dress like",
+    "style like",
+    "dress similar to",
+    "'s style",
+    "'s look",
+    "\u2019s style",  # curly-apostrophe variants
+    "\u2019s look",
+)
+
+
+def _is_celebrity_query(context: dict[str, Any]) -> bool:
+    """True when the turn is a 'dress like <someone>' style question."""
+    if context.get("intent") == "celebrity_style":
+        return True
+    transcript = (context.get("transcript") or "").lower()
+    return any(sig in transcript for sig in _CELEBRITY_QUERY_SIGNALS)
+
+
+def _has_celebrity_entry(entries: list[dict[str, Any]]) -> bool:
+    """True if a person-specific decode already surfaced.
+
+    The corpus has no `celebrity_decode` type; person decodes live under
+    `domain == "cultural_reference"`. The framework itself is
+    `domain == "aesthetic_framework"`, so it never counts as a celebrity entry
+    here — which is what lets the floor fire when only the framework (or
+    nothing) came back.
+    """
+    return any(e.get("domain") == "cultural_reference" for e in entries)
+
+
+def _get_celebrity_framework_entry() -> dict[str, Any] | None:
+    for e in get_entries():
+        if e.get("rule") == _CELEBRITY_FRAMEWORK_RULE:
+            return e
+    return None
+
+
+def apply_celebrity_framework_floor(
+    context: dict[str, Any], selected_entries: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Append the celebrity decode framework when a 'dress like X' query
+    surfaced no person-specific decode. No-op otherwise. Never duplicates the
+    framework if it already ranked in. Never raises — matches the selector's
+    defensive contract; on any failure it returns the input unchanged."""
+    try:
+        if not _is_celebrity_query(context):
+            return selected_entries
+        if _has_celebrity_entry(selected_entries):
+            return selected_entries
+        if any(e.get("rule") == _CELEBRITY_FRAMEWORK_RULE for e in selected_entries):
+            return selected_entries
+        framework = _get_celebrity_framework_entry()
+        if framework is not None:
+            return [*selected_entries, framework]
+    except Exception:
+        logger.warning("celebrity framework floor-inject failed", exc_info=True)
+    return selected_entries

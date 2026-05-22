@@ -317,3 +317,9 @@ log_mira_2.txt
 
 # Coaching harness markdown reports — local artifacts from manual runs
 backend/tests/harness/results/
+
+# Session additions
+.venv311/
+backend/.venv311/
+.DS_Store
+*.prec1c2

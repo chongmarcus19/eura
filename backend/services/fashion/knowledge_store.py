@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 # so transcript extraction and entry pre-computation use identical token sets.
 _STOPWORDS: frozenset[str] = frozenset(
     {
+        # Articles, conjunctions, prepositions
         "a",
         "an",
         "the",
@@ -38,6 +39,12 @@ _STOPWORDS: frozenset[str] = frozenset(
         "in",
         "on",
         "at",
+        "to",
+        "from",
+        "for",
+        "by",
+        "as",
+        # Auxiliary / linking verbs
         "is",
         "are",
         "was",
@@ -49,6 +56,8 @@ _STOPWORDS: frozenset[str] = frozenset(
         "had",
         "do",
         "does",
+        "did",
+        # Pronouns (subject + object + possessive)
         "i",
         "you",
         "we",
@@ -58,18 +67,55 @@ _STOPWORDS: frozenset[str] = frozenset(
         "that",
         "these",
         "those",
-        "what",
-        "how",
+        "me",
+        "us",
+        "him",
+        "her",
+        "them",
         "my",
         "your",
         "our",
         "their",
         "its",
-        "to",
-        "from",
-        "for",
-        "by",
-        "as",
+        # Question words
+        "what",
+        "how",
+        "when",
+        "where",
+        "why",
+        "who",
+        # Conversational/intent verbs that survive natural-language queries
+        # but don't disambiguate fashion content. Each was producing a
+        # specific false-positive: "up" matched "button up" / "leveled up";
+        # "like" matched "looks like"; "want/need" matched "I want to dress
+        # like"; "tell/told" matched "how to tell quality"; "look/looking"
+        # matched "look mature" / "looking bulky" too generally.
+        "like",
+        "want",
+        "need",
+        "tell",
+        "told",
+        "look",
+        "looks",
+        "looking",
+        # "dress" lands here despite being fashion-adjacent: it's used as a
+        # generic verb ("how to dress", "dress for date", "dress like X") in
+        # roughly every other directive's surfaces_when, so any transcript
+        # with the word "dress" was scoring on it across ~20 entries — drowning
+        # out specific proper-noun matches (brand names, celebrities). The
+        # real signal in "dress shirt" / "dress code" lives in the other token
+        # (shirt, code), so we lose nothing by dropping "dress" itself.
+        "dress",
+        # Directional prepositions / particles that double as everyday
+        # English ("up", "down", "out", "off") AND as parts of fashion
+        # vocabulary ("button up", "dress down", "stand out"). Keeping
+        # them as stopwords loses the second meaning but eliminates noise
+        # on the first. Stronger fashion tokens (button, dress, stand)
+        # carry the signal on their own.
+        "up",
+        "down",
+        "out",
+        "off",
     }
 )
 
@@ -216,10 +262,18 @@ def _first_sentence(text: str) -> str:
 
 
 def _tokenize(text: str) -> set[str]:
-    """Lowercase, find token-like substrings, drop stopwords."""
+    """Lowercase, find token-like substrings, drop stopwords + length-1 tokens.
+
+    Single-character tokens are dropped because they're almost always
+    tokenization artifacts — "what's" splits into "what" + "s", and the bare
+    "s" then incidentally matches the trailing "s" left over from other
+    apostrophe-split words in entries' keyword sets, producing spurious
+    overlap. Length-2 tokens (e.g. "lv", "nb") survive — those are real
+    brand initialisms.
+    """
     if not text:
         return set()
-    return {tok for tok in _TOKEN_RE.findall(text.lower()) if tok not in _STOPWORDS}
+    return {tok for tok in _TOKEN_RE.findall(text.lower()) if tok not in _STOPWORDS and len(tok) > 1}
 
 
 def _tokenize_strings(strings: list[str]) -> set[str]:
