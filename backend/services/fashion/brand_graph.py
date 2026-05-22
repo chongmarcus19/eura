@@ -56,6 +56,9 @@ class BrandGraph:
     def __init__(self, path: Path | None = None) -> None:
         self.brands: dict[str, dict[str, Any]] = {}
         self.aliases: dict[str, str] = {}
+        # Lazy: built on first call to detect_brands_in_text() so test fixtures
+        # that hand-craft tiny graphs don't pay regex-compile cost at __init__.
+        self._detection_regex: re.Pattern[str] | None = None
         if path is None:
             path = Path(__file__).parent / "data" / "brand_graph.jsonl"
         self._load(path)
@@ -216,15 +219,25 @@ class BrandGraph:
         self,
         taste_directions: list[str] | None = None,
         budget_max: int | None = None,
+        category: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Filter brands by user taste + budget. Returns brands whose
-        `taste_directions` overlap with the input list (case-insensitive)
-        AND whose `price_min` is <= `budget_max`. Either filter is optional.
+        """Filter brands by user taste + budget + category.
+
+        Returns brands whose `taste_directions` overlap with the input list
+        (case-insensitive), whose `price_min` is <= `budget_max`, AND whose
+        `skip_categories` does NOT contain the requested `category`. All
+        three filters are optional and combine with AND semantics.
+
+        `category` is a hard exclusion gate, not a positive filter — we
+        check `skip_categories` (brand is bad at this) rather than
+        `best_categories` (brand is great at this), so brands without a
+        documented best/skip stance still surface for any category.
         """
         out: list[dict[str, Any]] = []
         taste_set = None
         if taste_directions:
             taste_set = {str(t).strip().lower() for t in taste_directions if isinstance(t, str)}
+        normalized_category = category.strip().lower() if isinstance(category, str) and category.strip() else None
         for record in self.brands.values():
             if taste_set is not None:
                 brand_directions = {
@@ -236,8 +249,84 @@ class BrandGraph:
                 price_min = record.get("price_min")
                 if price_min is not None and price_min > budget_max:
                     continue
+            if normalized_category is not None:
+                skip = {str(c).strip().lower() for c in record.get("skip_categories", []) or [] if isinstance(c, str)}
+                if normalized_category in skip:
+                    continue
             out.append(record)
         return out
+
+    def detect_brands_in_text(self, text: str, max_brands: int = 3) -> list[dict[str, Any]]:
+        """Find brand mentions in `text`. Returns deduped records in
+        first-appearance order, capped at `max_brands`.
+
+        Uses word-boundary regex matching against (slug + full_name + every
+        alias) for every brand, sorted longest-first so multi-word names win
+        over their prefixes. Case-insensitive.
+
+        False positives are possible when a single-word alias collides with
+        common English ("gap year" → Gap brand). Curate aliases in
+        brand_graph.jsonl if a specific alias proves noisy. The cost of a
+        false positive is wasted prompt tokens, never wrong coaching — the
+        LLM treats the injected context as optional grounding.
+        """
+        if not isinstance(text, str) or not text.strip() or not self.brands:
+            return []
+        regex = self._get_or_build_detection_regex()
+        if regex is None:
+            return []
+        seen: set[str] = set()
+        out: list[dict[str, Any]] = []
+        for raw_match in regex.findall(text.lower()):
+            record = self.get_brand(raw_match)
+            if record is None:
+                continue
+            canonical = str(record.get("brand", "")).strip().lower()
+            if not canonical or canonical in seen:
+                continue
+            seen.add(canonical)
+            out.append(record)
+            if len(out) >= max_brands:
+                break
+        return out
+
+    def _get_or_build_detection_regex(self) -> re.Pattern[str] | None:
+        """Compile a word-boundary alternation of every brand name we know
+        about. Cached after first build. Returns None if the graph is empty.
+        """
+        if self._detection_regex is not None:
+            return self._detection_regex
+
+        terms: set[str] = set()
+        for record in self.brands.values():
+            slug = record.get("brand")
+            if isinstance(slug, str) and slug.strip():
+                # Slugs use underscores; allow either underscore or space in the
+                # transcript to match (e.g. "alex_mill" matches "Alex Mill").
+                terms.add(slug.strip().lower().replace("_", " "))
+                terms.add(slug.strip().lower())
+            full_name = record.get("full_name")
+            if isinstance(full_name, str) and full_name.strip():
+                terms.add(full_name.strip().lower())
+            for alias in record.get("aliases") or []:
+                if isinstance(alias, str) and alias.strip():
+                    terms.add(alias.strip().lower())
+
+        if not terms:
+            return None
+
+        # Sort longest-first so the alternation prefers "aime leon dore" over
+        # "ami" when both could fire — re's leftmost-first semantics otherwise
+        # picks the first listed alternative.
+        ordered = sorted(terms, key=len, reverse=True)
+        # Use lookarounds instead of \b. \b only matches at word/non-word
+        # boundaries, which fails for patterns ending in a non-word char like
+        # "A.P.C." (the final "." is non-word, followed by space — no \b).
+        # `(?<!\w)X(?!\w)` requires there's no word character immediately
+        # before / after the match, which works for both "uniqlo" and "A.P.C.".
+        pattern = r"(?<!\w)(" + "|".join(re.escape(t) for t in ordered) + r")(?!\w)"
+        self._detection_regex = re.compile(pattern)
+        return self._detection_regex
 
 
 def get_brand_graph() -> BrandGraph:

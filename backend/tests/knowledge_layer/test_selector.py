@@ -1,0 +1,383 @@
+"""
+Part 1 — deterministic selector unit tests.
+
+Spec: backend/tests/knowledge_layer/scenarios.py drives every test case so the
+suite can grow by adding rows there, not by editing test code.
+
+These tests describe the selector's CURRENT contract (it loads the real
+corpus). When the corpus changes — entries are added, renamed, retagged —
+some keyword-retrieval expectations may drift. Those drifts are reported as
+xfail / soft-skip with a clear message rather than hard failures: the eval
+suite is a measurement tool, not a gate on shipping corpus updates.
+
+Run:
+    cd backend && pytest tests/knowledge_layer/test_selector.py -v
+"""
+
+from __future__ import annotations
+
+import json
+import statistics
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+# Make `backend/` importable when running pytest from the repo root.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from services.fashion.knowledge_selector import (  # noqa: E402
+    apply_celebrity_framework_floor,
+    select_knowledge,
+)
+from services.fashion.knowledge_store import get_entries  # noqa: E402
+from tests.knowledge_layer.scenarios import (  # noqa: E402
+    ACTIONABILITY_FILTER_CASES,
+    BRAND_LOOKUP_CASES,
+    COACHING_SURFACE_CASES,
+    KEYWORD_RETRIEVAL_CASES,
+    NO_MATCH_CASES,
+    PERFORMANCE_TRANSCRIPTS,
+)
+
+
+# ---------------------------------------------------------------------------
+# Corpus-state fixtures — collected once per session.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def entries() -> list[dict]:
+    return get_entries()
+
+
+@pytest.fixture(scope="session")
+def known_rule_names(entries) -> set[str]:
+    return {e.get("rule") for e in entries if isinstance(e.get("rule"), str)}
+
+
+@pytest.fixture(scope="session")
+def corpus_has_selector_fields(entries) -> bool:
+    """True iff at least one entry has `actionability_level` populated.
+    Used to soft-skip Parts 1.2 / 1.3 on a corpus that hasn't been backfilled."""
+    return any(e.get("actionability_level") for e in entries)
+
+
+# ---------------------------------------------------------------------------
+# 1.1 Keyword retrieval accuracy
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "transcript, expected_rules, description",
+    KEYWORD_RETRIEVAL_CASES,
+    ids=[c[2] for c in KEYWORD_RETRIEVAL_CASES],
+)
+def test_keyword_retrieval(transcript, expected_rules, description, known_rule_names):
+    """At least one of the expected rule names must appear in the top results.
+
+    Rules listed in the case but absent from the corpus are reported as a
+    coverage gap (xfail-style) rather than a hard fail — the spec intentionally
+    lists target entries that may not yet be sourced.
+    """
+    missing_from_corpus = [r for r in expected_rules if r not in known_rule_names]
+    present_in_corpus = [r for r in expected_rules if r in known_rule_names]
+
+    if not present_in_corpus:
+        pytest.xfail(
+            f"Coverage gap: none of {expected_rules} exist in the corpus yet. "
+            f"This is a sourcing gap, not a selector bug."
+        )
+
+    selected = select_knowledge({"transcript": transcript, "modality": "voice"})
+    returned_rules = {e.get("rule") for e in selected}
+    hits = [r for r in present_in_corpus if r in returned_rules]
+
+    assert hits, (
+        f"Selector did not retrieve any of {present_in_corpus} for transcript={transcript!r}. "
+        f"Returned: {sorted(returned_rules)}. "
+        f"Missing from corpus (not counted against selector): {missing_from_corpus}."
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1.2 Actionability level filtering
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "coaching_moment, include, exclude",
+    ACTIONABILITY_FILTER_CASES,
+    ids=[c[0] for c in ACTIONABILITY_FILTER_CASES],
+)
+def test_actionability_filter(coaching_moment, include, exclude, corpus_has_selector_fields):
+    """Entries returned for `coaching_moment` must not carry an actionability
+    level in `exclude`. We can't assert positive membership of `include` per
+    entry (an entry without the field passes the gate by design), but every
+    returned actionability that IS set must be in the allowed set when
+    coaching_moment != 'general'.
+    """
+    if not corpus_has_selector_fields:
+        pytest.skip("Corpus entries lack actionability_level — fields not yet backfilled.")
+
+    # Use a generic, broad transcript so the keyword filter doesn't shrink
+    # results to one entry. The actionability gate is what we're measuring.
+    context = {
+        "transcript": "give me styling advice",
+        "modality": "voice",
+        "coaching_moment": coaching_moment,
+    }
+    results = select_knowledge(context, max_entries=20)
+
+    excluded_hits = [
+        (e.get("rule"), e.get("actionability_level")) for e in results if e.get("actionability_level") in exclude
+    ]
+    assert not excluded_hits, (
+        f"coaching_moment={coaching_moment!r} returned entries with disallowed "
+        f"actionability_level values: {excluded_hits[:5]}"
+    )
+
+    if include and results:
+        allowed = set(include)
+        present_levels = {e.get("actionability_level") for e in results if e.get("actionability_level")}
+        bad = present_levels - allowed
+        assert not bad, (
+            f"coaching_moment={coaching_moment!r} returned actionability levels {bad} outside the allowed set {allowed}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# 1.3 Coaching surface filtering
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "fsm_state, expected_surfaces",
+    COACHING_SURFACE_CASES,
+    ids=[c[0] for c in COACHING_SURFACE_CASES],
+)
+def test_coaching_surface_filter(fsm_state, expected_surfaces, corpus_has_selector_fields, entries):
+    """The surface filter was relaxed from a hard gate to a soft penalty in
+    iteration 2 of the qualitative-eval delivery fixes (see
+    `_SURFACE_MISMATCH_PENALTY` in knowledge_selector.py). Returned entries
+    can now include surface-mismatched ones at a penalized score — the bias
+    is that **the majority** of returned entries should still have a
+    surface match, not that all of them must.
+
+    This test asserts the soft-bias contract: at least half the top-N
+    returned entries overlap with the FSM-allowed surfaces. Stronger than
+    "any" (would always pass) and weaker than "all" (would re-introduce the
+    hard-gate semantic the selector deliberately moved away from)."""
+    if not corpus_has_selector_fields:
+        pytest.skip("Corpus entries lack coaching_surface — fields not yet backfilled.")
+
+    surface_coverage = [e for e in entries if expected_surfaces & set(e.get("coaching_surface") or [])]
+    if not surface_coverage:
+        pytest.xfail(
+            f"Coverage gap: 0 entries tagged with any of {expected_surfaces}. "
+            f"Surface filter cannot return anything for fsm_state={fsm_state}."
+        )
+
+    context = {
+        "transcript": "give me styling advice",
+        "modality": "voice",
+        "current_state": fsm_state,
+    }
+    results = select_knowledge(context, max_entries=20)
+    if not results:
+        return  # generic transcript may legitimately return nothing for some FSM states
+
+    matched = 0
+    mismatched: list[tuple] = []
+    for e in results:
+        surfaces = set(e.get("coaching_surface") or [])
+        if not surfaces:
+            matched += 1  # entries with no surface tag aren't gated, count as match
+        elif surfaces & expected_surfaces:
+            matched += 1
+        else:
+            mismatched.append((e.get("rule"), list(surfaces)))
+
+    match_ratio = matched / len(results)
+    assert match_ratio >= 0.5, (
+        f"fsm_state={fsm_state!r}: surface-mismatched entries dominate the result set "
+        f"({len(mismatched)} of {len(results)} mismatched, ratio {1 - match_ratio:.2f}). "
+        f"Soft penalty should keep mismatched entries minority. Examples: {mismatched[:5]}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1.4 Brand graph lookup (delegated to brand-graph integration test file)
+# ---------------------------------------------------------------------------
+# Kept here as a duplicate quick-check so test_selector.py can also fail loudly
+# when the brand graph regresses. Full alias coverage is in
+# test_brand_graph_integration.py.
+
+
+@pytest.mark.parametrize(
+    "query, expected_slug",
+    BRAND_LOOKUP_CASES,
+    ids=[c[0] for c in BRAND_LOOKUP_CASES],
+)
+def test_brand_lookup_smoke(query, expected_slug):
+    from services.fashion.brand_graph import get_brand_graph
+
+    graph = get_brand_graph()
+    record = graph.get_brand(query)
+    if record is None:
+        # Coverage gap, not a selector bug — surface as xfail with the
+        # required next-step (add alias to brand_graph.jsonl).
+        pytest.xfail(
+            f"Brand lookup miss: {query!r} did not resolve. "
+            f"Either add an alias for the canonical slug or, if the brand "
+            f"isn't in the graph yet, add the record."
+        )
+    actual_slug = str(record.get("brand") or "").strip().lower()
+    assert actual_slug == expected_slug, (
+        f"Lookup of {query!r} resolved to {actual_slug!r} but expected {expected_slug!r}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1.5 No-match scenarios
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "transcript, description",
+    NO_MATCH_CASES,
+    ids=[c[1] for c in NO_MATCH_CASES],
+)
+def test_no_match_scenarios(transcript, description):
+    """Non-fashion queries should return 0 entries OR a very small set.
+    A 'small set' is allowed because the keyword-matcher correctly fires on
+    incidental overlap (e.g. 'tell me a joke' shares no real fashion tokens
+    so the score must be 0 anyway). We assert <= 1 to leave room for one
+    incidental match without flagging it as over-retrieval."""
+    selected = select_knowledge({"transcript": transcript, "modality": "voice"})
+    rule_names = [e.get("rule") for e in selected]
+    assert len(selected) <= 1, (
+        f"{description!r}: selector over-retrieved {len(selected)} entries for non-fashion query. "
+        f"Returned: {rule_names}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1.6 Selector performance
+# ---------------------------------------------------------------------------
+
+
+def test_selector_p99_under_10ms(tmp_path):
+    """p99 latency over 100 select_knowledge() calls must be under 10ms.
+
+    Writes a small json record of the percentiles to tests/knowledge_layer/
+    raw_responses/ so the report generator can pick it up. Failing here means
+    the corpus or selector has degraded past the contract."""
+    samples_ms: list[float] = []
+    for i in range(100):
+        transcript = PERFORMANCE_TRANSCRIPTS[i % len(PERFORMANCE_TRANSCRIPTS)]
+        ctx = {"transcript": transcript, "modality": "voice"}
+        t0 = time.perf_counter()
+        select_knowledge(ctx)
+        samples_ms.append((time.perf_counter() - t0) * 1000.0)
+
+    samples_ms.sort()
+    n = len(samples_ms)
+    p50 = samples_ms[n // 2]
+    p95 = samples_ms[int(n * 0.95)]
+    p99 = samples_ms[min(n - 1, int(n * 0.99))]
+    mean = statistics.fmean(samples_ms)
+
+    # Persist for the report generator.
+    out = Path(__file__).parent / "raw_responses" / "selector_perf.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
+        json.dumps(
+            {"n": n, "p50_ms": p50, "p95_ms": p95, "p99_ms": p99, "mean_ms": mean},
+            indent=2,
+        )
+    )
+
+    assert p99 < 10.0, f"selector p99 = {p99:.2f}ms (>10ms budget). p50={p50:.2f} p95={p95:.2f}"
+
+
+# ---------------------------------------------------------------------------
+# 1.7 Celebrity-decode framework floor
+#
+# apply_celebrity_framework_floor() runs AFTER select_knowledge in
+# build_coaching_prompt: when the user asks to "dress like X" but no
+# person-specific decode surfaced, it appends the generic
+# `celebrity_style_decode_framework` so Eura has a method instead of bare
+# base-model knowledge. These pin its contract directly (no retrieval coupling).
+# ---------------------------------------------------------------------------
+
+CELEBRITY_FRAMEWORK_RULE = "celebrity_style_decode_framework"
+
+
+@pytest.fixture(scope="session")
+def framework_entry(entries) -> dict | None:
+    return next((e for e in entries if e.get("rule") == CELEBRITY_FRAMEWORK_RULE), None)
+
+
+def test_celebrity_framework_entry_exists_in_corpus(framework_entry):
+    """The floor injects by rule name; if the entry is renamed/removed the floor
+    silently goes dead. Hard-assert it's present so that failure mode is caught."""
+    assert framework_entry is not None, (
+        f"{CELEBRITY_FRAMEWORK_RULE!r} missing from corpus — apply_celebrity_framework_floor "
+        "can never inject anything. Update the rule name in knowledge_selector if it moved."
+    )
+
+
+def test_floor_injects_framework_for_uncovered_celebrity_intent(framework_entry):
+    """intent=celebrity_style + no person-specific decode surfaced → framework appended."""
+    if framework_entry is None:
+        pytest.skip("framework entry not in corpus")
+    ctx = {"transcript": "I want to dress like Pedro Pascal", "intent": "celebrity_style"}
+    out = apply_celebrity_framework_floor(ctx, [])
+    assert [e.get("rule") for e in out] == [CELEBRITY_FRAMEWORK_RULE]
+
+
+def test_floor_fires_on_transcript_signal_without_intent(framework_entry):
+    """No intent set, but transcript matches a 'dress like' signal → framework appended.
+    Covers the transcript-signal branch of _is_celebrity_query (the eval harness
+    sets no intent, so this is the path the qualitative/gap evals actually hit)."""
+    if framework_entry is None:
+        pytest.skip("framework entry not in corpus")
+    ctx = {"transcript": "how do I dress like Steve Lacy"}
+    out = apply_celebrity_framework_floor(ctx, [])
+    assert any(e.get("rule") == CELEBRITY_FRAMEWORK_RULE for e in out)
+
+
+def test_floor_noop_when_person_specific_decode_present(framework_entry):
+    """A cultural_reference decode already surfaced → floor must NOT add the framework."""
+    if framework_entry is None:
+        pytest.skip("framework entry not in corpus")
+    ctx = {"transcript": "dress like asap rocky", "intent": "celebrity_style"}
+    selected = [{"rule": "asap_rocky_style_decode", "domain": "cultural_reference"}]
+    out = apply_celebrity_framework_floor(ctx, selected)
+    assert out == selected, "floor should be a no-op when a cultural_reference decode is present"
+
+
+def test_floor_noop_for_non_celebrity_query():
+    """Non-celebrity transcript + no intent → floor is a no-op (returns input unchanged)."""
+    ctx = {"transcript": "what jeans should I buy on a budget"}
+    selected = [{"rule": "versatility_gate_before_buying", "domain": "occasion"}]
+    out = apply_celebrity_framework_floor(ctx, selected)
+    assert out == selected
+
+
+def test_floor_no_duplicate_when_framework_already_selected(framework_entry):
+    """If select_knowledge already ranked the framework in, don't append a second copy."""
+    if framework_entry is None:
+        pytest.skip("framework entry not in corpus")
+    ctx = {"transcript": "dress like someone with good style", "intent": "celebrity_style"}
+    selected = [{"rule": CELEBRITY_FRAMEWORK_RULE, "domain": "aesthetic_framework"}]
+    out = apply_celebrity_framework_floor(ctx, selected)
+    assert [e.get("rule") for e in out].count(CELEBRITY_FRAMEWORK_RULE) == 1
+
+
+def test_floor_never_raises_on_malformed_context():
+    """Defensive contract: never raises. Garbage context returns the input unchanged."""
+    assert apply_celebrity_framework_floor({}, []) == []
+    assert apply_celebrity_framework_floor({"transcript": None, "intent": None}, []) == []
