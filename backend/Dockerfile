@@ -11,9 +11,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxext6 \
     && rm -rf /var/lib/apt/lists/*
 
-# Install CPU-only PyTorch first (saves ~1.5GB vs CUDA version)
+# Install CPU-only PyTorch first (saves ~1.5GB vs CUDA version).
+# Pin the exact torch/torchvision pair (matches the dev environment). Unpinned
+# `torch torchvision` now backtracks across the freshly-released torch 2.12 /
+# torchvision pairings and fails to resolve (ResolutionImpossible). The CPU index
+# hosts these +cpu cp311 wheels and a compatible typing-extensions, so --index-url
+# is sufficient and keeps the build CPU-only.
 RUN pip install --no-cache-dir \
-    torch torchvision \
+    torch==2.11.0+cpu torchvision==0.26.0+cpu \
     --index-url https://download.pytorch.org/whl/cpu
 
 # Copy and install requirements
