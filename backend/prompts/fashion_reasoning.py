@@ -10,7 +10,11 @@ Text mode uses guidance/insight + up to two exceptions.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+# Enrichment inject/discard decisions log under the dedicated enrichment logger.
+_enrichment_logger = logging.getLogger("web_enrichment")
 
 # Section template — single `{fashion_knowledge_entries}` placeholder, substituted
 # via str.replace() in build_coaching_prompt (matches existing token-substitution
@@ -209,3 +213,66 @@ def render_brand_graph_section_body(records: list[dict[str, Any]], modality: str
     # Blank line separator (rather than \n) gives each brand its own visual
     # block — keeps Gemini from running them together as a single bullet list.
     return "\n\n".join(line for line in rendered if line)
+
+
+# ---------------------------------------------------------------------------
+# Sourced context section (Tavily live-search enrichment).
+# Parallel to the fashion-knowledge / brand-graph sections; surfaces only when
+# the controller produced a SourcedContext AND the curated corpus didn't already
+# cover the entity. Voice-discipline footer is part of the template so Flash
+# stays in Eura's voice instead of quoting articles.
+# ---------------------------------------------------------------------------
+
+SOURCED_CONTEXT_SECTION_TEMPLATE: str = """SOURCED CONTEXT (recent articles — use alongside your knowledge; prioritize specific details from these sources over generic knowledge)
+
+{sourced_entries}
+
+Use specifics from these sources in your normal voice. Naming the actual brand, designer, signature piece, or moment is expertise, not citing — do it (e.g. "their Mikimoto pearl line," not "their jewelry collabs"). Never paste URLs or say "according to." Keep to 2-3 sentences."""
+
+# Defensive cap on the injected article body (~2000 tokens). get_article_content
+# already truncates per-article; this bounds the total across articles so the
+# section never crowds out identity/taste context above it in the prompt.
+_SOURCED_CONTEXT_MAX_CHARS = 8000
+
+
+def render_sourced_context_block(
+    context: dict[str, Any],
+    selected: list[dict[str, Any]] | None,
+    brand_records: list[dict[str, Any]] | None,
+) -> str:
+    """Return the SOURCED CONTEXT block for the coaching prompt, or "".
+
+    Injects ONLY when live enrichment produced a usable result AND the curated
+    corpus did NOT already cover the entity (condition 2 — a curated entry always
+    wins). Never raises; on any failure returns "" so the prompt builds normally.
+    """
+    try:
+        sc = (context or {}).get("sourced_context")
+        block = getattr(sc, "block", None)
+        if not sc or not block:
+            return ""
+
+        # Condition 2 — curated entry wins.
+        from services.fashion.web_enrichment import has_entity_specific_entry
+
+        if has_entity_specific_entry(sc, selected, brand_records):
+            _enrichment_logger.info(
+                "enrichment discarded: curated entry covers | type=%s entity=%r",
+                getattr(sc, "query_type", "?"),
+                getattr(sc, "entity", "?"),
+            )
+            return ""
+
+        body = block.strip()
+        if len(body) > _SOURCED_CONTEXT_MAX_CHARS:
+            body = body[:_SOURCED_CONTEXT_MAX_CHARS] + "..."
+        _enrichment_logger.info(
+            "enrichment injected | type=%s entity=%r chars=%d",
+            getattr(sc, "query_type", "?"),
+            getattr(sc, "entity", "?"),
+            len(body),
+        )
+        return "\n\n" + SOURCED_CONTEXT_SECTION_TEMPLATE.replace("{sourced_entries}", body)
+    except Exception:
+        _enrichment_logger.warning("render_sourced_context_block failed", exc_info=True)
+        return ""

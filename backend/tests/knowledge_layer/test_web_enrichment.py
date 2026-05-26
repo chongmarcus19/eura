@@ -1,0 +1,381 @@
+"""
+M1 — offline unit tests for live web-search enrichment (no network).
+
+Covers the pure logic that decides WHETHER to enrich and HOW:
+  - detect_enrichment_trigger: fires on celebrity/brand/trend, extracts the
+    entity, classifies the type, and stays silent on general styling questions
+    and known (curated) brands.
+  - has_entity_specific_entry: the condition-2 injection gate.
+  - fire_web_enrichment / await_web_enrichment: orchestration with a FAKE search
+    (monkeypatched) so the search layer is exercised without hitting Tavily.
+
+Run:
+    cd backend && pytest tests/knowledge_layer/test_web_enrichment.py -v
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+# Make `backend/` importable when running pytest from the repo root.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from services.fashion import web_enrichment as we  # noqa: E402
+from services.fashion.knowledge_selector import select_knowledge  # noqa: E402
+from services.fashion.web_enrichment import (  # noqa: E402
+    SourcedContext,
+    _entry_matches_entity,
+    await_web_enrichment,
+    detect_enrichment_trigger,
+    fire_web_enrichment,
+    has_entity_specific_entry,
+)
+
+# ---------------------------------------------------------------------------
+# Part A — trigger detection
+# ---------------------------------------------------------------------------
+
+# (transcript, expected_query_type, expected_entity_substring)
+TRIGGER_FIRES = [
+    ("I want to dress like Pedro Pascal", "celebrity", "Pedro Pascal"),
+    ("how does Bad Bunny dress", "celebrity", "Bad Bunny"),
+    ("what's Steve Lacy's vibe", "celebrity", "Steve Lacy"),
+    ("is gorpcore still a thing", "trend", "gorpcore"),
+    ("what is quiet luxury now", "trend", "quiet luxury"),
+    ("is Jacquemus worth it", "brand", "Jacquemus"),
+    ("what's the deal with Chrome Hearts", "brand", "Chrome Hearts"),
+]
+
+
+@pytest.mark.parametrize("transcript,qtype,entity_sub", TRIGGER_FIRES)
+def test_trigger_fires_with_correct_type_and_entity(transcript, qtype, entity_sub):
+    trig = detect_enrichment_trigger(transcript)
+    assert trig is not None, f"expected a trigger for {transcript!r}"
+    got_type, got_entity = trig
+    assert got_type == qtype, f"{transcript!r}: expected {qtype}, got {got_type} ({got_entity!r})"
+    assert entity_sub.lower() in got_entity.lower(), f"{transcript!r}: entity {got_entity!r} missing {entity_sub!r}"
+
+
+# Queries that must NOT fire enrichment.
+TRIGGER_SILENT = [
+    "should I cuff my jeans",  # general styling — base model fine
+    "what should I wear to a wedding",  # occasion — handled by corpus
+    "I want to look like I tried",  # bare "look like" — not an entity
+    "does this shirt go with these pants",  # compatibility
+    "is it cold out today",  # not fashion
+]
+
+
+@pytest.mark.parametrize("transcript", TRIGGER_SILENT)
+def test_trigger_stays_silent_on_general_queries(transcript):
+    assert detect_enrichment_trigger(transcript) is None, f"should not fire on {transcript!r}"
+
+
+def test_known_brand_does_not_trigger():
+    # Nike / Arc'teryx are in brand_graph → curated eura_take wins, no search.
+    assert detect_enrichment_trigger("what do you think about Nike") is None
+    assert detect_enrichment_trigger("is Arc'teryx worth it") is None
+
+
+def test_ambiguous_entity_defaults_to_celebrity_config():
+    # "what do you think about X" for an uncovered name → exclude-only (celebrity).
+    trig = detect_enrichment_trigger("what do you think about Pedro Pascal")
+    assert trig is not None and trig[0] == "celebrity"
+
+
+def test_detect_never_raises_on_garbage():
+    for bad in ["", "   ", None]:  # type: ignore[list-item]
+        assert detect_enrichment_trigger(bad) is None  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# Part B — condition-2 injection gate
+# ---------------------------------------------------------------------------
+
+
+def test_gate_celebrity_blocks_when_cultural_reference_present():
+    sc = SourcedContext("celebrity", "ASAP Rocky", "blk")
+    selected = [{"domain": "cultural_reference", "rule": "asap_rocky_decode"}]
+    assert has_entity_specific_entry(sc, selected, []) is True
+
+
+def test_gate_celebrity_allows_when_only_framework():
+    # The generic framework is aesthetic_framework, NOT cultural_reference → inject.
+    sc = SourcedContext("celebrity", "Pedro Pascal", "blk")
+    selected = [{"domain": "aesthetic_framework", "rule": "celebrity_style_decode_framework"}]
+    assert has_entity_specific_entry(sc, selected, []) is False
+
+
+def test_gate_brand_matches_queried_entity_not_incidental_brands():
+    # An uncovered queried brand must NOT be gated by an incidental curated brand that
+    # appears elsewhere in the transcript (the F2 bleed fix — was `bool(brand_records)`).
+    sc_uncovered = SourcedContext("brand", "Jacquemus", "blk")
+    assert has_entity_specific_entry(sc_uncovered, [], [{"brand": "nike", "full_name": "Nike"}]) is False
+    # A queried brand that IS curated → gated (regardless of brand_records).
+    assert has_entity_specific_entry(SourcedContext("brand", "Nike", "blk"), [], []) is True
+
+
+def test_gate_trend_blocks_on_keyword_overlap():
+    sc = SourcedContext("trend", "gorpcore", "blk")
+    overlapping = [{"rule": "gorpcore_lifecycle", "surfaces_when": ["is gorpcore dead"]}]
+    unrelated = [{"rule": "dark_rinse_denim", "surfaces_when": ["jeans wash"]}]
+    assert has_entity_specific_entry(sc, overlapping, []) is True
+    assert has_entity_specific_entry(sc, unrelated, []) is False
+
+
+def test_gate_never_raises_on_garbage():
+    sc = SourcedContext("celebrity", "X", "blk")
+    assert has_entity_specific_entry(sc, None, None) is False
+
+
+# ---------------------------------------------------------------------------
+# Part B2 — celebrity gate entity-matching (the Jenna Ortega bleed fix)
+# ---------------------------------------------------------------------------
+
+
+def test_entry_matches_entity_basic():
+    rocky = {"rule": "asap_rocky_style_decode", "surfaces_when": ["asap rocky style", "dress like rocky"]}
+    assert _entry_matches_entity(rocky, "A$AP Rocky") is True
+    assert _entry_matches_entity(rocky, "Jenna Ortega") is False
+    assert _entry_matches_entity(rocky, "Pedro Pascal") is False
+    # Stopwords/short tokens don't false-match (e.g. "the" in "Tyler the Creator").
+    assert _entry_matches_entity({"rule": "the_row_decode", "surfaces_when": []}, "Tyler the Creator") is False
+
+
+def test_gate_celebrity_no_match_when_other_celebs_bleed_in():
+    # A Rocky decode bled in on a generic keyword, but the user asked about Jenna → NOT gated.
+    rocky = {"domain": "cultural_reference", "rule": "asap_rocky_style_decode", "surfaces_when": ["asap rocky style"]}
+    assert has_entity_specific_entry(SourcedContext("celebrity", "Jenna Ortega", "blk"), [rocky], []) is False
+    # Same entry, the user actually asked about Rocky → gated.
+    assert has_entity_specific_entry(SourcedContext("celebrity", "A$AP Rocky", "blk"), [rocky], []) is True
+
+
+def test_gate_celebrity_real_corpus_four_scenarios():
+    """The four spec scenarios against the live corpus (covered vs uncovered)."""
+
+    def gated(transcript: str, entity: str) -> bool:
+        sel = select_knowledge({"transcript": transcript, "modality": "voice", "current_state": "idle"})
+        return has_entity_specific_entry(SourcedContext("celebrity", entity, "blk"), sel, [])
+
+    # Uncovered — must NOT be gated even though another celeb's decode bleeds in on "style"/"aesthetic".
+    assert gated("Jenna Ortega's style is cool, how do I get that aesthetic", "Jenna Ortega") is False
+    assert gated("Pedro Pascal style", "Pedro Pascal") is False
+    # Covered — their curated decode exists and is about them → gated.
+    assert gated("A$AP Rocky's style", "A$AP Rocky") is True
+    assert gated("Tyler the Creator style", "Tyler the Creator") is True
+
+
+# ---------------------------------------------------------------------------
+# Part C — orchestration with a FAKE search (no network)
+# ---------------------------------------------------------------------------
+
+
+class _FakeSearch:
+    """Stand-in for TavilyFashionSearch — records the call, returns canned data."""
+
+    last_method = None
+    last_arg = None
+    last_max_results = None
+
+    def __init__(self, api_key=None):
+        pass
+
+    def _record(self, name, arg, max_results):
+        _FakeSearch.last_method = name
+        _FakeSearch.last_arg = arg
+        _FakeSearch.last_max_results = max_results
+        return {
+            "success": True,
+            "query": f"{arg} ...",
+            "latency_seconds": 1.2,
+            "results": [
+                {
+                    "url": "https://gq.com/x",
+                    "raw_content": "RAWBODY about " + arg,
+                    "content": "CONTENTSUMMARY about " + arg,
+                    "score": 0.9,
+                },
+                {
+                    "url": "https://vogue.com/y",
+                    "raw_content": "RAWBODY more " + arg,
+                    "content": "CONTENTSUMMARY more",
+                    "score": 0.8,
+                },
+            ],
+        }
+
+    def search_celebrity_style(self, name, max_results=5, timeout=None, search_depth="advanced"):
+        return self._record("celebrity", name, max_results)
+
+    def search_brand(self, brand_name, max_results=5, timeout=None, search_depth="advanced"):
+        return self._record("brand", brand_name, max_results)
+
+    def search_trend(self, trend_name, max_results=5, timeout=None, search_depth="advanced"):
+        return self._record("trend", trend_name, max_results)
+
+    def get_article_content(self, results, max_articles=3, truncate_chars=2000, use_content_field=False):
+        field = "content" if use_content_field else "raw_content"
+        parts = [
+            f"SOURCE: {r['url']}\n{r.get(field) or r.get('raw_content', '')}"
+            for r in results.get("results", [])[:max_articles]
+        ]
+        return "\n\n---\n\n".join(parts)
+
+
+def _enable(monkeypatch):
+    monkeypatch.setattr(we, "TAVILY_API_KEY", "test-key")
+    monkeypatch.setattr(we, "EURA_WEB_ENRICHMENT_ENABLED", True)
+    import services.fashion.tavily_search as ts
+
+    monkeypatch.setattr(ts, "TavilyFashionSearch", _FakeSearch)
+
+
+def test_fire_disabled_returns_none(monkeypatch):
+    monkeypatch.setattr(we, "TAVILY_API_KEY", "")
+    monkeypatch.setattr(we, "EURA_WEB_ENRICHMENT_ENABLED", False)
+    assert asyncio.run(fire_web_enrichment("I want to dress like Pedro Pascal")) is None
+
+
+def test_fire_no_trigger_returns_none(monkeypatch):
+    _enable(monkeypatch)
+    assert asyncio.run(fire_web_enrichment("should I cuff my jeans")) is None
+
+
+def test_fire_celebrity_routes_to_celebrity_search(monkeypatch):
+    _enable(monkeypatch)
+    sc = asyncio.run(fire_web_enrichment("I want to dress like Pedro Pascal"))
+    assert isinstance(sc, SourcedContext)
+    assert sc.query_type == "celebrity"
+    assert "Pedro Pascal" in sc.entity
+    assert _FakeSearch.last_method == "celebrity"
+    assert "Pedro Pascal" in sc.entity
+    assert "SOURCE: https://gq.com/x" in sc.block
+    assert sc.meta["credits"] == 2 and sc.meta["n_results"] == 2
+
+
+def test_fire_brand_routes_to_brand_search(monkeypatch):
+    _enable(monkeypatch)
+    sc = asyncio.run(fire_web_enrichment("is Jacquemus worth it"))
+    assert sc is not None and sc.query_type == "brand"
+    assert _FakeSearch.last_method == "brand"
+
+
+def test_fire_routes_content_field_by_query_type(monkeypatch):
+    # celebrity/trend → Tavily `content` summary; brand → `raw_content` (per-type routing).
+    _enable(monkeypatch)
+    celeb = asyncio.run(fire_web_enrichment("how does Bad Bunny dress"))
+    assert "CONTENTSUMMARY" in celeb.block and "RAWBODY" not in celeb.block
+    brand = asyncio.run(fire_web_enrichment("is Jacquemus worth it"))
+    assert "RAWBODY" in brand.block and "CONTENTSUMMARY" not in brand.block
+
+
+def test_fire_requests_max_results_3(monkeypatch):
+    # Production fetches exactly MAX_ARTICLES (3), not Tavily's default 5 (latency tail fix).
+    _enable(monkeypatch)
+    asyncio.run(fire_web_enrichment("how does Bad Bunny dress"))
+    assert _FakeSearch.last_max_results == we.MAX_ARTICLES == 3
+
+
+def test_fire_does_not_raise_on_none(monkeypatch):
+    # fire must never raise (the None preview-log guard) — returns None instead of TypeError.
+    _enable(monkeypatch)
+    assert asyncio.run(fire_web_enrichment(None)) is None
+    assert asyncio.run(fire_web_enrichment("")) is None
+
+
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "i want to dress like pedro pascal",
+        "how does bad bunny dress",
+        "is jacquemus worth it",
+    ],
+)
+def test_lowercase_transcripts_do_not_trigger(transcript):
+    # Documents the INTENTIONAL Title-Case requirement (precision: avoids false-fires like
+    # "dress like my dad"). Assumes Hume STT capitalizes proper nouns — if it lowercases,
+    # the trigger needs a case-insensitive high-confidence path. See _NAME in web_enrichment.
+    assert detect_enrichment_trigger(transcript) is None
+
+
+def test_disable_knowledge_injection_suppresses_sourced_context():
+    # disable_knowledge_injection must skip ALL knowledge injection, sourced context included.
+    from prompts.eura_coaching_system import build_coaching_prompt
+
+    sc = SourcedContext("celebrity", "Pedro Pascal", "SOURCE: https://gq.com/x\nbody about Pedro")
+    ctx = {
+        "transcript": "I want to dress like Pedro Pascal",
+        "modality": "voice",
+        "current_state": "idle",
+        "sourced_context": sc,
+    }
+    assert "SOURCED CONTEXT" in build_coaching_prompt(ctx)
+    assert "SOURCED CONTEXT" not in build_coaching_prompt(ctx, disable_knowledge_injection=True)
+
+
+def test_drop_enrichment_task_cancels_orphaned_task():
+    # The early-return cleanup (mira_controller._drop_enrichment_task) must cancel a fired-but-
+    # unused task and clear state. Tested on the unbound method to avoid the heavy controller
+    # import where possible; skipped only if the controller module can't be imported.
+    import types
+
+    async def run():
+        try:
+            from controller.mira_controller import MiraController
+        except Exception as e:  # pragma: no cover - import/env guard
+            return ("skip", str(e))
+
+        async def slow():
+            await asyncio.sleep(30)
+
+        task = asyncio.create_task(slow())
+        obj = types.SimpleNamespace(_enrichment_task=task, _sourced_context="stale")
+        MiraController._drop_enrichment_task(obj)
+        await asyncio.sleep(0)  # let cancellation propagate
+        return (obj._enrichment_task, obj._sourced_context, task.cancelled())
+
+    result = asyncio.run(run())
+    if result[0] == "skip":
+        import pytest as _pytest
+
+        _pytest.skip(f"controller import unavailable: {result[1]}")
+    task_attr, sourced, cancelled = result
+    assert task_attr is None and sourced is None and cancelled is True
+
+
+def test_await_returns_result_when_done(monkeypatch):
+    _enable(monkeypatch)
+
+    async def run():
+        fired = time.monotonic()
+        task = asyncio.create_task(fire_web_enrichment("how does Bad Bunny dress"))
+        return await await_web_enrichment(task, fired, deadline=4.0)
+
+    sc = asyncio.run(run())
+    assert isinstance(sc, SourcedContext) and sc.query_type == "celebrity"
+
+
+def test_await_times_out_and_cancels(monkeypatch):
+    async def run():
+        async def slow():
+            await asyncio.sleep(5)
+            return SourcedContext("celebrity", "X", "blk")
+
+        fired = time.monotonic()
+        task = asyncio.create_task(slow())
+        result = await await_web_enrichment(task, fired, deadline=0.05)
+        await asyncio.sleep(0)  # let cancellation propagate
+        return result, task.cancelled()
+
+    result, cancelled = asyncio.run(run())
+    assert result is None
+    assert cancelled is True
+
+
+def test_await_none_task_returns_none():
+    assert asyncio.run(await_web_enrichment(None, time.monotonic())) is None

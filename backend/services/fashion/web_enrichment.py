@@ -1,0 +1,373 @@
+"""
+Live web-search enrichment for the coaching pipeline.
+
+When a user asks about an entity the curated corpus doesn't cover (an uncovered
+celebrity, brand, or trend), this module fires a Tavily search *in parallel* with
+intent classification and returns article snippets that get injected into the
+coaching prompt as a `SOURCED CONTEXT` section.
+
+Design contract (see backend/TAVILY_INTEGRATION_PLAN.md):
+  - Additive and fallback-safe. Never raises into the pipeline; on any failure
+    the coaching prompt builds exactly as it does today.
+  - Two-gate trigger: FIRE on a fast regex entity signal (condition 1);
+    INJECT only if the selector surfaced no entity-specific curated entry
+    (condition 2, checked at prompt-build time). A curated entry always wins.
+  - Optional. If TAVILY_API_KEY is unset or EURA_WEB_ENRICHMENT_ENABLED is off,
+    nothing fires.
+  - Never on the blocking path. The search runs on a worker thread via
+    asyncio.to_thread and is awaited with a bounded budget.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from utils.config import EURA_WEB_ENRICHMENT_ENABLED, TAVILY_API_KEY
+
+logger = logging.getLogger("web_enrichment")
+
+# Search budget from fire to give-up. 4.0s (not 3.0) because cold niche searches
+# hit 4.7-5.3s (TAVILY_FILTER_COMPARISON) — exactly the first-ask queries where
+# enrichment matters most. The await is late (post intent-classification), so the
+# incremental wait at the await point stays small. Tunable per §9b latency results.
+ENRICHMENT_DEADLINE_SEC: float = 4.0
+
+# Advanced search bills 2 credits/call (basic = 1). Used only for cost logging.
+ADVANCED_SEARCH_CREDITS: int = 2
+
+# Top-N articles injected into the prompt.
+MAX_ARTICLES: int = 3
+
+QueryType = str  # "celebrity" | "brand" | "trend"
+
+
+@dataclass
+class SourcedContext:
+    """Carried through context["sourced_context"] into the coaching prompt."""
+
+    query_type: QueryType
+    entity: str
+    block: str  # pre-formatted article body for the prompt (SOURCE: url\n<text> ...)
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+# Condition 1 — trigger detection (fast regex; no LLM, no I/O)
+# ---------------------------------------------------------------------------
+
+# Aesthetic/trend terms. Lowercase substring match — these are known terms, so
+# matching is high-confidence. Living document: extend as trends emerge.
+TREND_KEYWORDS: tuple[str, ...] = (
+    "gorpcore",
+    "quiet luxury",
+    "old money",
+    "coastal cowboy",
+    "coastal grandma",
+    "mob wife",
+    "blokecore",
+    "techwear",
+    "normcore",
+    "cottagecore",
+    "dark academia",
+    "y2k",
+    "barbiecore",
+    "tomato girl",
+    "office siren",
+    "indie sleaze",
+    "gorp",
+    "stealth wealth",
+    "ballet flats",
+    "opium",
+)
+
+# Apostrophe characters STT may emit: straight (U+0027) and curly (U+2019).
+# Built from an explicit escape so no ambiguous unicode char sits in the source
+# (ruff RUF001). Mirrors the U+2019 convention in
+# knowledge_selector._CELEBRITY_QUERY_SIGNALS.
+_APOS = "'" + chr(0x2019)  # straight + curly apostrophe (no literal ambiguous char)
+
+# A capitalized proper-noun capture: 1-3 Title-cased tokens. Conservative on
+# purpose (start tight, log misses, loosen later). Allows ".", apostrophes, and
+# hyphens inside names (A.P.C., O'Connor, Aime). Requires an initial uppercase
+# letter so STT lowercase filler ("look like i tried") does not false-fire.
+_NAME = rf"[A-Z][\w.{_APOS}\-]+(?:\s+[A-Z][\w.{_APOS}\-]+){{0,2}}"
+
+# Celebrity: "dress/style like X", "X's style/look/vibe", "how does X dress".
+# Extends knowledge_selector._CELEBRITY_QUERY_SIGNALS with capturing groups.
+_CELEBRITY_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(rf"(?:dress|style)\s+(?:like|similar to)\s+(?P<e>{_NAME})"),
+    re.compile(rf"(?P<e>{_NAME})[{_APOS}]s\s+(?:style|look|vibe|fit|outfits?|aesthetic|wardrobe)\b"),
+    re.compile(rf"how\s+(?:does|do|did|to)\s+(?:i\s+)?(?P<e>{_NAME})\s+dress"),
+)
+
+# Brand assessment/purchase phrasings (strong "is it worth" purchase signal goes
+# to brand allowlist; soft "what do you think about" is ambiguous -> exclude-only).
+_BRAND_STRONG_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(rf"is\s+(?P<e>{_NAME})\s+worth\s+(?:it|the)"),
+    re.compile(rf"what[{_APOS}]?s\s+the\s+deal\s+with\s+(?P<e>{_NAME})"),
+)
+_AMBIGUOUS_ENTITY_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(rf"what\s+do\s+you\s+think\s+(?:about|of)\s+(?P<e>{_NAME})"),
+    re.compile(rf"what[{_APOS}]?s\s+(?P<e>{_NAME})\s+like\b"),
+)
+
+# Trend lifecycle phrasings that capture an out-of-list aesthetic term.
+_TREND_PHRASE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        rf"is\s+(?P<e>[a-z][\w{_APOS}\- ]{{2,30}}?)\s+(?:still\s+(?:a thing|relevant|in|cool|alive)|dead|over|played out)"
+    ),
+    re.compile(rf"(?:what\s+is|what[{_APOS}]?s)\s+(?P<e>[a-z][\w{_APOS}\- ]{{2,30}}?)\s+now\b"),
+    re.compile(rf"(?P<e>[a-z][\w{_APOS}\- ]{{2,30}}?)\s+trend\b"),
+)
+
+
+def _clean_entity(raw: str) -> str:
+    return re.sub(r"\s+", " ", (raw or "").strip().strip(".,!?'\"" + chr(0x2019))).strip()
+
+
+def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
+    """Return (query_type, entity) if an entity/trend query is detected, else None.
+
+    Precedence: celebrity style patterns → trend (keywords/phrasings) → brand
+    (strong purchase signal) → ambiguous entity (defaults to celebrity =
+    exclude-only, the safest config). Known brands (already in brand_graph) do
+    NOT trigger — their curated eura_take wins. Never raises.
+    """
+    if not isinstance(transcript, str) or not transcript.strip():
+        return None
+    try:
+        text = transcript.strip()
+        lower = text.lower()
+
+        # 1. Celebrity style patterns (most specific phrasing).
+        for pat in _CELEBRITY_PATTERNS:
+            m = pat.search(text)
+            if m:
+                entity = _clean_entity(m.group("e"))
+                if entity and not _looks_like_known_brand(entity):
+                    return ("celebrity", entity)
+
+        # 2. Trend — known keyword anywhere, or a lifecycle phrasing capture.
+        for kw in TREND_KEYWORDS:
+            if kw in lower:
+                return ("trend", kw)
+        for pat in _TREND_PHRASE_PATTERNS:
+            m = pat.search(lower)
+            if m:
+                entity = _clean_entity(m.group("e"))
+                # Guard against capturing a person/brand proper noun here.
+                if entity and len(entity) <= 30 and not _looks_like_known_brand(entity):
+                    return ("trend", entity)
+
+        # 3. Brand — strong purchase signal → allowlist. Skip if already curated.
+        for pat in _BRAND_STRONG_PATTERNS:
+            m = pat.search(text)
+            if m:
+                entity = _clean_entity(m.group("e"))
+                if entity and not _looks_like_known_brand(entity):
+                    return ("brand", entity)
+
+        # 4. Ambiguous "what do you think about X" → exclude-only (celebrity config).
+        for pat in _AMBIGUOUS_ENTITY_PATTERNS:
+            m = pat.search(text)
+            if m:
+                entity = _clean_entity(m.group("e"))
+                if entity and not _looks_like_known_brand(entity):
+                    return ("celebrity", entity)
+    except Exception:
+        logger.warning("enrichment trigger detection failed", exc_info=True)
+    return None
+
+
+def _looks_like_known_brand(entity: str) -> bool:
+    """True if the entity already resolves in brand_graph (curated → no search)."""
+    try:
+        from services.fashion.brand_graph import get_brand_graph
+
+        return get_brand_graph().get_brand(entity) is not None
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Orchestration — fire (STEP 0) and await (in _build_coaching_context)
+# ---------------------------------------------------------------------------
+
+
+async def fire_web_enrichment(transcript: str) -> SourcedContext | None:
+    """Detect + run the search on a worker thread. Returns None when disabled,
+    not triggered, or on any failure. Safe to fire unconditionally each turn —
+    it self-gates and never raises.
+    """
+    if not TAVILY_API_KEY or not EURA_WEB_ENRICHMENT_ENABLED:
+        return None
+
+    trig = detect_enrichment_trigger(transcript)
+    if trig is None:
+        # Guard the preview: transcript may be None/non-str; this fn must never raise.
+        preview = transcript[:120] if isinstance(transcript, str) else repr(transcript)
+        logger.debug("enrichment skipped: no entity signal | transcript=%r", preview)
+        return None
+    query_type, entity = trig
+
+    try:
+        from services.fashion.tavily_search import TavilyFashionSearch
+
+        search = TavilyFashionSearch(api_key=TAVILY_API_KEY)
+        method = {
+            "celebrity": search.search_celebrity_style,
+            "brand": search.search_brand,
+            "trend": search.search_trend,
+        }[query_type]
+
+        # Fetch exactly the MAX_ARTICLES we use (3), not Tavily's default 5. The latency test
+        # (LATENCY_REDUCTION_TEST.md) showed max_results=3 trims cold latency — esp. the tail
+        # (max 6.1s vs 11.7s, ≤4s on 11/12 vs 6/8) — with zero quality loss (top-3 unchanged).
+        results = await asyncio.to_thread(method, entity, max_results=MAX_ARTICLES)
+
+        # Content-field routing by query type (CONTENT_FORMAT_COMPARISON + content diagnostic):
+        #   celebrity / trend → `content` (Tavily's cleaned summary; denser, less nav/boilerplate
+        #       noise, and Flash surfaces named specifics from it).
+        #   brand → `raw_content` (preserves construction/material detail — e.g. Auralee's "own
+        #       yarns" / Japanese mills — that the summary flattens for niche brand assessments).
+        use_content = query_type != "brand"
+        block = search.get_article_content(results, max_articles=MAX_ARTICLES, use_content_field=use_content)
+        latency = results.get("latency_seconds", 0.0)
+        urls = [r.get("url", "") for r in results.get("results", [])[:MAX_ARTICLES]]
+        meta = {
+            "query": results.get("query", ""),
+            "query_type": query_type,
+            "entity": entity,
+            "latency_seconds": latency,
+            "n_results": len(results.get("results", [])),
+            "credits": ADVANCED_SEARCH_CREDITS,
+            "cache_hit": isinstance(latency, (int, float)) and latency < 0.1,
+            "success": bool(results.get("success")),
+            "urls": urls,
+        }
+
+        if not results.get("success") or not block:
+            logger.info(
+                "enrichment fired but unusable | type=%s entity=%r latency=%.2fs n=%d success=%s",
+                query_type,
+                entity,
+                latency or 0.0,
+                meta["n_results"],
+                meta["success"],
+            )
+            return None
+
+        logger.info(
+            "enrichment fired | type=%s entity=%r latency=%.2fs n=%d credits=%d cache_hit=%s",
+            query_type,
+            entity,
+            latency or 0.0,
+            meta["n_results"],
+            ADVANCED_SEARCH_CREDITS,
+            meta["cache_hit"],
+        )
+        return SourcedContext(query_type=query_type, entity=entity, block=block, meta=meta)
+    except Exception:
+        logger.warning("enrichment search failed | type=%s entity=%r", query_type, entity, exc_info=True)
+        return None
+
+
+async def await_web_enrichment(
+    task: asyncio.Task | None,
+    fired_at: float,
+    deadline: float = ENRICHMENT_DEADLINE_SEC,
+) -> SourcedContext | None:
+    """Await the enrichment task with the remaining budget. Returns None on
+    timeout/error and cancels the task so it never leaks. Never raises.
+    """
+    if task is None:
+        return None
+    budget = max(0.0, deadline - (time.monotonic() - fired_at))
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=budget)
+    except TimeoutError:
+        logger.info("enrichment dropped: exceeded %.1fs budget", deadline)
+        task.cancel()
+        return None
+    except Exception:
+        logger.warning("enrichment await failed", exc_info=True)
+        if not task.done():
+            task.cancel()
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Condition 2 — injection gate (called at prompt-build time)
+# ---------------------------------------------------------------------------
+
+# Dropped from entity-name matching: too short or too common to identify a person.
+_ENTITY_STOPWORDS = {"the", "and", "de", "la", "von", "van", "del", "of", "da", "di"}
+
+
+def _entry_matches_entity(entry: dict[str, Any], entity: str) -> bool:
+    """True if this entry is actually ABOUT the queried entity (not just any
+    cultural_reference entry that bled in on a generic keyword like 'style').
+
+    Matches a meaningful part of the entity name (len >= 3, not a stopword)
+    against the entry's rule slug or surfaces_when phrases.
+    """
+    parts = [p for p in re.split(rf"[\s.&${_APOS}]+", entity.lower()) if len(p) >= 3 and p not in _ENTITY_STOPWORDS]
+    if not parts:
+        return False
+    rule = str(entry.get("rule", "")).lower().replace("_", " ")
+    surfaces = " ".join(str(s).lower() for s in (entry.get("surfaces_when") or []))
+    haystack = f"{rule} {surfaces}"
+    return any(p in haystack for p in parts)
+
+
+def has_entity_specific_entry(
+    sc: SourcedContext,
+    selected: list[dict[str, Any]] | None,
+    brand_records: list[dict[str, Any]] | None,
+) -> bool:
+    """True when the curated corpus already covers this entity (curated wins,
+    discard the live result). Never raises.
+
+      celebrity → a cultural_reference decode ABOUT this specific person surfaced
+                  (entity name matches the entry's rule/surfaces_when — a generic
+                  keyword bleed from another celebrity's decode does NOT count, nor
+                  does the 'aesthetic_framework' floor entry).
+      brand     → the QUERIED brand resolves in brand_graph (an incidental known brand
+                  elsewhere in the transcript must not count).
+      trend     → a selected entry's rule/surfaces_when keyword-overlaps the entity.
+    """
+    try:
+        selected = selected or []
+        brand_records = brand_records or []
+
+        if sc.query_type == "celebrity":
+            # Must be a cultural_reference entry ABOUT this person — not just any
+            # person-decode that bled in on a generic keyword (the Jenna Ortega bug).
+            return any(
+                e.get("domain") == "cultural_reference" and _entry_matches_entity(e, sc.entity) for e in selected
+            )
+
+        if sc.query_type == "brand":
+            # Curated only if the QUERIED brand itself is in the graph. An incidental
+            # known brand elsewhere in the transcript (e.g. "is Jacquemus better than
+            # Nike?") must NOT discard the uncovered queried brand — same entity-match
+            # rule as the celebrity branch. (brand_records reflects the whole transcript.)
+            return _looks_like_known_brand(sc.entity)
+
+        if sc.query_type == "trend":
+            entity_words = {w for w in re.split(rf"[\s{_APOS}\-]+", sc.entity.lower()) if len(w) > 2}
+            if not entity_words:
+                return False
+            for e in selected:
+                haystack = (str(e.get("rule", "")) + " " + " ".join(e.get("surfaces_when", []) or [])).lower()
+                if any(w in haystack for w in entity_words):
+                    return True
+            return False
+    except Exception:
+        logger.warning("has_entity_specific_entry check failed", exc_info=True)
+    return False
