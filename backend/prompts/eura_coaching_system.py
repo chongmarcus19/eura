@@ -19,6 +19,7 @@ from prompts.fashion_reasoning import (
     FASHION_KNOWLEDGE_SECTION_TEMPLATE,
     render_brand_graph_section_body,
     render_section_body,
+    render_sourced_context_block,  # 2026-05-22: Tavily live-search enrichment
 )
 from services.fashion.brand_graph import get_brand_graph
 from services.fashion.knowledge_selector import (
@@ -986,6 +987,15 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
     else:
         brand_graph_block = ""
 
+    # 2026-05-22: Tavily live-search enrichment — additive, fallback-safe. Returns
+    # "" unless the controller produced a SourcedContext AND no curated entry
+    # covers the entity. All logic lives in web_enrichment / fashion_reasoning.
+    # disable_knowledge_injection (A/B baseline) skips ALL knowledge injection,
+    # sourced context included.
+    sourced_block = (
+        "" if disable_knowledge_injection else render_sourced_context_block(context, selected_entries, brand_records)
+    )
+
     return f"""{prompt_body}
 
 ---
@@ -1043,7 +1053,7 @@ USING ONBOARDING SIGNALS:
 
 Escalation offered this session: {escalation_offered}
 Escalation declined this session: {escalation_declined}
-Current FSM state: {context.get("current_state", "unknown")}{fashion_knowledge_block}{brand_graph_block}
+Current FSM state: {context.get("current_state", "unknown")}{fashion_knowledge_block}{brand_graph_block}{sourced_block}
 
 ---
 

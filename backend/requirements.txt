@@ -75,6 +75,11 @@ aiohttp>=3.10.11
 httpx>=0.27.0
 requests>=2.32.0
 
+# Fashion knowledge: Tavily live-search enrichment (services/fashion/web_enrichment.py).
+# Imported lazily + gated by EURA_WEB_ENRICHMENT_ENABLED, but must be installed so a
+# deploy that enables enrichment can actually search instead of silently no-opping.
+tavily-python>=0.7.24
+
 # Testing
 pytest>=7.0.0
 pytest-asyncio>=0.23.0

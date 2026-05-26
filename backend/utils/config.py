@@ -147,3 +147,17 @@ TOMORROW_IO_API_KEY = os.getenv("TOMORROW_IO_API_KEY", "")
 # Same account key as EXPO_PUBLIC_HUME_API_KEY on the frontend (used by EVI
 # WebSocket). Required for runtime bridge TTS and one-time audio pre-rendering.
 HUME_API_KEY = os.getenv("HUME_API_KEY", "")
+
+# =============================================================================
+# Tavily Live-Search Enrichment (web_enrichment.py)
+# =============================================================================
+# Optional. When TAVILY_API_KEY is unset OR EURA_WEB_ENRICHMENT_ENABLED is not
+# truthy, enrichment never fires and the coaching pipeline behaves exactly as
+# before. Enrichment is additive and fallback-safe — never a hard dependency.
+TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "")
+EURA_WEB_ENRICHMENT_ENABLED = os.getenv("EURA_WEB_ENRICHMENT_ENABLED", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)

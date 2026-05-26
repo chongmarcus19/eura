@@ -46,6 +46,9 @@ from services.llm import OpenAIClient
 # Import database
 from services.storage import ClosetDatabase
 
+# Tavily live-search enrichment (optional, fallback-safe — no-ops when unconfigured).
+from services.fashion.web_enrichment import await_web_enrichment, fire_web_enrichment
+
 logger = logging.getLogger(__name__)
 
 
@@ -513,6 +516,16 @@ class MiraController(
                 self._tier2_attempted = False
                 tier2_task = asyncio.create_task(self._retrieve_tier2_if_triggered(user_input))
 
+                # Tavily live-search enrichment — fire in parallel with intent
+                # classification so article snippets are ready by the time the
+                # coaching prompt is built. Self-gates (no-op when unconfigured /
+                # not an entity query) and never raises. Awaited in
+                # _build_coaching_context; cancelled on early-return paths that
+                # never build a coaching prompt (see _drop_enrichment_task).
+                self._sourced_context = None
+                self._enrichment_fired_at = time.monotonic()
+                self._enrichment_task = asyncio.create_task(fire_web_enrichment(user_input))
+
                 # 1. Classify intents (pass flow context for better understanding)
                 with PerfTimer("intent_classification", user_id=self.user_id):
                     # Build a flat in-session snapshot for the classifier that
@@ -557,6 +570,7 @@ class MiraController(
                         "(stale pending_clarification on session)"
                     )
                     self.state.pending_clarification = None
+                    self._drop_enrichment_task()  # never awaited on this early-return path
                     response = await self._handle_unclear_request({}, user_input, {})
                     # Log under "unclear" — the user-visible behavior is now an
                     # unclear/redirect response, and downstream signal extraction
@@ -568,6 +582,7 @@ class MiraController(
 
                 # Handle unclear requests
                 if not intents or intents[0]["intent"] == "unclear":
+                    self._drop_enrichment_task()  # never awaited on this early-return path
                     response = await self._handle_unclear_request({}, user_input, {})
                     self.state.add_to_history(user_input, response["response"], ["unclear"])
                     return response["response"]
@@ -1028,6 +1043,16 @@ class MiraController(
     # COACHING CONTEXT (Phase 2)
     # ============================================
 
+    def _drop_enrichment_task(self) -> None:
+        """Cancel a fired-but-unused Tavily enrichment task on early-return paths
+        that never build a coaching prompt (so it isn't left orphaned / a wasted
+        search). No-op if absent or already done."""
+        task = getattr(self, "_enrichment_task", None)
+        if task is not None and not task.done():
+            task.cancel()
+        self._enrichment_task = None
+        self._sourced_context = None
+
     async def _build_coaching_context(self, user_input: str = "") -> dict:
         """Assemble full context dict for the coaching prompt.
 
@@ -1038,6 +1063,16 @@ class MiraController(
         await self._ensure_tier1_loaded()
         profile = self._get_cached_user_profile() or {}
         cv_context = getattr(self, "_current_cv_context", None)
+
+        # Await the Tavily enrichment task (fired at step 0) with its remaining
+        # budget. Latest-possible await point → maximum parallel overlap. Awaits
+        # once per turn, then caches; returns None on timeout/error/empty.
+        if getattr(self, "_enrichment_task", None) is not None:
+            self._sourced_context = await await_web_enrichment(
+                self._enrichment_task,
+                getattr(self, "_enrichment_fired_at", time.monotonic()),
+            )
+            self._enrichment_task = None
 
         return {
             "camera_active": self.camera_active,
@@ -1100,6 +1135,10 @@ class MiraController(
             # this tells the coaching prompt "the user asked but we have
             # nothing — do NOT invent."
             "tier2_attempted": getattr(self, "_tier2_attempted", False),
+            # Tavily live-search enrichment result (SourcedContext | None). Read
+            # by render_sourced_context_block at prompt-build time (M3); harmless
+            # to carry until then.
+            "sourced_context": getattr(self, "_sourced_context", None),
             "transcript": user_input,
         }
 
