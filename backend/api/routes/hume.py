@@ -376,14 +376,20 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     # Cache controllers by USER_ID, not session_id. Hume creates a new
     # chatId on every reconnect, which would create a new controller and
     # lose all in-session state (FSM, conversation history, coaching context).
+    controller_status = "reused" if cached is not None else "new"
     if cached is None:
         controller = MiraController(user_id=user_id, session_id=session_id, modality="voice")
         controller.init_fsm()
         _controllers[user_id] = controller
-        logger.info(f"[{session_id}] Created new controller for user {user_id}")
     controller = _controllers[user_id]
 
-    logger.info(f"CLM resolved — session={session_id} user={user_id}")
+    # 2026-05-26: [PIPELINE] Stage 1 — session init. controller=new on first turn /
+    # cold start; controller=reused on subsequent turns + Hume reconnects (cached
+    # by user_id, so a fresh Hume chatId does not fragment the session).
+    logger.info(
+        f"[PIPELINE] stage=session_init | session={session_id} | user={user_id} | "
+        f"controller={controller_status} | modality=voice"
+    )
     cv_context = session.latest_cv_context if hasattr(session, "latest_cv_context") else None
 
     # Await the full response — no filler. Hume concatenates all SSE chunks
@@ -429,7 +435,14 @@ async def chat_completions(request: Request):
     messages = body.get("messages", [])
     custom_session_id = request.query_params.get("custom_session_id")
 
-    logger.info(f"CLM request [{CLM_MODE}] — session: {custom_session_id}, messages: {len(messages)}")
+    # 2026-05-26: Log the RAW pre-fallback query param, clearly labeled. The
+    # resolved session_id is logged separately in generate_live_response.
+    # Logging custom_session_id as "session:" here previously made it look like
+    # the propagated session was None when it was just the unset query param.
+    logger.info(
+        f"CLM request [{CLM_MODE}] — raw custom_session_id={custom_session_id} "
+        f"(pre-fallback), messages: {len(messages)}"
+    )
     if messages:
         last = messages[-1]
         logger.info(f"  Last ({last.get('role')}): {last.get('content', '')[:100]}")
@@ -485,6 +498,42 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     except Exception as e:
         logger.error(f"[{session_id}] Sidecar WebSocket error: {e}")
     finally:
+        # 2026-05-26: Wire session-end distillation + evict controller.
+        # The live CLM path caches controllers in _controllers[user_id] and
+        # never attaches them to the Session, so on disconnect nothing fired
+        # on_session_end() — distillation, taste-identity extraction, and
+        # known_facts accumulation silently never ran (cross-session amnesia).
+        # Trigger it here, then evict so the next session starts with a fresh
+        # FSM + conversation history. Fully guarded so a distillation failure
+        # never blocks the websocket/session cleanup below.
+        end_user_id = session.user_id
+        controller = _controllers.get(end_user_id) if end_user_id else None
+        if controller is not None:
+            try:
+                # Prefer the async variant — it awaits the bg-task drain and
+                # distillation before returning (mira_controller.py:305), so
+                # the transcript is complete and the distilled_sessions row is
+                # written before we evict the controller below.
+                await controller.on_session_end_async()
+                logger.info(
+                    f"[PIPELINE] stage=session_end | user={end_user_id} | "
+                    f"session={session_id} | distillation_triggered=True"
+                )
+            except Exception as e:
+                logger.warning(
+                    f"[PIPELINE] stage=session_end | user={end_user_id} | "
+                    f"distillation failed (non-fatal): {type(e).__name__}: {e}"
+                )
+            finally:
+                # 2026-05-26: Evict AFTER distillation so the controller's
+                # state stayed intact for the distill read. Without this the
+                # per-user controller lives for the process lifetime — FSM
+                # never resets and conversation_history grows unbounded.
+                _controllers.pop(end_user_id, None)
+        else:
+            logger.warning(
+                f"[PIPELINE] stage=session_end | user={end_user_id} | no controller found, skipping distillation"
+            )
         session.websocket = None
         sessions.remove(session_id)
 

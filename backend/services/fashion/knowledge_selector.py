@@ -12,6 +12,7 @@ call.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from prompts.fashion_reasoning import estimate_rendered_tokens
@@ -52,6 +53,7 @@ def select_knowledge(
     Never raises. The caller (`build_coaching_prompt`) wraps this in try/except
     anyway, but the function itself is defensive.
     """
+    _t0 = time.monotonic()  # 2026-05-26: [PIPELINE] Stage 4 timing
     if entries is None:
         entries = get_entries()
     if not entries:
@@ -94,6 +96,26 @@ def select_knowledge(
             break  # always include at least the top entry
         selected.append(entry)
         cumulative_tokens += cost
+
+    # 2026-05-26: [PIPELINE] Stage 4 — knowledge selection. Log entry IDs/domains
+    # (not full content) + latency. Write count/domains into the per-turn metrics
+    # dict (if the controller threaded one through context) so the summary line
+    # can report knowledge_entries without re-running selection. No session/user
+    # in scope here — correlate via the summary line.
+    try:
+        _domains = sorted({str(e.get("domain")) for e in selected if e.get("domain")})
+        _rules = [str(e.get("rule", "?")) for e in selected]
+        logger.info(
+            f"[PIPELINE] stage=knowledge_select | entries={len(selected)} | "
+            f"domains={_domains} | rules={_rules} | "
+            f"latency_ms={(time.monotonic() - _t0) * 1000:.0f}"
+        )
+        _metrics = context.get("_pipeline_metrics") if isinstance(context, dict) else None
+        if isinstance(_metrics, dict):
+            _metrics["knowledge_entries"] = len(selected)
+            _metrics["knowledge_domains"] = _domains
+    except Exception:
+        pass  # instrumentation must never break the hot path
 
     return selected
 

@@ -252,24 +252,30 @@ async def fire_web_enrichment(transcript: str) -> SourcedContext | None:
         }
 
         if not results.get("success") or not block:
+            # 2026-05-26: [PIPELINE] Stage 5 — condition-1 triggered but the search
+            # produced nothing usable (no session/user in scope — fired via
+            # create_task with only the transcript; correlate via the summary line).
             logger.info(
-                "enrichment fired but unusable | type=%s entity=%r latency=%.2fs n=%d success=%s",
+                "[PIPELINE] stage=enrichment_fire | triggered=True | usable=False | "
+                "type=%s | entity=%r | latency_ms=%.0f | n_results=%d | cache_hit=%s | success=%s",
                 query_type,
                 entity,
-                latency or 0.0,
+                (latency or 0.0) * 1000,
                 meta["n_results"],
+                meta["cache_hit"],
                 meta["success"],
             )
             return None
 
         logger.info(
-            "enrichment fired | type=%s entity=%r latency=%.2fs n=%d credits=%d cache_hit=%s",
+            "[PIPELINE] stage=enrichment_fire | triggered=True | usable=True | "
+            "type=%s | entity=%r | latency_ms=%.0f | n_results=%d | cache_hit=%s | credits=%d",
             query_type,
             entity,
-            latency or 0.0,
+            (latency or 0.0) * 1000,
             meta["n_results"],
-            ADVANCED_SEARCH_CREDITS,
             meta["cache_hit"],
+            ADVANCED_SEARCH_CREDITS,
         )
         return SourcedContext(query_type=query_type, entity=entity, block=block, meta=meta)
     except Exception:

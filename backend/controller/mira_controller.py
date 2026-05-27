@@ -439,6 +439,22 @@ class MiraController(
 
         logger.info(f"Processing request: {user_input[:100]}")
 
+        # 2026-05-26: [PIPELINE] per-turn metrics. Populated across stages (intent
+        # here; knowledge_entries/enrichment_injected by the coaching-prompt
+        # callees via the dict threaded through _build_coaching_context) and
+        # emitted as the stage=summary line in the finally block. Reset each turn.
+        self._pipeline_metrics = {
+            "intent": None,
+            "knowledge_entries": None,
+            "enrichment_available": False,
+            "enrichment_injected": False,
+        }
+        # Clear the coaching client's last-call latency so the summary reports
+        # THIS turn's call, not a stale value carried from a previous turn.
+        for _c in (self._persona_llm, self._coaching_read_llm):
+            if _c is not None:
+                _c.last_call_ms = None
+
         # Check for duplicate request (within 5 seconds). This runs BEFORE
         # the consultation capture/gate so that network retransmits of the
         # same turn don't (a) get captured as the consultation response,
@@ -527,6 +543,7 @@ class MiraController(
                 self._enrichment_task = asyncio.create_task(fire_web_enrichment(user_input))
 
                 # 1. Classify intents (pass flow context for better understanding)
+                _t_intent = time.monotonic()  # 2026-05-26: [PIPELINE] Stage 3 timing
                 with PerfTimer("intent_classification", user_id=self.user_id):
                     # Build a flat in-session snapshot for the classifier that
                     # includes fsm.occasion (stored on the FSM top-level, not
@@ -547,6 +564,16 @@ class MiraController(
                         camera_active=self.camera_active,
                         in_session_state=iss_snapshot,
                     )
+
+                # 2026-05-26: [PIPELINE] Stage 3 — classified intent + latency.
+                # The fast-path vs LLM method is logged inside classify_intents
+                # (stage=intent_classify). This line adds session/user/latency.
+                self._pipeline_metrics["intent"] = intents[0]["intent"] if intents else "unclear"
+                logger.info(
+                    f"[PIPELINE] stage=intent | session={self.state.session_id} | user={self.user_id} | "
+                    f"intent={self._pipeline_metrics['intent']} | count={len(intents) if intents else 0} | "
+                    f"latency_ms={(time.monotonic() - _t_intent) * 1000:.0f}"
+                )
 
                 # FSM state transition based on primary intent
                 if self.fsm and intents and intents[0]["intent"] not in ("clarification_response", "unclear"):
@@ -719,6 +746,33 @@ class MiraController(
                 return {"response": error_msg, "data": None}
             return error_msg
         finally:
+            # 2026-05-26: [PIPELINE] Stage 9 — single per-turn summary line. Designed
+            # to be enough to diagnose most issues from one log search. coaching_latency_ms
+            # is read from the coaching client's last call (na when no coaching LLM ran,
+            # e.g. a hardcoded greeting); knowledge_entries / enrichment_* come from the
+            # metrics dict the coaching-prompt callees wrote into. (Fires for the main
+            # coaching path; the duplicate/outcome fast-returns above bypass it by design.)
+            # Provider-agnostic name: coaching currently routes to Claude Haiku 4.5
+            # (model_router), not Gemini — see the stage=coaching_llm line for provider/model.
+            _total_ms = (time.monotonic() - _req_perf_start) * 1000
+            _m = getattr(self, "_pipeline_metrics", None) or {}
+            _coaching_ms = next(
+                (
+                    c.last_call_ms
+                    for c in (self._persona_llm, self._coaching_read_llm)
+                    if c is not None and getattr(c, "last_call_ms", None) is not None
+                ),
+                None,
+            )
+            logger.info(
+                f"[PIPELINE] stage=summary | session={self.state.session_id} | user={self.user_id} | "
+                f"intent={_m.get('intent')} | memory_loaded={bool(self._tier1_memory)} | "
+                f"knowledge_entries={_m.get('knowledge_entries')} | "
+                f"enrichment_available={_m.get('enrichment_available', False)} | "
+                f"enrichment_injected={_m.get('enrichment_injected', False)} | "
+                f"coaching_latency_ms={f'{_coaching_ms:.0f}' if _coaching_ms is not None else 'na'} | "
+                f"total_latency_ms={_total_ms:.0f}"
+            )
             perf_logger.info(
                 json.dumps(
                     {
@@ -736,13 +790,32 @@ class MiraController(
     async def _ensure_tier1_loaded(self):
         """Lazy-loads Tier 1 memory on first call per session."""
         if self._tier1_memory is None:
+            # 2026-05-26: [PIPELINE] Stage 2 — Tier 1 memory load. Fires once per
+            # session (first load). status=loaded even when empty (a true first
+            # session); status=error distinguishes a load failure from emptiness —
+            # the two look identical downstream without this signal.
+            _t0 = time.monotonic()
             try:
                 from services.memory.session_memory import load_tier1_memory
 
                 self._tier1_memory = await load_tier1_memory(self.user_id, self.db)
+                _m = self._tier1_memory or {}
+                logger.info(
+                    f"[PIPELINE] stage=memory_load | status=loaded | session={self.state.session_id} | "
+                    f"user={self.user_id} | distilled_sessions={len(_m.get('recent_sessions') or [])} | "
+                    f"known_facts={len(_m.get('known_facts') or {})} | "
+                    f"wardrobe={len(_m.get('wardrobe_knowledge') or [])} | "
+                    f"taste_confidence={_safe_confidence(_m.get('taste_identity')):.2f} | "
+                    f"latency_ms={(time.monotonic() - _t0) * 1000:.0f}"
+                )
             except Exception as e:
                 logger.warning(f"Tier 1 memory load failed (non-fatal): {e}")
                 self._tier1_memory = {}
+                logger.info(
+                    f"[PIPELINE] stage=memory_load | status=error | session={self.state.session_id} | "
+                    f"user={self.user_id} | error={type(e).__name__} | "
+                    f"latency_ms={(time.monotonic() - _t0) * 1000:.0f}"
+                )
 
     async def _retrieve_tier2_if_triggered(self, user_input: str) -> list:
         """Detects episodic-recall phrasing and, if present, fires a pgvector
@@ -1073,6 +1146,12 @@ class MiraController(
                 getattr(self, "_enrichment_fired_at", time.monotonic()),
             )
             self._enrichment_task = None
+            # 2026-05-26: [PIPELINE] record whether a usable enriched result came
+            # back in time. The condition-1 trigger detail (triggered-but-unusable
+            # vs not-triggered) is in the stage=enrichment_fire line.
+            _m = getattr(self, "_pipeline_metrics", None)
+            if isinstance(_m, dict):
+                _m["enrichment_available"] = self._sourced_context is not None
 
         return {
             "camera_active": self.camera_active,
@@ -1139,6 +1218,11 @@ class MiraController(
             # by render_sourced_context_block at prompt-build time (M3); harmless
             # to carry until then.
             "sourced_context": getattr(self, "_sourced_context", None),
+            # 2026-05-26: [PIPELINE] per-turn metrics dict, threaded through to the
+            # coaching-prompt callees (select_knowledge, render_sourced_context_block)
+            # so they can write knowledge_entries / enrichment_injected back for the
+            # summary line. Internal key (leading _); ignored by build_coaching_prompt.
+            "_pipeline_metrics": getattr(self, "_pipeline_metrics", None),
             "transcript": user_input,
         }
 
