@@ -90,6 +90,12 @@ _HANDLER_TIMEOUTS = {
     "weather_check": 20,
 }  # Default for unlisted handlers (e.g. _handle_unclear_request): 15s
 
+# 2026-05-27: Fix 2 — intents that justify staying in ConversationFlow.RATING.
+# When the classified intent isn't one of these and the flow is RATING, the
+# user has moved on; the flow is reset to IDLE so a stuck rating context (often
+# from a VAD-truncated, misclassified turn) stops biasing later classifications.
+_RATING_FLOW_INTENTS = frozenset({"rate_outfit", "analyze_outfit", "suggest_improvements", "coaching_read"})
+
 
 class MiraController(
     TasteContextMixin,
@@ -574,6 +580,19 @@ class MiraController(
                     f"intent={self._pipeline_metrics['intent']} | count={len(intents) if intents else 0} | "
                     f"latency_ms={(time.monotonic() - _t_intent) * 1000:.0f}"
                 )
+
+                # 2026-05-27: Fix 2 — flow recovery. A VAD-truncated utterance can be
+                # misclassified into a rating-family intent, setting flow=RATING; with
+                # no exit path the classifier stays biased toward outfit/closet actions
+                # for the rest of the session. Reset to IDLE as soon as a non-rating
+                # intent arrives while flow is RATING.
+                _primary_intent = intents[0]["intent"] if intents else "unclear"
+                if self.state.current_flow.value == "rating" and _primary_intent not in _RATING_FLOW_INTENTS:
+                    self.state.clear_flow()
+                    logger.info(
+                        f"[PIPELINE] stage=flow_transition | session={self.state.session_id} | "
+                        f"from=rating | to=idle | trigger={_primary_intent}"
+                    )
 
                 # FSM state transition based on primary intent
                 if self.fsm and intents and intents[0]["intent"] not in ("clarification_response", "unclear"):
@@ -1126,6 +1145,40 @@ class MiraController(
         self._enrichment_task = None
         self._sourced_context = None
 
+    # Recent within-session turns to surface to the coaching LLM. conversation_history
+    # holds the last 5 exchanges (10 messages); long Eura replies are truncated since
+    # the full text was already spoken — the window just needs enough for context.
+    _HISTORY_WINDOW_EXCHANGES = 5
+    _HISTORY_RESPONSE_TRUNCATE = 500
+
+    def _recent_conversation_block(self) -> str:
+        """Format the last few this-session turns as a labeled transcript for the
+        coaching prompt, so Claude can reference what was already discussed (e.g.
+        not re-ask "what's your vibe?" after the user answered). Returns "" on the
+        first turn. Within-session only — cross-session recall is the memory layer's
+        job (Tier 1 / taste identity), not this window.
+        """
+        history = getattr(self.state, "conversation_history", None) or []
+        window = history[-self._HISTORY_WINDOW_EXCHANGES :]
+        if not window:
+            return ""
+        lines = []
+        for ex in window:
+            user_text = (ex.get("user") or "").strip()
+            eura_text = (ex.get("mira") or "").strip()
+            if len(eura_text) > self._HISTORY_RESPONSE_TRUNCATE:
+                eura_text = eura_text[: self._HISTORY_RESPONSE_TRUNCATE] + "…"
+            if user_text:
+                lines.append(f"User: {user_text}")
+            if eura_text:
+                lines.append(f"Eura: {eura_text}")
+        block = "\n".join(lines)
+        logger.info(
+            f"[PIPELINE] stage=history_inject | session={self.state.session_id} | user={self.user_id} | "
+            f"turns={len(window)} | chars={len(block)}"
+        )
+        return block
+
     async def _build_coaching_context(self, user_input: str = "") -> dict:
         """Assemble full context dict for the coaching prompt.
 
@@ -1224,6 +1277,10 @@ class MiraController(
             # summary line. Internal key (leading _); ignored by build_coaching_prompt.
             "_pipeline_metrics": getattr(self, "_pipeline_metrics", None),
             "transcript": user_input,
+            # Within-session rolling history (Fix 1). Rendered by get_system_prompt
+            # into a RECENT CONVERSATION block; build_coaching_prompt (read-only)
+            # doesn't consume this key.
+            "recent_conversation": self._recent_conversation_block(),
         }
 
     # ============================================

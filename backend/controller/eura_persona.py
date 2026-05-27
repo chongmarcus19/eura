@@ -151,6 +151,18 @@ def get_system_prompt(
         from prompts.eura_coaching_system import build_coaching_prompt
 
         prompt = build_coaching_prompt(coaching_context)
+        # 2026-05-27: Fix 1 — append within-session conversation history so the
+        # coaching LLM can reference earlier turns (e.g. not re-ask the vibe the
+        # user already gave). Done here in the CALLER, not in build_coaching_prompt
+        # (Marcus's read-only file). Appended at the END so it lands AFTER the
+        # SESSION CONTEXT marker → in PersonaClient's per-turn (uncached) block,
+        # leaving the cached prompt prefix stable.
+        recent = (coaching_context or {}).get("recent_conversation")
+        if recent:
+            prompt = (
+                f"{prompt}\n\n---\n\nRECENT CONVERSATION (this session, oldest first — "
+                f"reference it; do not re-ask things already answered):\n{recent}"
+            )
         # 2026-05-26: [PIPELINE] Stage 6 — prompt assembly. Section inclusion is
         # decided inside build_coaching_prompt (read-only); detect it by scanning
         # the built string for the section headers (substring check, no extra work).
