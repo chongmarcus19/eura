@@ -495,12 +495,25 @@ class SelectionHandlersMixin:
         elif self.state.last_rating:
             rating_data = self.state.last_rating
         else:
-            # Need to rate first
+            # 2026-05-27: Fix 3 — no prior rating. If there's no usable camera frame
+            # either, Eura isn't being shown anything and has no closet, so route to
+            # coaching as a styling question rather than asking the user to turn the
+            # camera on. Only rate first when a frame is actually present.
+            if not (self.state.current_frame and not self.state.is_frame_stale()):
+                logger.info(
+                    "[PIPELINE] stage=reroute | from=suggest_improvements | to=fashion_question | reason=no_frame"
+                )
+                return await self._handle_fashion_question(params, user_input, context)
             rating_result = await self._handle_outfit_rating(params, user_input, context)
             rating_data = rating_result["data"]
 
         if not rating_data:
-            return {"response": format_error_response("no_frame"), "data": None}
+            # Rating produced nothing usable — reroute to coaching rather than the
+            # no_frame "step in front of the camera" ghost (Fix 3).
+            logger.info(
+                "[PIPELINE] stage=reroute | from=suggest_improvements | to=fashion_question | reason=no_rating_data"
+            )
+            return await self._handle_fashion_question(params, user_input, context)
 
         # Extract improvements
         improvements = rating_data.get("improvements", [])
@@ -535,7 +548,6 @@ class SelectionHandlersMixin:
 
         try:
             seed_item_desc = params.get("seed_item", "")
-            seed_color = params.get("color")
             seed_category = params.get("category")  # Category of the seed item
 
             # Determine target category for complementary items
@@ -657,47 +669,17 @@ class SelectionHandlersMixin:
                     top_k=3,
                 )
 
-            # SCENARIO 2: No frame - fall back to database search
+            # SCENARIO 2: No camera frame. Eura is taste-first, not closet-first —
+            # there is no closet to search. Route to coaching as a styling /
+            # recommendation question instead of the old closet lookup, which
+            # produced "I don't see any X in your closet. Would you like to add
+            # some?" ghosts (Fix 3). The user asking what pairs with / where to
+            # get something is a fashion question, not an inventory query.
             else:
-                logger.info("No frame available, searching closet (Scenario 2 - fallback)")
-
-                items = get_closet_items(user_id=self.user_id, category=seed_category, color=seed_color)
-
-                if not items:
-                    # Try without color filter
-                    if seed_color:
-                        items = get_closet_items(user_id=self.user_id, category=seed_category)
-
-                    if not items:
-                        # If the user asked a bare escalation question like
-                        # "what about shoes?" the intent classifier routes
-                        # here with no seed_item_desc — don't emit
-                        # "I don't see any  in your closet" (empty string
-                        # interpolation). Ask what they're pairing with
-                        # instead so coaching can continue naturally.
-                        if not seed_item_desc or not seed_item_desc.strip():
-                            return {
-                                "response": "What are you pairing them with?",
-                                "data": None,
-                            }
-                        return {
-                            "response": f"I don't see any {seed_item_desc} in your closet. Would you like to add some?",
-                            "data": None,
-                        }
-
-                # Use first matching item as seed
-                seed_item_id = items[0]["item_id"]
                 logger.info(
-                    f"Found seed item in closet: {seed_item_id[:8]}... ({items[0].get('color')} {items[0].get('category')})"
+                    "[PIPELINE] stage=reroute | from=find_complementary | to=fashion_question | reason=no_frame_no_closet"
                 )
-
-                # Call complementary search with item_id
-                result = await asyncio.to_thread(
-                    suggest_complementary_items,
-                    seed_item_id=seed_item_id,
-                    category=target_category,
-                    top_k=3,
-                )
+                return await self._handle_fashion_question(params, user_input, context)
 
             # Check for errors
             if "error" in result:
@@ -766,16 +748,16 @@ class SelectionHandlersMixin:
             item_a = resolved[0]
             item_b = resolved[1]
 
-            if not item_a:
-                return {
-                    "response": f'I couldn\'t find "{item_names[0]}" in your closet. Could you describe it differently?',
-                    "data": None,
-                }
-            if not item_b:
-                return {
-                    "response": f'I couldn\'t find "{item_names[1]}" in your closet. Could you describe it differently?',
-                    "data": None,
-                }
+            # 2026-05-27: Fix 3 — Eura has no closet to resolve named items against.
+            # If either item can't be resolved, answer the compatibility question
+            # conversationally (Claude can reason about "do X and Y go together?"
+            # from the names) instead of emitting an "I couldn't find X in your
+            # closet" ghost.
+            if not item_a or not item_b:
+                logger.info(
+                    "[PIPELINE] stage=reroute | from=check_compatibility | to=fashion_question | reason=items_unresolved"
+                )
+                return await self._handle_fashion_question(params, user_input, context)
 
             # Query compatibility graph
             from services.compatibility import get_edge_explanation
