@@ -87,7 +87,8 @@ def some_method(...) -> dict:
 ## Eura-specific Context
 - **Taste-first, not closet-first.** No closet upload, no inventory grid. Eura learns wardrobe through conversation. Items live as facts in `known_facts` and `wardrobe_knowledge` (source: conversational), not as catalog records.
 - Voice-first by default. Camera is invocation-only — turns on when the user explicitly asks ("rate me", "look at this"), CV pipeline only fires when `camera_active=True`.
-- The fashion knowledge layer (`services/fashion/`, planned) is the product's center of gravity — stylist-level conditional reasoning that makes Eura visibly better than ChatGPT.
-- The `MiraController.process_user_request()` signature is the contract `hume/clm_server.py` depends on — adding optional kwargs is safe; changing existing params is not.
+- The fashion knowledge layer (`services/fashion/`, LIVE) is the product's center of gravity — stylist-level conditional reasoning that makes Eura visibly better than ChatGPT. Curated corpus (`knowledge_selector`/`knowledge_store`) + `brand_graph` + Tavily live-search enrichment (`web_enrichment`), assembled into the coaching prompt via `prompts/fashion_reasoning.py`.
+- Coaching/persona LLM is **Claude Haiku 4.5** (task-routed via `services/llm/model_router.py`), not Gemini. Intent classification + memory (distillation/embedding/extraction) are OpenAI gpt-4o-mini.
+- The `MiraController.process_user_request()` signature is the contract the CLM endpoints (`api/routes/hume.py` in prod, `hume/clm_server.py` standalone) depend on — adding optional kwargs is safe; changing existing params is not.
 
 For detailed patterns in each subsystem, see the `CLAUDE.md` in each subdirectory.
