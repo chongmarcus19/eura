@@ -150,7 +150,23 @@ def get_system_prompt(
     if coaching_context and handler not in ("intent_classifier", "combiner"):
         from prompts.eura_coaching_system import build_coaching_prompt
 
-        return build_coaching_prompt(coaching_context)
+        prompt = build_coaching_prompt(coaching_context)
+        # 2026-05-26: [PIPELINE] Stage 6 — prompt assembly. Section inclusion is
+        # decided inside build_coaching_prompt (read-only); detect it by scanning
+        # the built string for the section headers (substring check, no extra work).
+        # No session/user in scope here — correlate via the summary line.
+        try:
+            import logging as _logging
+
+            _logging.getLogger(__name__).info(
+                f"[PIPELINE] stage=prompt_assembly | handler={handler} | chars={len(prompt)} | "
+                f"has_taste_identity={'TASTE IDENTITY' in prompt} | "
+                f"has_fashion_knowledge={'RELEVANT STYLING KNOWLEDGE' in prompt} | "
+                f"has_sourced_context={'SOURCED CONTEXT' in prompt}"
+            )
+        except Exception:
+            pass  # instrumentation must never break prompt assembly
+        return prompt
 
     # EXISTING: Fall through to modular prompt composition for backwards compatibility
     if handler not in _HANDLER_LAYERS:

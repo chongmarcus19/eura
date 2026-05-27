@@ -1,8 +1,16 @@
 """
 Knowledge selector — pick relevant entries for a coaching turn.
 
-Pure functions, no I/O, no async, no side effects. The hot path on every
-coaching turn. Must complete in <10ms on the ~220-entry corpus.
+Pure selection logic, no async. The hot path on every coaching turn; must
+complete in <10ms on the ~220-entry corpus.
+
+Telemetry exception (2026-05-26): `select_knowledge` emits one `[PIPELINE]`
+log per call and, when the caller threads a `context["_pipeline_metrics"]`
+dict, writes the selected-entry count/domains into it. This is the only way
+to surface the count for the per-turn summary line without editing
+`prompts/eura_coaching_system.build_coaching_prompt` (the read-only caller) or
+changing this function's return signature (same read-only call site). It does
+NOT affect selection results and is guarded so it never raises.
 
 Per Phase 2 plan §3.4. Reads `entry["_precomputed_keywords"]` populated at
 load time by `knowledge_store._precompute_keywords` — never tokenizes per
@@ -12,6 +20,7 @@ call.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from prompts.fashion_reasoning import estimate_rendered_tokens
@@ -52,6 +61,7 @@ def select_knowledge(
     Never raises. The caller (`build_coaching_prompt`) wraps this in try/except
     anyway, but the function itself is defensive.
     """
+    _t0 = time.monotonic()  # 2026-05-26: [PIPELINE] Stage 4 timing
     if entries is None:
         entries = get_entries()
     if not entries:
@@ -94,6 +104,26 @@ def select_knowledge(
             break  # always include at least the top entry
         selected.append(entry)
         cumulative_tokens += cost
+
+    # 2026-05-26: [PIPELINE] Stage 4 — knowledge selection. Log entry IDs/domains
+    # (not full content) + latency. Write count/domains into the per-turn metrics
+    # dict (if the controller threaded one through context) so the summary line
+    # can report knowledge_entries without re-running selection. No session/user
+    # in scope here — correlate via the summary line.
+    try:
+        _domains = sorted({str(e.get("domain")) for e in selected if e.get("domain")})
+        _rules = [str(e.get("rule", "?")) for e in selected]
+        logger.info(
+            f"[PIPELINE] stage=knowledge_select | entries={len(selected)} | "
+            f"domains={_domains} | rules={_rules} | "
+            f"latency_ms={(time.monotonic() - _t0) * 1000:.0f}"
+        )
+        _metrics = context.get("_pipeline_metrics") if isinstance(context, dict) else None
+        if isinstance(_metrics, dict):
+            _metrics["knowledge_entries"] = len(selected)
+            _metrics["knowledge_domains"] = _domains
+    except Exception:
+        pass  # instrumentation must never break the hot path
 
     return selected
 

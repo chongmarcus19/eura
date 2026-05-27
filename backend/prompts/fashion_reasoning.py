@@ -255,9 +255,17 @@ def render_sourced_context_block(
         # Condition 2 — curated entry wins.
         from services.fashion.web_enrichment import has_entity_specific_entry
 
+        # 2026-05-26: [PIPELINE] Stage 5 — condition-2 injection decision. Write the
+        # outcome into the per-turn metrics dict (if the controller threaded one
+        # through context) so the summary line can report enrichment_injected.
+        _metrics = (context or {}).get("_pipeline_metrics")
+        _metrics = _metrics if isinstance(_metrics, dict) else None
+
         if has_entity_specific_entry(sc, selected, brand_records):
+            if _metrics is not None:
+                _metrics["enrichment_injected"] = False
             _enrichment_logger.info(
-                "enrichment discarded: curated entry covers | type=%s entity=%r",
+                "[PIPELINE] stage=enrichment_inject | injected=False | reason=curated_covers | type=%s | entity=%r",
                 getattr(sc, "query_type", "?"),
                 getattr(sc, "entity", "?"),
             )
@@ -266,8 +274,10 @@ def render_sourced_context_block(
         body = block.strip()
         if len(body) > _SOURCED_CONTEXT_MAX_CHARS:
             body = body[:_SOURCED_CONTEXT_MAX_CHARS] + "..."
+        if _metrics is not None:
+            _metrics["enrichment_injected"] = True
         _enrichment_logger.info(
-            "enrichment injected | type=%s entity=%r chars=%d",
+            "[PIPELINE] stage=enrichment_inject | injected=True | reason=uncovered | type=%s | entity=%r | chars=%d",
             getattr(sc, "query_type", "?"),
             getattr(sc, "entity", "?"),
             len(body),

@@ -296,7 +296,8 @@ async def classify_intents(
         if chat_type == "confirmation" and current_flow and current_flow != "idle":
             logger.info(f"Skipping fast-path for '{chat_type}' in active flow '{current_flow}'")
         else:
-            logger.info(f"Fast-path classification: {chat_type}")
+            # 2026-05-26: [PIPELINE] Stage 3 — method=chat_fast_path (no LLM call).
+            logger.info("[PIPELINE] stage=intent_classify | method=chat_fast_path | intents=['general_chat']")
             return [{"intent": "general_chat", "params": {"chat_type": chat_type}, "priority": 1}]
 
     # Regex fast path for high-confidence intents — skips LLM call (~20-30% of requests)
@@ -305,7 +306,10 @@ async def classify_intents(
         user_input, current_flow, fsm_state=fsm_state, camera_active=camera_active
     )
     if regex_result is not None:
-        logger.info(f"Regex fast-path: {regex_result[0]['intent']}")
+        # 2026-05-26: [PIPELINE] Stage 3 — method=regex_fast_path (no LLM call).
+        logger.info(
+            f"[PIPELINE] stage=intent_classify | method=regex_fast_path | intents={[i['intent'] for i in regex_result]}"
+        )
         return regex_result
 
     # Build conversation context if provided
@@ -533,7 +537,11 @@ User's message: "{user_input}" """
             logger.warning("No valid intents parsed, returning unclear")
             return [{"intent": "unclear", "params": {}, "priority": 1}]
 
-        logger.info(f"Classified {len(validated_intents)} intent(s): {[i['intent'] for i in validated_intents]}")
+        # 2026-05-26: [PIPELINE] Stage 3 — method=llm (gpt-4o-mini classification).
+        logger.info(
+            f"[PIPELINE] stage=intent_classify | method=llm | count={len(validated_intents)} | "
+            f"intents={[i['intent'] for i in validated_intents]}"
+        )
         return validated_intents
 
     except json.JSONDecodeError as e:

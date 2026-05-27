@@ -24,8 +24,9 @@ Critical, in active use, affect multiple systems. Never edit as a side effect of
 - `backend/services/storage/closet_db.py` (2,257 lines — ThreadedConnectionPool, all DB access)
 - `backend/services/storage/schema.sql` (canonical DB schema)
 - `backend/migrations/*.sql` (applied migrations)
-- `hume/clm_server.py` (200 lines) — CLM endpoint + WebSocket sidecar
-- `hume/sidecar.py` (379 lines) — WebSocket data channel for visual artifacts
+- `backend/api/routes/hume.py` — PRODUCTION CLM endpoint + WebSocket sidecar (mounted in the main app; this is what the phone hits via Railway)
+- `hume/clm_server.py` — standalone CLM server (port 8100, local-dev variant of `api/routes/hume.py`)
+- `hume/sidecar.py` — WebSocket data channel for visual artifacts (standalone variant)
 
 ### Dormant files
 Behind a feature gate or retired. Do not modify because they're not in active use, not because they're load-bearing:
@@ -42,17 +43,21 @@ FastAPI Backend (port 8000)
     ├── api/routes/             19 route files (HTTP interface)
     ├── controller/             Intent classification, session state, response formatting
     ├── prompts/                Coaching system prompts (eura_coaching_system.py)
-    │                           + fashion_reasoning.py (planned — structured fashion knowledge)
-    ├── services/fashion/       Fashion knowledge layer (in development — center of gravity)
-    ├── services/computer_vision/   Invocation-only vision scoring (gpt-4o on explicit camera invoke)
+    │                           + fashion_reasoning.py (structured fashion knowledge — live)
+    ├── services/fashion/       Fashion knowledge layer (LIVE — center of gravity): curated
+    │                           corpus (knowledge_selector + knowledge_store, ~276 entries),
+    │                           brand_graph, and Tavily live-search enrichment (web_enrichment)
+    ├── services/computer_vision/   Invocation-only camera scoring (gpt-4o-mini on explicit camera invoke)
     ├── methods/                Fashion AI logic (generation pipeline dormant — see "Dormant files")
     ├── services/storage/       PostgreSQL + pgvector (ThreadedConnectionPool)
-    └── services/llm/           OpenAI / Gemini clients (sync + async)
+    └── services/llm/           OpenAI / Gemini / Anthropic clients, task-routed via model_router
 
-Hume EVI Voice (hume/)
-    → CLM endpoint wraps MiraController (hume/clm_server.py)
-    → Coaching LLM is Gemini 2.5 Flash (not GPT-4o)
-    → WebSocket sidecar for visual artifacts (hume/sidecar.py)
+Hume EVI Voice
+    → Production CLM endpoint + WebSocket sidecar: api/routes/hume.py (mounted in the main
+      FastAPI app — what Railway runs). hume/clm_server.py + hume/sidecar.py are the
+      standalone variant on port 8100 (local dev).
+    → CLM wraps MiraController.process_user_request()
+    → Coaching LLM is Claude Haiku 4.5 (not GPT-4o, not Gemini — see services/llm/model_router.py)
     → Hume handles STT/TTS/VAD as a single service
 ```
 
@@ -164,7 +169,7 @@ GitHub Actions workflow at `.github/workflows/ci.yml`. Runs on push/PR to `main`
 
 ### Engineering principles
 - Instrument before optimizing — add logging before changing thresholds.
-- Try a better prompt before a more expensive model. Coaching runs on Gemini 2.5 Flash; vision scoring on gpt-4o (invocation-only). Don't reach for gpt-4o on the coaching path without a strong reason.
+- Try a better prompt before a more expensive model. Coaching runs on Claude Haiku 4.5 (task-routed via `services/llm/model_router.py`; was Gemini 2.5 Flash until 2026-05-08); camera scoring on gpt-4o-mini (invocation-only). Don't reach for a heavier model on the coaching path without a strong reason.
 - Taste Ledger extraction is explicitly conservative — never infer preferences from occasion requests.
 - Voice layer changes must ship with session-position verbosity awareness (first outfit = full explanation, subsequent = abbreviated, rapid iteration = minimal).
 

@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from typing import Any
 
 from openai import AsyncOpenAI
@@ -67,6 +68,9 @@ class PersonaClient:
         route = get_route(task)
         self.provider = route["provider"]
         self.model = route["model"]
+        # 2026-05-26: [PIPELINE] last coaching-call latency (ms), read by
+        # MiraController for the per-turn summary line. None until first call.
+        self.last_call_ms: float | None = None
 
         provider_cfg = PROVIDERS[self.provider]
         api_key = os.getenv(provider_cfg["api_key_env"])
@@ -135,6 +139,11 @@ class PersonaClient:
         Returns dict with `response` (text or parsed JSON keys), `_finish_reason`,
         and (Anthropic only) cache usage telemetry under `_cache`.
         """
+        # 2026-05-26: [PIPELINE] Stage 7 — time the coaching LLM call. last_call_ms
+        # is read back by MiraController for the per-turn summary line; the
+        # stage=coaching_llm log line gives the per-call number + provider/model
+        # directly (no session/user in scope here — correlate via the summary line).
+        _t0 = time.monotonic()
         if self.provider == "anthropic":
             kwargs: dict[str, Any] = {
                 "model": model or self.model,
@@ -185,6 +194,12 @@ class PersonaClient:
                 else None
             )
 
+            self.last_call_ms = (time.monotonic() - _t0) * 1000
+            logger.info(
+                f"[PIPELINE] stage=coaching_llm | task={self.task} | provider={self.provider} | "
+                f"model={model or self.model} | resp_chars={len(content)} | "
+                f"finish={finish_reason} | latency_ms={self.last_call_ms:.0f}"
+            )
             return self._parse_text_or_json(content, finish_reason, cache_info)
 
         # OpenAI-compatible path (openai, mistral, google)
@@ -220,6 +235,12 @@ class PersonaClient:
             )
         content = response.choices[0].message.content or ""
 
+        self.last_call_ms = (time.monotonic() - _t0) * 1000
+        logger.info(
+            f"[PIPELINE] stage=coaching_llm | task={self.task} | provider={self.provider} | "
+            f"model={model or self.model} | resp_chars={len(content)} | "
+            f"finish={finish_reason} | latency_ms={self.last_call_ms:.0f}"
+        )
         return self._parse_text_or_json(content, finish_reason, cache_info=None)
 
     @staticmethod

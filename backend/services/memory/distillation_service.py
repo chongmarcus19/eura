@@ -21,6 +21,7 @@ is logged, not propagated.
 import asyncio
 import json
 import logging
+import time
 
 from services.llm.model_router import get_model_for_task
 
@@ -129,6 +130,11 @@ async def distill_session_async(session_id: str, user_id: str):
     Compress raw session logs into a distilled summary.
     Called as fire-and-forget when FSM transitions to ENDED.
     """
+    # 2026-05-26: [PIPELINE] Stage 8 — distillation. Logs fired/complete/failed
+    # with extracted counts + latency so the cross-session memory path is
+    # diagnosable from logs alone.
+    _t0 = time.monotonic()
+    logger.info(f"[PIPELINE] stage=distillation | status=fired | session={session_id} | user={user_id}")
     try:
         from services.llm import OpenAIClient
         from services.memory.session_memory import embed_text_for_memory
@@ -153,6 +159,10 @@ async def distill_session_async(session_id: str, user_id: str):
         turns = await asyncio.to_thread(_sync_read_turns)
 
         if not turns:
+            logger.info(
+                f"[PIPELINE] stage=distillation | status=no_turns | session={session_id} | "
+                f"user={user_id} | latency_ms={(time.monotonic() - _t0) * 1000:.0f}"
+            )
             return
 
         transcript = "\n".join(
@@ -246,11 +256,19 @@ async def distill_session_async(session_id: str, user_id: str):
 
         await asyncio.to_thread(_sync_write)
         logger.info(
-            f"Session {session_id[:8]} distilled: "
-            f"{len(turns)} turns, {len(summary.get('preference_facts') or [])} prefs, "
-            f"{len(summary.get('life_facts') or [])} life facts, "
-            f"{len(identity_facts)} identity keys"
+            f"[PIPELINE] stage=distillation | status=complete | session={session_id} | "
+            f"user={user_id} | turns={len(turns)} | occasion={summary.get('occasion')!r} | "
+            f"items_worn={len(summary.get('items_worn') or [])} | "
+            f"taste_signals={len(summary.get('taste_signals') or [])} | "
+            f"prefs={len(summary.get('preference_facts') or [])} | "
+            f"life_facts={len(summary.get('life_facts') or [])} | "
+            f"identity_keys={len(identity_facts)} | "
+            f"latency_ms={(time.monotonic() - _t0) * 1000:.0f}"
         )
 
     except Exception as e:
-        logger.error(f"Distillation failed session={session_id}: {e}")
+        logger.error(
+            f"[PIPELINE] stage=distillation | status=failed | session={session_id} | "
+            f"user={user_id} | error={type(e).__name__}: {e} | "
+            f"latency_ms={(time.monotonic() - _t0) * 1000:.0f}"
+        )
