@@ -1,8 +1,16 @@
 """
 Knowledge selector — pick relevant entries for a coaching turn.
 
-Pure functions, no I/O, no async, no side effects. The hot path on every
-coaching turn. Must complete in <10ms on the ~220-entry corpus.
+Pure selection logic, no async. The hot path on every coaching turn; must
+complete in <10ms on the ~220-entry corpus.
+
+Telemetry exception (2026-05-26): `select_knowledge` emits one `[PIPELINE]`
+log per call and, when the caller threads a `context["_pipeline_metrics"]`
+dict, writes the selected-entry count/domains into it. This is the only way
+to surface the count for the per-turn summary line without editing
+`prompts/eura_coaching_system.build_coaching_prompt` (the read-only caller) or
+changing this function's return signature (same read-only call site). It does
+NOT affect selection results and is guarded so it never raises.
 
 Per Phase 2 plan §3.4. Reads `entry["_precomputed_keywords"]` populated at
 load time by `knowledge_store._precompute_keywords` — never tokenizes per

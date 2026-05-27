@@ -273,6 +273,61 @@ async def generate_echo_response(messages: list[dict], custom_session_id: str | 
 _MiraController = None  # populated by lazy import or background warm-up
 _controllers: dict = {}
 
+# 2026-05-26: strong refs to in-flight session-end tasks. asyncio only holds a
+# weak ref to a bare create_task() result, so without this the GC can cancel
+# distillation mid-flight. Tasks self-remove via add_done_callback.
+_session_end_tasks: set = set()
+
+# Bounded so a hung/slow distillation LLM call can't leak the per-user controller.
+_SESSION_END_TIMEOUT_SEC = 30.0
+
+
+async def _finalize_session_end(user_id: str, sidecar_session_id: str) -> None:
+    """Background session-end: distill the session + evict the per-user controller.
+
+    Runs AFTER transport cleanup (the WS finally removes the session first), so a
+    slow/hung distillation never blocks disconnect or controller reuse. Guards:
+
+      - Skips entirely if the user still has a live sidecar — controllers are
+        cached per user_id, so a reconnect overlap or a second device shares one
+        controller; popping it would wipe that still-active session's in-session
+        state. The LAST connection to drop is the one that distills. (This is the
+        correct guard; an `== sidecar_session_id` check would never fire because
+        the controller's session_id is a server-minted UUID, not Hume's chatId.)
+      - `on_session_end_async()` is bounded by a timeout so a hung LLM call can't
+        pin this task / leak the controller.
+
+    Evicts in a finally so the controller is always freed once we commit to ending.
+    Never raises — it's a detached background task.
+    """
+    # The disconnecting session was already removed from the manager before this
+    # task was scheduled, so any remaining connected session is a *different* one.
+    if any(s.is_connected and s.user_id == user_id for s in sessions._sessions.values()):
+        logger.info(f"[PIPELINE] stage=session_end | user={user_id} | skipped=another_live_session")
+        return
+
+    controller = _controllers.get(user_id)
+    if controller is None:
+        logger.warning(f"[PIPELINE] stage=session_end | user={user_id} | no controller found, skipping distillation")
+        return
+
+    try:
+        await asyncio.wait_for(controller.on_session_end_async(), timeout=_SESSION_END_TIMEOUT_SEC)
+        # session= is the controller's own session_id (what distillation writes +
+        # every other [PIPELINE] line uses) so this correlates; sidecar= is the
+        # Hume chatId this WebSocket connected with.
+        logger.info(
+            f"[PIPELINE] stage=session_end | user={user_id} | session={controller.state.session_id} | "
+            f"sidecar={sidecar_session_id} | distillation_triggered=True"
+        )
+    except Exception as e:
+        logger.warning(
+            f"[PIPELINE] stage=session_end | user={user_id} | "
+            f"distillation failed (non-fatal): {type(e).__name__}: {e}"
+        )
+    finally:
+        _controllers.pop(user_id, None)
+
 
 def _get_mira_controller_class():
     """Lazy import of MiraController. Cached after first call."""
@@ -498,44 +553,22 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     except Exception as e:
         logger.error(f"[{session_id}] Sidecar WebSocket error: {e}")
     finally:
-        # 2026-05-26: Wire session-end distillation + evict controller.
-        # The live CLM path caches controllers in _controllers[user_id] and
-        # never attaches them to the Session, so on disconnect nothing fired
-        # on_session_end() — distillation, taste-identity extraction, and
-        # known_facts accumulation silently never ran (cross-session amnesia).
-        # Trigger it here, then evict so the next session starts with a fresh
-        # FSM + conversation history. Fully guarded so a distillation failure
-        # never blocks the websocket/session cleanup below.
+        # 2026-05-26: Transport cleanup runs FIRST and unconditionally — a
+        # disconnect must never block on session-end work (distillation makes
+        # LLM + embedding + DB calls). The live CLM path caches controllers in
+        # _controllers[user_id] and never attached them to the Session, so
+        # historically nothing fired on_session_end() here and cross-session
+        # memory silently never accumulated. We now hand session-end off to a
+        # bounded background task (_finalize_session_end) AFTER cleanup, so
+        # distillation + controller eviction happen without holding this
+        # coroutine or delaying reconnect.
         end_user_id = session.user_id
-        controller = _controllers.get(end_user_id) if end_user_id else None
-        if controller is not None:
-            try:
-                # Prefer the async variant — it awaits the bg-task drain and
-                # distillation before returning (mira_controller.py:305), so
-                # the transcript is complete and the distilled_sessions row is
-                # written before we evict the controller below.
-                await controller.on_session_end_async()
-                logger.info(
-                    f"[PIPELINE] stage=session_end | user={end_user_id} | "
-                    f"session={session_id} | distillation_triggered=True"
-                )
-            except Exception as e:
-                logger.warning(
-                    f"[PIPELINE] stage=session_end | user={end_user_id} | "
-                    f"distillation failed (non-fatal): {type(e).__name__}: {e}"
-                )
-            finally:
-                # 2026-05-26: Evict AFTER distillation so the controller's
-                # state stayed intact for the distill read. Without this the
-                # per-user controller lives for the process lifetime — FSM
-                # never resets and conversation_history grows unbounded.
-                _controllers.pop(end_user_id, None)
-        else:
-            logger.warning(
-                f"[PIPELINE] stage=session_end | user={end_user_id} | no controller found, skipping distillation"
-            )
         session.websocket = None
         sessions.remove(session_id)
+        if end_user_id:
+            _task = asyncio.create_task(_finalize_session_end(end_user_id, session_id))
+            _session_end_tasks.add(_task)
+            _task.add_done_callback(_session_end_tasks.discard)
 
 
 # ---------------------------------------------------------------------------
