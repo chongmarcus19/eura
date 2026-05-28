@@ -87,7 +87,16 @@ _REGEX_INTENTS = {
         "patterns": [
             re.compile(r"^how do(es)? (this|i|it) look(?!\s+like)\b", re.I),
             re.compile(r"^how'?s this look(?!\s+like)\b", re.I),
-            re.compile(r"^what do you think\b", re.I),
+            # 2026-05-27: was bare `^what do you think\b` — that matched brand /
+            # concept questions ("what do you think of bode", "...gorpcore")
+            # and misrouted them to the rating handler. Narrowed to require
+            # either end-of-input, sentence punctuation, or an outfit-pointing
+            # subject (this/that/my/the/it) so concept questions fall through
+            # to the LLM classifier (→ fashion_question / brand_preference).
+            re.compile(
+                r"^what do you think(?:[?.!]|$|\s+(?:of|about)\s+(?:this|that|my|the|it)\b)",
+                re.I,
+            ),
             re.compile(r"^does this (look|work)\b", re.I),
             re.compile(r"^thoughts on (this|my)\b", re.I),
             re.compile(r"^am i good\b", re.I),
@@ -151,7 +160,10 @@ _REGEX_INTENTS = {
             re.compile(r"^(what('?s| is) my name|do you (know|remember) (my name|me|who i am))", re.I),
             re.compile(r"^who am i\b", re.I),
             re.compile(r"^(what|huh|wait|hm+|um+|uh+|hmm+|sorry|say that again)[.!?]*\s*$", re.I),
-            re.compile(r"^(yeah|yep|yup|sure|ok(ay)?|alright|sounds good|cool|fine|right)[.!, ]*\s*(sure|cool|good|thanks)?[.!]*\s*$", re.I),
+            re.compile(
+                r"^(yeah|yep|yup|sure|ok(ay)?|alright|sounds good|cool|fine|right)[.!, ]*\s*(sure|cool|good|thanks)?[.!]*\s*$",
+                re.I,
+            ),
             re.compile(r"^(no+|nope|nah)[.!, ]*\s*(thanks|thank you)?[.!]*\s*$", re.I),
             # Brand-preference mentions. Use \s* between syllables for brand
             # names Hume frequently mis-transcribes as two words
@@ -302,9 +314,7 @@ async def classify_intents(
 
     # Regex fast path for high-confidence intents — skips LLM call (~20-30% of requests)
     # Runs AFTER flow context check so confirmations in active flows aren't intercepted.
-    regex_result = _try_regex_fast_path(
-        user_input, current_flow, fsm_state=fsm_state, camera_active=camera_active
-    )
+    regex_result = _try_regex_fast_path(user_input, current_flow, fsm_state=fsm_state, camera_active=camera_active)
     if regex_result is not None:
         # 2026-05-26: [PIPELINE] Stage 3 — method=regex_fast_path (no LLM call).
         logger.info(
@@ -346,10 +356,7 @@ async def classify_intents(
     last_eura_advice = iss.get("last_eura_advice") or ""
     session_occasion = iss.get("session_occasion") or ""
 
-    if (
-        (fsm_state and (fsm_state.startswith("coaching_") or fsm_state == "building_outfit"))
-        or camera_active
-    ):
+    if (fsm_state and (fsm_state.startswith("coaching_") or fsm_state == "building_outfit")) or camera_active:
         bits = []
         if fsm_state:
             bits.append(f"FSM state: {fsm_state}")
@@ -364,7 +371,7 @@ async def classify_intents(
         if session_occasion:
             bits.append(f"Occasion already established this session: {session_occasion}")
         if last_eura_advice:
-            bits.append(f"Eura's most recent advice: \"{last_eura_advice[:200]}\"")
+            bits.append(f'Eura\'s most recent advice: "{last_eura_advice[:200]}"')
         if bits:
             coaching_context_str = "\nLIVE COACHING CONTEXT:\n" + "\n".join(f"- {b}" for b in bits) + "\n"
 

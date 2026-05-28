@@ -163,6 +163,19 @@ def get_system_prompt(
                 f"{prompt}\n\n---\n\nRECENT CONVERSATION (this session, oldest first — "
                 f"reference it; do not re-ask things already answered):\n{recent}"
             )
+        # 2026-05-27: Fix 2 — BACKOFF RULE. Live testing showed Eura re-asking
+        # the same question after the user declined (e.g. "want me to pull a
+        # few looks?" → "no" → "ok how about I put something together?").
+        # Appended in the CALLER (Marcus's eura_coaching_system.py is
+        # read-only), AFTER the SESSION CONTEXT marker → uncached per-turn
+        # block, leaving the cached prompt prefix stable.
+        prompt = (
+            f"{prompt}\n\n---\n\nBACKOFF RULE:\n"
+            "If the user declines or says no to something you asked, do not "
+            "rephrase and ask the same thing again. One ask, one rephrase max, "
+            'then move on to something else entirely. "No" means no — pivot the '
+            "conversation, don't find another way to ask the same question."
+        )
         # 2026-05-26: [PIPELINE] Stage 6 — prompt assembly. Section inclusion is
         # decided inside build_coaching_prompt (read-only); detect it by scanning
         # the built string for the section headers (substring check, no extra work).
