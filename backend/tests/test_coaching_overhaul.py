@@ -428,6 +428,30 @@ class TestPersonaDelegation:
             "BANNED FILLERS must be after TEXT MODE DENSITY — the rationale was to leverage Haiku's recency bias"
         )
 
+    def test_banned_fillers_present_in_voice_mode_too(self):
+        """Fillers ('Okay so', 'So basically') sound just as bad in TTS as in
+        text — verifies the BANNED FILLERS block is unconditional, not gated on
+        modality. A future refactor that nests it inside the text-only branch
+        would silently regress voice."""
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        prompt = get_system_prompt("general_chat", modality="voice", coaching_context=ctx)
+        assert "BANNED FILLERS:" in prompt, "voice mode lost the filler ban"
+
+    def test_banned_fillers_skipped_for_non_coaching_handlers(self):
+        """intent_classifier and combiner take the legacy modular prompt path —
+        BANNED FILLERS is a coaching-prompt feature; leaking it into the
+        classifier's minimal prompt would confuse intent extraction."""
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        for handler in ("intent_classifier", "combiner"):
+            prompt = get_system_prompt(handler, coaching_context=ctx)
+            assert "BANNED FILLERS:" not in prompt, (
+                f"{handler} should not delegate to coaching prompt; BANNED FILLERS leaked in"
+            )
+
 
 # ---------------------------------------------------------------------------
 # Intent Classifier: New Intents + requires_4o
