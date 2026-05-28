@@ -275,14 +275,16 @@ class TestUnclearRedirects:
 
     @pytest.mark.asyncio
     async def test_genuinely_unclear_still_asks(self):
-        # Mode 3 (genuinely unclear) untouched by Phase 0.
+        # 2026-05-28 (Fix A): Mode 3 (genuinely unclear) now routes to the coaching
+        # LLM via _handle_general_chat instead of a canned "say that again", so Eura
+        # responds in context with conversation history. Still never silence — and
+        # the old canned Mode-3 strings must no longer be returned.
         stub = _Stub()
         result = await stub._handle_unclear_request({}, "mumble fragment xyz", {})
-        assert (
-            "didn't quite catch" in result["response"]
-            or "Say that again" in result["response"]
-            or "Hmm, I missed that" in result["response"]
-        )
+        assert result["response"] and result["response"].strip()  # never silence
+        assert "didn't quite catch" not in result["response"]
+        assert "Say that again" not in result["response"]
+        assert "Hmm, I missed that" not in result["response"]
 
     @pytest.mark.asyncio
     async def test_overmatch_guard_closet_door(self):

@@ -67,6 +67,20 @@ def select_knowledge(
     if not entries:
         return []
 
+    # 2026-05-28 (Fix B Part 1): skip selection entirely on non-fashion intents.
+    # Conversational turns (small_talk, general_chat, unclear, weather_check) don't
+    # need fashion knowledge; the keyword matcher otherwise injects incidental
+    # entries as noise. Reads a dedicated `_primary_intent` key (not `intent`) so
+    # this gate doesn't alter `_derive_coaching_moment`. Gate only when the caller
+    # threaded it (None = legacy caller / test → keep prior behavior).
+    primary_intent = context.get("_primary_intent")
+    if primary_intent is not None and primary_intent not in _KNOWLEDGE_INTENTS:
+        logger.info(
+            f"[PIPELINE] stage=knowledge_select | entries=0 | domains=[] | rules=[] | "
+            f"skipped=non_fashion_intent | intent={primary_intent} | latency_ms=0"
+        )
+        return []
+
     coaching_moment = context.get("coaching_moment") or _derive_coaching_moment(context)
     allowed_act = _allowed_actionability_levels(coaching_moment)
     allowed_surfaces = _allowed_coaching_surfaces(context.get("current_state"))
@@ -162,6 +176,18 @@ _STYLE_EXPLORATION_INTENTS: frozenset[str] = frozenset(
         "grooming_question",
         "venue_dress_code",
     }
+)
+
+# 2026-05-28: intents that warrant fashion-knowledge injection. Anything NOT in
+# here (small_talk, general_chat, unclear, weather_check) skips selection — those
+# are conversational turns that don't reason over curated styling entries, and the
+# keyword matcher otherwise injects incidental matches as noise. Built from the
+# existing fashion-intent sets plus the coaching/improvement intents.
+_KNOWLEDGE_INTENTS: frozenset[str] = (
+    _OUTFIT_CHECK_INTENTS
+    | _SHOPPING_INTENTS
+    | _STYLE_EXPLORATION_INTENTS
+    | frozenset({"suggest_improvements", "coaching_read", "brand_preference"})
 )
 
 
@@ -317,8 +343,13 @@ def _score_entry(
         overlap = transcript_keywords & entry_keywords
         keyword_score = len(overlap) / len(entry_keywords) if entry_keywords else 0.0
     elif not transcript_keywords:
-        # No transcript signal — score by domain + confidence only
-        keyword_score = 0.1
+        # 2026-05-28 (Fix B Part 2): was 0.1, which scored EVERY entry on
+        # domain+confidence when the turn had no real keywords — surfacing
+        # irrelevant entries on no-signal input. 0.0 means a keyword-less transcript
+        # selects nothing (Eura falls back to her general knowledge). Fashion turns
+        # with real keywords are unaffected; conversational turns are also gated out
+        # upstream by the intent check.
+        keyword_score = 0.0
     else:
         keyword_score = 0.0
 

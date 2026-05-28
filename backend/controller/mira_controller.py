@@ -1281,6 +1281,12 @@ class MiraController(
             # into a RECENT CONVERSATION block; build_coaching_prompt (read-only)
             # doesn't consume this key.
             "recent_conversation": self._recent_conversation_block(),
+            # 2026-05-28 (Fix B): primary intent for the knowledge selector's gate
+            # ONLY (skip selection on non-fashion turns). Deliberately a dedicated
+            # key, not "intent", so it does NOT feed _derive_coaching_moment — this
+            # keeps the change scoped to the gate and leaves coaching_moment
+            # derivation exactly as before.
+            "_primary_intent": (getattr(self, "_pipeline_metrics", {}) or {}).get("intent"),
         }
 
     # ============================================

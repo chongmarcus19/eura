@@ -340,13 +340,13 @@ Hard-to-pair items: {orphan_desc}.
             ]
             return {"response": random.choice(deflections), "data": None}
 
-        # Mode 3: Genuinely unclear — ask to rephrase, stay warm.
-        responses = [
-            "I didn't quite catch that — what are you working on?",
-            "Say that again for me? I want to make sure I get it right.",
-            "Hmm, I missed that. What can I help you with?",
-        ]
-        return {"response": random.choice(responses), "data": None}
+        # Mode 3: Not a severed-feature redirect (Mode 1) and not off-topic (Mode 2)
+        # — it's a genuine conversational turn the classifier couldn't map
+        # ("I disagree", "no offense", "just surprise me"). Route to the coaching LLM
+        # with conversation history so Eura responds in context, instead of a canned
+        # "say that again" that read as dead air in testing. 2026-05-28, Fix A.
+        logger.info("[PIPELINE] stage=reroute | from=unclear | to=general_chat | reason=classifier_fallback")
+        return await self._handle_general_chat(params, user_input, context)
 
     async def _handle_wardrobe_analytics(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: 'What are my most versatile pieces?'"""
