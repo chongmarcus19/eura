@@ -311,6 +311,49 @@ class TestPersonaDelegation:
         prompt = get_system_prompt("combiner", coaching_context=ctx)
         assert "Voice Mode" not in prompt  # should NOT delegate
 
+    def test_backoff_rule_appended_to_coaching_prompt(self):
+        """2026-05-27: Fix 5 — BACKOFF RULE must land in every coaching-delegated
+        prompt, after the SESSION CONTEXT marker so the cache prefix stays stable.
+        """
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        prompt = get_system_prompt("general_chat", coaching_context=ctx)
+        assert "BACKOFF RULE:" in prompt, "BACKOFF RULE block missing from coaching prompt"
+        # Must come AFTER the cache split marker to keep the prefix stable.
+        marker_idx = prompt.find("SESSION CONTEXT")
+        backoff_idx = prompt.find("BACKOFF RULE:")
+        assert marker_idx != -1 and backoff_idx > marker_idx, (
+            "BACKOFF RULE must be appended in the per-turn block (after the "
+            "SESSION CONTEXT cache marker), not in the cached prefix."
+        )
+
+    def test_backoff_rule_not_in_non_coaching_handlers(self):
+        """BACKOFF RULE is a coaching-prompt feature; intent_classifier and
+        combiner take the old modular path and should not include it.
+        """
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        for handler in ("intent_classifier", "combiner"):
+            prompt = get_system_prompt(handler, coaching_context=ctx)
+            assert "BACKOFF RULE:" not in prompt, (
+                f"{handler} should not delegate to coaching prompt; BACKOFF RULE leaked in"
+            )
+
+    def test_recent_conversation_appended_when_provided(self):
+        """Confirms the existing Fix 1 RECENT CONVERSATION injection still
+        fires — sits in the same get_system_prompt branch as the new BACKOFF
+        RULE; a refactor that broke one would likely break the other.
+        """
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        ctx["recent_conversation"] = "user: hi\nEura: hey there"
+        prompt = get_system_prompt("general_chat", coaching_context=ctx)
+        assert "RECENT CONVERSATION" in prompt
+        assert "user: hi" in prompt
+
 
 # ---------------------------------------------------------------------------
 # Intent Classifier: New Intents + requires_4o

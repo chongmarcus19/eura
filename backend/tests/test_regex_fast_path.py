@@ -72,12 +72,42 @@ class TestRegexFastPathPositives:
             ("does this look good", "analyze_outfit"),
             ("does this work", "analyze_outfit"),
             ("thoughts on this outfit", "analyze_outfit"),
+            # 2026-05-27: Fix 4 — after narrowing `what do you think`, the
+            # outfit-pointing forms must still match (regression coverage).
+            ("what do you think of this outfit", "analyze_outfit"),
+            ("what do you think of my fit", "analyze_outfit"),
+            ("what do you think about my outfit", "analyze_outfit"),
+            ("what do you think of it", "analyze_outfit"),
+            ("what do you think?", "analyze_outfit"),
         ],
     )
     def test_analyze_outfit(self, text, expected):
         result = _try_regex_fast_path(text)
         assert result is not None
         assert result[0]["intent"] == expected
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            # 2026-05-27: Fix 4 — brand/concept questions used to short-circuit
+            # to analyze_outfit via the bare `^what do you think\b` pattern.
+            # After narrowing, they must fall through (return None) so the LLM
+            # classifier can route them to fashion_question / brand_preference.
+            "what do you think of bode",
+            "what do you think of samuel zelig",
+            "what do you think of gorpcore",
+            "what do you think of nike",
+            # Note: "what do you think of the row" still over-matches because
+            # `the` has to be allowed for "of the fit/outfit". Known limitation
+            # surfaced in /validate-changes remaining risks.
+        ],
+    )
+    def test_analyze_outfit_does_not_match_brand_questions(self, text):
+        result = _try_regex_fast_path(text)
+        assert result is None, (
+            f"Brand/concept question {text!r} unexpectedly matched a regex pattern "
+            f"(would short-circuit the LLM classifier). Got: {result}"
+        )
 
     @pytest.mark.skip(reason="Phase 0 — add_to_closet routing severed (closet management retired)")
     @pytest.mark.parametrize(
