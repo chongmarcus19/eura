@@ -39,19 +39,17 @@ _EXACT_ROUTES = {
     "/bridge/swap-item",
 }
 
-# Prefix-based routes — only conversation message sends need ML
-# (start, history, and GET endpoints are lightweight DB/OpenAI calls)
-_PREFIX_ROUTES = ()
-
-
-def _is_conversation_message(path: str) -> bool:
-    """Match /conversation/{id}/message but not /conversation/start or /conversation/history."""
-    parts = path.strip("/").split("/")
-    return len(parts) == 3 and parts[0] == "conversation" and parts[2] == "message"
-
 
 def is_proxied_route(path: str) -> bool:
-    return path in _EXACT_ROUTES or _is_conversation_message(path)
+    # 2026-05-28: conversation messages are NO LONGER proxied to EC2. Text + voice
+    # coaching now run on Railway via LLM APIs — OpenAI intent classification +
+    # Anthropic Haiku coaching + the in-memory knowledge corpus + Postgres memory —
+    # none of which need EC2's GPU models. Proxying /conversation/{id}/message sent
+    # it to the (now-unreachable) EC2 worker → 503 and bypassed the real coaching
+    # pipeline entirely. Only the heavy CV/generation routes above still proxy when
+    # EC2_ML_HOST is set (those are Phase-0 dormant). To disable the proxy entirely,
+    # unset EC2_ML_HOST.
+    return path in _EXACT_ROUTES
 
 
 def is_proxy_enabled() -> bool:
