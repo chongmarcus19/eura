@@ -20,8 +20,7 @@ import pytest
 # backend/ on sys.path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.mira_controller import _FASHION_PRIORITY_INTENTS  # noqa: E402
-
+from controller.mira_controller import _FASHION_PRIORITY_INTENTS
 
 # ---------------------------------------------------------------------------
 # Priority constant — every taxonomy intent that owns a fashion turn must be
@@ -47,8 +46,7 @@ from controller.mira_controller import _FASHION_PRIORITY_INTENTS  # noqa: E402
 )
 def test_fashion_priority_set_includes_known_fashion_intent(intent):
     assert intent in _FASHION_PRIORITY_INTENTS, (
-        f"{intent} must be in _FASHION_PRIORITY_INTENTS or it would lose "
-        f"to a co-classified small_talk / general_chat"
+        f"{intent} must be in _FASHION_PRIORITY_INTENTS or it would lose to a co-classified small_talk / general_chat"
     )
 
 

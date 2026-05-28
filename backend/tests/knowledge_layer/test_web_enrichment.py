@@ -114,9 +114,7 @@ def test_fashion_fallback_fires_on_uncovered_lowercase_brand(transcript, qtype, 
     assert trig is not None, f"fallback should fire on {transcript!r}"
     got_type, got_entity = trig
     assert got_type == qtype, f"{transcript!r}: expected {qtype}, got {got_type}"
-    assert entity_sub.lower() in got_entity.lower(), (
-        f"{transcript!r}: entity {got_entity!r} missing {entity_sub!r}"
-    )
+    assert entity_sub.lower() in got_entity.lower(), f"{transcript!r}: entity {got_entity!r} missing {entity_sub!r}"
 
 
 FALLBACK_SILENT = [
@@ -142,9 +140,7 @@ FALLBACK_SILENT = [
 
 @pytest.mark.parametrize("transcript", FALLBACK_SILENT)
 def test_fashion_fallback_stays_silent_on_pronouns_and_generics(transcript):
-    assert detect_enrichment_trigger(transcript) is None, (
-        f"fallback should NOT fire on {transcript!r}"
-    )
+    assert detect_enrichment_trigger(transcript) is None, f"fallback should NOT fire on {transcript!r}"
 
 
 def test_fashion_fallback_skips_curated_brands():

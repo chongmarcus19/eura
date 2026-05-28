@@ -367,8 +367,7 @@ class TestPersonaDelegation:
         marker_idx = prompt.find("SESSION CONTEXT")
         density_idx = prompt.find("TEXT MODE DENSITY:")
         assert marker_idx != -1 and density_idx > marker_idx, (
-            "TEXT MODE DENSITY must be appended in the per-turn block, "
-            "not in the cached prefix."
+            "TEXT MODE DENSITY must be appended in the per-turn block, not in the cached prefix."
         )
 
     def test_text_mode_density_block_skipped_in_voice_mode(self):
