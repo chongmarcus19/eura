@@ -37,6 +37,15 @@ logger = logging.getLogger("web_enrichment")
 # incremental wait at the await point stays small. Tunable per §9b latency results.
 ENRICHMENT_DEADLINE_SEC: float = 4.0
 
+# 2026-05-27: Fix 10 — brand queries get an extra 2s. Live testing showed Samuel
+# Zelig enrichment dropped at the 4.0s budget, after which Haiku hallucinated a
+# "clean tailoring, quiet luxury" description from training data — completely
+# wrong (Samuel Zelig is artistic embroidered statement pieces). A 6s response
+# with real brand info beats a 4s response with confident misinformation. Trends
+# and celebrities keep the tighter 4s budget because Haiku's training data is
+# usually adequate there and the enrichment is nice-to-have, not essential.
+BRAND_ENRICHMENT_DEADLINE_SEC: float = 6.0
+
 # Advanced search bills 2 credits/call (basic = 1). Used only for cost logging.
 ADVANCED_SEARCH_CREDITS: int = 2
 
@@ -105,11 +114,25 @@ _CELEBRITY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"how\s+(?:does|do|did|to)\s+(?:i\s+)?(?P<e>{_NAME})\s+dress"),
 )
 
+# 2026-05-27: Fix 11 — pronoun/determiner negative lookahead. Live testing showed
+# "is that played out" capturing "that" as the entity (then a wasted Tavily call
+# for "that played out"). Single source of truth so every capture site shares the
+# filter; the leading `\b` ensures we match whole words ("they" vs "their").
+_PRONOUN_GUARD = r"(?!(?:that|this|it|they|them|those|these|what|which|who|he|she)\b)"
+
 # Brand assessment/purchase phrasings (strong "is it worth" purchase signal goes
 # to brand allowlist; soft "what do you think about" is ambiguous -> exclude-only).
+# Also: "should i get/buy/cop X" — Fix 11 shopping signal so e.g. "should i get
+# some new balance 990s" pulls the brand+model instead of leaving it to the trend
+# regex (which used to capture "that" from the rhetorical follow-up).
 _BRAND_STRONG_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"is\s+(?P<e>{_NAME})\s+worth\s+(?:it|the)"),
     re.compile(rf"what[{_APOS}]?s\s+the\s+deal\s+with\s+(?P<e>{_NAME})"),
+    re.compile(
+        rf"should\s+i\s+(?:get|buy|cop|grab|snag|pick\s+up)\s+(?:some\s+|a\s+|an\s+|the\s+)?"
+        rf"(?P<e>{_NAME}(?:\s+\d+\w*)?)",
+        re.I,
+    ),
 )
 _AMBIGUOUS_ENTITY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"what\s+do\s+you\s+think\s+(?:about|of)\s+(?P<e>{_NAME})"),
@@ -117,12 +140,15 @@ _AMBIGUOUS_ENTITY_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 # Trend lifecycle phrasings that capture an out-of-list aesthetic term.
+# The _PRONOUN_GUARD blocks "that"/"this"/"it" from being captured here.
 _TREND_PHRASE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        rf"is\s+(?P<e>[a-z][\w{_APOS}\- ]{{2,30}}?)\s+(?:still\s+(?:a thing|relevant|in|cool|alive)|dead|over|played out)"
+        rf"is\s+{_PRONOUN_GUARD}(?P<e>[a-z][\w{_APOS}\- ]{{2,30}}?)\s+(?:still\s+(?:a thing|relevant|in|cool|alive)|dead|over|played out)"
     ),
-    re.compile(rf"(?:what\s+is|what[{_APOS}]?s)\s+(?P<e>[a-z][\w{_APOS}\- ]{{2,30}}?)\s+now\b"),
-    re.compile(rf"(?P<e>[a-z][\w{_APOS}\- ]{{2,30}}?)\s+trend\b"),
+    re.compile(rf"(?:what\s+is|what[{_APOS}]?s)\s+{_PRONOUN_GUARD}(?P<e>[a-z][\w{_APOS}\- ]{{2,30}}?)\s+now\b"),
+    # `\b` anchor is required — without it .search slides past the
+    # pronoun guard and captures the suffix ("that trend" → entity="hat").
+    re.compile(rf"\b{_PRONOUN_GUARD}(?P<e>[a-z][\w{_APOS}\- ]{{2,30}}?)\s+trend\b"),
 )
 
 # 2026-05-27: Fix 1 — fashion-intent fallback for STT-lowercased brand names.

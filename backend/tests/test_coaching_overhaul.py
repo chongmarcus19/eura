@@ -140,9 +140,11 @@ class TestFSMEscalation:
 
 class TestMiraControllerFSM:
     def _make_controller(self):
-        with patch("controller.mira_controller.ClosetDatabase"), patch(
-            "controller.mira_controller.OpenAIClient"
-        ), patch("controller.mira_controller.UserMemoryModel"):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
             from controller.mira_controller import MiraController
 
             return MiraController(user_id="test-user-id")
@@ -236,9 +238,7 @@ class TestCoachingPrompt:
     def test_wardrobe_injected(self):
         from prompts.eura_coaching_system import build_coaching_prompt
 
-        prompt = build_coaching_prompt(
-            self._make_context(wardrobe_knowledge=["navy blazer", "white sneakers"])
-        )
+        prompt = build_coaching_prompt(self._make_context(wardrobe_knowledge=["navy blazer", "white sneakers"]))
         assert "navy blazer" in prompt
         assert "white sneakers" in prompt
 
@@ -380,6 +380,54 @@ class TestPersonaDelegation:
         prompt = get_system_prompt("general_chat", modality="voice", coaching_context=ctx)
         assert "TEXT MODE DENSITY:" not in prompt
 
+    def test_text_mode_density_uses_tightened_3_sentence_cap(self):
+        """2026-05-27: Fix 12 — knowledge-heavy turns were running 350-430 chars
+        (5-7 sentences) under the original 3-4 cap. Tightened to '3 sentences max
+        — even when you have knowledge to draw from' + 'single most relevant
+        point'. The exact phrasing matters — a refactor that softens it would
+        regress the failure mode."""
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        prompt = get_system_prompt("general_chat", modality="text", coaching_context=ctx)
+        assert "3 sentences max" in prompt
+        assert "knowledge to draw from" in prompt, (
+            "tightened directive must explicitly address the knowledge-heavy "
+            "failure mode (Haiku ignoring the cap when knowledge entries are present)"
+        )
+        assert "single most relevant point" in prompt
+
+    def test_banned_fillers_block_appended_in_coaching_prompts(self):
+        """2026-05-27: Fix 13 — 'Okay so' / 'So basically' ban is buried in a
+        30-line 'Never do this' list inside eura_coaching_system.py. Restated
+        at the END of the assembled prompt (more heavily weighted by Haiku)
+        with negative-then-positive framing.
+        """
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        prompt = get_system_prompt("general_chat", modality="text", coaching_context=ctx)
+        assert "BANNED FILLERS:" in prompt
+        assert '"Okay so"' in prompt
+        # Negative-then-positive framing — present in the final block so a
+        # later refactor that drops the "Do say" half regresses Haiku's hit rate.
+        assert "Don't say" in prompt and "Do say" in prompt
+
+    def test_banned_fillers_at_end_of_prompt(self):
+        """BANNED FILLERS must come AFTER TEXT MODE DENSITY (last block in the
+        per-turn section) so Haiku's recency bias weights it most heavily —
+        that was the explicit reason for re-stating a rule already present in
+        the cached prefix."""
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        prompt = get_system_prompt("general_chat", modality="text", coaching_context=ctx)
+        density_idx = prompt.find("TEXT MODE DENSITY:")
+        banned_idx = prompt.find("BANNED FILLERS:")
+        assert density_idx != -1 and banned_idx > density_idx, (
+            "BANNED FILLERS must be after TEXT MODE DENSITY — the rationale was to leverage Haiku's recency bias"
+        )
+
 
 # ---------------------------------------------------------------------------
 # Intent Classifier: New Intents + requires_4o
@@ -496,9 +544,11 @@ class TestConversationalEntryRegex:
 class TestBuildCoachingContext:
     @pytest.mark.asyncio
     async def test_output_has_all_required_keys(self):
-        with patch("controller.mira_controller.ClosetDatabase"), patch(
-            "controller.mira_controller.OpenAIClient"
-        ), patch("controller.mira_controller.UserMemoryModel"):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
             from controller.mira_controller import MiraController
 
             ctrl = MiraController(user_id="test-user-id")
@@ -538,9 +588,11 @@ class TestBuildCoachingContext:
 
     @pytest.mark.asyncio
     async def test_transcript_passed_through(self):
-        with patch("controller.mira_controller.ClosetDatabase"), patch(
-            "controller.mira_controller.OpenAIClient"
-        ), patch("controller.mira_controller.UserMemoryModel"):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
             from controller.mira_controller import MiraController
 
             ctrl = MiraController(user_id="test-user-id")
@@ -554,9 +606,11 @@ class TestBuildCoachingContext:
 
     @pytest.mark.asyncio
     async def test_camera_active_reflects_fsm(self):
-        with patch("controller.mira_controller.ClosetDatabase"), patch(
-            "controller.mira_controller.OpenAIClient"
-        ), patch("controller.mira_controller.UserMemoryModel"):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
             from controller.mira_controller import MiraController
 
             ctrl = MiraController(user_id="test-user-id")
@@ -574,9 +628,11 @@ class TestBuildCoachingContext:
     @pytest.mark.asyncio
     async def test_cv_context_flows_through(self):
         """cv_context set on process_user_request should appear in coaching context."""
-        with patch("controller.mira_controller.ClosetDatabase"), patch(
-            "controller.mira_controller.OpenAIClient"
-        ), patch("controller.mira_controller.UserMemoryModel"):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
             from controller.mira_controller import MiraController
 
             ctrl = MiraController(user_id="test-user-id")
@@ -593,9 +649,11 @@ class TestBuildCoachingContext:
 
     @pytest.mark.asyncio
     async def test_cv_context_absent_defaults_empty(self):
-        with patch("controller.mira_controller.ClosetDatabase"), patch(
-            "controller.mira_controller.OpenAIClient"
-        ), patch("controller.mira_controller.UserMemoryModel"):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
             from controller.mira_controller import MiraController
 
             ctrl = MiraController(user_id="test-user-id")
@@ -659,9 +717,11 @@ class TestItemsWornCoercion:
 
 class TestFSMMutatorWiring:
     def _make_controller(self):
-        with patch("controller.mira_controller.ClosetDatabase"), patch(
-            "controller.mira_controller.OpenAIClient"
-        ), patch("controller.mira_controller.UserMemoryModel"):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
             from controller.mira_controller import MiraController
 
             ctrl = MiraController(user_id="test-user-id")
@@ -720,9 +780,7 @@ class TestFSMMutatorWiring:
         """Occasion comes from classifier params, not handler data."""
         ctrl = self._make_controller()
         result = {"response": "ok", "data": {"items": []}}
-        ctrl._update_fsm_from_handler_result(
-            "generate_outfit", result, params={"occasion": "date"}
-        )
+        ctrl._update_fsm_from_handler_result("generate_outfit", result, params={"occasion": "date"})
         assert ctrl.fsm.occasion == "date"
 
     def test_update_fsm_handles_multi_outfit_data(self):
@@ -761,9 +819,11 @@ class TestOnSessionEnd:
     """Transport-layer integration: on_session_end() fires distillation + ENDED transition."""
 
     def _make_controller(self):
-        with patch("controller.mira_controller.ClosetDatabase"), patch(
-            "controller.mira_controller.OpenAIClient"
-        ), patch("controller.mira_controller.UserMemoryModel"):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
             from controller.mira_controller import MiraController
 
             return MiraController(user_id="test-user-id")

@@ -176,22 +176,35 @@ def get_system_prompt(
             'then move on to something else entirely. "No" means no — pivot the '
             "conversation, don't find another way to ask the same question."
         )
-        # 2026-05-27: Fix 3 — TEXT MODE DENSITY. Live testing showed text-mode
-        # responses running 300-500+ chars (5-7 sentences). With the multi-
-        # intent combiner removed (Fix 2), the single fashion handler has to
-        # carry any emotional acknowledgement itself — without a density cap,
-        # Haiku will start front-loading everything into one long reply.
-        # Voice mode is already brevity-disciplined inside build_coaching_prompt;
-        # this block targets text mode specifically and lands in the same per-
-        # turn (uncached) block as RECENT CONVERSATION / BACKOFF RULE.
+        # 2026-05-27: Fix 3 (original) + Fix 12 (tightened). The original 3-4
+        # sentence cap worked for conversational turns (30-87 chars) but failed
+        # on knowledge-heavy turns: with 5 knowledge entries injected Haiku
+        # produced 350-430 char responses (summer materials 429, Bode 406,
+        # Gorpcore 378, NB 990s 362). The tightened version explicitly addresses
+        # that failure mode — 3 sentences max even with knowledge context, and
+        # "pick the single most relevant point" to defeat the dump-everything
+        # behavior. Lives in the per-turn block, after SESSION CONTEXT marker.
         if modality == "text":
             prompt = (
                 f"{prompt}\n\n---\n\nTEXT MODE DENSITY:\n"
-                "Keep responses to 3-4 sentences max. Lead with the most "
-                "important point. If you have more to say, end with a question "
-                "that invites the user to go deeper — don't front-load everything "
-                "into one message. Think text message length, not email length."
+                "Keep responses to 3 sentences max — even when you have "
+                "knowledge to draw from. Pick the single most relevant point, "
+                "not all of them. The user can always ask for more. Think text "
+                "message, not paragraph."
             )
+        # 2026-05-27: Fix 13 — BANNED FILLERS. The "Okay so" / "So basically"
+        # ban exists in eura_coaching_system.py line ~594 but it's buried in a
+        # 30-line "Never do this" list that Haiku weights weakly. Restating it
+        # at the END of the assembled prompt (which Haiku weights more heavily)
+        # produced "Okay so Walt Frazier..." in live testing. Negative-then-
+        # positive framing here so Haiku sees the bad shape AND the good shape.
+        prompt = (
+            f"{prompt}\n\n---\n\nBANNED FILLERS:\n"
+            'Never start a response with "Okay so", "So basically", "Alright so", '
+            "or any filler-then-content pattern. Start with the substance.\n"
+            'Don\'t say: "Okay so gorpcore is..." '
+            'Do say: "Gorpcore shifted..."'
+        )
         # 2026-05-26: [PIPELINE] Stage 6 — prompt assembly. Section inclusion is
         # decided inside build_coaching_prompt (read-only); detect it by scanning
         # the built string for the section headers (substring check, no extra work).

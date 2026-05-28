@@ -52,7 +52,13 @@ from services.llm import OpenAIClient
 from services.storage import ClosetDatabase
 
 # Tavily live-search enrichment (optional, fallback-safe — no-ops when unconfigured).
-from services.fashion.web_enrichment import await_web_enrichment, fire_web_enrichment
+from services.fashion.web_enrichment import (
+    BRAND_ENRICHMENT_DEADLINE_SEC,
+    ENRICHMENT_DEADLINE_SEC,
+    await_web_enrichment,
+    detect_enrichment_trigger,
+    fire_web_enrichment,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -577,6 +583,12 @@ class MiraController(
                 # never build a coaching prompt (see _drop_enrichment_task).
                 self._sourced_context = None
                 self._enrichment_fired_at = time.monotonic()
+                # 2026-05-27: Fix 10 — detect upfront so we know the entity type
+                # before firing; lets us pick the right budget at await time
+                # (brand → 6s, trend/celebrity → 4s). detect is pure-regex/fast,
+                # so the double-run vs. inside fire_web_enrichment is negligible.
+                _trig = detect_enrichment_trigger(user_input)
+                self._enrichment_type = _trig[0] if _trig else None
                 self._enrichment_task = asyncio.create_task(fire_web_enrichment(user_input))
 
                 # 1. Classify intents (pass flow context for better understanding)
@@ -1190,6 +1202,7 @@ class MiraController(
         if task is not None and not task.done():
             task.cancel()
         self._enrichment_task = None
+        self._enrichment_type = None
         self._sourced_context = None
 
     # Recent within-session turns to surface to the coaching LLM. conversation_history
@@ -1241,9 +1254,15 @@ class MiraController(
         # budget. Latest-possible await point → maximum parallel overlap. Awaits
         # once per turn, then caches; returns None on timeout/error/empty.
         if getattr(self, "_enrichment_task", None) is not None:
+            # 2026-05-27: Fix 10 — brand queries get the longer 6s budget so
+            # niche brands (Samuel Zelig, etc.) don't drop into Haiku
+            # hallucination territory. Trend/celebrity stay at 4s.
+            _etype = getattr(self, "_enrichment_type", None)
+            _deadline = BRAND_ENRICHMENT_DEADLINE_SEC if _etype == "brand" else ENRICHMENT_DEADLINE_SEC
             self._sourced_context = await await_web_enrichment(
                 self._enrichment_task,
                 getattr(self, "_enrichment_fired_at", time.monotonic()),
+                deadline=_deadline,
             )
             self._enrichment_task = None
             # 2026-05-26: [PIPELINE] record whether a usable enriched result came

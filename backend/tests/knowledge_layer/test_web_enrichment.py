@@ -150,6 +150,53 @@ def test_fashion_fallback_skips_curated_brands():
     assert detect_enrichment_trigger("have you heard of aime leon dore?") is None
 
 
+# 2026-05-27: Fix 11 — pronoun guard. Live bug: "is that played out" captured
+# "that" via the trend lifecycle pattern, then ran a wasted Tavily search for
+# the pronoun. Pronouns/determiners must never be captured as the entity.
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "is that played out",
+        "is this dead",
+        "is it over",
+        "is they relevant",
+        "what's that now",
+        "that trend",
+        "this trend",
+    ],
+)
+def test_trend_patterns_reject_pronoun_entities(transcript):
+    assert detect_enrichment_trigger(transcript) is None, (
+        f"pronoun guard let {transcript!r} through — would waste a Tavily call on a pronoun-shaped query"
+    )
+
+
+def test_trend_pattern_still_fires_on_real_concept():
+    # Sanity: the pronoun guard must NOT block legit trend names.
+    trig = detect_enrichment_trigger("is preppy dead")
+    assert trig == ("trend", "preppy")
+
+
+# Fix 11 brand-strong shopping signal — "should i get/buy/cop X" should capture
+# the brand+model the user is asking about, so the regex doesn't fall through
+# to the trend pattern that used to capture "that" from the rhetorical follow-up.
+@pytest.mark.parametrize(
+    "transcript,want_entity_sub",
+    [
+        ("Should i get some new balance 990s or is that played out", "new balance"),
+        ("should i buy a Bode shirt", "Bode"),
+        ("should i cop some Air Jordans", "Air Jordan"),
+        ("should i grab a Carhartt jacket", "Carhartt"),
+    ],
+)
+def test_shopping_signal_captures_brand_not_pronoun(transcript, want_entity_sub):
+    trig = detect_enrichment_trigger(transcript)
+    assert trig is not None, f"shopping signal missed {transcript!r}"
+    qtype, entity = trig
+    assert qtype == "brand", f"{transcript!r}: expected brand, got {qtype}"
+    assert want_entity_sub.lower() in entity.lower(), f"{transcript!r}: entity {entity!r} missing {want_entity_sub!r}"
+
+
 # ---------------------------------------------------------------------------
 # Part B — condition-2 injection gate
 # ---------------------------------------------------------------------------

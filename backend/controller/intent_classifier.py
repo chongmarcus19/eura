@@ -82,6 +82,25 @@ _REGEX_INTENTS = {
             re.compile(r"^rate .* out of\b", re.I),
         ],
     },
+    # 2026-05-27: Fix 9 — "What does X look like" → fashion_question fast-path.
+    # MUST sit BEFORE analyze_outfit so it intercepts before the LLM (which was
+    # misclassifying "So what does that look like?" as analyze_outfit → FSM
+    # transitioned to RATING → Eura asked "What are you wearing?" — wrong).
+    # Negative lookahead excludes self-referentials (this/my/it/i/me) so
+    # "what does my outfit look like" still falls through to analyze_outfit
+    # / LLM. "That" intentionally allowed — most uses refer to a previously-
+    # discussed concept ("So what does that look like?" continuing a brand chat).
+    "fashion_question": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(
+                r"^(?:so\s+)?(?:what|how)\s+(?:does|do)\s+"
+                r"(?!(?:this|my|it|i|me)\b)"
+                r"\w[\w\s.\-]*?\s+look(?:s|ing)?(?:\s+like)?\s*[?.!]?\s*$",
+                re.I,
+            ),
+        ],
+    },
     "analyze_outfit": {
         "flow_aware": False,
         "patterns": [

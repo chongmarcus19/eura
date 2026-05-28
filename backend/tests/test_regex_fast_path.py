@@ -109,6 +109,47 @@ class TestRegexFastPathPositives:
             f"(would short-circuit the LLM classifier). Got: {result}"
         )
 
+    # 2026-05-27: Fix 9 — "What does X look like" must route to fashion_question
+    # (concept/style description), NOT analyze_outfit (asking about the user's
+    # current outfit). Live bug: "So what does that look like?" → LLM returned
+    # analyze_outfit → FSM went to RATING → "What are you wearing?" — wrong.
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "So what does that look like?",
+            "What does gorpcore look like?",
+            "What does creative director style look like?",
+            "what does old money look like",
+            "how does preppy look like",
+        ],
+    )
+    def test_look_like_concept_routes_to_fashion_question(self, text):
+        result = _try_regex_fast_path(text)
+        assert result is not None, f"Concept 'look like' query {text!r} did not match fast-path"
+        assert result[0]["intent"] == "fashion_question", (
+            f"{text!r} matched as {result[0]['intent']!r}, expected fashion_question "
+            f"(would otherwise misroute to analyze_outfit via LLM)"
+        )
+
+    # Self-referential "look like" must NOT match the fashion_question fast-path
+    # — it should fall through to either an existing analyze_outfit pattern or
+    # the LLM (which routes "my outfit" / "this" cases to analyze_outfit).
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "What does my outfit look like?",
+            "What does my fit look like?",
+            "How does this look like?",
+        ],
+    )
+    def test_self_referential_look_like_does_not_match_fashion_question(self, text):
+        result = _try_regex_fast_path(text)
+        if result is not None:
+            assert result[0]["intent"] != "fashion_question", (
+                f"{text!r} routed to fashion_question — self-referential 'my/this' "
+                f"should fall through to analyze_outfit via LLM"
+            )
+
     @pytest.mark.skip(reason="Phase 0 — add_to_closet routing severed (closet management retired)")
     @pytest.mark.parametrize(
         "text,expected",
