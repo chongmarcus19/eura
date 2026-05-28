@@ -354,6 +354,33 @@ class TestPersonaDelegation:
         assert "RECENT CONVERSATION" in prompt
         assert "user: hi" in prompt
 
+    def test_text_mode_density_block_appended_in_text_mode(self):
+        """2026-05-27: Fix 3 — TEXT MODE DENSITY must fire when modality='text'
+        (the default API path). Lands in the per-turn block after SESSION
+        CONTEXT marker so the cache prefix stays stable.
+        """
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        prompt = get_system_prompt("general_chat", modality="text", coaching_context=ctx)
+        assert "TEXT MODE DENSITY:" in prompt
+        marker_idx = prompt.find("SESSION CONTEXT")
+        density_idx = prompt.find("TEXT MODE DENSITY:")
+        assert marker_idx != -1 and density_idx > marker_idx, (
+            "TEXT MODE DENSITY must be appended in the per-turn block, "
+            "not in the cached prefix."
+        )
+
+    def test_text_mode_density_block_skipped_in_voice_mode(self):
+        """Voice mode already has brevity discipline inside build_coaching_prompt;
+        the TEXT MODE DENSITY block is text-only and should not duplicate.
+        """
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        prompt = get_system_prompt("general_chat", modality="voice", coaching_context=ctx)
+        assert "TEXT MODE DENSITY:" not in prompt
+
 
 # ---------------------------------------------------------------------------
 # Intent Classifier: New Intents + requires_4o

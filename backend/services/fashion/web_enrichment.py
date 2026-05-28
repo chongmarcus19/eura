@@ -125,6 +125,72 @@ _TREND_PHRASE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"(?P<e>[a-z][\w{_APOS}\- ]{{2,30}}?)\s+trend\b"),
 )
 
+# 2026-05-27: Fix 1 — fashion-intent fallback for STT-lowercased brand names.
+# The existing _NAME pattern requires `[A-Z]` start, so brand names Hume
+# transcribes lowercase ("samuel zelig", "bode") never trigger. These patterns
+# are case-insensitive AND tightened: require sentence punctuation OR end-of-
+# string anchor so they don't bleed into the middle of long sentences, and
+# require explicit entity-reference phrase prefixes. A stopword filter
+# (_NON_ENTITY_TOKENS) drops pronouns/common phrases that satisfy the prefix
+# but aren't real entities ("what about it?" / "what do you think about my fit?").
+# Triple safety net: tight prefixes → stopword filter → Tavily editorial
+# allowlist + condition 2 (curated entry check at injection time).
+_LC_NAME = rf"[\w.{_APOS}\-]+(?:\s+[\w.{_APOS}\-]+){{0,2}}"
+_FASHION_FALLBACK_ENTITY_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(rf"what\s+do\s+you\s+think\s+(?:about|of)\s+(?P<e>{_LC_NAME})\s*[?.!]*\s*$", re.I),
+    re.compile(rf"what\s+about\s+(?P<e>{_LC_NAME})\s*[?.!]*\s*$", re.I),
+    re.compile(rf"(?:tell\s+me\s+about|heard\s+(?:of|about))\s+(?P<e>{_LC_NAME})\s*[?.!]*\s*$", re.I),
+)
+
+# Phrases that satisfy the fallback prefixes but aren't real entities. Lowercased
+# tokens / short phrases — pronouns, generic outfit references, conversational fillers.
+_NON_ENTITY_TOKENS: frozenset[str] = frozenset(
+    {
+        "this",
+        "that",
+        "it",
+        "the",
+        "my",
+        "your",
+        "his",
+        "her",
+        "their",
+        "our",
+        "him",
+        "them",
+        "us",
+        "me",
+        "you",
+        "myself",
+        "yourself",
+        "the outfit",
+        "my outfit",
+        "the fit",
+        "my fit",
+        "the look",
+        "my look",
+        "this look",
+        "that look",
+        "this fit",
+        "that fit",
+        "this outfit",
+        "that outfit",
+        "everything",
+        "anything",
+        "nothing",
+        "something",
+        "stuff",
+        "things",
+        "yes",
+        "no",
+        "maybe",
+        "ok",
+        "okay",
+        "sure",
+        "cool",
+    }
+)
+
 
 def _clean_entity(raw: str) -> str:
     return re.sub(r"\s+", " ", (raw or "").strip().strip(".,!?'\"" + chr(0x2019))).strip()
@@ -179,6 +245,23 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                 entity = _clean_entity(m.group("e"))
                 if entity and not _looks_like_known_brand(entity):
                     return ("celebrity", entity)
+
+        # 5. Fashion-intent fallback (Fix 1, 2026-05-27) — lowercase/STT-tolerant
+        # entity capture for brand/concept questions the uppercase _NAME pattern
+        # missed. Routes as "brand" (uses raw_content + editorial allowlist).
+        # Filtered by stopword set + _looks_like_known_brand (curated wins).
+        for pat in _FASHION_FALLBACK_ENTITY_PATTERNS:
+            m = pat.search(text)
+            if m:
+                entity = _clean_entity(m.group("e"))
+                entity_lower = entity.lower()
+                if (
+                    entity
+                    and 2 <= len(entity) <= 40
+                    and entity_lower not in _NON_ENTITY_TOKENS
+                    and not _looks_like_known_brand(entity)
+                ):
+                    return ("brand", entity)
     except Exception:
         logger.warning("enrichment trigger detection failed", exc_info=True)
     return None

@@ -30,7 +30,12 @@ from controller.handlers.scheduling_handlers import SchedulingHandlersMixin
 from controller.handlers.selection_handlers import SelectionHandlersMixin
 from controller.image_processing import ImageProcessingMixin
 from controller.intent_classifier import classify_intents
-from controller.response_combiner import combine_responses
+
+# 2026-05-27: Fix 2 — combiner severed from the request loop. Import kept so
+# the module stays in the dependency graph for potential future use; ruff
+# F401 silenced explicitly rather than removed (per task constraint: "Don't
+# delete response_combiner.py — just sever the call path").
+from controller.response_combiner import combine_responses  # noqa: F401
 from controller.response_rewriter import rewrite_assertive_conversational
 from controller.response_formatter import format_error_response
 from controller.fsm_session import EuraState, FSMSession
@@ -95,6 +100,32 @@ _HANDLER_TIMEOUTS = {
 # user has moved on; the flow is reset to IDLE so a stuck rating context (often
 # from a VAD-truncated, misclassified turn) stops biasing later classifications.
 _RATING_FLOW_INTENTS = frozenset({"rate_outfit", "analyze_outfit", "suggest_improvements", "coaching_read"})
+
+# 2026-05-27: Fix 2 — multi-intent → single-intent routing priority. When the
+# classifier returns multiple intents (e.g. ['small_talk', 'fashion_question']),
+# we prefer the fashion-relevant one as primary and run ONE handler. The
+# combiner path is dead (3 LLM calls, 7-8s latency for zero quality gain).
+# Emotion-then-action coaching tone covers the small-talk facet of the turn
+# without a dedicated handler. Order in this set is irrelevant — first-match
+# wins via classifier order.
+_FASHION_PRIORITY_INTENTS = frozenset(
+    {
+        "fashion_question",
+        "celebrity_style",
+        "accessory_question",
+        "brand_preference",
+        "suggest_improvements",
+        "coaching_read",
+        "rate_outfit",
+        "analyze_outfit",
+        "find_complementary",
+        "scent_question",
+        "grooming_question",
+        "check_compatibility",
+        "venue_dress_code",
+        "weather_check",
+    }
+)
 
 
 class MiraController(
@@ -571,6 +602,26 @@ class MiraController(
                         in_session_state=iss_snapshot,
                     )
 
+                # 2026-05-27: Fix 2 — multi-intent → single-intent resolve.
+                # When the classifier returns multiple intents (e.g.
+                # ['small_talk', 'fashion_question']), prefer the fashion-
+                # relevant one and reorder so it sits at intents[0]. This makes
+                # the FSM transition, flow-recovery, handler loop, and pipeline
+                # log all see the primary at index 0 — no downstream changes
+                # required. The full `intents` list stays intact so taste/memory
+                # extraction and the [PIPELINE] log still see count=N.
+                if intents and len(intents) > 1:
+                    _original_intents = [i["intent"] for i in intents]
+                    _fashion_first = [i for i in intents if i["intent"] in _FASHION_PRIORITY_INTENTS]
+                    if _fashion_first and _fashion_first[0] is not intents[0]:
+                        _primary = _fashion_first[0]
+                        intents = [_primary] + [i for i in intents if i is not _primary]
+                        logger.info(
+                            f"[PIPELINE] stage=multi_intent_resolve | session={self.state.session_id} | "
+                            f"original={_original_intents} | selected={intents[0]['intent']} | "
+                            f"reason=fashion_priority"
+                        )
+
                 # 2026-05-26: [PIPELINE] Stage 3 — classified intent + latency.
                 # The fast-path vs LLM method is logged inside classify_intents
                 # (stage=intent_classify). This line adds session/user/latency.
@@ -653,7 +704,13 @@ class MiraController(
                     logger.warning(f"Tier 2 retrieval dropped: {e}")
                     self._tier2_recalls = []
 
-                for intent_data in intents:
+                # 2026-05-27: Fix 2 — single-handler routing. Multi-intent
+                # combiner is dead (3 LLM calls / 7-8s for zero quality gain).
+                # `intents` is already reordered above with the fashion-priority
+                # primary at index 0; iterate `intents[:1]` so only the primary
+                # runs. FSM transition + flow recovery already use intents[0]
+                # and stay correct without changes.
+                for intent_data in intents[:1]:
                     try:
                         with PerfTimer("handler_execution", user_id=self.user_id, intent=intent_data["intent"]):
                             result = await self._execute_handler(
@@ -675,17 +732,11 @@ class MiraController(
                         error_response = {"response": format_error_response("api_error"), "data": None}
                         responses.append(error_response)
 
-                # 3. Combine responses
-                if len(responses) == 1:
-                    final_response = responses[0]["response"]
-                else:
-                    with PerfTimer("response_combination", user_id=self.user_id):
-                        final_response = await combine_responses(
-                            responses=responses,
-                            intents=intents,
-                            original_request=user_input,
-                            conversation_history=self.state.conversation_history,
-                        )
+                # 3. Single-handler routing — combiner call path severed.
+                # The response_combiner module is kept on disk (potential future
+                # use) but `combine_responses` is no longer reachable from this
+                # code path. `responses` always has len == 1 after Fix 2.
+                final_response = responses[0]["response"] if responses else format_error_response("api_error")
 
                 # 3b. Post-processing: rewrite assertive phrasing on
                 # conversational-only wardrobe items ("your navy blazer" →
@@ -714,13 +765,15 @@ class MiraController(
                 # this, the final N turns of a session are silently lost from
                 # distillation input — preference_facts, life_facts, and
                 # taste_signals all under-capture as a result.
-                self._pending_bg_tasks.append(asyncio.create_task(
-                    self._extract_signals_and_memories(
-                        user_input=user_input,
-                        response=final_response,
-                        intents=intent_names,
+                self._pending_bg_tasks.append(
+                    asyncio.create_task(
+                        self._extract_signals_and_memories(
+                            user_input=user_input,
+                            response=final_response,
+                            intents=intent_names,
+                        )
                     )
-                ))
+                )
 
                 # 6. Log raw session turn + extract conversational entries (fire-and-forget)
                 self._pending_bg_tasks.append(
@@ -729,15 +782,17 @@ class MiraController(
                 try:
                     from services.memory.conversational_entry_service import extract_and_save_entries
 
-                    self._pending_bg_tasks.append(asyncio.create_task(
-                        extract_and_save_entries(
-                            transcript=user_input,
-                            session_id=self.state.session_id,
-                            user_id=self.user_id,
-                            db=self.db,
-                            llm_client=self.llm_client,
+                    self._pending_bg_tasks.append(
+                        asyncio.create_task(
+                            extract_and_save_entries(
+                                transcript=user_input,
+                                session_id=self.state.session_id,
+                                user_id=self.user_id,
+                                db=self.db,
+                                llm_client=self.llm_client,
+                            )
                         )
-                    ))
+                    )
                 except (ImportError, ModuleNotFoundError):
                     pass  # Non-fatal if memory services not available
 
@@ -878,7 +933,9 @@ class MiraController(
             if memories:
                 logger.info(f"Tier 2 recalled {len(memories)} session(s) for trigger {trigger[:40]!r}")
             else:
-                logger.info(f"Tier 2 retrieval EMPTY for trigger {trigger[:40]!r} — coaching prompt will suppress hallucination")
+                logger.info(
+                    f"Tier 2 retrieval EMPTY for trigger {trigger[:40]!r} — coaching prompt will suppress hallucination"
+                )
             return memories
         except Exception as e:
             logger.warning(f"Tier 2 retrieval failed (non-fatal): {e}")
@@ -948,21 +1005,15 @@ class MiraController(
         # the gate still works on the very first turn of a very-cold start.
         try:
             if not tier1:
-                identity = await asyncio.to_thread(
-                    self.db.get_taste_identity, self.user_id
-                )
+                identity = await asyncio.to_thread(self.db.get_taste_identity, self.user_id)
                 if identity is not None:
                     return
-            distilled_count = await asyncio.to_thread(
-                self.db.count_distilled_sessions, self.user_id
-            )
+            distilled_count = await asyncio.to_thread(self.db.count_distilled_sessions, self.user_id)
             if distilled_count > 0:
                 return
             ins["consultation_offered"] = True
             ins["_consultation_active_this_turn"] = True
-            logger.info(
-                f"First-session consultation gate fired for {self.user_id[:8]}"
-            )
+            logger.info(f"First-session consultation gate fired for {self.user_id[:8]}")
         except Exception as e:
             logger.warning(f"Consultation gate check failed (non-fatal): {e}")
 
@@ -995,9 +1046,7 @@ class MiraController(
             # branch including the count query. Identity is a foundation
             # artifact; style drift is the ledger's job.
             existing_identity = (self._tier1_memory or {}).get("taste_identity")
-            identity_settled = bool(
-                existing_identity and _safe_confidence(existing_identity) >= 0.85
-            )
+            identity_settled = bool(existing_identity and _safe_confidence(existing_identity) >= 0.85)
 
             async def _drain_then_distill():
                 if pending:
@@ -1013,9 +1062,7 @@ class MiraController(
                 # distillation so the freshest distilled_sessions row is
                 # visible. Fire-and-forget; errors are non-fatal.
                 try:
-                    new_count = await asyncio.to_thread(
-                        self.db.count_distilled_sessions, user_id
-                    )
+                    new_count = await asyncio.to_thread(self.db.count_distilled_sessions, user_id)
                     if 1 <= new_count <= 3:
                         await self._extract_taste_identity(
                             user_id=user_id,
@@ -1023,17 +1070,13 @@ class MiraController(
                             consultation_response_transcript=consultation_response,
                         )
                 except Exception as extraction_err:
-                    logger.warning(
-                        f"Taste identity extraction skipped: {extraction_err}"
-                    )
+                    logger.warning(f"Taste identity extraction skipped: {extraction_err}")
 
             asyncio.create_task(_drain_then_distill())
         except (ImportError, ModuleNotFoundError):
             pass
 
-    def _update_fsm_from_handler_result(
-        self, intent: str, result: dict, params: dict | None = None
-    ):
+    def _update_fsm_from_handler_result(self, intent: str, result: dict, params: dict | None = None):
         """Update FSM in-session state from handler results and intent params.
 
         Pulls occasion from intent params (where the classifier stores it) and
@@ -1069,11 +1112,7 @@ class MiraController(
                     continue
                 # Generation handler: display_name lives under semantics
                 semantics = i.get("semantics") or {}
-                name = (
-                    semantics.get("display_name")
-                    or i.get("display_name")
-                    or i.get("name")
-                )
+                name = semantics.get("display_name") or i.get("display_name") or i.get("name")
                 if not name:
                     # Fall back to "color category" (e.g. "navy blazer") if
                     # display_name is missing — readable in prompts, unlike bare category.
@@ -1094,10 +1133,18 @@ class MiraController(
         # NEXT turn understands the current coaching state. Only store for
         # intents that produce coaching-voice responses; skip raw chat / CRUD.
         _coaching_intents = {
-            "analyze_outfit", "rate_outfit", "coaching_read",
-            "suggest_improvements", "find_complementary", "check_compatibility",
-            "fashion_question", "accessory_question", "scent_question",
-            "grooming_question", "generate_outfit", "refine_outfit",
+            "analyze_outfit",
+            "rate_outfit",
+            "coaching_read",
+            "suggest_improvements",
+            "find_complementary",
+            "check_compatibility",
+            "fashion_question",
+            "accessory_question",
+            "scent_question",
+            "grooming_question",
+            "generate_outfit",
+            "refine_outfit",
         }
         if intent in _coaching_intents:
             response_text = result.get("response", "") if isinstance(result, dict) else ""
@@ -1226,23 +1273,15 @@ class MiraController(
             "style_preferences": profile.get("style_preferences") or {},
             "dislikes_constraints": profile.get("dislikes_constraints") or {},
             "gender_preference": profile.get("gender_preference"),
-            "items_mentioned_this_session": (
-                self.fsm.in_session_state.get("items_mentioned", []) if self.fsm else []
-            ),
-            "decisions_made": (
-                self.fsm.in_session_state.get("decisions_made", []) if self.fsm else []
-            ),
-            "open_questions": (
-                self.fsm.in_session_state.get("open_questions", []) if self.fsm else []
-            ),
+            "items_mentioned_this_session": (self.fsm.in_session_state.get("items_mentioned", []) if self.fsm else []),
+            "decisions_made": (self.fsm.in_session_state.get("decisions_made", []) if self.fsm else []),
+            "open_questions": (self.fsm.in_session_state.get("open_questions", []) if self.fsm else []),
             # Phase 3 populates these via Tier 1 memory:
             "wardrobe_knowledge": (self._tier1_memory or {}).get("wardrobe_knowledge", []),
             "last_session_summary": (self._tier1_memory or {}).get("last_session_summary"),
             "recent_sessions": (self._tier1_memory or {}).get("recent_sessions", []),
             "known_facts": (self._tier1_memory or {}).get("known_facts", {}),
-            "taste_ledger": (self._tier1_memory or {}).get(
-                "taste_ledger", profile.get("taste_preferences", {})
-            ),
+            "taste_ledger": (self._tier1_memory or {}).get("taste_ledger", profile.get("taste_preferences", {})),
             # Phase A §2.4 — Tier 1 loads taste_identity; this surfaces it to
             # build_coaching_prompt, which gates the TASTE IDENTITY block on
             # confidence >= 0.5. None = never extracted (consultation gate reads).

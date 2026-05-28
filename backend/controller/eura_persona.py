@@ -176,6 +176,22 @@ def get_system_prompt(
             'then move on to something else entirely. "No" means no — pivot the '
             "conversation, don't find another way to ask the same question."
         )
+        # 2026-05-27: Fix 3 — TEXT MODE DENSITY. Live testing showed text-mode
+        # responses running 300-500+ chars (5-7 sentences). With the multi-
+        # intent combiner removed (Fix 2), the single fashion handler has to
+        # carry any emotional acknowledgement itself — without a density cap,
+        # Haiku will start front-loading everything into one long reply.
+        # Voice mode is already brevity-disciplined inside build_coaching_prompt;
+        # this block targets text mode specifically and lands in the same per-
+        # turn (uncached) block as RECENT CONVERSATION / BACKOFF RULE.
+        if modality == "text":
+            prompt = (
+                f"{prompt}\n\n---\n\nTEXT MODE DENSITY:\n"
+                "Keep responses to 3-4 sentences max. Lead with the most "
+                "important point. If you have more to say, end with a question "
+                "that invites the user to go deeper — don't front-load everything "
+                "into one message. Think text message length, not email length."
+            )
         # 2026-05-26: [PIPELINE] Stage 6 — prompt assembly. Section inclusion is
         # decided inside build_coaching_prompt (read-only); detect it by scanning
         # the built string for the section headers (substring check, no extra work).

@@ -93,6 +93,59 @@ def test_detect_never_raises_on_garbage():
         assert detect_enrichment_trigger(bad) is None  # type: ignore[arg-type]
 
 
+# 2026-05-27: Fix 1 — fashion-intent fallback for STT-lowercased brand names.
+# The original _NAME pattern required uppercase, so brand names Hume transcribes
+# lowercase ("samuel zelig") never triggered. _AMBIGUOUS_ENTITY_PATTERNS also
+# only covered `what do you think about/of X` — `what about X` / `tell me about X`
+# missed even when uppercase.
+FALLBACK_FIRES = [
+    # Lowercase STT — the original bug.
+    ("what do you think about samuel zelig?", "brand", "samuel zelig"),
+    ("what do you think of bode", "brand", "bode"),
+    # Phrase prefixes the original AMBIGUOUS patterns missed.
+    ("What about Bode?", "brand", "Bode"),
+    ("have you heard of fear of god?", "brand", "fear of god"),
+]
+
+
+@pytest.mark.parametrize("transcript,qtype,entity_sub", FALLBACK_FIRES)
+def test_fashion_fallback_fires_on_uncovered_lowercase_brand(transcript, qtype, entity_sub):
+    trig = detect_enrichment_trigger(transcript)
+    assert trig is not None, f"fallback should fire on {transcript!r}"
+    got_type, got_entity = trig
+    assert got_type == qtype, f"{transcript!r}: expected {qtype}, got {got_type}"
+    assert entity_sub.lower() in got_entity.lower(), (
+        f"{transcript!r}: entity {got_entity!r} missing {entity_sub!r}"
+    )
+
+
+FALLBACK_SILENT = [
+    # Phrase prefix matches but the captured entity is a pronoun / generic outfit ref.
+    "what do you think about my outfit",
+    "what about it?",
+    "what about this fit?",
+    "tell me about it",
+    "tell me about my look",
+    # Non-fashion follow-ups still fall through (no phrase prefix).
+    "I disagree",
+    "how do I layer in summer?",
+]
+
+
+@pytest.mark.parametrize("transcript", FALLBACK_SILENT)
+def test_fashion_fallback_stays_silent_on_pronouns_and_generics(transcript):
+    assert detect_enrichment_trigger(transcript) is None, (
+        f"fallback should NOT fire on {transcript!r}"
+    )
+
+
+def test_fashion_fallback_skips_curated_brands():
+    # Brands already in brand_graph route through the curated path — fallback must
+    # defer (returns None for trigger; the curated eura_take wins).
+    assert detect_enrichment_trigger("Tell me about Corridor") is None
+    assert detect_enrichment_trigger("have you heard of aime leon dore?") is None
+
+
 # ---------------------------------------------------------------------------
 # Part B — condition-2 injection gate
 # ---------------------------------------------------------------------------
