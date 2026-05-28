@@ -135,7 +135,13 @@ _TREND_PHRASE_PATTERNS: tuple[re.Pattern[str], ...] = (
 # but aren't real entities ("what about it?" / "what do you think about my fit?").
 # Triple safety net: tight prefixes → stopword filter → Tavily editorial
 # allowlist + condition 2 (curated entry check at injection time).
-_LC_NAME = rf"[\w.{_APOS}\-]+(?:\s+[\w.{_APOS}\-]+){{0,2}}"
+# Negative lookahead at the front rejects entity captures that start with a
+# possessive/article ("my dog", "the row", "this fit") — the stopword set only
+# catches whole-phrase matches, so per-token leading-word filter sits here.
+_LC_NAME = (
+    rf"(?!(?:my|the|this|that|your|his|her|their|our|a|an|some|any|every|those|these)\s)"
+    rf"[\w.{_APOS}\-]+(?:\s+[\w.{_APOS}\-]+){{0,2}}"
+)
 _FASHION_FALLBACK_ENTITY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"what\s+do\s+you\s+think\s+(?:about|of)\s+(?P<e>{_LC_NAME})\s*[?.!]*\s*$", re.I),
     re.compile(rf"what\s+about\s+(?P<e>{_LC_NAME})\s*[?.!]*\s*$", re.I),

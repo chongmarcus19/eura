@@ -129,6 +129,14 @@ FALLBACK_SILENT = [
     # Non-fashion follow-ups still fall through (no phrase prefix).
     "I disagree",
     "how do I layer in summer?",
+    # /validate-changes bug catch: stopword set only checks whole-phrase matches,
+    # so "my dog" (full phrase not in stopwords, leading 'my' was) leaked through
+    # until the _LC_NAME negative lookahead was added to reject possessive/article
+    # leading tokens.
+    "what do you think of my dog",
+    "tell me about my day",
+    "what about the weather",
+    "what do you think of the row",  # actual brand — paradox, but "the" lookahead wins
 ]
 
 
