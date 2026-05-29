@@ -90,7 +90,14 @@ def test_keyword_retrieval(transcript, expected_rules, description, known_rule_n
             f"This is a sourcing gap, not a selector bug."
         )
 
-    selected = select_knowledge({"transcript": transcript, "modality": "voice"})
+    # Fix 18 (2026-05-27) dropped the runtime default from 5 → 3 to combat
+    # knowledge-heavy verbosity. This test asserts the selector's retrieval
+    # contract ("can the right entry surface for this query?"), not the
+    # runtime budget — pass an explicit larger cap so we don't conflate the
+    # two. If a future iteration tightens scoring so quiet_luxury_* entries
+    # outrank adjacent luxury-themed ones at top-3, the explicit cap here
+    # remains correct.
+    selected = select_knowledge({"transcript": transcript, "modality": "voice"}, max_entries=10)
     returned_rules = {e.get("rule") for e in selected}
     hits = [r for r in present_in_corpus if r in returned_rules]
 

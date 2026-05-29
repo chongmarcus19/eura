@@ -231,6 +231,35 @@ def test_real_brand_with_fashion_word_suffix_still_fires():
     assert "Bode" in trig[1]
 
 
+# 2026-05-27: Fix 17 — common English stop phrases (weather/price/style "wise",
+# generic adjectives, conversation words) must never extract as brand entities.
+# Live bug: "what about weather wise" → entity='weather wise' → wasted Tavily.
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "what about weather wise",
+        "how do they differ weather wise",
+        "what about price wise",
+        "what about style wise",
+        "what do you think of basically",
+        "what about today",
+        "what do you think about price",
+        "tell me about budget",
+    ],
+)
+def test_common_english_stop_phrases_never_trigger_enrichment(transcript):
+    assert detect_enrichment_trigger(transcript) is None, (
+        f"english stop phrase leaked: {transcript!r} → {detect_enrichment_trigger(transcript)}"
+    )
+
+
+def test_english_stop_does_not_block_real_brand():
+    """Sanity: adding Fix 17's filter must not block the brand cases that
+    Fix 6 / Fix 15 / Fix 11 already cover."""
+    assert detect_enrichment_trigger("what do you think about samuel zelig") == ("brand", "samuel zelig")
+    assert detect_enrichment_trigger("Is gorpcore dead?") == ("trend", "gorpcore")
+
+
 def test_trend_keywords_and_fashion_vocab_are_disjoint():
     """If a maintainer adds a fashion-vocab word to TREND_KEYWORDS (or vice
     versa), the trend keyword path would fire BEFORE the fashion-word filter

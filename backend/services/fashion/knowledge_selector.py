@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 def select_knowledge(
     context: dict[str, Any],
     entries: list[dict[str, Any]] | None = None,
-    max_entries: int = 5,
+    max_entries: int = 3,
     max_tokens: int = 800,
     min_score: float = 0.08,
 ) -> list[dict[str, Any]]:
@@ -51,6 +51,13 @@ def select_knowledge(
     and approximate max_tokens. Empty list when no entry crosses `min_score` —
     caller drops the section and Eura falls back to her general fashion
     knowledge.
+
+    2026-05-27: Fix 18 — max_entries default dropped 5 → 3. Three rounds of
+    prompt-only density rules ("3 sentences max", few-shot examples) failed
+    to keep knowledge-heavy turns under 4 sentences; Haiku used every entry
+    it was given. Reducing the context structurally is more effective than
+    instructing against length. Entries are still sorted descending so the
+    top-3 most relevant survive — the cut removes the weakest matches.
 
     `min_score`: floor that filters out incidental single-token matches.
     Calibrated against current corpus: noise queries ("hey what's up",

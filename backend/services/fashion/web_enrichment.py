@@ -308,6 +308,101 @@ _COMMON_FASHION_WORDS: frozenset[str] = frozenset(
 )
 
 
+# 2026-05-27: Fix 17 — common English stop phrases that aren't fashion vocab
+# but still get extracted as "brand" entities. Live bug: "what about weather
+# wise" → entity='weather wise' → wasted Tavily call. Parallel to
+# _COMMON_FASHION_WORDS — same multi-token "all members" logic — but covers
+# general English (adverbs, comparison words, conversation fillers) rather
+# than clothing/accessory vocab.
+_COMMON_ENGLISH_STOP: frozenset[str] = frozenset(
+    {
+        # Adverbial "X wise" patterns the user inevitably says
+        "wise",
+        "weather wise",
+        "price wise",
+        "style wise",
+        "quality wise",
+        "basically",
+        "honestly",
+        "actually",
+        "literally",
+        "probably",
+        # Common adjectives in fashion questions
+        "good",
+        "bad",
+        "best",
+        "worst",
+        "cheap",
+        "expensive",
+        "nice",
+        "cool",
+        "ugly",
+        "basic",
+        "simple",
+        "clean",
+        "fresh",
+        "fire",
+        "mid",
+        "solid",
+        "hard",
+        "soft",
+        "heavy",
+        "light",
+        # Question / conversation words
+        "weather",
+        "price",
+        "cost",
+        "budget",
+        "money",
+        "worth",
+        "opinion",
+        "thoughts",
+        "advice",
+        "help",
+        "idea",
+        "ideas",
+        "difference",
+        "different",
+        "similar",
+        "better",
+        "worse",
+        "today",
+        "tomorrow",
+        "summer",
+        "winter",
+        "spring",
+        "fall",
+        # Pronouns / determiners (overlap with _PRONOUN_GUARD by design —
+        # this is the post-extraction safety net for paths the guard misses)
+        "that",
+        "this",
+        "it",
+        "they",
+        "them",
+        "those",
+        "these",
+        "something",
+        "anything",
+        "everything",
+        "nothing",
+        "someone",
+        "anyone",
+        "everyone",
+    }
+)
+
+
+def _looks_like_common_english_phrase(entity: str) -> bool:
+    """True if the entity is a common English stop phrase (adverb, comparison
+    word, conversation filler). Mirrors _looks_like_common_fashion_word —
+    direct phrase match OR all tokens in the set."""
+    s = entity.lower().strip()
+    if s in _COMMON_ENGLISH_STOP:
+        return True
+    tokens = [t for t in re.split(r"\s+", s) if t]
+    return all(t in _COMMON_ENGLISH_STOP for t in tokens)
+
+
 def _looks_like_common_fashion_word(entity: str) -> bool:
     """True if the entity (lowercased, whitespace-trimmed) is a generic fashion
     word — accessory, fabric, style concept. Multi-token entities are checked
@@ -401,7 +496,12 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
             m = pat.search(text)
             if m:
                 entity = _clean_entity(m.group("e"))
-                if entity and not _looks_like_known_brand(entity) and not _looks_like_common_fashion_word(entity):
+                if (
+                    entity
+                    and not _looks_like_known_brand(entity)
+                    and not _looks_like_common_fashion_word(entity)
+                    and not _looks_like_common_english_phrase(entity)
+                ):
                     return ("celebrity", entity)
 
         # 2. Trend — known keyword anywhere, or a lifecycle phrasing capture.
@@ -419,6 +519,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     and len(entity) <= 30
                     and not _looks_like_known_brand(entity)
                     and not _looks_like_common_fashion_word(entity)
+                    and not _looks_like_common_english_phrase(entity)
                 ):
                     return ("trend", entity)
 
@@ -427,7 +528,12 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
             m = pat.search(text)
             if m:
                 entity = _clean_entity(m.group("e"))
-                if entity and not _looks_like_known_brand(entity) and not _looks_like_common_fashion_word(entity):
+                if (
+                    entity
+                    and not _looks_like_known_brand(entity)
+                    and not _looks_like_common_fashion_word(entity)
+                    and not _looks_like_common_english_phrase(entity)
+                ):
                     return ("brand", entity)
 
         # 4. Ambiguous "what do you think about X" → exclude-only (celebrity config).
@@ -435,7 +541,12 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
             m = pat.search(text)
             if m:
                 entity = _clean_entity(m.group("e"))
-                if entity and not _looks_like_known_brand(entity) and not _looks_like_common_fashion_word(entity):
+                if (
+                    entity
+                    and not _looks_like_known_brand(entity)
+                    and not _looks_like_common_fashion_word(entity)
+                    and not _looks_like_common_english_phrase(entity)
+                ):
                     return ("celebrity", entity)
 
         # 5. Fashion-intent fallback (Fix 1, 2026-05-27) — lowercase/STT-tolerant
@@ -453,6 +564,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     and entity_lower not in _NON_ENTITY_TOKENS
                     and not _looks_like_known_brand(entity)
                     and not _looks_like_common_fashion_word(entity)
+                    and not _looks_like_common_english_phrase(entity)
                 ):
                     return ("brand", entity)
     except Exception:

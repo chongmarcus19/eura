@@ -297,7 +297,7 @@ async def classify_intents(
         - small_talk: Casual conversation, emotions, sharing personal things (e.g., "I had a bad day", "I'm excited for tonight", "feeling cozy today")
         - fashion_question: Questions about fashion advice, styling tips, fashion knowledge (e.g., "what colors go with navy?", "how to style a leather jacket?", "what's the difference between chinos and khakis?")
         - accessory_question / scent_question / grooming_question: outfit-finishing escalations
-        - weather_check: User asks about weather for outfit planning
+        - weather_check: User asks about CURRENT or FORECASTED conditions — "what's the weather", "is it cold today", "should I bring a jacket". NOT conceptual / comparative "weather wise" phrasings (those go to fashion_question)
         - celebrity_style: User wants to dress like a specific person
         - venue_dress_code: User asks about a specific venue's dress code
         - clarification_response: User is answering a clarifying question (only when pending_clarification is set)
@@ -410,7 +410,7 @@ Available intents:
 - general_chat: ONLY greetings (hi, hey, hello), thanks, goodbyes, confirmations (yes, ok, sure) - NO outfit-related statements
 - small_talk: Casual conversation, sharing feelings/emotions, personal updates (e.g., "I had a bad day", "feeling tired", "excited for my date", "just got promoted")
 - fashion_question: General fashion advice or knowledge questions NOT about their current outfit (e.g., "what colors match with navy?", "how do I style a leather jacket?", "what's business casual?", "tell me about denim jackets")
-- weather_check: User asks about weather for outfit planning (e.g., "what's the weather like?", "is it going to rain?", "do I need a jacket for the weather?")
+- weather_check: User asks about CURRENT or FORECASTED conditions and wants the answer (e.g., "what's the weather like?", "is it going to rain?", "do I need a jacket today?", "is it cold outside?"). Must be a request for live conditions, not a conceptual question. DO NOT use for "weather wise" / "climate wise" comparative phrasings ("what about weather wise", "how do they differ weather wise", "weather is different in NYC vs Austin") — those compare climates as a fashion variable and route to fashion_question. DO NOT use when the user is asking how weather AFFECTS style ("how does weather affect what I should wear") — that's fashion_question. The litmus test: is the user expecting a forecast number/condition back, or are they asking about style implications? Only the former is weather_check.
 - celebrity_style: User wants to dress like a specific PERSON — a celebrity, athlete, musician, actor, or influencer (e.g., "dress me like SGA", "I want Rihanna's style", "what does Zendaya wear?"). DO NOT use for BRANDS (Uniqlo, Nike, Supreme, Dior, Aime Leon Dore, etc.) — brand mentions are style/taste signals, route to general_chat or small_talk. "I really like Uniqlo", "I'm into Dior", "my Supreme stuff" → general_chat (taste preference), NOT celebrity_style.
 - accessory_question: User asks about accessories, watches, jewelry, belts for their outfit (e.g., "what watch should I wear with this?", "which belt?", "any jewelry suggestions?", "what bag goes with this?")
 - scent_question: User asks about fragrance, cologne, perfume, deodorant (e.g., "what cologne for a date?", "any fragrance suggestions?", "what perfume goes with this vibe?")

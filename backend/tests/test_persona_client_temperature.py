@@ -107,3 +107,78 @@ def test_persona_response_temperature_constant_is_pinned():
         "tests/test_temperature_variation.py — re-validate variation + "
         "coherence before updating this assertion."
     )
+
+
+def test_persona_response_max_tokens_constant_is_pinned():
+    """Fix 19 — 250 tokens ≈ 3-4 sentences. Combined with Fix 18 (3 knowledge
+    entries) this is the structural density limit. Bumping it back up
+    without re-validating density compliance is a regression risk."""
+    from services.llm.persona_client import PersonaClient
+
+    assert PersonaClient.PERSONA_RESPONSE_MAX_TOKENS == 250
+
+
+@pytest.mark.asyncio
+async def test_persona_response_max_tokens_ceiling_caps_caller_value():
+    """Fix 19 — caller's max_tokens=500 (default in analyze_with_text_async)
+    gets capped to 250 for persona_response. Other tasks honor the caller."""
+    from services.llm.persona_client import PersonaClient
+
+    pc = PersonaClient(task="persona_response")
+    if pc.provider != "anthropic":
+        pytest.skip(f"ceiling is on the Anthropic path only (got {pc.provider})")
+
+    captured: dict = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _make_mock_response()
+
+    pc._client.messages.create = fake_create
+
+    await pc.analyze_with_text_async(prompt="x", system_message="y", max_tokens=500)
+    assert captured["max_tokens"] == 250
+
+
+@pytest.mark.asyncio
+async def test_persona_response_max_tokens_caller_below_ceiling_wins():
+    """If the caller intentionally requests fewer tokens than the ceiling,
+    the smaller value should win (min semantics)."""
+    from services.llm.persona_client import PersonaClient
+
+    pc = PersonaClient(task="persona_response")
+    if pc.provider != "anthropic":
+        pytest.skip(f"ceiling is on the Anthropic path only (got {pc.provider})")
+
+    captured: dict = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _make_mock_response()
+
+    pc._client.messages.create = fake_create
+
+    await pc.analyze_with_text_async(prompt="x", system_message="y", max_tokens=120)
+    assert captured["max_tokens"] == 120, f"caller's 120 should win (min(120, 250) = 120); got {captured['max_tokens']}"
+
+
+@pytest.mark.asyncio
+async def test_other_tasks_get_their_full_max_tokens_budget():
+    """coaching_read, taste extraction, distillation etc. need longer outputs.
+    The ceiling is task-scoped — they must not be capped."""
+    from services.llm.persona_client import PersonaClient
+
+    pc = PersonaClient(task="coaching_read")
+    if pc.provider != "anthropic":
+        pytest.skip(f"ceiling is on the Anthropic path only (got {pc.provider})")
+
+    captured: dict = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _make_mock_response()
+
+    pc._client.messages.create = fake_create
+
+    await pc.analyze_with_text_async(prompt="x", system_message="y", max_tokens=500)
+    assert captured["max_tokens"] == 500
