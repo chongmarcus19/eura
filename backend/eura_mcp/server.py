@@ -13,6 +13,7 @@ Requires the backend's own env (.env: DB_*, ANTHROPIC_API_KEY, OPENAI_API_KEY).
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import time
 from pathlib import Path
@@ -22,20 +23,25 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from mcp.server.fastmcp import FastMCP
 
-from eura_mcp import diagnostics
-from eura_mcp.controller_pool import ControllerPool
-from eura_mcp.profiles import (
-    ProfileError,
-    inspect_profile_async,
-    reset_profile,
-    seed_profile,
-    slug_to_uuid,
-)
-from services.storage.closet_db import ClosetDatabase
+# Backend imports + DB init emit model-load chatter, some of it via print() to
+# stdout — which would corrupt the MCP stdio JSON-RPC stream. Redirect stdout to
+# stderr for the noisy parts; FastMCP grabs the real stdout at run() time, after
+# this block restores it.
+with contextlib.redirect_stdout(sys.stderr):
+    from eura_mcp import diagnostics
+    from eura_mcp.controller_pool import ControllerPool
+    from eura_mcp.profiles import (
+        ProfileError,
+        inspect_profile_async,
+        reset_profile,
+        seed_profile,
+        slug_to_uuid,
+    )
+    from services.storage.closet_db import ClosetDatabase
+
+    _db = ClosetDatabase()
 
 mcp = FastMCP("eura-profile-injection")
-
-_db = ClosetDatabase()
 _pool = ControllerPool()
 
 
@@ -79,20 +85,21 @@ async def send_message(user_id: str, text: str, modality: str = "voice") -> dict
         return {"error": str(e)}
 
     user_uuid = slug_to_uuid(user_id)
-    controller = _pool.get(user_uuid, modality)
-
     from services.memory.session_memory import load_tier1_memory
 
-    before_mem = await load_tier1_memory(user_uuid, _db)
-    before_fsm = diagnostics.fsm_state(controller)
+    # The coaching turn can print to stdout; keep it off the MCP protocol stream.
+    with contextlib.redirect_stdout(sys.stderr):
+        controller = _pool.get(user_uuid, modality)
+        before_mem = await load_tier1_memory(user_uuid, _db)
+        before_fsm = diagnostics.fsm_state(controller)
 
-    t0 = time.monotonic()
-    result = await controller.process_user_request(text, return_full_result=True)
-    latency_ms = round((time.monotonic() - t0) * 1000)
+        t0 = time.monotonic()
+        result = await controller.process_user_request(text, return_full_result=True)
+        latency_ms = round((time.monotonic() - t0) * 1000)
 
-    after_mem = await load_tier1_memory(user_uuid, _db)
-    after_fsm = diagnostics.fsm_state(controller)
-    metrics = diagnostics.pipeline_metrics(controller)
+        after_mem = await load_tier1_memory(user_uuid, _db)
+        after_fsm = diagnostics.fsm_state(controller)
+        metrics = diagnostics.pipeline_metrics(controller)
 
     response = result.get("response") if isinstance(result, dict) else result
 
