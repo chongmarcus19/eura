@@ -27,26 +27,58 @@ Use these as grounding for your advice. Don't recite them — apply them natural
 
 
 def format_for_voice(entry: dict[str, Any]) -> str:
-    """One-line, terse rendering for voice mode.
+    """Voice-mode rendering — decision logic, no pre-baked sentence.
 
-    Uses `eura_voice` field if present (authored specifically for TTS).
-    Falls back to the first sentence of `guidance` / `insight`. Appends one
-    exception in parentheses if available.
+    2026-05-29 Round 11: previously injected entry["eura_voice"] (the in-
+    character finished sentence). On Haiku 4.5 that pre-written line became
+    a recitation target — the model would read it back near-verbatim on
+    repeat occurrences instead of reasoning from the rule. The harness
+    tests/test_knowledge_recitation_ab.py measured the alternative
+    (rule + guidance + conditions + exceptions, no eura_voice) across
+    7 inputs × 5 repeats and found:
+
+      - Jaccard recitation overlap: 0.30 → 0.24 (mean), 0.54 → 0.35 (max)
+      - Fidelity (gpt-4o-mini judge): 100% → 97% (within noise at n=35)
+      - Intra-input variation: 0.59 → 0.62
+
+    eura_voice was added originally for Flash, which suppressed knowledge
+    and sounded generic without a finished sentence to anchor on. Haiku
+    reasons from rule + guidance well enough that the finished sentence
+    is no longer pulling its weight.
+
+    Includes anti_chatgpt when present — that's differentiation guidance
+    for HOW to reason about the rule (what ChatGPT misses), not a script
+    to recite. Recitation risk on that field is low because it's
+    metacognitive prose rather than an answer-shaped sentence.
     """
-    body = entry.get("eura_voice")
-    if not isinstance(body, str) or not body.strip():
-        body = _first_sentence(entry.get("guidance") or entry.get("insight") or "")
-    body = body.strip()
-    if not body:
+    rule = (entry.get("rule") or "").replace("_", " ").strip()
+    guidance = (entry.get("guidance") or entry.get("insight") or "").strip()
+    if not rule and not guidance:
         return ""
+
+    lines: list[str] = []
+    if rule:
+        lines.append(f"- Rule: {rule}")
+    if guidance:
+        lines.append(f"  Logic: {guidance}")
+
+    conditions = entry.get("conditions") or {}
+    if isinstance(conditions, dict) and conditions:
+        cond_parts = [f"{k}={v}" for k, v in conditions.items()]
+        if cond_parts:
+            lines.append(f"  Applies when: {', '.join(cond_parts)}")
 
     exceptions = entry.get("exceptions") or []
     if isinstance(exceptions, list) and exceptions:
-        first_exc = exceptions[0]
-        if isinstance(first_exc, str) and first_exc.strip():
-            body = f"{body} (Exception: {first_exc.strip()})"
+        excs = [str(e).strip() for e in exceptions[:2] if isinstance(e, str) and str(e).strip()]
+        if excs:
+            lines.append(f"  Exceptions: {' ; '.join(excs)}")
 
-    return f"- {body}"
+    anti_chatgpt = entry.get("anti_chatgpt")
+    if isinstance(anti_chatgpt, str) and anti_chatgpt.strip():
+        lines.append(f"  Differentiation: {anti_chatgpt.strip()}")
+
+    return "\n".join(lines)
 
 
 def format_for_text(entry: dict[str, Any]) -> str:

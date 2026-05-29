@@ -22,32 +22,68 @@ def test_section_template_has_single_placeholder():
     assert "apply silently" in FASHION_KNOWLEDGE_SECTION_TEMPLATE
 
 
-def test_voice_format_uses_eura_voice_when_present():
+# 2026-05-29 Round 11 — format_for_voice no longer injects eura_voice.
+# The recitation A/B harness (tests/test_knowledge_recitation_ab.py) confirmed
+# Haiku reads the pre-baked finished sentence back near-verbatim. The new
+# format renders rule + guidance (logic) + conditions + exceptions +
+# anti_chatgpt. eura_voice is intentionally IGNORED in voice mode now.
+
+
+def test_voice_format_renders_rule_and_logic_and_ignores_eura_voice():
     entry = {
-        "eura_voice": "Wide-leg pants — tuck it.",
-        "guidance": "Long-form guidance that should NOT be used in voice mode.",
+        "rule": "tuck_as_wide_leg_counterbalance",
+        "guidance": "Wide-leg trousers create lower-body volume. Tuck to anchor the waist.",
+        "eura_voice": "This pre-baked sentence MUST NOT appear — Round 11.",
     }
     out = format_for_voice(entry)
-    assert out == "- Wide-leg pants — tuck it."
+    assert "- Rule: tuck as wide leg counterbalance" in out
+    assert "Logic: Wide-leg trousers create lower-body volume." in out
+    # The recitation-target sentence must not survive.
+    assert "MUST NOT appear" not in out
 
 
-def test_voice_format_falls_back_to_first_sentence_of_guidance():
+def test_voice_format_uses_full_guidance_not_first_sentence():
+    entry = {"rule": "x", "guidance": "First sentence here. Second sentence here. Third."}
+    out = format_for_voice(entry)
+    # Full guidance is included — recitation risk lives in finished sentences,
+    # not multi-sentence decision logic.
+    assert "First sentence here. Second sentence here. Third." in out
+
+
+def test_voice_format_includes_up_to_two_exceptions_semicolon_separated():
     entry = {
-        "guidance": "First sentence here. Second sentence here. Third.",
+        "rule": "x",
+        "guidance": "Tuck the shirt.",
+        "exceptions": ["Oversized intentional looks.", "Knit jersey.", "Third exception."],
     }
     out = format_for_voice(entry)
-    assert out.startswith("- First sentence here.")
-    assert "Second sentence" not in out
+    assert "Exceptions: Oversized intentional looks. ; Knit jersey." in out
+    assert "Third exception." not in out, "third exception should be dropped"
 
 
-def test_voice_format_includes_first_exception_in_parens():
+def test_voice_format_includes_conditions_when_present():
     entry = {
-        "eura_voice": "Tuck the shirt.",
-        "exceptions": ["Oversized intentional looks.", "Knit jersey."],
+        "rule": "x",
+        "guidance": "Some logic.",
+        "conditions": {"occasion": ["casual"], "taste_direction": ["minimalist"]},
     }
     out = format_for_voice(entry)
-    assert "(Exception: Oversized intentional looks.)" in out
-    assert "Knit jersey" not in out, "second exception should be dropped in voice mode"
+    assert "Applies when:" in out
+    assert "occasion=['casual']" in out
+    assert "taste_direction=['minimalist']" in out
+
+
+def test_voice_format_includes_anti_chatgpt_when_present():
+    """anti_chatgpt is differentiation guidance (what ChatGPT misses), not a
+    finished sentence — safe to inject without recitation risk."""
+    entry = {
+        "rule": "x",
+        "guidance": "Logic body.",
+        "anti_chatgpt": "ChatGPT treats this as preference; the actual trigger is geometric.",
+    }
+    out = format_for_voice(entry)
+    assert "Differentiation:" in out
+    assert "ChatGPT treats this as preference" in out
 
 
 def test_voice_format_handles_empty_entry():
@@ -85,11 +121,16 @@ def test_text_format_no_exceptions_section_when_empty():
 
 def test_render_section_body_joins_with_newlines():
     entries = [
-        {"eura_voice": "Rule A."},
-        {"eura_voice": "Rule B."},
+        {"rule": "rule_a", "guidance": "Logic for A."},
+        {"rule": "rule_b", "guidance": "Logic for B."},
     ]
     out = render_section_body(entries, modality="voice")
-    assert out == "- Rule A.\n- Rule B."
+    # Each entry is multi-line under Round 11 (rule + logic + ...); section
+    # body must separate entries clearly so the model doesn't merge them.
+    assert "- Rule: rule a" in out
+    assert "- Rule: rule b" in out
+    assert "Logic for A." in out
+    assert "Logic for B." in out
 
 
 def test_render_section_body_empty_list_returns_empty_string():
@@ -99,12 +140,19 @@ def test_render_section_body_empty_list_returns_empty_string():
 
 
 def test_render_section_body_picks_text_formatter_for_text_mode():
-    entry = {"guidance": "Full text. Second sentence."}
+    """Text-mode rendering remains a single "- guidance Exceptions: ..." line
+    (format_for_text unchanged); voice-mode is now multi-line decision logic
+    (format_for_voice — Round 11). The picker dispatch must continue to route
+    each modality to the right formatter."""
+    entry = {"rule": "x", "guidance": "Full text body.", "exceptions": ["only exc"]}
     voice_out = render_section_body([entry], modality="voice")
     text_out = render_section_body([entry], modality="text")
-    # Text mode includes "Second sentence." since it uses full guidance
-    assert "Second sentence." in text_out
-    assert "Second sentence." not in voice_out
+    # Text-mode is one-line per entry; voice-mode is the new multi-line layout.
+    assert "- Rule:" in voice_out
+    assert "- Rule:" not in text_out
+    # Both must surface the underlying guidance/logic content.
+    assert "Full text body." in voice_out
+    assert "Full text body." in text_out
 
 
 def test_estimate_tokens_returns_positive_integer():

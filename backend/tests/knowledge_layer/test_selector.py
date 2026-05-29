@@ -236,7 +236,12 @@ def test_coaching_surface_filter(fsm_state, expected_surfaces, corpus_has_select
         "modality": "voice",
         "current_state": fsm_state,
     }
-    results = select_knowledge(context, max_entries=20)
+    # 2026-05-29 Round 11: production max_tokens default bumped 800 → 2500 to
+    # accommodate the new format_for_voice rendering. This test predates that
+    # bump and asserts the soft-penalty contract (mismatched entries minority),
+    # which is calibrated for ~5-10 returned entries. Pin max_tokens=800 here
+    # so the assertion is testing the penalty mechanism, not the new budget.
+    results = select_knowledge(context, max_entries=20, max_tokens=800)
     if not results:
         return  # generic transcript may legitimately return nothing for some FSM states
 

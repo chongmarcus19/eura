@@ -383,14 +383,20 @@ def test_max_tokens_budget_caps_selection_but_always_keeps_top():
     included even if it alone exceeds the budget. The break condition `and selected`
     is the load-bearing guarantee — losing it means an oversized top entry would
     return [] and the section drops silently."""
-    # Use sizeable eura_voice strings so the rendered-token estimator (char_count/4)
-    # produces non-trivial per-entry costs (~30+ tokens each).
-    voice_text = "xyz match guidance with enough words to render to roughly thirty tokens per entry."
+    # 2026-05-29 Round 11: format_for_voice now ignores eura_voice and renders
+    # rule + guidance + conditions + exceptions. Bulk up `guidance` (now the
+    # load-bearing field) so the rendered-token estimator (char_count/4)
+    # produces ~30+ tokens per entry. The actual rendered output under the
+    # new format for these entries is ≈120-130 chars → ≈30+ tokens — same
+    # calibration the test was originally written against.
+    guidance_text = (
+        "xyz match — wide-leg trousers carry significant lower-body volume so the shirt "
+        "should anchor at the waist to keep the proportions balanced."
+    )
     entries = [
         _entry(
             rule=f"entry{i}",
-            eura_voice=voice_text,
-            guidance="xyz match.",
+            guidance=guidance_text,
             actionability_level="mirror_fix",
             coaching_surface=["clothing"],
         )

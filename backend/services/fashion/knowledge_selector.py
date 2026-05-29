@@ -44,7 +44,14 @@ def select_knowledge(
     # Tests that exercise retrieval breadth should pass an explicit
     # max_entries — see tests/knowledge_layer/test_selector.py.
     max_entries: int = 3,
-    max_tokens: int = 800,
+    # 2026-05-29 Round 11: bumped 800 → 2500 to accommodate the new
+    # format_for_voice rendering. Old format was a single line per entry
+    # (~30-50 tokens); new format renders rule + guidance + conditions +
+    # exceptions + anti_chatgpt and is 270-530 tokens per entry. At
+    # max_entries=3 the worst case is ~1600 tokens; 2500 gives headroom.
+    # Token cost is amortized by Anthropic prompt caching on the knowledge
+    # prefix — the budget is a defensive cap, not a primary cost lever.
+    max_tokens: int = 2500,
     min_score: float = 0.08,
 ) -> list[dict[str, Any]]:
     """Select coaching-relevant entries from the knowledge corpus.
