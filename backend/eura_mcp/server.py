@@ -152,6 +152,7 @@ async def send_message(user_id: str, text: str, modality: str = "voice") -> dict
     # The coaching turn can print to stdout; keep it off the MCP protocol stream.
     with contextlib.redirect_stdout(sys.stderr):
         controller = _send_pool().get(user_uuid, modality)
+        diagnostics.install_knowledge_capture()
         before_mem = await load_tier1_memory(user_uuid, _db)
         before_fsm = diagnostics.fsm_state(controller)
 
@@ -162,6 +163,7 @@ async def send_message(user_id: str, text: str, modality: str = "voice") -> dict
         after_mem = await load_tier1_memory(user_uuid, _db)
         after_fsm = diagnostics.fsm_state(controller)
         metrics = diagnostics.pipeline_metrics(controller)
+        knowledge_fired = diagnostics.take_knowledge_fired()
 
     response = result.get("response") if isinstance(result, dict) else result
 
@@ -172,6 +174,7 @@ async def send_message(user_id: str, text: str, modality: str = "voice") -> dict
         "latency_ms": latency_ms,
         "intent": metrics.get("intent"),
         "knowledge_count": metrics.get("knowledge_count"),
+        "knowledge_fired": knowledge_fired,
         "enrichment_available": metrics.get("enrichment_available"),
         "state_diff": {
             "fsm": {"from": before_fsm, "to": after_fsm},

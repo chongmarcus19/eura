@@ -75,3 +75,48 @@ def session_count_delta(before: dict | None, after: dict | None) -> int:
     b = len((before or {}).get("recent_sessions") or [])
     a = len((after or {}).get("recent_sessions") or [])
     return a - b
+
+
+# --------------------------------------------------------------------------- #
+# knowledge_fired capture — which entries the selector returned this turn      #
+# --------------------------------------------------------------------------- #
+# The controller records only a COUNT (_pipeline_metrics["knowledge_entries"]).
+# To surface *which* entries fired, we wrap the select_knowledge reference inside
+# prompts.eura_coaching_system at runtime. This edits no file: the wrapper calls
+# the original and returns its result unchanged, only recording a summary. stdio
+# MCP is serial, so a module-global capture is safe.
+_last_knowledge: dict = {"entries": None}
+
+
+def _entry_summary(e):
+    if not isinstance(e, dict):
+        return {"value": str(e)}
+    return {"type": e.get("type"), "domain": e.get("domain"), "rule": e.get("rule")}
+
+
+def install_knowledge_capture() -> None:
+    """Idempotently wrap eura_coaching_system.select_knowledge to record the
+    entries it returns. Behavior-preserving — no edit to the high-risk file."""
+    import prompts.eura_coaching_system as ecs
+
+    if getattr(ecs.select_knowledge, "_eura_mcp_wrapped", False):
+        return
+    orig = ecs.select_knowledge
+
+    def wrapper(*args, **kwargs):
+        result = orig(*args, **kwargs)
+        try:
+            _last_knowledge["entries"] = [_entry_summary(e) for e in (result or [])]
+        except Exception:
+            _last_knowledge["entries"] = None
+        return result
+
+    wrapper._eura_mcp_wrapped = True
+    ecs.select_knowledge = wrapper
+
+
+def take_knowledge_fired():
+    """Return and clear the entries captured during the most recent turn."""
+    entries = _last_knowledge.get("entries")
+    _last_knowledge["entries"] = None
+    return entries
