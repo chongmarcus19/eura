@@ -1,0 +1,340 @@
+"""Profile seeding / reset / inspection against the real Eura database.
+
+Destination mapping is verified end-to-end (loader -> controller context ->
+coaching prompt render) — see EURA_MCP_IMPLEMENTATION_PLAN.md §2 Gap D:
+
+  spec field      -> storage                              -> renders as
+  identity.*      -> users.known_facts (flat)             -> "Known facts"
+  preferences[]   -> conversational_entries.text          -> wardrobe_knowledge (hedged)
+  life_context[]  -> distilled_sessions.life_facts        -> "Life context mentioned"
+  rejections[]    -> user_style_dna.dislikes_constraints  -> "Explicit dislikes/avoids" (non-negotiable)
+  taste_identity  -> users.taste_identity (clean write)   -> TASTE IDENTITY block
+
+NB: distilled_sessions.taste_signals is NOT read by the coaching prompt — never
+route a rejection there. lifecycle_state has no DB column; it is stored as an
+INERT sidecar (not read by coaching) pending Marcus's migration.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from pathlib import Path
+
+from psycopg2.extras import Json
+
+from services.memory.session_memory import load_tier1_memory
+
+from .diagnostics import jsonable
+
+# Deterministic namespace so a slug always maps to the same DB row.
+_NAMESPACE = uuid.UUID("6f1d2e7a-3b9c-5d4e-8a1f-0c2b3d4e5f60")
+
+# Inert lifecycle_state sidecar (no DB column exists yet — plan §0).
+_STATE_DIR = Path(__file__).parent / "_profile_state"
+
+# Tables this MCP writes to / clears. Used by reset for a robust wipe that does
+# not depend on FK cascade configuration.
+_SEEDED_TABLES = ("user_style_dna", "conversational_entries", "distilled_sessions")
+
+
+class ProfileError(ValueError):
+    """Raised on misuse (e.g. a non-test slug). Surfaced to the MCP client."""
+
+
+def require_test_slug(slug: str) -> str:
+    """Guardrail: refuse to touch any user whose slug isn't `test_`-prefixed."""
+    if not isinstance(slug, str) or not slug.startswith("test_"):
+        raise ProfileError(
+            f"Refusing to operate on '{slug}': MCP only touches users whose id "
+            f"starts with 'test_' (protects real users)."
+        )
+    return slug
+
+
+def slug_to_uuid(slug: str) -> str:
+    """Deterministic uuid5 from the readable slug. Same slug -> same DB row."""
+    return str(uuid.uuid5(_NAMESPACE, slug))
+
+
+# --------------------------------------------------------------------------- #
+# Inert lifecycle_state sidecar                                               #
+# --------------------------------------------------------------------------- #
+def _state_path(user_uuid: str) -> Path:
+    return _STATE_DIR / f"{user_uuid}.json"
+
+
+def _write_inert_state(user_uuid: str, lifecycle_state: str | None) -> None:
+    if lifecycle_state is None:
+        return
+    _STATE_DIR.mkdir(exist_ok=True)
+    _state_path(user_uuid).write_text(json.dumps({"lifecycle_state": lifecycle_state}), encoding="utf-8")
+
+
+def _read_inert_state(user_uuid: str) -> str | None:
+    path = _state_path(user_uuid)
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8")).get("lifecycle_state")
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def _clear_inert_state(user_uuid: str) -> None:
+    _state_path(user_uuid).unlink(missing_ok=True)
+
+
+# --------------------------------------------------------------------------- #
+# Low-level writes (raw SQL; %s params; scoped by user_id — repo conventions) #
+# --------------------------------------------------------------------------- #
+def _upsert_user_row(cursor, user_uuid: str, slug: str) -> None:
+    """Create the bare users row with an explicit UUID, name/email = slug."""
+    cursor.execute(
+        """
+        INSERT INTO users (user_id, name, email)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (user_id) DO UPDATE SET name = EXCLUDED.name
+        """,
+        (user_uuid, slug, f"{slug}@test.local"),
+    )
+
+
+def _write_taste_identity(cursor, user_uuid: str, taste_identity: dict | None) -> None:
+    """Direct clean overwrite (bypasses upsert_taste_identity's confidence merge)
+    so seeding is deterministic. Test-only — see plan §3 caveat."""
+    if taste_identity is None:
+        return
+    cursor.execute(
+        "UPDATE users SET taste_identity = %s WHERE user_id = %s",
+        (Json(taste_identity), user_uuid),
+    )
+
+
+def _write_known_facts(cursor, user_uuid: str, identity: dict | None) -> None:
+    """spec known_facts.identity -> flat users.known_facts."""
+    if not identity:
+        return
+    cursor.execute(
+        "UPDATE users SET known_facts = %s WHERE user_id = %s",
+        (Json(identity), user_uuid),
+    )
+
+
+def _write_preferences(cursor, user_uuid: str, preferences: list[str] | None) -> None:
+    """spec known_facts.preferences[] -> conversational_entries.text (one row each).
+    The loader reads only the `text` column, so plain strings are enough."""
+    for text in preferences or []:
+        if not text:
+            continue
+        cursor.execute(
+            """
+            INSERT INTO conversational_entries (user_id, text, item_type, confidence)
+            VALUES (%s, %s, 'seeded_preference', 1.0)
+            """,
+            (user_uuid, str(text)),
+        )
+
+
+def _write_rejections(cursor, user_uuid: str, rejections: list[str] | None) -> None:
+    """spec known_facts.rejections[] -> user_style_dna.dislikes_constraints.
+
+    Stored under `attributes` (the prompt renders both items and attributes in
+    the non-negotiable avoids block). Upserts the column directly — note
+    update_style_preferences() only touches style_preferences, not this column.
+    """
+    if not rejections:
+        return
+    dislikes = {"items": [], "attributes": [str(r) for r in rejections if r]}
+    cursor.execute(
+        """
+        INSERT INTO user_style_dna (user_id, dislikes_constraints, source)
+        VALUES (%s, %s, 'manual')
+        ON CONFLICT (user_id) DO UPDATE SET
+            dislikes_constraints = EXCLUDED.dislikes_constraints,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (user_uuid, Json(dislikes)),
+    )
+
+
+def _insert_distilled_session(
+    cursor,
+    user_uuid: str,
+    *,
+    occasion: str | None,
+    items_worn: list | None,
+    outcome: str | None,
+    taste_signals: list | None,
+    preference_facts: list | None,
+    life_facts: list | None,
+    what_worked: list | None,
+    age_seconds: int,
+    turn_count: int | None = None,
+) -> None:
+    """Insert one distilled_sessions row. session_embedding is left NULL (Tier-2
+    episodic recall not exercised). distilled_at is offset so multiple rows order
+    correctly within the recent-3 window (smaller age_seconds = more recent)."""
+    cursor.execute(
+        """
+        INSERT INTO distilled_sessions (
+            session_id, user_id, occasion, items_worn, outcome, taste_signals,
+            preference_facts, life_facts, what_worked, turn_count, distilled_at
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                NOW() - (%s * interval '1 second'))
+        """,
+        (
+            str(uuid.uuid4()),
+            user_uuid,
+            occasion,
+            Json(items_worn or []),
+            outcome,
+            Json(taste_signals or []),
+            Json(preference_facts or []),
+            Json(life_facts or []),
+            Json(what_worked or []),
+            turn_count,
+            age_seconds,
+        ),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Public operations                                                           #
+# --------------------------------------------------------------------------- #
+def reset_profile(db, pool, slug: str) -> dict:
+    """Wipe a test user to empty state. Invalidates the controller pool FIRST."""
+    require_test_slug(slug)
+    user_uuid = slug_to_uuid(slug)
+    evicted = pool.invalidate(user_uuid)
+
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        for table in _SEEDED_TABLES:
+            cursor.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_uuid,))
+        cursor.execute("DELETE FROM users WHERE user_id = %s", (user_uuid,))
+    _clear_inert_state(user_uuid)
+
+    return {"user_id": slug, "resolved_uuid": user_uuid, "controllers_evicted": evicted, "status": "reset"}
+
+
+def seed_profile(
+    db,
+    pool,
+    slug: str,
+    taste_identity: dict | None,
+    known_facts: dict | None,
+    sessions_summary: list[dict] | None = None,
+    lifecycle_state: str | None = None,
+) -> dict:
+    """Seed a synthetic user, then return the seeded state for confirmation.
+
+    `known_facts` is the spec's NESTED shape:
+        {identity:{}, preferences:[], life_context:[], rejections:[]}
+    routed per the verified Gap D destination table.
+    """
+    require_test_slug(slug)
+    user_uuid = slug_to_uuid(slug)
+    pool.invalidate(user_uuid)  # next send_message reloads fresh from DB
+
+    kf = known_facts or {}
+    identity = kf.get("identity")
+    preferences = kf.get("preferences")
+    life_context = kf.get("life_context")
+    rejections = kf.get("rejections")
+
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        _upsert_user_row(cursor, user_uuid, slug)
+        _write_taste_identity(cursor, user_uuid, taste_identity)
+        _write_known_facts(cursor, user_uuid, identity)
+        _write_preferences(cursor, user_uuid, preferences)
+        _write_rejections(cursor, user_uuid, rejections)
+
+        # life_context rides a synthetic, most-recent distilled session so it
+        # renders as "Life context mentioned". age=0 keeps it newest.
+        if life_context:
+            _insert_distilled_session(
+                cursor,
+                user_uuid,
+                occasion="(seeded background)",
+                items_worn=[],
+                outcome=None,
+                taste_signals=[],
+                preference_facts=[],
+                life_facts=list(life_context),
+                what_worked=[],
+                age_seconds=0,
+            )
+
+        # Explicit session summaries (older than the background row).
+        summaries = sessions_summary or []
+        n = len(summaries)
+        for idx, s in enumerate(summaries):
+            # newest summary gets the smallest positive offset (1s); background row at 0 stays newest
+            age = n - idx
+            _insert_distilled_session(
+                cursor,
+                user_uuid,
+                occasion=s.get("occasion"),
+                items_worn=s.get("items_discussed") or s.get("items_worn") or [],
+                outcome=s.get("outcome"),
+                taste_signals=s.get("taste_signals") or [],
+                preference_facts=s.get("preference_facts") or [],
+                life_facts=s.get("life_facts") or [],
+                what_worked=s.get("what_worked") or [],
+                age_seconds=age,
+                turn_count=s.get("turn_count"),
+            )
+
+    _write_inert_state(user_uuid, lifecycle_state)
+
+    seeded = inspect_profile(db, pool, slug)
+    seeded["status"] = "seeded"
+    return seeded
+
+
+async def inspect_profile_async(db, pool, slug: str) -> dict:
+    """Async because load_tier1_memory is async."""
+    require_test_slug(slug)
+    user_uuid = slug_to_uuid(slug)
+    tier1 = await load_tier1_memory(user_uuid, db)
+    style = db.get_user_style_preferences(user_uuid) or {}
+
+    live = pool.peek(user_uuid)
+    fsm = None
+    if live is not None and getattr(live, "fsm", None) is not None:
+        fsm = jsonable(getattr(live.fsm, "state", None))
+
+    return {
+        "user_id": slug,
+        "resolved_uuid": user_uuid,
+        "exists": db.get_user(user_uuid) is not None,
+        "taste_identity": jsonable(tier1.get("taste_identity")),
+        "known_facts": jsonable(tier1.get("known_facts")),
+        "wardrobe_knowledge": jsonable(tier1.get("wardrobe_knowledge")),
+        "recent_sessions": jsonable(tier1.get("recent_sessions")),
+        "dislikes_constraints": jsonable(style.get("dislikes_constraints")),
+        "fsm_state": fsm,
+        "active_modalities": pool.active_modalities(user_uuid),
+        "lifecycle_state (inert, not read by coaching)": _read_inert_state(user_uuid),
+    }
+
+
+def inspect_profile(db, pool, slug: str) -> dict:
+    """Sync wrapper used by seed_profile's confirmation read. Avoids the async
+    loader by reading the same columns directly."""
+    require_test_slug(slug)
+    user_uuid = slug_to_uuid(slug)
+    user = db.get_user(user_uuid)
+    style = db.get_user_style_preferences(user_uuid) or {}
+    return {
+        "user_id": slug,
+        "resolved_uuid": user_uuid,
+        "exists": user is not None,
+        "taste_identity": jsonable((user or {}).get("taste_identity")),
+        "known_facts": jsonable((user or {}).get("known_facts")),
+        "dislikes_constraints": jsonable(style.get("dislikes_constraints")),
+        "lifecycle_state (inert, not read by coaching)": _read_inert_state(user_uuid),
+    }
