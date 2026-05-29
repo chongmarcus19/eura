@@ -19,13 +19,22 @@ from __future__ import annotations
 
 # Each tuple: (transcript, expected_rule_names, description)
 # expected_rule_names: at least ONE should appear in select_knowledge results.
+#   2026-05-29 Round 12 — three of these cases now have their FIRST listed rule
+#   landing at top-1 of production retrieval under the sqrt() denominator switch
+#   (the baseline OR-based test passed in all of them — the canonical was always
+#   present; it just wasn't always at top-1). The lock-in is captured by
+#   ROUND_12_CANONICAL_LIFT_CASES below: a stricter assertion that the canonical
+#   (first listed) rule appears in the production top-3 (max_entries=3), which
+#   the Round 10b dilution bug would have failed for the 3 marked cases.
 KEYWORD_RETRIEVAL_CASES: list[tuple[str, list[str], str]] = [
     (
+        # Round 12: tuck_as_wide_leg_counterbalance now lands at top-1.
         "How should I tuck my shirt with these wide leg pants?",
         ["tuck_as_wide_leg_counterbalance", "french_tuck_as_waist_anchor_for_wide_leg"],
         "Wide-leg + tuck should retrieve tuck rules",
     ),
     (
+        # Round 12: carhartt_wip_brand_split_and_saturation now lands at top-1.
         "What do you think about Carhartt?",
         ["carhartt_wip_brand_split_and_saturation"],
         "Brand mention should retrieve brand positioning entry",
@@ -51,6 +60,8 @@ KEYWORD_RETRIEVAL_CASES: list[tuple[str, list[str], str]] = [
         "Trend query should retrieve any quiet-luxury entry",
     ),
     (
+        # Round 12: dark_palette_evening_lighting_amplification (second listed) now
+        # lifts into top-3 alongside date_outfit_calibration_sweet_spot (top-1).
         "I have a first date tonight at a bar",
         ["date_outfit_calibration_sweet_spot", "dark_palette_evening_lighting_amplification"],
         "Date + evening should retrieve date-specific occasion entries",
@@ -84,6 +95,63 @@ KEYWORD_RETRIEVAL_CASES: list[tuple[str, list[str], str]] = [
         "How do I layer without looking bulky?",
         ["layering_for_dimension_not_bulk", "partial_reveal_as_layering_proof"],
         "Layering query should retrieve layering entries",
+    ),
+]
+
+
+# ---------------------------------------------------------------------------
+# Part 1.1b — Canonical-in-production-top-3 lock-in (Round 12)
+# ---------------------------------------------------------------------------
+#
+# KEYWORD_RETRIEVAL_CASES above is intentionally loose — "at least one expected
+# rule must surface" — and runs with max_entries=10 (test-mode breadth, not
+# production runtime). That looseness is what let the Round 10b denominator-
+# dilution bug ship: canonical entries WERE retrieved at rank 5-15 (so the
+# OR test passed) but production caps at max_entries=3 (Fix 19a) so the
+# canonical never reached Haiku.
+#
+# This list pins the stricter behavior: under PRODUCTION runtime (max_entries=3
+# default, _primary_intent=None to mirror legacy test wiring), the canonical
+# (single-rule per case) MUST appear in the returned set. Each case is one
+# that was either (a) Round 10b broken-and-now-fixed by the sqrt() scorer, or
+# (b) Round 11 swept and confirmed to lift its canonical into top-3.
+#
+# Each tuple: (transcript, canonical_rule, description)
+ROUND_12_CANONICAL_LIFT_CASES: list[tuple[str, str, str]] = [
+    (
+        "How should I tuck my shirt with these wide leg pants?",
+        "tuck_as_wide_leg_counterbalance",
+        "Round 11 sweep: (b) lifts this to top-1 (was top-2 under baseline)",
+    ),
+    (
+        "What do you think about Carhartt?",
+        "carhartt_wip_brand_split_and_saturation",
+        "Round 11 sweep: (b) lifts this to top-1 (was top-2 under baseline)",
+    ),
+    (
+        "I have a first date tonight at a bar",
+        "dark_palette_evening_lighting_amplification",
+        "Round 11 sweep: (b) lifts this into top-3 (was outside under baseline)",
+    ),
+    (
+        "what is gorpcore",
+        "gorpcore_lifecycle_2022",
+        "Round 10b direct-definition: canonical at top-2 under (b) (still rank 2 vs adjacent winner, but inside the cap)",
+    ),
+    (
+        "what is japanese americana",
+        "japanese_americana_aesthetic_framework_decode",
+        "Round 10b direct-definition: (b) lifts canonical from rank 4 to rank 2",
+    ),
+    (
+        "what is raw denim",
+        "raw_denim_personal_patina_mechanism",
+        "Round 10b direct-definition: canonical at rank 2 under (b)",
+    ),
+    (
+        "how do I keep my shirt tucked",
+        "underwear_tuck_friction_separation_mechanism",
+        "Round 10b control: canonical at rank 1 under all scorers (regression canary)",
     ),
 ]
 

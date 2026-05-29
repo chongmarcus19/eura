@@ -39,6 +39,7 @@ from tests.knowledge_layer.scenarios import (  # noqa: E402
     KEYWORD_RETRIEVAL_CASES,
     NO_MATCH_CASES,
     PERFORMANCE_TRANSCRIPTS,
+    ROUND_12_CANONICAL_LIFT_CASES,
 )
 
 
@@ -105,6 +106,50 @@ def test_keyword_retrieval(transcript, expected_rules, description, known_rule_n
         f"Selector did not retrieve any of {present_in_corpus} for transcript={transcript!r}. "
         f"Returned: {sorted(returned_rules)}. "
         f"Missing from corpus (not counted against selector): {missing_from_corpus}."
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1.1b Canonical-in-production-top-3 lock-in (Round 12)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "transcript, canonical_rule, description",
+    ROUND_12_CANONICAL_LIFT_CASES,
+    ids=[c[2][:60] for c in ROUND_12_CANONICAL_LIFT_CASES],
+)
+def test_canonical_lands_in_production_top_3(transcript, canonical_rule, description, known_rule_names):
+    """Round 12 — under production runtime (max_entries=3 default, _primary_intent=
+    None to mirror legacy callers / this suite's existing wiring), the canonical
+    rule MUST be in the returned top-3.
+
+    Distinct from test_keyword_retrieval, which uses max_entries=10 + OR semantics.
+    That test passes when ANY expected rule surfaces in the top-10; it would have
+    accepted the Round 10b broken state where canonical was at rank 5-15 (still
+    inside top-10 but outside production's max_entries=3 cap). This stricter
+    test pins the actually-shipped contract: production top-3 contains the
+    canonical entry.
+
+    Driven by the sqrt() denominator switch in _score_entry (commit 274c59b);
+    if a future scoring change drops a canonical out of top-3, this test
+    flags it before deploy.
+    """
+    if canonical_rule not in known_rule_names:
+        pytest.xfail(f"canonical {canonical_rule!r} not in corpus — sourcing gap, not a selector bug")
+
+    # Production wiring: no max_entries override, no _primary_intent (legacy /
+    # this suite's pattern — keeps the primary_intent gate from short-circuiting).
+    selected = select_knowledge({"transcript": transcript, "modality": "voice"})
+    returned_rules = [e.get("rule") for e in selected]
+
+    assert canonical_rule in returned_rules, (
+        f"Canonical {canonical_rule!r} not in production top-3 for {transcript!r}. "
+        f"Returned (in rank order): {returned_rules}. "
+        f"This is the Round 10b denominator-dilution failure shape — comprehensive "
+        f"canonical entries lose to lean adjacent ones under the per-keyword "
+        f"normalization. Round 12 sqrt() scoring fixed it; a re-occurrence means "
+        f"either the scorer regressed or this case needs a different fix."
     )
 
 
