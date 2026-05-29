@@ -141,14 +141,16 @@ class PersonaClient:
     # 2026-05-27: Fix 19b — coaching response hard ceiling. Three rounds of
     # prompt-based density rules failed on knowledge-heavy turns; combining
     # the Fix 19a entry reduction (knowledge_selector default 5 → 3) with a
-    # structural max_tokens cap gives Haiku no room to overshoot. 250 tokens
-    # ≈ 180 words ≈ 3-4 sentences — matches the spec, and tighter than
-    # current callers' max_tokens=500 default. Task-scoped: only
-    # persona_response gets the cap, so taste extraction / distillation /
+    # structural max_tokens cap gives Haiku no room to overshoot. Task-scoped:
+    # only persona_response gets the cap, so taste extraction / distillation /
     # clarification continue with their existing larger budgets. Applied as
     # min(caller_value, ceiling) so a caller that explicitly requests LESS
     # still wins.
-    PERSONA_RESPONSE_MAX_TOKENS: int = 250
+    #
+    # 2026-05-27 Fix 21: dropped 250 → 150 — 250 tokens ≈ 900 chars never bound,
+    # responses still ran 300-430 chars. 150 tokens ≈ 110 words ≈ 550 chars ≈
+    # 2-3 sentences, which is the actual length we want.
+    PERSONA_RESPONSE_MAX_TOKENS: int = 150
 
     async def analyze_with_text_async(
         self,

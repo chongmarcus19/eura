@@ -260,6 +260,57 @@ def test_english_stop_does_not_block_real_brand():
     assert detect_enrichment_trigger("Is gorpcore dead?") == ("trend", "gorpcore")
 
 
+# 2026-05-27: Fix 20 — open-ended definition + hearsay patterns. Live bug:
+# "What is Samuel Zelig. I heard its a cool brand" was missed by all existing
+# patterns (none catch "what is X" without a trailing qualifier like "like"
+# / "now"). Three new patterns cover "what is/'s X", "who is/'s X",
+# "I heard (of/about/that) X" — uppercase-only via case-sensitive _NAME so
+# common-noun queries don't fire.
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        # The exact bug input from the task spec
+        "What is Samuel Zelig. I heard its a cool brand",
+        "What is Samuel Zelig?",
+        "What's Samuel Zelig?",
+        "Who is Samuel Zelig",
+        # Hearsay (third-person mention)
+        "I heard Samuel Zelig is dope",
+        "I heard about Samuel Zelig",
+        "I heard of Samuel Zelig",
+    ],
+)
+def test_definition_and_hearsay_patterns_fire_for_proper_noun(transcript):
+    trig = detect_enrichment_trigger(transcript)
+    assert trig is not None, f"Fix 20 pattern missed {transcript!r}"
+    assert trig[0] == "brand", f"{transcript!r}: expected brand, got {trig}"
+    assert "Samuel Zelig" in trig[1], f"{transcript!r}: entity {trig[1]!r} missing 'Samuel Zelig'"
+
+
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        # Common-noun "what is X" must NOT fire — case-sensitive _NAME blocks
+        # lowercase nouns. The post-filters also catch any that slip through.
+        "what is fashion?",
+        "what is the weather?",
+        "what is style?",
+        # Hearsay with a non-proper-noun
+        "I heard a podcast",
+        "I heard something interesting",
+        # "Who is" with a common pronoun — must not fire
+        "who is it",
+        "who is this",
+    ],
+)
+def test_definition_and_hearsay_patterns_skip_common_nouns(transcript):
+    """The case-sensitive _NAME + post-filters must keep common nouns out.
+    A false fire here means wasted Tavily calls on non-brand queries."""
+    assert detect_enrichment_trigger(transcript) is None, (
+        f"{transcript!r} unexpectedly triggered enrichment — case-sensitive _NAME or post-filters failed"
+    )
+
+
 # 2026-05-27: Fix 18 includes seasons (fall, summer, winter, spring) in
 # _COMMON_ENGLISH_STOP. Standalone "what about fall?" should be silenced
 # (seasonal mention, not a brand). But multi-word phrases that happen to

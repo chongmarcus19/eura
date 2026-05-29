@@ -176,29 +176,18 @@ def get_system_prompt(
             'then move on to something else entirely. "No" means no — pivot the '
             "conversation, don't find another way to ask the same question."
         )
-        # 2026-05-27: Fix 3 (original) → Fix 12 (tightened) → Fix 16 (few-shot).
-        # The instruction-only version still produced 300-360 char responses
-        # on knowledge-heavy turns — Haiku consistently used all 5 knowledge
-        # entries. Few-shot examples (Bad/Good pair) get followed more reliably
-        # than instructions; the negative example mirrors the actual NB 990s
-        # failure mode so Haiku has a concrete shape to avoid. Replaces, does
-        # NOT append — competing density instructions would split Haiku's bet.
+        # 2026-05-27: Fix 3 → 12 → 16 → 22. Live testing across rounds showed
+        # Haiku ignoring 3-4 sentence caps even with few-shot examples; the
+        # Round 5 max_tokens=250 wasn't binding (250 tokens ≈ 900 chars).
+        # Fix 22 tightens the prompt to 2 sentences max while Fix 21 caps
+        # tokens at 150 (≈ 550 chars), so the constraint is both prompt-side
+        # AND structural. Replaces (not appends) so competing density rules
+        # don't split Haiku's bet.
         if modality == "text":
             prompt = (
                 f"{prompt}\n\n---\n\nTEXT MODE DENSITY:\n"
-                "3 sentences max — even with knowledge context. Pick the "
-                "single most relevant point.\n\n"
-                'Bad (too long): "The 990v6 holds up because New Balance '
-                "actually builds them in the US factory, so the construction "
-                "quality is different from their Asian-made lines. Fashion "
-                "people respect the silhouette because it's chunky without "
-                "being bulky. The grey colorway is the classic move — it "
-                "goes with everything without trying. If you want something "
-                "that'll last, the 990 is the one, but the 2002r is cheaper "
-                'and still has the right shape."\n\n'
-                'Good: "990v6 is the one — US-made, built right, and the '
-                "grey goes with everything. The 2002r is a cheaper entry "
-                "if you're not sure yet.\""
+                "2 sentences max. Lead with the answer, follow with one "
+                "detail. That's it."
             )
         # 2026-05-27: Fix 13 — BANNED FILLERS. The "Okay so" / "So basically"
         # ban exists in eura_coaching_system.py line ~594 but it's buried in a

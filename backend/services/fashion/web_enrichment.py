@@ -139,6 +139,20 @@ _AMBIGUOUS_ENTITY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"what[{_APOS}]?s\s+(?P<e>{_NAME})\s+like\b"),
 )
 
+# 2026-05-27: Fix 20 — open-ended definition / hearsay patterns. Live bug:
+# "What is Samuel Zelig. I heard its a cool brand" → no pattern matched →
+# enrichment skipped → Haiku hallucinated "relaxed, well-made basics". The
+# existing `_AMBIGUOUS_ENTITY_PATTERNS` only catch trailing qualifiers ("X
+# like", "X now"). These three cover the bare forms — "what is X", "who is X",
+# "I heard (of/about/that) X" — and use case-sensitive _NAME so the entity
+# must be a Proper Noun (avoids "what is fashion?" / "what is the weather?"
+# false fires). Prefix verbs stay case-insensitive via `(?i:...)` group.
+_BRAND_DEFINITION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(rf"(?i:^what(?:[{_APOS}]?s|\s+is)\s+)(?P<e>{_NAME})\b"),
+    re.compile(rf"(?i:^who(?:[{_APOS}]?s|\s+is)\s+)(?P<e>{_NAME})\b"),
+    re.compile(rf"(?i:\bi\s+heard\s+(?:of\s+|about\s+|that\s+)?)(?P<e>{_NAME})\b"),
+)
+
 # Trend lifecycle phrasings that capture an out-of-list aesthetic term.
 # The _PRONOUN_GUARD blocks "that"/"this"/"it" from being captured here.
 _TREND_PHRASE_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -551,7 +565,24 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                 ):
                     return ("celebrity", entity)
 
-        # 5. Fashion-intent fallback (Fix 1, 2026-05-27) — lowercase/STT-tolerant
+        # 5. Brand definition / hearsay (Fix 20, 2026-05-27) — "what is X",
+        # "who is X", "I heard X". Routes as "brand"; case-sensitive _NAME
+        # so only Proper Nouns extract. Same post-filters as the other
+        # branches; the regex order means earlier specific patterns (purchase
+        # signal, ambiguous "X like") win first.
+        for pat in _BRAND_DEFINITION_PATTERNS:
+            m = pat.search(text)
+            if m:
+                entity = _clean_entity(m.group("e"))
+                if (
+                    entity
+                    and not _looks_like_known_brand(entity)
+                    and not _looks_like_common_fashion_word(entity)
+                    and not _looks_like_common_english_phrase(entity)
+                ):
+                    return ("brand", entity)
+
+        # 6. Fashion-intent fallback (Fix 1, 2026-05-27) — lowercase/STT-tolerant
         # entity capture for brand/concept questions the uppercase _NAME pattern
         # missed. Routes as "brand" (uses raw_content + editorial allowlist).
         # Filtered by stopword set + _looks_like_known_brand (curated wins).

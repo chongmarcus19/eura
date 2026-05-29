@@ -110,18 +110,20 @@ def test_persona_response_temperature_constant_is_pinned():
 
 
 def test_persona_response_max_tokens_constant_is_pinned():
-    """Fix 19 — 250 tokens ≈ 3-4 sentences. Combined with Fix 18 (3 knowledge
-    entries) this is the structural density limit. Bumping it back up
-    without re-validating density compliance is a regression risk."""
+    """Fix 19b → 21 — 250 was never binding (~900 chars); dropped to 150
+    (≈ 550 chars / 2-3 sentences). Combined with Fix 19a (3 knowledge entries)
+    and Fix 22 (2-sentence prompt) this is the structural density limit.
+    Bumping it back up without re-validating density compliance is a
+    regression risk."""
     from services.llm.persona_client import PersonaClient
 
-    assert PersonaClient.PERSONA_RESPONSE_MAX_TOKENS == 250
+    assert PersonaClient.PERSONA_RESPONSE_MAX_TOKENS == 150
 
 
 @pytest.mark.asyncio
 async def test_persona_response_max_tokens_ceiling_caps_caller_value():
-    """Fix 19 — caller's max_tokens=500 (default in analyze_with_text_async)
-    gets capped to 250 for persona_response. Other tasks honor the caller."""
+    """Fix 19b → 21 — caller's max_tokens=500 (default in analyze_with_text_async)
+    gets capped to 150 for persona_response. Other tasks honor the caller."""
     from services.llm.persona_client import PersonaClient
 
     pc = PersonaClient(task="persona_response")
@@ -137,7 +139,7 @@ async def test_persona_response_max_tokens_ceiling_caps_caller_value():
     pc._client.messages.create = fake_create
 
     await pc.analyze_with_text_async(prompt="x", system_message="y", max_tokens=500)
-    assert captured["max_tokens"] == 250
+    assert captured["max_tokens"] == 150
 
 
 @pytest.mark.asyncio

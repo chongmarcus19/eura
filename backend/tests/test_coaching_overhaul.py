@@ -380,33 +380,23 @@ class TestPersonaDelegation:
         prompt = get_system_prompt("general_chat", modality="voice", coaching_context=ctx)
         assert "TEXT MODE DENSITY:" not in prompt
 
-    def test_text_mode_density_uses_tightened_3_sentence_cap(self):
-        """2026-05-27: Fix 12 — knowledge-heavy turns were running 350-430 chars
-        (5-7 sentences) under the original 3-4 cap. Tightened to '3 sentences max
-        — even when you have knowledge to draw from' + 'single most relevant
-        point'. The exact phrasing matters — a refactor that softens it would
-        regress the failure mode."""
+    def test_text_mode_density_uses_2_sentence_cap(self):
+        """2026-05-27: Fix 22 — tightened from "3 sentences max" + few-shot
+        Bad/Good pair (Fix 16) to "2 sentences max. Lead with the answer,
+        follow with one detail. That's it." after three rounds of prompt-only
+        rules failed to bind. Pairs with Fix 21 token cap (150) so the cap
+        is both prompt-side AND structural."""
         from controller.eura_persona import get_system_prompt
 
         ctx = TestCoachingPrompt()._make_context()
         prompt = get_system_prompt("general_chat", modality="text", coaching_context=ctx)
-        assert "3 sentences max" in prompt
-        assert "single most relevant point" in prompt
-
-    def test_text_mode_density_uses_few_shot_example_pair(self):
-        """2026-05-27: Fix 16 — instruction-only ("3 sentences max") still
-        produced 300-360 char responses on knowledge-heavy turns. Few-shot
-        Bad/Good example pair gets followed more reliably than instructions.
-        The NB 990s negative example mirrors the actual failure mode so Haiku
-        has a concrete bad shape to avoid."""
-        from controller.eura_persona import get_system_prompt
-
-        ctx = TestCoachingPrompt()._make_context()
-        prompt = get_system_prompt("general_chat", modality="text", coaching_context=ctx)
-        assert "Bad (too long):" in prompt, "few-shot negative example missing"
-        assert "Good:" in prompt, "few-shot positive example missing"
-        # The negative example is the actual NB 990s failure case.
-        assert "990v6" in prompt and "2002r" in prompt
+        assert "2 sentences max" in prompt
+        assert "Lead with the answer" in prompt
+        assert "follow with one detail" in prompt
+        # The verbose Fix 16 few-shot pair is gone — Fix 22 explicitly replaced
+        # (not appended) so competing rules don't split Haiku's bet.
+        assert "Bad (too long)" not in prompt
+        assert "990v6" not in prompt
 
     def test_text_mode_density_block_replaces_does_not_append(self):
         """Only ONE 'TEXT MODE DENSITY' header in the prompt. Fix 16's
