@@ -18,18 +18,23 @@ import sys
 import time
 from pathlib import Path
 
-# Allow `from controller...` / `from services...` when run as a module.
-sys.path.insert(0, str(Path(__file__).parent.parent))
-
+from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
 
-# Backend imports + DB init emit model-load chatter, some of it via print() to
-# stdout — which would corrupt the MCP stdio JSON-RPC stream. Redirect stdout to
-# stderr for the noisy parts; FastMCP grabs the real stdout at run() time, after
-# this block restores it.
+# Make backend importable AND load its .env by ABSOLUTE path, so the server works
+# regardless of the launcher's cwd. (Claude Desktop does not reliably honor the
+# configured `cwd`; PYTHONPATH in the client config covers `-m` module resolution,
+# and the absolute-path .env load below covers DB / API creds.)
+_BACKEND = Path(__file__).parent.parent
+sys.path.insert(0, str(_BACKEND))
+load_dotenv(_BACKEND / ".env")
+
+# Lightweight imports only at startup, so the server answers initialize/tools-list
+# instantly. The heavy MiraController/CV stack (torch, FashionCLIP) is imported
+# lazily on the first send_message — see _send_pool(). DB chatter is kept off the
+# stdout JSON-RPC stream.
 with contextlib.redirect_stdout(sys.stderr):
     from eura_mcp import diagnostics
-    from eura_mcp.controller_pool import ControllerPool
     from eura_mcp.profiles import (
         ProfileError,
         inspect_profile_async,
@@ -42,7 +47,41 @@ with contextlib.redirect_stdout(sys.stderr):
     _db = ClosetDatabase()
 
 mcp = FastMCP("eura-profile-injection")
-_pool = ControllerPool()
+
+# The controller pool is created lazily: constructing a MiraController pulls in
+# torch / FashionCLIP (~10-30s), which must not block server startup. DB-only
+# tools (set_profile / inspect_state / reset) run without it.
+_real_pool = None
+
+
+class _StubPool:
+    """No-op pool for DB-only ops before any controller has been created."""
+
+    def invalidate(self, user_id):
+        return 0
+
+    def peek(self, user_id):
+        return None
+
+    def active_modalities(self, user_id):
+        return []
+
+
+def _db_pool():
+    """Pool view for DB-only ops: the real pool if a turn created it, else a stub
+    (nothing is cached yet, so there's nothing to invalidate/peek)."""
+    return _real_pool if _real_pool is not None else _StubPool()
+
+
+def _send_pool():
+    """Real controller pool, imported + created on first use (pulls torch/CV)."""
+    global _real_pool
+    if _real_pool is None:
+        with contextlib.redirect_stdout(sys.stderr):
+            from eura_mcp.controller_pool import ControllerPool
+
+            _real_pool = ControllerPool()
+    return _real_pool
 
 
 @mcp.tool()
@@ -63,7 +102,7 @@ def set_profile(
     lifecycle_state: optional INERT placeholder (no DB column yet; not read by coaching).
     """
     try:
-        return seed_profile(_db, _pool, user_id, taste_identity, known_facts, sessions_summary, lifecycle_state)
+        return seed_profile(_db, _db_pool(), user_id, taste_identity, known_facts, sessions_summary, lifecycle_state)
     except ProfileError as e:
         return {"error": str(e)}
 
@@ -89,7 +128,7 @@ async def send_message(user_id: str, text: str, modality: str = "voice") -> dict
 
     # The coaching turn can print to stdout; keep it off the MCP protocol stream.
     with contextlib.redirect_stdout(sys.stderr):
-        controller = _pool.get(user_uuid, modality)
+        controller = _send_pool().get(user_uuid, modality)
         before_mem = await load_tier1_memory(user_uuid, _db)
         before_fsm = diagnostics.fsm_state(controller)
 
@@ -123,7 +162,7 @@ async def send_message(user_id: str, text: str, modality: str = "voice") -> dict
 async def inspect_state(user_id: str) -> dict:
     """Return the Tier-1 memory snapshot + dislikes + live FSM state for a test user."""
     try:
-        return await inspect_profile_async(_db, _pool, user_id)
+        return await inspect_profile_async(_db, _db_pool(), user_id)
     except ProfileError as e:
         return {"error": str(e)}
 
@@ -132,7 +171,7 @@ async def inspect_state(user_id: str) -> dict:
 def reset(user_id: str) -> dict:
     """Wipe a test user back to empty state (clears DB rows + invalidates controllers)."""
     try:
-        return reset_profile(_db, _pool, user_id)
+        return reset_profile(_db, _db_pool(), user_id)
     except ProfileError as e:
         return {"error": str(e)}
 
