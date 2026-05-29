@@ -313,16 +313,18 @@ def _looks_like_common_fashion_word(entity: str) -> bool:
     word — accessory, fabric, style concept. Multi-token entities are checked
     word-by-word: any token that's a common fashion word AND no token that's
     not → reject ("leather boots", "summer layering"). Single-word common
-    matches are also rejected ("necklaces", "linen")."""
+    matches are also rejected ("necklaces", "linen").
+
+    Contract: all callers must pass a non-empty string. The detect_enrichment_
+    trigger branches all guard with `if entity and ...` before invoking; an
+    empty entity is a caller bug, not an input case to handle here.
+    """
     s = entity.lower().strip()
-    if not s:
-        return True
     if s in _COMMON_FASHION_WORDS:
         return True
     tokens = [t for t in re.split(r"\s+", s) if t]
-    if not tokens:
-        return True
-    # All-fashion-vocab multiword phrase ("leather boots", "summer layering")
+    # All-fashion-vocab multiword phrase ("leather boots", "summer layering").
+    # `tokens` is non-empty by contract (entity is non-empty post-strip).
     return all(t in _COMMON_FASHION_WORDS for t in tokens)
 
 

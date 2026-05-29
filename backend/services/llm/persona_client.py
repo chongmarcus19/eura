@@ -160,7 +160,14 @@ class PersonaClient:
         # Fix 14 — task-scoped temperature override (see PERSONA_RESPONSE_TEMPERATURE
         # docstring above). Single source of truth; the override is invisible to
         # callers and won't drift if someone later patches a default elsewhere.
-        if self.task == "persona_response":
+        # DEBUG-level log when the override actually changed the caller's value
+        # so a future maintainer hunting for "why did temp=0.5 become 0.9" has
+        # a breadcrumb.
+        if self.task == "persona_response" and temperature != self.PERSONA_RESPONSE_TEMPERATURE:
+            logger.debug(
+                f"PersonaClient[{self.task}] temperature override: "
+                f"{temperature} → {self.PERSONA_RESPONSE_TEMPERATURE}"
+            )
             temperature = self.PERSONA_RESPONSE_TEMPERATURE
         if self.provider == "anthropic":
             kwargs: dict[str, Any] = {
