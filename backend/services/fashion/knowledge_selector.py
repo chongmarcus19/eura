@@ -36,6 +36,10 @@ logger = logging.getLogger(__name__)
 def select_knowledge(
     context: dict[str, Any],
     entries: list[dict[str, Any]] | None = None,
+    # 2026-05-27 Fix 19a: default lowered 5 → 3 to combat knowledge-heavy
+    # verbosity (see docstring). Tests that exercise retrieval breadth
+    # should pass an explicit max_entries — see tests/knowledge_layer/
+    # test_selector.py for the pattern.
     max_entries: int = 3,
     max_tokens: int = 800,
     min_score: float = 0.08,

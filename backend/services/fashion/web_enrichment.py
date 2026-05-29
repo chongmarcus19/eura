@@ -372,8 +372,10 @@ _COMMON_ENGLISH_STOP: frozenset[str] = frozenset(
         "winter",
         "spring",
         "fall",
-        # Pronouns / determiners (overlap with _PRONOUN_GUARD by design —
-        # this is the post-extraction safety net for paths the guard misses)
+        # Pronouns / determiners — intentional overlap with _PRONOUN_GUARD
+        # (regex-time guard) and _NON_ENTITY_TOKENS (used in pattern 5). This
+        # set is the post-extraction safety net for paths the other two miss.
+        # Adding a new pronoun? Touch all three.
         "that",
         "this",
         "it",
