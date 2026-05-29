@@ -192,6 +192,43 @@ _FASHION_FALLBACK_ENTITY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"(?:tell\s+me\s+about|heard\s+(?:of|about))\s+(?P<e>{_LC_NAME})\s*[?.!]*\s*$", re.I),
 )
 
+# 2026-05-27: Round 8 — lowercase variants of Fix 20 (`what is X` / `who is X`
+# / `i heard X`). Voice STT delivers everything lowercase and won't capitalize
+# unknown proper nouns, so post-STT this is the PRIMARY path — its precision
+# IS the voice-mode enrichment precision. Three design constraints:
+#
+#   1. \b anchor (not ^): STT prepends filler ("uh what is...", "so what's..."),
+#      so leading-token tolerance is required.
+#   2. Non-greedy _LC_NAME (`{0,2}?`) plus a boundary lookahead so the
+#      capture stops at sentence-end / copula / conjunction / preposition.
+#      Without this, "what is samuel zelig i heard..." would greedy-capture
+#      "samuel zelig i" instead of "samuel zelig".
+#   3. The post-filter chain (run on every fallback match) does the
+#      precision work — see the `_looks_like_*` helpers. Capitalization was
+#      silently filtering generic-noun candidates on the uppercase path;
+#      with caps gone, the exclusion sets carry that load.
+_LC_NAME_NG = (
+    rf"(?!(?:my|the|this|that|your|his|her|their|our|a|an|some|any|every|those|these"
+    rf"|something|anything|nothing|everything|someone|anyone|everyone)\s)"
+    rf"[\w.{_APOS}\-]+(?:\s+[\w.{_APOS}\-]+){{0,2}}?"
+)
+_LC_BOUNDARY = (
+    r"(?="
+    r"\s*[?.!,;:]"  # sentence punctuation
+    r"|\s+(?:"
+    r"i|i[’']?ve|i[’']?m"  # first-person follow-up
+    r"|and|but|or|so|then|because|though|tho|right|yeah|like"  # conjunctions / fillers
+    r"|is|was|are|were|do|does|did|has|have|had|will|would|could|should"  # auxiliaries / copulas
+    r"|in|from|at|on|for|with|by|of|to|that|this"  # prepositions
+    r")\b"
+    r"|\s*$)"
+)
+_LC_DEFINITION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(rf"\bwhat(?:\s+is|[{_APOS}]?s)\s+(?P<e>{_LC_NAME_NG}){_LC_BOUNDARY}", re.I),
+    re.compile(rf"\bwho(?:\s+is|[{_APOS}]?s)\s+(?P<e>{_LC_NAME_NG}){_LC_BOUNDARY}", re.I),
+    re.compile(rf"\bi\s+heard\s+(?:of\s+|about\s+|that\s+)?(?P<e>{_LC_NAME_NG}){_LC_BOUNDARY}", re.I),
+)
+
 # 2026-05-27: Fix 15 — common fashion vocabulary that must never be extracted
 # as a brand entity. Live bug: "what do you think of necklaces" produced
 # enrichment_fire | type=brand | entity='necklaces' → Tavily timed out at 5s
@@ -390,6 +427,38 @@ _COMMON_ENGLISH_STOP: frozenset[str] = frozenset(
         "winter",
         "spring",
         "fall",
+        # Round 8 additions — lowercase path is post-STT primary so generic
+        # quality adjectives and conversational hedges that the uppercase
+        # _NAME never saw (because they're never capitalized in real text)
+        # now land in lowercase entity captures. These are the words the
+        # probe surfaced.
+        "sustainable",
+        "ethical",
+        "vintage",
+        "modern",
+        "classic",
+        "casual",
+        "formal",
+        "popular",
+        "trendy",
+        "hip",
+        "stylish",
+        "fashionable",
+        "right",
+        "now",
+        "currently",
+        "more",
+        "less",
+        "most",
+        "least",
+        "very",
+        "really",
+        "kinda",
+        "kind",
+        "sort",
+        "season",
+        "trending",
+        "moment",
         # Pronouns / determiners — intentional overlap with _PRONOUN_GUARD
         # (regex-time guard) and _NON_ENTITY_TOKENS (used in pattern 5). This
         # set is the post-extraction safety net for paths the other two miss.
@@ -421,6 +490,27 @@ def _looks_like_common_english_phrase(entity: str) -> bool:
         return True
     tokens = [t for t in re.split(r"\s+", s) if t]
     return all(t in _COMMON_ENGLISH_STOP for t in tokens)
+
+
+def _looks_like_generic_phrase(entity: str) -> bool:
+    """Round 8 — multi-token generic-phrase filter spanning both vocab sets.
+    The single-set helpers fail open on phrases like "good fit" (good = stop,
+    fit = fashion) or "sustainable fashion" (sustainable = stop, fashion =
+    fashion) because each token sits in a different set. This helper checks
+    against the UNION of both vocab sets — if every token is generic vocab
+    regardless of which set, the phrase is generic.
+
+    Only applies to multi-token phrases; single-token entities use the
+    per-set helpers above (which already cover direct membership).
+    """
+    s = entity.lower().strip()
+    if not s:
+        return False
+    tokens = [t for t in re.split(r"\s+", s) if t]
+    if len(tokens) < 2:
+        return False
+    combined = _COMMON_FASHION_WORDS | _COMMON_ENGLISH_STOP
+    return all(t in combined for t in tokens)
 
 
 def _looks_like_common_fashion_word(entity: str) -> bool:
@@ -531,6 +621,9 @@ def _collect_raw_candidates(text: str) -> list[str]:
         for pat in _FASHION_FALLBACK_ENTITY_PATTERNS:
             for m in pat.finditer(text):
                 raw.append(_clean_entity(m.group("e")))
+        for pat in _LC_DEFINITION_PATTERNS:
+            for m in pat.finditer(text):
+                raw.append(_clean_entity(m.group("e")))
     except Exception:
         pass  # Diagnostic must not raise into the caller.
     # Preserve first-seen order, drop duplicates and empties.
@@ -555,6 +648,8 @@ def _explain_drop(entity: str) -> str:
             return "common_fashion_word"
         if _looks_like_common_english_phrase(entity):
             return "stop_phrase"
+        if _looks_like_generic_phrase(entity):
+            return "generic_phrase"
         if entity.lower() in _NON_ENTITY_TOKENS:
             return "non_entity_token"
     except Exception:
@@ -586,6 +681,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     and not _looks_like_known_brand(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
+                    and not _looks_like_generic_phrase(entity)
                 ):
                     return ("celebrity", entity)
 
@@ -605,6 +701,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     and not _looks_like_known_brand(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
+                    and not _looks_like_generic_phrase(entity)
                 ):
                     return ("trend", entity)
 
@@ -618,6 +715,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     and not _looks_like_known_brand(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
+                    and not _looks_like_generic_phrase(entity)
                 ):
                     return ("brand", entity)
 
@@ -631,6 +729,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     and not _looks_like_known_brand(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
+                    and not _looks_like_generic_phrase(entity)
                 ):
                     return ("celebrity", entity)
 
@@ -648,6 +747,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     and not _looks_like_known_brand(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
+                    and not _looks_like_generic_phrase(entity)
                 ):
                     return ("brand", entity)
 
@@ -667,6 +767,28 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     and not _looks_like_known_brand(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
+                    and not _looks_like_generic_phrase(entity)
+                ):
+                    return ("brand", entity)
+
+        # 7. Round 8 — lowercase definition/hearsay patterns. Mid-sentence
+        # captures via \b anchor + boundary lookahead so STT-lowercased voice
+        # input ("uh what is samuel zelig i heard...") extracts. Precision
+        # leans entirely on the post-filter chain since capitalization no
+        # longer discriminates proper nouns from generic words.
+        for pat in _LC_DEFINITION_PATTERNS:
+            m = pat.search(text)
+            if m:
+                entity = _clean_entity(m.group("e"))
+                entity_lower = entity.lower()
+                if (
+                    entity
+                    and 2 <= len(entity) <= 40
+                    and entity_lower not in _NON_ENTITY_TOKENS
+                    and not _looks_like_known_brand(entity)
+                    and not _looks_like_common_fashion_word(entity)
+                    and not _looks_like_common_english_phrase(entity)
+                    and not _looks_like_generic_phrase(entity)
                 ):
                     return ("brand", entity)
     except Exception:

@@ -338,6 +338,61 @@ def test_i_heard_pattern_matches_mid_sentence():
     assert trig is not None and trig[0] == "brand" and "Bode" in trig[1]
 
 
+# 2026-05-27: Round 8 — lowercase definition / hearsay patterns. STT-lowercased
+# voice input ("uh what is samuel zelig", "i heard X") falls through every
+# uppercase-anchored Fix 20 pattern; the new _LC_DEFINITION_PATTERNS use \b
+# (not ^) so leading filler tolerates, plus a boundary lookahead so the
+# capture stops cleanly at copula/conjunction/preposition.
+@pytest.mark.parametrize(
+    "transcript,expected_entity",
+    [
+        # Round 7's failing case — lowercase "what is X" with trailing context.
+        ("what is samuel zelig i heard its a cool brand", "samuel zelig"),
+        # Leading filler tolerated (the \b vs ^ choice)
+        ("uh what is samuel zelig", "samuel zelig"),
+        ("so what's samuel zelig", "samuel zelig"),
+        ("okay what is bode", "bode"),
+        # Each of the three lowercase frames
+        ("who is samuel zelig", "samuel zelig"),
+        ("i heard samuel zelig is dope", "samuel zelig"),
+    ],
+)
+def test_lowercase_definition_patterns_extract(transcript, expected_entity):
+    trig = detect_enrichment_trigger(transcript)
+    assert trig is not None, f"lowercase definition pattern missed {transcript!r}"
+    assert trig[0] == "brand"
+    assert expected_entity in trig[1].lower()
+
+
+# Precision gate: the lowercase path has no caps discriminator, so generic
+# "what is X" / "who is X" queries that the uppercase _NAME would have
+# never matched now produce candidate spans. Precision depends entirely on
+# the exclusion sets — every probe input here must return None (or curated
+# coverage for the cases that route through TREND_KEYWORDS / brand_graph).
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "what is fashion",
+        "what is streetwear",
+        "what is a good fit",  # determiner "a" blocks
+        "what is layering",
+        "what is my style",  # determiner "my" blocks
+        "what is sustainable fashion",  # multi-token generic phrase
+        "what is cool right now",  # multi-token all-stop phrase
+        "who is more stylish",
+        "i heard layering is hard",
+        "i heard something interesting",  # indefinite pronoun "something" blocked
+    ],
+)
+def test_lowercase_path_silences_generic_phrases(transcript):
+    """If any of these fires Tavily, every voice-mode generic query becomes
+    a wasted 4-6s search. Extend _COMMON_ENGLISH_STOP / _COMMON_FASHION_WORDS
+    / _LC_NAME_NG determiner-lookahead until they're all silent."""
+    assert detect_enrichment_trigger(transcript) is None, (
+        f"lowercase precision leak: {transcript!r} → {detect_enrichment_trigger(transcript)}"
+    )
+
+
 # 2026-05-27: Fix 18 includes seasons (fall, summer, winter, spring) in
 # _COMMON_ENGLISH_STOP. Standalone "what about fall?" should be silenced
 # (seasonal mention, not a brand). But multi-word phrases that happen to

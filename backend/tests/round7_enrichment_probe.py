@@ -34,10 +34,27 @@ os.environ["EURA_WEB_ENRICHMENT_ENABLED"] = "true"
 from services.fashion.web_enrichment import fire_web_enrichment  # noqa: E402
 
 INPUTS = [
-    "what is samuel zelig i heard its a cool brand",  # lowercase — failing case
-    "What is Samuel Zelig",  # proper caps — control
-    "what is gorpcore",  # curated trend — should hit curated_covered or trigger_matched
-    "what is the weather today",  # no entity — should no-op cleanly
+    # ----- Round 7 originals -----
+    "what is samuel zelig i heard its a cool brand",
+    "What is Samuel Zelig",
+    "what is gorpcore",
+    "what is the weather today",
+    # ----- Round 8 section A: true positives — lowercase must extract -----
+    "uh what is samuel zelig",
+    "so what's aimé leon dore",
+    "i heard about corridor nyc",
+    "who is rick owens",
+    # ----- Round 8 section B: false-positive probe — must NOT fire Tavily -----
+    "what is fashion",
+    "what is streetwear",
+    "what is quiet luxury",
+    "what is a good fit",
+    "what is layering",
+    "what is my style",
+    "what is sustainable fashion",
+    "what is cool right now",
+    "who is more stylish",
+    "i heard layering is hard",
 ]
 
 
