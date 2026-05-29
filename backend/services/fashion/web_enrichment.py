@@ -644,6 +644,8 @@ def _explain_drop(entity: str) -> str:
     try:
         if _looks_like_known_brand(entity):
             return "curated_covered"
+        if _is_curated_trend(entity):
+            return "curated_covered"
         if _looks_like_common_fashion_word(entity):
             return "common_fashion_word"
         if _looks_like_common_english_phrase(entity):
@@ -671,6 +673,17 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
         text = transcript.strip()
         lower = text.lower()
 
+        # Round 9 — early curated-trend bypass. If a TREND_KEYWORDS term is
+        # present AND the corpus already covers it with an entity-specific
+        # entry, return None upfront. This prevents downstream brand patterns
+        # (LC_DEFINITION etc.) from re-routing the same curated trend as a
+        # brand-type Tavily call. Carhartt-style names (in corpus but not in
+        # TREND_KEYWORDS) are NOT caught here — they continue to the brand
+        # paths and route as expected.
+        for kw in TREND_KEYWORDS:
+            if kw in lower and _is_curated_trend(kw):
+                return None
+
         # 1. Celebrity style patterns (most specific phrasing).
         for pat in _CELEBRITY_PATTERNS:
             m = pat.search(text)
@@ -687,6 +700,9 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
 
         # 2. Trend — known keyword anywhere, or a lifecycle phrasing capture.
         # (TREND_KEYWORDS is curated; no fashion-word filter needed there.)
+        # Round 9: trends WITH an entity-specific corpus entry are already
+        # short-circuited by the early-return above; this loop only reaches
+        # keywords that lack curated coverage (which legitimately need Tavily).
         for kw in TREND_KEYWORDS:
             if kw in lower:
                 return ("trend", kw)
@@ -1007,6 +1023,67 @@ def _entry_matches_entity(entry: dict[str, Any], entity: str) -> bool:
     return any(p in haystack for p in parts)
 
 
+# 2026-05-27 Round 9 — entity-specific phrase match for trend curated
+# coverage. The full lowercase entity phrase must appear in at least one
+# corpus entry's rule slug (underscores → spaces) or in any surfaces_when
+# element (substring permitted so "old money" covers "old money aesthetic").
+# Tighter than the celebrity loose-token check on purpose: looser semantics
+# would re-break the unknown-brand path — "samuel" matching some surfaces_when
+# token would mark samuel zelig curated_covered and stop Tavily.
+def _trend_phrase_in_entry(entity_lower: str, entry: dict[str, Any]) -> bool:
+    """Entity-specific corpus match. Two signals:
+
+    1. Surfaces_when entry equals the entity EXACTLY. Bare substring AND
+       leading-prefix matches are both REJECTED — "bode" must not match
+       "bode footwear" because the entry's surfaces_when entry "bode
+       footwear" is a curation for that specific topic, not bode-the-brand.
+       Covered trends all have at least one standalone surfaces_when
+       entry (verified across TREND_KEYWORDS in the Step 0 audit).
+    2. Rule slug normalized to spaces CONTAINS the entity. Slugs are
+       descriptive (`gorpcore_lifecycle_2022`), so substring inside the
+       slug is an intentional topical claim — the slug author deliberately
+       named the slug around this entity.
+    """
+    if not entity_lower:
+        return False
+    rule_norm = str(entry.get("rule", "")).lower().replace("_", " ")
+    if entity_lower in rule_norm:
+        return True
+    for s in entry.get("surfaces_when") or []:
+        if str(s).lower().strip() == entity_lower:
+            return True
+    return False
+
+
+# 2026-05-27 Round 9 — pre-trigger curated-coverage check. Parallel to
+# _looks_like_known_brand (brand_graph authority) but covers trends via the
+# corpus. Called from detect_enrichment_trigger BEFORE the Tavily search
+# fires, so trends with a founder POV in the corpus skip the expensive call
+# entirely. Cached corpus access via knowledge_store; raises swallowed to
+# safe-default False because the trigger must never crash on a curated
+# lookup failure.
+_CURATED_TREND_CACHE: dict[str, bool] = {}
+
+
+def _is_curated_trend(entity: str) -> bool:
+    if not entity or not isinstance(entity, str):
+        return False
+    e = entity.lower().strip()
+    if not e:
+        return False
+    cached = _CURATED_TREND_CACHE.get(e)
+    if cached is not None:
+        return cached
+    try:
+        from services.fashion.knowledge_store import get_entries
+
+        hit = any(_trend_phrase_in_entry(e, entry) for entry in get_entries())
+    except Exception:
+        hit = False
+    _CURATED_TREND_CACHE[e] = hit
+    return hit
+
+
 def has_entity_specific_entry(
     sc: SourcedContext,
     selected: list[dict[str, Any]] | None,
@@ -1042,14 +1119,19 @@ def has_entity_specific_entry(
             return _looks_like_known_brand(sc.entity)
 
         if sc.query_type == "trend":
-            entity_words = {w for w in re.split(rf"[\s{_APOS}\-]+", sc.entity.lower()) if len(w) > 2}
-            if not entity_words:
+            # Round 9 — phrase match (not loose token OR) so "quiet luxury"
+            # doesn't get marked curated just because some entry mentions
+            # "luxury". Two scopes:
+            #   (a) any selected entry for this turn (injection-time signal,
+            #       e.g. the selector chose a quiet-luxury entry)
+            #   (b) any corpus entry at all (pre-trigger / catch-all signal —
+            #       entity is curated even when selector didn't pick it up)
+            entity_lower = sc.entity.lower().strip()
+            if not entity_lower:
                 return False
-            for e in selected:
-                haystack = (str(e.get("rule", "")) + " " + " ".join(e.get("surfaces_when", []) or [])).lower()
-                if any(w in haystack for w in entity_words):
-                    return True
-            return False
+            if any(_trend_phrase_in_entry(entity_lower, e) for e in selected):
+                return True
+            return _is_curated_trend(entity_lower)
     except Exception:
         logger.warning("has_entity_specific_entry check failed", exc_info=True)
     return False

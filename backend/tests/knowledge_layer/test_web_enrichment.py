@@ -41,12 +41,16 @@ from services.fashion.web_enrichment import (  # noqa: E402
 # ---------------------------------------------------------------------------
 
 # (transcript, expected_query_type, expected_entity_substring)
+# Round 9 — gorpcore + quiet luxury moved off the trend-fires list: both
+# have entity-specific corpus entries, so they short-circuit to
+# curated_covered (no Tavily). barbiecore stands in as a TREND_KEYWORDS
+# member that's NOT in the corpus, so it still fires as a trend trigger.
 TRIGGER_FIRES = [
     ("I want to dress like Pedro Pascal", "celebrity", "Pedro Pascal"),
     ("how does Bad Bunny dress", "celebrity", "Bad Bunny"),
     ("what's Steve Lacy's vibe", "celebrity", "Steve Lacy"),
-    ("is gorpcore still a thing", "trend", "gorpcore"),
-    ("what is quiet luxury now", "trend", "quiet luxury"),
+    ("is barbiecore still a thing", "trend", "barbiecore"),
+    ("what is opium now", "trend", "opium"),
     ("is Jacquemus worth it", "brand", "Jacquemus"),
     ("what's the deal with Chrome Hearts", "brand", "Chrome Hearts"),
 ]
@@ -254,10 +258,12 @@ def test_common_english_stop_phrases_never_trigger_enrichment(transcript):
 
 
 def test_english_stop_does_not_block_real_brand():
-    """Sanity: adding Fix 17's filter must not block the brand cases that
-    Fix 6 / Fix 15 / Fix 11 already cover."""
+    """Sanity: adding Fix 17's filter must not block the brand/trend cases
+    that Fix 6 / Fix 15 / Fix 11 already cover. Round 9 — gorpcore moved
+    off (curated trend now short-circuits before Tavily); barbiecore
+    stands in as an uncovered trend."""
     assert detect_enrichment_trigger("what do you think about samuel zelig") == ("brand", "samuel zelig")
-    assert detect_enrichment_trigger("Is gorpcore dead?") == ("trend", "gorpcore")
+    assert detect_enrichment_trigger("Is barbiecore dead?") == ("trend", "barbiecore")
 
 
 # 2026-05-27: Fix 20 — open-ended definition + hearsay patterns. Live bug:
@@ -479,11 +485,91 @@ def test_gate_brand_matches_queried_entity_not_incidental_brands():
 
 
 def test_gate_trend_blocks_on_keyword_overlap():
-    sc = SourcedContext("trend", "gorpcore", "blk")
-    overlapping = [{"rule": "gorpcore_lifecycle", "surfaces_when": ["is gorpcore dead"]}]
+    """Round 9 — the trend gate checks both `selected` (turn-scoped) AND
+    the full corpus. Use an entity NOT in the corpus so the corpus side is
+    silent and we can isolate the selected-side check."""
+    sc = SourcedContext("trend", "barbiecore", "blk")
+    overlapping = [{"rule": "barbiecore_lifecycle", "surfaces_when": ["is barbiecore dead"]}]
     unrelated = [{"rule": "dark_rinse_denim", "surfaces_when": ["jeans wash"]}]
     assert has_entity_specific_entry(sc, overlapping, []) is True
     assert has_entity_specific_entry(sc, unrelated, []) is False
+
+
+def test_gate_trend_blocks_when_full_corpus_covers_even_without_selected():
+    """Round 9 — the gate must also consult the full corpus, not just the
+    selected entries for this turn. gorpcore has multiple corpus entries
+    (gorpcore_lifecycle_2022 etc.) — even if the selector chose unrelated
+    entries this turn, the gate should know gorpcore is curated."""
+    sc = SourcedContext("trend", "gorpcore", "blk")
+    unrelated = [{"rule": "dark_rinse_denim", "surfaces_when": ["jeans wash"]}]
+    assert has_entity_specific_entry(sc, unrelated, []) is True
+
+
+# 2026-05-27 Round 9 — curated trends short-circuit before Tavily fires.
+# The fix only makes sense for trends with an entity-specific corpus
+# entry (full phrase in surfaces_when exact-or-prefix, or in rule slug
+# substring). Curated-trend detection must NOT block real brand queries
+# that happen to be mentioned in the corpus (Carhartt, Nike — these have
+# corpus entries discussing them, but the user asking "should I grab a
+# Carhartt jacket" wants brand search, not the cultural-pattern POV).
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "what is gorpcore",  # in TREND_KEYWORDS + corpus
+        "what is quiet luxury",  # in TREND_KEYWORDS + corpus
+        "is gorpcore over",  # trend lifecycle phrasing
+        "is quiet luxury dead",  # trend lifecycle phrasing
+    ],
+)
+def test_curated_trend_short_circuits_before_tavily(transcript):
+    """No trigger fires when the term is both a TREND_KEYWORDS member AND
+    has an entity-specific corpus entry. Without this, Tavily web definitions
+    would dilute the founder POV on exactly the high-frequency questions
+    the curated take exists to answer."""
+    assert detect_enrichment_trigger(transcript) is None, (
+        f"curated trend short-circuit failed: {transcript!r} → {detect_enrichment_trigger(transcript)}"
+    )
+
+
+@pytest.mark.parametrize(
+    "transcript,expected_type",
+    [
+        # Brand names that appear in corpus surfaces_when as part of longer
+        # phrases ("bode footwear", "Carhartt jacket") must NOT be marked
+        # curated_covered — the corpus mention is about a topical context,
+        # not "we have a brand take on bode-as-shopping-decision".
+        ("should i grab a Carhartt jacket", "brand"),
+        ("okay what is bode", "brand"),
+        ("what is samuel zelig", "brand"),
+        ("who is rick owens", "brand"),
+        # Uncovered trends (in TREND_KEYWORDS but not in corpus) still fire.
+        ("is barbiecore over", "trend"),
+        ("what is opium now", "trend"),
+    ],
+)
+def test_round_9_does_not_re_break_uncovered_brand_or_trend_path(transcript, expected_type):
+    """The canary for the loose-match leak. If Round 9's curated check
+    starts blocking these inputs, the corpus matching is too permissive."""
+    trig = detect_enrichment_trigger(transcript)
+    assert trig is not None, f"Round 9 over-suppressed {transcript!r}"
+    assert trig[0] == expected_type, f"{transcript!r}: got {trig}, expected type={expected_type}"
+
+
+def test_is_curated_trend_exact_match_required():
+    """Surfaces_when entry must equal the entity OR start with it followed
+    by whitespace. Bare substring match is rejected — that's the leak that
+    would make 'bode' match 'bode footwear' and falsely curate the brand."""
+    from services.fashion.web_enrichment import _is_curated_trend
+
+    # Exact match in surfaces_when (gorpcore appears as standalone keyword)
+    assert _is_curated_trend("gorpcore") is True
+    # Multi-token exact (quiet luxury appears as standalone in 7+ entries)
+    assert _is_curated_trend("quiet luxury") is True
+    # Brand-suffix-only — 'bode' only appears as 'bode footwear' in surfaces
+    # but no standalone 'bode' entry. Must NOT be marked curated.
+    assert _is_curated_trend("bode") is False
+    # Names with NO corpus mention at all
+    assert _is_curated_trend("samuel zelig") is False
 
 
 def test_gate_never_raises_on_garbage():
