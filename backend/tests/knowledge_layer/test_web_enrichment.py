@@ -311,6 +311,33 @@ def test_definition_and_hearsay_patterns_skip_common_nouns(transcript):
     )
 
 
+def test_definition_patterns_run_after_existing_ambiguous():
+    """Pin the detection precedence: _BRAND_DEFINITION_PATTERNS sits at step 5,
+    AFTER _AMBIGUOUS_ENTITY_PATTERNS (step 4, "X like" form). The existing
+    AMBIGUOUS pattern is lowercase-only ("what" not "What" — no re.I), so
+    `What's Samuel Zelig like?` actually falls through to Fix 20 (brand
+    routing). Functionally fine — designer-name → brand search is the better
+    bucket — but pin the observed behavior so a future case-insensitivity
+    change to AMBIGUOUS doesn't silently flip the result.
+    """
+    # Lowercase prefix → AMBIGUOUS step 4 catches it as celebrity (pre-Fix 20).
+    trig = detect_enrichment_trigger("what's Samuel Zelig like?")
+    assert trig is not None and trig[0] == "celebrity", trig
+    # Capitalized prefix → AMBIGUOUS misses (case-sensitive), Fix 20 catches.
+    trig = detect_enrichment_trigger("What's Samuel Zelig like?")
+    assert trig is not None and trig[0] == "brand", trig
+
+
+def test_i_heard_pattern_matches_mid_sentence():
+    """Fix 20's `\\bi\\s+heard\\s+...` uses a word-boundary anchor, not `^`,
+    so the pattern fires anywhere in the input. Catches conversational
+    framings like `Hey, I heard ...` or `Yo I heard X is dope`."""
+    trig = detect_enrichment_trigger("Hey, I heard Samuel Zelig is dope")
+    assert trig == ("brand", "Samuel Zelig")
+    trig = detect_enrichment_trigger("yo i heard Bode is fire")
+    assert trig is not None and trig[0] == "brand" and "Bode" in trig[1]
+
+
 # 2026-05-27: Fix 18 includes seasons (fall, summer, winter, spring) in
 # _COMMON_ENGLISH_STOP. Standalone "what about fall?" should be silenced
 # (seasonal mention, not a brand). But multi-word phrases that happen to
