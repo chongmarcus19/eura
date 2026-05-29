@@ -281,7 +281,8 @@ def _score_entry(
     occasion: str | None,
     user_taste_directions: set[str],
     current_state: str | None = None,
-) -> float:
+    explain: bool = False,
+):
     """Compute a relevance score. 0.0 means the entry was filtered out.
 
     `current_state`: optional FSM state. When the user is actively in a
@@ -289,11 +290,49 @@ def _score_entry(
     multiplier — see _ACTIONABILITY_FSM_MULTIPLIERS. Defaults to None so any
     caller that doesn't pass it keeps the prior scoring behavior. Grep
     confirms `select_knowledge` is the only call site today; the default is
-    defensive insurance for future tests and callers."""
+    defensive insurance for future tests and callers.
+
+    2026-05-29 Round 10b — `explain` (default False) is diagnostic scaffolding.
+    When False, returns `float` exactly as before (byte-equivalent production
+    path). When True, returns `(float, dict)` where the dict contains the
+    per-field breakdown: hard-filter reason if any, keyword overlap set,
+    domain/confidence/taste/actionability/surface contributions, and the
+    final score. Used by tests/diagnose_selector_ranking.py to understand
+    why canonical entries lose to adjacent ones on direct-definition queries.
+    Nothing in production passes explain=True.
+    """
+    # Round 10b — accumulator dict, populated only when explain=True. The
+    # extra dict assignment when explain=False is a no-op None check below.
+    bd: dict[str, Any] | None = (
+        {
+            "filtered": None,
+            "keyword_overlap": set(),
+            "entry_keywords_total": 0,
+            "keyword_score": 0.0,
+            "domain": None,
+            "domain_boost": 1.0,
+            "confidence": None,
+            "confidence_weight": 1.0,
+            "taste_match": False,
+            "taste_boost": 1.0,
+            "actionability_level": None,
+            "actionability_bias": 1.0,
+            "surface_mismatch": False,
+            "surface_penalty": 1.0,
+            "final": 0.0,
+        }
+        if explain
+        else None
+    )
 
     # Hard filter — actionability
     entry_act = entry.get("actionability_level")
+    if bd is not None:
+        bd["actionability_level"] = entry_act
     if entry_act is not None and entry_act not in allowed_act:
+        if bd is not None:
+            bd["filtered"] = f"actionability:{entry_act} not in allowed={sorted(allowed_act)}"
+            return 0.0, bd
         return 0.0
 
     # Surface bias — soft penalty (not hard gate) when the entry's
@@ -308,6 +347,8 @@ def _score_entry(
     # entries with a mismatch take the penalty.
     entry_surfaces = entry.get("coaching_surface")
     surface_mismatch = allowed_surfaces is not None and entry_surfaces and not (set(entry_surfaces) & allowed_surfaces)
+    if bd is not None:
+        bd["surface_mismatch"] = bool(surface_mismatch)
 
     # Conditions (directive entries only): occasion stays a hard gate (it's
     # a factual constraint — a "wedding" rule shouldn't surface for a "bar"
@@ -338,6 +379,9 @@ def _score_entry(
             and occasion is not None
             and occasion not in cond_occasions
         ):
+            if bd is not None:
+                bd["filtered"] = f"occasion:{occasion!r} not in cond={cond_occasions}"
+                return 0.0, bd
             return 0.0
         # taste_direction: soft boost, not a gate. Flag the match here and
         # apply the multiplier below alongside domain/confidence weights.
@@ -350,12 +394,15 @@ def _score_entry(
             and _taste_overlaps(cond_taste, user_taste_directions)
         ):
             taste_match = True
+    if bd is not None:
+        bd["taste_match"] = taste_match
 
     # Keyword match score — count overlap with pre-computed keyword set
     entry_keywords: set[str] = entry.get("_precomputed_keywords") or set()
+    overlap_set: set[str] = set()
     if entry_keywords and transcript_keywords:
-        overlap = transcript_keywords & entry_keywords
-        keyword_score = len(overlap) / len(entry_keywords) if entry_keywords else 0.0
+        overlap_set = transcript_keywords & entry_keywords
+        keyword_score = len(overlap_set) / len(entry_keywords) if entry_keywords else 0.0
     elif not transcript_keywords:
         # 2026-05-28 (Fix B Part 2): was 0.1, which scored EVERY entry on
         # domain+confidence when the turn had no real keywords — surfacing
@@ -367,9 +414,17 @@ def _score_entry(
     else:
         keyword_score = 0.0
 
+    if bd is not None:
+        bd["keyword_overlap"] = overlap_set
+        bd["entry_keywords_total"] = len(entry_keywords)
+        bd["keyword_score"] = keyword_score
+
     # If transcript has keywords but none overlap and we're not in the fallback
     # branch, this entry is irrelevant.
     if transcript_keywords and entry_keywords and not (transcript_keywords & entry_keywords):
+        if bd is not None:
+            bd["filtered"] = "no_keyword_overlap"
+            return 0.0, bd
         return 0.0
 
     # Domain boost — align coaching moment with entry domain
@@ -400,7 +455,18 @@ def _score_entry(
     # Surface mismatch soft penalty (see comment on entry_surfaces filter).
     surface_penalty = _SURFACE_MISMATCH_PENALTY if surface_mismatch else 1.0
 
-    return keyword_score * domain_boost * confidence_weight * taste_boost * actionability_bias * surface_penalty
+    final = keyword_score * domain_boost * confidence_weight * taste_boost * actionability_bias * surface_penalty
+    if bd is not None:
+        bd["domain"] = domain
+        bd["domain_boost"] = domain_boost
+        bd["confidence"] = confidence
+        bd["confidence_weight"] = confidence_weight
+        bd["taste_boost"] = taste_boost
+        bd["actionability_bias"] = actionability_bias
+        bd["surface_penalty"] = surface_penalty
+        bd["final"] = final
+        return final, bd
+    return final
 
 
 _DOMAIN_BOOSTS: dict[str, frozenset[str]] = {
