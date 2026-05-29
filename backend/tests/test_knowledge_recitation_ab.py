@@ -66,6 +66,7 @@ _load_env()
 from anthropic import AsyncAnthropic  # noqa: E402
 from openai import AsyncOpenAI  # noqa: E402
 
+from prompts.fashion_reasoning import format_for_voice as production_format_for_voice  # noqa: E402
 from services.fashion.knowledge_selector import select_knowledge  # noqa: E402
 from services.fashion.knowledge_store import get_entries  # noqa: E402
 
@@ -109,25 +110,18 @@ def render_A_current(entry: dict) -> str:
 
 
 def render_B_rule_only(entry: dict) -> str:
-    """B — rule (slug + guidance) + conditions + exceptions, NO eura_voice."""
-    rule = (entry.get("rule") or "").replace("_", " ").strip()
-    guidance = (entry.get("guidance") or entry.get("insight") or "").strip()
-    conditions = entry.get("conditions") or {}
-    exceptions = entry.get("exceptions") or []
-
-    lines = [f"- Rule: {rule}", f"  Logic: {guidance}"]
-    if isinstance(conditions, dict) and conditions:
-        cond_str = ", ".join(f"{k}={v}" for k, v in conditions.items())
-        lines.append(f"  Applies when: {cond_str}")
-    if isinstance(exceptions, list) and exceptions:
-        excs = [str(e).strip() for e in exceptions[:2] if isinstance(e, str) and str(e).strip()]
-        if excs:
-            lines.append(f"  Exceptions: {' ; '.join(excs)}")
-    return "\n".join(lines)
+    """B — production format_for_voice (Round 11 shipped). Imports directly so
+    a re-run measures the actually-shipped renderer, not a harness replica.
+    The shipped renderer adds anti_chatgpt to the rule+conditions+exceptions
+    layout per the round spec; that's the only diff vs the original harness
+    replica."""
+    return production_format_for_voice(entry)
 
 
 def render_C_voice_as_tone(entry: dict) -> str:
-    """C — B's rule logic, plus eura_voice explicitly marked tone-reference."""
+    """C — production B's rule logic, plus eura_voice explicitly marked tone-
+    reference. Uses production renderer for the B portion so the comparison
+    is apples-to-apples with the shipped B."""
     base = render_B_rule_only(entry)
     voice = (entry.get("eura_voice") or "").strip()
     if voice:
