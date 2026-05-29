@@ -275,6 +275,22 @@ def test_trend_keywords_and_fashion_vocab_are_disjoint():
     )
 
 
+def test_trend_keywords_and_english_stop_are_disjoint():
+    """Same reasoning as the fashion-vocab disjoint check (Fix 15) — applied
+    to Fix 17's _COMMON_ENGLISH_STOP. The trend keyword loop skips the
+    english-stop filter (curated-list trust); the two sets must stay disjoint
+    or a fashion-stop word added to TREND_KEYWORDS would bypass Fix 17."""
+    from services.fashion.web_enrichment import TREND_KEYWORDS, _COMMON_ENGLISH_STOP
+
+    overlap = set(TREND_KEYWORDS) & _COMMON_ENGLISH_STOP
+    assert not overlap, (
+        f"TREND_KEYWORDS and _COMMON_ENGLISH_STOP must be disjoint. "
+        f"Overlap: {overlap}. The trend keyword path bypasses the stop "
+        f"filter, so adding e.g. 'today' to TREND_KEYWORDS would let "
+        f"'today' through despite the english-stop guard."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Part B — condition-2 injection gate
 # ---------------------------------------------------------------------------
