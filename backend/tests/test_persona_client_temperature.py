@@ -60,9 +60,7 @@ async def test_persona_response_overrides_caller_temperature():
     pc._client.messages.create = fake_create
 
     await pc.analyze_with_text_async(prompt="x", system_message="y", temperature=0.7)
-    assert captured["temperature"] == 0.9, (
-        f"persona_response should override 0.7 → 0.9; got {captured['temperature']}"
-    )
+    assert captured["temperature"] == 0.9, f"persona_response should override 0.7 → 0.9; got {captured['temperature']}"
 
     # Re-confirm: even if caller passes a different temperature, override wins.
     await pc.analyze_with_text_async(prompt="x", system_message="y", temperature=0.5)
@@ -91,14 +89,10 @@ async def test_non_persona_response_tasks_honor_caller_temperature():
     pc._client.messages.create = fake_create
 
     await pc.analyze_with_text_async(prompt="x", system_message="y", temperature=0.7)
-    assert captured["temperature"] == 0.7, (
-        f"coaching_read should keep caller's 0.7; got {captured['temperature']}"
-    )
+    assert captured["temperature"] == 0.7, f"coaching_read should keep caller's 0.7; got {captured['temperature']}"
 
     await pc.analyze_with_text_async(prompt="x", system_message="y", temperature=0.3)
-    assert captured["temperature"] == 0.3, (
-        f"coaching_read should keep caller's 0.3; got {captured['temperature']}"
-    )
+    assert captured["temperature"] == 0.3, f"coaching_read should keep caller's 0.3; got {captured['temperature']}"
 
 
 def test_persona_response_temperature_constant_is_pinned():

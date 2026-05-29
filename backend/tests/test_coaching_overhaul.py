@@ -404,7 +404,7 @@ class TestPersonaDelegation:
         ctx = TestCoachingPrompt()._make_context()
         prompt = get_system_prompt("general_chat", modality="text", coaching_context=ctx)
         assert "Bad (too long):" in prompt, "few-shot negative example missing"
-        assert 'Good:' in prompt, "few-shot positive example missing"
+        assert "Good:" in prompt, "few-shot positive example missing"
         # The negative example is the actual NB 990s failure case.
         assert "990v6" in prompt and "2002r" in prompt
 
@@ -417,8 +417,7 @@ class TestPersonaDelegation:
         ctx = TestCoachingPrompt()._make_context()
         prompt = get_system_prompt("general_chat", modality="text", coaching_context=ctx)
         assert prompt.count("TEXT MODE DENSITY:") == 1, (
-            f"expected exactly 1 TEXT MODE DENSITY header, got "
-            f"{prompt.count('TEXT MODE DENSITY:')}"
+            f"expected exactly 1 TEXT MODE DENSITY header, got {prompt.count('TEXT MODE DENSITY:')}"
         )
 
     def test_banned_fillers_block_appended_in_coaching_prompts(self):
