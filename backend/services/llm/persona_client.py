@@ -138,15 +138,16 @@ class PersonaClient:
     # own path) are unaffected.
     PERSONA_RESPONSE_TEMPERATURE: float = 0.9
 
-    # 2026-05-27: Fix 19 — coaching response hard ceiling. Three rounds of
+    # 2026-05-27: Fix 19b — coaching response hard ceiling. Three rounds of
     # prompt-based density rules failed on knowledge-heavy turns; combining
-    # the Fix 18 entry reduction (5 → 3) with a structural max_tokens cap
-    # gives Haiku no room to overshoot. 250 tokens ≈ 180 words ≈ 3-4
-    # sentences — matches the spec, and tighter than current callers'
-    # max_tokens=500 default. Task-scoped: only persona_response gets the
-    # cap, so taste extraction / distillation / clarification continue with
-    # their existing larger budgets. Applied as min(caller_value, ceiling)
-    # so a caller that explicitly requests LESS still wins.
+    # the Fix 19a entry reduction (knowledge_selector default 5 → 3) with a
+    # structural max_tokens cap gives Haiku no room to overshoot. 250 tokens
+    # ≈ 180 words ≈ 3-4 sentences — matches the spec, and tighter than
+    # current callers' max_tokens=500 default. Task-scoped: only
+    # persona_response gets the cap, so taste extraction / distillation /
+    # clarification continue with their existing larger budgets. Applied as
+    # min(caller_value, ceiling) so a caller that explicitly requests LESS
+    # still wins.
     PERSONA_RESPONSE_MAX_TOKENS: int = 250
 
     async def analyze_with_text_async(
@@ -179,7 +180,7 @@ class PersonaClient:
                 f"PersonaClient[{self.task}] temperature override: {temperature} → {self.PERSONA_RESPONSE_TEMPERATURE}"
             )
             temperature = self.PERSONA_RESPONSE_TEMPERATURE
-        # Fix 19 — task-scoped max_tokens ceiling. Caps the caller's value
+        # Fix 19b — task-scoped max_tokens ceiling. Caps the caller's value
         # to PERSONA_RESPONSE_MAX_TOKENS via min() so a caller that
         # intentionally requests fewer tokens still wins.
         if self.task == "persona_response" and max_tokens > self.PERSONA_RESPONSE_MAX_TOKENS:

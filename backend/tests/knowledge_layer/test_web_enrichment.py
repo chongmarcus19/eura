@@ -260,6 +260,33 @@ def test_english_stop_does_not_block_real_brand():
     assert detect_enrichment_trigger("Is gorpcore dead?") == ("trend", "gorpcore")
 
 
+# 2026-05-27: Fix 18 includes seasons (fall, summer, winter, spring) in
+# _COMMON_ENGLISH_STOP. Standalone "what about fall?" should be silenced
+# (seasonal mention, not a brand). But multi-word phrases that happen to
+# contain a season ("Fall River" as a place, "fall fashion" as a topic)
+# must still pass the all-tokens check — only ALL tokens in the stop set
+# blocks. This test pins that nuance so a future contributor who notices
+# "fall" in the set doesn't try to remove it.
+@pytest.mark.parametrize(
+    "transcript,want_silent",
+    [
+        ("what about fall", True),  # standalone season → silent
+        ("what about winter", True),
+        ("what about Fall River", False),  # place name → "river" not in stop set
+        ("what about Spring Court", False),  # brand → "court" not in stop set
+    ],
+)
+def test_season_words_block_standalone_but_not_compounds(transcript, want_silent):
+    trig = detect_enrichment_trigger(transcript)
+    if want_silent:
+        assert trig is None, f"{transcript!r}: standalone season should silence, got {trig}"
+    else:
+        assert trig is not None, (
+            f"{transcript!r}: compound containing a season word should still extract; "
+            f"got None (the season-in-stop-set might be over-blocking)"
+        )
+
+
 def test_trend_keywords_and_fashion_vocab_are_disjoint():
     """If a maintainer adds a fashion-vocab word to TREND_KEYWORDS (or vice
     versa), the trend keyword path would fire BEFORE the fashion-word filter
