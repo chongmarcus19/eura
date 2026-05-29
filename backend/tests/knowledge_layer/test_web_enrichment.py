@@ -231,6 +231,21 @@ def test_real_brand_with_fashion_word_suffix_still_fires():
     assert "Bode" in trig[1]
 
 
+def test_trend_keywords_and_fashion_vocab_are_disjoint():
+    """If a maintainer adds a fashion-vocab word to TREND_KEYWORDS (or vice
+    versa), the trend keyword path would fire BEFORE the fashion-word filter
+    runs (the keyword loop skips the filter intentionally — curated list).
+    The two sets must stay disjoint or that trust assumption breaks."""
+    from services.fashion.web_enrichment import TREND_KEYWORDS, _COMMON_FASHION_WORDS
+
+    overlap = set(TREND_KEYWORDS) & _COMMON_FASHION_WORDS
+    assert not overlap, (
+        f"TREND_KEYWORDS and _COMMON_FASHION_WORDS must be disjoint. "
+        f"Overlap: {overlap}. Either remove from one set, or add a per-word "
+        f"comment to clarify the intended classification."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Part B — condition-2 injection gate
 # ---------------------------------------------------------------------------
