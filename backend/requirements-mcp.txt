@@ -1,0 +1,6 @@
+# Dev-only dependencies for the Eura Profile Injection MCP (backend/eura_mcp/).
+# NOT part of the production backend — install separately when running the MCP:
+#   pip install -r requirements-mcp.txt
+# The MCP imports the real backend (controller, services), so install this
+# on top of the backend's own requirements.txt in the same environment.
+mcp>=1.2.0

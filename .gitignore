@@ -22,6 +22,9 @@ __pycache__/
 *.py[codz]
 *$py.class
 
+# Eura Profile Injection MCP — inert lifecycle_state sidecar (local seeding state)
+backend/eura_mcp/_profile_state/
+
 # C extensions
 *.so
 
