@@ -391,11 +391,35 @@ class TestPersonaDelegation:
         ctx = TestCoachingPrompt()._make_context()
         prompt = get_system_prompt("general_chat", modality="text", coaching_context=ctx)
         assert "3 sentences max" in prompt
-        assert "knowledge to draw from" in prompt, (
-            "tightened directive must explicitly address the knowledge-heavy "
-            "failure mode (Haiku ignoring the cap when knowledge entries are present)"
-        )
         assert "single most relevant point" in prompt
+
+    def test_text_mode_density_uses_few_shot_example_pair(self):
+        """2026-05-27: Fix 16 — instruction-only ("3 sentences max") still
+        produced 300-360 char responses on knowledge-heavy turns. Few-shot
+        Bad/Good example pair gets followed more reliably than instructions.
+        The NB 990s negative example mirrors the actual failure mode so Haiku
+        has a concrete bad shape to avoid."""
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        prompt = get_system_prompt("general_chat", modality="text", coaching_context=ctx)
+        assert "Bad (too long):" in prompt, "few-shot negative example missing"
+        assert 'Good:' in prompt, "few-shot positive example missing"
+        # The negative example is the actual NB 990s failure case.
+        assert "990v6" in prompt and "2002r" in prompt
+
+    def test_text_mode_density_block_replaces_does_not_append(self):
+        """Only ONE 'TEXT MODE DENSITY' header in the prompt. Fix 16's
+        explicit comment says 'Replace, don't append' — competing density
+        instructions would split Haiku's bet."""
+        from controller.eura_persona import get_system_prompt
+
+        ctx = TestCoachingPrompt()._make_context()
+        prompt = get_system_prompt("general_chat", modality="text", coaching_context=ctx)
+        assert prompt.count("TEXT MODE DENSITY:") == 1, (
+            f"expected exactly 1 TEXT MODE DENSITY header, got "
+            f"{prompt.count('TEXT MODE DENSITY:')}"
+        )
 
     def test_banned_fillers_block_appended_in_coaching_prompts(self):
         """2026-05-27: Fix 13 — 'Okay so' / 'So basically' ban is buried in a

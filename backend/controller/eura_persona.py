@@ -176,21 +176,29 @@ def get_system_prompt(
             'then move on to something else entirely. "No" means no — pivot the '
             "conversation, don't find another way to ask the same question."
         )
-        # 2026-05-27: Fix 3 (original) + Fix 12 (tightened). The original 3-4
-        # sentence cap worked for conversational turns (30-87 chars) but failed
-        # on knowledge-heavy turns: with 5 knowledge entries injected Haiku
-        # produced 350-430 char responses (summer materials 429, Bode 406,
-        # Gorpcore 378, NB 990s 362). The tightened version explicitly addresses
-        # that failure mode — 3 sentences max even with knowledge context, and
-        # "pick the single most relevant point" to defeat the dump-everything
-        # behavior. Lives in the per-turn block, after SESSION CONTEXT marker.
+        # 2026-05-27: Fix 3 (original) → Fix 12 (tightened) → Fix 16 (few-shot).
+        # The instruction-only version still produced 300-360 char responses
+        # on knowledge-heavy turns — Haiku consistently used all 5 knowledge
+        # entries. Few-shot examples (Bad/Good pair) get followed more reliably
+        # than instructions; the negative example mirrors the actual NB 990s
+        # failure mode so Haiku has a concrete shape to avoid. Replaces, does
+        # NOT append — competing density instructions would split Haiku's bet.
         if modality == "text":
             prompt = (
                 f"{prompt}\n\n---\n\nTEXT MODE DENSITY:\n"
-                "Keep responses to 3 sentences max — even when you have "
-                "knowledge to draw from. Pick the single most relevant point, "
-                "not all of them. The user can always ask for more. Think text "
-                "message, not paragraph."
+                "3 sentences max — even with knowledge context. Pick the "
+                "single most relevant point.\n\n"
+                'Bad (too long): "The 990v6 holds up because New Balance '
+                "actually builds them in the US factory, so the construction "
+                "quality is different from their Asian-made lines. Fashion "
+                "people respect the silhouette because it's chunky without "
+                "being bulky. The grey colorway is the classic move — it "
+                "goes with everything without trying. If you want something "
+                "that'll last, the 990 is the one, but the 2002r is cheaper "
+                'and still has the right shape."\n\n'
+                'Good: "990v6 is the one — US-made, built right, and the '
+                "grey goes with everything. The 2002r is a cheaper entry "
+                "if you're not sure yet.\""
             )
         # 2026-05-27: Fix 13 — BANNED FILLERS. The "Okay so" / "So basically"
         # ban exists in eura_coaching_system.py line ~594 but it's buried in a

@@ -174,6 +174,158 @@ _FASHION_FALLBACK_ENTITY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"(?:tell\s+me\s+about|heard\s+(?:of|about))\s+(?P<e>{_LC_NAME})\s*[?.!]*\s*$", re.I),
 )
 
+# 2026-05-27: Fix 15 — common fashion vocabulary that must never be extracted
+# as a brand entity. Live bug: "what do you think of necklaces" produced
+# enrichment_fire | type=brand | entity='necklaces' → Tavily timed out at 5s
+# → +6.7s of dead latency. Common fashion words pass the entity-shape checks
+# (lowercase, multi-word permitted) but are clearly not brands. This set is
+# the post-extraction filter — fast frozenset membership, applied uniformly
+# across all entity-yielding patterns at the end of detect_enrichment_trigger.
+_COMMON_FASHION_WORDS: frozenset[str] = frozenset(
+    {
+        # Clothing items
+        "shirt",
+        "shirts",
+        "pants",
+        "jeans",
+        "jacket",
+        "jackets",
+        "coat",
+        "coats",
+        "hoodie",
+        "hoodies",
+        "sweater",
+        "sweaters",
+        "tee",
+        "tees",
+        "t-shirt",
+        "shorts",
+        "blazer",
+        "blazers",
+        "suit",
+        "suits",
+        "dress",
+        "dresses",
+        "vest",
+        "vests",
+        "cardigan",
+        "cardigans",
+        "polo",
+        "polos",
+        "chinos",
+        "trousers",
+        "joggers",
+        "sweatpants",
+        "overcoat",
+        # Footwear
+        "sneakers",
+        "boots",
+        "shoes",
+        "loafers",
+        "sandals",
+        "slides",
+        "mules",
+        "oxfords",
+        "derbies",
+        "chelsea",
+        "trainers",
+        # Accessories
+        "necklace",
+        "necklaces",
+        "bracelet",
+        "bracelets",
+        "ring",
+        "rings",
+        "watch",
+        "watches",
+        "chain",
+        "chains",
+        "earring",
+        "earrings",
+        "belt",
+        "belts",
+        "hat",
+        "hats",
+        "cap",
+        "caps",
+        "scarf",
+        "scarves",
+        "sunglasses",
+        "glasses",
+        "bag",
+        "bags",
+        "wallet",
+        "wallets",
+        "jewelry",
+        "jewellery",
+        "piercing",
+        "piercings",
+        # Fabrics / materials
+        "linen",
+        "cotton",
+        "denim",
+        "leather",
+        "suede",
+        "wool",
+        "silk",
+        "cashmere",
+        "polyester",
+        "nylon",
+        "canvas",
+        "corduroy",
+        "flannel",
+        "mesh",
+        "satin",
+        "velvet",
+        "tweed",
+        "chambray",
+        # Style concepts
+        "outfit",
+        "outfits",
+        "style",
+        "fashion",
+        "look",
+        "looks",
+        "fit",
+        "wardrobe",
+        "closet",
+        "layering",
+        "layers",
+        "accessories",
+        "streetwear",
+        "workwear",
+        "athleisure",
+        "formalwear",
+        "menswear",
+        # Generic English that slipped through other guards historically
+        "clothes",
+        "clothing",
+        "piece",
+        "pieces",
+        "item",
+        "items",
+    }
+)
+
+
+def _looks_like_common_fashion_word(entity: str) -> bool:
+    """True if the entity (lowercased, whitespace-trimmed) is a generic fashion
+    word — accessory, fabric, style concept. Multi-token entities are checked
+    word-by-word: any token that's a common fashion word AND no token that's
+    not → reject ("leather boots", "summer layering"). Single-word common
+    matches are also rejected ("necklaces", "linen")."""
+    s = entity.lower().strip()
+    if not s:
+        return True
+    if s in _COMMON_FASHION_WORDS:
+        return True
+    tokens = [t for t in re.split(r"\s+", s) if t]
+    if not tokens:
+        return True
+    # All-fashion-vocab multiword phrase ("leather boots", "summer layering")
+    return all(t in _COMMON_FASHION_WORDS for t in tokens)
+
+
 # Phrases that satisfy the fallback prefixes but aren't real entities. Lowercased
 # tokens / short phrases — pronouns, generic outfit references, conversational fillers.
 _NON_ENTITY_TOKENS: frozenset[str] = frozenset(
@@ -247,10 +399,11 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
             m = pat.search(text)
             if m:
                 entity = _clean_entity(m.group("e"))
-                if entity and not _looks_like_known_brand(entity):
+                if entity and not _looks_like_known_brand(entity) and not _looks_like_common_fashion_word(entity):
                     return ("celebrity", entity)
 
         # 2. Trend — known keyword anywhere, or a lifecycle phrasing capture.
+        # (TREND_KEYWORDS is curated; no fashion-word filter needed there.)
         for kw in TREND_KEYWORDS:
             if kw in lower:
                 return ("trend", kw)
@@ -259,7 +412,12 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
             if m:
                 entity = _clean_entity(m.group("e"))
                 # Guard against capturing a person/brand proper noun here.
-                if entity and len(entity) <= 30 and not _looks_like_known_brand(entity):
+                if (
+                    entity
+                    and len(entity) <= 30
+                    and not _looks_like_known_brand(entity)
+                    and not _looks_like_common_fashion_word(entity)
+                ):
                     return ("trend", entity)
 
         # 3. Brand — strong purchase signal → allowlist. Skip if already curated.
@@ -267,7 +425,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
             m = pat.search(text)
             if m:
                 entity = _clean_entity(m.group("e"))
-                if entity and not _looks_like_known_brand(entity):
+                if entity and not _looks_like_known_brand(entity) and not _looks_like_common_fashion_word(entity):
                     return ("brand", entity)
 
         # 4. Ambiguous "what do you think about X" → exclude-only (celebrity config).
@@ -275,7 +433,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
             m = pat.search(text)
             if m:
                 entity = _clean_entity(m.group("e"))
-                if entity and not _looks_like_known_brand(entity):
+                if entity and not _looks_like_known_brand(entity) and not _looks_like_common_fashion_word(entity):
                     return ("celebrity", entity)
 
         # 5. Fashion-intent fallback (Fix 1, 2026-05-27) — lowercase/STT-tolerant
@@ -292,6 +450,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     and 2 <= len(entity) <= 40
                     and entity_lower not in _NON_ENTITY_TOKENS
                     and not _looks_like_known_brand(entity)
+                    and not _looks_like_common_fashion_word(entity)
                 ):
                     return ("brand", entity)
     except Exception:

@@ -1,0 +1,115 @@
+"""
+2026-05-27 — Fix 14 regression coverage: PersonaClient task-scoped temperature
+override.
+
+The coaching LLM was running at 0.7 across ~10 chat_handlers call sites that
+all pass `temperature=0.7` explicitly. Live testing showed nearly identical
+responses across sessions. The fix overrides the caller's temperature at the
+PersonaClient layer when self.task == "persona_response", bumping to 0.9
+(the winner from tests/test_temperature_variation.py).
+
+Other tasks (coaching_read, intent_classifier, etc.) must NOT be affected —
+they have different latency / determinism requirements.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+
+# Set a placeholder key so PersonaClient.__init__ doesn't raise. The real API
+# is never called — we mock messages.create.
+os.environ.setdefault("ANTHROPIC_API_KEY", "sk-test-placeholder")
+os.environ.setdefault("OPENAI_API_KEY", "sk-test-placeholder")
+
+
+def _make_mock_response():
+    r = MagicMock()
+    r.stop_reason = "end_turn"
+    block = MagicMock()
+    block.text = "ok"
+    r.content = [block]
+    r.usage = None
+    return r
+
+
+@pytest.mark.asyncio
+async def test_persona_response_overrides_caller_temperature():
+    """persona_response task uses 0.9 regardless of what the caller passes.
+    Pins the chat_handlers call sites: they all pass 0.7, this override is
+    the only thing that bumps them."""
+    from services.llm.persona_client import PersonaClient
+
+    pc = PersonaClient(task="persona_response")
+    if pc.provider != "anthropic":
+        pytest.skip(f"override is on the Anthropic path only (got {pc.provider})")
+
+    captured: dict = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _make_mock_response()
+
+    pc._client.messages.create = fake_create
+
+    await pc.analyze_with_text_async(prompt="x", system_message="y", temperature=0.7)
+    assert captured["temperature"] == 0.9, (
+        f"persona_response should override 0.7 → 0.9; got {captured['temperature']}"
+    )
+
+    # Re-confirm: even if caller passes a different temperature, override wins.
+    await pc.analyze_with_text_async(prompt="x", system_message="y", temperature=0.5)
+    assert captured["temperature"] == 0.9, (
+        f"override must apply regardless of caller value; got {captured['temperature']}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_non_persona_response_tasks_honor_caller_temperature():
+    """coaching_read and other tasks must NOT be touched by the override —
+    they have their own latency/determinism tradeoffs that the chat_handlers
+    bump shouldn't change."""
+    from services.llm.persona_client import PersonaClient
+
+    pc = PersonaClient(task="coaching_read")
+    if pc.provider != "anthropic":
+        pytest.skip(f"override is on the Anthropic path only (got {pc.provider})")
+
+    captured: dict = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _make_mock_response()
+
+    pc._client.messages.create = fake_create
+
+    await pc.analyze_with_text_async(prompt="x", system_message="y", temperature=0.7)
+    assert captured["temperature"] == 0.7, (
+        f"coaching_read should keep caller's 0.7; got {captured['temperature']}"
+    )
+
+    await pc.analyze_with_text_async(prompt="x", system_message="y", temperature=0.3)
+    assert captured["temperature"] == 0.3, (
+        f"coaching_read should keep caller's 0.3; got {captured['temperature']}"
+    )
+
+
+def test_persona_response_temperature_constant_is_pinned():
+    """If someone tunes PERSONA_RESPONSE_TEMPERATURE away from 0.9, the harness
+    in tests/test_temperature_variation.py should be re-run first. This test
+    documents the live value and breaks if it changes silently — forces a
+    review of the new sweep results."""
+    from services.llm.persona_client import PersonaClient
+
+    assert PersonaClient.PERSONA_RESPONSE_TEMPERATURE == 0.9, (
+        "PERSONA_RESPONSE_TEMPERATURE was changed without re-running "
+        "tests/test_temperature_variation.py — re-validate variation + "
+        "coherence before updating this assertion."
+    )

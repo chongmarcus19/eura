@@ -125,6 +125,19 @@ class PersonaClient:
             {"type": "text", "text": system_message, "cache_control": {"type": "ephemeral"}},
         ]
 
+    # 2026-05-27: Fix 14 — temperature variation. Coaching responses at 0.7
+    # were nearly identical across sessions ("That's actually the sweet spot"
+    # appeared verbatim three sessions in a row). The temperature sweep
+    # harness (tests/test_temperature_variation.py) at 4 inputs x 6 temps x
+    # 3 runs found 0.9 hits the highest variation (avg 0.64 pairwise edit
+    # distance vs 0.57 at 0.7) with zero coherence issues, stable length,
+    # and well inside Anthropic's safe range. Override happens here so the
+    # ~10 chat_handlers callers that pass `temperature=0.7` explicitly all
+    # get the bump without changing each call site. Other PersonaClient
+    # tasks (intent classification doesn't route here; combiner uses its
+    # own path) are unaffected.
+    PERSONA_RESPONSE_TEMPERATURE: float = 0.9
+
     async def analyze_with_text_async(
         self,
         prompt: str,
@@ -144,6 +157,11 @@ class PersonaClient:
         # stage=coaching_llm log line gives the per-call number + provider/model
         # directly (no session/user in scope here — correlate via the summary line).
         _t0 = time.monotonic()
+        # Fix 14 — task-scoped temperature override (see PERSONA_RESPONSE_TEMPERATURE
+        # docstring above). Single source of truth; the override is invisible to
+        # callers and won't drift if someone later patches a default elsewhere.
+        if self.task == "persona_response":
+            temperature = self.PERSONA_RESPONSE_TEMPERATURE
         if self.provider == "anthropic":
             kwargs: dict[str, Any] = {
                 "model": model or self.model,

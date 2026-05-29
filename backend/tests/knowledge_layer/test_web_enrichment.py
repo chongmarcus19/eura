@@ -197,6 +197,40 @@ def test_shopping_signal_captures_brand_not_pronoun(transcript, want_entity_sub)
     assert want_entity_sub.lower() in entity.lower(), f"{transcript!r}: entity {entity!r} missing {want_entity_sub!r}"
 
 
+# 2026-05-27: Fix 15 — common fashion vocab must never be extracted as a brand
+# entity. Live bug: "what do you think of necklaces" produced
+# enrichment_fire | type=brand | entity='necklaces' → Tavily timed out → +6.7s
+# of dead latency. The post-extraction filter applies uniformly across all
+# 5 entity-yielding branches in detect_enrichment_trigger.
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "What do you think of necklaces",
+        "What about chains",
+        "Should I get some leather boots",  # both tokens common
+        "What do you think about layering",
+        "What about denim?",
+        "tell me about cashmere",
+        "what about jewelry",
+        "is corduroy played out",  # trend-shape, but corduroy is fabric
+    ],
+)
+def test_common_fashion_words_never_trigger_enrichment(transcript):
+    assert detect_enrichment_trigger(transcript) is None, (
+        f"common fashion word leaked: {transcript!r} → {detect_enrichment_trigger(transcript)}"
+    )
+
+
+def test_real_brand_with_fashion_word_suffix_still_fires():
+    """Multi-word capture: 'Bode shirt' should still route to brand because
+    'Bode' is not in _COMMON_FASHION_WORDS even though 'shirt' is. Pins the
+    'all tokens must be common' semantics — single-token brand survives."""
+    trig = detect_enrichment_trigger("Should I get a Bode shirt")
+    assert trig is not None
+    assert trig[0] == "brand"
+    assert "Bode" in trig[1]
+
+
 # ---------------------------------------------------------------------------
 # Part B — condition-2 injection gate
 # ---------------------------------------------------------------------------
