@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -82,6 +83,28 @@ def _send_pool():
 
             _real_pool = ControllerPool()
     return _real_pool
+
+
+def _prewarm() -> None:
+    """Load the MiraController/CV stack (torch, FashionCLIP) in the background at
+    startup, so the first send_message doesn't pay the cold ~10-30s model load —
+    which can exceed the MCP client's tool-call timeout. Best-effort; the lazy
+    path in _send_pool still works if this fails.
+
+    Imports the module directly (no stdout redirect) on purpose: redirect_stdout
+    swaps the PROCESS-WIDE sys.stdout, so doing it from a background thread could
+    clobber a concurrent JSON-RPC write on the main thread. Model-load output goes
+    to stderr via logging, so the protocol stream stays clean without a redirect.
+    """
+    try:
+        import importlib
+
+        importlib.import_module("eura_mcp.controller_pool")
+    except Exception:
+        pass
+
+
+threading.Thread(target=_prewarm, name="eura-mcp-prewarm", daemon=True).start()
 
 
 @mcp.tool()
