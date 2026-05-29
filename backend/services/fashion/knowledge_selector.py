@@ -20,6 +20,7 @@ call.
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import Any
 
@@ -398,11 +399,23 @@ def _score_entry(
         bd["taste_match"] = taste_match
 
     # Keyword match score — count overlap with pre-computed keyword set
+    # Round 12 (2026-05-29) — denominator switched from len(entry_keywords) to
+    # sqrt(len(entry_keywords)) to lift comprehensive canonical entries above
+    # lean adjacent ones. The Round 10b diagnostic showed canonical "the entry
+    # about X" entries were losing because their thoroughness (comprehensive
+    # surfaces_when listing every related brand / synonym) inflated the
+    # denominator below adjacent entries that happened to match the same
+    # tokens. Round 11's sweep across 15 queries confirmed sublinear scoring
+    # lifts 1 of 4 broken canonicals into top-3, widens the control's lead
+    # 3x, and produces zero false-positive wins across the 5 displacements
+    # (3 actually move expected rules from KEYWORD_RETRIEVAL_CASES into top-3
+    # that baseline missed). See tests/diagnose_selector_ranking.py --sweep
+    # for the full data + verdict.
     entry_keywords: set[str] = entry.get("_precomputed_keywords") or set()
     overlap_set: set[str] = set()
     if entry_keywords and transcript_keywords:
         overlap_set = transcript_keywords & entry_keywords
-        keyword_score = len(overlap_set) / len(entry_keywords) if entry_keywords else 0.0
+        keyword_score = len(overlap_set) / math.sqrt(len(entry_keywords)) if entry_keywords else 0.0
     elif not transcript_keywords:
         # 2026-05-28 (Fix B Part 2): was 0.1, which scored EVERY entry on
         # domain+confidence when the turn had no real keywords — surfacing
