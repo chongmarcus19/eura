@@ -165,6 +165,60 @@ async def test_persona_response_max_tokens_caller_below_ceiling_wins():
 
 
 @pytest.mark.asyncio
+async def test_persona_response_truncated_response_trimmed_to_last_sentence():
+    """Fix 21b — when finish_reason=max_tokens, the 150-token cap may have cut
+    Haiku mid-thought. Trim back to the last terminal punctuation so the user
+    sees a complete (if shorter) response instead of a fragment. Only fires
+    for persona_response task and only on truncation."""
+    from services.llm.persona_client import PersonaClient
+
+    pc = PersonaClient(task="persona_response")
+    if pc.provider != "anthropic":
+        pytest.skip(f"truncation cleanup is on the Anthropic path only (got {pc.provider})")
+
+    async def fake_create(**kwargs):
+        r = MagicMock()
+        r.stop_reason = "max_tokens"
+        block = MagicMock()
+        block.text = "990v6 is the one — US-made, built right. The 2002r is a cheaper entry if you'r"
+        r.content = [block]
+        r.usage = None
+        return r
+
+    pc._client.messages.create = fake_create
+    result = await pc.analyze_with_text_async(prompt="x", system_message="y")
+    # Mid-sentence fragment trimmed to last complete sentence
+    assert result["response"] == "990v6 is the one — US-made, built right."
+
+
+@pytest.mark.asyncio
+async def test_persona_response_normal_finish_not_trimmed():
+    """The cleanup must NOT run on normal end_turn responses — only on
+    max_tokens truncations. A complete response that happens to end without
+    terminal punctuation (rare, but possible) should pass through unchanged."""
+    from services.llm.persona_client import PersonaClient
+
+    pc = PersonaClient(task="persona_response")
+    if pc.provider != "anthropic":
+        pytest.skip(f"on Anthropic path only (got {pc.provider})")
+
+    async def fake_create(**kwargs):
+        r = MagicMock()
+        r.stop_reason = "end_turn"  # normal completion
+        block = MagicMock()
+        block.text = "990v6 is the one — US-made, built right. The 2002r is fine too no punctuation"
+        r.content = [block]
+        r.usage = None
+        return r
+
+    pc._client.messages.create = fake_create
+    result = await pc.analyze_with_text_async(prompt="x", system_message="y")
+    assert result["response"].endswith("no punctuation"), (
+        f"end_turn responses must pass through unchanged; got {result['response']!r}"
+    )
+
+
+@pytest.mark.asyncio
 async def test_other_tasks_get_their_full_max_tokens_budget():
     """coaching_read, taste extraction, distillation etc. need longer outputs.
     The ceiling is task-scoped — they must not be capped."""

@@ -150,6 +150,10 @@ _AMBIGUOUS_ENTITY_PATTERNS: tuple[re.Pattern[str], ...] = (
 _BRAND_DEFINITION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"(?i:^what(?:[{_APOS}]?s|\s+is)\s+)(?P<e>{_NAME})\b"),
     re.compile(rf"(?i:^who(?:[{_APOS}]?s|\s+is)\s+)(?P<e>{_NAME})\b"),
+    # Note: "I heard" uses \b (word boundary), not ^, so it fires anywhere in
+    # the input — covers "Hey, I heard ...", "yo i heard ...", etc. The other
+    # two patterns anchor with ^ because "what is" / "who is" mid-sentence
+    # tends to introduce a sub-clause rather than the entity of interest.
     re.compile(rf"(?i:\bi\s+heard\s+(?:of\s+|about\s+|that\s+)?)(?P<e>{_NAME})\b"),
 )
 

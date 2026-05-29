@@ -227,6 +227,17 @@ class PersonaClient:
             # Anthropic returns content as a list of typed blocks (text, tool_use, ...).
             # Coaching only emits text blocks; concatenate any present.
             content = "".join(getattr(b, "text", "") or "" for b in response.content)
+            # Fix 21b — persona_response truncation cleanup. The 150-token cap
+            # (PERSONA_RESPONSE_MAX_TOKENS) is binding, so when Haiku overshoots
+            # 2 sentences it gets cut mid-thought. Trim to the last terminal
+            # punctuation so the user sees a complete (if shorter) response
+            # instead of a fragment. Only fires on actual truncation; normal
+            # responses pass through untouched. Other tasks have higher caps
+            # and may legitimately end without terminal punctuation.
+            if finish_reason == "max_tokens" and self.task == "persona_response" and content:
+                last_terminal = max(content.rfind("."), content.rfind("?"), content.rfind("!"))
+                if last_terminal > 0:
+                    content = content[: last_terminal + 1]
 
             usage = getattr(response, "usage", None)
             cache_info = (
