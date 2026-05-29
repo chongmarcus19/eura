@@ -497,6 +497,71 @@ def _clean_entity(raw: str) -> str:
     return re.sub(r"\s+", " ", (raw or "").strip().strip(".,!?'\"" + chr(0x2019))).strip()
 
 
+# 2026-05-27: Round 7 diagnostic — `candidates=` field for stage=enrichment.
+# Read-only. Walks every entity-capture pattern WITHOUT applying any filter or
+# precedence; returns the raw set of substrings that any branch could have
+# captured. detect_enrichment_trigger remains the authority for what actually
+# fires; this exists solely to distinguish "no pattern matched at all" from
+# "patterns matched but everything was filtered". Behavior-equivalent to a
+# no-op when never called.
+def _collect_raw_candidates(text: str) -> list[str]:
+    if not isinstance(text, str) or not text.strip():
+        return []
+    raw: list[str] = []
+    lower = text.lower()
+    try:
+        for pat in _CELEBRITY_PATTERNS:
+            for m in pat.finditer(text):
+                raw.append(_clean_entity(m.group("e")))
+        for kw in TREND_KEYWORDS:
+            if kw in lower:
+                raw.append(kw)
+        for pat in _TREND_PHRASE_PATTERNS:
+            for m in pat.finditer(lower):
+                raw.append(_clean_entity(m.group("e")))
+        for pat in _BRAND_STRONG_PATTERNS:
+            for m in pat.finditer(text):
+                raw.append(_clean_entity(m.group("e")))
+        for pat in _AMBIGUOUS_ENTITY_PATTERNS:
+            for m in pat.finditer(text):
+                raw.append(_clean_entity(m.group("e")))
+        for pat in _BRAND_DEFINITION_PATTERNS:
+            for m in pat.finditer(text):
+                raw.append(_clean_entity(m.group("e")))
+        for pat in _FASHION_FALLBACK_ENTITY_PATTERNS:
+            for m in pat.finditer(text):
+                raw.append(_clean_entity(m.group("e")))
+    except Exception:
+        pass  # Diagnostic must not raise into the caller.
+    # Preserve first-seen order, drop duplicates and empties.
+    seen: dict[str, None] = {}
+    for c in raw:
+        if c and c not in seen:
+            seen[c] = None
+    return list(seen.keys())
+
+
+# 2026-05-27: Round 7 diagnostic — short token explaining why a candidate
+# fails the live filter chain. Mirrors the filter order inside the actual
+# patterns in detect_enrichment_trigger so the reported reason matches the
+# reason a candidate would actually be dropped. Read-only.
+def _explain_drop(entity: str) -> str:
+    if not entity:
+        return "no_candidate"
+    try:
+        if _looks_like_known_brand(entity):
+            return "curated_covered"
+        if _looks_like_common_fashion_word(entity):
+            return "common_fashion_word"
+        if _looks_like_common_english_phrase(entity):
+            return "stop_phrase"
+        if entity.lower() in _NON_ENTITY_TOKENS:
+            return "non_entity_token"
+    except Exception:
+        return "explain_error"
+    return "other"
+
+
 def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
     """Return (query_type, entity) if an entity/trend query is detected, else None.
 
@@ -629,83 +694,147 @@ async def fire_web_enrichment(transcript: str) -> SourcedContext | None:
     not triggered, or on any failure. Safe to fire unconditionally each turn —
     it self-gates and never raises.
     """
-    if not TAVILY_API_KEY or not EURA_WEB_ENRICHMENT_ENABLED:
-        return None
-
-    trig = detect_enrichment_trigger(transcript)
-    if trig is None:
-        # Guard the preview: transcript may be None/non-str; this fn must never raise.
-        preview = transcript[:120] if isinstance(transcript, str) else repr(transcript)
-        logger.debug("enrichment skipped: no entity signal | transcript=%r", preview)
-        return None
-    query_type, entity = trig
-
+    # 2026-05-27 Round 7: pipeline observability. Single accumulator dict +
+    # outer try/finally so every exit path (flag off, no trigger, Tavily empty,
+    # Tavily exception, success) emits one stage=enrichment line. No behavior
+    # change: each field is read-only on existing state, the helpers below
+    # are pure functions, the finally block only logs.
+    _m: dict = {
+        "enabled": False,
+        "trigger_matched": False,
+        "candidates": [],
+        "matched_entity": None,
+        "drop_reason": None,
+        "curated_covered": False,
+        "tavily_called": False,
+        "tavily_ms": 0,
+        "result_chars": 0,
+        "stored": False,
+    }
     try:
-        from services.fashion.tavily_search import TavilyFashionSearch
+        # Candidates are diagnostic-only; populate up front so even early-
+        # return paths (flag off, no trigger) carry the field. detect_
+        # enrichment_trigger remains the authority for what actually fires.
+        if isinstance(transcript, str):
+            _m["candidates"] = _collect_raw_candidates(transcript)
 
-        search = TavilyFashionSearch(api_key=TAVILY_API_KEY)
-        method = {
-            "celebrity": search.search_celebrity_style,
-            "brand": search.search_brand,
-            "trend": search.search_trend,
-        }[query_type]
+        _m["enabled"] = bool(TAVILY_API_KEY and EURA_WEB_ENRICHMENT_ENABLED)
+        if not _m["enabled"]:
+            _m["drop_reason"] = "flag_off"
+            return None
 
-        # Fetch exactly the MAX_ARTICLES we use (3), not Tavily's default 5. The latency test
-        # (LATENCY_REDUCTION_TEST.md) showed max_results=3 trims cold latency — esp. the tail
-        # (max 6.1s vs 11.7s, ≤4s on 11/12 vs 6/8) — with zero quality loss (top-3 unchanged).
-        results = await asyncio.to_thread(method, entity, max_results=MAX_ARTICLES)
+        trig = detect_enrichment_trigger(transcript)
+        _m["trigger_matched"] = trig is not None
+        if trig is None:
+            # Guard the preview: transcript may be None/non-str; this fn must never raise.
+            preview = transcript[:120] if isinstance(transcript, str) else repr(transcript)
+            logger.debug("enrichment skipped: no entity signal | transcript=%r", preview)
+            # Distinguish "nothing extracted" from "extracted but all filtered".
+            if _m["candidates"]:
+                _m["drop_reason"] = _explain_drop(_m["candidates"][0])
+                if _m["drop_reason"] == "curated_covered":
+                    _m["curated_covered"] = True
+            else:
+                _m["drop_reason"] = "no_candidate"
+            return None
+        query_type, entity = trig
+        _m["matched_entity"] = entity
 
-        # Content-field routing by query type (CONTENT_FORMAT_COMPARISON + content diagnostic):
-        #   celebrity / trend → `content` (Tavily's cleaned summary; denser, less nav/boilerplate
-        #       noise, and Flash surfaces named specifics from it).
-        #   brand → `raw_content` (preserves construction/material detail — e.g. Auralee's "own
-        #       yarns" / Japanese mills — that the summary flattens for niche brand assessments).
-        use_content = query_type != "brand"
-        block = search.get_article_content(results, max_articles=MAX_ARTICLES, use_content_field=use_content)
-        latency = results.get("latency_seconds", 0.0)
-        urls = [r.get("url", "") for r in results.get("results", [])[:MAX_ARTICLES]]
-        meta = {
-            "query": results.get("query", ""),
-            "query_type": query_type,
-            "entity": entity,
-            "latency_seconds": latency,
-            "n_results": len(results.get("results", [])),
-            "credits": ADVANCED_SEARCH_CREDITS,
-            "cache_hit": isinstance(latency, (int, float)) and latency < 0.1,
-            "success": bool(results.get("success")),
-            "urls": urls,
-        }
+        try:
+            from services.fashion.tavily_search import TavilyFashionSearch
 
-        if not results.get("success") or not block:
-            # 2026-05-26: [PIPELINE] Stage 5 — condition-1 triggered but the search
-            # produced nothing usable (no session/user in scope — fired via
-            # create_task with only the transcript; correlate via the summary line).
+            search = TavilyFashionSearch(api_key=TAVILY_API_KEY)
+            method = {
+                "celebrity": search.search_celebrity_style,
+                "brand": search.search_brand,
+                "trend": search.search_trend,
+            }[query_type]
+
+            # Fetch exactly the MAX_ARTICLES we use (3), not Tavily's default 5. The latency test
+            # (LATENCY_REDUCTION_TEST.md) showed max_results=3 trims cold latency — esp. the tail
+            # (max 6.1s vs 11.7s, ≤4s on 11/12 vs 6/8) — with zero quality loss (top-3 unchanged).
+            _m["tavily_called"] = True
+            results = await asyncio.to_thread(method, entity, max_results=MAX_ARTICLES)
+
+            # Content-field routing by query type (CONTENT_FORMAT_COMPARISON + content diagnostic):
+            #   celebrity / trend → `content` (Tavily's cleaned summary; denser, less nav/boilerplate
+            #       noise, and Flash surfaces named specifics from it).
+            #   brand → `raw_content` (preserves construction/material detail — e.g. Auralee's "own
+            #       yarns" / Japanese mills — that the summary flattens for niche brand assessments).
+            use_content = query_type != "brand"
+            block = search.get_article_content(results, max_articles=MAX_ARTICLES, use_content_field=use_content)
+            latency = results.get("latency_seconds", 0.0)
+            _m["tavily_ms"] = int((latency or 0.0) * 1000)
+            urls = [r.get("url", "") for r in results.get("results", [])[:MAX_ARTICLES]]
+            meta = {
+                "query": results.get("query", ""),
+                "query_type": query_type,
+                "entity": entity,
+                "latency_seconds": latency,
+                "n_results": len(results.get("results", [])),
+                "credits": ADVANCED_SEARCH_CREDITS,
+                "cache_hit": isinstance(latency, (int, float)) and latency < 0.1,
+                "success": bool(results.get("success")),
+                "urls": urls,
+            }
+
+            if not results.get("success") or not block:
+                # 2026-05-26: [PIPELINE] Stage 5 — condition-1 triggered but the search
+                # produced nothing usable (no session/user in scope — fired via
+                # create_task with only the transcript; correlate via the summary line).
+                logger.info(
+                    "[PIPELINE] stage=enrichment_fire | triggered=True | usable=False | "
+                    "type=%s | entity=%r | latency_ms=%.0f | n_results=%d | cache_hit=%s | success=%s",
+                    query_type,
+                    entity,
+                    (latency or 0.0) * 1000,
+                    meta["n_results"],
+                    meta["cache_hit"],
+                    meta["success"],
+                )
+                _m["drop_reason"] = "tavily_empty"
+                return None
+
             logger.info(
-                "[PIPELINE] stage=enrichment_fire | triggered=True | usable=False | "
-                "type=%s | entity=%r | latency_ms=%.0f | n_results=%d | cache_hit=%s | success=%s",
+                "[PIPELINE] stage=enrichment_fire | triggered=True | usable=True | "
+                "type=%s | entity=%r | latency_ms=%.0f | n_results=%d | cache_hit=%s | credits=%d",
                 query_type,
                 entity,
                 (latency or 0.0) * 1000,
                 meta["n_results"],
                 meta["cache_hit"],
-                meta["success"],
+                ADVANCED_SEARCH_CREDITS,
             )
+            _m["result_chars"] = len(block or "")
+            _m["stored"] = True
+            return SourcedContext(query_type=query_type, entity=entity, block=block, meta=meta)
+        except Exception:
+            logger.warning("enrichment search failed | type=%s entity=%r", query_type, entity, exc_info=True)
+            _m["drop_reason"] = "tavily_exception"
             return None
-
-        logger.info(
-            "[PIPELINE] stage=enrichment_fire | triggered=True | usable=True | "
-            "type=%s | entity=%r | latency_ms=%.0f | n_results=%d | cache_hit=%s | credits=%d",
-            query_type,
-            entity,
-            (latency or 0.0) * 1000,
-            meta["n_results"],
-            meta["cache_hit"],
-            ADVANCED_SEARCH_CREDITS,
-        )
-        return SourcedContext(query_type=query_type, entity=entity, block=block, meta=meta)
-    except Exception:
-        logger.warning("enrichment search failed | type=%s entity=%r", query_type, entity, exc_info=True)
-        return None
+    finally:
+        # Round 7 instrumentation. Must never raise — wrap the emit in its own
+        # try/except even though the format string is fixed; if the dict has
+        # been corrupted somehow, the log is the wrong thing to crash on.
+        try:
+            logger.info(
+                "[PIPELINE] stage=enrichment | enabled=%s | trigger_matched=%s | "
+                "candidates=%r | matched_entity=%r | drop_reason=%s | "
+                "curated_covered=%s | tavily_called=%s | tavily_ms=%d | "
+                "result_chars=%d | stored=%s",
+                _m["enabled"],
+                _m["trigger_matched"],
+                _m["candidates"],
+                _m["matched_entity"],
+                _m["drop_reason"],
+                _m["curated_covered"],
+                _m["tavily_called"],
+                _m["tavily_ms"],
+                _m["result_chars"],
+                _m["stored"],
+            )
+        except Exception:
+            pass
 
 
 async def await_web_enrichment(
