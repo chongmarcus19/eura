@@ -1,0 +1,13 @@
+run_name,query,item,aesthetic,occasion,coloring,region,persona,muse,limit,scrolls
+# Transcript-driven seed — ranked from the Phase-1 baseline (2026-05-30, what users actually asked). Mine in priority order. NOTE: per findings F1/F3 (handoff §5) mining WAITS behind the Taste-Ledger write-path fix + the select_knowledge audit. Item-pairing (top 3) is the validated dimension; color/occasion/proportion are gated behind the spoken-turn A/B.,,,,,,,,,,
+leather-jacket-men,brown leather jacket outfit men,leather jacket,,,,,,,12,6
+navy-blazer-men,navy blazer outfit men smart casual,navy blazer,,,,,,,12,6
+grey-trousers-men,grey trousers outfit men,grey trousers,,,,,,,12,6
+olive-green-men,olive green outfit men,olive green piece,,,,,,,12,6
+brown-navy-men,brown and navy outfit men,,,,,,,,12,6
+summer-wedding-men,summer outdoor wedding guest men,,,summer wedding,,,,,12,6
+white-tee-combo,white tee dark jeans white sneakers men,,,,,,,,12,6
+trouser-proportion-men,slim vs straight trouser men,,,,,,,,12,6
+# LOW priority (altitude caution — abstract aesthetics are weak mining units; mine as color/proportion sub-dimensions instead):,,,,,,,,,,
+old-money-men,old money outfit men,,old-money,,,,,,12,6
+streetwear-casual-men,streetwear vs casual men,,streetwear,,,,,,12,6
