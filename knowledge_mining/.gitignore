@@ -1,0 +1,9 @@
+# Transient source media — NEVER commit (data-retention boundary; docs/style_rule_pipeline_v0_spec.md §9)
+stage_a/runs/*/images/
+stage_a/runs/*/to_extract/
+
+# caches / scratch
+**/__pycache__/
+*.pyc
+stage_a/_*.py
+*.zip
