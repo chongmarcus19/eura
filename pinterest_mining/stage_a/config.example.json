@@ -1,0 +1,21 @@
+{
+  "run_name": "oldmoney-summer-men",
+  "out": "runs/oldmoney-summer-men",
+
+  "query": "old money summer outfits men",
+  "board_url": null,
+  "board_id": null,
+
+  "scrolls": 6,
+  "limit": 12,
+  "session": "s1",
+
+  "model": "claude-sonnet-4-6",
+
+  "target_conditions": {
+    "aesthetic": "old-money",
+    "occasion": "summer",
+    "coloring": null,
+    "region": null
+  }
+}

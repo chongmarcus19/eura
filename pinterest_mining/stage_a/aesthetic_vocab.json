@@ -1,0 +1,18 @@
+{
+  "_comment": "Controlled aesthetic vocabulary (menswear v0). Stage A MUST pick aesthetic_tags from this enum only. 'other/unsure' is mandatory so the model never force-fits a novel look. Founder owns this list — edit freely; bump prompt_version when you do.",
+  "aesthetics": [
+    "minimal",
+    "old-money",
+    "coastal",
+    "smart-casual",
+    "classic-tailored",
+    "streetwear",
+    "workwear-utility",
+    "athleisure",
+    "preppy",
+    "y2k",
+    "techwear",
+    "bohemian",
+    "other/unsure"
+  ]
+}

@@ -1,0 +1,11 @@
+rank,query,dimension,priority,asked_in,note
+1,brown leather jacket outfit men,item_pairing,HIGH,marcus A1-A3,Most-asked item thread (3 turns); already validated in the altitude doc. Mine first.
+2,navy blazer outfit men smart-casual,item_pairing,HIGH,classic A1,Direct 'what do I wear with my blazer' — core coach question.
+3,grey trousers outfit men,item_pairing,HIGH,classic C1/A1,Anchor bottom; asked for pairings and colors both.
+4,olive green outfit men,item_color,MED_HIGH,marcus C1,Item+color; concrete enough for consensus mining.
+5,brown and navy outfit men,color_combination,MED,marcus C2,Two-color pairing consensus.
+6,summer outdoor wedding guest men,occasion_combination,MED,marcus B1-B2,Occasion-conditioned full-look consensus (lightweight suit).
+7,white tee dark jeans white sneakers,baseline_combination,MED,marcus E2,Extremely common 'rate my fit' baseline; good for register/eval calibration.
+8,slim vs straight trouser men,proportion,MED,classic F1,"Proportion dimension (per altitude doc, minable beyond item level)."
+9,old money outfit men,aesthetic,LOW,classic D1,Aesthetic granularity — altitude doc cautions this is weak as item-consensus; mine as color/proportion sub-dimensions instead.
+10,streetwear vs casual men,aesthetic,LOW,marcus D1,"Same caution — abstract aesthetic, not a sturdy mining unit."
