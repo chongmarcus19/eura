@@ -225,3 +225,13 @@ class TestCapabilityLeakDetector:
     def test_should_i_find_flagged_as_commerce_deadend(self):
         leaks = detect_capability_leaks("Should I find you a few that fit that?")
         assert any(leak["category"] == "commerce_deadend" for leak in leaks)
+
+    def test_look_for_fetch_promise_flagged_as_commerce_deadend(self):
+        # "look for" is fetch framing too — it was in the offer-question patterns but
+        # missing from the I'll/let-me promise patterns.
+        leaks = detect_capability_leaks("Love it. I'll look for a few options.")
+        assert any(leak["category"] == "commerce_deadend" for leak in leaks)
+
+    def test_look_for_with_non_item_object_not_flagged(self):
+        # Object-gated so coaching phrasing ("look for the cut") isn't a false positive.
+        assert detect_capability_leaks("I'll look for the cut that flatters you most.") == []

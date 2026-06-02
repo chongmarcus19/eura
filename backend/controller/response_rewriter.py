@@ -179,8 +179,10 @@ _CAMERA_REACH_PATTERNS = [
 
 _COMMERCE_DEADEND_PATTERNS = [
     # Async-fetch PROMISE — offering to retrieve/return items (dead-ends on "yes").
-    re.compile(r"\bi'?ll\s+(find|pull|grab|send|track down)\s+(you\b|some\b|a few\b|a couple\b)", re.I),
-    re.compile(r"\b(let me|i can|i could)\s+(find|pull|grab|track down)\s+(you\b|some\b|a few\b|a couple\b)", re.I),
+    re.compile(r"\bi'?ll\s+(find|pull|grab|send|track down|look for)\s+(you\b|some\b|a few\b|a couple\b)", re.I),
+    re.compile(
+        r"\b(let me|i can|i could)\s+(find|pull|grab|track down|look for)\s+(you\b|some\b|a few\b|a couple\b)", re.I
+    ),
     # Offer-QUESTION whose "yes" needs the unbuilt fetch ("want me to find some?").
     re.compile(r"\bwant me to\s+(find|pull|look for|grab|track down)\s+(some|you|a few|a couple|it|one)\b", re.I),
     re.compile(r"\bshould i\s+(find|pull|look for|grab)\s+(some|you|a few|a couple)\b", re.I),
