@@ -54,3 +54,28 @@ def test_firetime_matches_injectiontime(entity):
     # The reason for reusing _entry_matches_entity verbatim: fire-time and
     # injection-time must return the same verdict for every entity.
     assert we._is_curated_celebrity(entity) == _injection_time_covered(entity)
+
+
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "dress like Jacob Elordi",
+        "Jacob Elordi's style",
+        "what do you think about Jacob Elordi",  # ambiguous branch
+        "who is Jacob Elordi",  # definition branch
+        "I heard about Jacob Elordi",  # hearsay branch
+    ],
+)
+def test_covered_celebrity_never_routes_to_a_search(transcript):
+    # The guard must be on EVERY branch, not just celebrity/ambiguous — otherwise a
+    # covered celebrity falls through to a brand branch and gets web brand-content
+    # injected (the brand curated-check doesn't cover a person). Covered -> no search.
+    assert we.detect_enrichment_trigger(transcript) is None
+
+
+def test_uncovered_brand_still_fires_after_the_guard():
+    # The celebrity guard must not suppress a genuine brand query (Samuel Zelig is an
+    # uncovered, non-celebrity entity — Aimé Leon Dore would be a known brand and
+    # suppressed by the separate brand-graph check, which would test the wrong thing).
+    trig = we.detect_enrichment_trigger("is Samuel Zelig worth it")
+    assert trig is not None and trig[0] == "brand"

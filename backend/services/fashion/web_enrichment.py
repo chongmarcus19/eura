@@ -718,6 +718,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     entity
                     and len(entity) <= 30
                     and not _looks_like_known_brand(entity)
+                    and not _is_curated_celebrity(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
                     and not _looks_like_generic_phrase(entity)
@@ -732,6 +733,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                 if (
                     entity
                     and not _looks_like_known_brand(entity)
+                    and not _is_curated_celebrity(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
                     and not _looks_like_generic_phrase(entity)
@@ -765,6 +767,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                 if (
                     entity
                     and not _looks_like_known_brand(entity)
+                    and not _is_curated_celebrity(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
                     and not _looks_like_generic_phrase(entity)
@@ -785,6 +788,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     and 2 <= len(entity) <= 40
                     and entity_lower not in _NON_ENTITY_TOKENS
                     and not _looks_like_known_brand(entity)
+                    and not _is_curated_celebrity(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
                     and not _looks_like_generic_phrase(entity)
@@ -806,6 +810,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     and 2 <= len(entity) <= 40
                     and entity_lower not in _NON_ENTITY_TOKENS
                     and not _looks_like_known_brand(entity)
+                    and not _is_curated_celebrity(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
                     and not _looks_like_generic_phrase(entity)
