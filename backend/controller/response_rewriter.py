@@ -22,12 +22,17 @@ visual confirmation).
 Already-hedged references ("I think you mentioned the navy blazer") are
 detected and skipped so we don't double-hedge.
 
-No side effects, no LLM calls, no DB calls. Pure string work.
+No LLM/DB calls. The rewrite is pure string work; it also runs a detection-only
+capability-leak check (A3 camera-reach / A6 commerce dead-end) that LOGS but never
+rewrites — its only side effect is a log line.
 """
 
 from __future__ import annotations
 
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 
 
 # Context window around a match: if "you mentioned" / "you talked about" /
@@ -92,6 +97,9 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
     """
     if not response or not isinstance(response, str):
         return response
+    # A3/A6 detection-only backstop: log (never rewrite) camera-reach and
+    # commerce dead-end framings so the regression pass can measure the leak rate.
+    detect_capability_leaks(response)
     closet_items, convo_items = _wardrobe_source_index(wardrobe)
     # Items that are conversational-only — NOT in the closet. These are the
     # ones that need hedging when spoken assertively.
@@ -115,6 +123,8 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
         for determiner, replacement_prefix in (
             ("your", "that"),
             ("those", "those"),
+            ("my", "that"),
+            ("these", "those"),
         ):
             pattern = re.compile(
                 rf"\b{determiner}\s+{escaped}\b",
@@ -124,9 +134,7 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
                 if _nearby_hedge(response, m.start(), m.end()):
                     continue  # already hedged in the ORIGINAL, leave it
                 replacement = f"{replacement_prefix} {item} you mentioned"
-                if m.start() == 0 or (
-                    m.start() >= 2 and response[m.start() - 2 : m.start()] in (". ", "! ", "? ")
-                ):
+                if m.start() == 0 or (m.start() >= 2 and response[m.start() - 2 : m.start()] in (". ", "! ", "? ")):
                     replacement = replacement[0].upper() + replacement[1:]
                 candidates.append((m.start(), m.end(), replacement))
 
@@ -149,3 +157,56 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
     for start, end, repl in reversed(kept):
         response = response[:start] + repl + response[end:]
     return response
+
+
+# --------------------------------------------------------------------------- #
+# A3 / A6 capability-leak detector (detection-only backstop)                   #
+# --------------------------------------------------------------------------- #
+# Prompt-only bans leak (the "your X" ban above is the precedent), so A3
+# (camera-reach) and A6 (commerce dead-end) get a deterministic detector that
+# LOGS — never rewrites. Clause-level rewriting is error-prone (unlike the
+# noun-phrase swap above); enforcement is gated on the measured leak rate. The
+# match objects are the offending phrase only — both bans are the same leak
+# class: offering a capability voice cannot fulfill (camera + Phase-4 commerce).
+
+_CAMERA_REACH_PATTERNS = [
+    # Eura reaching for the camera ("show me what you wore", "take a photo from the side").
+    # "let me see" is deliberately NOT here — it collides with the legitimate camera-on
+    # acknowledgment ("Oh okay, let me see...") that the prompt keeps, and with thinking-aloud.
+    re.compile(r"\bshow me\b", re.I),
+    re.compile(r"\b(take|snap|send)\s+(me\s+)?(a|an|another|the)?\s*(photo|pic|picture|selfie|shot)\b", re.I),
+]
+
+_COMMERCE_DEADEND_PATTERNS = [
+    # Async-fetch PROMISE — offering to retrieve/return items (dead-ends on "yes").
+    re.compile(r"\bi'?ll\s+(find|pull|grab|send|track down|look for)\s+(you\b|some\b|a few\b|a couple\b)", re.I),
+    re.compile(
+        r"\b(let me|i can|i could)\s+(find|pull|grab|track down|look for)\s+(you\b|some\b|a few\b|a couple\b)", re.I
+    ),
+    # Offer-QUESTION whose "yes" needs the unbuilt fetch ("want me to find some?").
+    re.compile(r"\bwant me to\s+(find|pull|look for|grab|track down)\s+(some|you|a few|a couple|it|one)\b", re.I),
+    re.compile(r"\bshould i\s+(find|pull|look for|grab)\s+(some|you|a few|a couple)\b", re.I),
+]
+
+
+def detect_capability_leaks(response: str) -> list[dict]:
+    """Flag camera-reach (A3) and commerce dead-end (A6) framings in Eura's
+    output. Returns a list of {"category", "match"} and logs them so the
+    A-regression pass can measure the leak rate. Detection only — never rewrites.
+    Pure read; never raises into the caller."""
+    if not response or not isinstance(response, str):
+        return []
+    leaks: list[dict] = []
+    try:
+        for category, patterns in (
+            ("camera_reach", _CAMERA_REACH_PATTERNS),
+            ("commerce_deadend", _COMMERCE_DEADEND_PATTERNS),
+        ):
+            for pat in patterns:
+                for m in pat.finditer(response):
+                    leaks.append({"category": category, "match": m.group(0)})
+        if leaks:
+            logger.warning("[CAPABILITY_LEAK] %s", leaks)
+    except Exception:
+        return leaks
+    return leaks

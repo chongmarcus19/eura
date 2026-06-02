@@ -418,6 +418,13 @@ Available intents:
 - venue_dress_code: User mentions a SPECIFIC venue, club, restaurant, or event and asks about dress code (e.g., "what should I wear to Carbone", "dress code at Zuma Miami", "is Delilah's strict about dress code"). Extract venue_name param. DO NOT use for generic occasions (work, date, brunch) or activities (gym, volleyball, hiking) — those are handled from general knowledge.
 - unclear: Cannot determine what user wants - LAST RESORT only
 
+NOT venue_dress_code (a generic occasion or activity is not a NAMED venue — route these to fashion_question):
+- "what should I wear for dinner?" → fashion_question (dinner is a generic occasion, no named place)
+- "going to a house party Saturday, what's the vibe?" → fashion_question (generic activity)
+- "brunch outfit ideas?" → fashion_question (generic occasion)
+- "what's the dress code for a gallery opening?" → fashion_question (generic event type, not a specific venue)
+venue_dress_code REQUIRES a named place (Carbone, Zuma Miami, Delilah's). No venue name → it is NOT venue_dress_code.
+
 For each intent found, extract relevant parameters:
 - seed_item: Specific item being REFERENCED (e.g., "this floral top", "my black jeans", "these jeans")
 - seed_category: Expected category of seed item (helps pick right item when multiple visible, e.g., "pants", "top")
