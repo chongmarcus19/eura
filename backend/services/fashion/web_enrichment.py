@@ -694,6 +694,12 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                 if (
                     entity
                     and not _looks_like_known_brand(entity)
+                    # Covered celebrity in a "dress like X" query -> skip the fetch that
+                    # would be discarded at injection. ONLY on the celebrity branch: the
+                    # match is loose (cultural_reference entries name-drop brands like Rick
+                    # Owens), so guarding brand/definition branches would falsely suppress
+                    # real brand queries. Ambiguous/"who is" phrasings keep their pre-A8
+                    # fire-then-discard, which is acceptable and not the Round 1 case.
                     and not _is_curated_celebrity(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
@@ -718,7 +724,6 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     entity
                     and len(entity) <= 30
                     and not _looks_like_known_brand(entity)
-                    and not _is_curated_celebrity(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
                     and not _looks_like_generic_phrase(entity)
@@ -733,7 +738,6 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                 if (
                     entity
                     and not _looks_like_known_brand(entity)
-                    and not _is_curated_celebrity(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
                     and not _looks_like_generic_phrase(entity)
@@ -748,7 +752,6 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                 if (
                     entity
                     and not _looks_like_known_brand(entity)
-                    and not _is_curated_celebrity(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
                     and not _looks_like_generic_phrase(entity)
@@ -767,7 +770,6 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                 if (
                     entity
                     and not _looks_like_known_brand(entity)
-                    and not _is_curated_celebrity(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
                     and not _looks_like_generic_phrase(entity)
@@ -788,7 +790,6 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     and 2 <= len(entity) <= 40
                     and entity_lower not in _NON_ENTITY_TOKENS
                     and not _looks_like_known_brand(entity)
-                    and not _is_curated_celebrity(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
                     and not _looks_like_generic_phrase(entity)
@@ -810,7 +811,6 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     and 2 <= len(entity) <= 40
                     and entity_lower not in _NON_ENTITY_TOKENS
                     and not _looks_like_known_brand(entity)
-                    and not _is_curated_celebrity(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
                     and not _looks_like_generic_phrase(entity)

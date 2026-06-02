@@ -60,22 +60,26 @@ def test_firetime_matches_injectiontime(entity):
     "transcript",
     [
         "dress like Jacob Elordi",
+        "I want to dress like ASAP Rocky",
         "Jacob Elordi's style",
-        "what do you think about Jacob Elordi",  # ambiguous branch
-        "who is Jacob Elordi",  # definition branch
-        "I heard about Jacob Elordi",  # hearsay branch
+        "I want to dress like Tyler the Creator",
     ],
 )
-def test_covered_celebrity_never_routes_to_a_search(transcript):
-    # The guard must be on EVERY branch, not just celebrity/ambiguous — otherwise a
-    # covered celebrity falls through to a brand branch and gets web brand-content
-    # injected (the brand curated-check doesn't cover a person). Covered -> no search.
+def test_covered_celebrity_in_celebrity_phrasing_skips_the_fetch(transcript):
+    # The guard is scoped to the celebrity ("dress like X" / "X's style") branch — the
+    # Round 1 fetch-then-discard case. Covered -> None, no Tavily call.
     assert we.detect_enrichment_trigger(transcript) is None
 
 
+def test_brand_namedropped_in_celebrity_entry_still_fires():
+    # Rick Owens is name-dropped in cultural_reference (health-goth) decodes, so the loose
+    # _is_curated_celebrity matches him. A brand query must NOT be suppressed by that — the
+    # guard is deliberately scoped to the celebrity branch, NOT the brand/definition branches.
+    # (Guarding the brand branches over-suppressed real brands — caught in pre-PR validation.)
+    trig = we.detect_enrichment_trigger("who is rick owens")
+    assert trig is not None and trig[0] == "brand"
+
+
 def test_uncovered_brand_still_fires_after_the_guard():
-    # The celebrity guard must not suppress a genuine brand query (Samuel Zelig is an
-    # uncovered, non-celebrity entity — Aimé Leon Dore would be a known brand and
-    # suppressed by the separate brand-graph check, which would test the wrong thing).
     trig = we.detect_enrichment_trigger("is Samuel Zelig worth it")
     assert trig is not None and trig[0] == "brand"
