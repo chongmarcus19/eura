@@ -153,6 +153,7 @@ async def send_message(user_id: str, text: str, modality: str = "voice") -> dict
     with contextlib.redirect_stdout(sys.stderr):
         controller = _send_pool().get(user_uuid, modality)
         diagnostics.install_knowledge_capture()
+        diagnostics.reset_enrichment_routing()
         before_mem = await load_tier1_memory(user_uuid, _db)
         before_fsm = diagnostics.fsm_state(controller)
 
@@ -164,6 +165,7 @@ async def send_message(user_id: str, text: str, modality: str = "voice") -> dict
         after_fsm = diagnostics.fsm_state(controller)
         metrics = diagnostics.pipeline_metrics(controller)
         knowledge_fired = diagnostics.take_knowledge_fired()
+        enrichment = diagnostics.enrichment_routing()
 
     response = result.get("response") if isinstance(result, dict) else result
 
@@ -176,6 +178,9 @@ async def send_message(user_id: str, text: str, modality: str = "voice") -> dict
         "knowledge_count": metrics.get("knowledge_count"),
         "knowledge_fired": knowledge_fired,
         "enrichment_available": metrics.get("enrichment_available"),
+        "enrichment_injected": metrics.get("enrichment_injected"),
+        "enrichment_drop_reason": enrichment.get("drop_reason"),
+        "enrichment_routing": enrichment,
         "state_diff": {
             "fsm": {"from": before_fsm, "to": after_fsm},
             "known_facts_changed": diagnostics.known_facts_diff(before_mem, after_mem),

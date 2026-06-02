@@ -826,6 +826,12 @@ def _looks_like_known_brand(entity: str) -> bool:
 # Orchestration — fire (STEP 0) and await (in _build_coaching_context)
 # ---------------------------------------------------------------------------
 
+# Last-turn enrichment routing metrics, mirrored here for read-only diagnostics
+# (the MCP harness reads this right after a turn). Written in-place on every exit
+# path of fire_web_enrichment via the finally block. Single-turn/serial callers
+# only; behavior-preserving (the live coaching path ignores this global).
+LAST_ENRICHMENT_METRICS: dict = {}
+
 
 async def fire_web_enrichment(transcript: str) -> SourcedContext | None:
     """Detect + run the search on a worker thread. Returns None when disabled,
@@ -971,6 +977,13 @@ async def fire_web_enrichment(transcript: str) -> SourcedContext | None:
                 _m["result_chars"],
                 _m["stored"],
             )
+        except Exception:
+            pass
+        # Mirror this turn's routing metrics for read-only diagnostics. In-place
+        # update (no `global` needed); never raises into the coaching path.
+        try:
+            LAST_ENRICHMENT_METRICS.clear()
+            LAST_ENRICHMENT_METRICS.update(_m)
         except Exception:
             pass
 

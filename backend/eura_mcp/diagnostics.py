@@ -59,6 +59,42 @@ def pipeline_metrics(controller) -> dict:
     }
 
 
+def reset_enrichment_routing() -> None:
+    """Clear last-turn enrichment routing metrics before a turn, so a stale value
+    from a prior turn can't be misread if this turn never fires enrichment."""
+    try:
+        from services.fashion import web_enrichment as we
+
+        we.LAST_ENRICHMENT_METRICS.clear()
+    except Exception:
+        pass
+
+
+def enrichment_routing() -> dict:
+    """Last-turn web-enrichment routing signal, read-only from
+    web_enrichment.LAST_ENRICHMENT_METRICS. `drop_reason` is the key field:
+      None              -> enriched (or about to inject; see enrichment_injected)
+      "flag_off"        -> EURA_WEB_ENRICHMENT_ENABLED / TAVILY_API_KEY gate closed
+      "no_candidate"    -> no entity in the turn at all
+      "curated_covered" -> entity present but the curated corpus already covers it
+      "tavily_empty"    -> triggered, but Tavily returned nothing usable
+      "tavily_exception"-> triggered, but the search call raised
+    Empty dict if no enrichment ran in this process yet."""
+    try:
+        from services.fashion import web_enrichment as we
+
+        m = we.LAST_ENRICHMENT_METRICS or {}
+        return {
+            "drop_reason": m.get("drop_reason"),
+            "trigger_matched": m.get("trigger_matched"),
+            "matched_entity": m.get("matched_entity"),
+            "curated_covered": m.get("curated_covered"),
+            "tavily_called": m.get("tavily_called"),
+        }
+    except Exception:
+        return {}
+
+
 def known_facts_diff(before: dict | None, after: dict | None) -> dict:
     """Keys whose value changed in users.known_facts across the turn."""
     before = (before or {}).get("known_facts") or {}
