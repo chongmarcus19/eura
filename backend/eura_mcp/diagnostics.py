@@ -10,6 +10,7 @@ reachable (see EURA_MCP_IMPLEMENTATION_PLAN.md §2 Gap A):
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import uuid
 from typing import Any
@@ -59,6 +60,42 @@ def pipeline_metrics(controller) -> dict:
     }
 
 
+def reset_enrichment_routing() -> None:
+    """Clear last-turn enrichment routing metrics before a turn, so a stale value
+    from a prior turn can't be misread if this turn never fires enrichment."""
+    try:
+        from services.fashion import web_enrichment as we
+
+        we.LAST_ENRICHMENT_METRICS.clear()
+    except Exception:
+        pass
+
+
+def enrichment_routing() -> dict:
+    """Last-turn web-enrichment routing signal, read-only from
+    web_enrichment.LAST_ENRICHMENT_METRICS. `drop_reason` is the key field:
+      None              -> enriched (or about to inject; see enrichment_injected)
+      "flag_off"        -> EURA_WEB_ENRICHMENT_ENABLED / TAVILY_API_KEY gate closed
+      "no_candidate"    -> no entity in the turn at all
+      "curated_covered" -> entity present but the curated corpus already covers it
+      "tavily_empty"    -> triggered, but Tavily returned nothing usable
+      "tavily_exception"-> triggered, but the search call raised
+    Empty dict if no enrichment ran in this process yet."""
+    try:
+        from services.fashion import web_enrichment as we
+
+        m = we.LAST_ENRICHMENT_METRICS or {}
+        return {
+            "drop_reason": m.get("drop_reason"),
+            "trigger_matched": m.get("trigger_matched"),
+            "matched_entity": m.get("matched_entity"),
+            "curated_covered": m.get("curated_covered"),
+            "tavily_called": m.get("tavily_called"),
+        }
+    except Exception:
+        return {}
+
+
 def known_facts_diff(before: dict | None, after: dict | None) -> dict:
     """Keys whose value changed in users.known_facts across the turn."""
     before = (before or {}).get("known_facts") or {}
@@ -78,14 +115,15 @@ def session_count_delta(before: dict | None, after: dict | None) -> int:
 
 
 # --------------------------------------------------------------------------- #
-# knowledge_fired capture — which entries the selector returned this turn      #
+# knowledge_fired capture + knowledge on/off toggle (B1)                       #
 # --------------------------------------------------------------------------- #
-# The controller records only a COUNT (_pipeline_metrics["knowledge_entries"]).
-# To surface *which* entries fired, we wrap the select_knowledge reference inside
-# prompts.eura_coaching_system at runtime. This edits no file: the wrapper calls
-# the original and returns its result unchanged, only recording a summary. stdio
-# MCP is serial, so a module-global capture is safe.
-_last_knowledge: dict = {"entries": None}
+# Both are PER-TURN context managers that patch attributes of
+# prompts.eura_coaching_system (`ecs`) and fully restore at their own boundary,
+# so nothing leaks into the next turn. Used nested: knowledge_disabled OUTER,
+# knowledge_capture INNER — capture then wraps whatever select_knowledge is at
+# that point (the disable-stub on a disabled turn, the real selector otherwise),
+# so `cap.fired == []` on a disabled turn and the next ON turn is unaffected.
+# stdio MCP is serial; the single-flight guard below is defense-in-depth.
 
 
 def _entry_summary(e):
@@ -94,29 +132,101 @@ def _entry_summary(e):
     return {"type": e.get("type"), "domain": e.get("domain"), "rule": e.get("rule")}
 
 
-def install_knowledge_capture() -> None:
-    """Idempotently wrap eura_coaching_system.select_knowledge to record the
-    entries it returns. Behavior-preserving — no edit to the high-risk file."""
+class _KnowledgeCapture:
+    """Holds the entries select_knowledge returned this turn. `fired` is None
+    until select_knowledge runs, then a list (possibly empty)."""
+
+    def __init__(self):
+        self.fired = None
+
+
+@contextlib.contextmanager
+def knowledge_capture():
+    """Per-turn wrap of eura_coaching_system.select_knowledge to record which
+    entries fired. Wraps whatever the attribute currently is and restores it on
+    exit — no residue, re-arms every turn. Read `cap.fired` while/after the
+    block (the cap object outlives it); do NOT add a drain-style take_*, which
+    would read [] after the wrapper is removed."""
     import prompts.eura_coaching_system as ecs
 
-    if getattr(ecs.select_knowledge, "_eura_mcp_wrapped", False):
-        return
+    cap = _KnowledgeCapture()
     orig = ecs.select_knowledge
 
     def wrapper(*args, **kwargs):
         result = orig(*args, **kwargs)
         try:
-            _last_knowledge["entries"] = [_entry_summary(e) for e in (result or [])]
+            cap.fired = [_entry_summary(e) for e in (result or [])]
         except Exception:
-            _last_knowledge["entries"] = None
+            cap.fired = None
         return result
 
-    wrapper._eura_mcp_wrapped = True
     ecs.select_knowledge = wrapper
+    try:
+        yield cap
+    finally:
+        ecs.select_knowledge = orig
 
 
-def take_knowledge_fired():
-    """Return and clear the entries captured during the most recent turn."""
-    entries = _last_knowledge.get("entries")
-    _last_knowledge["entries"] = None
-    return entries
+_VALID_DISABLE_MODES = ("selector", "selector+brand")
+_toggle_active = False
+
+
+@contextlib.contextmanager
+def knowledge_disabled(mode: str):
+    """Per-turn knowledge-layer disable for the A/B on/off diff. Modes:
+      "off"            -> no patching (yield immediately)
+      "selector"       -> select_knowledge -> [] AND apply_celebrity_framework_floor
+                          -> pass-through (fold the celebrity floor into selector-off
+                          so a "dress like X" turn can't re-inject the generic
+                          framework and contaminate the off-arm)
+      "selector+brand" -> the above PLUS get_brand_graph().detect_brands_in_text() -> []
+    Patches module attrs of eura_coaching_system (the module-level get_brand_graph
+    REF, NOT the live singleton) and restores in finally. Raises on re-entry while
+    a toggle is active — stdio MCP is serial; this guards a future concurrent
+    caller from cross-contaminating the on/off arms."""
+    global _toggle_active
+    if mode not in _VALID_DISABLE_MODES:
+        yield  # "off" / unknown -> coerced to no-op, no patching path taken
+        return
+    if _toggle_active:
+        raise RuntimeError(
+            "knowledge_disabled re-entered while a toggle is active — send_message "
+            "must be single-flight for a trustworthy on/off diff"
+        )
+
+    import prompts.eura_coaching_system as ecs
+
+    _toggle_active = True
+    orig_select = ecs.select_knowledge
+    orig_floor = ecs.apply_celebrity_framework_floor
+    orig_get_brand_graph = ecs.get_brand_graph
+
+    def _stub_select(*args, **kwargs):
+        return []
+
+    def _passthrough_floor(context, selected, *args, **kwargs):
+        return selected
+
+    ecs.select_knowledge = _stub_select
+    ecs.apply_celebrity_framework_floor = _passthrough_floor
+
+    if mode == "selector+brand":
+
+        class _EmptyBrandGraph:
+            def detect_brands_in_text(self, *args, **kwargs):
+                return []
+
+        _empty_bg = _EmptyBrandGraph()
+
+        def _stub_get_brand_graph(*args, **kwargs):
+            return _empty_bg
+
+        ecs.get_brand_graph = _stub_get_brand_graph
+
+    try:
+        yield
+    finally:
+        ecs.select_knowledge = orig_select
+        ecs.apply_celebrity_framework_floor = orig_floor
+        ecs.get_brand_graph = orig_get_brand_graph
+        _toggle_active = False
