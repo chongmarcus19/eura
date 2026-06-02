@@ -6,12 +6,15 @@ only items. These tests lock in the rewrite rules so a future prompt
 adjustment or LLM swap can't silently reintroduce the leak.
 """
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.response_rewriter import rewrite_assertive_conversational  # noqa: E402
+from controller.response_rewriter import (
+    detect_capability_leaks,
+    rewrite_assertive_conversational,
+)
 
 
 def _wardrobe(items: list[tuple[str, str]]) -> list[dict]:
@@ -38,34 +41,30 @@ class TestEmptyInputs:
 class TestConversationalOnlyRewrite:
     def test_your_rewrites_to_that_you_mentioned(self):
         text = "Pair your navy blazer with dark chinos."
-        out = rewrite_assertive_conversational(
-            text, _wardrobe([("navy blazer", "conversational")])
-        )
+        out = rewrite_assertive_conversational(text, _wardrobe([("navy blazer", "conversational")]))
         assert out == "Pair that navy blazer you mentioned with dark chinos."
 
     def test_those_keeps_those_adds_you_mentioned(self):
         text = "Try those brown oxford shoes."
-        out = rewrite_assertive_conversational(
-            text, _wardrobe([("brown oxford shoes", "conversational")])
-        )
+        out = rewrite_assertive_conversational(text, _wardrobe([("brown oxford shoes", "conversational")]))
         assert out == "Try those brown oxford shoes you mentioned."
 
     def test_multi_word_item_matches_whole_phrase(self):
         text = "Those wide-leg cargos would work."
-        out = rewrite_assertive_conversational(
-            text, _wardrobe([("wide-leg cargos", "conversational")])
-        )
+        out = rewrite_assertive_conversational(text, _wardrobe([("wide-leg cargos", "conversational")]))
         assert out == "Those wide-leg cargos you mentioned would work."
 
     def test_multiple_items_in_one_response_all_rewritten(self):
         text = "Your navy blazer with those brown oxford shoes and your white dress shirt."
         out = rewrite_assertive_conversational(
             text,
-            _wardrobe([
-                ("navy blazer", "conversational"),
-                ("brown oxford shoes", "conversational"),
-                ("white dress shirt", "conversational"),
-            ]),
+            _wardrobe(
+                [
+                    ("navy blazer", "conversational"),
+                    ("brown oxford shoes", "conversational"),
+                    ("white dress shirt", "conversational"),
+                ]
+            ),
         )
         # Sentence-start "that" gets title-cased; subsequent ones stay lower.
         lower = out.lower()
@@ -75,28 +74,26 @@ class TestConversationalOnlyRewrite:
 
     def test_case_insensitive_match_preserves_leading_caps_for_sentence_start(self):
         text = "Your navy blazer is the move."
-        out = rewrite_assertive_conversational(
-            text, _wardrobe([("navy blazer", "conversational")])
-        )
+        out = rewrite_assertive_conversational(text, _wardrobe([("navy blazer", "conversational")]))
         assert out.startswith("That navy blazer")
 
 
 class TestClosetItemsLeftAlone:
     def test_your_closet_item_not_rewritten(self):
         text = "Throw on your navy blazer."
-        out = rewrite_assertive_conversational(
-            text, _wardrobe([("navy blazer", "closet")])
-        )
+        out = rewrite_assertive_conversational(text, _wardrobe([("navy blazer", "closet")]))
         assert out == text  # closet = assertive phrasing is correct
 
     def test_mixed_sources_only_conversational_rewritten(self):
         text = "Pair your navy blazer with your white sneakers."
         out = rewrite_assertive_conversational(
             text,
-            _wardrobe([
-                ("navy blazer", "closet"),          # confirmed — keep assertive
-                ("white sneakers", "conversational"),  # hedge this one
-            ]),
+            _wardrobe(
+                [
+                    ("navy blazer", "closet"),  # confirmed — keep assertive
+                    ("white sneakers", "conversational"),  # hedge this one
+                ]
+            ),
         )
         assert "your navy blazer" in out  # unchanged
         assert "that white sneakers you mentioned" in out
@@ -108,10 +105,12 @@ class TestClosetItemsLeftAlone:
         text = "Your navy blazer works here."
         out = rewrite_assertive_conversational(
             text,
-            _wardrobe([
-                ("navy blazer", "closet"),
-                ("navy blazer", "conversational"),
-            ]),
+            _wardrobe(
+                [
+                    ("navy blazer", "closet"),
+                    ("navy blazer", "conversational"),
+                ]
+            ),
         )
         assert out == text  # unchanged
 
@@ -119,9 +118,7 @@ class TestClosetItemsLeftAlone:
 class TestAlreadyHedgedSkip:
     def test_i_think_you_mentioned_nearby_skips_rewrite(self):
         text = "I think you mentioned a navy blazer — pair your navy blazer with chinos."
-        out = rewrite_assertive_conversational(
-            text, _wardrobe([("navy blazer", "conversational")])
-        )
+        out = rewrite_assertive_conversational(text, _wardrobe([("navy blazer", "conversational")]))
         # The "I think you mentioned" near the first reference tells us the
         # LLM already hedged adjacently; don't double-hedge the second
         # mention in the same clause.
@@ -129,17 +126,13 @@ class TestAlreadyHedgedSkip:
 
     def test_if_you_have_nearby_skips_rewrite(self):
         text = "If you have your navy blazer, throw it on."
-        out = rewrite_assertive_conversational(
-            text, _wardrobe([("navy blazer", "conversational")])
-        )
+        out = rewrite_assertive_conversational(text, _wardrobe([("navy blazer", "conversational")]))
         # "if you have" within proximity — skip
         assert out == text
 
     def test_didnt_you_say_nearby_skips_rewrite(self):
         text = "Didn't you say you had those brown oxford shoes?"
-        out = rewrite_assertive_conversational(
-            text, _wardrobe([("brown oxford shoes", "conversational")])
-        )
+        out = rewrite_assertive_conversational(text, _wardrobe([("brown oxford shoes", "conversational")]))
         assert out == text
 
 
@@ -148,17 +141,13 @@ class TestNoCollateral:
         # "your closet", "your vibe", "your best" — none of these are in
         # the wardrobe, so none should be touched.
         text = "Based on your closet, I'd keep it your best vibe."
-        out = rewrite_assertive_conversational(
-            text, _wardrobe([("navy blazer", "conversational")])
-        )
+        out = rewrite_assertive_conversational(text, _wardrobe([("navy blazer", "conversational")]))
         assert out == text
 
     def test_does_not_rewrite_unrelated_substring_match(self):
         # "blazer" by itself shouldn't be confused with "navy blazer".
         text = "Your blazer is fine."
-        out = rewrite_assertive_conversational(
-            text, _wardrobe([("navy blazer", "conversational")])
-        )
+        out = rewrite_assertive_conversational(text, _wardrobe([("navy blazer", "conversational")]))
         # "navy blazer" as a phrase doesn't appear, so no rewrite.
         assert out == text
 
@@ -168,3 +157,55 @@ class TestNoCollateral:
         text = "Your navy blazer works."
         out = rewrite_assertive_conversational(text, ["navy blazer"])
         assert out == text
+
+
+class TestHardenedDeterminers:
+    """A9 — 'your'/'those' weren't the only overclaiming determiners; 'my' and
+    'these' on a conversational-only item are the same leak."""
+
+    def test_my_rewrites_to_that_you_mentioned(self):
+        text = "Grab my navy blazer for that."
+        out = rewrite_assertive_conversational(text, _wardrobe([("navy blazer", "conversational")]))
+        assert out == "Grab that navy blazer you mentioned for that."
+
+    def test_these_rewrites_to_those_you_mentioned(self):
+        text = "These wide-leg cargos would work."
+        out = rewrite_assertive_conversational(text, _wardrobe([("wide-leg cargos", "conversational")]))
+        assert out == "Those wide-leg cargos you mentioned would work."
+
+    def test_my_closet_item_left_alone(self):
+        text = "Grab my navy blazer."
+        out = rewrite_assertive_conversational(text, _wardrobe([("navy blazer", "closet")]))
+        assert out == text
+
+
+class TestCapabilityLeakDetector:
+    """A3/A6 detection-only backstop — flags camera-reach and commerce
+    dead-end framings; must NOT flag A3/A6-compliant phrasing."""
+
+    def test_show_me_flagged_as_camera_reach(self):
+        leaks = detect_capability_leaks("Show me what you wore today.")
+        assert any(leak["category"] == "camera_reach" for leak in leaks)
+
+    def test_take_a_photo_flagged_as_camera_reach(self):
+        leaks = detect_capability_leaks("Take a photo from the side so I can see the drape.")
+        assert any(leak["category"] == "camera_reach" for leak in leaks)
+
+    def test_offer_question_flagged_as_commerce_deadend(self):
+        leaks = detect_capability_leaks("That'd look great — want me to find some?")
+        assert any(leak["category"] == "commerce_deadend" for leak in leaks)
+
+    def test_fetch_promise_flagged_as_commerce_deadend(self):
+        leaks = detect_capability_leaks("Love it. I'll find you a few options.")
+        assert any(leak["category"] == "commerce_deadend" for leak in leaks)
+
+    def test_compliant_verbal_elicitation_not_flagged(self):
+        # A3-compliant: elicits by question, no camera reach.
+        assert detect_capability_leaks("What are you working with up top?") == []
+
+    def test_compliant_inline_direction_not_flagged(self):
+        # A6-compliant: names a brand/line inline, no offer to fetch.
+        assert detect_capability_leaks("Uniqlo's Supima line is where I'd look for that tee.") == []
+
+    def test_ordinary_coaching_not_flagged(self):
+        assert detect_capability_leaks("That navy blazer works — keep the proportions and you're set.") == []
