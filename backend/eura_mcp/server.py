@@ -143,6 +143,12 @@ async def send_message(user_id: str, text: str, modality: str = "voice", disable
     zero brand-graph detection). Unknown values coerce to "off". Patches the
     knowledge layer per-turn at the MCP layer — the live controller path is
     untouched.
+
+    NOTE for an on/off A/B: vary the transcript per arm. The controller caches
+    responses by transcript, so reusing one string short-circuits the pipeline on
+    the repeat call (select_knowledge never runs) and that turn reports
+    knowledge_fired=None / knowledge_count=None — a cache artifact, not a knowledge
+    signal.
     """
     try:
         slug = user_id
