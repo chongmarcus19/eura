@@ -661,6 +661,28 @@ def _explain_drop(entity: str) -> str:
     return "other"
 
 
+# A8(b) — leading words that mark a captured span as a sentence FRAGMENT, not a
+# trend name. "is there that's less still cool" captures "there that's less"; the
+# _PRONOUN_GUARD only blocks that/this/it/etc. right after "is", so a "there"-led
+# fragment slips through. Real trend names ("old money", "gorpcore", "blokecore")
+# never lead with these or contain an apostrophe-s clause.
+_FRAGMENT_LEAD_WORDS = frozenset(
+    {"there", "here", "that", "this", "it", "they", "them", "those", "these", "well", "so", "just"}
+)
+
+
+def _is_fragment_entity(entity: str) -> bool:
+    """True if the captured entity looks like a sentence fragment rather than a
+    trend name (leads with a filler/pronoun word, or carries an apostrophe-s
+    clause like "that's"/"it's" that no real trend name has)."""
+    toks = entity.lower().split()
+    if not toks:
+        return True
+    if toks[0] in _FRAGMENT_LEAD_WORDS:
+        return True
+    return any(("'s" in t or "’s" in t or "'re" in t) for t in toks)
+
+
 def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
     """Return (query_type, entity) if an entity/trend query is detected, else None.
 
@@ -719,10 +741,12 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
             m = pat.search(lower)
             if m:
                 entity = _clean_entity(m.group("e"))
-                # Guard against capturing a person/brand proper noun here.
+                # Guard against capturing a person/brand proper noun OR a sentence
+                # fragment ("there that's less") here.
                 if (
                     entity
                     and len(entity) <= 30
+                    and not _is_fragment_entity(entity)
                     and not _looks_like_known_brand(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)

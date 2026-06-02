@@ -823,3 +823,12 @@ def test_await_times_out_and_cancels(monkeypatch):
 
 def test_await_none_task_returns_none():
     assert asyncio.run(await_web_enrichment(None, time.monotonic())) is None
+
+
+def test_sentence_fragment_does_not_fire_as_trend():
+    # A8(b): "is there that's less still cool" captured "there that's less" — the
+    # _PRONOUN_GUARD blocks that/this/it after "is" but not "there", so the fragment
+    # slipped through and fired Tavily. The fragment guard rejects it; real (uncovered)
+    # trends still fire.
+    assert detect_enrichment_trigger("is there that's less still cool") is None
+    assert detect_enrichment_trigger("is blokecore still cool") == ("trend", "blokecore")
