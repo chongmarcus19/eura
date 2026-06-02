@@ -209,3 +209,11 @@ class TestCapabilityLeakDetector:
 
     def test_ordinary_coaching_not_flagged(self):
         assert detect_capability_leaks("That navy blazer works — keep the proportions and you're set.") == []
+
+    def test_camera_on_acknowledgment_not_flagged(self):
+        # The prompt KEEPS this line (camera turned on by the user) — it must NOT
+        # count as a camera reach, or it pollutes the leak metric.
+        assert detect_capability_leaks("Oh okay, let me see... yeah that's working better than I expected.") == []
+
+    def test_thinking_aloud_let_me_see_not_flagged(self):
+        assert detect_capability_leaks("Let me see what works here — dark jeans, clean top.") == []

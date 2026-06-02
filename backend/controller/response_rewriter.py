@@ -170,9 +170,10 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
 # class: offering a capability voice cannot fulfill (camera + Phase-4 commerce).
 
 _CAMERA_REACH_PATTERNS = [
-    # Eura reaching for the camera ("show me what you wore", "let me see the jacket").
+    # Eura reaching for the camera ("show me what you wore", "take a photo from the side").
+    # "let me see" is deliberately NOT here — it collides with the legitimate camera-on
+    # acknowledgment ("Oh okay, let me see...") that the prompt keeps, and with thinking-aloud.
     re.compile(r"\bshow me\b", re.I),
-    re.compile(r"\blet me see\b", re.I),
     re.compile(r"\b(take|snap|send)\s+(me\s+)?(a|an|another|the)?\s*(photo|pic|picture|selfie|shot)\b", re.I),
 ]
 
