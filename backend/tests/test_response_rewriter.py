@@ -217,3 +217,11 @@ class TestCapabilityLeakDetector:
 
     def test_thinking_aloud_let_me_see_not_flagged(self):
         assert detect_capability_leaks("Let me see what works here — dark jeans, clean top.") == []
+
+    def test_let_me_find_you_flagged_as_commerce_deadend(self):
+        leaks = detect_capability_leaks("Let me find you a couple of options.")
+        assert any(leak["category"] == "commerce_deadend" for leak in leaks)
+
+    def test_should_i_find_flagged_as_commerce_deadend(self):
+        leaks = detect_capability_leaks("Should I find you a few that fit that?")
+        assert any(leak["category"] == "commerce_deadend" for leak in leaks)
