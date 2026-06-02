@@ -646,6 +646,8 @@ def _explain_drop(entity: str) -> str:
             return "curated_covered"
         if _is_curated_trend(entity):
             return "curated_covered"
+        if _is_curated_celebrity(entity):
+            return "curated_covered"
         if _looks_like_common_fashion_word(entity):
             return "common_fashion_word"
         if _looks_like_common_english_phrase(entity):
@@ -692,6 +694,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                 if (
                     entity
                     and not _looks_like_known_brand(entity)
+                    and not _is_curated_celebrity(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
                     and not _looks_like_generic_phrase(entity)
@@ -743,6 +746,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                 if (
                     entity
                     and not _looks_like_known_brand(entity)
+                    and not _is_curated_celebrity(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
                     and not _looks_like_generic_phrase(entity)
@@ -1094,6 +1098,39 @@ def _is_curated_trend(entity: str) -> bool:
     except Exception:
         hit = False
     _CURATED_TREND_CACHE[e] = hit
+    return hit
+
+
+# 2026-06 (A8) — pre-trigger curated-coverage check for CELEBRITIES, the missing
+# third leg next to _looks_like_known_brand (brands) and _is_curated_trend
+# (trends). Without it a covered person (e.g. Jacob Elordi, ASAP Rocky) fired a
+# Tavily celebrity search that was then discarded at injection (~6-11s wasted).
+# Mirrors the injection-time predicate EXACTLY — a cultural_reference entry whose
+# rule/surfaces_when matches the entity via the same _entry_matches_entity that
+# has_entity_specific_entry uses — so fire-time and injection-time never diverge.
+# Cached; raises swallowed to safe-default False (the trigger must never crash).
+_CURATED_CELEBRITY_CACHE: dict[str, bool] = {}
+
+
+def _is_curated_celebrity(entity: str) -> bool:
+    if not entity or not isinstance(entity, str):
+        return False
+    e = entity.lower().strip()
+    if not e:
+        return False
+    cached = _CURATED_CELEBRITY_CACHE.get(e)
+    if cached is not None:
+        return cached
+    try:
+        from services.fashion.knowledge_store import get_entries
+
+        hit = any(
+            entry.get("domain") == "cultural_reference" and _entry_matches_entity(entry, entity)
+            for entry in get_entries()
+        )
+    except Exception:
+        hit = False
+    _CURATED_CELEBRITY_CACHE[e] = hit
     return hit
 
 
