@@ -131,12 +131,18 @@ def set_profile(
 
 
 @mcp.tool()
-async def send_message(user_id: str, text: str, modality: str = "voice") -> dict:
+async def send_message(user_id: str, text: str, modality: str = "voice", disable_knowledge: str = "off") -> dict:
     """Send a turn through the real MiraController and return response + diagnostics.
 
     Diagnostics are reconstructed read-only (no controller edits):
-    response, latency_ms, intent, knowledge_count, and a state_diff (FSM + known_facts).
-    `knowledge_fired` (per-entry list) is not surfaced in V0 — only the count.
+    response, latency_ms, intent, knowledge_count, knowledge_fired, and a
+    state_diff (FSM + known_facts).
+
+    disable_knowledge (B1 on/off diff): "off" (default), "selector" (zero the
+    knowledge selector + celebrity-framework floor), or "selector+brand" (also
+    zero brand-graph detection). Unknown values coerce to "off". Patches the
+    knowledge layer per-turn at the MCP layer — the live controller path is
+    untouched.
     """
     try:
         slug = user_id
@@ -149,22 +155,30 @@ async def send_message(user_id: str, text: str, modality: str = "voice") -> dict
     user_uuid = slug_to_uuid(user_id)
     from services.memory.session_memory import load_tier1_memory
 
+    # B1 knowledge on/off toggle — coerce unknown values to "off".
+    mode = disable_knowledge if disable_knowledge in ("off", "selector", "selector+brand") else "off"
+
     # The coaching turn can print to stdout; keep it off the MCP protocol stream.
     with contextlib.redirect_stdout(sys.stderr):
         controller = _send_pool().get(user_uuid, modality)
-        diagnostics.install_knowledge_capture()
         diagnostics.reset_enrichment_routing()
         before_mem = await load_tier1_memory(user_uuid, _db)
         before_fsm = diagnostics.fsm_state(controller)
 
         t0 = time.monotonic()
-        result = await controller.process_user_request(text, return_full_result=True)
+        # Nested per-turn cms: disable OUTER, capture INNER, so capture wraps the
+        # disable-stub on a disabled turn (knowledge_fired == []) and both fully
+        # revert before the next turn. Read cap.fired here — do NOT reintroduce a
+        # drain-style take_*; it would read [] after the wrapper is removed.
+        with diagnostics.knowledge_disabled(mode):
+            with diagnostics.knowledge_capture() as cap:
+                result = await controller.process_user_request(text, return_full_result=True)
+            knowledge_fired = cap.fired
         latency_ms = round((time.monotonic() - t0) * 1000)
 
         after_mem = await load_tier1_memory(user_uuid, _db)
         after_fsm = diagnostics.fsm_state(controller)
         metrics = diagnostics.pipeline_metrics(controller)
-        knowledge_fired = diagnostics.take_knowledge_fired()
         enrichment = diagnostics.enrichment_routing()
 
     response = result.get("response") if isinstance(result, dict) else result
@@ -177,6 +191,12 @@ async def send_message(user_id: str, text: str, modality: str = "voice") -> dict
         "intent": metrics.get("intent"),
         "knowledge_count": metrics.get("knowledge_count"),
         "knowledge_fired": knowledge_fired,
+        "disable_knowledge": mode,
+        "knowledge_layers_active": {
+            "selector": mode == "off",
+            "celebrity_floor": mode == "off",
+            "brand_graph": mode != "selector+brand",
+        },
         "enrichment_available": metrics.get("enrichment_available"),
         "enrichment_injected": metrics.get("enrichment_injected"),
         "enrichment_drop_reason": enrichment.get("drop_reason"),
