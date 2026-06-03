@@ -235,6 +235,22 @@ class TestCoachingPrompt:
         prompt = build_coaching_prompt(self._make_context(camera_active=True))
         assert "Camera on" in prompt
 
+    def test_bad_day_reframe_stands_with_user_not_perception_dispute(self):
+        # The bad-day reframe must reattribute/bypass and STAND WITH the user — never
+        # dispute their perception. "the mirror's lying" was the banned dismissive
+        # move (same as "that's a feeling not a fact"); guard against it creeping back
+        # in as positive guidance, and lock in that the reattribute/bypass move is
+        # what's taught instead.
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        prompt = build_coaching_prompt(self._make_context(transcript="nothing looks good on me today")).lower()
+        # perception-dispute phrasing must NOT appear as positive guidance
+        assert "mirror's lying" not in prompt
+        assert "lying to you" not in prompt
+        # the replacement move IS taught
+        assert "stand with them" in prompt
+        assert "reattribute" in prompt
+
     def test_wardrobe_injected(self):
         from prompts.eura_coaching_system import build_coaching_prompt
 

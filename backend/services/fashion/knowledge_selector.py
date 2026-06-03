@@ -74,11 +74,20 @@ def select_knowledge(
     descending so the top-3 most relevant survive — the cut removes the
     weakest matches.
 
-    `min_score`: floor that filters out incidental single-token matches.
-    Calibrated against current corpus: noise queries ("hey what's up",
-    weather) peak around 0.10; legitimate queries top out at 0.13–0.29.
-    Default 0.08 sits just below the noise band so weak-but-real hits survive.
-    Pass 0.0 to disable.
+    `min_score`: floor that drops zero / near-zero matches.
+
+    STALE-BANDS WARNING (corrected 2026-06): earlier docs here claimed noise
+    peaks ~0.10 and legit tops 0.13-0.29, with 0.08 "just below the noise band."
+    That is no longer true — it predates Round 12's switch to a sqrt(len(keywords))
+    keyword denominator (see the keyword-score block in `_score_entry`), which
+    roughly doubled live scores. Measured against the current corpus, FIRING
+    entries score ~0.25-0.87, and topical noise (e.g. a celebrity-decode entry on
+    a budget turn) frequently scores ABOVE a genuinely-relevant entry on its own
+    turn. So `min_score` does NOT cleanly separate noise from signal: raising it
+    suppresses real hits before it removes noise (verified empirically against the
+    Round-2 transcripts). Keep it only as a floor on incidental matches. The real
+    precision levers are topical anchoring (entity / occasion / domain-to-intent
+    match) and keyword distinctiveness — not this scalar. Default 0.08; 0.0 disables.
 
     Never raises. The caller (`build_coaching_prompt`) wraps this in try/except
     anyway, but the function itself is defensive.

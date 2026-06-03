@@ -210,3 +210,65 @@ def detect_capability_leaks(response: str) -> list[dict]:
     except Exception:
         return leaks
     return leaks
+
+
+# ---------------------------------------------------------------------------
+# A4 — density overage detection (detection-only, mirrors the capability-leak
+# detector above). Round 2 (tool-measured) found substantive turns — knowledge /
+# prescription / probe — running 63-80w against a ≤40w knowledge / ≤30w coaching
+# target, while relational turns held at 9-21w. We MEASURE the overage here rather
+# than enforce a cap, because both enforcement levers fail the "don't mangle voice"
+# bar (verified empirically against the Round-2 transcripts):
+#   - an intent-aware token ceiling truncates the RICH knowledge turns mid-generation
+#     (Rocky / brown-navy hit max_tokens at 47-57w, still over cap) — the moderate
+#     turns self-limit cleanly but the rich ones get cut, and the cut is unreliable;
+#   - a deterministic rephrase risks amputating the A1 probe or the decisive close,
+#     which are frequently the last sentence.
+# So this logs the overage as production telemetry to size the problem (the MCP test
+# harness measures density straight off the returned response; nothing consumes this
+# log yet — it's for real-usage visibility). Enforcement waits on a safe rephrase —
+# same instrument-before-optimize posture as the capability-leak detector. Relational
+# / weather / camera-narration
+# intents are intentionally absent (different length budgets); capping them would
+# starve the turns that already pass.
+_SUBSTANTIVE_INTENTS = frozenset(
+    {
+        "fashion_question",
+        "suggest_improvements",
+        "find_complementary",
+        "celebrity_style",
+        "venue_dress_code",
+        "accessory_question",
+        "scent_question",
+        "grooming_question",
+        "check_compatibility",
+    }
+)
+# The lenient (knowledge) line. Coaching/prescription target is tighter (≤30w); 40
+# flags only clear overages so the metric stays signal-heavy rather than noisy.
+_SUBSTANTIVE_WORD_CAP = 40
+
+
+def detect_density_overage(response: str, intent: str | None) -> dict | None:
+    """Flag a substantive (knowledge/prescription/probe) turn that runs past the
+    word cap. Detection-only — returns the overage dict and logs it, never mutates
+    the response. Relational intents (chat / greeting / emotional / clarification),
+    weather, and camera-narration are exempt: Round 2 had relational turns at 9-21w
+    already, and capping them would starve the turns that pass. Returns None when
+    in-cap, non-substantive, or empty. Pure read; never raises into the caller."""
+    if not response or not isinstance(response, str) or intent not in _SUBSTANTIVE_INTENTS:
+        return None
+    try:
+        words = len(response.split())
+        if words <= _SUBSTANTIVE_WORD_CAP:
+            return None
+        overage = {
+            "intent": intent,
+            "words": words,
+            "cap": _SUBSTANTIVE_WORD_CAP,
+            "over_by": words - _SUBSTANTIVE_WORD_CAP,
+        }
+        logger.warning("[DENSITY_OVERAGE] %s", overage)
+        return overage
+    except Exception:
+        return None

@@ -153,6 +153,16 @@ ROUND_12_CANONICAL_LIFT_CASES: list[tuple[str, str, str]] = [
         "underwear_tuck_friction_separation_mechanism",
         "Round 10b control: canonical at rank 1 under all scorers (regression canary)",
     ),
+    (
+        "i wanna upgrade my style but i dont have much money like 40 dollars",
+        "budget_upgrade_triage_weakest_link_then_fabric_first_thrift",
+        "C1/C2 gap-fill: budget $40 turn lands the triage entry in top-3 (was 0 relevant pre-authoring)",
+    ),
+    (
+        "where do I even get a decent tee for that cheap",
+        "basics_foundation_first_spend_where_it_shows",
+        "C1/C2 gap-fill: cheap-basics turn lands the foundation entry in top-3",
+    ),
 ]
 
 
