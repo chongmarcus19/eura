@@ -224,9 +224,11 @@ def detect_capability_leaks(response: str) -> list[dict]:
 #     turns self-limit cleanly but the rich ones get cut, and the cut is unreliable;
 #   - a deterministic rephrase risks amputating the A1 probe or the decisive close,
 #     which are frequently the last sentence.
-# So this logs the overage to size the problem in production (the harness reads the
-# same log); enforcement waits on a safe rephrase — same instrument-before-optimize
-# posture as the capability-leak detector. Relational / weather / camera-narration
+# So this logs the overage as production telemetry to size the problem (the MCP test
+# harness measures density straight off the returned response; nothing consumes this
+# log yet — it's for real-usage visibility). Enforcement waits on a safe rephrase —
+# same instrument-before-optimize posture as the capability-leak detector. Relational
+# / weather / camera-narration
 # intents are intentionally absent (different length budgets); capping them would
 # starve the turns that already pass.
 _SUBSTANTIVE_INTENTS = frozenset(
