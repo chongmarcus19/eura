@@ -36,7 +36,7 @@ from controller.intent_classifier import classify_intents
 # F401 silenced explicitly rather than removed (per task constraint: "Don't
 # delete response_combiner.py — just sever the call path").
 from controller.response_combiner import combine_responses  # noqa: F401
-from controller.response_rewriter import rewrite_assertive_conversational
+from controller.response_rewriter import detect_density_overage, rewrite_assertive_conversational
 from controller.response_formatter import format_error_response
 from controller.fsm_session import EuraState, FSMSession
 from controller.intent_to_state import INTENT_STATE_MAP
@@ -764,6 +764,14 @@ class MiraController(
                     final_response,
                     (self._tier1_memory or {}).get("wardrobe_knowledge", []),
                 )
+
+                # 3c. A4 density measurement (detection-only). Substantive turns
+                # (knowledge/prescription/probe) ran 63-80w in Round 2 against a ≤40w
+                # target while relational turns held. Log the overage to size it in
+                # production; we don't truncate (an intent-aware token ceiling cuts the
+                # rich knowledge turns mid-sentence — verified) or rephrase (risks
+                # amputating the probe/close). Enforcement waits on a safe rephrase.
+                detect_density_overage(final_response, _primary_intent)
 
                 # 4. Update conversation history
                 intent_names = [i["intent"] for i in intents]

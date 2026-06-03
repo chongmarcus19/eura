@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from controller.response_rewriter import (
     detect_capability_leaks,
+    detect_density_overage,
     rewrite_assertive_conversational,
 )
 
@@ -235,3 +236,60 @@ class TestCapabilityLeakDetector:
     def test_look_for_with_non_item_object_not_flagged(self):
         # Object-gated so coaching phrasing ("look for the cut") isn't a false positive.
         assert detect_capability_leaks("I'll look for the cut that flatters you most.") == []
+
+
+class TestDensityOverageDetector:
+    """A4 detection-only — flags substantive (knowledge/prescription/probe) turns
+    over the word cap; must NOT flag relational, weather, or camera-narration turns,
+    or in-cap turns. Detection only — never mutates the response. The token-ceiling
+    enforcement lever was rejected in verification (it truncates the rich knowledge
+    turns mid-generation), so this measures the overage instead."""
+
+    @staticmethod
+    def _words(n: int) -> str:
+        return " ".join(["word"] * n)
+
+    def test_substantive_over_cap_flagged_with_math(self):
+        over = detect_density_overage(self._words(60), "fashion_question")
+        assert over is not None
+        assert over["words"] == 60
+        assert over["cap"] == 40
+        assert over["over_by"] == 20
+        assert over["intent"] == "fashion_question"
+
+    def test_celebrity_style_over_cap_flagged(self):
+        # The Rocky offender's intent — the hardest one to bind.
+        assert detect_density_overage(self._words(70), "celebrity_style") is not None
+
+    def test_prescription_over_cap_flagged(self):
+        assert detect_density_overage(self._words(55), "suggest_improvements") is not None
+
+    def test_substantive_in_cap_not_flagged(self):
+        assert detect_density_overage(self._words(30), "fashion_question") is None
+
+    def test_exactly_at_cap_not_flagged(self):
+        # 40 == cap is in-bounds; only strictly over flags.
+        assert detect_density_overage(self._words(40), "fashion_question") is None
+
+    def test_one_over_cap_flagged(self):
+        over = detect_density_overage(self._words(41), "venue_dress_code")
+        assert over is not None and over["over_by"] == 1
+
+    def test_relational_over_cap_exempt(self):
+        # Long relational turns are NOT flagged — capping them would starve the
+        # turns that already pass (Round 2 had them at 9-21w).
+        for intent in ("general_chat", "small_talk", "greeting", "emotional", "clarification_response"):
+            assert detect_density_overage(self._words(80), intent) is None
+
+    def test_camera_narration_and_weather_exempt(self):
+        # Camera narration (rate/analyze) and weather have different length budgets.
+        for intent in ("rate_outfit", "analyze_outfit", "weather_check"):
+            assert detect_density_overage(self._words(80), intent) is None
+
+    def test_empty_or_none_response_not_flagged(self):
+        assert detect_density_overage("", "fashion_question") is None
+        assert detect_density_overage(None, "fashion_question") is None
+
+    def test_unknown_or_none_intent_not_flagged(self):
+        assert detect_density_overage(self._words(80), None) is None
+        assert detect_density_overage(self._words(80), "some_future_intent") is None
