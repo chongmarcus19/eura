@@ -96,6 +96,95 @@ def enrichment_routing() -> dict:
         return {}
 
 
+# --------------------------------------------------------------------------- #
+# Assembled-prompt capture (Round 4 Step 0 / 2a)                               #
+# --------------------------------------------------------------------------- #
+# Reads controller.eura_persona.LAST_PROMPT_CAPTURE — set on the coaching path of
+# get_system_prompt() and read here within the same (serial) send_message turn,
+# mirroring the LAST_ENRICHMENT_METRICS lifecycle. Pure substring detection on the
+# fully assembled prompt; no controller edits, no behavior touched.
+
+_PRIOR_SESSION_MARKER = "Recent sessions (most recent first):"  # eura_coaching_system.py:1081
+_EPISODIC_MARKER = "Episodic recall (Tier 2):"  # eura_coaching_system.py:1083
+_INSESSION_MARKER = "RECENT CONVERSATION (this session, oldest first"  # eura_persona.py:211
+_SESSION_CONTEXT_MARKER = "SESSION CONTEXT"  # excerpt fallback anchor
+_EXCERPT_WINDOW = 700  # per-window cap; two windows stay under the 1500 total
+
+
+def reset_prompt_capture() -> None:
+    """Clear last-turn assembled-prompt capture before a turn, so a stale prompt
+    can't be misread if this turn never reaches the coaching path (mirrors
+    reset_enrichment_routing)."""
+    try:
+        import controller.eura_persona as ep
+
+        ep.LAST_PROMPT_CAPTURE = None
+    except Exception:
+        pass
+
+
+def _excerpt_window(prompt: str, marker: str, size: int = _EXCERPT_WINDOW) -> str | None:
+    """A ≤size-char window anchored on `marker`, or None if the marker is absent.
+    Ellipsis-suffixed when it runs past `size`."""
+    idx = prompt.find(marker)
+    if idx == -1:
+        return None
+    window = prompt[idx : idx + size]
+    if idx + size < len(prompt):
+        window += "…"
+    return window
+
+
+def prompt_snapshot() -> dict:
+    """Read-only snapshot of the last assembled coaching prompt (Step 0).
+
+    `prompt_captured` is the sentinel: False means the coaching path never ran this
+    turn, so the other fields are 'not applicable', not 'absent'. The presence bools
+    substring-match section headers in the assembled prompt; `prompt_memory_excerpt`
+    is the human backstop — two ~700-char windows (prior-session + in-session) so it
+    covers BOTH memory blocks even when the prior-session block is missing.
+
+    NOTE: the Tier-2 (`Episodic recall`) line renders even when empty, so
+    `prompt_has_episodic_recall` detects the HEADER only — read the excerpt for
+    content-present."""
+    default = {
+        "prompt_captured": False,
+        "prompt_has_prior_session": False,
+        "prompt_has_episodic_recall": False,
+        "prompt_has_insession_history": False,
+        "prompt_memory_excerpt": None,
+    }
+    try:
+        import controller.eura_persona as ep
+
+        cap = ep.LAST_PROMPT_CAPTURE
+        if not isinstance(cap, dict):
+            return default
+        prompt = cap.get("prompt") or ""
+
+        prior_win = _excerpt_window(prompt, _PRIOR_SESSION_MARKER) or _excerpt_window(prompt, _SESSION_CONTEXT_MARKER)
+        insession_win = _excerpt_window(prompt, _INSESSION_MARKER)
+        windows = [w for w in (prior_win, insession_win) if w]
+        if windows:
+            excerpt = "\n…\n".join(windows)
+        elif len(prompt) > _EXCERPT_WINDOW:
+            excerpt = prompt[:_EXCERPT_WINDOW] + "…"
+        else:
+            excerpt = prompt
+        if len(excerpt) > 1500:  # defense-in-depth; two windows already stay under
+            excerpt = excerpt[:1500] + "…"
+
+        return {
+            "prompt_captured": True,
+            "prompt_has_prior_session": _PRIOR_SESSION_MARKER in prompt,
+            "prompt_has_episodic_recall": _EPISODIC_MARKER in prompt,
+            "prompt_has_insession_history": _INSESSION_MARKER in prompt,
+            "prompt_memory_excerpt": excerpt or None,
+        }
+    except Exception:
+        return default
+
+
 def known_facts_diff(before: dict | None, after: dict | None) -> dict:
     """Keys whose value changed in users.known_facts across the turn."""
     before = (before or {}).get("known_facts") or {}

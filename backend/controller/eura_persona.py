@@ -13,6 +13,16 @@ from controller.response_rewriter import _SUBSTANTIVE_INTENTS
 EURA_NAME = "Eura"
 
 # ---------------------------------------------------------------------------
+# Diagnostic capture (read-only instrumentation — Round 4 Step 0 / 2a)
+# ---------------------------------------------------------------------------
+# Process-wide capture of the last assembled coaching prompt, mirroring
+# web_enrichment.LAST_ENRICHMENT_METRICS. Written by get_system_prompt() on the
+# coaching path and read by eura_mcp.diagnostics.prompt_snapshot() synchronously
+# within the same send_message turn (stdio MCP is serial). Pure diagnostics —
+# nothing in the live path reads it; the harness is the only consumer.
+LAST_PROMPT_CAPTURE: dict | None = None
+
+# ---------------------------------------------------------------------------
 # Character Bible
 # ---------------------------------------------------------------------------
 
@@ -277,6 +287,14 @@ def get_system_prompt(
                 f"has_fashion_knowledge={'RELEVANT STYLING KNOWLEDGE' in prompt} | "
                 f"has_sourced_context={'SOURCED CONTEXT' in prompt}"
             )
+        except Exception:
+            pass  # instrumentation must never break prompt assembly
+        # 2026-06-04: Round 4 Step 0 — inert capture of the fully assembled prompt
+        # (incl. every appended directive) for the eura-profile-injection harness.
+        # Coaching path only; read-only; wrapped so it can never break assembly.
+        try:
+            global LAST_PROMPT_CAPTURE
+            LAST_PROMPT_CAPTURE = {"prompt": prompt}
         except Exception:
             pass  # instrumentation must never break prompt assembly
         return prompt
