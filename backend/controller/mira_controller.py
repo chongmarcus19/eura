@@ -138,6 +138,21 @@ _FASHION_PRIORITY_INTENTS = frozenset(
 )
 
 
+def _history_has_substantive_intent(history) -> bool:
+    """True if any turn in `history` carried a substantive (knowledge/coaching)
+    intent — the A4 brevity-tier signal. Pure function so it's unit-testable
+    without a live controller. `history` entries are the conversation_history
+    dicts ({"intents": [...], ...}); tolerates None / missing keys.
+
+    Note: conversation_history is capped at the last ~5 turns (add_to_history),
+    so the lookback is windowed — a substantive turn that rolled off the window
+    reads as absent, and the next substantive turn would get the roomy (first)
+    cap. That's a graceful degradation (occasionally roomy instead of tight),
+    not a correctness break.
+    """
+    return any(any(i in _SUBSTANTIVE_INTENTS for i in (ex.get("intents") or [])) for ex in (history or []))
+
+
 class MiraController(
     TasteContextMixin,
     ImageProcessingMixin,
@@ -1291,10 +1306,7 @@ class MiraController(
         # combines this with _primary_intent to give the FIRST substantive turn the
         # roomy length cap and every later substantive turn the tight cap. The
         # "substantive" set is shared with the A4 density detector (one definition).
-        _history = getattr(self.state, "conversation_history", None) or []
-        _prior_substantive_turn = any(
-            any(i in _SUBSTANTIVE_INTENTS for i in (ex.get("intents") or [])) for ex in _history
-        )
+        _prior_substantive_turn = _history_has_substantive_intent(getattr(self.state, "conversation_history", None))
         return {
             "camera_active": self.camera_active,
             "occasion": self.fsm.occasion if self.fsm else None,
