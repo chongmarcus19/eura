@@ -588,6 +588,32 @@ class TestConversationalEntryRegex:
 
         assert not _OWNERSHIP_PATTERN.search("what should I wear?")
 
+    def test_voice_phrasing_match(self):
+        # L1 fix: natural voice ownership phrasing the old pattern dropped.
+        from services.memory.conversational_entry_service import _OWNERSHIP_PATTERN
+
+        # The failing harness transcript: acquisition verb "picked up" + compound
+        # noun "overcoat" (old pattern wanted an ownership token + bare \bcoat\b).
+        assert _OWNERSHIP_PATTERN.search(
+            "i picked up a navy wool overcoat last week and i'm honestly obsessed with it, wearing it constantly"
+        )
+        assert _OWNERSHIP_PATTERN.search("i just copped a leather jacket")
+        assert _OWNERSHIP_PATTERN.search("been living in my flannel lately")
+        # Compound-noun suffix matching + neck compounds.
+        assert _OWNERSHIP_PATTERN.search("i grabbed a sweatshirt")
+        assert _OWNERSHIP_PATTERN.search("my turtleneck")
+
+    def test_no_match_on_buy_intent_or_dislike(self):
+        # Over-capture guard: a wear/ownership signal is still required, so
+        # buy-intent and dislikes stay OUT of the wardrobe-extraction path.
+        from services.memory.conversational_entry_service import _OWNERSHIP_PATTERN
+
+        assert not _OWNERSHIP_PATTERN.search("what goes with olive green")
+        # Intent to buy, not ownership — must not pre-filter-pass.
+        assert not _OWNERSHIP_PATTERN.search("should i buy a peacoat")
+        # A dislike belongs to the L2b taste path, not wardrobe extraction.
+        assert not _OWNERSHIP_PATTERN.search("i hate skinny jeans")
+
 
 # ---------------------------------------------------------------------------
 # _build_coaching_context Output Shape
