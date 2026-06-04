@@ -316,6 +316,15 @@ async def inspect_profile_async(db, pool, slug: str) -> dict:
         "wardrobe_knowledge": jsonable(tier1.get("wardrobe_knowledge")),
         "recent_sessions": jsonable(tier1.get("recent_sessions")),
         "dislikes_constraints": jsonable(style.get("dislikes_constraints")),
+        # A taste write can land in EITHER field: coaching reads dislikes_constraints
+        # for avoids, but a silhouette-phrased preference (or a mis-routed dislike)
+        # lands in style_preferences.silhouette_preferences. Surface both so the
+        # harness can assert the write regardless of which field caught it.
+        # style_dna_item_count distinguishes "no user_style_dna row" (None) from
+        # "row exists but fields empty" — the ambiguity that blinded the L2b reverify.
+        "silhouette_preferences": jsonable((style.get("style_preferences") or {}).get("silhouette_preferences")),
+        "style_preferences": jsonable(style.get("style_preferences")),
+        "style_dna_item_count": style.get("item_count"),
         "fsm_state": fsm,
         "active_modalities": pool.active_modalities(user_uuid),
         "lifecycle_state (inert, not read by coaching)": _read_inert_state(user_uuid),
@@ -336,5 +345,9 @@ def inspect_profile(db, pool, slug: str) -> dict:
         "taste_identity": jsonable((user or {}).get("taste_identity")),
         "known_facts": jsonable((user or {}).get("known_facts")),
         "dislikes_constraints": jsonable(style.get("dislikes_constraints")),
+        # Mirror inspect_profile_async: a taste write can land in either field.
+        "silhouette_preferences": jsonable((style.get("style_preferences") or {}).get("silhouette_preferences")),
+        "style_preferences": jsonable(style.get("style_preferences")),
+        "style_dna_item_count": style.get("item_count"),
         "lifecycle_state (inert, not read by coaching)": _read_inert_state(user_uuid),
     }
