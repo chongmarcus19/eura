@@ -15,6 +15,25 @@ from utils.prompt_guard import sanitize_for_prompt
 
 logger = logging.getLogger(__name__)
 
+# --- Inert L2b diagnostic (read-only) -------------------------------------- #
+# Localizes the in-session dislikes-extraction fault: per qualifying turn, records
+# which branch _extract_signals_and_memories took (history<2 / intent-filter /
+# debounce%3 / proceeded), the classified intents, the debounce counter, and — when
+# extraction runs — the RAW taste_signals/dislikes_constraints the model emitted.
+# Mirrors the LAST_PROMPT_CAPTURE discipline: nothing in the live path reads this;
+# the scripted L2b harness is the only consumer. Must never affect behavior.
+LAST_EXTRACTION_TRACE: dict | None = None
+
+
+def _record_extraction_trace(**fields) -> None:
+    """Inert. Stash the latest extraction-branch trace; never raises."""
+    try:
+        global LAST_EXTRACTION_TRACE
+        LAST_EXTRACTION_TRACE = dict(fields)
+        logger.debug(f"[L2B_TRACE] {fields}")
+    except Exception:
+        pass  # diagnostics must never break the extraction path
+
 
 class TasteContextMixin:
     """Mixin providing taste ledger methods for MiraController."""
@@ -160,16 +179,19 @@ class TasteContextMixin:
         """
         try:
             if len(self.state.conversation_history) < 2:
+                _record_extraction_trace(branch="history<2", intents=intents, counter=self._extraction_turn_counter)
                 return
 
             # Skip for non-style intents
             non_style_intents = {"general_chat", "unclear", "small_talk"}
             if all(i in non_style_intents for i in intents):
+                _record_extraction_trace(branch="intent-filter", intents=intents, counter=self._extraction_turn_counter)
                 return
 
             # Unified debounce: every 3 style-relevant turns
             self._extraction_turn_counter += 1
             if self._extraction_turn_counter % 3 != 0:
+                _record_extraction_trace(branch="debounce%3", intents=intents, counter=self._extraction_turn_counter)
                 return
 
             recent_history = self.state.conversation_history[-3:]
@@ -224,10 +246,25 @@ class TasteContextMixin:
             )
 
             if not isinstance(result, dict):
+                _record_extraction_trace(
+                    branch="proceeded-bad-result",
+                    intents=intents,
+                    counter=self._extraction_turn_counter,
+                    raw=str(result)[:200],
+                )
                 return
 
             # --- Process taste signals ---
             taste = result.get("taste_signals", {})
+            # Inert trace: raw model output BEFORE post-filtering, so we can see
+            # whether the extraction prompt emitted dislikes_constraints at all.
+            _record_extraction_trace(
+                branch="proceeded",
+                intents=intents,
+                counter=self._extraction_turn_counter,
+                raw_taste_signals=taste,
+                raw_dislikes=(taste.get("dislikes_constraints") if isinstance(taste, dict) else None),
+            )
             if isinstance(taste, dict):
                 taste = {k: v for k, v in taste.items() if v}
 
