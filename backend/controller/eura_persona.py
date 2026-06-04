@@ -8,6 +8,8 @@ Task 2.1 scope: identity, tone, teaching, uncertainty.
 User context formatting is NOT owned here — deferred to Taste Ledger (task 2.6).
 """
 
+from controller.response_rewriter import _SUBSTANTIVE_INTENTS
+
 EURA_NAME = "Eura"
 
 # ---------------------------------------------------------------------------
@@ -122,6 +124,34 @@ _BLOCK_MAP = {
 
 
 # ---------------------------------------------------------------------------
+# A4 brevity directive (generation-side length control)
+# ---------------------------------------------------------------------------
+# Appended LAST in get_system_prompt so it lands in the volatile prompt tail —
+# recency = obedience. The buried length rule inside eura_coaching_system.py is
+# ignored by Haiku; the same instruction read last is obeyed (validated: carhartt
+# 162w -> ~32w, overage 94% -> 5%). Pure length: NO content anchor (anchors make
+# the model confabulate brands on corpus-gap turns) and NO protective qualifiers
+# (they measurably worsen obedience). Voice only — text mode has its own density
+# rule above; non-substantive voice turns are already short.
+_BREVITY_TIGHT = "RESPONSE LENGTH (this turn, strict): 1-2 sentences, 35 words maximum."
+_BREVITY_ROOMY = "RESPONSE LENGTH (this turn, strict): 2-3 sentences, 65 words maximum."
+
+
+def _brevity_directive(intent: str | None, modality: str, prior_substantive: bool = True) -> str:
+    """Per-turn length cap for substantive voice turns, or '' when it doesn't apply
+    (text mode owns its own density rule; non-substantive voice turns self-limit).
+
+    The FIRST substantive turn of the session gets the roomy cap — room for the
+    corpus's named specifics, which a tight cap drops (correctness audit). Every
+    later substantive turn gets the tight cap. prior_substantive defaults True
+    (tight) so a missing signal never over-grants the roomy cap.
+    """
+    if modality != "voice" or intent not in _SUBSTANTIVE_INTENTS:
+        return ""
+    return _BREVITY_TIGHT if prior_substantive else _BREVITY_ROOMY
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -202,6 +232,17 @@ def get_system_prompt(
             'Don\'t say: "Okay so gorpcore is..." '
             'Do say: "Gorpcore shifted..."'
         )
+        # 2026-06-03: A4 brevity directive — appended last (volatile tail), voice
+        # substantive turns only. See _brevity_directive. Uses the reliable
+        # _primary_intent from coaching_context (the handler arg mislabels
+        # celebrity_style/venue as "general_chat").
+        _brevity = _brevity_directive(
+            (coaching_context or {}).get("_primary_intent"),
+            modality,
+            (coaching_context or {}).get("_prior_substantive_turn", True),
+        )
+        if _brevity:
+            prompt = f"{prompt}\n\n---\n\n{_brevity}"
         # 2026-05-26: [PIPELINE] Stage 6 — prompt assembly. Section inclusion is
         # decided inside build_coaching_prompt (read-only); detect it by scanning
         # the built string for the section headers (substring check, no extra work).

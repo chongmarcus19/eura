@@ -246,6 +246,10 @@ _SUBSTANTIVE_INTENTS = frozenset(
 )
 # The lenient (knowledge) line. Coaching/prescription target is tighter (≤30w); 40
 # flags only clear overages so the metric stays signal-heavy rather than noisy.
+# 2026-06-03: since the A4 brevity directive (eura_persona) intentionally allows the
+# FIRST substantive voice turn ~65w (room for named specifics), this detector now
+# logs [DENSITY_OVERAGE] on those by-design turns. That's expected telemetry, not a
+# regression — read overage trends as "post-brevity floor," not "cap unmet."
 _SUBSTANTIVE_WORD_CAP = 40
 
 

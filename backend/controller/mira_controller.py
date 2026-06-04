@@ -36,7 +36,11 @@ from controller.intent_classifier import classify_intents
 # F401 silenced explicitly rather than removed (per task constraint: "Don't
 # delete response_combiner.py — just sever the call path").
 from controller.response_combiner import combine_responses  # noqa: F401
-from controller.response_rewriter import detect_density_overage, rewrite_assertive_conversational
+from controller.response_rewriter import (
+    _SUBSTANTIVE_INTENTS,
+    detect_density_overage,
+    rewrite_assertive_conversational,
+)
 from controller.response_formatter import format_error_response
 from controller.fsm_session import EuraState, FSMSession
 from controller.intent_to_state import INTENT_STATE_MAP
@@ -132,6 +136,21 @@ _FASHION_PRIORITY_INTENTS = frozenset(
         "weather_check",
     }
 )
+
+
+def _history_has_substantive_intent(history) -> bool:
+    """True if any turn in `history` carried a substantive (knowledge/coaching)
+    intent — the A4 brevity-tier signal. Pure function so it's unit-testable
+    without a live controller. `history` entries are the conversation_history
+    dicts ({"intents": [...], ...}); tolerates None / missing keys.
+
+    Note: conversation_history is capped at the last ~5 turns (add_to_history),
+    so the lookback is windowed — a substantive turn that rolled off the window
+    reads as absent, and the next substantive turn would get the roomy (first)
+    cap. That's a graceful degradation (occasionally roomy instead of tight),
+    not a correctness break.
+    """
+    return any(any(i in _SUBSTANTIVE_INTENTS for i in (ex.get("intents") or [])) for ex in (history or []))
 
 
 class MiraController(
@@ -1280,6 +1299,14 @@ class MiraController(
             if isinstance(_m, dict):
                 _m["enrichment_available"] = self._sourced_context is not None
 
+        # 2026-06-03: brevity-tier signal. Has a SUBSTANTIVE (knowledge/coaching)
+        # turn already happened this session? Computed from PRIOR turns only —
+        # add_to_history runs after prompt-build (process_user_request step 4),
+        # so the current turn is NOT yet in conversation_history here. eura_persona
+        # combines this with _primary_intent to give the FIRST substantive turn the
+        # roomy length cap and every later substantive turn the tight cap. The
+        # "substantive" set is shared with the A4 density detector (one definition).
+        _prior_substantive_turn = _history_has_substantive_intent(getattr(self.state, "conversation_history", None))
         return {
             "camera_active": self.camera_active,
             "occasion": self.fsm.occasion if self.fsm else None,
@@ -1353,6 +1380,9 @@ class MiraController(
             # keeps the change scoped to the gate and leaves coaching_moment
             # derivation exactly as before.
             "_primary_intent": (getattr(self, "_pipeline_metrics", {}) or {}).get("intent"),
+            # 2026-06-03: True if a substantive turn already happened this session
+            # (prior turns only). eura_persona uses it for first-vs-later brevity tier.
+            "_prior_substantive_turn": _prior_substantive_turn,
         }
 
     # ============================================
