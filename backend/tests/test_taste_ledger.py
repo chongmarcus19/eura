@@ -1583,3 +1583,21 @@ class TestDislikeOverrideGateIntegration:
         asyncio.run(ctrl._extract_signals_and_memories("i hate skinny jeans", "noted", ["small_talk"]))
         assert ctrl.llm_client.analyze_with_text_async.await_count == 0  # 0->1, 1%3!=0 -> debounce skip
         assert ctrl._extraction_turn_counter == 1  # but the counter advanced
+
+    def test_extraction_prompt_routes_negated_silhouette_to_dislikes(self):
+        # Deterministic guard (no live LLM): the routing instruction + anchored
+        # examples must reach the model, so a negated silhouette ("never wear slim")
+        # is filed under dislikes_constraints, not silhouette_preferences. Live
+        # behavioral routing is covered by the L2b trace harness.
+        ctrl = self._make_extraction_controller(
+            history=[("hi", "hey", ["fashion_question"]), ("what about pants", "sure", ["fashion_question"])],
+            counter=2,
+        )
+        asyncio.run(ctrl._extract_signals_and_memories("what about pants", "sure", ["fashion_question"]))
+        prompt = ctrl.llm_client.analyze_with_text_async.call_args.kwargs["prompt"]
+        # The routing rule and its disambiguating examples are present.
+        assert "NEGATION ROUTES TO DISLIKES" in prompt
+        assert '"i never wear slim or skinny" -> dislikes_constraints' in prompt
+        assert "slim cuts just aren't my thing\" -> dislikes_constraints" in prompt
+        # Positive silhouette stays in silhouette_preferences (no over-correction).
+        assert '"i like relaxed fits" -> silhouette_preferences' in prompt
