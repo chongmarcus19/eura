@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -146,3 +147,56 @@ def test_get_system_prompt_directive_is_in_volatile_tail():
     p = get_system_prompt("general_chat", "voice", coaching_context=_ctx("celebrity_style", False))
     assert "SESSION CONTEXT" in p
     assert p.index("SESSION CONTEXT") < p.index(_BREVITY_ROOMY)
+
+
+# --------------------------------------------------------------------------- #
+# Behavior: "first SUBSTANTIVE turn" is not "turn 1" (the core correctness claim)
+# --------------------------------------------------------------------------- #
+def test_session_opening_with_small_talk_still_gives_first_knowledge_turn_roomy():
+    # Turn 1 small talk → no prior substantive turn yet.
+    prior_at_turn2 = _history_has_substantive_intent([{"intents": ["small_talk"]}])
+    assert prior_at_turn2 is False
+    # Turn 2 is the FIRST knowledge turn (even though it's turn 2) → roomy.
+    assert _brevity_directive("fashion_question", "voice", prior_at_turn2) == _BREVITY_ROOMY
+    # Turn 3 knowledge turn → a substantive turn now exists → tight.
+    prior_at_turn3 = _history_has_substantive_intent([{"intents": ["small_talk"]}, {"intents": ["fashion_question"]}])
+    assert prior_at_turn3 is True
+    assert _brevity_directive("celebrity_style", "voice", prior_at_turn3) == _BREVITY_TIGHT
+
+
+def test_windowed_rolloff_degrades_to_roomy_not_crash():
+    # Documented degradation: if the prior substantive turn rolled off the ~5-turn
+    # conversation_history window, the next substantive turn reads as "first" and
+    # gets the roomy cap. Pin it so the behavior is intentional, not a surprise.
+    window_all_small_talk = [{"intents": ["small_talk"]} for _ in range(5)]
+    prior = _history_has_substantive_intent(window_all_small_talk)
+    assert prior is False
+    assert _brevity_directive("fashion_question", "voice", prior) == _BREVITY_ROOMY
+
+
+# --------------------------------------------------------------------------- #
+# Controller wiring seam: _build_coaching_context actually emits the signal
+# --------------------------------------------------------------------------- #
+@pytest.mark.asyncio
+async def test_build_coaching_context_emits_prior_substantive_turn():
+    with (
+        patch("controller.mira_controller.ClosetDatabase"),
+        patch("controller.mira_controller.OpenAIClient"),
+        patch("controller.mira_controller.UserMemoryModel"),
+    ):
+        from controller.mira_controller import MiraController
+
+        ctrl = MiraController(user_id="test-user-id")
+        ctrl.init_fsm()
+        ctrl._user_profile_cache = {}
+        ctrl._tier1_memory = {}
+
+        # No prior substantive turn → False.
+        ctrl.state.conversation_history = [{"intents": ["small_talk"]}]
+        ctx = await ctrl._build_coaching_context("how do I dress like ASAP Rocky?")
+        assert ctx["_prior_substantive_turn"] is False
+
+        # A prior substantive turn → True.
+        ctrl.state.conversation_history = [{"intents": ["fashion_question"]}]
+        ctx2 = await ctrl._build_coaching_context("and what about denim?")
+        assert ctx2["_prior_substantive_turn"] is True
