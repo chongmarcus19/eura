@@ -168,6 +168,7 @@ async def send_message(user_id: str, text: str, modality: str = "voice", disable
     with contextlib.redirect_stdout(sys.stderr):
         controller = _send_pool().get(user_uuid, modality)
         diagnostics.reset_enrichment_routing()
+        diagnostics.reset_prompt_capture()
         before_mem = await load_tier1_memory(user_uuid, _db)
         before_fsm = diagnostics.fsm_state(controller)
 
@@ -186,6 +187,7 @@ async def send_message(user_id: str, text: str, modality: str = "voice", disable
         after_fsm = diagnostics.fsm_state(controller)
         metrics = diagnostics.pipeline_metrics(controller)
         enrichment = diagnostics.enrichment_routing()
+        prompt_diag = diagnostics.prompt_snapshot()
 
     response = result.get("response") if isinstance(result, dict) else result
 
@@ -207,6 +209,16 @@ async def send_message(user_id: str, text: str, modality: str = "voice", disable
         "enrichment_injected": metrics.get("enrichment_injected"),
         "enrichment_drop_reason": enrichment.get("drop_reason"),
         "enrichment_routing": enrichment,
+        # Round 4 Step 0 — assembled-prompt presence diagnostics (read-only).
+        "prompt_captured": prompt_diag.get("prompt_captured"),
+        "prompt_has_prior_session": prompt_diag.get("prompt_has_prior_session"),
+        "prompt_has_episodic_recall": prompt_diag.get("prompt_has_episodic_recall"),
+        "prompt_has_insession_history": prompt_diag.get("prompt_has_insession_history"),
+        "prompt_memory_excerpt": prompt_diag.get("prompt_memory_excerpt"),
+        # Round 4 Step 2a — brevity routing signals (read-only).
+        "brevity_directive": prompt_diag.get("brevity_directive"),
+        "_primary_intent": prompt_diag.get("_primary_intent"),
+        "_prior_substantive_turn": prompt_diag.get("_prior_substantive_turn"),
         "state_diff": {
             "fsm": {"from": before_fsm, "to": after_fsm},
             "known_facts_changed": diagnostics.known_facts_diff(before_mem, after_mem),

@@ -96,6 +96,136 @@ def enrichment_routing() -> dict:
         return {}
 
 
+# --------------------------------------------------------------------------- #
+# Assembled-prompt capture (Round 4 Step 0 / 2a)                               #
+# --------------------------------------------------------------------------- #
+# Reads controller.eura_persona.LAST_PROMPT_CAPTURE — set on the coaching path of
+# get_system_prompt() and read here within the same (serial) send_message turn,
+# mirroring the LAST_ENRICHMENT_METRICS lifecycle. Pure substring detection on the
+# fully assembled prompt; no controller edits, no behavior touched.
+
+# The prior-session and episodic HEADERS are static template text — emitted on
+# every coaching prompt regardless of whether memory exists (the block renders an
+# empty sentinel when there's none). So a bare header match is True on any coaching
+# turn and can't resolve the 1B fork. The presence bools below are therefore
+# CONTENT-aware: header present AND the block is not its empty sentinel. The
+# in-session block, by contrast, is conditionally appended (eura_persona.py:209),
+# so its header IS an accurate content signal.
+_PRIOR_SESSION_MARKER = "Recent sessions (most recent first):"  # eura_coaching_system.py:1081
+_PRIOR_EMPTY_SENTINEL = "First session"  # eura_coaching_system.py:910/912 — empty prior-session block
+_EPISODIC_MARKER = "Episodic recall (Tier 2):"  # eura_coaching_system.py:1083 (static header)
+_EPISODIC_CONTENT_MARKER = "Matching recall(s):"  # eura_coaching_system.py:949 — populated Tier-2 only
+_INSESSION_MARKER = "RECENT CONVERSATION (this session, oldest first"  # eura_persona.py:211 (conditional)
+_SESSION_CONTEXT_MARKER = "SESSION CONTEXT"  # excerpt fallback anchor
+_EXCERPT_WINDOW = 700  # per-window cap; two windows stay under the 1500 total
+_BREVITY_ROOMY_MARKER = "2-3 sentences, 65 words maximum"  # eura_persona.py:137
+_BREVITY_TIGHT_MARKER = "1-2 sentences, 35 words maximum"  # eura_persona.py:136
+
+
+def _has_prior_session(prompt: str) -> bool:
+    """True iff the prior-session block rendered real content — header present AND
+    the block is not the static 'First session' empty sentinel."""
+    idx = prompt.find(_PRIOR_SESSION_MARKER)
+    if idx == -1:
+        return False
+    seg = prompt[idx + len(_PRIOR_SESSION_MARKER) :].lstrip()
+    return not seg.startswith(_PRIOR_EMPTY_SENTINEL)
+
+
+def reset_prompt_capture() -> None:
+    """Clear last-turn assembled-prompt capture before a turn, so a stale prompt
+    can't be misread if this turn never reaches the coaching path (mirrors
+    reset_enrichment_routing)."""
+    try:
+        import controller.eura_persona as ep
+
+        ep.LAST_PROMPT_CAPTURE = None
+    except Exception:
+        pass
+
+
+def _excerpt_window(prompt: str, marker: str, size: int = _EXCERPT_WINDOW) -> str | None:
+    """A ≤size-char window anchored on `marker`, or None if the marker is absent.
+    Ellipsis-suffixed when it runs past `size`."""
+    idx = prompt.find(marker)
+    if idx == -1:
+        return None
+    window = prompt[idx : idx + size]
+    if idx + size < len(prompt):
+        window += "…"
+    return window
+
+
+def prompt_snapshot() -> dict:
+    """Read-only snapshot of the last assembled coaching prompt (Step 0 + Step 2a).
+
+    `prompt_captured` is the sentinel: False means the coaching path never ran this
+    turn, so the other fields are 'not applicable', not 'absent'. The presence bools
+    substring-match section headers in the assembled prompt; `prompt_memory_excerpt`
+    is the human backstop — two ~700-char windows (prior-session + in-session) so it
+    covers BOTH memory blocks even when the prior-session block is missing.
+
+    Step 2a (brevity routing): `brevity_directive` is "roomy"/"tight"/None read off
+    the prompt tail; `_primary_intent` and `_prior_substantive_turn` are the exact
+    values _brevity_directive consumed (captured alongside the prompt — no recompute).
+    `prompt_captured=True` + `brevity_directive=None` = coaching ran and correctly
+    omitted the directive (text mode or non-substantive intent).
+
+    `prompt_has_prior_session` / `prompt_has_episodic_recall` are CONTENT-aware: the
+    headers are static template text (always present on a coaching prompt), so these
+    detect rendered content, not the bare header — otherwise both would read True on
+    every coaching turn and the 1B fork wouldn't resolve."""
+    default = {
+        "prompt_captured": False,
+        "prompt_has_prior_session": False,
+        "prompt_has_episodic_recall": False,
+        "prompt_has_insession_history": False,
+        "prompt_memory_excerpt": None,
+        "brevity_directive": None,
+        "_primary_intent": None,
+        "_prior_substantive_turn": None,
+    }
+    try:
+        import controller.eura_persona as ep
+
+        cap = ep.LAST_PROMPT_CAPTURE
+        if not isinstance(cap, dict):
+            return default
+        prompt = cap.get("prompt") or ""
+
+        prior_win = _excerpt_window(prompt, _PRIOR_SESSION_MARKER) or _excerpt_window(prompt, _SESSION_CONTEXT_MARKER)
+        insession_win = _excerpt_window(prompt, _INSESSION_MARKER)
+        windows = [w for w in (prior_win, insession_win) if w]
+        if windows:
+            excerpt = "\n…\n".join(windows)
+        elif len(prompt) > _EXCERPT_WINDOW:
+            excerpt = prompt[:_EXCERPT_WINDOW] + "…"
+        else:
+            excerpt = prompt
+        if len(excerpt) > 1500:  # defense-in-depth; two windows already stay under
+            excerpt = excerpt[:1500] + "…"
+
+        if _BREVITY_TIGHT_MARKER in prompt:
+            brevity = "tight"
+        elif _BREVITY_ROOMY_MARKER in prompt:
+            brevity = "roomy"
+        else:
+            brevity = None
+
+        return {
+            "prompt_captured": True,
+            "prompt_has_prior_session": _has_prior_session(prompt),
+            "prompt_has_episodic_recall": _EPISODIC_CONTENT_MARKER in prompt,
+            "prompt_has_insession_history": _INSESSION_MARKER in prompt,
+            "prompt_memory_excerpt": excerpt or None,
+            "brevity_directive": brevity,
+            "_primary_intent": cap.get("primary_intent"),
+            "_prior_substantive_turn": cap.get("prior_substantive_turn"),
+        }
+    except Exception:
+        return default
+
+
 def known_facts_diff(before: dict | None, after: dict | None) -> dict:
     """Keys whose value changed in users.known_facts across the turn."""
     before = (before or {}).get("known_facts") or {}
