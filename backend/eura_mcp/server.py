@@ -215,6 +215,10 @@ async def send_message(user_id: str, text: str, modality: str = "voice", disable
         "prompt_has_episodic_recall": prompt_diag.get("prompt_has_episodic_recall"),
         "prompt_has_insession_history": prompt_diag.get("prompt_has_insession_history"),
         "prompt_memory_excerpt": prompt_diag.get("prompt_memory_excerpt"),
+        # Round 4 Step 2a — brevity routing signals (read-only).
+        "brevity_directive": prompt_diag.get("brevity_directive"),
+        "_primary_intent": prompt_diag.get("_primary_intent"),
+        "_prior_substantive_turn": prompt_diag.get("_prior_substantive_turn"),
         "state_diff": {
             "fsm": {"from": before_fsm, "to": after_fsm},
             "known_facts_changed": diagnostics.known_facts_diff(before_mem, after_mem),

@@ -289,12 +289,18 @@ def get_system_prompt(
             )
         except Exception:
             pass  # instrumentation must never break prompt assembly
-        # 2026-06-04: Round 4 Step 0 — inert capture of the fully assembled prompt
-        # (incl. every appended directive) for the eura-profile-injection harness.
-        # Coaching path only; read-only; wrapped so it can never break assembly.
+        # 2026-06-04: Round 4 Step 0 / 2a — inert capture of the fully assembled
+        # prompt (incl. every appended directive) plus the brevity routing signals
+        # (the exact values _brevity_directive consumed above), for the eura-profile-
+        # injection harness. Coaching path only; read-only; wrapped so it can never
+        # break assembly.
         try:
             global LAST_PROMPT_CAPTURE
-            LAST_PROMPT_CAPTURE = {"prompt": prompt}
+            LAST_PROMPT_CAPTURE = {
+                "prompt": prompt,
+                "primary_intent": (coaching_context or {}).get("_primary_intent"),
+                "prior_substantive_turn": (coaching_context or {}).get("_prior_substantive_turn"),
+            }
         except Exception:
             pass  # instrumentation must never break prompt assembly
         return prompt

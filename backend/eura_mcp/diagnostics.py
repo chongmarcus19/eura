@@ -109,6 +109,8 @@ _EPISODIC_MARKER = "Episodic recall (Tier 2):"  # eura_coaching_system.py:1083
 _INSESSION_MARKER = "RECENT CONVERSATION (this session, oldest first"  # eura_persona.py:211
 _SESSION_CONTEXT_MARKER = "SESSION CONTEXT"  # excerpt fallback anchor
 _EXCERPT_WINDOW = 700  # per-window cap; two windows stay under the 1500 total
+_BREVITY_ROOMY_MARKER = "2-3 sentences, 65 words maximum"  # eura_persona.py:137
+_BREVITY_TIGHT_MARKER = "1-2 sentences, 35 words maximum"  # eura_persona.py:136
 
 
 def reset_prompt_capture() -> None:
@@ -136,13 +138,19 @@ def _excerpt_window(prompt: str, marker: str, size: int = _EXCERPT_WINDOW) -> st
 
 
 def prompt_snapshot() -> dict:
-    """Read-only snapshot of the last assembled coaching prompt (Step 0).
+    """Read-only snapshot of the last assembled coaching prompt (Step 0 + Step 2a).
 
     `prompt_captured` is the sentinel: False means the coaching path never ran this
     turn, so the other fields are 'not applicable', not 'absent'. The presence bools
     substring-match section headers in the assembled prompt; `prompt_memory_excerpt`
     is the human backstop — two ~700-char windows (prior-session + in-session) so it
     covers BOTH memory blocks even when the prior-session block is missing.
+
+    Step 2a (brevity routing): `brevity_directive` is "roomy"/"tight"/None read off
+    the prompt tail; `_primary_intent` and `_prior_substantive_turn` are the exact
+    values _brevity_directive consumed (captured alongside the prompt — no recompute).
+    `prompt_captured=True` + `brevity_directive=None` = coaching ran and correctly
+    omitted the directive (text mode or non-substantive intent).
 
     NOTE: the Tier-2 (`Episodic recall`) line renders even when empty, so
     `prompt_has_episodic_recall` detects the HEADER only — read the excerpt for
@@ -153,6 +161,9 @@ def prompt_snapshot() -> dict:
         "prompt_has_episodic_recall": False,
         "prompt_has_insession_history": False,
         "prompt_memory_excerpt": None,
+        "brevity_directive": None,
+        "_primary_intent": None,
+        "_prior_substantive_turn": None,
     }
     try:
         import controller.eura_persona as ep
@@ -174,12 +185,22 @@ def prompt_snapshot() -> dict:
         if len(excerpt) > 1500:  # defense-in-depth; two windows already stay under
             excerpt = excerpt[:1500] + "…"
 
+        if _BREVITY_TIGHT_MARKER in prompt:
+            brevity = "tight"
+        elif _BREVITY_ROOMY_MARKER in prompt:
+            brevity = "roomy"
+        else:
+            brevity = None
+
         return {
             "prompt_captured": True,
             "prompt_has_prior_session": _PRIOR_SESSION_MARKER in prompt,
             "prompt_has_episodic_recall": _EPISODIC_MARKER in prompt,
             "prompt_has_insession_history": _INSESSION_MARKER in prompt,
             "prompt_memory_excerpt": excerpt or None,
+            "brevity_directive": brevity,
+            "_primary_intent": cap.get("primary_intent"),
+            "_prior_substantive_turn": cap.get("prior_substantive_turn"),
         }
     except Exception:
         return default
