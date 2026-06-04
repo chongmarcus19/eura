@@ -134,14 +134,21 @@ _BLOCK_MAP = {
 # (they measurably worsen obedience). Voice only — text mode has its own density
 # rule above; non-substantive voice turns are already short.
 _BREVITY_TIGHT = "RESPONSE LENGTH (this turn, strict): 1-2 sentences, 28 words maximum."
+_BREVITY_ROOMY = "RESPONSE LENGTH (this turn, strict): 2-3 sentences, 65 words maximum."
 
 
-def _brevity_directive(intent: str | None, modality: str) -> str:
+def _brevity_directive(intent: str | None, modality: str, prior_substantive: bool = True) -> str:
     """Per-turn length cap for substantive voice turns, or '' when it doesn't apply
-    (text mode owns its own density rule; non-substantive voice turns self-limit)."""
+    (text mode owns its own density rule; non-substantive voice turns self-limit).
+
+    The FIRST substantive turn of the session gets the roomy cap — room for the
+    corpus's named specifics, which a tight cap drops (correctness audit). Every
+    later substantive turn gets the tight cap. prior_substantive defaults True
+    (tight) so a missing signal never over-grants the roomy cap.
+    """
     if modality != "voice" or intent not in _SUBSTANTIVE_INTENTS:
         return ""
-    return _BREVITY_TIGHT
+    return _BREVITY_TIGHT if prior_substantive else _BREVITY_ROOMY
 
 
 # ---------------------------------------------------------------------------
@@ -229,7 +236,11 @@ def get_system_prompt(
         # substantive turns only. See _brevity_directive. Uses the reliable
         # _primary_intent from coaching_context (the handler arg mislabels
         # celebrity_style/venue as "general_chat").
-        _brevity = _brevity_directive((coaching_context or {}).get("_primary_intent"), modality)
+        _brevity = _brevity_directive(
+            (coaching_context or {}).get("_primary_intent"),
+            modality,
+            (coaching_context or {}).get("_prior_substantive_turn", True),
+        )
         if _brevity:
             prompt = f"{prompt}\n\n---\n\n{_brevity}"
         # 2026-05-26: [PIPELINE] Stage 6 — prompt assembly. Section inclusion is
