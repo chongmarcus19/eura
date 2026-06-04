@@ -1472,3 +1472,114 @@ def test_taste_context_block_fallback_on_db_error():
     assert result == ""
     # Cache should be set to "" so subsequent calls don't hit DB again
     assert ctrl._taste_context_cache == ""
+
+
+# ---------------------------------------------------------------------------
+# L2b dislike-aware intent-gate override (signal pre-check)
+# ---------------------------------------------------------------------------
+
+
+class TestDislikeSignalOverride:
+    """The override lets a stated dislike bypass the probabilistic intent gate.
+
+    Detection is signal-based (regex), independent of the intent label, biased
+    toward recall — the downstream extraction LLM remains the precision gate.
+    """
+
+    def test_dislike_phrasings_trigger_override(self):
+        from controller.taste_context import _DISLIKE_SIGNAL_PATTERN
+
+        # The exact phrasings that previously classified small_talk and got dropped.
+        assert _DISLIKE_SIGNAL_PATTERN.search("i never wear slim or skinny")
+        assert _DISLIKE_SIGNAL_PATTERN.search("i hate skinny jeans")
+        assert _DISLIKE_SIGNAL_PATTERN.search("slim cuts just aren't my thing")
+        assert _DISLIKE_SIGNAL_PATTERN.search("anything tight is a no for me")
+        # A few more recall sanity checks.
+        assert _DISLIKE_SIGNAL_PATTERN.search("i don't do tight stuff")
+        assert _DISLIKE_SIGNAL_PATTERN.search("not into baggy fits")
+
+    def test_neutral_chatter_does_not_trigger_override(self):
+        from controller.taste_context import _DISLIKE_SIGNAL_PATTERN
+
+        # Neutral chatter must still early-return (no extra extraction cost).
+        assert not _DISLIKE_SIGNAL_PATTERN.search("what's up")
+        assert not _DISLIKE_SIGNAL_PATTERN.search("cool thanks")
+        # A neutral style question carries no dislike signal (the override itself
+        # must not fire; its real intent may pass the gate anyway).
+        assert not _DISLIKE_SIGNAL_PATTERN.search("what goes with olive green")
+        # Bare "no" forms are deliberately excluded so chatter doesn't fire.
+        assert not _DISLIKE_SIGNAL_PATTERN.search("no thanks")
+        assert not _DISLIKE_SIGNAL_PATTERN.search("no problem")
+
+
+class TestDislikeOverrideGateIntegration:
+    """Pin the override's actual gate decision in _extract_signals_and_memories.
+
+    Regex tests above prove the signal fires; these prove the WIRING — that the
+    signal actually lets a non-style turn reach extraction (and that neutral
+    chatter still doesn't, and the debounce still applies). A gate refactor that
+    broke the override would slip past the regex-only tests but fail these.
+
+    Asserts on whether the extraction LLM was awaited = whether the path proceeded
+    past the gate, independent of the (non-deterministic) extraction output.
+    """
+
+    def _make_extraction_controller(self, history, counter):
+        from controller.session_state import SessionState
+        from controller.mira_controller import MiraController
+
+        controller = MagicMock()
+        controller.user_id = "test-user"
+        controller.state = SessionState(user_id="test-user")
+        for u, m, intents in history:
+            controller.state.add_to_history(u, m, intents)
+        controller._extraction_turn_counter = counter
+        # Empty taste_signals/memories -> proceeds, calls LLM, writes nothing.
+        controller.llm_client.analyze_with_text_async = AsyncMock(return_value={"taste_signals": {}, "memories": []})
+        controller._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(controller)
+        return controller
+
+    def test_override_lets_dislike_reach_extraction_despite_small_talk(self):
+        # Dislike turn classified small_talk would early-return without the override.
+        # counter=2 -> +1 -> 3 -> %3==0, so the gate is the only proceed/skip decision.
+        ctrl = self._make_extraction_controller(
+            history=[
+                ("what pants work", "let's look", ["fashion_question"]),
+                ("i never wear slim or skinny", "noted", ["small_talk"]),
+            ],
+            counter=2,
+        )
+        asyncio.run(ctrl._extract_signals_and_memories("i never wear slim or skinny", "noted", ["small_talk"]))
+        assert ctrl.llm_client.analyze_with_text_async.await_count == 1  # proceeded
+
+    def test_neutral_chatter_small_talk_still_skips(self):
+        ctrl = self._make_extraction_controller(
+            history=[("hey", "hi", ["small_talk"]), ("cool thanks", "anytime", ["small_talk"])],
+            counter=2,
+        )
+        asyncio.run(ctrl._extract_signals_and_memories("cool thanks", "anytime", ["small_talk"]))
+        assert ctrl.llm_client.analyze_with_text_async.await_count == 0  # gate skipped it
+
+    def test_style_intent_path_unchanged_without_signal(self):
+        # Existing behavior preserved: a style intent proceeds with no dislike signal.
+        ctrl = self._make_extraction_controller(
+            history=[("hi", "hey", ["fashion_question"]), ("what about pants", "sure", ["fashion_question"])],
+            counter=2,
+        )
+        asyncio.run(ctrl._extract_signals_and_memories("what about pants", "sure", ["fashion_question"]))
+        assert ctrl.llm_client.analyze_with_text_async.await_count == 1
+
+    def test_override_is_entry_only_debounce_still_applies(self):
+        # Override bypasses the intent gate but NOT the modulo-3 debounce: with the
+        # counter off a multiple of 3, the dislike turn still skips extraction yet
+        # advances the counter (qualifies like any style turn) — no double-fire.
+        ctrl = self._make_extraction_controller(
+            history=[
+                ("what pants work", "let's look", ["fashion_question"]),
+                ("i hate skinny jeans", "noted", ["small_talk"]),
+            ],
+            counter=0,
+        )
+        asyncio.run(ctrl._extract_signals_and_memories("i hate skinny jeans", "noted", ["small_talk"]))
+        assert ctrl.llm_client.analyze_with_text_async.await_count == 0  # 0->1, 1%3!=0 -> debounce skip
+        assert ctrl._extraction_turn_counter == 1  # but the counter advanced
