@@ -35,6 +35,32 @@ def _record_extraction_trace(**fields) -> None:
         pass  # diagnostics must never break the extraction path
 
 
+# Dislike / negation signal for the L2b intent-gate override. Cheap regex, same
+# spirit as L1's pre-filter — NOT an LLM call. gpt-4o-mini labels stated dislikes
+# inconsistently (the same "i never wear slim" lands as small_talk one run,
+# suggest_improvements the next), so capture must NOT depend on the intent label:
+# a turn carrying an explicit preference/negation signal proceeds to extraction
+# even when classified as a non-style intent. Biased toward RECALL — the
+# downstream extraction LLM stays the precision gate, so a borderline match that
+# carries no real preference simply extracts nothing and writes nothing. Neutral
+# chatter ("what's up", "cool thanks", "no thanks") has no signal and still
+# early-returns. Bare "no" is deliberately excluded so "no thanks"/"no problem"
+# don't fire; only "is a no"/"a no for me"/"no <garment>" forms count.
+_DISLIKE_SIGNAL_PATTERN = re.compile(
+    r"("
+    r"(?:never|do\s?n'?t|does\s?n'?t|wo\s?n'?t|wont|ca\s?n'?t|cannot)\s+(?:wear|do|rock)\b"
+    r"|hates?\b|can'?t stand|cannot stand|despise|loathe"
+    r"|(?:not|n'?t)\s+(?:really\s+)?my\s+thing"
+    r"|not\s+(?:into|a fan|big on|keen on)\b"
+    r"|(?:hard|big|hell|absolutely)\s+no\b"
+    r"|\bis a no\b|\ba no for me\b|\bno-?go\b"
+    r"|\bno\s+(?:\w+\s+){0,2}(?:fit|fits|cut|cuts|jeans|pants|shorts|stuff)\b"
+    r"|allergic to|stay away from|steer clear of"
+    r")",
+    re.IGNORECASE,
+)
+
+
 class TasteContextMixin:
     """Mixin providing taste ledger methods for MiraController."""
 
@@ -182,9 +208,14 @@ class TasteContextMixin:
                 _record_extraction_trace(branch="history<2", intents=intents, counter=self._extraction_turn_counter)
                 return
 
-            # Skip for non-style intents
+            # Skip for non-style intents — UNLESS the turn carries an explicit
+            # dislike/negation signal. Dislikes are classified inconsistently
+            # (small_talk one run, suggest_improvements the next), so a signal
+            # detected directly in the text overrides the label and lets the turn
+            # proceed to extraction. Neutral chatter has no signal and still skips.
             non_style_intents = {"general_chat", "unclear", "small_talk"}
-            if all(i in non_style_intents for i in intents):
+            has_dislike_signal = bool(_DISLIKE_SIGNAL_PATTERN.search(user_input or ""))
+            if all(i in non_style_intents for i in intents) and not has_dislike_signal:
                 _record_extraction_trace(branch="intent-filter", intents=intents, counter=self._extraction_turn_counter)
                 return
 
@@ -262,6 +293,7 @@ class TasteContextMixin:
                 branch="proceeded",
                 intents=intents,
                 counter=self._extraction_turn_counter,
+                override=has_dislike_signal,
                 raw_taste_signals=taste,
                 raw_dislikes=(taste.get("dislikes_constraints") if isinstance(taste, dict) else None),
             )

@@ -1472,3 +1472,41 @@ def test_taste_context_block_fallback_on_db_error():
     assert result == ""
     # Cache should be set to "" so subsequent calls don't hit DB again
     assert ctrl._taste_context_cache == ""
+
+
+# ---------------------------------------------------------------------------
+# L2b dislike-aware intent-gate override (signal pre-check)
+# ---------------------------------------------------------------------------
+
+
+class TestDislikeSignalOverride:
+    """The override lets a stated dislike bypass the probabilistic intent gate.
+
+    Detection is signal-based (regex), independent of the intent label, biased
+    toward recall — the downstream extraction LLM remains the precision gate.
+    """
+
+    def test_dislike_phrasings_trigger_override(self):
+        from controller.taste_context import _DISLIKE_SIGNAL_PATTERN
+
+        # The exact phrasings that previously classified small_talk and got dropped.
+        assert _DISLIKE_SIGNAL_PATTERN.search("i never wear slim or skinny")
+        assert _DISLIKE_SIGNAL_PATTERN.search("i hate skinny jeans")
+        assert _DISLIKE_SIGNAL_PATTERN.search("slim cuts just aren't my thing")
+        assert _DISLIKE_SIGNAL_PATTERN.search("anything tight is a no for me")
+        # A few more recall sanity checks.
+        assert _DISLIKE_SIGNAL_PATTERN.search("i don't do tight stuff")
+        assert _DISLIKE_SIGNAL_PATTERN.search("not into baggy fits")
+
+    def test_neutral_chatter_does_not_trigger_override(self):
+        from controller.taste_context import _DISLIKE_SIGNAL_PATTERN
+
+        # Neutral chatter must still early-return (no extra extraction cost).
+        assert not _DISLIKE_SIGNAL_PATTERN.search("what's up")
+        assert not _DISLIKE_SIGNAL_PATTERN.search("cool thanks")
+        # A neutral style question carries no dislike signal (the override itself
+        # must not fire; its real intent may pass the gate anyway).
+        assert not _DISLIKE_SIGNAL_PATTERN.search("what goes with olive green")
+        # Bare "no" forms are deliberately excluded so chatter doesn't fire.
+        assert not _DISLIKE_SIGNAL_PATTERN.search("no thanks")
+        assert not _DISLIKE_SIGNAL_PATTERN.search("no problem")
