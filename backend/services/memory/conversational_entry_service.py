@@ -18,15 +18,29 @@ logger = logging.getLogger(__name__)
 
 CONFIDENCE_THRESHOLD = 0.75
 
-# Pre-filter: possessive/ownership language + clothing nouns.
-# Deliberately loose — false positives trigger a cheap mini call,
-# false negatives ("picked up a new pair last week") are caught next session.
+# Pre-filter: possessive/ownership/wear language + clothing nouns. Still a cheap
+# PRE-FILTER, not the precision gate — the gpt-4o-mini call + the 0.75 confidence
+# threshold downstream are what actually decide what gets written. The job here is
+# only to skip the LLM call on turns with no ownership/wear signal at all.
+#
+# Ownership group broadened for natural voice phrasing: acquisition verbs ("picked
+# up", "grabbed", "copped", "snagged", "got myself") and bare "-ing" wear forms
+# ("wearing", "rocking", "living in") alongside the original possessives. It still
+# REQUIRES an ownership/wear signal before the noun — buy-intent ("should I buy a
+# peacoat") and dislikes ("I hate skinny jeans") have no such signal and stay out.
+#
+# Noun group: head-noun suffix match (\w*coat, \w*shirt) so compound garments
+# (overcoat, peacoat, trenchcoat; sweatshirt, overshirt, t-shirt) match without
+# enumerating every variant; neck-compounds added explicitly (turtleneck/crewneck)
+# rather than via \w*neck, which would admit "my neck hurts".
 _OWNERSHIP_PATTERN = re.compile(
-    r"\b(my|i have|i own|i got|i bought|i wear|those|that pair of|the)\b.*"
-    r"\b(shirt|blazer|jacket|pants|jeans|shoes|sneakers|boots|dress|skirt|"
-    r"sweater|hoodie|coat|belt|watch|bag|hat|scarf|tie|suit|shorts|top|"
+    r"\b(my|i have|i own|i got|i bought|i wear|got myself|picked up|grabbed|"
+    r"copped|snagged|wearing|rocking|living in|those|that pair of|the)\b.*"
+    r"\b(\w*shirt|blazer|jacket|pants|jeans|shoes|sneakers|boots|dress|skirt|"
+    r"sweater|hoodie|\w*coat|belt|watch|bag|hat|scarf|tie|suit|shorts|top|"
     r"cardigan|vest|polo|chinos|trousers|loafers|sandals|heels|oxford|"
-    r"bomber|parka|henley|flannel|denim|khakis|joggers|slides)\b",
+    r"bomber|parka|henley|flannel|denim|khakis|joggers|slides|turtleneck|"
+    r"crewneck)\b",
     re.IGNORECASE,
 )
 
