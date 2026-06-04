@@ -41,7 +41,7 @@ from controller.response_rewriter import detect_density_overage  # noqa: E402
 
 REPORT = Path(__file__).parent / "A4_WIRING_VERIFICATION.md"
 
-SAMPLES = 3
+SAMPLES = 6
 MAX_CONCURRENCY = 4
 RESPONSE_MAX_TOKENS = 500
 RESPONSE_TEMPERATURE = 0.7
@@ -79,20 +79,20 @@ def build_ctx(transcript: str, primary_intent: str, prior_substantive: bool) -> 
 
 def _tier_of(prompt: str) -> str:
     if _BREVITY_ROOMY in prompt:
-        return "roomy65"
+        return "roomy"
     if _BREVITY_TIGHT in prompt:
-        return "tight28"
+        return "tight"
     return "none"
 
 
 # (handler_label, primary_intent, prior_substantive, modality) -> expected tier
 ROUTING_CASES = [
     # celebrity_style mislabeled as general_chat by the handler — must still tier off _primary_intent
-    ("general_chat", "celebrity_style", False, "voice", "roomy65"),
-    ("general_chat", "celebrity_style", True, "voice", "tight28"),
-    ("fashion_question", "fashion_question", False, "voice", "roomy65"),
-    ("fashion_question", "fashion_question", True, "voice", "tight28"),
-    ("general_chat", "venue_dress_code", False, "voice", "roomy65"),
+    ("general_chat", "celebrity_style", False, "voice", "roomy"),
+    ("general_chat", "celebrity_style", True, "voice", "tight"),
+    ("fashion_question", "fashion_question", False, "voice", "roomy"),
+    ("fashion_question", "fashion_question", True, "voice", "tight"),
+    ("general_chat", "venue_dress_code", False, "voice", "roomy"),
     # small talk must NOT get the roomy room
     ("small_talk", "small_talk", False, "voice", "none"),
     ("general_chat", "general_chat", False, "voice", "none"),
@@ -205,7 +205,7 @@ async def run_llm() -> int:
     # first-substantive (roomy 65) and later (tight 28), through the wired path.
     rows = []
     tasks, meta = [], []
-    for cond, prior, cap in (("first", False, 65), ("later", True, 28)):
+    for cond, prior, cap in (("first", False, 65), ("later", True, 35)):
         for off in OFFENDERS:
             ctx = build_ctx(off["transcript"], off["intent"], prior)
             sp = get_system_prompt("general_chat", "voice", user_context_block="", coaching_context=ctx)
@@ -259,7 +259,7 @@ def _rate(fs):
 def write_report(rows):
     L = ["# A4 Brevity Wiring — Verification (through get_system_prompt)\n"]
     L.append(f"Model: claude-haiku-4-5 · temp {RESPONSE_TEMPERATURE} · {SAMPLES} samples · wired path\n")
-    for cond, cap in (("first", 65), ("later", 28)):
+    for cond, cap in (("first", 65), ("later", 35)):
         r = [x for x in rows if x["cond"] == cond]
         if not r:
             continue
@@ -276,7 +276,7 @@ def write_report(rows):
         L.append("")
     # per-offender first vs later words
     L.append("## Per-offender words (first / later)\n")
-    L.append("| offender | first (→65) | later (→28) |")
+    L.append("| offender | first (→65) | later (→35) |")
     L.append("|---|---:|---:|")
     for off in OFFENDERS:
         f = _mean([x["words"] for x in rows if x["offender"] == off["id"] and x["cond"] == "first"])

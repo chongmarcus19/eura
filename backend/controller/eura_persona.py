@@ -133,7 +133,7 @@ _BLOCK_MAP = {
 # the model confabulate brands on corpus-gap turns) and NO protective qualifiers
 # (they measurably worsen obedience). Voice only — text mode has its own density
 # rule above; non-substantive voice turns are already short.
-_BREVITY_TIGHT = "RESPONSE LENGTH (this turn, strict): 1-2 sentences, 28 words maximum."
+_BREVITY_TIGHT = "RESPONSE LENGTH (this turn, strict): 1-2 sentences, 35 words maximum."
 _BREVITY_ROOMY = "RESPONSE LENGTH (this turn, strict): 2-3 sentences, 65 words maximum."
 
 
