@@ -240,7 +240,16 @@ class TasteContextMixin:
                 "   - Do NOT infer preferences from occasion requests. "
                 '"Make me a work outfit" does NOT mean "prefers formal clothing."\n'
                 "   - Do NOT infer preferences from what Eura suggested.\n"
-                "   - If contradicting a previous preference, treat as replacement.\n\n"
+                "   - If contradicting a previous preference, treat as replacement.\n"
+                "   - NEGATION ROUTES TO DISLIKES, NOT SILHOUETTE: an explicitly negated or "
+                "avoidance-framed fit/silhouette ('never wear slim', 'don't wear skinny', "
+                "\"slim cuts aren't my thing\", 'no skinny', 'I hate tight') is a DISLIKE. Put the "
+                "fit word(s) in dislikes_constraints.attributes (and/or .items) — NEVER in "
+                "silhouette_preferences. silhouette_preferences is for POSITIVE statements ONLY "
+                "('I like relaxed fits', 'into wide-leg'). Examples:\n"
+                '       - "i never wear slim or skinny" -> dislikes_constraints.attributes: ["slim", "skinny"]\n'
+                '       - "slim cuts just aren\'t my thing" -> dislikes_constraints.attributes: ["slim"]\n'
+                '       - "i like relaxed fits" -> silhouette_preferences: ["relaxed"] (stays positive)\n\n'
                 "2. **memories**: Persistent facts worth remembering across sessions.\n"
                 "   Types:\n"
                 '   - "preference": Style preferences ("I love oversized fits")\n'
