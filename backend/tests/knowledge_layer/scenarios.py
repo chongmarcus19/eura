@@ -163,6 +163,11 @@ ROUND_12_CANONICAL_LIFT_CASES: list[tuple[str, str, str]] = [
         "basics_foundation_first_spend_where_it_shows",
         "C1/C2 gap-fill: cheap-basics turn lands the foundation entry in top-3",
     ),
+    (
+        "I saw an outfit I like and want to recreate the look",
+        "reference_to_original_style_conversion",
+        "C3 dedup: restored surfaces_when triggers keep the merged entry in top-3 (zero coverage loss)",
+    ),
 ]
 
 
