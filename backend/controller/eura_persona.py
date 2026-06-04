@@ -152,6 +152,24 @@ def _brevity_directive(intent: str | None, modality: str, prior_substantive: boo
 
 
 # ---------------------------------------------------------------------------
+# Grounded specifics — graceful degradation against confabulation (Track 2)
+# ---------------------------------------------------------------------------
+# Prompt-only stopgap: confabulation on corpus-gap turns (the model names brands
+# it has no source for) is corpus-coverage-bound and independent of brevity. This
+# standing rule hedges the UNSURE case only ("when unsure", not "always hedge"),
+# so corpus-COVERED turns keep naming their real specifics. Extends the A2
+# confidence posture to the gap case; superseded later by the signal-based fix.
+_GROUNDED_SPECIFICS = (
+    "GROUNDED SPECIFICS:\n"
+    "When you're not sure a specific brand, price, or fact is something you "
+    "actually know, don't name it — stay general (\"a solid Japanese denim "
+    'mill," "good entry-level options") or say you\'re not sure. Never invent '
+    "a specific to sound authoritative. A general answer you're sure of beats "
+    "a specific one you're guessing."
+)
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -232,6 +250,9 @@ def get_system_prompt(
             'Don\'t say: "Okay so gorpcore is..." '
             'Do say: "Gorpcore shifted..."'
         )
+        # 2026-06-03: GROUNDED SPECIFICS (Track 2) — standing graceful-degradation
+        # rule against confabulation on corpus-gap turns. See _GROUNDED_SPECIFICS.
+        prompt = f"{prompt}\n\n---\n\n{_GROUNDED_SPECIFICS}"
         # 2026-06-03: A4 brevity directive — appended last (volatile tail), voice
         # substantive turns only. See _brevity_directive. Uses the reliable
         # _primary_intent from coaching_context (the handler arg mislabels
