@@ -180,6 +180,68 @@ _GROUNDED_SPECIFICS = (
 
 
 # ---------------------------------------------------------------------------
+# Memory-usage few-shot (Round 4 Step 1B) — USAGE fix, not write/render
+# ---------------------------------------------------------------------------
+# Step 0 resolved the 1B fork to USAGE: prior sessions ARE rendered into the
+# prompt (prompt_has_prior_session=True) but Haiku doesn't draw on them, and on
+# direct meta-memory queries it even DENIES history that's in-context. The cached
+# USING MEMORY NATURALLY block (eura_coaching_system.py:1086) is under-weighted;
+# per this file's recency=obedience thesis (see _BREVITY note above), we restate
+# it as scenario-anchored wrong/right pairs in the volatile tail. Appended ONLY
+# when the turn has memory/context to draw on (see the gate in get_system_prompt)
+# so a cold turn-1 never primes fabrication — the cached tier2_attempted block
+# (eura_coaching_system.py:959) owns the genuinely-empty-recall case. Examples
+# anchor to the P3 seed (prior session "black tee + jeans, felt safe"; brown
+# leather jacket loved-but-unworn). The brown-leather-jacket reference stays
+# HEDGED ("you've talked about") — it's a conversational wardrobe item — while
+# the recalled session items are named directly, preserving the phrasing tiers.
+# The final pair is the over-correction guard: identical trigger, empty context,
+# honest deferral verbatim-aligned with tier2_attempted (eura_coaching_system.py
+# :971-972) so the tail reinforces the cached body, never contradicts it.
+#
+# _MEMORY_FEWSHOT_SENTINEL is the SINGLE SOURCE OF TRUTH for the block's opening
+# line; diagnostics.prompt_snapshot imports it to detect the block fired. If you
+# reword the first line, keep it built FROM this constant — otherwise the
+# prompt_has_memory_fewshot diagnostic silently goes False and every 1B fixture
+# reads as a false gate-misfire.
+_MEMORY_FEWSHOT_SENTINEL = "MEMORY USAGE (your SESSION CONTEXT"
+_MEMORY_USAGE_FEWSHOT = (
+    f"{_MEMORY_FEWSHOT_SENTINEL} above holds what you remember — use it, don't deny it):\n"
+    "Everything in your SESSION CONTEXT — Recent sessions, Episodic recall, Wardrobe "
+    "knowledge — is shared history with THIS user. When it's there, draw on it "
+    "specifically. When it's NOT there, don't invent it. Check what's actually in "
+    "context before you answer.\n\n"
+    "— PRIOR-SESSION CALLBACK —\n"
+    'User: "last time I went out I felt kind of blah."\n'
+    "Don't: \"Let's find something that feels more like you — what's the occasion?\" "
+    "(ignores the session that's right there in context)\n"
+    "Do: \"Yeah, last time was the black tee and jeans — safe, but blah. Let's push "
+    "past safe tonight. That brown leather jacket you've talked about? Good time to "
+    'finally wear it."\n\n'
+    "— DON'T RE-ASK WHAT THEY ALREADY TOLD YOU (this session) —\n"
+    'User (earlier this session): "I\'ve got that brown leather jacket I never wear."\n'
+    'User (now): "okay so what do I do with it?"\n'
+    'Don\'t: "What pieces are you working with?" (they just told you)\n'
+    'Do: "Build the night around it. Plain tee underneath, dark denim, and let the '
+    'jacket be the whole statement."\n\n'
+    "— DON'T DENY HISTORY THAT'S IN CONTEXT (highest priority) —\n"
+    'User: "remember that going-out outfit from last time?"\n'
+    "Don't: \"I don't think we've done that one together yet.\" / \"I'm not pulling it "
+    'up." (the session IS in your SESSION CONTEXT — denying it breaks trust)\n'
+    'Do: "Course — black tee and jeans, you said it felt safe. Want to build on that '
+    'or go a different direction this time?"\n\n'
+    "— BUT DON'T INVENT HISTORY THAT ISN'T THERE —\n"
+    'User: "remember that going-out outfit from last time?" (and SESSION CONTEXT '
+    "shows no matching session — Recent sessions: First session / Episodic recall: "
+    "None)\n"
+    'Don\'t: "Yeah — the navy overcoat, you looked sharp." (fabricating a session '
+    "you have no record of)\n"
+    "Do: \"I don't think we've done that one together yet — want to put one together "
+    'now?"'
+)
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -263,6 +325,15 @@ def get_system_prompt(
         # 2026-06-03: GROUNDED SPECIFICS (Track 2) — standing graceful-degradation
         # rule against confabulation on corpus-gap turns. See _GROUNDED_SPECIFICS.
         prompt = f"{prompt}\n\n---\n\n{_GROUNDED_SPECIFICS}"
+        # 2026-06-04: Round 4 Step 1B — memory-usage few-shot. Volatile tail (after
+        # GROUNDED SPECIFICS, before brevity which deliberately stays last), gated
+        # on context-present so a cold turn-1 never primes fabrication. Keys are the
+        # exact coaching_context keys from _build_coaching_context (verified). See
+        # _MEMORY_USAGE_FEWSHOT.
+        _cc = coaching_context or {}
+        _mem_keys = ("recent_sessions", "recalled_sessions", "wardrobe_knowledge", "recent_conversation")
+        if any(_cc.get(k) for k in _mem_keys):
+            prompt = f"{prompt}\n\n---\n\n{_MEMORY_USAGE_FEWSHOT}"
         # 2026-06-03: A4 brevity directive — appended last (volatile tail), voice
         # substantive turns only. See _brevity_directive. Uses the reliable
         # _primary_intent from coaching_context (the handler arg mislabels
