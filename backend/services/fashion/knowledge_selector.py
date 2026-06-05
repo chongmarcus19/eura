@@ -33,6 +33,28 @@ from services.fashion.knowledge_store import (
 
 logger = logging.getLogger(__name__)
 
+# Step 4b context anchor gate. Directive entries are anchored by their occasion/
+# actionability conditions and the min_score floor; context entries (brand/trend/
+# cultural) have no such anchor and otherwise qualify on loose keyword overlap —
+# the structural cause of the bleed measured in 4a (carhartt/trend/cultural
+# entries firing on color and outfit-check turns). A context entry must instead
+# clear this coverage_score floor, a bar ABOVE the directive min_score, so it
+# earns its place with distinctive overlap rather than vibe overlap.
+#
+# Calibrated against the live 274-entry corpus (measured, not guessed): context
+# bleed on color/outfit turns scores coverage ~0.5-1.07 (a single incidental
+# token against a rich entry → modest normalized coverage), while genuinely
+# on-topic context scores higher — kapital 2.0 / basics 1.72 on a budget turn,
+# asap entries 1.5-1.97 on a celebrity turn, gorpcore 1.17 / raw-denim 2.28 /
+# japanese-americana 1.38 on direct "what is X" turns. 1.1 sits in the gap: it
+# cuts the bleed (norwegian/olive ~1.07) and keeps the on-topic signal. Known
+# casualty: a keyword-rich context entry for a popular brand on a terse query
+# (carhartt_wip, cov 0.86 — its brand token's IDF diluted across many corpus
+# entries) falls below the floor; that take is supplied by the brand_graph block
+# on known-brand queries instead. Deliberately a named, easily-tuned constant —
+# the cut/keep window is narrow on this corpus.
+_CONTEXT_COVERAGE_FLOOR: float = 1.1
+
 
 def select_knowledge(
     context: dict[str, Any],
@@ -52,7 +74,21 @@ def select_knowledge(
     # Token cost is amortized by Anthropic prompt caching on the knowledge
     # prefix — the budget is a defensive cap, not a primary cost lever.
     max_tokens: int = 2500,
-    min_score: float = 0.08,
+    # 2026-06 Step 4b: retuned 0.08 → 0.4 for the IDF score scale (Commit 1).
+    # IDF roughly 5x'd live scores (firing band moved ~0.25-0.87 → ~1.2-4.0), so
+    # the old 0.08 sat far below even incidental matches. 0.4 is the same
+    # "just-below-the-incidental-tail" floor expressed on the new scale; it trims
+    # the long tail of single-common-token matches. Precision on context-type
+    # bleed is handled by the separate _CONTEXT_COVERAGE_FLOOR gate, not by
+    # raising this (raising it far enough to cut color-turn noise would also
+    # over-suppress legitimately-boosted directives — see STALE-BANDS note).
+    min_score: float = 0.4,
+    # Step 4b context anchor gate. Context-type entries must clear this
+    # coverage_score floor (above the directive min_score) or they're dropped —
+    # the targeted fix for brand/trend/cultural bleed on color/outfit turns.
+    # Calibrated to the production 274-entry corpus (see _CONTEXT_COVERAGE_FLOOR);
+    # tests on small synthetic corpora pass 0.0 to disable the N-calibrated gate.
+    context_min_coverage: float = _CONTEXT_COVERAGE_FLOOR,
 ) -> list[dict[str, Any]]:
     """Select coaching-relevant entries from the knowledge corpus.
 
@@ -87,7 +123,14 @@ def select_knowledge(
     suppresses real hits before it removes noise (verified empirically against the
     Round-2 transcripts). Keep it only as a floor on incidental matches. The real
     precision levers are topical anchoring (entity / occasion / domain-to-intent
-    match) and keyword distinctiveness — not this scalar. Default 0.08; 0.0 disables.
+    match) and keyword distinctiveness — not this scalar. Default 0.4; 0.0 disables.
+
+    STEP 4b (2026-06): IDF keyword weighting (Commit 1) rescaled scores ~5x, so
+    min_score moved 0.08 → 0.4. Context-type entries get an ADDITIONAL, higher bar
+    — `_CONTEXT_COVERAGE_FLOOR` on their coverage_score — because they carry no
+    occasion/actionability anchor and otherwise qualify on loose "vibe" overlap.
+    Directive entries are gated by min_score alone; context entries by both. This
+    split is the targeted precision fix for the 4a brand/trend/cultural bleed.
 
     Never raises. The caller (`build_coaching_prompt`) wraps this in try/except
     anyway, but the function itself is defensive.
@@ -137,7 +180,7 @@ def select_knowledge(
             current_state=current_state,
             idf_map=idf_map,
         )
-        if score > min_score:
+        if score > min_score and _context_anchor_ok(entry, context_min_coverage):
             scored.append((score, entry))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
@@ -307,6 +350,18 @@ def _allowed_coaching_surfaces(fsm_state: str | None) -> set[str] | None:
 # suppresses an on-topic entry — that precision work is the Commit-2 context
 # gate + retuned min_score), while distinctive keywords outweigh it ~60-100x.
 _IDF_MIN: float = 0.05
+
+
+def _context_anchor_ok(entry: dict[str, Any], context_min_coverage: float) -> bool:
+    """Soft anchor gate: context-type entries must clear `context_min_coverage`
+    on their IDF-weighted coverage_score (set by _score_entry). Directive entries
+    always pass (they carry occasion/actionability anchors of their own). Reads
+    coverage_score off the entry; defaults to 0.0 if absent (defensive — an entry
+    that never reached keyword scoring this turn was not going to be selected)."""
+    if entry.get("type") != "context":
+        return True
+    return entry.get("coverage_score", 0.0) >= context_min_coverage
+
 
 # Memoized (N, idf_map) per corpus. Keyed on (id(entries), len(entries)) — the
 # store hands back the same cached list object every turn, so this computes once

@@ -42,6 +42,14 @@ from tests.knowledge_layer.scenarios import (  # noqa: E402
     ROUND_12_CANONICAL_LIFT_CASES,
 )
 
+# Step 4b: canonical context entries that the IDF context anchor gate
+# intentionally drops from the selector top-3 on a terse query, because they're
+# keyword-rich entries for a POPULAR brand whose coverage_score lands in the
+# color/outfit bleed band (no coverage floor separates them). On known-brand
+# queries the canonical take is supplied by the brand_graph block instead. See
+# the xfail rationale in test_canonical_lands_in_production_top_3.
+_BRAND_GRAPH_COVERED_CANONICALS = {"carhartt_wip_brand_split_and_saturation"}
+
 
 # ---------------------------------------------------------------------------
 # Corpus-state fixtures — collected once per session.
@@ -137,6 +145,23 @@ def test_canonical_lands_in_production_top_3(transcript, canonical_rule, descrip
     """
     if canonical_rule not in known_rule_names:
         pytest.xfail(f"canonical {canonical_rule!r} not in corpus — sourcing gap, not a selector bug")
+
+    # Step 4b known casualty: keyword-rich context entries for a POPULAR brand on
+    # a terse query. The brand token's IDF is diluted across the many corpus
+    # entries that mention it, and the entry's large keyword set inflates the
+    # sqrt denominator, so its coverage_score lands in the same band as the
+    # color/outfit context bleed the anchor gate is built to cut (carhartt_wip
+    # cov ~0.86, vs bleed ~0.77-1.07). No coverage floor separates them. On a
+    # known-brand query the canonical take is supplied by the brand_graph block
+    # instead, and a sibling carhartt entry still surfaces — accepted trade for
+    # eliminating brand/trend/cultural bleed on color/outfit turns (4a). The
+    # other 4 context canonicals ("what is gorpcore/raw denim/japanese americana",
+    # the budget basics entry) still pass strictly.
+    if canonical_rule in _BRAND_GRAPH_COVERED_CANONICALS:
+        pytest.xfail(
+            f"{canonical_rule!r}: Step-4b context anchor gate drops keyword-rich "
+            "popular-brand context on a terse query; covered by brand_graph instead."
+        )
 
     # Production wiring: no max_entries override, no _primary_intent (legacy /
     # this suite's pattern — keeps the primary_intent gate from short-circuiting).

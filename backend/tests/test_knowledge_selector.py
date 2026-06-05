@@ -237,7 +237,9 @@ def test_domain_boost_for_matching_coaching_moment():
         "intent": "rate_outfit",
         "current_state": "COACHING_CLOTHING",
     }
-    selected = select_knowledge(ctx, entries=[plain_entry, boost_entry])
+    # min_score=0.0: tests domain-boost ranking, not the IDF score floor (the
+    # synthetic entries share keywords so IDF floors them — see Step 4b).
+    selected = select_knowledge(ctx, entries=[plain_entry, boost_entry], min_score=0.0)
     assert selected[0]["rule"] == "proportion_x", "domain boost should rank proportion first"
 
 
@@ -258,7 +260,8 @@ def test_confidence_weight_widened_range():
         confidence="low",
     )
     ctx = {"transcript": "wide-leg pants tuck", "intent": "rate_outfit", "current_state": "COACHING_CLOTHING"}
-    selected = select_knowledge(ctx, entries=[low_entry, high_entry])
+    # min_score=0.0: tests confidence-weight ranking, not the IDF score floor.
+    selected = select_knowledge(ctx, entries=[low_entry, high_entry], min_score=0.0)
     assert selected[0]["rule"] == "high_x"
 
 
@@ -590,7 +593,12 @@ def test_selector_picks_expected_entries(scenario_name, context, must_include):
     """Each scenario specifies the entry IDs that MUST appear in the top-5
     returned. Catches 'the code runs but picks the wrong entries' regressions
     that unit tests alone won't catch."""
-    selected = select_knowledge(context, entries=_correctness_corpus())
+    # min_score / context_min_coverage = 0.0: the IDF score floor and the Step-4b
+    # context anchor gate are calibrated to the production 274-entry corpus; on
+    # this 6-entry synthetic corpus their absolute thresholds are meaningless
+    # (IDF maxes ~log(6)). This test verifies which entries the filter+keyword
+    # mechanics PICK, not the production thresholds — so disable both floors.
+    selected = select_knowledge(context, entries=_correctness_corpus(), min_score=0.0, context_min_coverage=0.0)
     selected_ids = [e["id"] for e in selected]
     for expected in must_include:
         assert expected in selected_ids, (
