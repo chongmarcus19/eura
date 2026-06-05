@@ -59,6 +59,7 @@ def test_cold_path_returns_uncaptured_sentinel():
     assert s["prompt_has_prior_session"] is False
     assert s["prompt_has_episodic_recall"] is False
     assert s["prompt_has_insession_history"] is False
+    assert s["prompt_has_memory_fewshot"] is False
     assert s["prompt_memory_excerpt"] is None
     assert s["brevity_directive"] is None
     assert s["_primary_intent"] is None
@@ -90,6 +91,16 @@ def test_insession_history_header_detected():
     without = "x\n---\njust the prompt"
     assert _snap(with_block)["prompt_has_insession_history"] is True
     assert _snap(without)["prompt_has_insession_history"] is False
+
+
+def test_memory_fewshot_sentinel_detected():
+    # Round 4 Step 1B gate-fired backstop: True iff the few-shot's sentinel opening
+    # line is present. Built from the REAL constant so a reword of the block can't
+    # silently desync this check (the whole point of the single-source-of-truth).
+    with_block = "x\n---\n" + ep._MEMORY_FEWSHOT_SENTINEL + " above holds what you remember...):"
+    without = "x\n---\njust the prompt, no memory few-shot"
+    assert _snap(with_block)["prompt_has_memory_fewshot"] is True
+    assert _snap(without)["prompt_has_memory_fewshot"] is False
 
 
 def test_brevity_directive_tight_roomy_none():
@@ -193,6 +204,8 @@ def test_real_prompt_populated_memory_is_detected():
     assert s["prompt_has_prior_session"] is True
     assert s["prompt_has_episodic_recall"] is True
     assert s["prompt_has_insession_history"] is True
+    # 1B: context-present → the memory-usage few-shot must have appended.
+    assert s["prompt_has_memory_fewshot"] is True
     assert s["brevity_directive"] == "roomy"
     assert s["_primary_intent"] == "fashion_question"
     assert s["_prior_substantive_turn"] is False
@@ -214,4 +227,8 @@ def test_real_prompt_empty_memory_reads_false():
     assert s["prompt_has_prior_session"] is False
     assert s["prompt_has_episodic_recall"] is False
     assert s["prompt_has_insession_history"] is False
+    # 1B over-correction guard (structural half): cold context (no sessions, no
+    # recall, no in-session history) → gate omits the few-shot, so it can't prime
+    # fabrication. This is the Reg-1 cold-turn-1 case, pinned against real assembly.
+    assert s["prompt_has_memory_fewshot"] is False
     assert s["brevity_directive"] is None  # small_talk is non-substantive
