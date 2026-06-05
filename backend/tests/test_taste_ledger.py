@@ -744,9 +744,15 @@ def test_upsert_builds_color_merge_sql():
     # SQL must use ON CONFLICT for upsert
     assert "ON CONFLICT (user_id)" in sql
     assert "DO UPDATE SET" in sql
-    # item_count and confidence always bumped
-    assert "item_count = user_style_dna.item_count + 1" in sql
+    # item_count is derived from distinct merged signals (NOT bumped per write),
+    # so re-writing an unchanged payload leaves it unchanged; confidence still bumps.
+    assert "item_count = %s" in sql
+    assert "item_count = user_style_dna.item_count + 1" not in sql
     assert "confidence = LEAST(1.0, user_style_dna.confidence + 0.1)" in sql
+
+    # Merged gravitates_toward = ["earth tones", "bright colors"] → 2 distinct signals.
+    upsert_params = mock_cursor.execute.call_args_list[1][0][1]
+    assert 2 in upsert_params, f"expected derived item_count=2 in params, got: {upsert_params}"
 
 
 def test_upsert_deep_merges_list_fields():
