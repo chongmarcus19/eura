@@ -316,6 +316,38 @@ class ClosetDatabase:
                 result[key] = value
         return result
 
+    @staticmethod
+    def _count_taste_signals(*ledgers: dict) -> int:
+        """Count distinct taste signals across the merged ledger dicts.
+
+        A "signal" is one leaf preference value in the merged ledger:
+          - each element of a list field (e.g. color_preferences.gravitates_toward,
+            dislikes_constraints.attributes, style_preferences.silhouette_preferences)
+          - each scalar field (fit_preference, style_notes)
+          - each leaf inside a nested dict (formality_range.low/high, one per
+            stated_reasons entry)
+        counts once. Empty/None leaves count zero.
+
+        Because it is a pure function of the *merged* content (which is already
+        deduplicated by _deep_merge_taste), re-writing an unchanged payload yields
+        the same count — item_count is therefore idempotent under reconnect churn,
+        and grows by exactly one when one new distinct signal is appended.
+        """
+
+        def count_leaves(value) -> int:
+            if isinstance(value, list):
+                return len(value)
+            if isinstance(value, dict):
+                return sum(count_leaves(v) for v in value.values())
+            return 1 if value not in (None, "", []) else 0
+
+        total = 0
+        for ledger in ledgers:
+            if isinstance(ledger, dict):
+                for v in ledger.values():
+                    total += count_leaves(v)
+        return total
+
     def upsert_taste_extraction(self, user_id: str, extraction: dict) -> bool:
         """Merge LLM-extracted preferences into user_style_dna.
 
@@ -385,18 +417,25 @@ class ClosetDatabase:
             if not has_changes:
                 return False
 
+            # item_count reflects the count of DISTINCT signals present in the
+            # merged ledger — derived from deduped content, not bumped per write.
+            # Two writes of an unchanged payload produce the same merged ledger and
+            # therefore the same count (idempotent under reconnect churn); appending
+            # one new distinct signal raises it by exactly one.
+            signal_count = ClosetDatabase._count_taste_signals(merged_style, merged_color, merged_dislikes)
+
             cursor.execute(
                 """
                 INSERT INTO user_style_dna
                     (user_id, style_preferences, color_preferences,
                      dislikes_constraints, source, item_count, confidence)
-                VALUES (%s, %s, %s, %s, 'conversation', 1, 0.1)
+                VALUES (%s, %s, %s, %s, 'conversation', %s, 0.1)
                 ON CONFLICT (user_id)
                 DO UPDATE SET
                     style_preferences = %s,
                     color_preferences = %s,
                     dislikes_constraints = %s,
-                    item_count = user_style_dna.item_count + 1,
+                    item_count = %s,
                     confidence = LEAST(1.0, user_style_dna.confidence + 0.1),
                     updated_at = CURRENT_TIMESTAMP
             """,
@@ -405,9 +444,11 @@ class ClosetDatabase:
                     Json(merged_style),
                     Json(merged_color),
                     Json(merged_dislikes),
+                    signal_count,
                     Json(merged_style),
                     Json(merged_color),
                     Json(merged_dislikes),
+                    signal_count,
                 ),
             )
             return cursor.rowcount > 0
