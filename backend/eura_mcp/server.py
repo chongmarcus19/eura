@@ -35,12 +35,14 @@ load_dotenv(_BACKEND / ".env")
 # lazily on the first send_message — see _send_pool(). DB chatter is kept off the
 # stdout JSON-RPC stream.
 with contextlib.redirect_stdout(sys.stderr):
-    from eura_mcp import diagnostics
+    from eura_mcp import build_loop, diagnostics
     from eura_mcp.profiles import (
         ProfileError,
         inspect_profile_async,
+        read_scenario,
         reset_profile,
         seed_profile,
+        seed_scenario,
         slug_to_uuid,
     )
     from services.storage.closet_db import ClosetDatabase
@@ -114,6 +116,9 @@ def set_profile(
     known_facts: dict | None = None,
     sessions_summary: list[dict] | None = None,
     lifecycle_state: str | None = None,
+    owns: list[str] | None = None,
+    in_play: str | None = None,
+    occasion: str | None = None,
 ) -> dict:
     """Seed a synthetic test user, then return the seeded state for confirmation.
 
@@ -123,20 +128,69 @@ def set_profile(
                  Routed per the verified destination table (rejections -> dislikes_constraints, etc.).
     sessions_summary: optional list of prior-session summaries (distilled_sessions rows).
     lifecycle_state: optional INERT placeholder (no DB column yet; not read by coaching).
+
+    Build-loop fixture fields (all optional, TEST-only):
+    owns: declared wardrobe, plain language (["black tee","burgundy pants"]) — rendered as
+          KNOWN/mentioned items so the propose->gap->substitute path is reproducible.
+    in_play: the item being built around this session ("burgundy pants") — stored for reference.
+    occasion: where they're going ("dinner") — applied to the live FSM on each send_message.
     """
     try:
-        return seed_profile(_db, _db_pool(), user_id, taste_identity, known_facts, sessions_summary, lifecycle_state)
+        return seed_profile(
+            _db,
+            _db_pool(),
+            user_id,
+            taste_identity,
+            known_facts,
+            sessions_summary,
+            lifecycle_state,
+            owns=owns,
+            in_play=in_play,
+            occasion=occasion,
+        )
     except ProfileError as e:
         return {"error": str(e)}
 
 
 @mcp.tool()
-async def send_message(user_id: str, text: str, modality: str = "voice", disable_knowledge: str = "off") -> dict:
+def set_scenario(user_id: str, in_play: str | None = None, occasion: str | None = None) -> dict:
+    """Set/replace just the per-session SCENARIO (in_play + occasion) on an already-seeded
+    user — no profile re-seed, no DB write. `occasion` is applied to the live FSM on the next
+    send_message; `in_play` is stored for reference (the transcript names it in-turn). Use to
+    run several scenarios against one seeded wardrobe without re-seeding."""
+    try:
+        return seed_scenario(_db, _db_pool(), user_id, in_play=in_play, occasion=occasion)
+    except ProfileError as e:
+        return {"error": str(e)}
+
+
+@mcp.tool()
+async def send_message(
+    user_id: str,
+    text: str,
+    modality: str = "voice",
+    disable_knowledge: str = "off",
+    camera_result: str | list | dict | None = None,
+) -> dict:
     """Send a turn through the real MiraController and return response + diagnostics.
 
-    Diagnostics are reconstructed read-only (no controller edits):
-    response, latency_ms, intent, knowledge_count, knowledge_fired, and a
-    state_diff (FSM + known_facts).
+    camera_result (build-loop camera SIMULATION): a SCRIPTED on-body read, fed into the
+    real analyze/rate path with no camera and no CV. Pass free text ("black tee tucked
+    into burgundy pants, top runs long and a little baggy") for a neutral read, or a dict
+    {score, reasoning, strengths, improvements} to script a good/bad verdict. Mechanism:
+    stubs a fresh frame so the rating frame-gate passes, then a test-only monkeypatch of
+    the scorer returns this read instead of running vision; restored after the turn. Pair
+    with a "how's this look?"-style `text` so the turn routes to analyze_outfit. Use it to
+    run Eura's invite -> see -> verdict loop. Independent of the `camera_invite` signal.
+
+    Return (reconstructed read-only; no controller edits). Includes, IN ADDITION to
+    response / latency_ms / intent / knowledge_count / knowledge_fired / state_diff:
+      - `build_loop`: {proposed_items, named_specific, asked_gap,
+        camera_invite{invited,soft}, capability_leak, in_play, occasion_applied, camera_sim}
+        — the per-turn build-loop grading block.
+      - `brevity_directive` and `prompt_has_prior_session/episodic_recall/insession_history/
+        memory_fewshot` — prompt-assembly diagnostics ("why").
+    (These are present in the dict even though the brief list above is shorter.)
 
     disable_knowledge (B1 on/off diff): "off" (default), "selector" (zero the
     knowledge selector + celebrity-framework floor), or "selector+brand" (also
@@ -167,6 +221,29 @@ async def send_message(user_id: str, text: str, modality: str = "voice", disable
     # The coaching turn can print to stdout; keep it off the MCP protocol stream.
     with contextlib.redirect_stdout(sys.stderr):
         controller = _send_pool().get(user_uuid, modality)
+        # Build-loop fixture: apply the seeded occasion to the live FSM, which
+        # mira_controller reads (self.fsm.occasion) when assembling the coaching
+        # context. The FSM only overwrites occasion on a freshly-parsed one, so a
+        # seeded value persists through the turn. No controller/prompt edit.
+        scenario = read_scenario(user_uuid)
+        fsm = getattr(controller, "fsm", None)
+        if scenario.get("occasion") and fsm is not None:
+            controller.fsm.occasion = scenario["occasion"]
+
+        # Build-loop camera SIMULATION (test-only): feed a SCRIPTED on-body read into the
+        # real analyze/rate path for THIS turn — no camera, no CV. Stub a fresh frame so the
+        # rating frame-gate passes and it takes the camera-OFF sequential route to the
+        # (monkeypatched) scorer, which returns the scripted read. Restored after the turn.
+        _cam_sim = False
+        if camera_result is not None and fsm is not None:
+            from eura_mcp import camera_sim
+
+            camera_sim.install()
+            camera_sim.enable(camera_result)
+            controller.state.set_frame(camera_sim.stub_frame())
+            fsm.camera_active = False  # force the sequential scorer path, not the parallel camera-active one
+            _cam_sim = True
+
         diagnostics.reset_enrichment_routing()
         diagnostics.reset_prompt_capture()
         before_mem = await load_tier1_memory(user_uuid, _db)
@@ -182,6 +259,11 @@ async def send_message(user_id: str, text: str, modality: str = "voice", disable
                 result = await controller.process_user_request(text, return_full_result=True)
             knowledge_fired = cap.fired
         latency_ms = round((time.monotonic() - t0) * 1000)
+        if _cam_sim:
+            from eura_mcp import camera_sim
+
+            camera_sim.disable()
+            controller.state.current_frame = None  # clear the stub so later turns aren't "seeing"
 
         after_mem = await load_tier1_memory(user_uuid, _db)
         after_fsm = diagnostics.fsm_state(controller)
@@ -223,6 +305,15 @@ async def send_message(user_id: str, text: str, modality: str = "voice", disable
         "brevity_directive": prompt_diag.get("brevity_directive"),
         "_primary_intent": prompt_diag.get("_primary_intent"),
         "_prior_substantive_turn": prompt_diag.get("_prior_substantive_turn"),
+        # Build-loop grading aid (spec §A.2): specific-piece naming, single gap-question,
+        # and the live A9 capability-leak check — so a propose->gap->substitute turn is
+        # scorable without re-reading the transcript. `in_play` echoed for context.
+        "build_loop": {
+            **build_loop.grade(response if isinstance(response, str) else ""),
+            "in_play": scenario.get("in_play"),
+            "occasion_applied": scenario.get("occasion"),
+            "camera_sim": camera_result is not None,  # this turn carried a simulated on-body read
+        },
         "state_diff": {
             "fsm": {"from": before_fsm, "to": after_fsm},
             "known_facts_changed": diagnostics.known_facts_diff(before_mem, after_mem),

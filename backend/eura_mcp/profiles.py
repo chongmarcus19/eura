@@ -86,6 +86,42 @@ def _clear_inert_state(user_uuid: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# Scenario sidecar — per-session in_play item + occasion (TEST FIXTURE only).  #
+# `occasion` IS applied at turn time: send_message sets controller.fsm.occasion #
+# from here (the FSM only overwrites on a freshly-parsed occasion, so a seeded  #
+# value persists across the turn). `in_play` has NO clean prompt seam in        #
+# eura_mcp-only scope (injecting it would require editing the controller /      #
+# coaching prompt, which Workstream A must not touch) — it is stored for        #
+# reference/grading, and in practice the test transcript names it in-turn.      #
+# --------------------------------------------------------------------------- #
+def _scenario_path(user_uuid: str) -> Path:
+    return _STATE_DIR / f"{user_uuid}.scenario.json"
+
+
+def _write_scenario(user_uuid: str, in_play: str | None, occasion: str | None) -> None:
+    if in_play is None and occasion is None:
+        return
+    _STATE_DIR.mkdir(exist_ok=True)
+    _scenario_path(user_uuid).write_text(json.dumps({"in_play": in_play, "occasion": occasion}), encoding="utf-8")
+
+
+def read_scenario(user_uuid: str) -> dict:
+    """Public: send_message reads this to apply `occasion` to the live FSM."""
+    path = _scenario_path(user_uuid)
+    if not path.exists():
+        return {"in_play": None, "occasion": None}
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        return {"in_play": d.get("in_play"), "occasion": d.get("occasion")}
+    except (json.JSONDecodeError, OSError):
+        return {"in_play": None, "occasion": None}
+
+
+def _clear_scenario(user_uuid: str) -> None:
+    _scenario_path(user_uuid).unlink(missing_ok=True)
+
+
+# --------------------------------------------------------------------------- #
 # Low-level writes (raw SQL; %s params; scoped by user_id — repo conventions) #
 # --------------------------------------------------------------------------- #
 def _upsert_user_row(cursor, user_uuid: str, slug: str) -> None:
@@ -131,6 +167,24 @@ def _write_preferences(cursor, user_uuid: str, preferences: list[str] | None) ->
             """
             INSERT INTO conversational_entries (user_id, text, item_type, confidence)
             VALUES (%s, %s, 'seeded_preference', 1.0)
+            """,
+            (user_uuid, str(text)),
+        )
+
+
+def _write_owned(cursor, user_uuid: str, owns: list[str] | None) -> None:
+    """spec owns[] -> conversational_entries.text (one row each). The loader reads
+    these as wardrobe_knowledge with source='conversational', so declared items
+    render in the KNOWN/mentioned bucket (with confidence) — not hedged-unknown —
+    which is what makes the build-loop substitute path reproducible ("owns a tee,
+    does NOT own a henley"). item_type tags them as test-seeded."""
+    for text in owns or []:
+        if not text:
+            continue
+        cursor.execute(
+            """
+            INSERT INTO conversational_entries (user_id, text, item_type, confidence)
+            VALUES (%s, %s, 'seeded_owned', 1.0)
             """,
             (user_uuid, str(text)),
         )
@@ -215,6 +269,7 @@ def reset_profile(db, pool, slug: str) -> dict:
             cursor.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_uuid,))
         cursor.execute("DELETE FROM users WHERE user_id = %s", (user_uuid,))
     _clear_inert_state(user_uuid)
+    _clear_scenario(user_uuid)
 
     return {"user_id": slug, "resolved_uuid": user_uuid, "controllers_evicted": evicted, "status": "reset"}
 
@@ -227,12 +282,21 @@ def seed_profile(
     known_facts: dict | None,
     sessions_summary: list[dict] | None = None,
     lifecycle_state: str | None = None,
+    owns: list[str] | None = None,
+    in_play: str | None = None,
+    occasion: str | None = None,
 ) -> dict:
     """Seed a synthetic user, then return the seeded state for confirmation.
 
     `known_facts` is the spec's NESTED shape:
         {identity:{}, preferences:[], life_context:[], rejections:[]}
     routed per the verified Gap D destination table.
+
+    Build-loop fixture fields (all optional, TEST-only — see build-loop spec A.0):
+      owns:     declared wardrobe -> conversational_entries (renders as KNOWN items),
+                so the propose->gap->substitute path is reproducible.
+      in_play:  the item being built around this session (stored; carried in-turn).
+      occasion: where they're going -> applied to the live FSM at send_message time.
     """
     require_test_slug(slug)
     user_uuid = slug_to_uuid(slug)
@@ -250,6 +314,7 @@ def seed_profile(
         _write_taste_identity(cursor, user_uuid, taste_identity)
         _write_known_facts(cursor, user_uuid, identity)
         _write_preferences(cursor, user_uuid, preferences)
+        _write_owned(cursor, user_uuid, owns)
         _write_rejections(cursor, user_uuid, rejections)
 
         # life_context rides a synthetic, most-recent distilled session so it
@@ -289,10 +354,26 @@ def seed_profile(
             )
 
     _write_inert_state(user_uuid, lifecycle_state)
+    _write_scenario(user_uuid, in_play, occasion)
 
     seeded = inspect_profile(db, pool, slug)
     seeded["status"] = "seeded"
     return seeded
+
+
+def seed_scenario(db, pool, slug: str, in_play: str | None = None, occasion: str | None = None) -> dict:
+    """Set/replace just the per-session scenario (in_play + occasion) for an already
+    seeded user, without re-seeding the profile. occasion is applied to the live FSM
+    on the next send_message; in_play is stored for reference. No DB write."""
+    require_test_slug(slug)
+    user_uuid = slug_to_uuid(slug)
+    _write_scenario(user_uuid, in_play, occasion)
+    return {
+        "user_id": slug,
+        "resolved_uuid": user_uuid,
+        "scenario": read_scenario(user_uuid),
+        "status": "scenario_set",
+    }
 
 
 async def inspect_profile_async(db, pool, slug: str) -> dict:
@@ -327,6 +408,7 @@ async def inspect_profile_async(db, pool, slug: str) -> dict:
         "style_dna_item_count": style.get("item_count"),
         "fsm_state": fsm,
         "active_modalities": pool.active_modalities(user_uuid),
+        "scenario": read_scenario(user_uuid),  # build-loop fixture: in_play + occasion
         "lifecycle_state (inert, not read by coaching)": _read_inert_state(user_uuid),
     }
 
@@ -349,5 +431,6 @@ def inspect_profile(db, pool, slug: str) -> dict:
         "silhouette_preferences": jsonable((style.get("style_preferences") or {}).get("silhouette_preferences")),
         "style_preferences": jsonable(style.get("style_preferences")),
         "style_dna_item_count": style.get("item_count"),
+        "scenario": read_scenario(user_uuid),  # build-loop fixture: in_play + occasion
         "lifecycle_state (inert, not read by coaching)": _read_inert_state(user_uuid),
     }
