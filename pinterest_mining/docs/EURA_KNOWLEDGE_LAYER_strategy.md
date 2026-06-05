@@ -155,12 +155,11 @@ the mine: capture fidelity passes **AND** retrieval relevant + taste-gated **AND
    before investing in the mine.
 
 ## Pointers
-- **Full narrative history (how we got here):** `EURA_HISTORY_how_we_got_to_the_build_loop.md` (this folder).
-- **Active build spec (coaching harness):** `EURA_BUILD_LOOP_mechanic_and_harness_spec_v0.md` — lives on the
-  **`eura-build-loop`** branch (`Mira/docs/`), **not here**: it's *unbuilt coaching work*, deliberately kept
-  off this mining branch so it isn't merged before it's built.
-- **Empirical records:** `divergence_map_001.md`, `consensus_validation_verdict.md`,
-  `contrast_run_001_findings.md`, `aesthetic_cluster_derisk_001.md`, `aesthetic_extraction_validation_001.md`.
-- **Branch/merge state:** `BRANCH_NOTES_clean_merge.md`. **Archive (superseded):** `archive/`.
+- **Start here / compiled experiments:** `HANDOFF_marcus.md` (this folder) — what we built, every extraction
+  approach tried and where each landed, plus Kimi setup.
+- **Active build spec (coaching harness):** `EURA_BUILD_LOOP_mechanic_and_harness_spec_v0.md` — on the
+  **`eura-build-loop`** branch (`Mira/docs/`), **not here** (unbuilt coaching work, kept off this mining branch).
+- **Raw records (archived, preserved):** `archive/` holds the per-experiment findings (divergence map,
+  consensus verdict, contrast/cluster/extraction runs), the observation schema, and the full narrative history.
 - **Infra:** coaching prompt `backend/prompts/eura_coaching_system.py` (Haiku 4.5); mining pipeline
   `pinterest_mining/stage_a/`; MCP A/B rig on `knowledge-mining-pipeline`; keys in `backend/.env`.
