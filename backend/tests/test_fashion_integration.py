@@ -19,6 +19,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import services.fashion.knowledge_store as ks
 from prompts.eura_coaching_system import build_coaching_prompt
+from prompts.fashion_reasoning import format_for_text, format_for_voice
+
+_CORPUS_PATH = (
+    Path(__file__).parent.parent / "services" / "fashion" / "data" / "entries.jsonl"
+)
 
 
 def _base_context(**overrides) -> dict:
@@ -197,3 +202,35 @@ def test_section_header_instructs_silent_application():
     prompt = build_coaching_prompt(ctx)
     if "RELEVANT STYLING KNOWLEDGE" in prompt:
         assert "apply silently" in prompt or "apply naturally" in prompt
+
+
+# Corpus integrity — regression guard for edits to entries.jsonl.
+# The loader (knowledge_store.get_entries) SILENTLY drops any line that is
+# malformed JSON, has an unknown type, or has an empty body field
+# (guidance/insight). A bad corpus edit therefore shrinks the served corpus
+# with no error. These two tests pin the real shipped file, not synthetic
+# fixtures (which test_knowledge_store.py already covers).
+
+
+def test_real_corpus_every_line_is_servable():
+    """Every non-blank line in the real entries.jsonl must survive the loader.
+    Catches a corpus edit that produces malformed JSON or an empty
+    guidance/insight body — both of which get silently skipped."""
+    raw_lines = sum(1 for line in _CORPUS_PATH.open(encoding="utf-8") if line.strip())
+    served = len(ks.get_entries())
+    assert served == raw_lines, (
+        f"{raw_lines - served} corpus line(s) were silently dropped by the loader "
+        "— likely malformed JSON or an empty guidance/insight body introduced by an edit"
+    )
+
+
+def test_real_corpus_every_entry_renders_nonempty():
+    """Every served entry must produce non-empty voice AND text renders — an
+    entry whose body is whitespace-only would load but inject nothing."""
+    empty = []
+    for entry in ks.get_entries():
+        body_v = format_for_voice(entry).strip()
+        body_t = format_for_text(entry).strip()
+        if not body_v or not body_t:
+            empty.append(entry.get("rule"))
+    assert not empty, f"entries render empty in voice/text: {empty}"
