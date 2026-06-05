@@ -180,6 +180,7 @@ def prompt_snapshot() -> dict:
         "prompt_has_prior_session": False,
         "prompt_has_episodic_recall": False,
         "prompt_has_insession_history": False,
+        "prompt_has_memory_fewshot": False,
         "prompt_memory_excerpt": None,
         "brevity_directive": None,
         "_primary_intent": None,
@@ -212,11 +213,21 @@ def prompt_snapshot() -> dict:
         else:
             brevity = None
 
+        # Round 4 Step 1B — did the memory-usage few-shot actually append this turn?
+        # The sentinel is owned by eura_persona (single source of truth); reference
+        # it off the already-imported module so a reworded block can't desync this
+        # check. True/False here is the verification-validity backstop: it lets a
+        # 1B fixture distinguish "fix present, model still misused memory" from
+        # "gate misfired, block absent" (and surfaces a misnamed gate key as
+        # always-False across fixtures).
+        memory_fewshot = ep._MEMORY_FEWSHOT_SENTINEL in prompt
+
         return {
             "prompt_captured": True,
             "prompt_has_prior_session": _has_prior_session(prompt),
             "prompt_has_episodic_recall": _EPISODIC_CONTENT_MARKER in prompt,
             "prompt_has_insession_history": _INSESSION_MARKER in prompt,
+            "prompt_has_memory_fewshot": memory_fewshot,
             "prompt_memory_excerpt": excerpt or None,
             "brevity_directive": brevity,
             "_primary_intent": cap.get("primary_intent"),
