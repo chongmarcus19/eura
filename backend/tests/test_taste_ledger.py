@@ -1613,6 +1613,21 @@ class TestDislikeOverrideGateIntegration:
             assert ctrl.llm_client.analyze_with_text_async.await_count >= 1, f"{n_turns}-turn session captured nothing"
             assert ctrl._extraction_turn_counter == n_turns  # incremented every qualifying turn incl. turn 1
 
+    def test_force_bypasses_cadence_and_intent_gate(self):
+        # Commit 2: the session-end sweep (force=True) extracts even when the
+        # counter is in a debounce-skip slot AND the last turn was non-style —
+        # and it does NOT perturb the cadence counter (one-off sweep).
+        ctrl = self._make_extraction_controller(
+            history=[
+                ("what pants work", "let's look", ["fashion_question"]),
+                ("i hate skinny jeans", "noted", ["small_talk"]),
+            ],
+            counter=4,  # a skip slot (4 is not <3 and 4%3!=0)
+        )
+        asyncio.run(ctrl._extract_signals_and_memories("i hate skinny jeans", "noted", ["small_talk"], force=True))
+        assert ctrl.llm_client.analyze_with_text_async.await_count == 1  # forced through
+        assert ctrl._extraction_turn_counter == 4  # cadence counter untouched
+
     def test_extraction_prompt_routes_negated_silhouette_to_dislikes(self):
         # Deterministic guard (no live LLM): the routing instruction + anchored
         # examples must reach the model, so a negated silhouette ("never wear slim")

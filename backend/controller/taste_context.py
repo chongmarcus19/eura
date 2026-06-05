@@ -196,48 +196,67 @@ class TasteContextMixin:
 
         return None
 
-    async def _extract_signals_and_memories(self, user_input: str, response: str, intents: list):
+    async def _extract_signals_and_memories(self, user_input: str, response: str, intents: list, force: bool = False):
         """Extract taste signals AND memories in a single LLM call.
 
         Unified from separate _extract_taste_signals + _extract_memories.
         Fires on the first 3 qualifying turns (so short voice sessions capture
         taste), then every 3rd qualifying turn thereafter. Uses GPT-4o-mini.
         Non-blocking — failure doesn't affect user response.
+
+        force=True bypasses the intent gate and the cadence (used by the
+        session-end sweep so taste stated on a debounce-skipped final turn isn't
+        lost). It does NOT advance the cadence counter — it's a one-off sweep.
+        Idempotent-safe: the writer (upsert_taste_extraction) deep-merges with
+        list dedup, so re-capturing an already-written signal adds no duplicates.
         """
         try:
-            # Skip for non-style intents — UNLESS the turn carries an explicit
-            # dislike/negation signal. Dislikes are classified inconsistently
-            # (small_talk one run, suggest_improvements the next), so a signal
-            # detected directly in the text overrides the label and lets the turn
-            # proceed to extraction. Neutral chatter has no signal and still skips.
-            # Passing this gate defines a "qualifying turn".
-            non_style_intents = {"general_chat", "unclear", "small_talk"}
-            has_dislike_signal = bool(_DISLIKE_SIGNAL_PATTERN.search(user_input or ""))
-            if all(i in non_style_intents for i in intents) and not has_dislike_signal:
-                _record_extraction_trace(branch="intent-filter", intents=intents, counter=self._extraction_turn_counter)
-                return
+            has_dislike_signal = False  # set in the non-force branch; referenced by the proceeded trace
+            if force:
+                # Forced session-end sweep: skip the intent gate + cadence, but
+                # still require input to read from. Counter is left untouched.
+                if not self.state.conversation_history:
+                    _record_extraction_trace(
+                        branch="forced-empty-history", intents=intents, counter=self._extraction_turn_counter
+                    )
+                    return
+                _record_extraction_trace(branch="forced", intents=intents, counter=self._extraction_turn_counter)
+            else:
+                # Skip for non-style intents — UNLESS the turn carries an explicit
+                # dislike/negation signal. Dislikes are classified inconsistently
+                # (small_talk one run, suggest_improvements the next), so a signal
+                # detected directly in the text overrides the label and lets the turn
+                # proceed to extraction. Neutral chatter has no signal and still skips.
+                # Passing this gate defines a "qualifying turn".
+                non_style_intents = {"general_chat", "unclear", "small_talk"}
+                has_dislike_signal = bool(_DISLIKE_SIGNAL_PATTERN.search(user_input or ""))
+                if all(i in non_style_intents for i in intents) and not has_dislike_signal:
+                    _record_extraction_trace(
+                        branch="intent-filter", intents=intents, counter=self._extraction_turn_counter
+                    )
+                    return
 
-            # Advance the cadence counter on EVERY qualifying turn, including the
-            # first. Previously a `len(conversation_history) < 2` guard returned
-            # before this increment, so turn 1 never counted and the first fire
-            # slipped to turn 4 — starving 2-3 turn voice sessions of any capture.
-            self._extraction_turn_counter += 1
-            counter = self._extraction_turn_counter
+                # Advance the cadence counter on EVERY qualifying turn, including the
+                # first. Previously a `len(conversation_history) < 2` guard returned
+                # before this increment, so turn 1 never counted and the first fire
+                # slipped to turn 4 — starving 2-3 turn voice sessions of any capture.
+                self._extraction_turn_counter += 1
+                counter = self._extraction_turn_counter
 
-            # Guard the EXTRACTION INPUT only (not the counter): need at least one
-            # exchange to read from. add_to_history runs before this on the live
-            # path, so history is normally non-empty; this preserves the original
-            # "don't extract on empty history" intent without skewing the cadence.
-            if not self.state.conversation_history:
-                _record_extraction_trace(branch="empty-history", intents=intents, counter=counter)
-                return
+                # Guard the EXTRACTION INPUT only (not the counter): need at least one
+                # exchange to read from. add_to_history runs before this on the live
+                # path, so history is normally non-empty; this preserves the original
+                # "don't extract on empty history" intent without skewing the cadence.
+                if not self.state.conversation_history:
+                    _record_extraction_trace(branch="empty-history", intents=intents, counter=counter)
+                    return
 
-            # Fire on the first 3 qualifying turns (in-session responsiveness for
-            # short voice sessions), then every 3rd turn thereafter:
-            #   turns 1,2,3 -> fire; 4,5 -> skip; 6 -> fire; ...
-            if not (counter < 3 or counter % 3 == 0):
-                _record_extraction_trace(branch="debounce", intents=intents, counter=counter)
-                return
+                # Fire on the first 3 qualifying turns (in-session responsiveness for
+                # short voice sessions), then every 3rd turn thereafter:
+                #   turns 1,2,3 -> fire; 4,5 -> skip; 6 -> fire; ...
+                if not (counter < 3 or counter % 3 == 0):
+                    _record_extraction_trace(branch="debounce", intents=intents, counter=counter)
+                    return
 
             recent_history = self.state.conversation_history[-3:]
             conversation_text = sanitize_for_prompt(

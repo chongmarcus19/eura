@@ -378,6 +378,21 @@ class MiraController(
         if self._pending_bg_tasks:
             await asyncio.gather(*self._pending_bg_tasks, return_exceptions=True)
             self._pending_bg_tasks = []
+        # Forced taste sweep: a session that ended before the cadence fired (e.g.
+        # a dislike stated on a debounce-skipped final turn) would otherwise lose
+        # that taste. Run one forced extraction over the final conversation window
+        # using the SAME extraction path. Idempotent-safe — upsert_taste_extraction
+        # deep-merges with list dedup, so re-capturing an already-written signal
+        # adds no duplicate entries.
+        try:
+            history = self.state.conversation_history
+            if history:
+                last = history[-1]
+                await self._extract_signals_and_memories(
+                    last.get("user", ""), last.get("mira", ""), last.get("intents", []), force=True
+                )
+        except Exception as e:
+            logger.warning(f"Session-end taste sweep failed (non-fatal): {e}")
         # Now distill synchronously so callers can inspect the written row.
         try:
             from services.memory.distillation_service import distill_session_async
