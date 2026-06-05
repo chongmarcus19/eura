@@ -139,11 +139,36 @@ _BLOCK_MAP = {
 # Appended LAST in get_system_prompt so it lands in the volatile prompt tail —
 # recency = obedience. The buried length rule inside eura_coaching_system.py is
 # ignored by Haiku; the same instruction read last is obeyed (validated: carhartt
-# 162w -> ~32w, overage 94% -> 5%). Pure length: NO content anchor (anchors make
-# the model confabulate brands on corpus-gap turns) and NO protective qualifiers
-# (they measurably worsen obedience). Voice only — text mode has its own density
+# 162w -> ~32w, overage 94% -> 5%). Voice only — text mode has its own density
 # rule above; non-substantive voice turns are already short.
-_BREVITY_TIGHT = "RESPONSE LENGTH (this turn, strict): 1-2 sentences, 35 words maximum."
+#
+# 2026-06-04 (Round 4 Step 2b): the bare _BREVITY_TIGHT rule under-bound — Haiku
+# kept writing 3-4 sentence multi-clause follow-ups (suggest_improvements ran
+# 55-60w vs the 35w cap) despite the directive landing in the tail. Same under-
+# binding the BANNED FILLERS / 1B few-shot needed tail restatement for. Fix: one
+# negative-then-positive Do/Don't pair on TIGHT only (examples bind better than
+# instructions). The pair is SHAPE-anchored, NOT content-anchored: the original
+# "NO content anchor" rule stood because brand/price/fact anchors made the model
+# confabulate on corpus-gap turns — so the Do/Don't stay strictly brand/price/
+# fact-free (generic "swap one piece / the shoes / the layering"), illustrating
+# length+shape, never copyable specifics. The Don't is deliberately over-cap
+# (~58w) so it models the rambling shape AND a clearly-too-long length. Still NO
+# protective qualifiers (they measurably worsen obedience). _BREVITY_ROOMY stays
+# pure-length, untouched — strengthening TIGHT must not clamp first-substantive
+# turns that need room for named corpus specifics. The "35 words maximum"
+# substring MUST stay verbatim: diagnostics._BREVITY_TIGHT_MARKER detects it.
+_BREVITY_TIGHT = (
+    "RESPONSE LENGTH (this turn, strict): 1-2 sentences, 35 words maximum. "
+    "It's a follow-up — they already have the context, so cut to the answer.\n"
+    "Don't (rambling, multi-clause, way over): \"Good question — there are a "
+    "couple of directions you could take it. You could swap one piece for "
+    "something a bit sleeker, or you could rework the layering so it reads "
+    "cleaner, and honestly it kind of depends on the vibe you're going for and "
+    "where you're headed — both could work depending on how dressed-up you "
+    'want to land."\n'
+    "Do (one clean call): \"Swap the shoes for something sleeker — that's the "
+    'one change that lifts it."'
+)
 _BREVITY_ROOMY = "RESPONSE LENGTH (this turn, strict): 2-3 sentences, 65 words maximum."
 
 

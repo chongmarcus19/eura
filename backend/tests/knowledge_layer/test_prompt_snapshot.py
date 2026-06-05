@@ -232,3 +232,28 @@ def test_real_prompt_empty_memory_reads_false():
     # fabrication. This is the Reg-1 cold-turn-1 case, pinned against real assembly.
     assert s["prompt_has_memory_fewshot"] is False
     assert s["brevity_directive"] is None  # small_talk is non-substantive
+
+
+def test_real_prompt_tight_turn_classifies_tight_not_roomy():
+    # Round 4 Step 2b: the strengthened (longer, multi-line) _BREVITY_TIGHT must
+    # still classify as "tight" through the REAL get_system_prompt → real
+    # prompt_snapshot path — and must NOT trip the roomy marker. Detection checks
+    # the tight marker first (elif roomy), so a tight block that accidentally
+    # embedded "2-3 sentences, 65 words maximum" would mask nothing — but a tight
+    # block that LOST its own marker would fall through to roomy. This pins both:
+    # later-substantive turn → tight, and the roomy marker is absent from it.
+    ctx = _full_ctx(
+        recent_sessions=[{"occasion": "dinner", "outcome": "great", "items_worn": ["navy blazer"]}],
+        recalled_sessions=[],
+        recent_conversation="User: what about it?\nEura: ...",
+        primary_intent="suggest_improvements",
+        prior_substantive=True,  # later substantive turn → tight
+    )
+    get_system_prompt("general_chat", "voice", coaching_context=ctx)
+    s = diagnostics.prompt_snapshot()
+    assert s["brevity_directive"] == "tight"
+    # the roomy marker must not be present in the real tight prompt (no collision)
+    assert diagnostics._BREVITY_ROOMY_MARKER not in ep.LAST_PROMPT_CAPTURE["prompt"]
+    # and the shape anchors actually reached the assembled prompt
+    assert "Don't (rambling" in ep.LAST_PROMPT_CAPTURE["prompt"]
+    assert "Do (one clean call)" in ep.LAST_PROMPT_CAPTURE["prompt"]
