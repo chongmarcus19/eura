@@ -1417,8 +1417,12 @@ def test_process_user_request_voice_outcome_generated_id_skips_db():
 # ============================================
 
 
-def test_extraction_debounces_every_3_turns():
-    """Extraction should only fire on every 3rd style-relevant turn."""
+def test_extraction_fires_first_three_then_every_third():
+    """Cadence: fire on the first 3 qualifying turns, then every 3rd thereafter.
+
+    Short voice sessions (2-3 turns) must capture taste, so the first three turns
+    all fire; the modulo debounce only kicks in afterwards (turns 4,5 skip; 6 fires).
+    """
     import asyncio
 
     from controller.mira_controller import MiraController
@@ -1440,17 +1444,21 @@ def test_extraction_debounces_every_3_turns():
 
     ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
 
-    # Turn 1: counter becomes 1, 1 % 3 != 0, skipped
-    asyncio.get_event_loop().run_until_complete(ctrl._extract_signals_and_memories("t1", "r1", ["fashion_question"]))
-    ctrl.llm_client.analyze_with_text_async.assert_not_called()
+    def run(text):
+        asyncio.get_event_loop().run_until_complete(ctrl._extract_signals_and_memories(text, "r", ["fashion_question"]))
 
-    # Turn 2: counter becomes 2, 2 % 3 != 0, skipped
-    asyncio.get_event_loop().run_until_complete(ctrl._extract_signals_and_memories("t2", "r2", ["fashion_question"]))
-    ctrl.llm_client.analyze_with_text_async.assert_not_called()
+    # Turns 1,2,3 all fire (counter 1,2,3 -> 1<3, 2<3, 3%3==0)
+    for i in range(1, 4):
+        run(f"t{i}")
+    assert ctrl.llm_client.analyze_with_text_async.await_count == 3
 
-    # Turn 3: counter becomes 3, 3 % 3 == 0, fires
-    asyncio.get_event_loop().run_until_complete(ctrl._extract_signals_and_memories("t3", "r3", ["fashion_question"]))
-    ctrl.llm_client.analyze_with_text_async.assert_called_once()
+    # Turns 4,5 skip (counter 4,5), turn 6 fires (6 % 3 == 0)
+    run("t4")
+    run("t5")
+    assert ctrl.llm_client.analyze_with_text_async.await_count == 3  # still 3 — both skipped
+    run("t6")
+    assert ctrl.llm_client.analyze_with_text_async.await_count == 4  # fired again
+    assert ctrl._extraction_turn_counter == 6  # incremented every qualifying turn
 
 
 def test_taste_context_block_fallback_on_db_error():
@@ -1569,10 +1577,11 @@ class TestDislikeOverrideGateIntegration:
         asyncio.run(ctrl._extract_signals_and_memories("what about pants", "sure", ["fashion_question"]))
         assert ctrl.llm_client.analyze_with_text_async.await_count == 1
 
-    def test_override_is_entry_only_debounce_still_applies(self):
-        # Override bypasses the intent gate but NOT the modulo-3 debounce: with the
-        # counter off a multiple of 3, the dislike turn still skips extraction yet
-        # advances the counter (qualifies like any style turn) — no double-fire.
+    def test_override_fires_early_and_debounce_still_applies_later(self):
+        # Override bypasses the intent gate; under the early-turn cadence the
+        # FIRST qualifying turn fires (counter 0->1, 1<3), so a dislike captured
+        # on turn 1 of a short session isn't lost. The debounce still applies
+        # later: at counter 3->4 the turn skips (4 is not <3 and 4%3!=0).
         ctrl = self._make_extraction_controller(
             history=[
                 ("what pants work", "let's look", ["fashion_question"]),
@@ -1581,8 +1590,28 @@ class TestDislikeOverrideGateIntegration:
             counter=0,
         )
         asyncio.run(ctrl._extract_signals_and_memories("i hate skinny jeans", "noted", ["small_talk"]))
-        assert ctrl.llm_client.analyze_with_text_async.await_count == 0  # 0->1, 1%3!=0 -> debounce skip
-        assert ctrl._extraction_turn_counter == 1  # but the counter advanced
+        assert ctrl.llm_client.analyze_with_text_async.await_count == 1  # early-turn fire
+        assert ctrl._extraction_turn_counter == 1
+
+        # Advance to the post-early debounce region: counter 3 -> 4 must skip.
+        ctrl._extraction_turn_counter = 3
+        asyncio.run(ctrl._extract_signals_and_memories("i hate skinny jeans", "noted", ["small_talk"]))
+        assert ctrl.llm_client.analyze_with_text_async.await_count == 1  # unchanged — 4 skipped
+        assert ctrl._extraction_turn_counter == 4
+
+    def test_two_and_three_turn_sessions_capture(self):
+        # Acceptance: a 2-turn AND a 3-turn qualifying sequence each fire >=1 time,
+        # and the counter increments on turn 1 (the off-by-one fix).
+        for n_turns in (2, 3):
+            ctrl = self._make_extraction_controller(
+                history=[("hi", "hey", ["fashion_question"])],
+                counter=0,
+            )
+            for i in range(n_turns):
+                ctrl.state.add_to_history(f"styling turn {i}", "noted", ["fashion_question"])
+                asyncio.run(ctrl._extract_signals_and_memories(f"styling turn {i}", "noted", ["fashion_question"]))
+            assert ctrl.llm_client.analyze_with_text_async.await_count >= 1, f"{n_turns}-turn session captured nothing"
+            assert ctrl._extraction_turn_counter == n_turns  # incremented every qualifying turn incl. turn 1
 
     def test_extraction_prompt_routes_negated_silhouette_to_dislikes(self):
         # Deterministic guard (no live LLM): the routing instruction + anchored
