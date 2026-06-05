@@ -214,6 +214,10 @@ async def send_message(user_id: str, text: str, modality: str = "voice", disable
         "prompt_has_prior_session": prompt_diag.get("prompt_has_prior_session"),
         "prompt_has_episodic_recall": prompt_diag.get("prompt_has_episodic_recall"),
         "prompt_has_insession_history": prompt_diag.get("prompt_has_insession_history"),
+        # Round 4 Step 1B — did the memory-usage few-shot append this turn? Assert
+        # this per fixture so a 1B pass/fail is attributable to usage, not to a
+        # gate misfire (block absent).
+        "prompt_has_memory_fewshot": prompt_diag.get("prompt_has_memory_fewshot"),
         "prompt_memory_excerpt": prompt_diag.get("prompt_memory_excerpt"),
         # Round 4 Step 2a — brevity routing signals (read-only).
         "brevity_directive": prompt_diag.get("brevity_directive"),
