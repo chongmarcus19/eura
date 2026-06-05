@@ -690,6 +690,43 @@ def test_fire_no_trigger_returns_none(monkeypatch):
     assert asyncio.run(fire_web_enrichment("should I cuff my jeans")) is None
 
 
+# ---------------------------------------------------------------------------
+# Step 5 coverage-hedge (Option 1) — coverage_gap drop_reason
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "transcript, expected_drop_reason",
+    [
+        # Category-phrase specifics ask, no proper-noun entity → coverage_gap.
+        ("are japanese denim brands worth it on a mid budget", "coverage_gap"),
+        # Pronoun follow-up worth-it ask (the Round-3 drop turn) → coverage_gap.
+        ("are they worth the money on a mid budget", "coverage_gap"),
+        # Generic styling, no named-specifics ask → stays benign no_candidate.
+        ("what should I wear to a wedding", "no_candidate"),
+        # Curated trend → untouched (not relabeled).
+        ("what is gorpcore", "curated_covered"),
+    ],
+)
+def test_fire_coverage_gap_relabel(monkeypatch, transcript, expected_drop_reason):
+    """No-entity drops on a SPECIFIC named-recommendation ask are relabeled
+    coverage_gap (distinct + observable); benign no_candidate and curated_covered
+    drops are left alone. The turn still returns None (no fetch — no entity)."""
+    _enable(monkeypatch)
+    result = asyncio.run(fire_web_enrichment(transcript))
+    assert result is None  # no entity to fetch → stays general
+    assert we.LAST_ENRICHMENT_METRICS.get("drop_reason") == expected_drop_reason
+
+
+def test_fire_entity_worth_it_is_not_coverage_gap(monkeypatch):
+    """A worth-it ask that DOES resolve a proper-noun entity routes to enrichment,
+    never coverage_gap — the relabel only fires when no entity triggered."""
+    _enable(monkeypatch)
+    sc = asyncio.run(fire_web_enrichment("is Jacquemus worth it"))
+    assert sc is not None and sc.query_type == "brand"
+    assert we.LAST_ENRICHMENT_METRICS.get("drop_reason") != "coverage_gap"
+
+
 def test_fire_celebrity_routes_to_celebrity_search(monkeypatch):
     _enable(monkeypatch)
     sc = asyncio.run(fire_web_enrichment("I want to dress like Pedro Pascal"))
