@@ -64,6 +64,25 @@ def test_roomy_and_tight_are_distinct_and_different_caps():
     assert "65" in _BREVITY_ROOMY and "35" in _BREVITY_TIGHT
 
 
+def test_tight_keeps_diagnostics_marker_verbatim():
+    # Round 4 Step 2b: the Do/Don't restatement must preserve the exact substring
+    # diagnostics._BREVITY_TIGHT_MARKER scans for, or brevity_directive stops
+    # reporting "tight" in the harness.
+    assert "1-2 sentences, 35 words maximum" in _BREVITY_TIGHT
+
+
+def test_tight_only_scoping_roomy_has_no_fewshot_markers():
+    # Step 2b strengthens TIGHT only. ROOMY must stay the bare one-line cap so
+    # first-substantive turns keep their room — assert it carries neither the new
+    # Do/Don't markers nor a newline (it's a single line).
+    assert "Don't (rambling" not in _BREVITY_ROOMY
+    assert "Do (one clean call)" not in _BREVITY_ROOMY
+    assert "\n" not in _BREVITY_ROOMY
+    # the shape-anchored pair lives on TIGHT
+    assert "Don't (rambling" in _BREVITY_TIGHT
+    assert "Do (one clean call)" in _BREVITY_TIGHT
+
+
 # --------------------------------------------------------------------------- #
 # _history_has_substantive_intent — position signal
 # --------------------------------------------------------------------------- #
