@@ -160,7 +160,10 @@ def test_missing_actionability_passes_filter():
     entry = _entry(rule="legacy_x", guidance="xyz item.", actionability_level=None)
     entry.pop("actionability_level", None)
     ctx = {"transcript": "xyz", "intent": "rate_outfit", "current_state": "COACHING_CLOTHING"}
-    selected = select_knowledge(ctx, entries=[entry])
+    # min_score=0.0: this tests the actionability filter, not the score floor. The
+    # synthetic corpus shares one keyword across entries, so IDF (Step 4b) floors it
+    # to ~0 — irrelevant to the mechanic under test.
+    selected = select_knowledge(ctx, entries=[entry], min_score=0.0)
     assert selected == [entry]
 
 
@@ -170,7 +173,8 @@ def test_surface_hard_filter():
         _entry(rule="hair_x", guidance="trim it.", coaching_surface=["grooming"], actionability_level="mirror_fix"),
     ]
     ctx = {"transcript": "boots", "intent": "rate_outfit", "current_state": "COACHING_CLOTHING"}
-    selected = select_knowledge(ctx, entries=entries)
+    # min_score=0.0: tests the surface hard filter, not the IDF score floor.
+    selected = select_knowledge(ctx, entries=entries, min_score=0.0)
     assert [e["rule"] for e in selected] == ["shoe_x"]
 
 
@@ -198,7 +202,8 @@ def test_occasion_condition_filter():
         "current_state": "COACHING_CLOTHING",
         "occasion": "casual",
     }
-    selected = select_knowledge(ctx, entries=entries)
+    # min_score=0.0: tests the occasion hard filter, not the IDF score floor.
+    selected = select_knowledge(ctx, entries=entries, min_score=0.0)
     assert [e["rule"] for e in selected] == ["any_pants"], (
         f"formal_pants should be filtered (occasion mismatch); any_pants should remain. Got: {[e['rule'] for e in selected]}"
     )
@@ -286,7 +291,8 @@ def test_malformed_conditions_does_not_raise():
     ]
     ctx = {"transcript": "xyz", "intent": "rate_outfit", "current_state": "COACHING_CLOTHING"}
     # Must not raise — the call would previously AttributeError on the .get() call.
-    selected = select_knowledge(ctx, entries=entries)
+    # min_score=0.0: tests malformed-conditions tolerance, not the IDF score floor.
+    selected = select_knowledge(ctx, entries=entries, min_score=0.0)
     rules = {e["rule"] for e in selected}
     # All three pass scoring; bad-conditions entries treated as unconstrained.
     assert "good_entry" in rules
@@ -368,7 +374,9 @@ def test_taste_direction_condition_is_boost_not_gate():
             "user_phrasing": ["clean", "intentional"],
         },
     }
-    selected = select_knowledge(ctx, entries=entries)
+    # min_score=0.0: tests the taste boost ordering, not the IDF score floor (both
+    # entries share keywords so IDF floors them equally — the boost is the differentiator).
+    selected = select_knowledge(ctx, entries=entries, min_score=0.0)
     rules = [e["rule"] for e in selected]
     # Not a gate: the streetwear-tagged entry is NOT excluded for a minimalist user.
     assert "logos_mismatch" in rules, "taste mismatch must NOT exclude — taste is a boost, not a gate"
@@ -406,12 +414,13 @@ def test_max_tokens_budget_caps_selection_but_always_keeps_top():
 
     # Budget chosen so exactly 1 entry fits — the second push would exceed budget,
     # so the break condition fires after the first inclusion.
-    selected = select_knowledge(ctx, entries=entries, max_entries=10, max_tokens=30)
+    # min_score=0.0: tests the token-budget cap, not the IDF score floor.
+    selected = select_knowledge(ctx, entries=entries, max_entries=10, max_tokens=30, min_score=0.0)
     assert len(selected) == 1, f"expected 1 entry within 30-token budget, got {len(selected)}"
 
     # Budget smaller than even the first entry's rendered cost.
     # The "always keep top entry" guarantee must fire → 1 entry returned, not [].
-    selected_tight = select_knowledge(ctx, entries=entries, max_entries=10, max_tokens=5)
+    selected_tight = select_knowledge(ctx, entries=entries, max_entries=10, max_tokens=5, min_score=0.0)
     assert len(selected_tight) == 1, (
         f"top entry must be kept even when alone-exceeding budget; got {len(selected_tight)}"
     )
@@ -428,7 +437,8 @@ def test_max_entries_caps_count():
         for i in range(5)
     ]
     ctx = {"transcript": "xyz", "intent": "rate_outfit", "current_state": "COACHING_CLOTHING"}
-    selected = select_knowledge(ctx, entries=entries, max_entries=2)
+    # min_score=0.0: tests the max_entries cap, not the IDF score floor.
+    selected = select_knowledge(ctx, entries=entries, max_entries=2, min_score=0.0)
     assert len(selected) == 2
 
 
