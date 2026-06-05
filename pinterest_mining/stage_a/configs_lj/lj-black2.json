@@ -1,0 +1,16 @@
+{
+  "run_name": "lj-black2",
+  "out": "runs/lj/lj-black2",
+  "query": "black leather jacket street style men outfit",
+  "board_url": null,
+  "board_id": null,
+  "scrolls": 7,
+  "limit": 16,
+  "session": "s1",
+  "model": "claude-sonnet-4-6",
+  "target_conditions": {
+    "anchor": "leather jacket",
+    "anchor_color": "black",
+    "gender": "men"
+  }
+}

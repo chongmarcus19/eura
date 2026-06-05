@@ -1,0 +1,11 @@
+{
+  "_comment": "Cluster map over aesthetic_vocab.json (v2 §1.2). Assignment + serve resolve at CLUSTER granularity; the fine tag is kept as a secondary signal. Founder-owned — edit boundaries freely. Every fine tag MUST map to exactly one cluster (lint enforces sync with aesthetic_vocab.json). 'other' is the no-confident-bucket escape; observations landing there are excluded from scope counts.",
+  "clusters": {
+    "street":         ["streetwear", "athleisure", "y2k"],
+    "clean-tailored": ["old-money", "classic-tailored", "minimal"],
+    "smart":          ["smart-casual", "preppy"],
+    "utility":        ["workwear-utility", "techwear"],
+    "relaxed":        ["coastal", "bohemian"],
+    "other":          ["other/unsure"]
+  }
+}

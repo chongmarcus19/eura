@@ -1,0 +1,15 @@
+{
+  "run_name": "chunky-sneakers-q1",
+  "out": "runs/avm/chunky-sneakers-q1",
+  "query": "chunky sneakers outfit men street style",
+  "board_url": null,
+  "board_id": null,
+  "scrolls": 7,
+  "limit": 14,
+  "session": "s1",
+  "model": "claude-sonnet-4-6",
+  "target_conditions": {
+    "cell": "chunky-sneakers",
+    "gender": "men"
+  }
+}

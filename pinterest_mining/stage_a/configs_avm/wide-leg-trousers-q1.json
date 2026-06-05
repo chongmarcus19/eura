@@ -1,0 +1,15 @@
+{
+  "run_name": "wide-leg-trousers-q1",
+  "out": "runs/avm/wide-leg-trousers-q1",
+  "query": "wide leg trousers outfit men street style",
+  "board_url": null,
+  "board_id": null,
+  "scrolls": 7,
+  "limit": 14,
+  "session": "s1",
+  "model": "claude-sonnet-4-6",
+  "target_conditions": {
+    "cell": "wide-leg-trousers",
+    "gender": "men"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "run_name": "burgundy-trousers-q1",
+  "out": "runs/avm/burgundy-trousers-q1",
+  "query": "burgundy trousers outfit men street style",
+  "board_url": null,
+  "board_id": null,
+  "scrolls": 7,
+  "limit": 14,
+  "session": "s1",
+  "model": "claude-sonnet-4-6",
+  "target_conditions": {
+    "cell": "burgundy-trousers",
+    "gender": "men"
+  }
+}

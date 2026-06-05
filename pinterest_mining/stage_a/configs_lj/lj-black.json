@@ -1,0 +1,16 @@
+{
+  "run_name": "lj-black",
+  "out": "runs/lj/lj-black",
+  "query": "black leather jacket outfit men",
+  "board_url": null,
+  "board_id": null,
+  "scrolls": 7,
+  "limit": 16,
+  "session": "s1",
+  "model": "claude-sonnet-4-6",
+  "target_conditions": {
+    "anchor": "leather jacket",
+    "anchor_color": "black",
+    "gender": "men"
+  }
+}

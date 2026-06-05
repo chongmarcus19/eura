@@ -1,0 +1,15 @@
+{
+  "run_name": "carpenter-pants-q1",
+  "out": "runs/avm/carpenter-pants-q1",
+  "query": "carpenter pants outfit men street style",
+  "board_url": null,
+  "board_id": null,
+  "scrolls": 7,
+  "limit": 14,
+  "session": "s1",
+  "model": "claude-sonnet-4-6",
+  "target_conditions": {
+    "cell": "carpenter-pants",
+    "gender": "men"
+  }
+}

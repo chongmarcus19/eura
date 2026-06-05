@@ -1,0 +1,15 @@
+{
+  "run_name": "burgundy-trousers-q2",
+  "out": "runs/avm/burgundy-trousers-q2",
+  "query": "maroon pants men outfit",
+  "board_url": null,
+  "board_id": null,
+  "scrolls": 7,
+  "limit": 14,
+  "session": "s1",
+  "model": "claude-sonnet-4-6",
+  "target_conditions": {
+    "cell": "burgundy-trousers",
+    "gender": "men"
+  }
+}
