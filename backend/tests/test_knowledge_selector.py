@@ -604,3 +604,100 @@ def test_selector_picks_expected_entries(scenario_name, context, must_include):
         assert expected in selected_ids, (
             f"{scenario_name}: expected {expected!r} in top-5 selection, got {selected_ids}"
         )
+
+
+# ---------------------------------------------------------------------------
+# Step 4b — IDF weighting, coverage_score, context anchor gate
+# ---------------------------------------------------------------------------
+
+
+def test_corpus_idf_rarer_keyword_scores_higher_and_floors_ubiquitous():
+    """df counting + idf monotonicity: a keyword in 1 of N entries outweighs a
+    mid-frequency one, which outweighs a keyword in every entry (floors at
+    _IDF_MIN — non-distinctive). 20 entries: rare df=1, common df=5, ubiquitous df=20."""
+    entries = [_entry(rule=f"e{i}") for i in range(20)]
+    for i, e in enumerate(entries):
+        kws = {"ubiquitous"}  # in all 20
+        if i < 5:
+            kws.add("common")  # in 5
+        if i == 0:
+            kws.add("rare")  # in 1
+        e["_precomputed_keywords"] = kws
+    n, idf = sel._corpus_idf(entries)
+    assert n == 20
+    assert idf["rare"] > idf["common"] > sel._IDF_MIN
+    assert idf["ubiquitous"] == sel._IDF_MIN  # log(20/21) < 0 → floored
+
+
+def test_corpus_idf_is_memoized_per_entries_list():
+    """Same list object → cached idf_map reused (computed once, not per turn)."""
+    entries = [_entry(rule="x", surfaces_when=["alpha"])]
+    _, idf_first = sel._corpus_idf(entries)
+    _, idf_second = sel._corpus_idf(entries)
+    assert idf_first is idf_second  # same dict object → not recomputed
+
+
+def test_idf_weighting_ranks_distinctive_match_over_common_match():
+    """The core Commit-1 behavior: at equal keyword-set size and equal
+    domain/confidence, an entry matched on a DISTINCTIVE token outscores one
+    matched on a COMMON token. Guards against the IDF math silently reverting to
+    flat overlap counting."""
+    entry_rare = _entry(rule="rare_hit", surfaces_when=["alpha", "filler"])
+    entry_common = _entry(rule="common_hit", surfaces_when=["beta", "fillertwo"])
+    idf_map = {"alpha": 4.0, "beta": 0.1, "filler": 1.0, "fillertwo": 1.0}
+    kwargs = dict(
+        transcript_keywords={"alpha", "beta"},
+        allowed_act={"mirror_fix", "planning", "education", "shopping", "cultural_context"},
+        allowed_surfaces=None,
+        coaching_moment="general",
+        occasion=None,
+        user_taste_directions=set(),
+    )
+    score_rare = sel._score_entry(entry=entry_rare, idf_map=idf_map, **kwargs)
+    score_common = sel._score_entry(entry=entry_common, idf_map=idf_map, **kwargs)
+    assert score_rare > score_common
+    # And it exposes coverage_score (the normalized IDF overlap) on each entry.
+    assert entry_rare["coverage_score"] > entry_common["coverage_score"] > 0.0
+
+
+def test_context_anchor_ok_gates_context_not_directive():
+    """The Commit-2 gate: context entries must clear the coverage floor; directive
+    entries always pass regardless of coverage_score."""
+    floor = 1.0
+    ctx_below = {"type": "context", "coverage_score": 0.5}
+    ctx_above = {"type": "context", "coverage_score": 1.5}
+    ctx_missing = {"type": "context"}  # no coverage_score → defaults 0.0 → dropped
+    directive_low = {"type": "directive", "coverage_score": 0.01}
+    assert sel._context_anchor_ok(ctx_below, floor) is False
+    assert sel._context_anchor_ok(ctx_above, floor) is True
+    assert sel._context_anchor_ok(ctx_missing, floor) is False
+    assert sel._context_anchor_ok(directive_low, floor) is True  # directives bypass
+
+
+def test_context_gate_drops_context_bleed_on_color_turn():
+    """End-to-end on the real corpus: a color-pairing turn (no on-topic context
+    entry exists — corpus gap) returns ONLY directives under the default gate;
+    disabling the gate lets low-coverage context entries bleed back in. Pins the
+    4a fix (brand/trend/cultural entries stop firing on color turns)."""
+    from services.fashion.knowledge_store import get_entries
+
+    if not get_entries():
+        pytest.skip("corpus not loaded")
+    ctx = {
+        "transcript": "what goes with olive green pants",
+        "_primary_intent": "fashion_question",
+        "intent": "fashion_question",
+        "modality": "voice",
+        "current_state": None,
+    }
+    gated = select_knowledge(ctx)
+    assert gated, "expected the selector to still return entries (directives) on a color turn"
+    assert all(e.get("type") == "directive" for e in gated), (
+        f"context bleed survived the anchor gate: {[(e.get('type'), e.get('rule')) for e in gated]}"
+    )
+    # With the gate disabled, low-coverage context entries bleed back — proving
+    # the gate (not some other filter) is what removed them.
+    ungated = select_knowledge(ctx, context_min_coverage=0.0)
+    assert any(e.get("type") == "context" for e in ungated), (
+        "expected context entries to reappear once the anchor gate is disabled"
+    )

@@ -566,11 +566,12 @@ def _score_entry(
 
     # Round 4 Step 4b: expose the normalized IDF-weighted overlap as
     # `coverage_score` on the entry — how well this entry's distinctive keywords
-    # cover the turn, before domain/confidence/taste multipliers. Commit 2 gates
-    # context entries on it; Commit 3 reads the turn-max as the coverage-hedge
-    # signal. Set on the shared entry dict (same in-place idiom as
-    # `_precomputed_keywords`); only read for entries selected this turn, which
-    # always passed through this computation.
+    # cover the turn, before domain/confidence/taste multipliers. Consumed
+    # synchronously this turn by `_context_anchor_ok` (the context anchor gate);
+    # nothing reads it across an await, so the in-place write on the shared,
+    # corpus-cached entry dict (same idiom as `_precomputed_keywords`) is safe —
+    # select_knowledge has no await points, and only entries that scored above
+    # min_score (hence reached this computation this turn) are ever read.
     entry["coverage_score"] = keyword_score
 
     if bd is not None:
