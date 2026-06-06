@@ -709,6 +709,10 @@ def test_fire_no_trigger_returns_none(monkeypatch):
         # Curated brand_graph brand named (lowercase, no Tavily entity resolves):
         # COVERED by the injected brand_graph block → must NOT become coverage_gap.
         ("is uniqlo worth it", "no_candidate"),
+        # Non-curated brand the trigger missed (lowercase, absent from brand_graph):
+        # genuinely uncovered → correctly stays coverage_gap (the curated guard must
+        # NOT over-suppress this). This is the live Jacquemus bug's correct end state.
+        ("is jacquemus worth it", "coverage_gap"),
     ],
 )
 def test_fire_coverage_gap_relabel(monkeypatch, transcript, expected_drop_reason):
@@ -728,6 +732,17 @@ def test_fire_entity_worth_it_is_not_coverage_gap(monkeypatch):
     sc = asyncio.run(fire_web_enrichment("is Jacquemus worth it"))
     assert sc is not None and sc.query_type == "brand"
     assert we.LAST_ENRICHMENT_METRICS.get("drop_reason") != "coverage_gap"
+
+
+def test_names_known_brand_distinguishes_curated_from_uncovered():
+    """The curated-brand guard: detects a brand_graph brand named in the transcript
+    (case-insensitive), and only that — non-brand specifics asks and a non-curated
+    brand both read False, and empty/None never raise."""
+    assert we._names_known_brand("is uniqlo worth it") is True
+    assert we._names_known_brand("are japanese denim brands worth it") is False  # category, no brand
+    assert we._names_known_brand("is jacquemus worth it") is False  # not in brand_graph
+    assert we._names_known_brand("") is False
+    assert we._names_known_brand(None) is False  # never raises on non-str
 
 
 def test_fire_celebrity_routes_to_celebrity_search(monkeypatch):

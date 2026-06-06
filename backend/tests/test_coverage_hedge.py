@@ -98,3 +98,18 @@ def test_gate_never_raises_on_empty_metrics(routing):
     we.LAST_ENRICHMENT_METRICS.clear()
     p = get_system_prompt("fashion_question", "voice", coaching_context=_ctx())
     assert _COVERAGE_GAP_SENTINEL not in p
+
+
+def test_diagnostic_surfaces_coverage_hedge_end_to_end(routing):
+    # Closes the signal→directive→diagnostic loop the harness asserts on: a
+    # coverage_gap turn must set prompt_has_coverage_hedge=True via the real
+    # get_system_prompt → prompt_snapshot path; a no_candidate turn leaves it False.
+    from eura_mcp import diagnostics
+
+    routing("coverage_gap")
+    get_system_prompt("fashion_question", "voice", coaching_context=_ctx())
+    assert diagnostics.prompt_snapshot()["prompt_has_coverage_hedge"] is True
+
+    routing("no_candidate")
+    get_system_prompt("fashion_question", "voice", coaching_context=_ctx())
+    assert diagnostics.prompt_snapshot()["prompt_has_coverage_hedge"] is False

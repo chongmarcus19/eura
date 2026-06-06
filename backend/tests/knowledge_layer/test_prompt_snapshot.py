@@ -60,6 +60,7 @@ def test_cold_path_returns_uncaptured_sentinel():
     assert s["prompt_has_episodic_recall"] is False
     assert s["prompt_has_insession_history"] is False
     assert s["prompt_has_memory_fewshot"] is False
+    assert s["prompt_has_coverage_hedge"] is False
     assert s["prompt_memory_excerpt"] is None
     assert s["brevity_directive"] is None
     assert s["_primary_intent"] is None
@@ -101,6 +102,16 @@ def test_memory_fewshot_sentinel_detected():
     without = "x\n---\njust the prompt, no memory few-shot"
     assert _snap(with_block)["prompt_has_memory_fewshot"] is True
     assert _snap(without)["prompt_has_memory_fewshot"] is False
+
+
+def test_coverage_hedge_sentinel_detected():
+    # Round 4 Step 5 backstop: True iff the coverage-gap hedge's sentinel opening
+    # line is present. Built from the REAL constant so a reword of the directive
+    # can't silently desync prompt_has_coverage_hedge (the single-source-of-truth).
+    with_block = "x\n---\n" + ep._COVERAGE_GAP_SENTINEL + " for this ask):\n..."
+    without = "x\n---\njust the prompt, no coverage hedge"
+    assert _snap(with_block)["prompt_has_coverage_hedge"] is True
+    assert _snap(without)["prompt_has_coverage_hedge"] is False
 
 
 def test_brevity_directive_tight_roomy_none():
