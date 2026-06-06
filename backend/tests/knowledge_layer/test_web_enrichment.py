@@ -706,6 +706,9 @@ def test_fire_no_trigger_returns_none(monkeypatch):
         ("what should I wear to a wedding", "no_candidate"),
         # Curated trend → untouched (not relabeled).
         ("what is gorpcore", "curated_covered"),
+        # Curated brand_graph brand named (lowercase, no Tavily entity resolves):
+        # COVERED by the injected brand_graph block → must NOT become coverage_gap.
+        ("is uniqlo worth it", "no_candidate"),
     ],
 )
 def test_fire_coverage_gap_relabel(monkeypatch, transcript, expected_drop_reason):

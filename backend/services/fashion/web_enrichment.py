@@ -531,6 +531,22 @@ def _looks_like_specifics_ask(transcript: str) -> bool:
     return any(sig in lower for sig in _SPECIFICS_ASK_SIGNALS)
 
 
+def _names_known_brand(transcript: str) -> bool:
+    """True if the transcript names a brand_graph-curated brand (case-insensitive,
+    word-boundary). Such brands deliberately skip Tavily — their curated take is
+    injected via the brand_graph block — so a specifics-ask about them is COVERED,
+    not a coverage_gap, even though the trigger resolves no fetch entity. Mirrors
+    `_looks_like_known_brand`'s lazy-import + never-raise contract."""
+    if not isinstance(transcript, str) or not transcript.strip():
+        return False
+    try:
+        from services.fashion.brand_graph import get_brand_graph
+
+        return bool(get_brand_graph().detect_brands_in_text(transcript))
+    except Exception:
+        return False
+
+
 def _looks_like_generic_phrase(entity: str) -> bool:
     """Round 8 — multi-token generic-phrase filter spanning both vocab sets.
     The single-set helpers fail open on phrases like "good fit" (good = stop,
@@ -961,7 +977,19 @@ async def fire_web_enrichment(transcript: str) -> SourcedContext | None:
             # entity to fetch) — the standing GROUNDED-SPECIFICS prompt hedge keeps
             # the turn general. Only relabels the genuine no_candidate case, so
             # curated_covered / common-word drops are untouched.
-            if _m["drop_reason"] == "no_candidate" and _looks_like_specifics_ask(transcript):
+            #
+            # Brand exclusion: a brand_graph-curated brand named in the ask (e.g.
+            # "is uniqlo worth it") is COVERED by the injected brand_graph block,
+            # even though it deliberately resolves no Tavily entity here. Without
+            # this guard the specifics-ask gate mislabeled those as coverage_gap.
+            # Skips the relabel so they stay benign no_candidate. (A non-curated
+            # brand the trigger missed — e.g. lowercase "jacquemus", absent from
+            # the graph — is correctly left as coverage_gap.)
+            if (
+                _m["drop_reason"] == "no_candidate"
+                and _looks_like_specifics_ask(transcript)
+                and not _names_known_brand(transcript)
+            ):
                 _m["drop_reason"] = "coverage_gap"
             return None
         query_type, entity = trig
