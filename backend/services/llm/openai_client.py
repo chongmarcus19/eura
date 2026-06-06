@@ -13,7 +13,17 @@ import time
 from pathlib import Path
 
 try:
-    from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalServerError, OpenAI, RateLimitError
+    import httpx
+    from openai import (
+        APIConnectionError,
+        APITimeoutError,
+        AsyncOpenAI,
+        DefaultAsyncHttpxClient,
+        DefaultHttpxClient,
+        InternalServerError,
+        OpenAI,
+        RateLimitError,
+    )
 
     OPENAI_AVAILABLE = True
 except ImportError:
@@ -24,6 +34,24 @@ except ImportError:
 _MAX_RETRIES = 3
 _BACKOFF_BASE = 1.0  # seconds: 1s, 2s, 4s
 _REQUEST_TIMEOUT = 20.0  # hard timeout per API call
+
+# Connection-pool keep-alive (transport-only; no behavior change).
+# The OpenAI SDK's httpx default is keepalive_expiry=5.0s — but a coaching turn
+# takes 14-18s, so the pooled TCP+TLS connection sits idle through the Haiku
+# generation and EXPIRES before the next OpenAI call (intent classify, taste
+# extraction, distillation). Every such call then re-pays a fresh handshake.
+# Diagnosis (clean network) measured that handshake at ~40ms and showed it is NOT
+# the dominant intent-latency cost (that's OpenAI server-side response time), but
+# it is a real, free win + removes handshake tail-latency spikes. Extending the
+# TTL past the inter-turn gap keeps one warm connection alive across a session.
+# Only the limits change; max_connections / max_keepalive_connections match the
+# SDK defaults (1000 / 100) so pool capacity behavior is identical.
+_KEEPALIVE_EXPIRY_SEC = 120.0
+_POOL_LIMITS = (
+    httpx.Limits(max_connections=1000, max_keepalive_connections=100, keepalive_expiry=_KEEPALIVE_EXPIRY_SEC)
+    if OPENAI_AVAILABLE
+    else None
+)
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +181,16 @@ class OpenAIClient:
             raise ValueError("OpenAI API key required. Set OPENAI_API_KEY environment variable.")
 
         self.model = model
-        self.client = OpenAI(api_key=self.api_key, timeout=_REQUEST_TIMEOUT)
+        # http_client carries the extended-keepalive pool (see _POOL_LIMITS). The
+        # SDK's per-request `timeout=_REQUEST_TIMEOUT` still governs request timeout
+        # — DefaultHttpxClient only swaps the connection-pool limits, leaving all
+        # other SDK transport defaults (retries, proxies, env) intact. Behavior is
+        # byte-identical; only idle-connection TTL changes.
+        self.client = OpenAI(
+            api_key=self.api_key,
+            timeout=_REQUEST_TIMEOUT,
+            http_client=DefaultHttpxClient(limits=_POOL_LIMITS),
+        )
         self._async_client = None  # Lazy-initialized on first async call
         logger.info(f"OpenAI client initialized with model: {model}")
 
@@ -161,7 +198,11 @@ class OpenAIClient:
     def async_client(self):
         """Lazy-initialized AsyncOpenAI client. Only created when async methods are used."""
         if self._async_client is None:
-            self._async_client = AsyncOpenAI(api_key=self.api_key, timeout=_REQUEST_TIMEOUT)
+            self._async_client = AsyncOpenAI(
+                api_key=self.api_key,
+                timeout=_REQUEST_TIMEOUT,
+                http_client=DefaultAsyncHttpxClient(limits=_POOL_LIMITS),
+            )
         return self._async_client
 
     async def close(self):
