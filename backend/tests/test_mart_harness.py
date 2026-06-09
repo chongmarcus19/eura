@@ -22,6 +22,7 @@ from services.mart.harness import grader, runner
 from services.mart.harness.domains import (
     classify_domain,
     is_affiliate_link,
+    is_known_dropship,
     parse_price,
 )
 from services.mart.harness.engine import (
@@ -211,6 +212,46 @@ def test_allowlist_unknown_brand_scores_low():
     assert res.applicable
     assert res.detail["on_allowlist"] == 0
     assert res.score == 0.0
+
+
+# --- grader: legitimacy (deterministic; independent of the taste judge) ---------
+
+
+def test_is_known_dropship_matches_authored_blocklist():
+    assert is_known_dropship("Pomuyoo")
+    assert is_known_dropship("Suits Outlets")  # multi-word phrase
+    assert is_known_dropship("", "cicinia", "")  # any field
+    # whole-word match: 'rosewe' should not fire on an unrelated substring host.
+    assert not is_known_dropship("Drake's", "drakes.com")
+    assert not is_known_dropship("")
+
+
+def test_legitimacy_dropshipper_low_graph_brand_high():
+    dropship = _raw("d1", "Mens Classic Wedding Suit 3 Piece", "Pomuyoo", "$129", "Pomuyoo", "https://pomuyoo.com/suit")
+    graph_brand = _raw(
+        "g1", "Uniqlo Supima Cotton Crew Neck T-Shirt", "Uniqlo", "$19.90", "Uniqlo", "https://www.uniqlo.com/tee"
+    )
+    res = grader.grade_legitimacy([Product.from_raw(r) for r in (dropship, graph_brand)])
+    assert res.applicable
+    per = {row["source"]: row["score"] for row in res.detail["per_product"]}
+    assert per["Pomuyoo"] == 0.0  # dropshipper scores rock-bottom
+    assert per["Uniqlo"] == 1.0  # vouched graph brand scores top
+    assert res.score == 0.5  # mean of the two
+    assert "Pomuyoo" in res.detail["flagged_dropship"]
+
+
+def test_legitimacy_junk_marketplace_scores_low():
+    res = grader.grade_legitimacy([Product.from_raw(JUNK)])  # aliexpress.com
+    assert res.detail["per_product"][0]["score"] == 0.1
+
+
+def test_legitimacy_appears_in_run_spec_output():
+    spec = ProductSpec(spec_id="legit", query="x")
+    res = asyncio.run(
+        runner.run_spec(spec, "raw_serpapi", search_fn=_fake_search([DM_BLACK]), with_taste=False, check_links=False)
+    )
+    assert "legitimacy" in res["axes"]
+    assert res["axes"]["legitimacy"]["applicable"]
 
 
 # --- grader: links (offline) ----------------------------------------------------

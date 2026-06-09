@@ -61,6 +61,7 @@ async def run_spec(
         grader.grade_constraints(products, spec),
         grader.grade_junk(products),
         grader.grade_allowlist(products),
+        grader.grade_legitimacy(products),
         grader.grade_links(products, check_links=check_links),
     ]
     if with_taste:
@@ -130,6 +131,7 @@ async def run_spec_set(
         "taste_alignment",
         "junk_rate",
         "allowlist_compliance",
+        "legitimacy",
         "link_validity",
     ]
     by_axis_mean = {ax: _mean([s["axis_scores"].get(ax) for s in per_spec]) for ax in axis_names}

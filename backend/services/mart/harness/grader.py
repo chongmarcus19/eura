@@ -1,10 +1,11 @@
-"""Grader — scores engine output on five axes.
+"""Grader — scores engine output on six axes.
 
     1. retrieval_correctness  deterministic   did it return the actual product?
     2. constraint_satisfaction deterministic   color / budget / size hard filters
     3. taste_alignment        LLM judge        right brand tier + sensible order
     4. junk_rate              deterministic   % marketplace/dropship garbage
-    5. link_validity          deterministic*  URL resolves + affiliate-wrapped
+    5. legitimacy             deterministic   real brand vs dropshipper source
+    6. link_validity          deterministic*  URL resolves + affiliate-wrapped
 
 Rule (from the spec): only taste uses an LLM. Everything a regex can grade, a
 regex grades. The deterministic axes are pure and offline. Two axes are opt-in
@@ -14,6 +15,10 @@ because they reach outside the process:
 
 A vouched-intent auxiliary signal — allowlist_compliance — is computed
 deterministically from the brand graph and folded into the vouched overall.
+The legitimacy axis is a deterministic check ON the taste judge (it can't tell a
+real brand from a dropshipper); it's reported on every run and surfaced in the
+A/B per-axis deltas, but stays out of the weighted overall for now — folding it
+in is a follow-up once baseline data sets the weight.
 """
 
 from __future__ import annotations
@@ -25,7 +30,13 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
-from services.mart.harness.domains import classify_domain, is_affiliate_link, normalize_tokens
+from services.mart.harness.domains import (
+    classify_domain,
+    domain_of,
+    is_affiliate_link,
+    is_known_dropship,
+    normalize_tokens,
+)
 from services.mart.harness.engine import Product
 
 logger = logging.getLogger(__name__)
@@ -239,6 +250,114 @@ def grade_allowlist(products: list[Product]) -> AxisResult:
         applicable=True,
         score=on / total,
         detail={"on_allowlist": on, "total": total, "matched_brands": matched},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Axis 6 — legitimacy (deterministic; independent of the taste-judge LLM)
+#
+# The taste judge can't tell a real brand from a dropshipper — it scored Pomuyoo
+# and Cicinia 0.9 on style. For OPEN intent there's no allowlist guard, so junk is
+# otherwise undefended. This axis grades source legitimacy with pure rules, never
+# the LLM, so it's a check ON the taste judge, not a derivative of it.
+#
+# Per-product score, highest-confidence signal wins:
+#   1.00  on the curated brand graph        — Eura's actual vouch
+#   0.80  own-domain retailer, off-graph    — brand sells on its own site (Filson)
+#   0.50  unrecognized retailer             — neutral, neither flagged nor vouched
+#   0.45  mixed-provenance marketplace      — amazon/ebay/etsy, uncertain seller
+#   0.10  junk marketplace                  — aliexpress/temu/...
+#   0.00  authored known-dropship blocklist — Pomuyoo/Cicinia/Suits Outlets/...
+#
+# The "returns/policy page present" heuristic from the design is intentionally
+# omitted here: it needs a page fetch, and the deterministic axes stay offline
+# (link_validity is the only network-opt-in axis). It can ride that path later.
+# ---------------------------------------------------------------------------
+
+_LEGIT_GRAPH_BRAND = 1.0
+_LEGIT_OWN_DOMAIN = 0.8
+_LEGIT_NEUTRAL = 0.5
+_LEGIT_MARKETPLACE = 0.45
+_LEGIT_JUNK = 0.1
+_LEGIT_DROPSHIP = 0.0
+
+
+def _brand_token_in_host(brand: str, host: str) -> bool:
+    """True if the brand name (alnum-collapsed) appears in the host — an own-domain
+    signal (a real retailer selling on its own site), even when off-graph. Requires
+    >=4 chars to avoid 'gap'/'cos'-style false positives against arbitrary hosts."""
+    b = re.sub(r"[^a-z0-9]", "", (brand or "").lower())
+    h = re.sub(r"[^a-z0-9]", "", (host or "").lower())
+    return len(b) >= 4 and b in h
+
+
+def _legitimacy_for(p: Product, graph: Any) -> tuple[float, str]:
+    host = domain_of(p.product_url) or (p.source or "")
+    # 1. Authored known-dropship blocklist — strongest negative, LLM-independent.
+    if is_known_dropship(p.source, p.brand, host, p.title):
+        return _LEGIT_DROPSHIP, "known dropshipper (authored blocklist)"
+    # 2. Junk marketplace (source first, then product URL host).
+    verdict = classify_domain(p.source)
+    if verdict == "ok":
+        verdict = classify_domain(p.product_url)
+    if verdict == "junk":
+        return _LEGIT_JUNK, "junk marketplace"
+    # 3. On the curated brand graph — Eura's vouch (strongest positive).
+    if graph is not None:
+        rec = graph.get_brand(p.brand) if p.brand else None
+        if rec is None and p.title:
+            hits = graph.detect_brands_in_text(p.title, max_brands=1)
+            rec = hits[0] if hits else None
+        if rec is not None:
+            return _LEGIT_GRAPH_BRAND, f"brand graph: {rec.get('brand', '')}"
+    # 4. Mixed-provenance marketplace — uncertain seller, not vouched.
+    if verdict == "marketplace":
+        return _LEGIT_MARKETPLACE, "mixed-provenance marketplace"
+    # 5. Own-domain retailer, off-graph — a real brand site we just don't vouch yet.
+    if _brand_token_in_host(p.brand, host):
+        return _LEGIT_OWN_DOMAIN, "own-domain retailer (off-graph)"
+    # 6. Unrecognized but not flagged — neutral.
+    return _LEGIT_NEUTRAL, "unrecognized retailer"
+
+
+def grade_legitimacy(products: list[Product]) -> AxisResult:
+    """Mean per-product source legitimacy. Deterministic; the brand graph is used
+    read-only and is optional (the authored blocklist + domain heuristics still
+    score without it). Empty results are vacuously legit (nothing dubious shown)."""
+    if not products:
+        return AxisResult("legitimacy", applicable=True, score=1.0, detail={"reason": "no results", "total": 0})
+    try:
+        from services.fashion.brand_graph import get_brand_graph
+
+        graph: Any = get_brand_graph()
+    except Exception as e:  # graph optional; blocklist + heuristics still apply
+        logger.warning(f"brand graph unavailable for legitimacy axis: {e}")
+        graph = None
+
+    scores: list[float] = []
+    reasons: Counter[str] = Counter()
+    per_product: list[dict[str, Any]] = []
+    dropship: list[str] = []
+    for p in products:
+        score, reason = _legitimacy_for(p, graph)
+        scores.append(score)
+        reasons[reason.split(":")[0]] += 1
+        per_product.append({"source": p.source or p.brand or p.domain, "score": score, "reason": reason})
+        if score == _LEGIT_DROPSHIP:
+            dropship.append(p.source or p.brand or p.title)
+    total = len(products)
+    return AxisResult(
+        "legitimacy",
+        applicable=True,
+        score=sum(scores) / total,
+        detail={
+            "total": total,
+            "mean": sum(scores) / total,
+            "reason_histogram": dict(reasons),
+            "flagged_dropship": dropship,
+            "graph_available": graph is not None,
+            "per_product": per_product,
+        },
     )
 
 

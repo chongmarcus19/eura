@@ -31,6 +31,32 @@ JUNK_DOMAINS: frozenset[str] = frozenset(
     }
 )
 
+# Known dropship / white-label storefronts that masquerade as real brands. These
+# are the ones the LLM taste judge can't catch — it happily scored Pomuyoo and
+# Cicinia 0.9 on style (see harness findings). Distinct from JUNK_DOMAINS (open
+# marketplaces): these present as a single "brand" with stock photos, drop-shipped
+# inventory, and no real returns. Matched by normalized name fragment against a
+# result's source / brand / domain / title, NOT just the host, because SerpAPI
+# often surfaces them as source="Pomuyoo" with a Google Shopping redirect host.
+#
+# Seeded from the wedding-suit baseline run + well-documented dropship aggregators.
+# Authored + conservative by design; grows from baseline source histograms, never
+# from the taste judge. Keep entries lowercase and punctuation-free.
+KNOWN_DROPSHIP: frozenset[str] = frozenset(
+    {
+        "pomuyoo",
+        "cicinia",
+        "suits outlets",
+        "suitsoutlets",
+        "milanoo",
+        "dresslily",
+        "ericdress",
+        "rosewe",
+        "rotita",
+        "newchic",
+    }
+)
+
 # Marketplaces that are not junk per se but mix first- and third-party sellers,
 # so a hit there is "uncertain provenance" rather than clean. Tracked separately
 # so we can decide later whether to gate them.
@@ -108,6 +134,36 @@ def classify_domain(domain_or_url: str) -> str:
         if candidate in MARKETPLACE_DOMAINS:
             return "marketplace"
     return "ok"
+
+
+def _alnum_phrase(text: str) -> str:
+    """Lowercase, collapse non-alphanumerics to single spaces: 'Suits-Outlets!'
+    and 'suits outlets' both reduce to 'suits outlets'. Used for blocklist match."""
+    if not isinstance(text, str):
+        return ""
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def is_known_dropship(*fields: str) -> bool:
+    """True if any provided field (source / brand / domain / title) contains a
+    KNOWN_DROPSHIP name fragment. Deterministic and independent of the taste judge.
+
+    Single-token entries ('pomuyoo') match on a whole-word basis to avoid
+    accidental substring hits; multi-word entries ('suits outlets') match as a
+    contiguous phrase.
+    """
+    for raw in fields:
+        phrase = _alnum_phrase(raw)
+        if not phrase:
+            continue
+        tokens = set(phrase.split())
+        for bad in KNOWN_DROPSHIP:
+            if " " in bad:
+                if bad in phrase:
+                    return True
+            elif bad in tokens:
+                return True
+    return False
 
 
 def is_affiliate_link(url: str) -> bool:
