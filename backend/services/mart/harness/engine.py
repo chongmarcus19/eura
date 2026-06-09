@@ -1,0 +1,185 @@
+"""Engine — runs a ProductSpec through Mart's real search path under a named
+EngineConfig, returning normalized Product rows.
+
+The EngineConfig abstraction is what makes the harness's headline use case (A/B
+the engine) possible: the SAME spec runs through different configs and the grader
+compares deltas. Phase 1 ships exactly one real config — RAW_SERPAPI, the current
+engine as-is — which becomes the baseline. The W1 refinements (brand-gate, taste
+rerank, affiliate wrap) are scaffolded here as config flags but GUARDED: enabling
+one before Phase 3 implements it raises, so no one can A/B a stage that doesn't
+exist yet.
+
+Tap point: services.mart.search_service.SearchService.search_products — the actual
+engine W1 modifies, NOT the closet-gap /mart/feed wrapper (out of scope per the
+harness spec). The search call is injectable so the deterministic grader and the
+pipeline can be unit-tested without a network.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from services.mart.harness.domains import domain_of, parse_price
+
+# A search function: (query, brands, max_results, start) -> list[raw product dict].
+# Defaults to the real SearchService; tests inject a fake.
+SearchFn = Callable[[str, "list[str] | None", int, int], "list[dict[str, Any]]"]
+
+
+@dataclass
+class Product:
+    """A single normalized search result. Mirrors SearchService._parse_product
+    output plus a parsed price and a source domain."""
+
+    product_id: str
+    title: str
+    brand: str
+    raw_price: str
+    price_amount: float | None
+    price_currency: str | None
+    image_url: str
+    product_url: str
+    source: str  # raw merchant string from SerpAPI (e.g. "Nike", "nordstrom.com")
+    domain: str  # parsed host of product_url (may be the Google Shopping host)
+    rating: float | None = None
+    reviews: int | None = None
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> Product:
+        amount, currency = parse_price(raw.get("price"))
+        product_url = raw.get("product_url", "") or ""
+        return cls(
+            product_id=str(raw.get("product_id", "")),
+            title=raw.get("title", "") or "",
+            brand=raw.get("brand", "") or "",
+            raw_price=str(raw.get("price", "") or ""),
+            price_amount=amount,
+            # Fall back to SerpAPI's declared currency field, then the symbol parse.
+            price_currency=(raw.get("currency") or currency),
+            image_url=raw.get("image_url", "") or "",
+            product_url=product_url,
+            source=raw.get("source", "") or "",
+            domain=domain_of(product_url),
+            rating=raw.get("rating"),
+            reviews=raw.get("reviews"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "product_id": self.product_id,
+            "title": self.title,
+            "brand": self.brand,
+            "price": self.raw_price,
+            "price_amount": self.price_amount,
+            "price_currency": self.price_currency,
+            "image_url": self.image_url,
+            "product_url": self.product_url,
+            "source": self.source,
+            "domain": self.domain,
+            "rating": self.rating,
+            "reviews": self.reviews,
+        }
+
+
+@dataclass
+class EngineConfig:
+    """A named engine configuration. Phase-3 flags default off and are guarded."""
+
+    name: str
+    max_results: int = 10
+    brand_gate: bool = False  # Phase 3 / W1.1 — constrain query to brand-graph slugs
+    rerank: bool = False  # Phase 3 / W1.2 — taste-rerank pass
+    affiliate_wrap: bool = False  # Phase 3 / W1.3 — Skimlinks/Sovrn wrapping
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "max_results": self.max_results,
+            "brand_gate": self.brand_gate,
+            "rerank": self.rerank,
+            "affiliate_wrap": self.affiliate_wrap,
+        }
+
+
+# Named configs the MCP / runner can select by string. RAW_SERPAPI is the Phase 1
+# baseline. W1 variants are registered as Phase 3 lands each stage.
+ENGINE_CONFIGS: dict[str, EngineConfig] = {
+    "raw_serpapi": EngineConfig(name="raw_serpapi"),
+}
+
+
+def resolve_config(config: str | EngineConfig | dict[str, Any]) -> EngineConfig:
+    """Accept a registered name, an EngineConfig, or a dict from an MCP caller."""
+    if isinstance(config, EngineConfig):
+        return config
+    if isinstance(config, str):
+        if config not in ENGINE_CONFIGS:
+            raise ValueError(f"Unknown engine config {config!r}. Available: {sorted(ENGINE_CONFIGS)}")
+        return ENGINE_CONFIGS[config]
+    if isinstance(config, dict):
+        name = config.get("name", "custom")
+        known = {"name", "max_results", "brand_gate", "rerank", "affiliate_wrap"}
+        unknown = set(config) - known
+        if unknown:
+            raise ValueError(f"Unknown EngineConfig fields: {sorted(unknown)}")
+        return EngineConfig(**{**config, "name": name})
+    raise TypeError(f"config must be str | EngineConfig | dict, got {type(config).__name__}")
+
+
+def _guard_unimplemented(cfg: EngineConfig) -> None:
+    """Phase 3 stages are not built yet — refuse to silently no-op them, so an A/B
+    can never compare against a stage that doesn't exist."""
+    enabled = [n for n in ("brand_gate", "rerank", "affiliate_wrap") if getattr(cfg, n)]
+    if enabled:
+        raise NotImplementedError(
+            f"EngineConfig {cfg.name!r} enables {enabled}, not implemented until Phase 3 (W1). "
+            "Phase 1 ships only the raw_serpapi baseline."
+        )
+
+
+def _build_query(spec: Any, cfg: EngineConfig) -> tuple[str, list[str] | None]:
+    """Map a spec to (query, brands) for the search call. Phase 1: pass the query
+    through, no brand constraint. brand_gate (Phase 3) will narrow `brands` to
+    allowlist slugs here."""
+    return spec.query, None
+
+
+def run_spec_through_engine(
+    spec: Any,
+    config: str | EngineConfig | dict[str, Any],
+    search_fn: SearchFn,
+    *,
+    counters: dict[str, int] | None = None,
+) -> list[Product]:
+    """Run one spec through one engine config; return normalized Products.
+
+    `search_fn` is injected (real SearchService in prod, fake in tests).
+    `counters` (optional) accumulates engine-call counts for the cache-rate
+    measurement the commerce plan wants before building SerpAPI caching.
+    """
+    cfg = resolve_config(config)
+    _guard_unimplemented(cfg)
+
+    query, brands = _build_query(spec, cfg)
+    raw = search_fn(query, brands, cfg.max_results, 0) or []
+    if counters is not None:
+        counters["search_calls"] = counters.get("search_calls", 0) + 1
+
+    products = [Product.from_raw(r) for r in raw if isinstance(r, dict)]
+    # Phase 3 post-stages (rerank, affiliate_wrap) slot in here.
+    return products
+
+
+def default_search_fn() -> SearchFn:
+    """The real engine: SearchService.search_products. Imported lazily so the
+    harness core stays import-clean (and unit tests need no SerpAPI)."""
+    from services.mart.search_service import SearchService
+
+    service = SearchService()
+
+    def _search(query: str, brands: list[str] | None, max_results: int, start: int) -> list[dict[str, Any]]:
+        return service.search_products(query=query, brands=brands, max_results=max_results, start=start)
+
+    return _search

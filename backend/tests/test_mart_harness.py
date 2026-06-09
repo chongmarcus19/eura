@@ -1,0 +1,305 @@
+"""Unit tests for the Mart test harness — deterministic axes + engine plumbing.
+
+Fully offline: a fake search_fn is injected so no SerpAPI call is made, and
+with_taste=False / check_links=False keep the LLM and network out of the loop.
+The taste axis (LLM) and link-resolution (network) are exercised separately,
+manually, against the live baseline — not here.
+
+Run:  cd backend && pytest tests/test_mart_harness.py -q
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import pytest
+
+from services.mart.harness import grader, runner
+from services.mart.harness.domains import (
+    classify_domain,
+    is_affiliate_link,
+    parse_price,
+)
+from services.mart.harness.engine import (
+    EngineConfig,
+    Product,
+    resolve_config,
+    run_spec_through_engine,
+)
+from services.mart.harness.specs import Expected, ProductSpec, get_spec_set, list_spec_sets
+
+# --- Fixtures: raw SerpAPI-shaped product dicts ---------------------------------
+
+
+def _raw(pid, title, brand, price, source, url, currency="USD"):
+    return {
+        "product_id": pid,
+        "title": title,
+        "brand": brand,
+        "price": price,
+        "currency": currency,
+        "image_url": "https://img/x.jpg",
+        "product_url": url,
+        "source": source,
+        "rating": 4.5,
+        "reviews": 100,
+    }
+
+
+DM_BLACK = _raw(
+    "p1",
+    "Dr. Martens 1460 Smooth Leather Boots Black",
+    "Dr. Martens",
+    "$170.00",
+    "drmartens.com",
+    "https://www.drmartens.com/1460-black",
+)
+DM_CHERRY = _raw(
+    "p2",
+    "Dr. Martens 1460 Cherry Red Boots",
+    "Dr. Martens",
+    "$170.00",
+    "nordstrom.com",
+    "https://www.nordstrom.com/dm-cherry",
+)
+JUNK = _raw(
+    "p3", "1460 Style Black Boots Cheap", "Generic", "$29.00", "aliexpress.com", "https://www.aliexpress.com/item/123"
+)
+OVER_BUDGET = _raw(
+    "p4", "Dr. Martens 1460 Black Limited", "Dr. Martens", "$320.00", "ssense.com", "https://www.ssense.com/dm"
+)
+AFFILIATE = _raw(
+    "p5",
+    "Dr. Martens 1460 Black",
+    "Dr. Martens",
+    "$165.00",
+    "endclothing.com",
+    "https://go.skimresources.com/?id=1&url=end.com/dm",
+)
+
+
+def _fake_search(results):
+    def _fn(query, brands, max_results, start):
+        return results[:max_results]
+
+    return _fn
+
+
+# --- domains.py -----------------------------------------------------------------
+
+
+def test_parse_price_symbols_and_commas():
+    assert parse_price("$29.99") == (29.99, "USD")
+    assert parse_price("£150") == (150.0, "GBP")
+    assert parse_price("1,299.00") == (1299.0, None)
+    assert parse_price(None) == (None, None)
+    assert parse_price("call for price") == (None, None)
+
+
+def test_classify_domain():
+    assert classify_domain("aliexpress.com") == "junk"
+    assert classify_domain("https://sub.aliexpress.com/x") == "junk"
+    assert classify_domain("ebay.co.uk") == "marketplace"
+    assert classify_domain("drmartens.com") == "ok"
+    assert classify_domain("") == "ok"
+
+
+def test_is_affiliate_link():
+    assert is_affiliate_link("https://go.skimresources.com/?url=x")
+    assert is_affiliate_link("https://shop.com/x?tag=eura-21")
+    assert not is_affiliate_link("https://www.drmartens.com/1460-black")
+
+
+# --- engine.py ------------------------------------------------------------------
+
+
+def test_product_from_raw_normalizes():
+    p = Product.from_raw(DM_BLACK)
+    assert p.price_amount == 170.0
+    assert p.price_currency == "USD"
+    assert p.domain == "drmartens.com"
+    assert p.title.startswith("Dr. Martens 1460")
+
+
+def test_engine_runs_with_fake_search():
+    spec = ProductSpec(spec_id="t", query="black dr martens")
+    counters: dict[str, int] = {}
+    products = run_spec_through_engine(spec, "raw_serpapi", _fake_search([DM_BLACK, JUNK]), counters=counters)
+    assert len(products) == 2
+    assert counters["search_calls"] == 1
+
+
+def test_phase3_flags_are_guarded():
+    cfg = EngineConfig(name="w1", brand_gate=True)
+    spec = ProductSpec(spec_id="t", query="x")
+    with pytest.raises(NotImplementedError):
+        run_spec_through_engine(spec, cfg, _fake_search([DM_BLACK]))
+
+
+def test_resolve_config_rejects_unknown_fields():
+    with pytest.raises(ValueError):
+        resolve_config({"name": "bad", "nonsense": True})
+
+
+# --- grader: retrieval ----------------------------------------------------------
+
+
+def test_retrieval_hit_and_exclusion():
+    spec = ProductSpec(
+        spec_id="t",
+        query="black dm 1460",
+        expected=Expected(brand="dr_martens", must_include=["1460", "black"], must_exclude=["cherry"]),
+    )
+    products = [Product.from_raw(r) for r in (DM_CHERRY, DM_BLACK)]
+    res = grader.grade_retrieval(products, spec)
+    assert res.applicable and res.detail["hit"]
+    # DM_BLACK is the match; DM_CHERRY is excluded -> first match at rank 2.
+    assert res.detail["first_match_rank"] == 2
+    assert res.score == 0.7
+
+
+def test_retrieval_not_applicable_without_expected():
+    spec = ProductSpec(spec_id="t", query="a nice knit")
+    res = grader.grade_retrieval([Product.from_raw(DM_BLACK)], spec)
+    assert not res.applicable and res.score is None
+
+
+# --- grader: constraints --------------------------------------------------------
+
+
+def test_constraints_color_budget_currency():
+    spec = ProductSpec(
+        spec_id="t", query="black dm", constraints={"color": "black", "budget_max": 200, "currency": "USD"}
+    )
+    products = [Product.from_raw(r) for r in (DM_BLACK, OVER_BUDGET, DM_CHERRY)]
+    res = grader.grade_constraints(products, spec)
+    # DM_BLACK: black+under budget = satisfy. OVER_BUDGET: over budget = fail.
+    # DM_CHERRY: not black = fail.
+    assert res.detail["satisfying"] == 1
+    assert res.detail["verdict_tally"]["budget:fail"] == 1
+    assert res.detail["verdict_tally"]["color:fail"] == 1
+
+
+def test_constraints_currency_mismatch_is_unknown():
+    spec = ProductSpec(spec_id="t", query="x", constraints={"budget_max": 100, "currency": "GBP"})
+    res = grader.grade_constraints([Product.from_raw(DM_BLACK)], spec)  # price is USD
+    assert res.detail["verdict_tally"]["budget:unknown"] == 1
+
+
+# --- grader: junk ---------------------------------------------------------------
+
+
+def test_junk_rate_and_histogram():
+    products = [Product.from_raw(r) for r in (DM_BLACK, JUNK, DM_CHERRY)]
+    res = grader.grade_junk(products)
+    assert res.detail["junk_count"] == 1
+    assert abs(res.detail["junk_rate"] - 1 / 3) < 1e-9
+    assert abs(res.score - 2 / 3) < 1e-9
+    assert "aliexpress.com" in res.detail["source_histogram"]
+
+
+# --- grader: allowlist (uses the real brand graph, read-only) -------------------
+
+
+def test_allowlist_unknown_brand_scores_low():
+    fake = _raw("z", "Zzznotabrand Mystery Hoodie", "Zzznotabrand", "$20", "weird.shop", "https://weird.shop/x")
+    res = grader.grade_allowlist([Product.from_raw(fake)])
+    assert res.applicable
+    assert res.detail["on_allowlist"] == 0
+    assert res.score == 0.0
+
+
+# --- grader: links (offline) ----------------------------------------------------
+
+
+def test_links_offline_presence_and_affiliate():
+    products = [Product.from_raw(r) for r in (DM_BLACK, AFFILIATE)]
+    res = grader.grade_links(products, check_links=False)
+    assert res.detail["present_count"] == 2
+    assert res.detail["affiliate_count"] == 1
+    assert res.score == 1.0
+
+
+# --- grader: aggregate ----------------------------------------------------------
+
+
+def test_aggregate_weight_coverage_open():
+    spec = ProductSpec(
+        spec_id="t",
+        query="black dm 1460",
+        constraints={"color": "black", "budget_max": 200, "currency": "USD"},
+        expected=Expected(must_include=["1460"]),
+    )
+    products = [Product.from_raw(DM_BLACK)]
+    axes = [
+        grader.grade_retrieval(products, spec),
+        grader.grade_constraints(products, spec),
+        grader.grade_junk(products),
+        grader.grade_links(products),
+    ]
+    agg = grader.aggregate(axes, "open")
+    assert agg["intent"] == "open"
+    assert 0.0 <= agg["overall"] <= 1.0
+    # taste not present -> weight coverage is retrieval+constraint+junk = 0.90.
+    assert abs(agg["weight_coverage"] - 0.90) < 1e-9
+
+
+# --- runner: end to end (offline, no taste) -------------------------------------
+
+
+def test_run_spec_end_to_end_offline():
+    spec = ProductSpec(
+        spec_id="e2e",
+        query="black dr martens 1460",
+        constraints={"color": "black", "budget_max": 200, "currency": "USD"},
+        expected=Expected(brand="dr_martens", must_include=["1460", "black"], must_exclude=["cherry"]),
+    )
+    res = asyncio.run(
+        runner.run_spec(
+            spec,
+            "raw_serpapi",
+            search_fn=_fake_search([DM_BLACK, JUNK, DM_CHERRY]),
+            with_taste=False,
+            check_links=False,
+        )
+    )
+    assert res["spec_id"] == "e2e"
+    assert res["n_results"] == 3
+    assert res["axes"]["retrieval_correctness"]["detail"]["hit"]
+    # with_taste=False -> the taste axis is not appended at all.
+    assert "taste_alignment" not in res["axes"]
+    # inspect_result round-trips the stored run.
+    fetched = runner.inspect_result(res["result_id"])
+    assert fetched["result_id"] == res["result_id"]
+
+
+def test_run_spec_set_and_compare_offline():
+    specs = get_spec_set("starter_v1")[:3]
+    search = _fake_search([DM_BLACK, JUNK, DM_CHERRY])
+    out = asyncio.run(
+        runner.run_spec_set(
+            "starter_v1", "raw_serpapi", search_fn=search, with_taste=False, check_links=False, specs=specs
+        )
+    )
+    assert out["n_specs"] == 3
+    assert out["total_search_calls"] == 3
+    assert "junk_rate" in out["by_axis_mean"]
+
+    cmp = asyncio.run(
+        runner.compare_engines(
+            "starter_v1", "raw_serpapi", "raw_serpapi", search_fn=search, with_taste=False, check_links=False
+        )
+    )
+    # Same config both sides -> all deltas zero.
+    assert cmp["mean_overall_delta"] == 0.0
+
+
+def test_starter_set_loads():
+    assert "starter_v1" in list_spec_sets()
+    specs = get_spec_set("starter_v1")
+    assert len(specs) >= 12
+    assert all(s.intent in ("open", "vouched") for s in specs)
