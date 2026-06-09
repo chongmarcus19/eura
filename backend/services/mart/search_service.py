@@ -47,23 +47,34 @@ except ImportError:
 class SearchService:
     """Product search using SerpAPI"""
 
-    def __init__(self, api_key: str = None):
+    def __init__(self, api_key: str | None = None, timeout: float | None = None):
         """
         Initialize search service.
 
         Args:
             api_key: SerpAPI key (defaults to SERPAPI_KEY env var)
+            timeout: per-request timeout in seconds (defaults to SERPAPI_TIMEOUT
+                env var, else 10s). The old 3s default silently timed out the
+                majority of real Google Shopping queries (which take ~2-6s).
+                Mart is a REST/visual feed off the voice path, so a longer
+                timeout is safe.
         """
         self.api_key = api_key or os.getenv("SERPAPI_KEY")
         if not self.api_key:
             logger.warning("No SerpAPI key provided - search will fail")
 
+        if timeout is None:
+            try:
+                timeout = float(os.getenv("SERPAPI_TIMEOUT", "10"))
+            except ValueError:
+                timeout = 10.0
+        self.timeout = timeout
         self.base_url = "https://serpapi.com/search"
 
     def search_products(
         self,
         query: str,
-        brands: list[str] = None,
+        brands: list[str] | None = None,
         max_results: int = 10,
         start: int = 0,
     ) -> list[dict[str, Any]]:
@@ -107,7 +118,7 @@ class SearchService:
             params["start"] = start
 
         try:
-            response = requests.get(self.base_url, params=params, timeout=3)
+            response = requests.get(self.base_url, params=params, timeout=self.timeout)
             response.raise_for_status()
             data = response.json()
 
@@ -124,8 +135,12 @@ class SearchService:
             return products
 
         except requests.exceptions.RequestException as e:
-            logger.error(f"Search API error: {e}")
-            return self._get_mock_results(query, start)
+            # Do NOT fall back to mock data here: with a real API key, returning
+            # placeholder products to a live user is worse than an empty result
+            # (they'd see fake "Premium Quality" items linking to brand homepages).
+            # Mock is reserved for the no-API-key dev path above.
+            logger.error(f"Search API error (timeout={self.timeout}s): {e}")
+            return []
 
     def _parse_product(self, result: dict) -> dict[str, Any] | None:
         """Parse a single SerpAPI shopping result"""
