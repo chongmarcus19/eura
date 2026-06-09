@@ -70,7 +70,8 @@ async def run_spec(
     user_context, optional expected{brand,must_include,must_exclude}) OR
     `spec_id` to pull a spec from a named set (default set_id='starter_v1').
 
-    config: engine config name (Phase 1: only 'raw_serpapi', the baseline).
+    config: engine config name ('raw_serpapi' baseline, or 'brand_gate' — the
+    vouched-intent selection ranker; open intent bypasses it to identical results).
     with_taste: run the LLM taste judge (needs an LLM key). check_links: HTTP-HEAD
     each link to grade resolution (slower, network). Returns graded axes +
     aggregate + the raw products + a result_id for inspect_result().
@@ -118,8 +119,8 @@ async def compare_engines(
     check_links: bool = False,
 ) -> dict[str, Any]:
     """Run the same spec set through two engine configs and report per-axis deltas
-    (b - a). The headline A/B tool — once Phase 3 lands brand-gate/rerank/wrap as
-    configs, this settles each change by a number."""
+    (b - a). The headline A/B tool — e.g. compare_engines(config_a='raw_serpapi',
+    config_b='brand_gate') settles the selection ranker by a number per axis."""
     with contextlib.redirect_stdout(sys.stderr):
         try:
             return await runner.compare_engines(

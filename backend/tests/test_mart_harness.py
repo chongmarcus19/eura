@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
+from services.mart.harness import brand_gate as bg
 from services.mart.harness import grader, runner
 from services.mart.harness.domains import (
     classify_domain,
@@ -26,6 +27,7 @@ from services.mart.harness.domains import (
     parse_price,
 )
 from services.mart.harness.engine import (
+    ENGINE_CONFIGS,
     EngineConfig,
     Product,
     resolve_config,
@@ -97,6 +99,18 @@ def _fake_search(results):
     return _fn
 
 
+def _capturing_search(results):
+    """Like _fake_search but records each (query, brands) call for assertions."""
+    calls: list[dict] = []
+
+    def _fn(query, brands, max_results, start):
+        calls.append({"query": query, "brands": brands})
+        return results[:max_results]
+
+    _fn.calls = calls
+    return _fn
+
+
 # --- domains.py -----------------------------------------------------------------
 
 
@@ -142,15 +156,119 @@ def test_engine_runs_with_fake_search():
 
 
 def test_phase3_flags_are_guarded():
-    cfg = EngineConfig(name="w1", brand_gate=True)
-    spec = ProductSpec(spec_id="t", query="x")
-    with pytest.raises(NotImplementedError):
-        run_spec_through_engine(spec, cfg, _fake_search([DM_BLACK]))
+    # brand_gate is now implemented (W1.1); rerank / affiliate_wrap remain guarded.
+    for flag in ("rerank", "affiliate_wrap"):
+        cfg = EngineConfig(name="w1", **{flag: True})
+        spec = ProductSpec(spec_id="t", query="x")
+        with pytest.raises(NotImplementedError):
+            run_spec_through_engine(spec, cfg, _fake_search([DM_BLACK]))
 
 
 def test_resolve_config_rejects_unknown_fields():
     with pytest.raises(ValueError):
         resolve_config({"name": "bad", "nonsense": True})
+
+
+# --- brand_gate: the selection ranker (uses the real brand graph, read-only) ----
+
+
+def test_brand_gate_registered_and_resolves():
+    assert "brand_gate" in ENGINE_CONFIGS
+    cfg = resolve_config("brand_gate")
+    assert cfg.brand_gate is True
+
+
+def test_idf_demotes_universal_tag():
+    from services.fashion.brand_graph import get_brand_graph
+
+    idf = bg._idf_weights(get_brand_graph())
+    # casual-default sits on ~22/30 brands; outdoor/athletic are rare -> heavier.
+    assert idf["casual-default"] < idf["outdoor"]
+    assert idf["casual-default"] < idf["minimalist"]
+
+
+def test_resolve_budget_ceiling_order():
+    explicit = ProductSpec(spec_id="b", query="q", category="suiting", constraints={"budget_max": 500})
+    assert bg.resolve_budget_ceiling(explicit) == 500.0
+    # No explicit budget -> learned spend wins over the authored band.
+    cold = ProductSpec(spec_id="b", query="q", category="suiting")
+    assert bg.resolve_budget_ceiling(cold, learned_spend=420) == 420.0
+    # Nothing given -> authored cold-start band for the category.
+    assert bg.resolve_budget_ceiling(cold) == 600.0
+
+
+def test_brand_gate_bypasses_open_intent_identical():
+    """Open intent must hit raw_serpapi: same query, brands=None, same results."""
+    spec = ProductSpec(
+        spec_id="open_af1",
+        query="white leather Nike Air Force 1",
+        intent="open",
+        category="streetwear_sneakers",
+        constraints={"color": "white", "budget_max": 130, "currency": "USD"},
+        user_context={"taste_identity": "streetwear"},
+    )
+    raw_fn = _capturing_search([DM_BLACK, JUNK])
+    gate_fn = _capturing_search([DM_BLACK, JUNK])
+    raw = run_spec_through_engine(spec, "raw_serpapi", raw_fn, counters={})
+    gate_counters: dict = {}
+    gated = run_spec_through_engine(spec, "brand_gate", gate_fn, counters=gate_counters)
+    assert [p.product_id for p in raw] == [p.product_id for p in gated]
+    assert raw_fn.calls[0] == gate_fn.calls[0]  # identical query + brands=None
+    assert gate_fn.calls[0]["brands"] is None
+    assert gate_counters["brand_gate"]["bypassed"] is True
+
+
+def test_brand_gate_selects_brands_for_covered_category():
+    """Vouched knit (graph-covered) -> brand-biased single call, no requery."""
+    spec = ProductSpec(
+        spec_id="v_knit",
+        query="a knit that fits my style",
+        intent="vouched",
+        category="old_money_knit",
+        constraints={"budget_max": 250, "currency": "USD"},
+        user_context={"taste_identity": "old-money, heritage"},
+    )
+    fn = _capturing_search([DM_BLACK])
+    counters: dict = {}
+    run_spec_through_engine(spec, "brand_gate", fn, counters=counters)
+    gate = counters["brand_gate"]
+    assert counters["search_calls"] == 1  # <=1 call on the bias path
+    assert gate["bypassed"] is False
+    assert gate["requery"] is False
+    assert gate["selected"], "expected graph knitwear brands to be selected"
+    assert fn.calls[0]["brands"] == gate["selected"]  # the bias reached the call
+
+
+def test_brand_gate_requeries_uncovered_category_no_offcategory_brands():
+    """Suiting has zero graph coverage -> open-web requery, never off-category brands."""
+    spec = ProductSpec(
+        spec_id="v_suit",
+        query="first proper charcoal business suit",
+        intent="vouched",
+        category="suiting",
+        constraints={"budget_max": 700, "currency": "USD"},
+        user_context={"taste_identity": "old-money, classic"},
+    )
+    fn = _capturing_search([DM_BLACK])
+    counters: dict = {}
+    run_spec_through_engine(spec, "brand_gate", fn, counters=counters)
+    gate = counters["brand_gate"]
+    assert gate["requery"] is True
+    assert gate["selected"] == []
+    assert counters["search_calls"] == 1  # still <=1 call
+    assert fn.calls[0]["brands"] is None  # NO off-category graph brands injected
+    assert "suit" in fn.calls[0]["query"].lower()  # query tightened on the garment
+
+
+def test_brand_gate_compare_runs_and_emits_legitimacy_delta():
+    fn = _fake_search([DM_BLACK, JUNK, DM_CHERRY])
+    cmp = asyncio.run(
+        runner.compare_engines(
+            "starter_v1", "raw_serpapi", "brand_gate", search_fn=fn, with_taste=False, check_links=False
+        )
+    )
+    assert "legitimacy" in cmp["by_axis_delta"]
+    assert cmp["config_b"]["brand_gate"] is True
 
 
 # --- grader: retrieval ----------------------------------------------------------

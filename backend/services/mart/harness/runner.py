@@ -51,7 +51,7 @@ async def run_spec(
     """Run one spec through one engine config and grade all axes."""
     cfg = resolve_config(config)
     fn = search_fn or default_search_fn()
-    counters: dict[str, int] = {}
+    counters: dict[str, Any] = {}
 
     # The search call is sync (requests); keep the event loop free.
     products = await asyncio.to_thread(run_spec_through_engine, spec, cfg, fn, counters=counters)

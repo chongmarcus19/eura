@@ -103,10 +103,13 @@ class EngineConfig:
         }
 
 
-# Named configs the MCP / runner can select by string. RAW_SERPAPI is the Phase 1
-# baseline. W1 variants are registered as Phase 3 lands each stage.
+# Named configs the MCP / runner can select by string. raw_serpapi is the Phase 1
+# baseline and stays the default. brand_gate is the W1.1 selection ranker (vouched
+# intent only; open intent bypasses to identical raw behavior). rerank/affiliate_wrap
+# remain Phase 3 and guarded.
 ENGINE_CONFIGS: dict[str, EngineConfig] = {
     "raw_serpapi": EngineConfig(name="raw_serpapi"),
+    "brand_gate": EngineConfig(name="brand_gate", brand_gate=True),
 }
 
 
@@ -129,21 +132,35 @@ def resolve_config(config: str | EngineConfig | dict[str, Any]) -> EngineConfig:
 
 
 def _guard_unimplemented(cfg: EngineConfig) -> None:
-    """Phase 3 stages are not built yet — refuse to silently no-op them, so an A/B
-    can never compare against a stage that doesn't exist."""
-    enabled = [n for n in ("brand_gate", "rerank", "affiliate_wrap") if getattr(cfg, n)]
+    """rerank / affiliate_wrap are Phase 3 and not built yet — refuse to silently
+    no-op them, so an A/B can never compare against a stage that doesn't exist.
+    brand_gate is implemented (W1.1) and intentionally NOT guarded."""
+    enabled = [n for n in ("rerank", "affiliate_wrap") if getattr(cfg, n)]
     if enabled:
         raise NotImplementedError(
             f"EngineConfig {cfg.name!r} enables {enabled}, not implemented until Phase 3 (W1). "
-            "Phase 1 ships only the raw_serpapi baseline."
+            "Phase 1 ships raw_serpapi + brand_gate."
         )
 
 
-def _build_query(spec: Any, cfg: EngineConfig) -> tuple[str, list[str] | None]:
-    """Map a spec to (query, brands) for the search call. Phase 1: pass the query
-    through, no brand constraint. brand_gate (Phase 3) will narrow `brands` to
-    allowlist slugs here."""
-    return spec.query, None
+def _build_query(
+    spec: Any, cfg: EngineConfig, *, counters: dict[str, Any] | None = None
+) -> tuple[str, list[str] | None]:
+    """Map a spec to (query, brands) for the search call.
+
+    raw_serpapi: pass the query through, no brand constraint.
+    brand_gate: select category-appropriate graph brands (vouched intent) and bias
+    the single call toward them; open intent bypasses to identical raw behavior; a
+    category with no graph coverage falls through to an open-web requery (no
+    off-category brands). The selection trace is stashed in counters['brand_gate']."""
+    if not cfg.brand_gate:
+        return spec.query, None
+    from services.mart.harness.brand_gate import plan_brand_gate_query
+
+    query, brands, debug = plan_brand_gate_query(spec)
+    if counters is not None:
+        counters["brand_gate"] = debug
+    return query, brands
 
 
 def run_spec_through_engine(
@@ -151,18 +168,19 @@ def run_spec_through_engine(
     config: str | EngineConfig | dict[str, Any],
     search_fn: SearchFn,
     *,
-    counters: dict[str, int] | None = None,
+    counters: dict[str, Any] | None = None,
 ) -> list[Product]:
     """Run one spec through one engine config; return normalized Products.
 
     `search_fn` is injected (real SearchService in prod, fake in tests).
     `counters` (optional) accumulates engine-call counts for the cache-rate
-    measurement the commerce plan wants before building SerpAPI caching.
+    measurement the commerce plan wants before building SerpAPI caching, plus the
+    brand_gate selection trace.
     """
     cfg = resolve_config(config)
     _guard_unimplemented(cfg)
 
-    query, brands = _build_query(spec, cfg)
+    query, brands = _build_query(spec, cfg, counters=counters)
     raw = search_fn(query, brands, cfg.max_results, 0) or []
     if counters is not None:
         counters["search_calls"] = counters.get("search_calls", 0) + 1
