@@ -31,7 +31,14 @@ from services.mart.harness.engine import (
     resolve_config,
     run_spec_through_engine,
 )
-from services.mart.harness.specs import Expected, ProductSpec, get_spec_set, list_spec_sets
+from services.mart.harness.specs import (
+    DEPTH_CATEGORIES,
+    Expected,
+    ProductSpec,
+    count_by_category,
+    get_spec_set,
+    list_spec_sets,
+)
 
 # --- Fixtures: raw SerpAPI-shaped product dicts ---------------------------------
 
@@ -344,3 +351,17 @@ def test_starter_set_loads():
     specs = get_spec_set("starter_v1")
     assert len(specs) >= 12
     assert all(s.intent in ("open", "vouched") for s in specs)
+
+
+def test_depth_categories_have_three_specs_each():
+    specs = get_spec_set("starter_v1")
+    counts = count_by_category(specs)
+    for cat in DEPTH_CATEGORIES:
+        assert counts.get(cat, 0) >= 3, f"category {cat!r} has {counts.get(cat, 0)} specs, need >=3"
+    # Depth cells should vary persona + budget + color, not re-measure one query.
+    for cat in DEPTH_CATEGORIES:
+        rows = [s for s in specs if s.category == cat]
+        personas = {s.user_context.get("taste_identity", "") for s in rows}
+        budgets = {s.constraints.get("budget_max") for s in rows}
+        assert len(personas) >= 2, f"category {cat!r} reuses the same persona"
+        assert len(budgets) >= 2, f"category {cat!r} reuses the same budget"

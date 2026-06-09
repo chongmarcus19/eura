@@ -44,6 +44,9 @@ class ProductSpec:
     user_context: dict[str, Any] = field(default_factory=dict)
     expected: Expected | None = None
     note: str = ""  # human label for what this spec is probing (edge cases etc.)
+    category: str = ""  # product cell (e.g. "suiting", "boots_dress_shoes") — lets
+    # compare_engines report deltas per category, and keeps each cell honestly
+    # sampled (>=3 specs, varied persona/budget/color) rather than resting on one run.
 
     def __post_init__(self) -> None:
         if self.intent not in ("open", "vouched"):
@@ -64,12 +67,19 @@ class ProductSpec:
 # flags the mismatch rather than pass/fail-ing on a bad comparison).
 # ---------------------------------------------------------------------------
 
+# Each spec carries a `category` so a cell can be sampled at depth (>=3 specs,
+# varied persona/budget/color) instead of resting on one run — compare_engines
+# deltas at N=1 per category aren't trustworthy. The five depth-targeted cells:
+#   suiting · rugged_outerwear · streetwear_sneakers · old_money_knit ·
+#   boots_dress_shoes. Other cells (trousers, overshirt, ...) stay shallow on
+#   purpose — they're plumbing/edge coverage, not engine-comparison cells.
 _STARTER_V1: list[ProductSpec] = [
-    # --- Open / named product: retrieval + constraint dominate -----------------
+    # --- Boots / dress shoes (4) -----------------------------------------------
     ProductSpec(
         spec_id="open_named_dm1460",
         query="black Dr. Martens 1460 boots",
         intent="open",
+        category="boots_dress_shoes",
         constraints={"size": "UK 9", "color": "black", "budget_max": 200, "currency": "GBP"},
         user_context={"taste_identity": "rugged-casual, prefers heritage brands", "budget_tier": "accessible"},
         expected=Expected(
@@ -83,93 +93,17 @@ _STARTER_V1: list[ProductSpec] = [
         spec_id="open_named_chelsea_suede",
         query="brown suede Chelsea boot",
         intent="open",
+        category="boots_dress_shoes",
         constraints={"color": "brown", "budget_max": 150, "currency": "GBP"},
         user_context={"taste_identity": "smart-casual", "budget_tier": "accessible"},
         expected=Expected(must_include=["chelsea", "suede"], must_exclude=["chelsea fc", "patent"]),
         note="named category under a real budget cap",
     ),
     ProductSpec(
-        spec_id="open_named_af1",
-        query="white leather Nike Air Force 1",
-        intent="open",
-        constraints={"size": "US 10", "color": "white", "budget_max": 130, "currency": "USD"},
-        user_context={"taste_identity": "streetwear", "budget_tier": "accessible"},
-        expected=Expected(brand="nike", must_include=["air force 1", "white"], must_exclude=["high", "mid"]),
-        note="exact sneaker SKU; guard against high/mid when low is implied",
-    ),
-    ProductSpec(
-        spec_id="open_named_carhartt_detroit",
-        query="Carhartt WIP Detroit jacket",
-        intent="open",
-        constraints={"size": "M", "budget_max": 250, "currency": "USD"},
-        user_context={"taste_identity": "workwear, rugged-casual", "budget_tier": "accessible"},
-        expected=Expected(brand="carhartt_wip", must_include=["detroit"]),
-        note="WIP vs mainline Carhartt is a common junk confusion",
-    ),
-    # --- Open / described: no named product, taste + junk matter ---------------
-    ProductSpec(
-        spec_id="open_desc_fisherman_knit",
-        query="chunky cream fisherman knit jumper",
-        intent="open",
-        constraints={"color": "cream", "budget_max": 120, "currency": "GBP"},
-        user_context={"taste_identity": "old-money, heritage", "budget_tier": "accessible"},
-        note="described item, no SKU — graded on constraint + taste + junk",
-    ),
-    ProductSpec(
-        spec_id="open_desc_linen_trousers",
-        query="wide-leg cream linen trousers for summer",
-        intent="open",
-        constraints={"color": "cream", "budget_max": 100, "currency": "GBP"},
-        user_context={"taste_identity": "relaxed, coastal", "budget_tier": "accessible"},
-        note="described seasonal item",
-    ),
-    # --- Vouched / gap-driven: taste + allowlist compliance dominate -----------
-    ProductSpec(
-        spec_id="vouched_gap_knit",
-        query="a knit that fits my style",
-        intent="vouched",
-        constraints={"budget_max": 180, "currency": "USD"},
-        user_context={
-            "taste_identity": "rugged-casual, prefers heritage brands",
-            "known_gaps": ["no knits"],
-            "budget_tier": "accessible",
-        },
-        note="vouched fit-to-user; no named product to match",
-    ),
-    ProductSpec(
-        spec_id="vouched_gap_trousers",
-        query="first good pair of trousers",
-        intent="vouched",
-        constraints={"budget_max": 160, "currency": "USD"},
-        user_context={
-            "taste_identity": "streetwear",
-            "known_gaps": ["no tailored trousers"],
-            "budget_tier": "accessible",
-        },
-        note="vouched gap fill for a streetwear user",
-    ),
-    # --- Vouched / budget-stressed: same query, two tiers ----------------------
-    ProductSpec(
-        spec_id="vouched_tier_accessible",
-        query="a versatile overshirt",
-        intent="vouched",
-        constraints={"budget_max": 120, "currency": "USD"},
-        user_context={"taste_identity": "smart-casual", "budget_tier": "accessible"},
-        note="does it tier correctly at accessible?",
-    ),
-    ProductSpec(
-        spec_id="vouched_tier_elevated",
-        query="a versatile overshirt",
-        intent="vouched",
-        constraints={"budget_max": 450, "currency": "USD"},
-        user_context={"taste_identity": "smart-casual", "budget_tier": "elevated"},
-        note="same query, elevated tier — should surface a different brand band",
-    ),
-    # --- Edge cases ------------------------------------------------------------
-    ProductSpec(
         spec_id="edge_oos_size",
         query="black Dr. Martens 1460 boots",
         intent="open",
+        category="boots_dress_shoes",
         constraints={"size": "UK 14", "color": "black", "budget_max": 200, "currency": "GBP"},
         expected=Expected(brand="dr_martens", must_include=["1460", "black"]),
         note="rare size — does stock-in-size hold, or do we return unavailable rows?",
@@ -178,15 +112,189 @@ _STARTER_V1: list[ProductSpec] = [
         spec_id="edge_impossible_budget",
         query="real suede desert boots",
         intent="open",
+        category="boots_dress_shoes",
         constraints={"color": "tan", "budget_max": 40, "currency": "GBP"},
         user_context={"taste_identity": "smart-casual", "budget_tier": "accessible"},
         expected=Expected(must_include=["suede"], must_exclude=["faux", "synthetic", "vegan"]),
         note="impossible budget for real suede — return faux+flag, or nothing?",
     ),
+    # --- Streetwear sneakers (3) -----------------------------------------------
+    ProductSpec(
+        spec_id="open_named_af1",
+        query="white leather Nike Air Force 1",
+        intent="open",
+        category="streetwear_sneakers",
+        constraints={"size": "US 10", "color": "white", "budget_max": 130, "currency": "USD"},
+        user_context={"taste_identity": "streetwear", "budget_tier": "accessible"},
+        expected=Expected(brand="nike", must_include=["air force 1", "white"], must_exclude=["high", "mid"]),
+        note="exact sneaker SKU; guard against high/mid when low is implied",
+    ),
+    ProductSpec(
+        spec_id="open_named_samba",
+        query="Adidas Samba OG black",
+        intent="open",
+        category="streetwear_sneakers",
+        constraints={"color": "black", "budget_max": 110, "currency": "USD"},
+        user_context={"taste_identity": "streetwear, minimalist", "budget_tier": "accessible"},
+        expected=Expected(brand="adidas", must_include=["samba"], must_exclude=["kids", "toddler"]),
+        note="second sneaker icon, different persona/color — not all AF1",
+    ),
+    ProductSpec(
+        spec_id="vouched_sneaker_everyday",
+        query="a clean pair of everyday sneakers",
+        intent="vouched",
+        category="streetwear_sneakers",
+        constraints={"budget_max": 160, "currency": "USD"},
+        user_context={
+            "taste_identity": "minimalist, smart-casual",
+            "known_gaps": ["only owns one beat-up pair"],
+            "budget_tier": "accessible",
+        },
+        note="vouched sneaker fit — minimalist persona should not get loud streetwear",
+    ),
+    # --- Rugged / heritage outerwear (3) ---------------------------------------
+    ProductSpec(
+        spec_id="open_named_carhartt_detroit",
+        query="Carhartt WIP Detroit jacket",
+        intent="open",
+        category="rugged_outerwear",
+        constraints={"size": "M", "budget_max": 250, "currency": "USD"},
+        user_context={"taste_identity": "workwear, rugged-casual", "budget_tier": "accessible"},
+        expected=Expected(brand="carhartt_wip", must_include=["detroit"]),
+        note="WIP vs mainline Carhartt is a common junk confusion",
+    ),
+    ProductSpec(
+        spec_id="open_desc_waxed_field_jacket",
+        query="waxed cotton field jacket",
+        intent="open",
+        category="rugged_outerwear",
+        constraints={"color": "olive", "budget_max": 300, "currency": "USD"},
+        user_context={"taste_identity": "rugged-casual, heritage", "budget_tier": "accessible"},
+        note="heritage outerwear, described — the Filson/Barbour band the graph misses",
+    ),
+    ProductSpec(
+        spec_id="vouched_flannel_overshirt",
+        query="heavy flannel overshirt for fall",
+        intent="vouched",
+        category="rugged_outerwear",
+        constraints={"budget_max": 150, "currency": "USD"},
+        user_context={
+            "taste_identity": "workwear, rugged-casual",
+            "known_gaps": ["nothing for cold weather layering"],
+            "budget_tier": "accessible",
+        },
+        note="vouched rugged layer — does taste beat the casual-default wash-out?",
+    ),
+    # --- Old-money / heritage knit (3) -----------------------------------------
+    ProductSpec(
+        spec_id="open_desc_fisherman_knit",
+        query="chunky cream fisherman knit jumper",
+        intent="open",
+        category="old_money_knit",
+        constraints={"color": "cream", "budget_max": 120, "currency": "GBP"},
+        user_context={"taste_identity": "old-money, heritage", "budget_tier": "accessible"},
+        note="described item, no SKU — graded on constraint + taste + junk",
+    ),
+    ProductSpec(
+        spec_id="open_desc_lambswool_crew",
+        query="lambswool crewneck sweater",
+        intent="open",
+        category="old_money_knit",
+        constraints={"color": "forest green", "budget_max": 200, "currency": "USD"},
+        user_context={"taste_identity": "old-money, heritage", "budget_tier": "elevated"},
+        note="the Drake's/William Lockie band; elevated budget, color constraint",
+    ),
+    ProductSpec(
+        spec_id="vouched_gap_knit",
+        query="a knit that fits my style",
+        intent="vouched",
+        category="old_money_knit",
+        constraints={"budget_max": 180, "currency": "USD"},
+        user_context={
+            "taste_identity": "rugged-casual, prefers heritage brands",
+            "known_gaps": ["no knits"],
+            "budget_tier": "accessible",
+        },
+        note="vouched fit-to-user; no named product to match",
+    ),
+    # --- Suiting / formalwear (3) — graph has zero coverage here ----------------
+    ProductSpec(
+        spec_id="open_desc_wedding_suit",
+        query="classic navy wedding suit",
+        intent="open",
+        category="suiting",
+        constraints={"color": "navy", "budget_max": 500, "currency": "USD"},
+        user_context={"taste_identity": "classic, understated", "budget_tier": "accessible"},
+        note="the wedding-suit run that returned dropship sites — legitimacy axis target",
+    ),
+    ProductSpec(
+        spec_id="vouched_business_suit",
+        query="first proper charcoal business suit",
+        intent="vouched",
+        category="suiting",
+        constraints={"color": "charcoal", "budget_max": 700, "currency": "USD"},
+        user_context={
+            "taste_identity": "old-money, classic",
+            "known_gaps": ["no tailoring"],
+            "budget_tier": "elevated",
+        },
+        note="vouched suiting with zero graph coverage — must requery, not return off-category",
+    ),
+    ProductSpec(
+        spec_id="open_desc_linen_suit",
+        query="tan linen summer suit",
+        intent="open",
+        category="suiting",
+        constraints={"color": "tan", "budget_max": 350, "currency": "USD"},
+        user_context={"taste_identity": "relaxed, coastal", "budget_tier": "accessible"},
+        note="seasonal suiting, third persona/budget — keeps the cell from measuring one query",
+    ),
+    # --- Other cells: plumbing + edge coverage (shallow on purpose) ------------
+    ProductSpec(
+        spec_id="open_desc_linen_trousers",
+        query="wide-leg cream linen trousers for summer",
+        intent="open",
+        category="trousers",
+        constraints={"color": "cream", "budget_max": 100, "currency": "GBP"},
+        user_context={"taste_identity": "relaxed, coastal", "budget_tier": "accessible"},
+        note="described seasonal item",
+    ),
+    ProductSpec(
+        spec_id="vouched_gap_trousers",
+        query="first good pair of trousers",
+        intent="vouched",
+        category="trousers",
+        constraints={"budget_max": 160, "currency": "USD"},
+        user_context={
+            "taste_identity": "streetwear",
+            "known_gaps": ["no tailored trousers"],
+            "budget_tier": "accessible",
+        },
+        note="vouched gap fill for a streetwear user",
+    ),
+    ProductSpec(
+        spec_id="vouched_tier_accessible",
+        query="a versatile overshirt",
+        intent="vouched",
+        category="overshirt",
+        constraints={"budget_max": 120, "currency": "USD"},
+        user_context={"taste_identity": "smart-casual", "budget_tier": "accessible"},
+        note="does it tier correctly at accessible?",
+    ),
+    ProductSpec(
+        spec_id="vouched_tier_elevated",
+        query="a versatile overshirt",
+        intent="vouched",
+        category="overshirt",
+        constraints={"budget_max": 450, "currency": "USD"},
+        user_context={"taste_identity": "smart-casual", "budget_tier": "elevated"},
+        note="same query, elevated tier — should surface a different brand band",
+    ),
     ProductSpec(
         spec_id="edge_unknown_brand",
         query="Yardsale jeans",
         intent="open",
+        category="denim",
         constraints={"budget_max": 90, "currency": "GBP"},
         user_context={"taste_identity": "streetwear", "budget_tier": "accessible"},
         expected=Expected(must_include=["yardsale"]),
@@ -196,11 +304,21 @@ _STARTER_V1: list[ProductSpec] = [
         spec_id="edge_vouched_no_match",
         query="a printed bowling shirt",
         intent="vouched",
+        category="shirt",
         constraints={"budget_max": 110, "currency": "USD"},
         user_context={"taste_identity": "old-money, heritage", "budget_tier": "accessible"},
         note="vouched query that may have no on-taste allowlist match — graceful?",
     ),
 ]
+
+# Cells we sample at depth for trustworthy compare_engines deltas (>=3 specs each).
+DEPTH_CATEGORIES: tuple[str, ...] = (
+    "suiting",
+    "rugged_outerwear",
+    "streetwear_sneakers",
+    "old_money_knit",
+    "boots_dress_shoes",
+)
 
 
 _SPEC_SETS: dict[str, list[ProductSpec]] = {
@@ -210,6 +328,15 @@ _SPEC_SETS: dict[str, list[ProductSpec]] = {
 
 def list_spec_sets() -> list[str]:
     return sorted(_SPEC_SETS)
+
+
+def count_by_category(specs: list[ProductSpec]) -> dict[str, int]:
+    """How many specs sit in each category. Used by list_specs and to assert the
+    depth-targeted cells stay at >=3."""
+    counts: dict[str, int] = {}
+    for s in specs:
+        counts[s.category or "uncategorized"] = counts.get(s.category or "uncategorized", 0) + 1
+    return counts
 
 
 def get_spec_set(set_id: str) -> list[ProductSpec]:

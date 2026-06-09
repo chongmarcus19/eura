@@ -31,7 +31,12 @@ load_dotenv(_BACKEND / ".env")
 
 with contextlib.redirect_stdout(sys.stderr):
     from services.mart.harness import runner
-    from services.mart.harness.specs import ProductSpec, get_spec_set, list_spec_sets
+    from services.mart.harness.specs import (
+        ProductSpec,
+        count_by_category,
+        get_spec_set,
+        list_spec_sets,
+    )
 
 mcp = FastMCP("eura-mart-harness")
 
@@ -39,7 +44,7 @@ mcp = FastMCP("eura-mart-harness")
 def _build_spec(spec: dict[str, Any]) -> ProductSpec:
     """Build a ProductSpec from an MCP-supplied dict. Tolerates an `expected`
     sub-dict (ProductSpec.__post_init__ coerces it)."""
-    known = {"spec_id", "query", "intent", "constraints", "user_context", "expected", "note"}
+    known = {"spec_id", "query", "intent", "constraints", "user_context", "expected", "note", "category"}
     unknown = set(spec) - known
     if unknown:
         raise ValueError(f"Unknown spec fields: {sorted(unknown)}")
@@ -193,7 +198,11 @@ def list_specs(set_id: str | None = None) -> dict[str, Any]:
         return {"error": str(e)}
     return {
         "set_id": set_id,
-        "specs": [{"spec_id": s.spec_id, "intent": s.intent, "query": s.query, "note": s.note} for s in specs],
+        "category_counts": count_by_category(specs),
+        "specs": [
+            {"spec_id": s.spec_id, "intent": s.intent, "category": s.category, "query": s.query, "note": s.note}
+            for s in specs
+        ],
     }
 
 
