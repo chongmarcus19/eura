@@ -300,6 +300,10 @@ async def send_message(
         # this per fixture so a 1B pass/fail is attributable to usage, not to a
         # gate misfire (block absent).
         "prompt_has_memory_fewshot": prompt_diag.get("prompt_has_memory_fewshot"),
+        # Round 4 Step 5 — did the signal-based coverage-gap hedge fire this turn?
+        # Pair with enrichment_routing.drop_reason == "coverage_gap" to confirm the
+        # signal-to-directive wiring (vs an observable-only drop_reason).
+        "prompt_has_coverage_hedge": prompt_diag.get("prompt_has_coverage_hedge"),
         "prompt_memory_excerpt": prompt_diag.get("prompt_memory_excerpt"),
         # Round 4 Step 2a — brevity routing signals (read-only).
         "brevity_directive": prompt_diag.get("brevity_directive"),

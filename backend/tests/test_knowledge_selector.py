@@ -160,7 +160,10 @@ def test_missing_actionability_passes_filter():
     entry = _entry(rule="legacy_x", guidance="xyz item.", actionability_level=None)
     entry.pop("actionability_level", None)
     ctx = {"transcript": "xyz", "intent": "rate_outfit", "current_state": "COACHING_CLOTHING"}
-    selected = select_knowledge(ctx, entries=[entry])
+    # min_score=0.0: this tests the actionability filter, not the score floor. The
+    # synthetic corpus shares one keyword across entries, so IDF (Step 4b) floors it
+    # to ~0 — irrelevant to the mechanic under test.
+    selected = select_knowledge(ctx, entries=[entry], min_score=0.0)
     assert selected == [entry]
 
 
@@ -170,7 +173,8 @@ def test_surface_hard_filter():
         _entry(rule="hair_x", guidance="trim it.", coaching_surface=["grooming"], actionability_level="mirror_fix"),
     ]
     ctx = {"transcript": "boots", "intent": "rate_outfit", "current_state": "COACHING_CLOTHING"}
-    selected = select_knowledge(ctx, entries=entries)
+    # min_score=0.0: tests the surface hard filter, not the IDF score floor.
+    selected = select_knowledge(ctx, entries=entries, min_score=0.0)
     assert [e["rule"] for e in selected] == ["shoe_x"]
 
 
@@ -198,7 +202,8 @@ def test_occasion_condition_filter():
         "current_state": "COACHING_CLOTHING",
         "occasion": "casual",
     }
-    selected = select_knowledge(ctx, entries=entries)
+    # min_score=0.0: tests the occasion hard filter, not the IDF score floor.
+    selected = select_knowledge(ctx, entries=entries, min_score=0.0)
     assert [e["rule"] for e in selected] == ["any_pants"], (
         f"formal_pants should be filtered (occasion mismatch); any_pants should remain. Got: {[e['rule'] for e in selected]}"
     )
@@ -232,7 +237,9 @@ def test_domain_boost_for_matching_coaching_moment():
         "intent": "rate_outfit",
         "current_state": "COACHING_CLOTHING",
     }
-    selected = select_knowledge(ctx, entries=[plain_entry, boost_entry])
+    # min_score=0.0: tests domain-boost ranking, not the IDF score floor (the
+    # synthetic entries share keywords so IDF floors them — see Step 4b).
+    selected = select_knowledge(ctx, entries=[plain_entry, boost_entry], min_score=0.0)
     assert selected[0]["rule"] == "proportion_x", "domain boost should rank proportion first"
 
 
@@ -253,7 +260,8 @@ def test_confidence_weight_widened_range():
         confidence="low",
     )
     ctx = {"transcript": "wide-leg pants tuck", "intent": "rate_outfit", "current_state": "COACHING_CLOTHING"}
-    selected = select_knowledge(ctx, entries=[low_entry, high_entry])
+    # min_score=0.0: tests confidence-weight ranking, not the IDF score floor.
+    selected = select_knowledge(ctx, entries=[low_entry, high_entry], min_score=0.0)
     assert selected[0]["rule"] == "high_x"
 
 
@@ -286,7 +294,8 @@ def test_malformed_conditions_does_not_raise():
     ]
     ctx = {"transcript": "xyz", "intent": "rate_outfit", "current_state": "COACHING_CLOTHING"}
     # Must not raise — the call would previously AttributeError on the .get() call.
-    selected = select_knowledge(ctx, entries=entries)
+    # min_score=0.0: tests malformed-conditions tolerance, not the IDF score floor.
+    selected = select_knowledge(ctx, entries=entries, min_score=0.0)
     rules = {e["rule"] for e in selected}
     # All three pass scoring; bad-conditions entries treated as unconstrained.
     assert "good_entry" in rules
@@ -368,7 +377,9 @@ def test_taste_direction_condition_is_boost_not_gate():
             "user_phrasing": ["clean", "intentional"],
         },
     }
-    selected = select_knowledge(ctx, entries=entries)
+    # min_score=0.0: tests the taste boost ordering, not the IDF score floor (both
+    # entries share keywords so IDF floors them equally — the boost is the differentiator).
+    selected = select_knowledge(ctx, entries=entries, min_score=0.0)
     rules = [e["rule"] for e in selected]
     # Not a gate: the streetwear-tagged entry is NOT excluded for a minimalist user.
     assert "logos_mismatch" in rules, "taste mismatch must NOT exclude — taste is a boost, not a gate"
@@ -406,12 +417,13 @@ def test_max_tokens_budget_caps_selection_but_always_keeps_top():
 
     # Budget chosen so exactly 1 entry fits — the second push would exceed budget,
     # so the break condition fires after the first inclusion.
-    selected = select_knowledge(ctx, entries=entries, max_entries=10, max_tokens=30)
+    # min_score=0.0: tests the token-budget cap, not the IDF score floor.
+    selected = select_knowledge(ctx, entries=entries, max_entries=10, max_tokens=30, min_score=0.0)
     assert len(selected) == 1, f"expected 1 entry within 30-token budget, got {len(selected)}"
 
     # Budget smaller than even the first entry's rendered cost.
     # The "always keep top entry" guarantee must fire → 1 entry returned, not [].
-    selected_tight = select_knowledge(ctx, entries=entries, max_entries=10, max_tokens=5)
+    selected_tight = select_knowledge(ctx, entries=entries, max_entries=10, max_tokens=5, min_score=0.0)
     assert len(selected_tight) == 1, (
         f"top entry must be kept even when alone-exceeding budget; got {len(selected_tight)}"
     )
@@ -428,7 +440,8 @@ def test_max_entries_caps_count():
         for i in range(5)
     ]
     ctx = {"transcript": "xyz", "intent": "rate_outfit", "current_state": "COACHING_CLOTHING"}
-    selected = select_knowledge(ctx, entries=entries, max_entries=2)
+    # min_score=0.0: tests the max_entries cap, not the IDF score floor.
+    selected = select_knowledge(ctx, entries=entries, max_entries=2, min_score=0.0)
     assert len(selected) == 2
 
 
@@ -580,9 +593,111 @@ def test_selector_picks_expected_entries(scenario_name, context, must_include):
     """Each scenario specifies the entry IDs that MUST appear in the top-5
     returned. Catches 'the code runs but picks the wrong entries' regressions
     that unit tests alone won't catch."""
-    selected = select_knowledge(context, entries=_correctness_corpus())
+    # min_score / context_min_coverage = 0.0: the IDF score floor and the Step-4b
+    # context anchor gate are calibrated to the production 274-entry corpus; on
+    # this 6-entry synthetic corpus their absolute thresholds are meaningless
+    # (IDF maxes ~log(6)). This test verifies which entries the filter+keyword
+    # mechanics PICK, not the production thresholds — so disable both floors.
+    selected = select_knowledge(context, entries=_correctness_corpus(), min_score=0.0, context_min_coverage=0.0)
     selected_ids = [e["id"] for e in selected]
     for expected in must_include:
         assert expected in selected_ids, (
             f"{scenario_name}: expected {expected!r} in top-5 selection, got {selected_ids}"
         )
+
+
+# ---------------------------------------------------------------------------
+# Step 4b — IDF weighting, coverage_score, context anchor gate
+# ---------------------------------------------------------------------------
+
+
+def test_corpus_idf_rarer_keyword_scores_higher_and_floors_ubiquitous():
+    """df counting + idf monotonicity: a keyword in 1 of N entries outweighs a
+    mid-frequency one, which outweighs a keyword in every entry (floors at
+    _IDF_MIN — non-distinctive). 20 entries: rare df=1, common df=5, ubiquitous df=20."""
+    entries = [_entry(rule=f"e{i}") for i in range(20)]
+    for i, e in enumerate(entries):
+        kws = {"ubiquitous"}  # in all 20
+        if i < 5:
+            kws.add("common")  # in 5
+        if i == 0:
+            kws.add("rare")  # in 1
+        e["_precomputed_keywords"] = kws
+    n, idf = sel._corpus_idf(entries)
+    assert n == 20
+    assert idf["rare"] > idf["common"] > sel._IDF_MIN
+    assert idf["ubiquitous"] == sel._IDF_MIN  # log(20/21) < 0 → floored
+
+
+def test_corpus_idf_is_memoized_per_entries_list():
+    """Same list object → cached idf_map reused (computed once, not per turn)."""
+    entries = [_entry(rule="x", surfaces_when=["alpha"])]
+    _, idf_first = sel._corpus_idf(entries)
+    _, idf_second = sel._corpus_idf(entries)
+    assert idf_first is idf_second  # same dict object → not recomputed
+
+
+def test_idf_weighting_ranks_distinctive_match_over_common_match():
+    """The core Commit-1 behavior: at equal keyword-set size and equal
+    domain/confidence, an entry matched on a DISTINCTIVE token outscores one
+    matched on a COMMON token. Guards against the IDF math silently reverting to
+    flat overlap counting."""
+    entry_rare = _entry(rule="rare_hit", surfaces_when=["alpha", "filler"])
+    entry_common = _entry(rule="common_hit", surfaces_when=["beta", "fillertwo"])
+    idf_map = {"alpha": 4.0, "beta": 0.1, "filler": 1.0, "fillertwo": 1.0}
+    kwargs = dict(
+        transcript_keywords={"alpha", "beta"},
+        allowed_act={"mirror_fix", "planning", "education", "shopping", "cultural_context"},
+        allowed_surfaces=None,
+        coaching_moment="general",
+        occasion=None,
+        user_taste_directions=set(),
+    )
+    score_rare = sel._score_entry(entry=entry_rare, idf_map=idf_map, **kwargs)
+    score_common = sel._score_entry(entry=entry_common, idf_map=idf_map, **kwargs)
+    assert score_rare > score_common
+    # And it exposes coverage_score (the normalized IDF overlap) on each entry.
+    assert entry_rare["coverage_score"] > entry_common["coverage_score"] > 0.0
+
+
+def test_context_anchor_ok_gates_context_not_directive():
+    """The Commit-2 gate: context entries must clear the coverage floor; directive
+    entries always pass regardless of coverage_score."""
+    floor = 1.0
+    ctx_below = {"type": "context", "coverage_score": 0.5}
+    ctx_above = {"type": "context", "coverage_score": 1.5}
+    ctx_missing = {"type": "context"}  # no coverage_score → defaults 0.0 → dropped
+    directive_low = {"type": "directive", "coverage_score": 0.01}
+    assert sel._context_anchor_ok(ctx_below, floor) is False
+    assert sel._context_anchor_ok(ctx_above, floor) is True
+    assert sel._context_anchor_ok(ctx_missing, floor) is False
+    assert sel._context_anchor_ok(directive_low, floor) is True  # directives bypass
+
+
+def test_context_gate_drops_context_bleed_on_color_turn():
+    """End-to-end on the real corpus: a color-pairing turn (no on-topic context
+    entry exists — corpus gap) returns ONLY directives under the default gate;
+    disabling the gate lets low-coverage context entries bleed back in. Pins the
+    4a fix (brand/trend/cultural entries stop firing on color turns)."""
+    from services.fashion.knowledge_store import get_entries
+
+    if not get_entries():
+        pytest.skip("corpus not loaded")
+    ctx = {
+        "transcript": "what goes with olive green pants",
+        "_primary_intent": "fashion_question",
+        "intent": "fashion_question",
+        "modality": "voice",
+        "current_state": None,
+    }
+    gated = select_knowledge(ctx)
+    assert gated, "expected the selector to still return entries (directives) on a color turn"
+    assert all(e.get("type") == "directive" for e in gated), (
+        f"context bleed survived the anchor gate: {[(e.get('type'), e.get('rule')) for e in gated]}"
+    )
+    # With the gate disabled, low-coverage context entries bleed back — proving
+    # the gate (not some other filter) is what removed them.
+    ungated = select_knowledge(ctx, context_min_coverage=0.0)
+    assert any(e.get("type") == "context" for e in ungated), (
+        "expected context entries to reappear once the anchor gate is disabled"
+    )

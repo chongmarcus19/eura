@@ -205,6 +205,34 @@ _GROUNDED_SPECIFICS = (
 
 
 # ---------------------------------------------------------------------------
+# Coverage-gap hedge (Round 4 Step 5) — signal-based, per-turn
+# ---------------------------------------------------------------------------
+# Appended ONLY when this turn's enrichment routing flagged drop_reason ==
+# "coverage_gap": the user asked for SPECIFIC named brands/products/prices, no
+# entity resolved a fetch, and the corpus doesn't cover it (web_enrichment
+# _looks_like_specifics_ask + the coverage_gap relabel). The standing GROUNDED
+# SPECIFICS rule alone leaked live (a brand verdict free-generated on an
+# uncovered worth-it ask), so this restates the constraint as a targeted, more
+# forceful per-turn directive in the volatile tail. Brand/price/fact-FREE itself
+# so it can never seed the fabrication it's preventing, and short so it doesn't
+# fight the brevity cap that follows it.
+#
+# _COVERAGE_GAP_SENTINEL is the single source of truth for the opening line —
+# diagnostics.prompt_snapshot imports it to confirm the hedge fired (the
+# prompt_has_coverage_hedge field). If you reword the first line, keep it built
+# FROM this constant or that diagnostic silently goes False.
+_COVERAGE_GAP_SENTINEL = "GROUNDED ANSWER (no verified specifics"
+_COVERAGE_GAP_HEDGE = (
+    f"{_COVERAGE_GAP_SENTINEL} for this ask):\n"
+    "This turn asks for specific brands, products, or prices you don't have "
+    "grounded. Give the general principle and what to look for — do NOT name "
+    "particular labels, models, or dollar figures to sound authoritative.\n"
+    "Don't: list specific brand names or prices you can't verify.\n"
+    "Do: explain how to judge the category and what separates good from bad, in general terms."
+)
+
+
+# ---------------------------------------------------------------------------
 # Memory-usage few-shot (Round 4 Step 1B) — USAGE fix, not write/render
 # ---------------------------------------------------------------------------
 # Step 0 resolved the 1B fork to USAGE: prior sessions ARE rendered into the
@@ -359,6 +387,27 @@ def get_system_prompt(
         _mem_keys = ("recent_sessions", "recalled_sessions", "wardrobe_knowledge", "recent_conversation")
         if any(_cc.get(k) for k in _mem_keys):
             prompt = f"{prompt}\n\n---\n\n{_MEMORY_USAGE_FEWSHOT}"
+        # 2026-06-05: Round 4 Step 5 — signal-based coverage-gap hedge. When this
+        # turn's enrichment routing flagged drop_reason == "coverage_gap" (a
+        # specifics/named-brand ask the corpus couldn't cover, no entity to fetch),
+        # append the targeted "principle, not invented specifics" directive — the
+        # standing GROUNDED SPECIFICS rule alone leaked live. drop_reason is NOT on
+        # coaching_context (not plumbed through the controller, deliberately); read
+        # it from web_enrichment.LAST_ENRICHMENT_METRICS — the same module global
+        # diagnostics.enrichment_routing() reads at this point, written by
+        # fire_web_enrichment's finally block (turn-start) and read here within the
+        # same turn. Concurrency: under interleaved live turns the global could
+        # mis-target, but both misfire directions are low-harm (a sound general
+        # instruction either way). Strictly == "coverage_gap" → never fires on
+        # curated_covered / no_candidate / None. Before brevity so the length cap
+        # stays the most-recent instruction (recency=obedience).
+        try:
+            from services.fashion import web_enrichment as _we
+
+            if (_we.LAST_ENRICHMENT_METRICS or {}).get("drop_reason") == "coverage_gap":
+                prompt = f"{prompt}\n\n---\n\n{_COVERAGE_GAP_HEDGE}"
+        except Exception:
+            pass  # signal read must never break prompt assembly
         # 2026-06-03: A4 brevity directive — appended last (volatile tail), voice
         # substantive turns only. See _brevity_directive. Uses the reliable
         # _primary_intent from coaching_context (the handler arg mislabels

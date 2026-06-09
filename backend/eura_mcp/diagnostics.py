@@ -181,6 +181,7 @@ def prompt_snapshot() -> dict:
         "prompt_has_episodic_recall": False,
         "prompt_has_insession_history": False,
         "prompt_has_memory_fewshot": False,
+        "prompt_has_coverage_hedge": False,
         "prompt_memory_excerpt": None,
         "brevity_directive": None,
         "_primary_intent": None,
@@ -222,12 +223,19 @@ def prompt_snapshot() -> dict:
         # always-False across fixtures).
         memory_fewshot = ep._MEMORY_FEWSHOT_SENTINEL in prompt
 
+        # Round 4 Step 5 — did the signal-based coverage-gap hedge append this turn?
+        # Sentinel owned by eura_persona (single source of truth). Lets a fixture
+        # distinguish "hedge present, model still leaked" from "gate misfired, hedge
+        # absent" on a coverage_gap turn.
+        coverage_hedge = ep._COVERAGE_GAP_SENTINEL in prompt
+
         return {
             "prompt_captured": True,
             "prompt_has_prior_session": _has_prior_session(prompt),
             "prompt_has_episodic_recall": _EPISODIC_CONTENT_MARKER in prompt,
             "prompt_has_insession_history": _INSESSION_MARKER in prompt,
             "prompt_has_memory_fewshot": memory_fewshot,
+            "prompt_has_coverage_hedge": coverage_hedge,
             "prompt_memory_excerpt": excerpt or None,
             "brevity_directive": brevity,
             "_primary_intent": cap.get("primary_intent"),

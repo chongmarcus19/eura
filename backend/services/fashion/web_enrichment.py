@@ -492,6 +492,61 @@ def _looks_like_common_english_phrase(entity: str) -> bool:
     return all(t in _COMMON_ENGLISH_STOP for t in tokens)
 
 
+# Step 5 coverage-hedge (Option 1). Substrings that mark a turn as a request for
+# SPECIFIC named recommendations — brands, "worth it", which-ones, where-to-buy.
+# These are the fabrication-prone asks: when no proper-noun entity resolves
+# enrichment (the category-phrase case, e.g. "are japanese denim brands worth
+# it"), the model is tempted to free-generate named brands/prices the corpus
+# never supplied. Kept on the brand/worth/recommendation axis so generic styling
+# turns ("what should I wear") do NOT trip it. Coverage-quality is NOT keyed on
+# fired-entry coverage_score — measured Round 4, that proxy ranks the jp_denim
+# fabrication turn (max cov ~2.0) ABOVE a genuinely-covered turn (gorpcore ~1.17),
+# because it measures keyword overlap, not whether the corpus answers the named
+# ask. The discriminating signal is "named-specifics ask + no entity resolved".
+_SPECIFICS_ASK_SIGNALS: tuple[str, ...] = (
+    "brand",  # brand / brands / branded
+    "worth it",
+    "worth the",
+    "worth buying",
+    "worth the money",
+    "which one",
+    "which ones",
+    "recommend",
+    "what label",
+    "what should i buy",
+    "where do i get",
+    "where can i get",
+    "where do i buy",
+)
+
+
+def _looks_like_specifics_ask(transcript: str) -> bool:
+    """True if the turn asks for SPECIFIC named recommendations (brands / worth-it
+    / which-ones / where-to-buy). Used to relabel a no-entity enrichment drop as
+    `coverage_gap` (Step 5) so the fabrication-prone category-phrase case is
+    observable and distinct from a benign no_candidate. Never raises."""
+    if not isinstance(transcript, str) or not transcript.strip():
+        return False
+    lower = transcript.lower()
+    return any(sig in lower for sig in _SPECIFICS_ASK_SIGNALS)
+
+
+def _names_known_brand(transcript: str) -> bool:
+    """True if the transcript names a brand_graph-curated brand (case-insensitive,
+    word-boundary). Such brands deliberately skip Tavily — their curated take is
+    injected via the brand_graph block — so a specifics-ask about them is COVERED,
+    not a coverage_gap, even though the trigger resolves no fetch entity. Mirrors
+    `_looks_like_known_brand`'s lazy-import + never-raise contract."""
+    if not isinstance(transcript, str) or not transcript.strip():
+        return False
+    try:
+        from services.fashion.brand_graph import get_brand_graph
+
+        return bool(get_brand_graph().detect_brands_in_text(transcript))
+    except Exception:
+        return False
+
+
 def _looks_like_generic_phrase(entity: str) -> bool:
     """Round 8 — multi-token generic-phrase filter spanning both vocab sets.
     The single-set helpers fail open on phrases like "good fit" (good = stop,
@@ -913,6 +968,29 @@ async def fire_web_enrichment(transcript: str) -> SourcedContext | None:
                     _m["curated_covered"] = True
             else:
                 _m["drop_reason"] = "no_candidate"
+            # Step 5 coverage-hedge (Option 1): no proper-noun entity resolved
+            # enrichment (no_candidate), yet the user asked for SPECIFIC named
+            # recommendations — the category-phrase case ("are japanese denim
+            # brands worth it") that previously read as a benign no_candidate and
+            # let the model free-generate brand names. Relabel to coverage_gap so
+            # the signal is observable and distinct. We do NOT fetch (there's no
+            # entity to fetch) — the standing GROUNDED-SPECIFICS prompt hedge keeps
+            # the turn general. Only relabels the genuine no_candidate case, so
+            # curated_covered / common-word drops are untouched.
+            #
+            # Brand exclusion: a brand_graph-curated brand named in the ask (e.g.
+            # "is uniqlo worth it") is COVERED by the injected brand_graph block,
+            # even though it deliberately resolves no Tavily entity here. Without
+            # this guard the specifics-ask gate mislabeled those as coverage_gap.
+            # Skips the relabel so they stay benign no_candidate. (A non-curated
+            # brand the trigger missed — e.g. lowercase "jacquemus", absent from
+            # the graph — is correctly left as coverage_gap.)
+            if (
+                _m["drop_reason"] == "no_candidate"
+                and _looks_like_specifics_ask(transcript)
+                and not _names_known_brand(transcript)
+            ):
+                _m["drop_reason"] = "coverage_gap"
             return None
         query_type, entity = trig
         _m["matched_entity"] = entity
