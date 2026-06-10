@@ -78,6 +78,9 @@ def _present(report: dict[str, Any], *, include_staging: bool) -> dict[str, Any]
             row["errors"] = r["errors"]
         if r["dedup"] != "new":
             row["dedup"] = r["dedup_detail"]
+        if r.get("judgment"):
+            # Eura's quality judgment: is it real, is it worth adding, her hedged take.
+            row["judgment"] = r["judgment"]
         if include_staging and r["status"] == "NEW":
             row["staging_record"] = to_staging_record(c)  # eura_take/quality_note blank
         rows_out.append(row)

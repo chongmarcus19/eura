@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from services.fashion.brand_graph_research import (
     enrich_brand,
+    judge_brand,
     log_rows,
     parse_json_array,
     parse_json_object,
@@ -45,6 +46,31 @@ def _completer_returning(payload):
 
     async def _fn(prompt: str) -> str:
         return text
+
+    return _fn
+
+
+_GOOD_JUDGMENT = {
+    "is_real": True,
+    "legitimacy_note": "established London maker with its own stores",
+    "worth_adding": True,
+    "recommendation": "add",
+    "eura_view": "the reference point for old-money knitwear",
+    "confidence": "high",
+    "reason": "distinctive and genuinely good at knit",
+}
+
+
+def _smart_completer(*, batch=None, enrich=None, judgment=None):
+    """Routes by prompt: judge prompts -> judgment, enrich prompts -> a candidate,
+    generation prompts -> a batch array. Lets one fake serve a full pipeline."""
+
+    async def _fn(prompt: str) -> str:
+        if '"is_real"' in prompt:
+            return json.dumps(judgment if judgment is not None else _GOOD_JUDGMENT)
+        if "cataloguing a menswear brand" in prompt:
+            return json.dumps(enrich if enrich is not None else {})
+        return json.dumps(batch if batch is not None else [])
 
     return _fn
 
@@ -90,9 +116,46 @@ def test_vet_brands_enriches_names():
 
 
 def test_vet_brands_accepts_dicts_without_llm():
-    # Passing a dict should not require the completer at all.
-    report = asyncio.run(vet_brands([_DRAKES]))
+    # Structure-only pass (with_judgment=False) needs no completer at all.
+    report = asyncio.run(vet_brands([_DRAKES], with_judgment=False))
     assert report["rows"][0]["status"] == "NEW"
+    assert "judgment" not in report["rows"][0]
+
+
+def test_judge_brand_returns_normalized_judgment():
+    j = asyncio.run(judge_brand(_DRAKES, completer=_smart_completer()))
+    assert j["is_real"] is True
+    assert j["worth_adding"] is True
+    assert j["recommendation"] == "add"
+    assert j["dropship_flag"] is False
+    assert j["eura_view"]
+
+
+def test_judge_brand_dropship_blocklist_overrides_model():
+    # Even if the model insists it's a real, add-worthy brand, the deterministic
+    # blocklist wins for a known dropshipper.
+    dropship = {"brand": "pomuyoo", "full_name": "Pomuyoo", "url": "https://pomuyoo.com"}
+    lying_model = _smart_completer(judgment={**_GOOD_JUDGMENT, "is_real": True, "recommendation": "add"})
+    j = asyncio.run(judge_brand(dropship, completer=lying_model))
+    assert j["is_real"] is False
+    assert j["recommendation"] == "reject"
+    assert j["dropship_flag"] is True
+
+
+def test_propose_and_vet_attaches_judgment_to_new_rows():
+    completer = _smart_completer(batch=[_DRAKES])
+    report = asyncio.run(propose_and_vet("old-money knit", count=1, completer=completer))
+    new_row = next(r for r in report["rows"] if r["status"] == "NEW")
+    assert new_row["judgment"]["recommendation"] == "add"
+    assert new_row["judgment"]["is_real"] is True
+
+
+def test_vet_names_enriches_then_judges():
+    completer = _smart_completer(enrich=_DRAKES)
+    report = asyncio.run(vet_brands(["Drake's"], completer=completer))
+    row = report["rows"][0]
+    assert row["status"] == "NEW"
+    assert row["judgment"]["worth_adding"] is True
 
 
 def test_enrich_brand_returns_candidate():
