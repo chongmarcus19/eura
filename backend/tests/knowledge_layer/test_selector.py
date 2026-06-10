@@ -28,6 +28,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from services.fashion.knowledge_selector import (  # noqa: E402
+    _score_entry,
     apply_celebrity_framework_floor,
     select_knowledge,
 )
@@ -463,3 +464,78 @@ def test_floor_never_raises_on_malformed_context():
     """Defensive contract: never raises. Garbage context returns the input unchanged."""
     assert apply_celebrity_framework_floor({}, []) == []
     assert apply_celebrity_framework_floor({"transcript": None, "intent": None}, []) == []
+
+
+# ---------------------------------------------------------------------------
+# Defect #6 — occasion=None event-gate. A directive gated entirely to discrete
+# events (conditions.occasion ⊆ _OCCASION_GATED_EVENTS, no register tag, no
+# 'any') must be suppressed on cold/no-occasion turns; everyday-register, mixed
+# event+register, and 'any'/null-occasion directives pass through unchanged.
+# Tests _score_entry directly (idf_map=None → flat keyword fallback) so they're
+# corpus-independent and deterministic.
+# ---------------------------------------------------------------------------
+
+
+def _directive(occasions):
+    return {
+        "type": "directive",
+        "rule": "test_rule",
+        "domain": "occasion",
+        "conditions": {"occasion": occasions},
+        "_precomputed_keywords": {"meeting", "parents"},
+    }
+
+
+def _score(entry, occasion):
+    return _score_entry(
+        entry=entry,
+        transcript_keywords={"meeting", "parents"},
+        allowed_act=set(),  # entry has no actionability_level -> skips that gate
+        allowed_surfaces=None,
+        coaching_moment="general",
+        occasion=occasion,
+        user_taste_directions=set(),
+        idf_map=None,  # flat fallback, no corpus dependency
+    )
+
+
+def test_event_directive_suppressed_on_none_occasion():
+    """Defect #6: an event-gated directive must not fire on a cold turn, but must
+    fire when the matching occasion is present."""
+    entry = _directive(["meeting_parents"])
+    assert _score(entry, None) == 0.0  # gated on cold/no-occasion turn
+    assert _score(entry, "meeting_parents") > 0.0  # fires when occasion present & matches
+
+
+def test_any_occasion_directive_fires_on_none_occasion():
+    """An 'any'-occasion directive is unaffected by the cold-turn event gate."""
+    entry = _directive(["any"])
+    assert _score(entry, None) > 0.0
+
+
+def test_register_directive_fires_on_none_occasion():
+    """Everyday-register directives (brown_shoe shape) still fire on cold turns —
+    register tags are not a subset of the discrete-event set."""
+    entry = _directive(["business-casual", "smart-casual", "casual"])
+    assert _score(entry, None) > 0.0
+
+
+def test_mixed_event_register_directive_fires_on_none_occasion():
+    """Subset-semantics guard (load-bearing). An event tag ALONGSIDE a register tag
+    must NOT suppress — the shape of the 8 surviving wedding+register directives
+    (e.g. opera_pump). This pins `<=` (subset) over `&`/any() (intersection): under
+    intersection this entry would wrongly suppress and the three tests above would
+    all still pass."""
+    entry = _directive(["wedding", "smart-casual", "formal"])
+    assert _score(entry, None) > 0.0
+
+
+def test_event_gate_never_raises_on_malformed_occasions():
+    """Defensive contract: the cold-turn event gate coerces tokens with str().lower()
+    and must not raise on malformed occasion lists (None / non-string members). A
+    malformed token is not in the event set, so the entry is NOT suppressed — it
+    falls through to keyword scoring and returns a float."""
+    entry = _directive([None, 123, "casual"])
+    score = _score(entry, None)
+    assert isinstance(score, float)
+    assert score > 0.0  # not event-gated (malformed tokens ∉ event set) -> passes

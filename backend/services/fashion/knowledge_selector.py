@@ -509,6 +509,23 @@ def _score_entry(
                 bd["filtered"] = f"occasion:{occasion!r} not in cond={cond_occasions}"
                 return 0.0, bd
             return 0.0
+        # Defect #6: occasion ABSENT + directive gated entirely to discrete events
+        # -> suppress. A directive whose every occasion is in _OCCASION_GATED_EVENTS
+        # (no register tag, no 'any') has no anchor on a cold turn and otherwise
+        # leaks (e.g. meeting_parents onto a color question). Everyday-register and
+        # 'any'/null-occasion directives skip this and pass through unchanged. Subset
+        # semantics (not "any member") so a mixed event+register entry still fires.
+        if (
+            occasion is None
+            and isinstance(cond_occasions, list)
+            and cond_occasions
+            and "any" not in cond_occasions
+            and {str(o).lower() for o in cond_occasions} <= _OCCASION_GATED_EVENTS
+        ):
+            if bd is not None:
+                bd["filtered"] = f"occasion:None entry-event-gated cond={cond_occasions}"
+                return 0.0, bd
+            return 0.0
         # taste_direction: soft boost, not a gate. Flag the match here and
         # apply the multiplier below alongside domain/confidence weights.
         cond_taste = conditions.get("taste_direction") or []
@@ -688,6 +705,33 @@ _ACTIONABILITY_FSM_MULTIPLIERS: dict[str, float] = {
 # So the penalty preserves the surface signal as a ranking nudge while
 # letting strong keyword matches override the surface tag.
 _SURFACE_MISMATCH_PENALTY: float = 0.6
+
+
+# Defect #6 — discrete-event occasions. A directive whose conditions.occasion is
+# ENTIRELY within this set (no everyday-register tag, no 'any') is gated to a
+# specific event and must NOT surface on cold / no-occasion turns. Without this,
+# the occasion hard-gate in _score_entry is skipped when occasion is None, letting
+# event-specific directives leak (e.g. meeting_parents onto a color question).
+# Exhaustive against the current corpus (audited 2026-06-10): only two directives
+# qualify (meeting_parents_elevated_self_not_costume, summer_outdoor_wedding_guest_
+# calibration). Everyday registers (casual/smart-casual/business-casual/formal/
+# going-out/date/interview/office/work/seasonal) are deliberately EXCLUDED — they
+# tag applicability, not a hard event gate.
+#
+# MAINTENANCE TRIGGER: when adding a new conditions.occasion value to entries.jsonl,
+# ask "is this a discrete event (a specific situation), not an everyday register?"
+# If yes, add the token here in the same commit — otherwise it will leak onto
+# cold/no-occasion turns exactly the way meeting_parents did.
+_OCCASION_GATED_EVENTS: frozenset[str] = frozenset(
+    {
+        "meeting_parents",
+        "family_event",
+        "wedding",
+        "summer_wedding",
+        "garden_party",
+        "outdoor_event",
+    }
+)
 
 
 # ---------------------------------------------------------------------------
