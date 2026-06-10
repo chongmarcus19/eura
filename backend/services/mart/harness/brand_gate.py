@@ -193,12 +193,16 @@ def select_brands(
         debug["reason"] = f"no graph-category mapping for {spec.category!r}"
         return [], debug
 
+    from services.fashion.brand_graph_schema import canonical_categories
+
     scored: list[tuple[float, float, dict[str, Any]]] = []
     for rec in getattr(graph, "brands", {}).values():
-        best = _lower_set(rec.get("best_categories"))
+        # Resolve the brand's free-text shelves to canonical categories so
+        # 'cashmere_sweaters'/'cable_knit_sweaters' all count as 'knitwear'.
+        best = canonical_categories(rec.get("best_categories"))
         if graph_cat not in best:  # positive category fit is required
             continue
-        if graph_cat in _lower_set(rec.get("skip_categories")):
+        if graph_cat in canonical_categories(rec.get("skip_categories")):
             continue
         price_min = rec.get("price_min")
         if ceiling is not None and isinstance(price_min, (int, float)) and price_min > ceiling:
