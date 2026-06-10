@@ -61,6 +61,10 @@ class _FakePersona:
 
 
 def _prompt_for(monkeypatch, research_dict, transcript="what's the vibe and how do people dress"):
+    # These tests exercise the research-path gates, so the venue-research flag must
+    # be ON (it defaults OFF; flag-OFF behavior is covered separately).
+    monkeypatch.setattr("utils.config.EURA_VENUE_RESEARCH_ENABLED", True)
+
     async def _fake_get(venue):
         return research_dict
 
@@ -91,3 +95,94 @@ def test_absent_grounded_flag_treated_as_untrusted(monkeypatch):
     # JSON-decode/exception path returns a dict without `_grounded` → untrusted.
     prompt = _prompt_for(monkeypatch, GROUNDED_FLAG_ABSENT)
     assert "tuxedo" not in prompt, "result with no _grounded flag leaked into the prompt"
+
+
+# ---------------------------------------------------------------------------
+# #203 — unknown-signal gate: honor Gemini's own not-found/unknown signal and
+# hedge deterministically (the hedge path returns before the LLM, so no mock
+# needed for narration). This is what reliably stops gibberish/fake venues that
+# the trust gate's discard-to-empty otherwise let the model improvise on.
+# ---------------------------------------------------------------------------
+def _response_for(monkeypatch, research_dict, transcript="what's the vibe and how do people dress"):
+    # Research-path gate tests → flag ON (defaults OFF; flag-OFF covered separately).
+    monkeypatch.setattr("utils.config.EURA_VENUE_RESEARCH_ENABLED", True)
+
+    async def _fake_get(venue):
+        return research_dict
+
+    monkeypatch.setattr(rs, "get_venue_dress_code", _fake_get)
+    c = MiraController(user_id=TEST_UUID, modality="text")
+    fake = _FakePersona()
+    c._persona_llm = fake
+    res = asyncio.run(c._handle_venue_dress_code({"venue_name": research_dict.get("venue", "X")}, transcript, {}))
+    resp = res.get("response", "") if isinstance(res, dict) else str(res)
+    return resp, fake.last_prompt  # last_prompt is None => hedged early, model never asked to improvise
+
+
+def test_gemini_unknown_level_hedges(monkeypatch):
+    resp, prompt = _response_for(monkeypatch, {"venue": "Qhvarn", "dress_code_level": "unknown", "_grounded": False})
+    assert "couldn't find a published dress code" in resp.lower()
+    assert prompt is None, "unknown venue should hedge before the narration LLM is invoked"
+
+
+def test_gemini_not_found_note_hedges_even_with_confabulated_level(monkeypatch):
+    # Gemini invented a level but its own note says it couldn't find the venue —
+    # the not-found note wins, so we hedge rather than narrate the confabulation.
+    resp, prompt = _response_for(
+        monkeypatch,
+        {
+            "venue": "Velloria",
+            "dress_code_level": "smart-casual",
+            "notes": "Venue not found in search results.",
+            "_grounded": False,
+        },
+    )
+    assert "couldn't find a published dress code" in resp.lower()
+    assert prompt is None, "not-found note should hedge before narration"
+
+
+# ---------------------------------------------------------------------------
+# EURA_VENUE_RESEARCH_ENABLED — default-OFF flag gates the ~3.9s Gemini call.
+# ---------------------------------------------------------------------------
+def test_flag_off_skips_research_call_and_degrades_cleanly(monkeypatch):
+    monkeypatch.setattr("utils.config.EURA_VENUE_RESEARCH_ENABLED", False)
+    called = {"n": 0}
+
+    async def _spy(venue):
+        called["n"] += 1
+        return {"venue": venue, "dress_code_level": "smart-casual", "_grounded": True}
+
+    monkeypatch.setattr(rs, "get_venue_dress_code", _spy)
+    c = MiraController(user_id=TEST_UUID, modality="text")
+    fake = _FakePersona()
+    c._persona_llm = fake
+    res = asyncio.run(c._handle_venue_dress_code({"venue_name": "Carbone"}, "what's the vibe at Carbone", {}))
+    assert called["n"] == 0, "flag OFF must NOT fire the ~3.9s Gemini call"
+    # clean degradation: normal narration path (LLM invoked), no error/dangling branch,
+    # no research content leaked into the prompt
+    assert fake.last_prompt is not None, "flag OFF should still narrate via the coaching model"
+    assert isinstance(res, dict) and res.get("response")
+
+
+def test_flag_on_calls_research(monkeypatch):
+    monkeypatch.setattr("utils.config.EURA_VENUE_RESEARCH_ENABLED", True)
+    called = {"n": 0}
+
+    async def _spy(venue):
+        called["n"] += 1
+        return {
+            "venue": venue,
+            "dress_code_level": "smart-casual",
+            "required": ["collared shirt"],
+            "prohibited": [],
+            "notes": "fine dining",
+            "_grounded": True,
+        }
+
+    monkeypatch.setattr(rs, "get_venue_dress_code", _spy)
+    c = MiraController(user_id=TEST_UUID, modality="text")
+    fake = _FakePersona()
+    c._persona_llm = fake
+    asyncio.run(c._handle_venue_dress_code({"venue_name": "Hestia"}, "what's the vibe at Hestia", {}))
+    assert called["n"] == 1, "flag ON must fire the research call"
+    assert "collared shirt" in (fake.last_prompt or "").lower(), "grounded research should reach the prompt when ON"

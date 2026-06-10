@@ -161,3 +161,33 @@ EURA_WEB_ENRICHMENT_ENABLED = os.getenv("EURA_WEB_ENRICHMENT_ENABLED", "").strip
     "yes",
     "on",
 )
+
+# =============================================================================
+# Venue dress-code research (chat_handlers._handle_venue_dress_code)
+# =============================================================================
+# EURA_VENUE_RESEARCH_ENABLED gates the venue_dress_code Gemini grounded-search
+# call (get_venue_dress_code, ~3.9s). DEFAULT OFF for TestFlight. Why off:
+#   - Famous venues (Carbone): Haiku answers well from training — research redundant.
+#   - Obscure-real (Hestia): research helps only when it grounds (nondeterministic).
+#   - Unknown/fake (Qhvarn/Velloria): research confabulates a confident dress code
+#     ~2/3 of the time with no machine-detectable signal — uncloseable without a
+#     corroboration build (#203).
+#   - Dominant latency stage, and the latency can't be gated off the result
+#     (grounded vs ungrounded is only known AFTER the 3.9s call) — only NOT firing
+#     the call removes it.
+# When OFF: venue turns fall through to Haiku's coaching path (knows famous venues,
+#   hedges/answers-generically on unknowns), no research block injected.
+# When ON: restores the safe-gated path — #204 trust gate (discard ungrounded) +
+#   afea64b unknown-signal hedge — NOT the raw confabulation.
+# Re-enable gated on TestFlight usage data: if venue dress-code asks are rare or
+#   famous-skewed → keep off / delete; if common AND obscure-skewed → build a
+#   PRE-CALL gate (fire only when Haiku doesn't recognize the venue) so the 3.9s is
+#   paid only on the tail that actually needs it.
+# Refs: #201 (venue confab), #202 (celebrity-path twin), #203 (hedge-on-unknown),
+#   #204 + afea64b (safety gates that stay intact behind this flag).
+EURA_VENUE_RESEARCH_ENABLED = os.getenv("EURA_VENUE_RESEARCH_ENABLED", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
