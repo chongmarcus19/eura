@@ -201,6 +201,93 @@ def test_shopping_signal_captures_brand_not_pronoun(transcript, want_entity_sub)
     assert want_entity_sub.lower() in entity.lower(), f"{transcript!r}: entity {entity!r} missing {want_entity_sub!r}"
 
 
+# 2026-06-09: Defect #5 — STT-lowercased brand names in the _BRAND_STRONG purchase
+# frames ("is X worth it" / "what's the deal with X") used the case-sensitive
+# _NAME, so lowercase voice input never captured → no_candidate → coverage_gap →
+# anti-fabrication hedge ("brand name matters less, start with fit") on a *named*
+# brand, which reads evasive on the voice path. Patterns 1-2 are now case-
+# insensitive (re.I + _LC_NAME), guarded by the same _NON_ENTITY_TOKENS + length
+# filters as the lowercase fallback branches. Scope is _BRAND_STRONG only —
+# _AMBIGUOUS ("what do you think about X") is deliberately untouched (branch 6
+# already handles its lowercase form as brand; making it re.I would shadow that
+# and misroute brand→celebrity).
+LOWERCASE_BRAND_STRONG_FIRES = [
+    ("is jacquemus worth it", "jacquemus"),
+    ("what's the deal with jacquemus", "jacquemus"),
+    ("is kapital worth it", "kapital"),
+    ("whats the deal with beams plus", "beams plus"),  # multi-word, non-determiner-led
+]
+
+
+@pytest.mark.parametrize("transcript,entity_sub", LOWERCASE_BRAND_STRONG_FIRES)
+def test_lowercase_brand_strong_fires(transcript, entity_sub):
+    trig = detect_enrichment_trigger(transcript)
+    assert trig is not None, f"lowercase brand-strong should fire on {transcript!r}"
+    qtype, entity = trig
+    assert qtype == "brand", f"{transcript!r}: expected brand, got {qtype}"
+    assert entity_sub in entity.lower(), f"{transcript!r}: entity {entity!r} missing {entity_sub!r}"
+
+
+# The critical regression guard: re.I without the _NON_ENTITY_TOKENS / length
+# filters would let these purchase-frame stopwords/common-words capture.
+LOWERCASE_BRAND_STRONG_SILENT = [
+    "is it worth it",
+    "is that worth it",
+    "is this worth it",
+    "is leather worth it",  # common fashion word
+    "is this jacket worth it",  # determiner-led common phrase
+    "what's the deal with it",
+]
+
+
+@pytest.mark.parametrize("transcript", LOWERCASE_BRAND_STRONG_SILENT)
+def test_lowercase_brand_strong_no_false_positive(transcript):
+    assert detect_enrichment_trigger(transcript) is None, (
+        f"casing fix false-fired on a non-entity purchase frame: {transcript!r}"
+    )
+
+
+def test_lowercase_brand_strong_skips_curated_brands():
+    """A curated brand in a lowercase purchase frame must NOT route to Tavily —
+    its curated take wins (covered via the brand_graph block, not enrichment).
+    'uniqlo' is punctuation-free, so this exercises the curated gate on a clean
+    capture (vs 'arc'teryx', whose apostrophe could mask the gate)."""
+    assert detect_enrichment_trigger("is uniqlo worth it") is None
+    assert detect_enrichment_trigger("is cos worth it") is None  # brand/stopword homograph, curated
+    assert detect_enrichment_trigger("is our legacy worth it") is None  # curated, determiner-led
+    assert detect_enrichment_trigger("is arc'teryx worth it") is None
+
+
+def test_lowercase_brand_strong_trend_precedence():
+    """A trend keyword in a purchase frame is handled by the trend branch (or the
+    curated-trend bypass) before the brand branch — never shadowed to brand."""
+    # gorpcore contains the curated TREND_KEYWORD 'gorp' → curated-trend bypass → None.
+    assert detect_enrichment_trigger("is gorpcore worth it") is None
+    # A non-curated trend keyword still routes to the trend branch, not brand.
+    assert detect_enrichment_trigger("is opium worth it") == ("trend", "opium")
+
+
+def test_lowercase_brand_strong_flips_off_coverage_gap():
+    """The coverage_gap relabel in fire_web_enrichment only runs on the
+    `trig is None` path. By making the lowercase brand capture, the turn now takes
+    the `trig is not None` (matched_entity → enrichment) branch and can never reach
+    the coverage_gap relabel — that's the routing flip this fix exists for. The
+    legitimate category-phrase coverage_gap case ('are japanese denim brands worth
+    it' — no proper-noun entity) is untouched and still resolves no trigger."""
+    assert detect_enrichment_trigger("is jacquemus worth it") == ("brand", "jacquemus")
+    assert detect_enrichment_trigger("are japanese denim brands worth it") is None
+
+
+def test_lowercase_brand_strong_determiner_led_limitation():
+    """KNOWN LIMITATION: a determiner-led brand name whose name starts with an
+    article ('the row') is blocked by _LC_NAME's leading-determiner lookahead, so
+    it does not capture and still falls to the coverage_gap path. 'the row' is not
+    curated, so the curated gate doesn't save it. The real fix is brand_graph
+    membership (founder task); this pins the current behavior so a future change
+    is a conscious one."""
+    assert detect_enrichment_trigger("is the row worth it") is None
+
+
 # 2026-05-27: Fix 15 — common fashion vocab must never be extracted as a brand
 # entity. Live bug: "what do you think of necklaces" produced
 # enrichment_fire | type=brand | entity='necklaces' → Tavily timed out → +6.7s
@@ -706,13 +793,18 @@ def test_fire_no_trigger_returns_none(monkeypatch):
         ("what should I wear to a wedding", "no_candidate"),
         # Curated trend → untouched (not relabeled).
         ("what is gorpcore", "curated_covered"),
-        # Curated brand_graph brand named (lowercase, no Tavily entity resolves):
-        # COVERED by the injected brand_graph block → must NOT become coverage_gap.
-        ("is uniqlo worth it", "no_candidate"),
-        # Non-curated brand the trigger missed (lowercase, absent from brand_graph):
-        # genuinely uncovered → correctly stays coverage_gap (the curated guard must
-        # NOT over-suppress this). This is the live Jacquemus bug's correct end state.
-        ("is jacquemus worth it", "coverage_gap"),
+        # Curated brand_graph brand named (lowercase): the casing fix lets
+        # _collect_raw_candidates see "uniqlo" → _explain_drop labels it
+        # curated_covered (COVERED by the brand_graph block). Either way it must
+        # NOT become coverage_gap → no hedge.
+        ("is uniqlo worth it", "curated_covered"),
+        # Determiner-led non-curated brand the trigger still can't capture
+        # ("the" is blocked by _LC_NAME's leading-determiner lookahead): genuinely
+        # uncovered → correctly stays coverage_gap. (Lowercase "is jacquemus worth
+        # it" now CAPTURES and routes to enrichment — see test_lowercase_brand_
+        # strong_flips_off_coverage_gap — so the uncovered example is now The Row,
+        # fixable only via brand_graph membership.)
+        ("is the row worth it", "coverage_gap"),
     ],
 )
 def test_fire_coverage_gap_relabel(monkeypatch, transcript, expected_drop_reason):
@@ -792,13 +884,14 @@ def test_fire_does_not_raise_on_none(monkeypatch):
     [
         "i want to dress like pedro pascal",
         "how does bad bunny dress",
-        "is jacquemus worth it",
     ],
 )
 def test_lowercase_transcripts_do_not_trigger(transcript):
-    # Documents the INTENTIONAL Title-Case requirement (precision: avoids false-fires like
-    # "dress like my dad"). Assumes Hume STT capitalizes proper nouns — if it lowercases,
-    # the trigger needs a case-insensitive high-confidence path. See _NAME in web_enrichment.
+    # The celebrity branch keeps the INTENTIONAL Title-Case requirement (precision:
+    # avoids false-fires like "dress like my dad") — it still uses case-sensitive
+    # _NAME. NOTE: the _BRAND_STRONG purchase frames ("is X worth it") are now
+    # case-insensitive (Defect #5), so lowercase brands there DO trigger — see
+    # test_lowercase_brand_strong_fires.
     assert detect_enrichment_trigger(transcript) is None
 
 

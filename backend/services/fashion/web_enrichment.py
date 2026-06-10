@@ -106,6 +106,17 @@ _APOS = "'" + chr(0x2019)  # straight + curly apostrophe (no literal ambiguous c
 # letter so STT lowercase filler ("look like i tried") does not false-fire.
 _NAME = rf"[A-Z][\w.{_APOS}\-]+(?:\s+[A-Z][\w.{_APOS}\-]+){{0,2}}"
 
+# Case-insensitive sibling of _NAME for STT-lowercased input. Defined here (before
+# the pattern tuples that reference it) so module load order is satisfied. The
+# leading negative-lookahead rejects determiner/possessive-led captures ("my dog",
+# "the row", "this fit"); precision otherwise leans on the post-filter chain since
+# capitalization no longer discriminates proper nouns. Used by _BRAND_STRONG_PATTERNS
+# (1-2), _FASHION_FALLBACK_ENTITY_PATTERNS, and (non-greedy variant) the LC defs.
+_LC_NAME = (
+    rf"(?!(?:my|the|this|that|your|his|her|their|our|a|an|some|any|every|those|these)\s)"
+    rf"[\w.{_APOS}\-]+(?:\s+[\w.{_APOS}\-]+){{0,2}}"
+)
+
 # Celebrity: "dress/style like X", "X's style/look/vibe", "how does X dress".
 # Extends knowledge_selector._CELEBRITY_QUERY_SIGNALS with capturing groups.
 _CELEBRITY_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -125,9 +136,14 @@ _PRONOUN_GUARD = r"(?!(?:that|this|it|they|them|those|these|what|which|who|he|sh
 # Also: "should i get/buy/cop X" — Fix 11 shopping signal so e.g. "should i get
 # some new balance 990s" pulls the brand+model instead of leaving it to the trend
 # regex (which used to capture "that" from the rhetorical follow-up).
+# Patterns 1-2 use the case-insensitive _LC_NAME (+ re.I) so STT-lowercased brand
+# names ("is jacquemus worth it") capture, mirroring the "should i get X" pattern
+# below which already does this. _LC_NAME's leading negative-lookahead blocks
+# determiner-led captures ("is the row worth it" → no match), and the branch-3
+# post-filters (_NON_ENTITY_TOKENS + length) keep "is it worth it" out.
 _BRAND_STRONG_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(rf"is\s+(?P<e>{_NAME})\s+worth\s+(?:it|the)"),
-    re.compile(rf"what[{_APOS}]?s\s+the\s+deal\s+with\s+(?P<e>{_NAME})"),
+    re.compile(rf"is\s+(?P<e>{_LC_NAME})\s+worth\s+(?:it|the)", re.I),
+    re.compile(rf"what[{_APOS}]?s\s+the\s+deal\s+with\s+(?P<e>{_LC_NAME})", re.I),
     re.compile(
         rf"should\s+i\s+(?:get|buy|cop|grab|snag|pick\s+up)\s+(?:some\s+|a\s+|an\s+|the\s+)?"
         rf"(?P<e>{_NAME}(?:\s+\d+\w*)?)",
@@ -182,10 +198,8 @@ _TREND_PHRASE_PATTERNS: tuple[re.Pattern[str], ...] = (
 # Negative lookahead at the front rejects entity captures that start with a
 # possessive/article ("my dog", "the row", "this fit") — the stopword set only
 # catches whole-phrase matches, so per-token leading-word filter sits here.
-_LC_NAME = (
-    rf"(?!(?:my|the|this|that|your|his|her|their|our|a|an|some|any|every|those|these)\s)"
-    rf"[\w.{_APOS}\-]+(?:\s+[\w.{_APOS}\-]+){{0,2}}"
-)
+# (_LC_NAME is defined near _NAME above so the earlier _BRAND_STRONG_PATTERNS
+# can reference it.)
 _FASHION_FALLBACK_ENTITY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"what\s+do\s+you\s+think\s+(?:about|of)\s+(?P<e>{_LC_NAME})\s*[?.!]*\s*$", re.I),
     re.compile(rf"what\s+about\s+(?P<e>{_LC_NAME})\s*[?.!]*\s*$", re.I),
@@ -810,12 +824,19 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     return ("trend", entity)
 
         # 3. Brand — strong purchase signal → allowlist. Skip if already curated.
+        # Patterns 1-2 are case-insensitive (STT-lowercased brands), so the same
+        # length + stopword guards used by the lowercase fallback branches (6/7)
+        # apply here too — without `_NON_ENTITY_TOKENS`, re.I would let "is it
+        # worth it" capture "it".
         for pat in _BRAND_STRONG_PATTERNS:
             m = pat.search(text)
             if m:
                 entity = _clean_entity(m.group("e"))
+                entity_lower = entity.lower()
                 if (
                     entity
+                    and 2 <= len(entity) <= 40
+                    and entity_lower not in _NON_ENTITY_TOKENS
                     and not _looks_like_known_brand(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
