@@ -91,3 +91,44 @@ def test_absent_grounded_flag_treated_as_untrusted(monkeypatch):
     # JSON-decode/exception path returns a dict without `_grounded` → untrusted.
     prompt = _prompt_for(monkeypatch, GROUNDED_FLAG_ABSENT)
     assert "tuxedo" not in prompt, "result with no _grounded flag leaked into the prompt"
+
+
+# ---------------------------------------------------------------------------
+# #203 — unknown-signal gate: honor Gemini's own not-found/unknown signal and
+# hedge deterministically (the hedge path returns before the LLM, so no mock
+# needed for narration). This is what reliably stops gibberish/fake venues that
+# the trust gate's discard-to-empty otherwise let the model improvise on.
+# ---------------------------------------------------------------------------
+def _response_for(monkeypatch, research_dict, transcript="what's the vibe and how do people dress"):
+    async def _fake_get(venue):
+        return research_dict
+
+    monkeypatch.setattr(rs, "get_venue_dress_code", _fake_get)
+    c = MiraController(user_id=TEST_UUID, modality="text")
+    fake = _FakePersona()
+    c._persona_llm = fake
+    res = asyncio.run(c._handle_venue_dress_code({"venue_name": research_dict.get("venue", "X")}, transcript, {}))
+    resp = res.get("response", "") if isinstance(res, dict) else str(res)
+    return resp, fake.last_prompt  # last_prompt is None => hedged early, model never asked to improvise
+
+
+def test_gemini_unknown_level_hedges(monkeypatch):
+    resp, prompt = _response_for(monkeypatch, {"venue": "Qhvarn", "dress_code_level": "unknown", "_grounded": False})
+    assert "couldn't find a published dress code" in resp.lower()
+    assert prompt is None, "unknown venue should hedge before the narration LLM is invoked"
+
+
+def test_gemini_not_found_note_hedges_even_with_confabulated_level(monkeypatch):
+    # Gemini invented a level but its own note says it couldn't find the venue —
+    # the not-found note wins, so we hedge rather than narrate the confabulation.
+    resp, prompt = _response_for(
+        monkeypatch,
+        {
+            "venue": "Velloria",
+            "dress_code_level": "smart-casual",
+            "notes": "Venue not found in search results.",
+            "_grounded": False,
+        },
+    )
+    assert "couldn't find a published dress code" in resp.lower()
+    assert prompt is None, "not-found note should hedge before narration"

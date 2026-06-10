@@ -670,20 +670,24 @@ Hard-to-pair items: {orphan_desc}.
                 "data": None,
             }
 
-        # Trust gate (#201): if the grounded research isn't actually backed by
-        # retrieved web sources (grounding_supports/chunks empty), it may be a
-        # confabulation — Gemini hallucinates a plausible dress code for venues
-        # it can't find. Discard it and fall back to the coaching model's own
-        # behavior, which hedges unknown venues and answers known ones from
-        # training (validated by the research ON/OFF A/B). The empty shape here
-        # is identical to that A/B's research-off state, so its validation
-        # transfers 1:1. JSON-decode/exception paths lack _grounded → also fall
-        # back. Famous venues are unaffected: Haiku answers them from training.
-        if not research.get("_grounded"):
-            logger.info(f"venue_dress_code ungrounded for '{venue}' — discarding research, deferring to coaching model")
-            research = {"dress_code_level": "", "required": [], "prohibited": [], "notes": "", "venue": venue}
-
-        if research.get("dress_code_level") == "unknown":
+        # #203: honor Gemini's own not-found / unknown signal FIRST — before the
+        # trust gate's grounding-discard overwrites it. When Gemini reports it
+        # couldn't find the venue (an explicit "unknown" dress_code_level, or a
+        # "not found" / "no information" note), that's a reliable hedge signal:
+        # gibberish and nonexistent venues hit it ~3/4 of the time. Route to the
+        # deterministic hedge instead of discarding to empty and letting the
+        # coaching model improvise a dress code from the name's phonetics (the
+        # residual confab the trust gate alone didn't catch). Famous real venues
+        # don't trip this — Gemini returns a real level, not a not-found note.
+        _venue_notes = str(research.get("notes") or "").lower()
+        if (
+            research.get("dress_code_level") == "unknown"
+            or "not found" in _venue_notes
+            or "no information" in _venue_notes
+            or "could not find" in _venue_notes
+            or "couldn't find" in _venue_notes
+        ):
+            logger.info(f"venue_dress_code: Gemini reported not-found/unknown for '{venue}' — hedging")
             return {
                 "response": (
                     f"I couldn't find a published dress code for {venue}. What do you know "
@@ -691,6 +695,18 @@ Hard-to-pair items: {orphan_desc}.
                 ),
                 "data": {"research": research},
             }
+
+        # Trust gate (#201): if the (non-not-found) result isn't actually backed by
+        # retrieved web sources (grounding_supports/chunks empty), it may be a
+        # confabulation — Gemini hallucinates a plausible dress code for venues
+        # it can't find. Discard it and fall back to the coaching model's own
+        # behavior, which answers known venues from training (validated by the
+        # research ON/OFF A/B). The empty shape here is identical to that A/B's
+        # research-off state. JSON-decode/exception paths lack _grounded → also
+        # fall back. Famous venues are unaffected: Haiku answers them from training.
+        if not research.get("_grounded"):
+            logger.info(f"venue_dress_code ungrounded for '{venue}' — discarding research, deferring to coaching model")
+            research = {"dress_code_level": "", "required": [], "prohibited": [], "notes": "", "venue": venue}
 
         bits = [f"dress code level: {research.get('dress_code_level')}"]
         required = research.get("required") or []
