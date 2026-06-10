@@ -670,6 +670,19 @@ Hard-to-pair items: {orphan_desc}.
                 "data": None,
             }
 
+        # Trust gate (#201): if the grounded research isn't actually backed by
+        # retrieved web sources (grounding_supports/chunks empty), it may be a
+        # confabulation — Gemini hallucinates a plausible dress code for venues
+        # it can't find. Discard it and fall back to the coaching model's own
+        # behavior, which hedges unknown venues and answers known ones from
+        # training (validated by the research ON/OFF A/B). The empty shape here
+        # is identical to that A/B's research-off state, so its validation
+        # transfers 1:1. JSON-decode/exception paths lack _grounded → also fall
+        # back. Famous venues are unaffected: Haiku answers them from training.
+        if not research.get("_grounded"):
+            logger.info(f"venue_dress_code ungrounded for '{venue}' — discarding research, deferring to coaching model")
+            research = {"dress_code_level": "", "required": [], "prohibited": [], "notes": "", "venue": venue}
+
         if research.get("dress_code_level") == "unknown":
             return {
                 "response": (
