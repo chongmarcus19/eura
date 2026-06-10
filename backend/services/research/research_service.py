@@ -338,6 +338,18 @@ async def get_venue_dress_code(venue: str) -> dict:
             ),
         )
 
+        # Trust signal: a grounded answer is backed by retrieved web sources
+        # (grounding_supports / grounding_chunks populated). A fabricated or
+        # unknown venue retrieves nothing — both are None even though search
+        # queries were planned — and Gemini then confabulates a plausible
+        # dress code. One-directional: present => real; absent => untrusted
+        # (the handler discards and lets the coaching model hedge). See #201.
+        # getattr-with-default is safe even if candidate/grounding_metadata is
+        # None; the only unguarded shape is an empty candidates list.
+        _cand = (getattr(response, "candidates", None) or [None])[0]
+        _gm = getattr(_cand, "grounding_metadata", None)
+        _grounded = bool(getattr(_gm, "grounding_supports", None) or getattr(_gm, "grounding_chunks", None))
+
         text = response.text.strip()
         json_block = _extract_first_json_object(text)
 
@@ -348,6 +360,7 @@ async def get_venue_dress_code(venue: str) -> dict:
 
         result = json.loads(json_block)
         result["venue"] = venue
+        result["_grounded"] = _grounded
         return result
 
     except json.JSONDecodeError:
