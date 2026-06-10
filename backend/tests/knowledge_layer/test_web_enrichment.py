@@ -278,6 +278,26 @@ def test_lowercase_brand_strong_flips_off_coverage_gap():
     assert detect_enrichment_trigger("are japanese denim brands worth it") is None
 
 
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "what's the deal with jacquemus lately",
+        "what's the deal with jacquemus these days",
+        "is jacquemus really worth it",
+    ],
+)
+def test_lowercase_brand_strong_trailing_filler_still_routes_to_brand(transcript):
+    """KNOWN IMPRECISION (pinned): lowercase loses _NAME's case-based capture
+    bounding, so trailing/leading fillers can pollute the entity. The important
+    property is preserved — the turn still routes to brand enrichment (not
+    coverage_gap → hedge) and the entity contains the brand. Tightening the
+    boundary is deferred precision work; this guards against silent regression
+    back to a deflection."""
+    trig = detect_enrichment_trigger(transcript)
+    assert trig is not None and trig[0] == "brand", f"{transcript!r} should still route to brand"
+    assert "jacquemus" in trig[1].lower()
+
+
 def test_lowercase_brand_strong_determiner_led_limitation():
     """KNOWN LIMITATION: a determiner-led brand name whose name starts with an
     article ('the row') is blocked by _LC_NAME's leading-determiner lookahead, so
@@ -823,6 +843,22 @@ def test_fire_entity_worth_it_is_not_coverage_gap(monkeypatch):
     _enable(monkeypatch)
     sc = asyncio.run(fire_web_enrichment("is Jacquemus worth it"))
     assert sc is not None and sc.query_type == "brand"
+    assert we.LAST_ENRICHMENT_METRICS.get("drop_reason") != "coverage_gap"
+
+
+def test_fire_lowercase_brand_worth_it_flips_off_coverage_gap(monkeypatch):
+    """Defect #5 end-to-end: the LOWERCASE purchase frame (as Hume STT delivers it)
+    must drive the full fire_web_enrichment path to brand enrichment, not the
+    coverage_gap → hedge deflection. Mirrors the uppercase test above but proves
+    the casing fix carries through trigger → matched_entity → search, not just the
+    trigger in isolation."""
+    _enable(monkeypatch)
+    sc = asyncio.run(fire_web_enrichment("is jacquemus worth it"))
+    assert sc is not None and sc.query_type == "brand"
+    assert "jacquemus" in sc.entity.lower()
+    assert _FakeSearch.last_method == "brand"
+    assert we.LAST_ENRICHMENT_METRICS.get("trigger_matched") is True
+    assert we.LAST_ENRICHMENT_METRICS.get("matched_entity", "").lower() == "jacquemus"
     assert we.LAST_ENRICHMENT_METRICS.get("drop_reason") != "coverage_gap"
 
 

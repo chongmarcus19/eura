@@ -141,6 +141,14 @@ _PRONOUN_GUARD = r"(?!(?:that|this|it|they|them|those|these|what|which|who|he|sh
 # below which already does this. _LC_NAME's leading negative-lookahead blocks
 # determiner-led captures ("is the row worth it" → no match), and the branch-3
 # post-filters (_NON_ENTITY_TOKENS + length) keep "is it worth it" out.
+# KNOWN IMPRECISION: case-sensitive _NAME used to bound the capture for free (it
+# only extended over Title-case tokens), so trailing/leading lowercase fillers
+# were excluded. Lowercase STT has no case signal, so these frames can over-
+# capture filler ("...jacquemus lately" → "jacquemus lately"; "is buying X worth
+# it" → "buying X"). The entity still contains the brand and routes to brand
+# enrichment (strictly better than the prior coverage_gap → hedge deflection);
+# tightening the trailing boundary is deferred precision work (no complete filler
+# set exists in _COMMON_ENGLISH_STOP today).
 _BRAND_STRONG_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"is\s+(?P<e>{_LC_NAME})\s+worth\s+(?:it|the)", re.I),
     re.compile(rf"what[{_APOS}]?s\s+the\s+deal\s+with\s+(?P<e>{_LC_NAME})", re.I),
