@@ -650,6 +650,7 @@ Hard-to-pair items: {orphan_desc}.
         """
         from controller.eura_persona import get_system_prompt
         from services.research.research_service import get_venue_dress_code
+        from utils.config import EURA_VENUE_RESEARCH_ENABLED  # call-time read (test-monkeypatchable)
 
         venue = (params or {}).get("venue_name") or (params or {}).get("venue") or ""
         venue = str(venue).strip()
@@ -659,7 +660,17 @@ Hard-to-pair items: {orphan_desc}.
                 "data": None,
             }
 
-        research = await get_venue_dress_code(venue)
+        # Venue-research flag (default OFF for TestFlight — see EURA_VENUE_RESEARCH_ENABLED
+        # in utils/config.py for the full rationale). OFF skips the ~3.9s Gemini grounded
+        # call entirely (no latency, no confab surface). The empty research below is the
+        # exact shape the #204 trust gate produces on discard: it's a no-op through the
+        # error/unknown/trust gates and lands at normal narration, so Haiku answers famous
+        # venues from training and hedges/answers-generically on unknowns. ON restores the
+        # safe-gated path (#204 + afea64b). Refs: #201, #202, #203, #204.
+        if EURA_VENUE_RESEARCH_ENABLED:
+            research = await get_venue_dress_code(venue)
+        else:
+            research = {"dress_code_level": "", "required": [], "prohibited": [], "notes": "", "venue": venue}
         if not isinstance(research, dict) or research.get("error"):
             logger.warning(f"venue_dress_code research failed for '{venue}': {research}")
             return {
