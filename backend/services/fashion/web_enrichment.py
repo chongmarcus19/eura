@@ -404,6 +404,23 @@ _COMMON_ENGLISH_STOP: frozenset[str] = frozenset(
         "actually",
         "literally",
         "probably",
+        # 2026-06: intensifier/hedge adverbs that get captured as trend entities
+        # via the trend-phrase branch (live bug: "is totally played out" →
+        # entity="totally"). Caught here by _looks_like_common_english_phrase.
+        "totally",
+        "definitely",
+        "absolutely",
+        "completely",
+        "seriously",
+        "just",
+        "pretty",
+        "super",
+        "so",
+        "still",
+        "like",
+        "sorta",
+        "maybe",
+        "also",
         # Common adjectives in fashion questions
         "good",
         "bad",
@@ -490,6 +507,9 @@ _COMMON_ENGLISH_STOP: frozenset[str] = frozenset(
         "it",
         "they",
         "them",
+        "he",
+        "she",
+        "we",
         "those",
         "these",
         "something",

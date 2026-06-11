@@ -181,6 +181,57 @@ def test_trend_pattern_still_fires_on_real_concept():
     assert trig == ("trend", "preppy")
 
 
+# 2026-06: stopword guard. Live bug (harness): the trend-phrase lifecycle pattern
+# captured the intensifier adverb immediately before the phrase —
+# "is totally played out" → entity="totally" → wasted Tavily call. Adverbs/hedges
+# must never be captured as the entity. Caught post-extraction by
+# _looks_like_common_english_phrase (the words now live in _COMMON_ENGLISH_STOP).
+# These phrases carry no real concept, so the only possible capture is the adverb
+# → the fix must produce no trigger at all.
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "that trend is totally played out",  # brand-free: only the stopword fix can pass this
+        "is totally played out",
+        "is really over",
+        "is so dead",
+        "is just played out",
+    ],
+)
+def test_trend_patterns_reject_stopword_adverb_entities(transcript):
+    assert detect_enrichment_trigger(transcript) is None, (
+        f"stopword guard let {transcript!r} through — would waste a Tavily call on an adverb"
+    )
+
+
+def test_trend_phrase_stopword_guard_on_reported_carhartt_phrase():
+    # Reported harness phrase. Pre-fix this returned ('trend', 'totally'): the
+    # trend-phrase branch resolves BEFORE the brand/curated path, so carhartt's
+    # curated status does NOT short-circuit it. Post-fix "totally" is stopworded →
+    # falls through → brand branch → carhartt curated → None.
+    trig = detect_enrichment_trigger("carhartt wip is totally played out")
+    assert trig is None or trig[1].lower() != "totally", f"expected no 'totally' entity, got {trig!r}"
+
+
+def test_still_stopword_does_not_break_keyword_or_curated_trends():
+    # Regression guard: adding "still" to _COMMON_ENGLISH_STOP must not affect
+    # paths that resolve before the trend-phrase branch (keyword loop / curated
+    # bypass), since the entity is captured before "still" in the lifecycle regex.
+    assert detect_enrichment_trigger("is barbiecore still a thing") == ("trend", "barbiecore")
+    assert detect_enrichment_trigger("is gorpcore still a thing") is None  # curated bypass
+
+
+# _COMMON_ENGLISH_STOP is shared, so the same extension hardens the brand/fallback
+# branch too — not just the trend-phrase path. Verified by a main-vs-HEAD diff:
+# pre-fix these captured a brand entity ('brand','totally') / ('brand','seriously')
+# and fired a wasted Tavily search; post-fix they go silent.
+@pytest.mark.parametrize("transcript", ["what about totally", "tell me about seriously"])
+def test_fallback_branch_rejects_adverb_entities(transcript):
+    assert detect_enrichment_trigger(transcript) is None, (
+        f"adverb {transcript!r} leaked through the brand/fallback branch — wasted Tavily call"
+    )
+
+
 # Fix 11 brand-strong shopping signal — "should i get/buy/cop X" should capture
 # the brand+model the user is asking about, so the regex doesn't fall through
 # to the trend pattern that used to capture "that" from the rhetorical follow-up.
