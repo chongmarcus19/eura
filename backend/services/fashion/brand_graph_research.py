@@ -158,8 +158,13 @@ _GROUND_REFINE_PROMPT = (
     "tier, url, categories to match what the sources say; keep the JSON shape.\n\n"
     "Current record: {candidate}\n\n"
     "Editorial sources:\n{content}\n\n"
-    "Return ONLY the corrected JSON object. Use only the controlled vocab. Do NOT "
-    "write eura_take or quality_note."
+    "STRICT constraints (the record is rejected otherwise):\n"
+    "- tier MUST be exactly one of [{tiers}] (or X_to_Y). Do NOT invent tiers like "
+    "'heritage' or 'mid-range' — map to the nearest allowed value.\n"
+    "- price_range MUST be USD in the form '$min-max' (convert if a source quotes "
+    "another currency).\n"
+    "- best_categories MUST come from [{cats}].\n"
+    "Return ONLY the corrected JSON object. Do NOT write eura_take or quality_note."
 )
 
 
@@ -233,11 +238,12 @@ async def enrich_brand(
     (or force_ground), run a Tavily brand search and refine price/tier/url/categories
     against real editorial, attaching footprint metadata (editorial_sources, sources,
     needs_deep_check). High-confidence known brands skip grounding."""
-    from services.fashion.brand_graph_schema import CANONICAL_CATEGORIES, TASTE_DIRECTIONS
+    from services.fashion.brand_graph_schema import BASE_TIERS, CANONICAL_CATEGORIES, TASTE_DIRECTIONS
 
+    cats_str = ", ".join(sorted(CANONICAL_CATEGORIES))
     prompt = _ENRICH_PROMPT.format(
         name=name,
-        cats=", ".join(sorted(CANONICAL_CATEGORIES)),
+        cats=cats_str,
         tastes=", ".join(sorted(TASTE_DIRECTIONS)),
     )
     raw = await (completer or _default_completer)(prompt)
@@ -260,7 +266,10 @@ async def enrich_brand(
 
     if grounding.get("content"):
         refine_prompt = _GROUND_REFINE_PROMPT.format(
-            candidate=json.dumps(candidate), content=grounding["content"][:4000]
+            candidate=json.dumps(candidate),
+            content=grounding["content"][:4000],
+            tiers=", ".join(sorted(BASE_TIERS)),
+            cats=cats_str,
         )
         refined = parse_json_object(await (completer or _default_completer)(refine_prompt), fallback_name=name)
         for k, v in refined.items():
