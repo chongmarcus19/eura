@@ -24,6 +24,7 @@ from services.mart.harness.domains import (
     classify_domain,
     is_affiliate_link,
     is_known_dropship,
+    is_value_brand,
     parse_price,
 )
 from services.mart.harness.engine import (
@@ -346,9 +347,29 @@ def test_is_known_dropship_matches_authored_blocklist():
     assert is_known_dropship("Pomuyoo")
     assert is_known_dropship("Suits Outlets")  # multi-word phrase
     assert is_known_dropship("", "cicinia", "")  # any field
-    # whole-word match: 'rosewe' should not fire on an unrelated substring host.
     assert not is_known_dropship("Drake's", "drakes.com")
     assert not is_known_dropship("")
+    # SHEIN is cheap-but-real, NOT a scam — it must not hit the hard blocklist.
+    assert not is_known_dropship("SHEIN")
+
+
+def test_value_brand_vs_scam_split():
+    assert is_value_brand("SHEIN")
+    assert is_value_brand("", "romwe", "")
+    assert not is_value_brand("Pomuyoo")  # a scam is not "value"
+    assert not is_value_brand("Drake's")  # a real brand is not fast-fashion
+    # domains: SHEIN classifies value (not junk); aliexpress stays junk.
+    assert classify_domain("shein.com") == "value"
+    assert classify_domain("https://us.shein.com/x") == "value"
+    assert classify_domain("aliexpress.com") == "junk"
+
+
+def test_legitimacy_value_scores_between_scam_and_real():
+    shein = _raw("v1", "Linen Button Up Shirt White", "SHEIN", "$12", "SHEIN", "https://shein.com/x")
+    res = grader.grade_legitimacy([Product.from_raw(shein)])
+    row = res.detail["per_product"][0]
+    assert row["score"] == 0.4  # value: above junk (0.1)/scam (0.0), below vouched
+    assert "value" in row["reason"]
 
 
 def test_legitimacy_dropshipper_low_graph_brand_high():

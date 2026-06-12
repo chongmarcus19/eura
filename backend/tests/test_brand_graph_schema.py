@@ -68,6 +68,18 @@ def test_validate_entry_flags_unknown_category_and_bad_tier():
     assert any("vibes" in w for w in res["warnings"])
 
 
+def test_validate_entry_accepts_value_tier():
+    rec = {
+        "brand": "shein",
+        "tier": "value",  # cheap-but-real fast-fashion tier
+        "price_range": "$5-30",
+        "taste_directions": ["casual-default"],
+        "best_categories": ["basics", "tees"],
+        "caveat": "Quality/longevity is low — fine for budget/trip-fill; check reviews.",
+    }
+    assert validate_entry(rec)["errors"] == []
+
+
 def test_validate_entry_accepts_compound_tier():
     rec = {
         "brand": "x",

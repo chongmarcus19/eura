@@ -13,8 +13,10 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
-# Known low-quality marketplaces / dropship aggregators. Loose by design — this
-# is the v1 floor, widened from baseline domain histograms (see runner output).
+# Open marketplace aggregators with high scam-seller risk (item not as pictured,
+# counterfeits, no real returns). Distinct from VALUE_* below: these mix unknown
+# third-party sellers, so provenance is genuinely unsafe. SHEIN deliberately is NOT
+# here — it's branded fast-fashion that ships the real (cheap) thing (see VALUE_*).
 JUNK_DOMAINS: frozenset[str] = frozenset(
     {
         "aliexpress.com",
@@ -22,7 +24,6 @@ JUNK_DOMAINS: frozenset[str] = frozenset(
         "temu.com",
         "dhgate.com",
         "wish.com",
-        "shein.com",
         "lightinthebox.com",
         "banggood.com",
         "joom.com",
@@ -31,29 +32,52 @@ JUNK_DOMAINS: frozenset[str] = frozenset(
     }
 )
 
-# Known dropship / white-label storefronts that masquerade as real brands. These
-# are the ones the LLM taste judge can't catch — it happily scored Pomuyoo and
-# Cicinia 0.9 on style (see harness findings). Distinct from JUNK_DOMAINS (open
-# marketplaces): these present as a single "brand" with stock photos, drop-shipped
-# inventory, and no real returns. Matched by normalized name fragment against a
-# result's source / brand / domain / title, NOT just the host, because SerpAPI
-# often surfaces them as source="Pomuyoo" with a Google Shopping redirect host.
-#
-# Seeded from the wedding-suit baseline run + well-documented dropship aggregators.
-# Authored + conservative by design; grows from baseline source histograms, never
-# from the taste judge. Keep entries lowercase and punctuation-free.
+# Known SCAM storefronts that masquerade as real brands: stock photos, you get
+# something other than pictured, no real returns. The wedding-suit dropship sites
+# the LLM taste judge scored 0.9 (Pomuyoo/Cicinia). NARROW by design — this is the
+# hard-defend list, ONLY genuine scams. Cheap-but-real fast-fashion (SHEIN, etc.)
+# is NOT a scam and lives in VALUE_BRANDS, not here. Matched by normalized name
+# fragment against source / brand / domain / title (SerpAPI surfaces them as
+# source="Pomuyoo" behind a Google Shopping redirect). Lowercase, punctuation-free.
 KNOWN_DROPSHIP: frozenset[str] = frozenset(
     {
         "pomuyoo",
         "cicinia",
         "suits outlets",
         "suitsoutlets",
-        "milanoo",
+    }
+)
+
+# Cheap-but-real "value" / fast-fashion brands: low quality + low ethics, but they
+# ship the actual (if flimsy) item, so they're NOT scams. Eura SHOULD know them and
+# may recommend them — ONLY when the user signals budget / fast-fashion preference /
+# low-stakes function — with an honest caveat (see brand_graph_research caveat text),
+# never as a taste vouch. Formerly mis-listed as dropship/junk; reclassified per the
+# 2026-06-11 brand-safety policy. Matched like the scam list (name fragment).
+VALUE_BRANDS: frozenset[str] = frozenset(
+    {
+        "shein",
+        "romwe",
+        "zaful",
+        "cider",
         "dresslily",
-        "ericdress",
         "rosewe",
         "rotita",
         "newchic",
+        "milanoo",
+        "ericdress",
+        "yesstyle",
+    }
+)
+
+# Value-brand hosts (so a product URL host also classifies as value, not junk).
+VALUE_DOMAINS: frozenset[str] = frozenset(
+    {
+        "shein.com",
+        "romwe.com",
+        "zaful.com",
+        "shopcider.com",
+        "yesstyle.com",
     }
 )
 
@@ -117,10 +141,11 @@ def domain_of(url: str) -> str:
 
 
 def classify_domain(domain_or_url: str) -> str:
-    """Classify a result's source as 'junk', 'marketplace', or 'ok'.
+    """Classify a result's source as 'junk', 'value', 'marketplace', or 'ok'.
 
-    'ok' here means "not on a known-bad/mixed list" — NOT "vetted retailer."
-    Tightening this into an allowlist is a later, baseline-informed decision.
+    'value' = cheap-but-real fast-fashion (SHEIN etc.): real goods, low quality —
+    knowable + recommendable with a caveat, NOT junk. 'ok' means "not on a
+    known-bad/mixed list" — NOT "vetted retailer."
     """
     host = domain_of(domain_or_url) or (domain_or_url or "").lower().strip()
     if not host:
@@ -131,6 +156,8 @@ def classify_domain(domain_or_url: str) -> str:
         candidate = ".".join(parts[i:])
         if candidate in JUNK_DOMAINS:
             return "junk"
+        if candidate in VALUE_DOMAINS:
+            return "value"
         if candidate in MARKETPLACE_DOMAINS:
             return "marketplace"
     return "ok"
@@ -144,26 +171,34 @@ def _alnum_phrase(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
 
 
-def is_known_dropship(*fields: str) -> bool:
-    """True if any provided field (source / brand / domain / title) contains a
-    KNOWN_DROPSHIP name fragment. Deterministic and independent of the taste judge.
-
-    Single-token entries ('pomuyoo') match on a whole-word basis to avoid
-    accidental substring hits; multi-word entries ('suits outlets') match as a
-    contiguous phrase.
-    """
+def _matches_name_set(fields: tuple[str, ...], names: frozenset[str]) -> bool:
+    """True if any field (source/brand/domain/title) contains a name from `names`.
+    Single-token entries match whole-word (avoid accidental substrings); multi-word
+    entries match as a contiguous phrase."""
     for raw in fields:
         phrase = _alnum_phrase(raw)
         if not phrase:
             continue
         tokens = set(phrase.split())
-        for bad in KNOWN_DROPSHIP:
-            if " " in bad:
-                if bad in phrase:
+        for name in names:
+            if " " in name:
+                if name in phrase:
                     return True
-            elif bad in tokens:
+            elif name in tokens:
                 return True
     return False
+
+
+def is_known_dropship(*fields: str) -> bool:
+    """True if any field names a KNOWN_DROPSHIP scam. Deterministic; the one hard
+    legitimacy override (independent of the taste judge / LLM)."""
+    return _matches_name_set(fields, KNOWN_DROPSHIP)
+
+
+def is_value_brand(*fields: str) -> bool:
+    """True if any field names a cheap-but-real VALUE / fast-fashion brand (SHEIN
+    etc.). Real goods, low quality — recommendable with a caveat, never a scam."""
+    return _matches_name_set(fields, VALUE_BRANDS)
 
 
 def is_affiliate_link(url: str) -> bool:

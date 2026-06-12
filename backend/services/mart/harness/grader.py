@@ -35,6 +35,7 @@ from services.mart.harness.domains import (
     domain_of,
     is_affiliate_link,
     is_known_dropship,
+    is_value_brand,
     normalize_tokens,
 )
 from services.mart.harness.engine import Product
@@ -266,18 +267,21 @@ def grade_allowlist(products: list[Product]) -> AxisResult:
 #   0.80  own-domain retailer, off-graph    — brand sells on its own site (Filson)
 #   0.50  unrecognized retailer             — neutral, neither flagged nor vouched
 #   0.45  mixed-provenance marketplace      — amazon/ebay/etsy, uncertain seller
-#   0.10  junk marketplace                  — aliexpress/temu/...
-#   0.00  authored known-dropship blocklist — Pomuyoo/Cicinia/Suits Outlets/...
+#   0.40  value / fast-fashion (caveated)   — SHEIN etc.: real cheap goods, not junk
+#   0.10  junk marketplace                  — aliexpress/temu/... (scam-seller risk)
+#   0.00  authored known-scam blocklist     — Pomuyoo/Cicinia/Suits Outlets/...
 #
-# The "returns/policy page present" heuristic from the design is intentionally
-# omitted here: it needs a page fetch, and the deterministic axes stay offline
-# (link_validity is the only network-opt-in axis). It can ride that path later.
+# scam (0.00) vs value (0.40) is the key split: a scam ships garbage not-as-pictured;
+# value ships the real (cheap) item, so it's recommendable WITH a caveat, never
+# blocked. The "returns/policy page present" heuristic from the design is omitted
+# here (needs a fetch; deterministic axes stay offline). It can ride link_validity.
 # ---------------------------------------------------------------------------
 
 _LEGIT_GRAPH_BRAND = 1.0
 _LEGIT_OWN_DOMAIN = 0.8
 _LEGIT_NEUTRAL = 0.5
 _LEGIT_MARKETPLACE = 0.45
+_LEGIT_VALUE = 0.4
 _LEGIT_JUNK = 0.1
 _LEGIT_DROPSHIP = 0.0
 
@@ -293,15 +297,18 @@ def _brand_token_in_host(brand: str, host: str) -> bool:
 
 def _legitimacy_for(p: Product, graph: Any) -> tuple[float, str]:
     host = domain_of(p.product_url) or (p.source or "")
-    # 1. Authored known-dropship blocklist — strongest negative, LLM-independent.
+    # 1. Authored known-SCAM blocklist — strongest negative, LLM-independent.
     if is_known_dropship(p.source, p.brand, host, p.title):
-        return _LEGIT_DROPSHIP, "known dropshipper (authored blocklist)"
+        return _LEGIT_DROPSHIP, "known scam storefront (authored blocklist)"
     # 2. Junk marketplace (source first, then product URL host).
     verdict = classify_domain(p.source)
     if verdict == "ok":
         verdict = classify_domain(p.product_url)
     if verdict == "junk":
-        return _LEGIT_JUNK, "junk marketplace"
+        return _LEGIT_JUNK, "junk marketplace (scam-seller risk)"
+    # 2b. Cheap-but-real value / fast-fashion — real goods, recommendable w/ caveat.
+    if verdict == "value" or is_value_brand(p.source, p.brand, host, p.title):
+        return _LEGIT_VALUE, "value / fast-fashion (real but cheap — caveat)"
     # 3. On the curated brand graph — Eura's vouch (strongest positive).
     if graph is not None:
         rec = graph.get_brand(p.brand) if p.brand else None

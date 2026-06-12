@@ -52,8 +52,11 @@ TASTE_DIRECTIONS: frozenset[str] = frozenset(
 )
 
 # Base price tiers. Compound "X_to_Y" ranges (entry_to_premium) are accepted by
-# splitting on "_to_" and validating each half.
-BASE_TIERS: frozenset[str] = frozenset({"entry", "entry_plus", "accessible", "premium", "luxury"})
+# splitting on "_to_" and validating each half. `value` = cheap-but-real
+# fast-fashion (SHEIN tier): real goods, low quality/ethics, carries a `caveat` and
+# is only surfaced when the user signals budget/preference/function (2026-06-11
+# brand-safety policy) — never a taste vouch.
+BASE_TIERS: frozenset[str] = frozenset({"value", "entry", "entry_plus", "accessible", "premium", "luxury"})
 
 # The canonical garment taxonomy brand_gate matches a need against. Deliberately
 # coarse — one shelf per token — because the gate's job is "is this brand good at
