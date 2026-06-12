@@ -261,6 +261,51 @@ def test_brand_gate_requeries_uncovered_category_no_offcategory_brands():
     assert "suit" in fn.calls[0]["query"].lower()  # query tightened on the garment
 
 
+def test_brand_gate_filtered_registered():
+    assert "brand_gate_filtered" in ENGINE_CONFIGS
+    cfg = resolve_config("brand_gate_filtered")
+    assert cfg.brand_gate is True and cfg.constraint_filter is True
+
+
+def test_constraint_filter_drops_over_budget():
+    spec = ProductSpec(spec_id="cf", query="x", constraints={"budget_max": 150, "currency": "USD"})
+    items = [
+        _raw("a", "Item A", "BrA", "$100.00", "a.com", "https://a.com"),
+        _raw("b", "Item B", "BrB", "$120.00", "b.com", "https://b.com"),
+        _raw("c", "Item C", "BrC", "$140.00", "c.com", "https://c.com"),
+        DM_BLACK,  # $170 — over budget
+        OVER_BUDGET,  # $320 — over budget
+    ]
+    out = run_spec_through_engine(spec, {"name": "cf", "constraint_filter": True}, _fake_search(items))
+    assert len(out) == 3  # the two over-budget items are dropped
+    assert all(p.price_amount <= 150 for p in out)
+
+
+def test_constraint_filter_floor_keeps_cheapest_when_all_over():
+    spec = ProductSpec(spec_id="cf2", query="x", constraints={"budget_max": 50, "currency": "USD"})
+    items = [
+        _raw("a", "Item A", "BrA", "$100.00", "a.com", "https://a.com"),
+        _raw("b", "Item B", "BrB", "$120.00", "b.com", "https://b.com"),
+        DM_BLACK,  # $170
+        OVER_BUDGET,  # $320
+    ]
+    counters: dict = {}
+    out = run_spec_through_engine(
+        spec, {"name": "cf", "constraint_filter": True}, _fake_search(items), counters=counters
+    )
+    # Nothing is in budget -> floor backfills the 3 cheapest rather than an empty feed.
+    assert len(out) == 3
+    assert max(p.price_amount for p in out) == 170.0  # the $320 is dropped, $100/120/170 kept
+    assert counters["constraint_filter"]["dropped"] == 1
+
+
+def test_constraint_filter_off_by_default_for_raw():
+    spec = ProductSpec(spec_id="cf3", query="x", constraints={"budget_max": 150, "currency": "USD"})
+    items = [_raw("a", "Item A", "BrA", "$100.00", "a.com", "https://a.com"), DM_BLACK, OVER_BUDGET]
+    out = run_spec_through_engine(spec, "raw_serpapi", _fake_search(items))
+    assert len(out) == 3  # raw_serpapi unchanged — over-budget items still present
+
+
 def test_brand_gate_compare_runs_and_emits_legitimacy_delta():
     fn = _fake_search([DM_BLACK, JUNK, DM_CHERRY])
     cmp = asyncio.run(

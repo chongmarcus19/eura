@@ -21,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from services.mart.harness.domains import domain_of, parse_price
+from services.mart.harness.domains import domain_of, normalize_tokens, parse_price
 
 # A search function: (query, brands, max_results, start) -> list[raw product dict].
 # Defaults to the real SearchService; tests inject a fake.
@@ -89,7 +89,8 @@ class EngineConfig:
 
     name: str
     max_results: int = 10
-    brand_gate: bool = False  # Phase 3 / W1.1 — constrain query to brand-graph slugs
+    brand_gate: bool = False  # W1.1 — bias the query to selected brand-graph slugs
+    constraint_filter: bool = False  # W1.1b — post-fetch drop of over-budget/off-color items
     rerank: bool = False  # Phase 3 / W1.2 — taste-rerank pass
     affiliate_wrap: bool = False  # Phase 3 / W1.3 — Skimlinks/Sovrn wrapping
 
@@ -98,6 +99,7 @@ class EngineConfig:
             "name": self.name,
             "max_results": self.max_results,
             "brand_gate": self.brand_gate,
+            "constraint_filter": self.constraint_filter,
             "rerank": self.rerank,
             "affiliate_wrap": self.affiliate_wrap,
         }
@@ -105,11 +107,13 @@ class EngineConfig:
 
 # Named configs the MCP / runner can select by string. raw_serpapi is the Phase 1
 # baseline and stays the default. brand_gate is the W1.1 selection ranker (vouched
-# intent only; open intent bypasses to identical raw behavior). rerank/affiliate_wrap
-# remain Phase 3 and guarded.
+# intent only; open intent bypasses to identical raw behavior). brand_gate_filtered
+# adds the post-fetch constraint pass (W1.1b) so the A/B can isolate its lift.
+# rerank/affiliate_wrap remain Phase 3 and guarded.
 ENGINE_CONFIGS: dict[str, EngineConfig] = {
     "raw_serpapi": EngineConfig(name="raw_serpapi"),
     "brand_gate": EngineConfig(name="brand_gate", brand_gate=True),
+    "brand_gate_filtered": EngineConfig(name="brand_gate_filtered", brand_gate=True, constraint_filter=True),
 }
 
 
@@ -123,7 +127,7 @@ def resolve_config(config: str | EngineConfig | dict[str, Any]) -> EngineConfig:
         return ENGINE_CONFIGS[config]
     if isinstance(config, dict):
         name = config.get("name", "custom")
-        known = {"name", "max_results", "brand_gate", "rerank", "affiliate_wrap"}
+        known = {"name", "max_results", "brand_gate", "constraint_filter", "rerank", "affiliate_wrap"}
         unknown = set(config) - known
         if unknown:
             raise ValueError(f"Unknown EngineConfig fields: {sorted(unknown)}")
@@ -163,6 +167,40 @@ def _build_query(
     return query, brands
 
 
+def _violates_constraints(p: Product, constraints: dict[str, Any]) -> bool:
+    """True if a product fails a checkable hard constraint (color / budget). Mirrors
+    grader._check_constraints so the filter moves the constraint axis: 'unknown'
+    (missing price, or a currency mismatch that makes the comparison meaningless)
+    is NOT a violation — only a real over-budget or wrong-color item is."""
+    color = constraints.get("color")
+    if color and normalize_tokens(color) not in normalize_tokens(p.title):
+        return True
+    budget = constraints.get("budget_max")
+    if budget is not None and p.price_amount is not None:
+        spec_cur = (constraints.get("currency") or "").upper() or None
+        currency_mismatch = bool(spec_cur and p.price_currency and spec_cur != p.price_currency.upper())
+        if not currency_mismatch and p.price_amount > float(budget):
+            return True
+    return False
+
+
+def _apply_constraint_filter(products: list[Product], spec: Any, *, min_results: int = 3) -> list[Product]:
+    """Post-fetch pass (W1.1b): the gate biases toward a BRAND but the items it
+    returns can be over the user's stated budget (it filtered on the brand's ENTRY
+    price, not the item's). Drop the over-budget / off-color items so a stated budget
+    is a hard line — but never to an empty feed: if too few in-budget items remain,
+    backfill with the CHEAPEST violations so the user still sees the closest pick."""
+    constraints = spec.constraints or {}
+    if not any(constraints.get(k) is not None for k in ("color", "budget_max")):
+        return products  # nothing checkable to filter on
+    ok = [p for p in products if not _violates_constraints(p, constraints)]
+    if len(ok) >= min_results:
+        return ok
+    bad = [p for p in products if _violates_constraints(p, constraints)]
+    bad.sort(key=lambda p: p.price_amount if p.price_amount is not None else float("inf"))
+    return ok + bad[: max(0, min_results - len(ok))]
+
+
 def run_spec_through_engine(
     spec: Any,
     config: str | EngineConfig | dict[str, Any],
@@ -186,6 +224,15 @@ def run_spec_through_engine(
         counters["search_calls"] = counters.get("search_calls", 0) + 1
 
     products = [Product.from_raw(r) for r in raw if isinstance(r, dict)]
+    if cfg.constraint_filter:
+        before = len(products)
+        products = _apply_constraint_filter(products, spec)
+        if counters is not None:
+            counters["constraint_filter"] = {
+                "before": before,
+                "after": len(products),
+                "dropped": before - len(products),
+            }
     # Phase 3 post-stages (rerank, affiliate_wrap) slot in here.
     return products
 
