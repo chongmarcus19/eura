@@ -61,6 +61,7 @@ _GRAPH_FIELD_ORDER: tuple[str, ...] = (
     "skip_categories",
     "adjacencies",
     "sub_lines",
+    "caveat",
     "url",
     "confidence",
     "source_why",

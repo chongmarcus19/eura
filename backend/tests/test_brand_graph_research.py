@@ -61,16 +61,27 @@ _GOOD_JUDGMENT = {
 }
 
 
-def _smart_completer(*, batch=None, enrich=None, judgment=None):
-    """Routes by prompt: judge prompts -> judgment, enrich prompts -> a candidate,
-    generation prompts -> a batch array. Lets one fake serve a full pipeline."""
+def _smart_completer(*, batch=None, enrich=None, judgment=None, refine=None):
+    """Routes by prompt: judge -> judgment, refine -> corrected record, enrich ->
+    candidate, generation -> batch array. Lets one fake serve a full pipeline."""
 
     async def _fn(prompt: str) -> str:
         if '"is_real"' in prompt:
             return json.dumps(judgment if judgment is not None else _GOOD_JUDGMENT)
+        if "Correct this brand record" in prompt:
+            return json.dumps(refine if refine is not None else {})
         if "cataloguing a menswear brand" in prompt:
             return json.dumps(enrich if enrich is not None else {})
         return json.dumps(batch if batch is not None else [])
+
+    return _fn
+
+
+def _searcher_returning(*results):
+    """Fake Tavily searcher (sync). Pass dicts with url/content; none -> 0 sources."""
+
+    def _fn(name):
+        return {"success": True, "results": list(results)}
 
     return _fn
 
@@ -179,3 +190,69 @@ def test_vetting_log_roundtrip(tmp_path):
 def test_record_decision_rejects_bad_verdict(tmp_path):
     out = record_decision("drakes", "maybe", path=tmp_path / "v.jsonl")
     assert "error" in out
+
+
+# --- value tier + grounding -----------------------------------------------------
+
+
+def test_judge_brand_value_tier_real_but_not_vouch():
+    shein = {"brand": "shein", "full_name": "SHEIN", "url": "https://shein.com", "tier": "value"}
+    # Even if the model gushed, value rules apply: real, caveated, not a vouch.
+    j = asyncio.run(judge_brand(shein, completer=_smart_completer(judgment={**_GOOD_JUDGMENT})))
+    assert j["is_real"] is True  # it's real (ships the cheap thing)
+    assert j["worth_adding"] is False  # but never a taste vouch
+    assert j["recommendation"] == "watch"
+    assert j["value_tier"] is True
+    assert j["caveat"]  # carries the honest preface
+    assert j["dropship_flag"] is False  # value != scam
+
+
+def test_judge_brand_scam_still_beats_value_and_model():
+    pomuyoo = {"brand": "pomuyoo", "full_name": "Pomuyoo", "url": "https://pomuyoo.com"}
+    j = asyncio.run(judge_brand(pomuyoo, completer=_smart_completer(judgment={**_GOOD_JUDGMENT})))
+    assert j["is_real"] is False and j["recommendation"] == "reject"
+    assert j["dropship_flag"] is True
+    assert j["value_tier"] is False
+
+
+def test_enrich_skips_grounding_when_confident():
+    called = {"n": 0}
+
+    def _searcher(name):
+        called["n"] += 1
+        return {"results": []}
+
+    completer = _smart_completer(enrich={**_DRAKES, "confidence": "high"})
+    out = asyncio.run(enrich_brand("Drake's", completer=completer, searcher=_searcher))
+    assert called["n"] == 0  # high confidence -> no Tavily call
+    assert "editorial_sources" not in out
+
+
+def test_enrich_grounds_low_confidence_and_refines():
+    low = {**_DRAKES, "confidence": "low", "price_range": "$0-0"}
+    completer = _smart_completer(enrich=low, refine={"price_range": "$150-400", "confidence": "medium"})
+    searcher = _searcher_returning(
+        {"url": "https://permanentstyle.com/drakes", "content": "Drake's is a premium London maker..."}
+    )
+    out = asyncio.run(enrich_brand("Drake's", completer=completer, searcher=searcher))
+    assert out["editorial_sources"] == 1
+    assert out["sources"] == ["https://permanentstyle.com/drakes"]
+    assert out["price_range"] == "$150-400"  # refined from the source, not the guess
+    assert out.get("needs_deep_check") is not True
+
+
+def test_enrich_zero_footprint_flags_deep_check():
+    low = {**_DRAKES, "full_name": "Obscuro Label", "brand": "obscuro_label", "confidence": "low"}
+    completer = _smart_completer(enrich=low)
+    out = asyncio.run(enrich_brand("Obscuro Label", completer=completer, searcher=_searcher_returning()))
+    assert out["editorial_sources"] == 0
+    assert out["needs_deep_check"] is True  # 0 sources -> escalate to Kimi (reported)
+
+
+def test_footprint_reported_not_punitive_in_judgment():
+    # editorial_sources=0 must NOT auto-flip is_real; it's surfaced for the human.
+    cand = {"brand": "obscuro_label", "full_name": "Obscuro Label", "editorial_sources": 0, "needs_deep_check": True}
+    j = asyncio.run(judge_brand(cand, completer=_smart_completer(judgment={**_GOOD_JUDGMENT, "is_real": True})))
+    assert j["editorial_sources"] == 0
+    assert j["needs_deep_check"] is True
+    assert j["is_real"] is True  # footprint reported, not punitive

@@ -19,8 +19,10 @@ vetting log is a SEPARATE training-data file (candidate -> human decision).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import os
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -31,14 +33,24 @@ from services.fashion.brand_graph_intake import (
     build_generation_prompt,
     review_batch,
 )
-from services.mart.harness.domains import is_known_dropship
+from services.mart.harness.domains import is_known_dropship, is_value_brand
 
 logger = logging.getLogger(__name__)
 
 # An async completer: prompt -> raw model text. Default uses Eura's routed model.
 Completer = Callable[[str], Awaitable[str]]
+# A sync searcher: brand name -> Tavily-shaped result dict. Default uses Tavily.
+Searcher = Callable[[str], dict]
 
 _RESEARCH_TASK = "research_extraction"  # gpt-4o-mini via model_router
+
+# Honest preface for value / fast-fashion brands — "advise once, then concede".
+# Surfaced by the judgment; the coaching/Mart layer decides WHEN to show it (only
+# on a budget / fast-fashion-preference / low-stakes-function signal).
+VALUE_CAVEAT = (
+    "Cheap and convenient, but quality and longevity will be lower — fine if budget's "
+    "tight or you specifically want fast fashion. Check the listing reviews first."
+)
 
 _ENRICH_PROMPT = (
     "You are cataloguing a menswear brand for a curated style graph.\n"
@@ -133,8 +145,79 @@ async def generate_candidates(
     return parse_json_array(raw)
 
 
-async def enrich_brand(name: str, *, completer: Completer | None = None) -> dict[str, Any]:
-    """Turn a bare brand NAME into a full schema candidate via Eura's model."""
+# --- Web grounding (Tavily) — confidence-gated, reuses the coaching search layer --
+# When Eura's model is unsure about a brand, ground the facts in real editorial
+# instead of trusting model memory (which guesses price/tier and can't see new
+# brands). search_brand is editorial-allowlisted, so a real brand returns sources
+# and an obscure/scam one returns 0 — that footprint is REPORTED, not punitive
+# (per policy: 0 sources == "obscure", not "fake"; it escalates to a Kimi deep
+# check, it doesn't auto-lower is_real).
+
+_GROUND_REFINE_PROMPT = (
+    "Correct this brand record using the editorial sources below — fix price_range, "
+    "tier, url, categories to match what the sources say; keep the JSON shape.\n\n"
+    "Current record: {candidate}\n\n"
+    "Editorial sources:\n{content}\n\n"
+    "Return ONLY the corrected JSON object. Use only the controlled vocab. Do NOT "
+    "write eura_take or quality_note."
+)
+
+
+def _default_searcher(name: str) -> dict:
+    """Tavily brand search via the existing coaching search layer. Best-effort —
+    returns an empty result on any failure (treated as 0 footprint)."""
+    try:
+        from services.fashion.tavily_search import TavilyFashionSearch
+
+        return TavilyFashionSearch(api_key=os.getenv("TAVILY_API_KEY")).search_brand(name)
+    except Exception as e:  # missing key / network / import — degrade to no footprint
+        logger.warning(f"brand grounding: Tavily unavailable for {name!r}: {e}")
+        return {"success": False, "results": []}
+
+
+def _should_ground(candidate: dict[str, Any], force_ground: bool) -> bool:
+    """Gate: ground only when Eura is unsure (low/blank confidence) or forced. Known
+    high-confidence brands skip it to save Tavily credits."""
+    if force_ground:
+        return True
+    return str(candidate.get("confidence", "")).strip().lower() in ("", "low")
+
+
+async def _ground(name: str, searcher: Searcher | None) -> dict[str, Any]:
+    """Run the Tavily brand search (off the event loop) and summarize the footprint."""
+    fn = searcher or _default_searcher
+    try:
+        res = await asyncio.to_thread(fn, name)
+    except Exception as e:
+        return {"editorial_sources": 0, "sources": [], "content": "", "needs_deep_check": True, "ground_error": str(e)}
+    results = res.get("results", []) if isinstance(res, dict) else []
+    urls = [r.get("url", "") for r in results if isinstance(r, dict) and r.get("url")]
+    content = "\n\n".join(
+        ((r.get("content") or r.get("raw_content") or "")[:1500]) for r in results[:3] if isinstance(r, dict)
+    )
+    return {
+        "editorial_sources": len(results),
+        "sources": urls,
+        "content": content,
+        # Tavily editorial is allowlisted -> 0 sources means "obscure" (escalate to
+        # Kimi deep-check), NOT proof of "fake". Reported, never auto-penalized.
+        "needs_deep_check": len(results) == 0,
+    }
+
+
+async def enrich_brand(
+    name: str,
+    *,
+    completer: Completer | None = None,
+    searcher: Searcher | None = None,
+    force_ground: bool = False,
+) -> dict[str, Any]:
+    """Turn a bare brand NAME into a full schema candidate via Eura's model.
+
+    Confidence-gated grounding: if the first-pass enrichment is low/blank confidence
+    (or force_ground), run a Tavily brand search and refine price/tier/url/categories
+    against real editorial, attaching footprint metadata (editorial_sources, sources,
+    needs_deep_check). High-confidence known brands skip grounding."""
     from services.fashion.brand_graph_schema import CANONICAL_CATEGORIES, TASTE_DIRECTIONS
 
     prompt = _ENRICH_PROMPT.format(
@@ -143,7 +226,27 @@ async def enrich_brand(name: str, *, completer: Completer | None = None) -> dict
         tastes=", ".join(sorted(TASTE_DIRECTIONS)),
     )
     raw = await (completer or _default_completer)(prompt)
-    return parse_json_object(raw, fallback_name=name)
+    candidate = parse_json_object(raw, fallback_name=name)
+
+    if not _should_ground(candidate, force_ground):
+        return candidate
+
+    grounding = await _ground(name, searcher)
+    candidate["editorial_sources"] = grounding["editorial_sources"]
+    candidate["sources"] = grounding["sources"]
+    candidate["grounded"] = True
+    if grounding.get("needs_deep_check"):
+        candidate["needs_deep_check"] = True  # Tavily found nothing -> Kimi escalation
+
+    if grounding.get("content"):
+        refine_prompt = _GROUND_REFINE_PROMPT.format(
+            candidate=json.dumps(candidate), content=grounding["content"][:4000]
+        )
+        refined = parse_json_object(await (completer or _default_completer)(refine_prompt), fallback_name=name)
+        for k, v in refined.items():
+            if v not in (None, "", []):  # let sourced fields overwrite guesses
+                candidate[k] = v
+    return candidate
 
 
 # --- Judgment stage — the genuinely "Eura" part of vetting ----------------------
@@ -208,26 +311,56 @@ def _normalize_judgment(j: dict[str, Any]) -> dict[str, Any]:
 
 async def judge_brand(candidate: dict[str, Any], *, completer: Completer | None = None) -> dict[str, Any]:
     """Eura's quality judgment on one candidate: is_real, worth_adding, a hedged
-    take, and a recommendation (add/watch/reject). A deterministic known-dropship
-    hit overrides the LLM to is_real=False / reject, independent of taste."""
+    take, recommendation (add/watch/reject), plus value-tier + caveat and the
+    grounding footprint. Two deterministic overrides beat the LLM: a known-SCAM hit
+    -> reject; a known value/fast-fashion brand -> real-but-caveated (never a vouch).
+    Editorial footprint is REPORTED, not punitive."""
     name = candidate.get("full_name") or candidate.get("brand") or ""
+    brand = candidate.get("brand", "")
+    url = candidate.get("url", "")
     prompt = _JUDGE_PROMPT.format(name=name, summary=_candidate_summary(candidate))
     raw = await (completer or _default_completer)(prompt)
     judgment = _normalize_judgment(parse_json_object(raw))
 
-    # Deterministic guard — the authored dropship blocklist beats the model.
-    if is_known_dropship(name, candidate.get("brand", ""), candidate.get("url", ""), candidate.get("source_why", "")):
+    # Footprint passthrough — reported, never auto-penalizing is_real.
+    if "editorial_sources" in candidate:
+        judgment["editorial_sources"] = candidate["editorial_sources"]
+    if candidate.get("needs_deep_check"):
+        judgment["needs_deep_check"] = True  # Tavily=0 -> escalate to a Kimi deep check
+
+    # Override 1 — authored known-SCAM blocklist beats the model (hard).
+    if is_known_dropship(name, brand, url, candidate.get("source_why", "")):
         judgment.update(
             {
                 "is_real": False,
                 "worth_adding": False,
                 "recommendation": "reject",
-                "legitimacy_note": "on the authored known-dropship blocklist (deterministic, overrides the model)",
+                "legitimacy_note": "on the authored known-scam blocklist (deterministic, overrides the model)",
                 "dropship_flag": True,
+                "value_tier": False,
+                "caveat": "",
+            }
+        )
+        return judgment
+    judgment["dropship_flag"] = False
+
+    # Override 2 — cheap-but-real value / fast-fashion: real, but never a taste vouch.
+    # Eura should KNOW it (is_real True) and may recommend it WITH a caveat, only on a
+    # budget/preference/function signal — so worth_adding stays False, rec -> watch.
+    if is_value_brand(name, brand, url):
+        judgment.update(
+            {
+                "is_real": True,
+                "worth_adding": False,
+                "recommendation": "watch",
+                "legitimacy_note": "cheap-but-real fast-fashion (value tier) — real goods, not a scam",
+                "value_tier": True,
+                "caveat": VALUE_CAVEAT,
             }
         )
     else:
-        judgment["dropship_flag"] = False
+        judgment["value_tier"] = False
+        judgment["caveat"] = ""
     return judgment
 
 
@@ -263,15 +396,17 @@ async def vet_brands(
     brands: list[Any],
     *,
     completer: Completer | None = None,
+    searcher: Searcher | None = None,
     graph: Any = None,
     with_judgment: bool = True,
+    force_ground: bool = False,
 ) -> dict[str, Any]:
-    """Vet a list of brand NAMES (Eura enriches each) and/or full candidate dicts,
-    then judge the NEW ones for legitimacy + vouch-worthiness."""
+    """Vet a list of brand NAMES (Eura enriches each, confidence-gated grounding) and/
+    or full candidate dicts, then judge the NEW ones for legitimacy + vouch-worthiness."""
     candidates: list[dict[str, Any]] = []
     for b in brands:
         if isinstance(b, str):
-            candidates.append(await enrich_brand(b, completer=completer))
+            candidates.append(await enrich_brand(b, completer=completer, searcher=searcher, force_ground=force_ground))
         elif isinstance(b, dict):
             candidates.append(b)
     report = review_batch(candidates, graph)
