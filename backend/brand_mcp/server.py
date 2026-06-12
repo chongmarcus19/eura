@@ -40,6 +40,8 @@ load_dotenv(_BACKEND / ".env")
 
 with contextlib.redirect_stdout(sys.stderr):
     from services.fashion.brand_graph_intake import build_generation_prompt, to_staging_record
+    from services.fashion.brand_graph_merge import accept_brand as _accept_brand
+    from services.fashion.brand_graph_merge import merge_staging as _merge_staging
     from services.fashion.brand_graph_research import (
         log_rows,
         propose_and_vet,
@@ -139,6 +141,25 @@ def record_decision(brand: str, decision: str, note: str = "") -> dict[str, Any]
     the labeled (candidate -> decision) set to train an Eura vetting model later.
     This records a decision only — it does NOT add the brand to the graph."""
     return _record_decision(brand, decision, note=note)
+
+
+@mcp.tool()
+def merge_staging(dry_run: bool = True) -> dict[str, Any]:
+    """Move READY staging entries into the curated brand graph (add-only policy: a
+    'watch' staple merges with blank voice; an 'add' vouch needs an authored
+    eura_take). Validates + dedups + strips vetting metadata + backs up the graph.
+    dry_run=True (default) previews without writing — set dry_run=False to commit.
+    This is the ONE tool that writes brand_graph.jsonl; it never invents voice."""
+    return _merge_staging(dry_run=dry_run)
+
+
+@mcp.tool()
+def accept_brand(slug: str, eura_take: str = "", quality_note: str = "") -> dict[str, Any]:
+    """Author the voice on ONE staged brand and merge just it into the graph. Use
+    for the 'add' vouches that need an eura_take (e.g. accept_brand('filson',
+    eura_take='...')). 'watch' staples don't need voice — merge_staging takes them.
+    You author the words; the tool does the validation + file move."""
+    return _accept_brand(slug, eura_take=eura_take, quality_note=quality_note)
 
 
 def main() -> None:
