@@ -306,8 +306,11 @@ _JUDGE_PROMPT = (
     "(a first impression, NOT a final vouch)\n"
     '  "confidence": "high"|"medium"|"low"\n'
     '  "reason": one line justifying the recommendation\n\n'
-    "If you don't recognize the brand, give your best guess and set confidence low. A real "
-    "brand can still be 'watch' or 'reject' if it's generic, off-taste, or redundant."
+    "RECOMMENDATION RULE: 'add' = a distinctive brand worth vouching for; 'watch' = a real, "
+    "recognizable brand Eura should KNOW even if it's generic / not a style statement (Vans, "
+    "Tommy Hilfiger, etc. — known, not vouched); 'reject' = ONLY for not-real / scam. A real "
+    "brand is NEVER rejected for merely being common or un-cool — Eura still needs to know it.\n"
+    "If you don't recognize the brand, give your best guess and set confidence low."
 )
 
 
@@ -350,6 +353,12 @@ async def judge_brand(candidate: dict[str, Any], *, completer: Completer | None 
     prompt = _JUDGE_PROMPT.format(name=name, summary=_candidate_summary(candidate))
     raw = await (completer or _default_completer)(prompt)
     judgment = _normalize_judgment(parse_json_object(raw))
+
+    # A REAL brand is never excluded for being common/un-cool — reject is for
+    # not-real / scam only. A recognizable staple Eura should KNOW becomes 'watch'
+    # (known, not vouched), so mainstream brands aren't dropped from the graph.
+    if judgment["is_real"] and judgment["recommendation"] == "reject":
+        judgment["recommendation"] = "watch"
 
     # Footprint passthrough — reported, never auto-penalizing is_real.
     if "editorial_sources" in candidate:

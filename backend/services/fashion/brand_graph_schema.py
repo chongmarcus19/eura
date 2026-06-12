@@ -81,6 +81,7 @@ CANONICAL_CATEGORIES: frozenset[str] = frozenset(
         "sneakers",
         "boots",
         "dress_shoes",
+        "sandals",
         # formal
         "suits",
         "blazers",
@@ -179,6 +180,11 @@ CATEGORY_ALIASES: dict[str, str] = {
     "derbies": "dress_shoes",
     "oxfords": "dress_shoes",
     "loafers": "dress_shoes",
+    "clogs": "sandals",
+    "slides": "sandals",
+    "flip_flops": "sandals",
+    "footwear": "sneakers",  # bare "footwear" -> the most common shelf
+    "shoes_general": "sneakers",
     # formal
     "suit": "suits",
     "suiting": "suits",

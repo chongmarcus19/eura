@@ -207,6 +207,16 @@ def test_judge_brand_value_tier_real_but_not_vouch():
     assert j["dropship_flag"] is False  # value != scam
 
 
+def test_real_common_brand_never_rejected_becomes_watch():
+    # The model rejects a real, common brand for being generic -> Eura must still
+    # KNOW it: reject is for not-real/scam only, so it downgrades to 'watch'.
+    vans = {"brand": "vans", "full_name": "Vans", "url": "https://www.vans.com"}
+    judged = _smart_completer(judgment={**_GOOD_JUDGMENT, "is_real": True, "recommendation": "reject"})
+    j = asyncio.run(judge_brand(vans, completer=judged))
+    assert j["is_real"] is True
+    assert j["recommendation"] == "watch"  # known, not excluded
+
+
 def test_judge_brand_scam_still_beats_value_and_model():
     pomuyoo = {"brand": "pomuyoo", "full_name": "Pomuyoo", "url": "https://pomuyoo.com"}
     j = asyncio.run(judge_brand(pomuyoo, completer=_smart_completer(judgment={**_GOOD_JUDGMENT})))
