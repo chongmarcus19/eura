@@ -24,6 +24,7 @@ from services.fashion.brand_graph_research import (
     parse_json_object,
     propose_and_vet,
     record_decision,
+    summarize_report,
     vet_brands,
 )
 
@@ -190,6 +191,44 @@ def test_vetting_log_roundtrip(tmp_path):
 def test_record_decision_rejects_bad_verdict(tmp_path):
     out = record_decision("drakes", "maybe", path=tmp_path / "v.jsonl")
     assert "error" in out
+
+
+def test_summarize_report_groups_vouch_known_skipped():
+    report = {
+        "aesthetic": "heritage",
+        "summary": {"total": 3, "new": 2, "dup": 1, "invalid": 0},
+        "rows": [
+            {
+                "status": "NEW",
+                "brand": "filson",
+                "full_name": "Filson",
+                "candidate": {"tier": "premium", "price_range": "$100-400", "editorial_sources": 5},
+                "judgment": {"recommendation": "add", "eura_view": "heritage workwear"},
+            },
+            {
+                "status": "NEW",
+                "brand": "vans",
+                "full_name": "Vans",
+                "candidate": {"tier": "accessible", "price_range": "$50-90"},
+                "judgment": {"recommendation": "watch", "eura_view": "skate staple"},
+            },
+            {
+                "status": "DUP",
+                "brand": "uniqlo",
+                "full_name": "Uniqlo",
+                "dedup": "duplicate",
+                "dedup_detail": "already in graph",
+                "candidate": {},
+                "judgment": {},
+            },
+        ],
+    }
+    md = summarize_report(report)
+    assert "# Brand intake — heritage" in md
+    assert "## Vouch — 1 (need your eura_take)" in md and "Filson" in md
+    assert "## Known — 1 (merge as-is)" in md and "Vans" in md
+    assert "## Skipped — 1" in md and "Uniqlo" in md
+    assert "5 sources" in md and "heritage workwear" in md
 
 
 # --- value tier + grounding -----------------------------------------------------

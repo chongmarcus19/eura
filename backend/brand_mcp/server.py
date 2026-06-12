@@ -41,10 +41,13 @@ load_dotenv(_BACKEND / ".env")
 with contextlib.redirect_stdout(sys.stderr):
     from services.fashion.brand_graph_intake import build_generation_prompt, to_staging_record
     from services.fashion.brand_graph_merge import accept_brand as _accept_brand
+    from services.fashion.brand_graph_merge import list_pending_vouches as _list_pending_vouches
     from services.fashion.brand_graph_merge import merge_staging as _merge_staging
+    from services.fashion.brand_graph_merge import stage_report as _stage_report
     from services.fashion.brand_graph_research import (
         log_rows,
         propose_and_vet,
+        summarize_report,
     )
     from services.fashion.brand_graph_research import (
         record_decision as _record_decision,
@@ -95,21 +98,28 @@ def _present(report: dict[str, Any], *, include_staging: bool) -> dict[str, Any]
 
 
 @mcp.tool()
-async def propose_brands(aesthetic: str, count: int = 20, include_staging: bool = True) -> dict[str, Any]:
+async def propose_brands(aesthetic: str, count: int = 20, stage: bool = True) -> dict[str, Any]:
     """Eura proposes `count` menswear brand candidates for an aesthetic (e.g.
-    'rugged heritage', 'old-money knitwear') and self-vets the batch: each comes
-    back NEW / DUP / INVALID with tier, price, why, and validation reasons.
+    'rugged heritage', 'old-money knitwear'), self-vets the batch (NEW / DUP /
+    INVALID, with add/watch + her hedged view), and returns a markdown SUMMARY DOC.
 
-    NEW rows include a staging_record with BLANK eura_take/quality_note — a human
-    authors the voice and merges. Eura never writes the graph here. The batch is
-    also appended to the vetting log (training-data tap)."""
+    stage=True (default) writes the keepers (NEW + real + add/watch) to the staging
+    buffer, so you can then accept the 'watch' staples (merge_staging) and author
+    the 'add' vouches (list_pending_vouches -> accept_brand). LLM-only here (cheap,
+    no batch web-grounding) — grounding happens when you vet/accept specific brands.
+    Eura never writes the graph; she fills the staging buffer (blank voice)."""
     with contextlib.redirect_stdout(sys.stderr):
         try:
             report = await propose_and_vet(aesthetic, count)
         except (ValueError, NotImplementedError) as e:
             return {"error": f"LLM unavailable ({e}). Use brand_generation_prompt to generate manually."}
         log_rows(report, source=f"propose:{aesthetic}")
-        return _present(report, include_staging=include_staging)
+        staged = _stage_report(report) if stage else {"staged": 0, "brands": []}
+        return {
+            "summary_doc": summarize_report(report),
+            "staged": staged,
+            "next": "merge_staging(dry_run=True) to preview · list_pending_vouches() to author the add vouches",
+        }
 
 
 @mcp.tool()
@@ -151,6 +161,15 @@ def merge_staging(dry_run: bool = True) -> dict[str, Any]:
     dry_run=True (default) previews without writing — set dry_run=False to commit.
     This is the ONE tool that writes brand_graph.jsonl; it never invents voice."""
     return _merge_staging(dry_run=dry_run)
+
+
+@mcp.tool()
+def list_pending_vouches() -> list[dict[str, Any]]:
+    """The 'add' vouches sitting in staging that still need an eura_take, each with
+    its grounded context (price, tier, editorial sources, Eura's hedged view). Walk
+    these one at a time with the user, then call accept_brand for each. The 'watch'
+    staples don't appear here — they merge as-is via merge_staging."""
+    return _list_pending_vouches()
 
 
 @mcp.tool()

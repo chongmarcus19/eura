@@ -156,6 +156,67 @@ def accept_brand(
     return {"ok": False, "brand": slug, "reason": detail, "report": report["counts"]}
 
 
+def stage_report(report: dict[str, Any], *, staging_path: str | Path = _STAGING) -> dict[str, Any]:
+    """Write a vet report's keepers (NEW + is_real + add/watch) to the staging
+    buffer with a `_review` block (sources / eura_view) for fast human triage.
+    Deduped against what's already staged. This is what 'make entries for them'
+    does — candidates land in STAGING, never the graph."""
+    from services.fashion.brand_graph_intake import to_staging_record
+
+    staging_path = Path(staging_path)
+    existing = _read_jsonl(staging_path)
+    seen = {str(r.get("brand", "")).strip().lower() for r in existing}
+    added: list[str] = []
+    for r in report.get("rows", []):
+        if r.get("status") != "NEW":
+            continue
+        j = r.get("judgment") or {}
+        if not (j.get("is_real") and j.get("recommendation") in ("add", "watch")):
+            continue
+        c = r.get("candidate", {})
+        slug = str(c.get("brand", "")).strip().lower()
+        if not slug or slug in seen:
+            continue
+        rec = to_staging_record(c)
+        rec["_review"] = {
+            "recommendation": j.get("recommendation"),
+            "editorial_sources": c.get("editorial_sources"),
+            "sources": (c.get("sources") or [])[:3],
+            "eura_view": j.get("eura_view"),
+            "needs_deep_check": c.get("needs_deep_check", False),
+        }
+        existing.append(rec)
+        seen.add(slug)
+        added.append(slug)
+    if added:
+        _write_jsonl(staging_path, existing)
+    return {"staged": len(added), "brands": added}
+
+
+def list_pending_vouches(*, staging_path: str | Path = _STAGING) -> list[dict[str, Any]]:
+    """The 'add' brands awaiting an eura_take, each with the grounded context
+    (sources + Eura's hedged view) so you author from real info, not blind. Drives
+    the 'Eura asks you each vouch' loop."""
+    out: list[dict[str, Any]] = []
+    for rec in _read_jsonl(Path(staging_path)):
+        if _recommendation(rec) != "add" or str(rec.get("eura_take", "")).strip():
+            continue
+        review = rec.get("_review") or {}
+        out.append(
+            {
+                "brand": rec.get("brand"),
+                "full_name": rec.get("full_name"),
+                "tier": rec.get("tier"),
+                "price_range": rec.get("price_range"),
+                "best_categories": rec.get("best_categories"),
+                "editorial_sources": review.get("editorial_sources"),
+                "sources": review.get("sources", []),
+                "eura_view": review.get("eura_view"),
+            }
+        )
+    return out
+
+
 def main() -> None:
     dry = "--dry-run" in sys.argv
     report = merge_staging(dry_run=dry)

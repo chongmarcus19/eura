@@ -13,7 +13,30 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from services.fashion.brand_graph_merge import accept_brand, merge_staging
+from services.fashion.brand_graph_merge import accept_brand, list_pending_vouches, merge_staging, stage_report
+
+
+def _cand(slug, rec, **over):
+    c = {
+        "brand": slug,
+        "full_name": slug.replace("_", " ").title(),
+        "tier": "premium",
+        "price_range": "$100-400",
+        "taste_directions": ["classic"],
+        "best_categories": ["outerwear"],
+        "editorial_sources": 5,
+        "sources": [f"https://{slug}.com"],
+    }
+    c.update(over)
+    return {
+        "status": "NEW",
+        "brand": slug,
+        "full_name": c["full_name"],
+        "dedup": "new",
+        "errors": [],
+        "candidate": c,
+        "judgment": {"is_real": True, "recommendation": rec, "eura_view": f"{slug} take"},
+    }
 
 
 def _base(slug, rec="watch", **over):
@@ -112,6 +135,54 @@ def test_backup_written_before_graph_change(tmp_path):
     graph.write_text(json.dumps({"brand": "old"}) + "\n", encoding="utf-8")
     merge_staging(staging, graph)
     assert (tmp_path / "g.jsonl.bak").exists()
+
+
+def test_stage_report_writes_keepers_with_review(tmp_path):
+    staging = tmp_path / "s.jsonl"
+    report = {
+        "rows": [
+            _cand("filson", "add"),
+            _cand("vans", "watch"),
+            {
+                "status": "DUP",
+                "brand": "uniqlo",
+                "dedup": "duplicate",
+                "candidate": {"brand": "uniqlo"},
+                "judgment": {},
+            },
+            {
+                "status": "NEW",
+                "brand": "junk",
+                "candidate": {"brand": "junk"},
+                "judgment": {"is_real": False, "recommendation": "reject"},
+            },
+        ]
+    }
+    out = stage_report(report, staging_path=staging)
+    assert out["staged"] == 2 and set(out["brands"]) == {"filson", "vans"}  # DUP + not-real skipped
+    recs = {r["brand"]: r for r in _read(staging)}
+    assert recs["filson"]["eura_take"] == "" and recs["filson"]["_review"]["recommendation"] == "add"
+    assert recs["filson"]["_review"]["sources"] == ["https://filson.com"]
+
+
+def test_stage_report_dedups_against_existing_staging(tmp_path):
+    staging = tmp_path / "s.jsonl"
+    stage_report({"rows": [_cand("filson", "add")]}, staging_path=staging)
+    out = stage_report({"rows": [_cand("filson", "add"), _cand("barbour", "add")]}, staging_path=staging)
+    assert out["brands"] == ["barbour"]  # filson already staged
+    assert len(_read(staging)) == 2
+
+
+def test_list_pending_vouches_only_unauthored_adds(tmp_path):
+    staging = tmp_path / "s.jsonl"
+    stage_report(
+        {"rows": [_cand("filson", "add"), _cand("vans", "watch"), _cand("barbour", "add")]}, staging_path=staging
+    )
+    # author barbour -> it leaves the pending list; vans is 'watch' so never on it.
+    accept_brand("barbour", eura_take="The waxed jacket.", staging_path=staging, graph_path=tmp_path / "g.jsonl")
+    pending = list_pending_vouches(staging_path=staging)
+    assert [p["brand"] for p in pending] == ["filson"]
+    assert pending[0]["eura_view"] == "filson take" and pending[0]["sources"] == ["https://filson.com"]
 
 
 def _read(path):

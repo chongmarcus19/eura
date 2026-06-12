@@ -453,6 +453,44 @@ async def vet_brands(
     return report
 
 
+def summarize_report(report: dict[str, Any]) -> str:
+    """Human-readable markdown summary of a vet report — grouped into vouch (add,
+    needs your take) / known (watch, merge as-is) / skipped, with price, footprint,
+    and Eura's hedged view. The 'summary doc returned to the user'."""
+    s = report.get("summary", {})
+    title = report.get("aesthetic", "batch")
+    lines = [
+        f"# Brand intake — {title}",
+        "",
+        f"{s.get('total', 0)} candidates · {s.get('new', 0)} new · {s.get('dup', 0)} dup · {s.get('invalid', 0)} invalid",
+    ]
+    adds, watches, skipped = [], [], []
+    for r in report.get("rows", []):
+        c = r.get("candidate", {})
+        j = r.get("judgment") or {}
+        name = r.get("full_name") or r.get("brand")
+        if r.get("status") != "NEW":
+            tag = r["status"] + (f" ({r['dedup_detail']})" if r.get("dedup") not in (None, "new") else "")
+            skipped.append(f"- {name} — {tag}")
+            continue
+        line = f"- **{name}** — {c.get('tier', '?')} {c.get('price_range', '?')} · {j.get('recommendation', '?')}"
+        src = c.get("editorial_sources")
+        if src is not None:
+            line += f" · {src} sources"
+        if j.get("needs_deep_check"):
+            line += " · ⚠ needs deep check"
+        if j.get("eura_view"):
+            line += f"\n  - _{j['eura_view']}_"
+        (adds if j.get("recommendation") == "add" else watches).append(line)
+    if adds:
+        lines += ["", f"## Vouch — {len(adds)} (need your eura_take)", *adds]
+    if watches:
+        lines += ["", f"## Known — {len(watches)} (merge as-is)", *watches]
+    if skipped:
+        lines += ["", f"## Skipped — {len(skipped)}", *skipped]
+    return "\n".join(lines)
+
+
 # --- Training-data tap ----------------------------------------------------------
 # Every proposal/vet row and every human decision can be appended to a JSONL, so
 # the accumulated (candidate -> accept/reject) pairs become a labeled set to train
