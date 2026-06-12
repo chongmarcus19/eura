@@ -164,15 +164,23 @@ _GROUND_REFINE_PROMPT = (
 
 
 def _default_searcher(name: str) -> dict:
-    """Tavily brand search via the existing coaching search layer. Best-effort —
-    returns an empty result on any failure (treated as 0 footprint)."""
+    """Tavily brand search via the existing coaching search layer. On failure
+    (no TAVILY_API_KEY, network, import) returns `unavailable` — distinct from a
+    successful search that found nothing, so the caller doesn't mistake "couldn't
+    check" for "no footprint"."""
     try:
         from services.fashion.tavily_search import TavilyFashionSearch
 
         return TavilyFashionSearch(api_key=os.getenv("TAVILY_API_KEY")).search_brand(name)
-    except Exception as e:  # missing key / network / import — degrade to no footprint
+    except Exception as e:  # missing key / network / import
         logger.warning(f"brand grounding: Tavily unavailable for {name!r}: {e}")
-        return {"success": False, "results": []}
+        return {"success": False, "results": [], "unavailable": True}
+
+
+def _ground_unavailable(res: dict) -> bool:
+    """True if the search did not actually run (no key / error) — as opposed to
+    running and returning zero results."""
+    return bool(res.get("unavailable")) or res.get("success") is False
 
 
 def _should_ground(candidate: dict[str, Any], force_ground: bool) -> bool:
@@ -184,23 +192,30 @@ def _should_ground(candidate: dict[str, Any], force_ground: bool) -> bool:
 
 
 async def _ground(name: str, searcher: Searcher | None) -> dict[str, Any]:
-    """Run the Tavily brand search (off the event loop) and summarize the footprint."""
+    """Run the Tavily brand search (off the event loop) and summarize the footprint.
+
+    Returns `available=False` when the search couldn't run (no key / error) — that
+    is NOT a footprint signal, so it must not set needs_deep_check. Only a search
+    that ran and returned zero results means "obscure" -> escalate."""
     fn = searcher or _default_searcher
     try:
         res = await asyncio.to_thread(fn, name)
     except Exception as e:
-        return {"editorial_sources": 0, "sources": [], "content": "", "needs_deep_check": True, "ground_error": str(e)}
-    results = res.get("results", []) if isinstance(res, dict) else []
+        res = {"success": False, "results": [], "unavailable": True, "error": str(e)}
+    if not isinstance(res, dict) or _ground_unavailable(res):
+        return {"available": False, "editorial_sources": None, "sources": [], "content": "", "needs_deep_check": False}
+    results = res.get("results", [])
     urls = [r.get("url", "") for r in results if isinstance(r, dict) and r.get("url")]
     content = "\n\n".join(
         ((r.get("content") or r.get("raw_content") or "")[:1500]) for r in results[:3] if isinstance(r, dict)
     )
     return {
+        "available": True,
         "editorial_sources": len(results),
         "sources": urls,
         "content": content,
         # Tavily editorial is allowlisted -> 0 sources means "obscure" (escalate to
-        # Kimi deep-check), NOT proof of "fake". Reported, never auto-penalized.
+        # a Kimi deep-check), NOT proof of "fake". Reported, never auto-penalized.
         "needs_deep_check": len(results) == 0,
     }
 
@@ -232,11 +247,16 @@ async def enrich_brand(
         return candidate
 
     grounding = await _ground(name, searcher)
+    if not grounding.get("available"):
+        # Grounding couldn't run (no TAVILY_API_KEY / error). Leave the candidate as
+        # the model's best guess; do NOT claim a 0 footprint or a deep-check.
+        candidate["grounded"] = False
+        return candidate
     candidate["editorial_sources"] = grounding["editorial_sources"]
     candidate["sources"] = grounding["sources"]
     candidate["grounded"] = True
     if grounding.get("needs_deep_check"):
-        candidate["needs_deep_check"] = True  # Tavily found nothing -> Kimi escalation
+        candidate["needs_deep_check"] = True  # Tavily ran, found nothing -> Kimi escalation
 
     if grounding.get("content"):
         refine_prompt = _GROUND_REFINE_PROMPT.format(

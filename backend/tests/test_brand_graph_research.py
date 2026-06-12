@@ -241,6 +241,19 @@ def test_enrich_grounds_low_confidence_and_refines():
     assert out.get("needs_deep_check") is not True
 
 
+def test_enrich_grounding_unavailable_is_not_a_footprint():
+    # No TAVILY_API_KEY / error: grounding couldn't run -> must NOT claim 0 footprint
+    # or a deep-check (that would mislabel every brand "obscure" when offline).
+    def _unavailable(name):
+        return {"success": False, "results": [], "unavailable": True}
+
+    low = {**_DRAKES, "confidence": "low"}
+    out = asyncio.run(enrich_brand("Drake's", completer=_smart_completer(enrich=low), searcher=_unavailable))
+    assert out.get("grounded") is False
+    assert "editorial_sources" not in out
+    assert out.get("needs_deep_check") is not True
+
+
 def test_enrich_zero_footprint_flags_deep_check():
     low = {**_DRAKES, "full_name": "Obscuro Label", "brand": "obscuro_label", "confidence": "low"}
     completer = _smart_completer(enrich=low)
