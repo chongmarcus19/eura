@@ -453,16 +453,46 @@ async def vet_brands(
     return report
 
 
+# Shared docs so the definitions + order live in the summary doc itself (and in
+# the standalone intake_guide()), not just in someone's head.
+_LEGEND = (
+    "**Legend**\n"
+    "- **Vouch (add)** — Eura thinks it's distinctive enough to vouch for. Needs YOUR "
+    "`eura_take` before it merges.\n"
+    "- **Known (watch)** — a real, recognizable brand Eura should know even if it's not a "
+    "statement. Merges as-is, no take needed.\n"
+    "- **Skipped** — duplicate (already in the graph) or invalid (didn't pass schema).\n"
+    "- **needs deep check** — Eura couldn't confirm the brand is real (0 editorial sources). "
+    "Verify it before trusting — NOT a vouch request."
+)
+_WORKFLOW = (
+    "**How to use these tools, in order**\n"
+    '1. `propose_brands("<aesthetic>")` — generate + vet + stage; read this summary.\n'
+    "2. `merge_staging(dry_run=True)` — preview what's ready.\n"
+    "3. `merge_staging()` — adds the **Known (watch)** staples (no authoring).\n"
+    "4. `list_pending_vouches()` — see each **Vouch** with its sources + Eura's view.\n"
+    '5. `accept_brand("<slug>", eura_take="...")` — author each Vouch; it merges on the spot.\n'
+    "6. `merge_staging()` — commit anything still pending once authored."
+)
+
+
+def intake_guide() -> str:
+    """The standalone how-to: what vouch/known/skipped mean + the tool order."""
+    return f"# Brand intake — guide\n\n{_LEGEND}\n\n{_WORKFLOW}"
+
+
 def summarize_report(report: dict[str, Any]) -> str:
     """Human-readable markdown summary of a vet report — grouped into vouch (add,
     needs your take) / known (watch, merge as-is) / skipped, with price, footprint,
-    and Eura's hedged view. The 'summary doc returned to the user'."""
+    and Eura's hedged view, plus the legend + tool order. The 'summary doc'."""
     s = report.get("summary", {})
     title = report.get("aesthetic", "batch")
     lines = [
         f"# Brand intake — {title}",
         "",
         f"{s.get('total', 0)} candidates · {s.get('new', 0)} new · {s.get('dup', 0)} dup · {s.get('invalid', 0)} invalid",
+        "",
+        _LEGEND,
     ]
     adds, watches, skipped = [], [], []
     for r in report.get("rows", []):
@@ -478,7 +508,7 @@ def summarize_report(report: dict[str, Any]) -> str:
         if src is not None:
             line += f" · {src} sources"
         if j.get("needs_deep_check"):
-            line += " · ⚠ needs deep check"
+            line += " · needs deep check"
         if j.get("eura_view"):
             line += f"\n  - _{j['eura_view']}_"
         (adds if j.get("recommendation") == "add" else watches).append(line)
@@ -488,6 +518,7 @@ def summarize_report(report: dict[str, Any]) -> str:
         lines += ["", f"## Known — {len(watches)} (merge as-is)", *watches]
     if skipped:
         lines += ["", f"## Skipped — {len(skipped)}", *skipped]
+    lines += ["", "---", "", _WORKFLOW]
     return "\n".join(lines)
 
 

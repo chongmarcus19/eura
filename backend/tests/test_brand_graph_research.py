@@ -229,6 +229,17 @@ def test_summarize_report_groups_vouch_known_skipped():
     assert "## Known — 1 (merge as-is)" in md and "Vans" in md
     assert "## Skipped — 1" in md and "Uniqlo" in md
     assert "5 sources" in md and "heritage workwear" in md
+    # the legend (definitions) + the tool order are embedded in the doc itself.
+    assert "**Vouch (add)**" in md and "**Known (watch)**" in md and "needs deep check" in md
+    assert "How to use these tools, in order" in md and "accept_brand" in md
+
+
+def test_intake_guide_has_definitions_and_order():
+    from services.fashion.brand_graph_research import intake_guide
+
+    g = intake_guide()
+    assert "Vouch (add)" in g and "Known (watch)" in g and "Skipped" in g
+    assert "merge_staging" in g and "list_pending_vouches" in g and "accept_brand" in g
 
 
 # --- value tier + grounding -----------------------------------------------------

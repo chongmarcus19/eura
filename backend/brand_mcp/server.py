@@ -45,6 +45,7 @@ with contextlib.redirect_stdout(sys.stderr):
     from services.fashion.brand_graph_merge import merge_staging as _merge_staging
     from services.fashion.brand_graph_merge import stage_report as _stage_report
     from services.fashion.brand_graph_research import (
+        intake_guide,
         log_rows,
         propose_and_vet,
         summarize_report,
@@ -135,6 +136,14 @@ async def vet_brands(brands: list[Any], include_staging: bool = True) -> dict[st
             return {"error": f"LLM unavailable ({e}). Pass full candidate dicts to vet without enrichment."}
         log_rows(report, source="vet_brands")
         return _present(report, include_staging=include_staging)
+
+
+@mcp.tool()
+def brand_intake_guide() -> str:
+    """How the brand-intake flow works: what Vouch (add) / Known (watch) / Skipped /
+    needs-deep-check mean, and the exact order to call the tools. Call this first if
+    you're unsure how to drive propose_brands -> merge_staging -> accept_brand."""
+    return intake_guide()
 
 
 @mcp.tool()
