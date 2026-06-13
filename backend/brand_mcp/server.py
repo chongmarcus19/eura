@@ -17,6 +17,7 @@ Tools:
   merge_staging(dry_run)            move staged coverage into the graph
   list_brands()                     the names (flags which have YOUR user_take)
   vouch_brand(name, user_take)      add YOUR POV (in-graph / staging / brand-new)
+  open_brand_pr()                   package your additions into a PR for Marcus
   vet_brands(brands)                vet a list of NAMES (Eura enriches) or dicts
   brand_intake_guide()              the definitions + tool order
 
@@ -45,6 +46,7 @@ with contextlib.redirect_stdout(sys.stderr):
     from services.fashion.brand_graph_merge import list_brands as _list_brands
     from services.fashion.brand_graph_merge import merge_staging as _merge_staging
     from services.fashion.brand_graph_merge import stage_report as _stage_report
+    from services.fashion.brand_graph_pr import open_brand_pr as _open_brand_pr
     from services.fashion.brand_graph_research import (
         intake_guide,
         log_rows,
@@ -181,6 +183,20 @@ def list_brands() -> list[dict[str, Any]]:
     yet), so you can pick one to vouch. Every brand already carries Eura's own take;
     this is about where your developer POV is or isn't."""
     return _list_brands()
+
+
+@mcp.tool()
+def open_brand_pr() -> dict[str, Any]:
+    """Package your brand-graph additions into a PR for Marcus to review. Commits the
+    current graph onto a brand-graph-update branch and opens a PR — or, if one's
+    already open, pushes onto it so the SAME PR updates (one open PR at a time; a
+    fresh one starts after it merges). Run after you've vouched/merged a batch.
+    Working-tree-safe (uses a throwaway worktree). Human-triggered — opens a real PR."""
+    with contextlib.redirect_stdout(sys.stderr):
+        try:
+            return _open_brand_pr()
+        except Exception as e:
+            return {"ok": False, "reason": f"PR step failed: {e}"}
 
 
 @mcp.tool()
