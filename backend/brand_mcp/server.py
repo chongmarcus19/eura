@@ -117,8 +117,8 @@ async def propose_brands(aesthetic: str, count: int = 20, stage: bool = True) ->
     with contextlib.redirect_stdout(sys.stderr):
         try:
             report = await propose_and_vet(aesthetic, count)
-        except (ValueError, NotImplementedError) as e:
-            return {"error": f"LLM unavailable ({e}). Use brand_generation_prompt to generate manually."}
+        except Exception as e:  # never let a tool error take down the stdio server
+            return {"error": f"propose_brands failed ({type(e).__name__}: {e}). Try a smaller count or retry."}
         log_rows(report, source=f"propose:{aesthetic}")
         staged = _stage_report(report) if stage else {"staged": 0, "brands": []}
         return {
@@ -141,8 +141,8 @@ async def vet_brands(brands: list[Any], stage: bool = False) -> dict[str, Any]:
     with contextlib.redirect_stdout(sys.stderr):
         try:
             report = await _vet_brands(brands, stage=stage)
-        except (ValueError, NotImplementedError) as e:
-            return {"error": f"LLM unavailable ({e}). Pass full candidate dicts to vet without enrichment."}
+        except Exception as e:  # never let a tool error take down the stdio server
+            return {"error": f"vet_brands failed ({type(e).__name__}: {e}). Try fewer brands or retry."}
         log_rows(report, source="vet_brands")
         result = _present(report, include_staging=False)
         if "staged" in report:

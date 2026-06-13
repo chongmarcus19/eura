@@ -138,6 +138,14 @@ CATEGORY_ALIASES: dict[str, str] = {
     "cargo_pants": "trousers",
     "trousers_tailored": "trousers",
     "non_denim_pants": "trousers",
+    # "workwear" is really a taste tag, but the model often emits it as a category
+    # for brands like Dickies/Carhartt; map the work garments to their shelf so the
+    # entry validates (work pants are the archetypal workwear piece).
+    "workwear": "trousers",
+    "work_pants": "trousers",
+    "coveralls": "trousers",
+    "work_shirts": "shirts",
+    "work_jackets": "outerwear",
     # chinos
     "chino": "chinos",
     # denim

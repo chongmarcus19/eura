@@ -402,12 +402,27 @@ async def judge_brand(candidate: dict[str, Any], *, completer: Completer | None 
     return judgment
 
 
+# Bound concurrent LLM calls so a list of brands finishes fast (under the MCP/Desktop
+# tool timeout) without hammering the model's rate limits. ~2 calls/brand (enrich +
+# judge) serially blows past the timeout and drops the stdio server; parallelism fixes it.
+_MAX_CONCURRENCY = 5
+
+
 async def _attach_judgment(report: dict[str, Any], completer: Completer | None) -> dict[str, Any]:
-    """Run judge_brand on the NEW (structurally valid, novel) rows — the ones you'd
-    actually consider adding. DUP is already in the graph; INVALID is malformed."""
-    for r in report.get("rows", []):
-        if r["status"] == "NEW":
-            r["judgment"] = await judge_brand(r["candidate"], completer=completer)
+    """Judge the NEW rows (Eura forms her take) — in parallel, bounded. A single
+    brand erroring is logged and skipped, never crashes the batch."""
+    sem = asyncio.Semaphore(_MAX_CONCURRENCY)
+    new_rows = [r for r in report.get("rows", []) if r.get("status") == "NEW"]
+
+    async def _judge_one(r: dict[str, Any]) -> None:
+        async with sem:
+            try:
+                r["judgment"] = await judge_brand(r["candidate"], completer=completer)
+            except Exception as e:  # one bad brand must not sink the whole call
+                logger.warning(f"judge_brand failed for {r.get('brand')!r}: {e}")
+                r["judgment"] = {}
+
+    await asyncio.gather(*(_judge_one(r) for r in new_rows))
     return report
 
 
@@ -446,13 +461,25 @@ async def vet_brands(
 
     stage=True writes the real keepers to the staging buffer (each with Eura's own
     take) — this is the 'feed a curated list of household names -> stage as coverage'
-    path, the explicit-list analogue of propose_brands. Report gains a 'staged' key."""
-    candidates: list[dict[str, Any]] = []
-    for b in brands:
-        if isinstance(b, str):
-            candidates.append(await enrich_brand(b, completer=completer, searcher=searcher, force_ground=force_ground))
-        elif isinstance(b, dict):
-            candidates.append(b)
+    path, the explicit-list analogue of propose_brands. Report gains a 'staged' key.
+
+    Names are enriched in PARALLEL (bounded) so a 10-15 list finishes in seconds."""
+    sem = asyncio.Semaphore(_MAX_CONCURRENCY)
+
+    async def _enrich_one(b: Any) -> dict[str, Any] | None:
+        if isinstance(b, dict):
+            return b
+        if not isinstance(b, str):
+            return None
+        async with sem:
+            try:
+                return await enrich_brand(b, completer=completer, searcher=searcher, force_ground=force_ground)
+            except Exception as e:  # a bad name shouldn't drop the whole list
+                logger.warning(f"enrich_brand failed for {b!r}: {e}")
+                return None
+
+    results = await asyncio.gather(*(_enrich_one(b) for b in brands))
+    candidates: list[dict[str, Any]] = [c for c in results if isinstance(c, dict)]
     report = review_batch(candidates, graph)
     if with_judgment:
         await _attach_judgment(report, completer)
