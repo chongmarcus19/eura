@@ -134,6 +134,18 @@ def test_vet_brands_accepts_dicts_without_llm():
     assert "judgment" not in report["rows"][0]
 
 
+def test_vet_brands_stage_writes_keepers_as_coverage(tmp_path):
+    # The 'curated household-name list -> stage as coverage' path: each staged
+    # record carries Eura's own take; user_take stays blank (you add it later).
+    staging = tmp_path / "s.jsonl"
+    completer = _smart_completer(enrich={**_DRAKES, "confidence": "high"}, judgment={**_GOOD_JUDGMENT})
+    report = asyncio.run(vet_brands(["Drake's"], completer=completer, stage=True, staging_path=staging))
+    assert report["staged"]["brands"] == ["drakes"]
+    rec = next(json.loads(x) for x in staging.read_text(encoding="utf-8").splitlines() if x.strip())
+    assert rec["eura_take"] == _GOOD_JUDGMENT["eura_take"]  # Eura's own
+    assert rec.get("user_take", "") == ""  # yours stays blank until you vouch
+
+
 def test_judge_brand_returns_normalized_judgment():
     j = asyncio.run(judge_brand(_DRAKES, completer=_smart_completer()))
     assert j["is_real"] is True

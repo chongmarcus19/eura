@@ -129,18 +129,25 @@ async def propose_brands(aesthetic: str, count: int = 20, stage: bool = True) ->
 
 
 @mcp.tool()
-async def vet_brands(brands: list[Any], include_staging: bool = True) -> dict[str, Any]:
-    """Vet a list of brands. Items may be bare NAMES (Eura enriches each into a
-    full candidate via her model) or full candidate dicts (validated as-is). Each
-    is reported NEW / DUP / INVALID with reasons. Same boundary: NEW rows carry a
-    blank-voice staging_record; nothing is written to the graph."""
+async def vet_brands(brands: list[Any], stage: bool = False) -> dict[str, Any]:
+    """Vet a LIST of brands you name — Eura enriches each (bare names) or validates
+    full dicts, and reports NEW / DUP / INVALID with her take. This is how you cover
+    SPECIFIC household names you choose (Dr. Martens, BAPE, Supreme, ...), versus
+    propose_brands where Eura picks for an aesthetic.
+
+    stage=True writes the real keepers to the staging buffer (each carrying Eura's
+    own take) — then `merge_staging()` lands them as coverage. Leave stage=False to
+    just see the verdicts first."""
     with contextlib.redirect_stdout(sys.stderr):
         try:
-            report = await _vet_brands(brands)
+            report = await _vet_brands(brands, stage=stage)
         except (ValueError, NotImplementedError) as e:
             return {"error": f"LLM unavailable ({e}). Pass full candidate dicts to vet without enrichment."}
         log_rows(report, source="vet_brands")
-        return _present(report, include_staging=include_staging)
+        result = _present(report, include_staging=False)
+        if "staged" in report:
+            result["staged"] = report["staged"]
+        return result
 
 
 @mcp.tool()

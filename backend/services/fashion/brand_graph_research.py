@@ -438,9 +438,15 @@ async def vet_brands(
     graph: Any = None,
     with_judgment: bool = True,
     force_ground: bool = False,
+    stage: bool = False,
+    staging_path: Any = None,
 ) -> dict[str, Any]:
     """Vet a list of brand NAMES (Eura enriches each, confidence-gated grounding) and/
-    or full candidate dicts, then judge the NEW ones for legitimacy + vouch-worthiness."""
+    or full candidate dicts, then judge the NEW ones for legitimacy + vouch-worthiness.
+
+    stage=True writes the real keepers to the staging buffer (each with Eura's own
+    take) — this is the 'feed a curated list of household names -> stage as coverage'
+    path, the explicit-list analogue of propose_brands. Report gains a 'staged' key."""
     candidates: list[dict[str, Any]] = []
     for b in brands:
         if isinstance(b, str):
@@ -450,6 +456,10 @@ async def vet_brands(
     report = review_batch(candidates, graph)
     if with_judgment:
         await _attach_judgment(report, completer)
+    if stage:
+        from services.fashion.brand_graph_merge import _STAGING, stage_report
+
+        report["staged"] = stage_report(report, staging_path=staging_path or _STAGING)
     return report
 
 
