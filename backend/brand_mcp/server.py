@@ -6,17 +6,19 @@ Eura's routed model proposes brand candidates for an aesthetic (or enriches bare
 brand names), and the deterministic vetter reports each as NEW / DUP / INVALID
 with reasons you can eyeball.
 
-HARD BOUNDARY — Eura proposes, humans dispose. These tools NEVER write to the
-curated brand_graph.jsonl and NEVER author Eura's voice. `eura_take` /
-`quality_note` (the moat) are left blank on every staging record for a human to
-author, and the final merge into the graph is a manual human step. What Eura
-produces here is an unvetted, hedged candidate — not a vouch.
+TWO opinions per brand, two authors:
+  - eura_take — Eura's OWN genuine opinion, which she forms when she vets the brand.
+  - user_take — YOUR developer POV ("I wear this and why"), added via vouch_brand.
+Eura forms her take; you add yours. The merge tools write brand_graph.jsonl (backed
+up, validated) — that's the human-gated step.
 
 Tools:
-  propose_brands(aesthetic, count)  Eura generates a batch + self-vets it
+  propose_brands(aesthetic, count)  Eura sources + vets + forms her take + stages
+  merge_staging(dry_run)            move staged coverage into the graph
+  list_brands()                     the names (flags which have YOUR user_take)
+  vouch_brand(name, user_take)      add YOUR POV (in-graph / staging / brand-new)
   vet_brands(brands)                vet a list of NAMES (Eura enriches) or dicts
-  brand_generation_prompt(...)      the raw prompt (drive generation yourself, no LLM)
-  record_decision(brand, decision)  log your accept/reject (training-data tap)
+  brand_intake_guide()              the definitions + tool order
 
 Run from backend/:
     cd backend && python -m brand_mcp.server
@@ -40,8 +42,7 @@ load_dotenv(_BACKEND / ".env")
 
 with contextlib.redirect_stdout(sys.stderr):
     from services.fashion.brand_graph_intake import build_generation_prompt, to_staging_record
-    from services.fashion.brand_graph_merge import accept_brand as _accept_brand
-    from services.fashion.brand_graph_merge import list_pending_vouches as _list_pending_vouches
+    from services.fashion.brand_graph_merge import list_brands as _list_brands
     from services.fashion.brand_graph_merge import merge_staging as _merge_staging
     from services.fashion.brand_graph_merge import stage_report as _stage_report
     from services.fashion.brand_graph_research import (
@@ -56,10 +57,13 @@ with contextlib.redirect_stdout(sys.stderr):
     from services.fashion.brand_graph_research import (
         vet_brands as _vet_brands,
     )
+    from services.fashion.brand_graph_research import vouch_brand as _vouch_brand
 
 mcp = FastMCP("eura-brand-intake")
 
-_VOICE_REMINDER = "Eura's take only — unvetted/hedged. Author eura_take + quality_note and merge by hand."
+_VOICE_REMINDER = (
+    "eura_take is Eura's own opinion (she forms it); add YOUR user_take via vouch_brand. Merge is human-gated."
+)
 
 
 def _present(report: dict[str, Any], *, include_staging: bool) -> dict[str, Any]:
@@ -101,14 +105,13 @@ def _present(report: dict[str, Any], *, include_staging: bool) -> dict[str, Any]
 @mcp.tool()
 async def propose_brands(aesthetic: str, count: int = 20, stage: bool = True) -> dict[str, Any]:
     """Eura proposes `count` menswear brand candidates for an aesthetic (e.g.
-    'rugged heritage', 'old-money knitwear'), self-vets the batch (NEW / DUP /
-    INVALID, with add/watch + her hedged view), and returns a markdown SUMMARY DOC.
+    'rugged heritage', 'old-money knitwear'), self-vets each (NEW / DUP / INVALID),
+    forms HER OWN take on the real ones, and returns a markdown SUMMARY DOC.
 
-    stage=True (default) writes the keepers (NEW + real + add/watch) to the staging
-    buffer, so you can then accept the 'watch' staples (merge_staging) and author
-    the 'add' vouches (list_pending_vouches -> accept_brand). LLM-only here (cheap,
-    no batch web-grounding) — grounding happens when you vet/accept specific brands.
-    Eura never writes the graph; she fills the staging buffer (blank voice)."""
+    stage=True (default) writes the real keepers to the staging buffer — each
+    carrying Eura's own take — so you can then `merge_staging` them as coverage and,
+    for brands YOU wear, add your `user_take` via `vouch_brand`. LLM-only here (cheap,
+    no batch web-grounding) — grounding happens when you vouch a specific brand."""
     with contextlib.redirect_stdout(sys.stderr):
         try:
             report = await propose_and_vet(aesthetic, count)
@@ -119,7 +122,7 @@ async def propose_brands(aesthetic: str, count: int = 20, stage: bool = True) ->
         return {
             "summary_doc": summarize_report(report),
             "staged": staged,
-            "next": "merge_staging(dry_run=True) to preview · list_pending_vouches() to author the add vouches",
+            "next": "merge_staging(dry_run=True) to preview · then vouch_brand(name, user_take) for ones you wear",
         }
 
 
@@ -140,9 +143,9 @@ async def vet_brands(brands: list[Any], include_staging: bool = True) -> dict[st
 
 @mcp.tool()
 def brand_intake_guide() -> str:
-    """How the brand-intake flow works: what Vouch (add) / Known (watch) / Skipped /
-    needs-deep-check mean, and the exact order to call the tools. Call this first if
-    you're unsure how to drive propose_brands -> merge_staging -> accept_brand."""
+    """How the brand-intake flow works: the two takes (eura_take = Eura's own opinion,
+    user_take = your POV), what add/watch/skipped/needs-deep-check mean, and the exact
+    tool order (propose_brands -> merge_staging -> list_brands -> vouch_brand)."""
     return intake_guide()
 
 
@@ -164,30 +167,35 @@ def record_decision(brand: str, decision: str, note: str = "") -> dict[str, Any]
 
 @mcp.tool()
 def merge_staging(dry_run: bool = True) -> dict[str, Any]:
-    """Move READY staging entries into the curated brand graph (add-only policy: a
-    'watch' staple merges with blank voice; an 'add' vouch needs an authored
-    eura_take). Validates + dedups + strips vetting metadata + backs up the graph.
-    dry_run=True (default) previews without writing — set dry_run=False to commit.
-    This is the ONE tool that writes brand_graph.jsonl; it never invents voice."""
+    """Move every valid, non-duplicate staging entry into the graph as KNOWN coverage
+    (blank voice — so Eura recognizes the brand when named). Vouching is separate and
+    human-initiated (vouch_brand). Validates + dedups + strips vetting metadata + backs
+    up the graph. dry_run=True (default) previews without writing — set dry_run=False to
+    commit. One of the tools that writes brand_graph.jsonl; it never invents voice."""
     return _merge_staging(dry_run=dry_run)
 
 
 @mcp.tool()
-def list_pending_vouches() -> list[dict[str, Any]]:
-    """The 'add' vouches sitting in staging that still need an eura_take, each with
-    its grounded context (price, tier, editorial sources, Eura's hedged view). Walk
-    these one at a time with the user, then call accept_brand for each. The 'watch'
-    staples don't appear here — they merge as-is via merge_staging."""
-    return _list_pending_vouches()
+def list_brands() -> list[dict[str, Any]]:
+    """The names of brands in the graph (with tier + whether each has YOUR user_take
+    yet), so you can pick one to vouch. Every brand already carries Eura's own take;
+    this is about where your developer POV is or isn't."""
+    return _list_brands()
 
 
 @mcp.tool()
-def accept_brand(slug: str, eura_take: str = "", quality_note: str = "") -> dict[str, Any]:
-    """Author the voice on ONE staged brand and merge just it into the graph. Use
-    for the 'add' vouches that need an eura_take (e.g. accept_brand('filson',
-    eura_take='...')). 'watch' staples don't need voice — merge_staging takes them.
-    You author the words; the tool does the validation + file move."""
-    return _accept_brand(slug, eura_take=eura_take, quality_note=quality_note)
+async def vouch_brand(name: str, user_take: str, force: bool = False) -> dict[str, Any]:
+    """Add YOUR (developer) take to a brand you wear. user_take is your personal POV
+    — 'I wear this and why' — kept SEPARATE from Eura's own eura_take (she forms that
+    herself when she vets a brand). Works whether the brand is already in the graph
+    (adds your take in place; won't overwrite an existing user_take without force),
+    sitting in staging (adds it + merges), or brand-new (Eura sources it + forms her
+    take, then merges with yours). Vouching is yours to choose — Eura never nominates it."""
+    with contextlib.redirect_stdout(sys.stderr):
+        try:
+            return await _vouch_brand(name, user_take, force=force)
+        except (ValueError, NotImplementedError) as e:
+            return {"ok": False, "reason": f"could not vouch {name!r}: {e}"}
 
 
 def main() -> None:

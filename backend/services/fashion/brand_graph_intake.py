@@ -67,6 +67,7 @@ _GRAPH_FIELD_ORDER: tuple[str, ...] = (
     "source_why",
     "eura_take",
     "quality_note",
+    "user_take",
 )
 
 

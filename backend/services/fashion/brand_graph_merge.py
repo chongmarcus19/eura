@@ -42,19 +42,13 @@ def _strip_metadata(rec: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in rec.items() if k not in _DROP_KEYS}
 
 
-def _recommendation(rec: dict[str, Any]) -> str:
-    review = rec.get("_review") or {}
-    return str(review.get("recommendation", "watch")).strip().lower()
-
-
 def _readiness(rec: dict[str, Any]) -> tuple[str, str]:
-    """Classify a staging record: 'ready' | 'pending' | 'invalid'. Add-only policy:
-    an 'add' brand needs an authored eura_take; 'watch' merges with blank voice."""
+    """Classify a staging record: 'ready' | 'invalid'. Vouching is now a SEPARATE
+    human-initiated action (vouch_brand), so a valid record always merges as KNOWN
+    (blank voice ok) — Eura's add/watch tag no longer gates the merge."""
     res = validate_entry(rec)
     if res["errors"]:
         return "invalid", "; ".join(res["errors"])
-    if _recommendation(rec) == "add" and not str(rec.get("eura_take", "")).strip():
-        return "pending", "vouch ('add') awaiting eura_take"
     return "ready", ""
 
 
@@ -79,22 +73,33 @@ def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 
+def _backup(path: Path) -> None:
+    """Back up a file before we modify it — git is the other net, this is belt."""
+    if path.exists():
+        path.with_suffix(path.suffix + ".bak").write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def find_in_graph(slug: str, graph_path: str | Path = _GRAPH) -> dict[str, Any] | None:
+    """Return the curated graph record for a slug, or None."""
+    key = str(slug).strip().lower()
+    return next((r for r in _read_jsonl(Path(graph_path)) if str(r.get("brand", "")).strip().lower() == key), None)
+
+
 def merge_staging(
     staging_path: str | Path = _STAGING,
     graph_path: str | Path = _GRAPH,
     *,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Move every ready staging record into the graph; leave the rest in staging.
-
-    Ready = valid + not a duplicate + (vouch has eura_take). Backs up the graph
-    before writing. Returns a report categorizing every record."""
+    """Move every valid, non-duplicate staging record into the graph as KNOWN
+    coverage (blank voice ok — vouching is separate). Leaves invalid/dup behind,
+    backs up the graph, strips vetting metadata. Returns a categorized report."""
     staging_path, graph_path = Path(staging_path), Path(graph_path)
     staging = _read_jsonl(staging_path)
     existing = _existing_slugs(graph_path)
 
     merged, kept = [], []
-    report: dict[str, list[str]] = {"merged": [], "pending": [], "invalid": [], "dup": []}
+    report: dict[str, Any] = {"merged": [], "invalid": [], "dup": []}
     for rec in staging:
         slug = str(rec.get("brand", "")).strip().lower()
         if slug in existing:
@@ -107,60 +112,95 @@ def merge_staging(
             report["merged"].append(slug)
             existing.add(slug)  # guard against intra-batch duplicate slugs
         else:
-            report["pending" if state == "pending" else "invalid"].append(f"{slug} ({why})")
+            report["invalid"].append(f"{slug} ({why})")
             kept.append(rec)
 
     if merged and not dry_run:
-        if graph_path.exists():  # backup before touching the curated file
-            graph_path.with_suffix(graph_path.suffix + ".bak").write_text(
-                graph_path.read_text(encoding="utf-8"), encoding="utf-8"
-            )
+        _backup(graph_path)
         with graph_path.open("a", encoding="utf-8") as f:
             for rec in merged:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         _write_jsonl(staging_path, kept)
 
     report["dry_run"] = dry_run
-    report["counts"] = {k: len(report[k]) for k in ("merged", "pending", "invalid", "dup")}
+    report["counts"] = {k: len(report[k]) for k in ("merged", "invalid", "dup")}
     return report
 
 
-def accept_brand(
+def vouch_staged(
     slug: str,
-    eura_take: str = "",
-    quality_note: str = "",
+    user_take: str,
     *,
     staging_path: str | Path = _STAGING,
     graph_path: str | Path = _GRAPH,
-    overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Author the voice on ONE staging record (by slug) and merge just it. Returns
-    the merge result for that brand, or an error if it isn't ready."""
+    """Add YOUR user_take to a staged brand (Case B) and merge it (carrying both
+    Eura's eura_take and your user_take). Returns {'error': ...} if the slug isn't in
+    staging, so the caller can fall through to the brand-new path."""
     staging_path = Path(staging_path)
     staging = _read_jsonl(staging_path)
     target = next((r for r in staging if str(r.get("brand", "")).strip().lower() == slug.strip().lower()), None)
     if target is None:
         return {"error": f"no staging record for {slug!r}"}
-    if eura_take:
-        target["eura_take"] = eura_take
-    if quality_note:
-        target["quality_note"] = quality_note
-    if overrides:
-        target.update(overrides)
-    _write_jsonl(staging_path, staging)  # persist the authored voice first
+    if user_take.strip():
+        target["user_take"] = user_take
+    _write_jsonl(staging_path, staging)  # persist the user_take first
 
     report = merge_staging(staging_path, graph_path)
     if slug.strip().lower() in report["merged"]:
-        return {"ok": True, "merged": slug, "report": report["counts"]}
-    detail = next((x for k in ("pending", "invalid", "dup") for x in report[k] if x.startswith(slug)), "not ready")
+        return {"ok": True, "merged": slug, "case": "staging_merge", "report": report["counts"]}
+    detail = next((x for k in ("invalid", "dup") for x in report[k] if x.startswith(slug)), "not ready")
     return {"ok": False, "brand": slug, "reason": detail, "report": report["counts"]}
 
 
+def add_user_take(
+    slug: str,
+    user_take: str,
+    *,
+    graph_path: str | Path = _GRAPH,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Add YOUR (developer) take to a brand already in the graph (Case A). user_take
+    is your personal POV — separate from eura_take (Eura's own opinion), which we
+    never touch here. No-clobber: refuses to overwrite an existing user_take unless
+    force=True. Backs the file up, rewrites only the matched record."""
+    graph_path = Path(graph_path)
+    records = _read_jsonl(graph_path)
+    key = str(slug).strip().lower()
+    idx = next((i for i, r in enumerate(records) if str(r.get("brand", "")).strip().lower() == key), None)
+    if idx is None:
+        return {"ok": False, "reason": f"{slug!r} not in the graph"}
+    if not user_take.strip():
+        return {"ok": False, "reason": "a vouch needs a user_take (your POV)"}
+    if str(records[idx].get("user_take", "")).strip() and not force:
+        return {"ok": False, "reason": f"{slug!r} already has a user_take — pass force=True to overwrite"}
+    _backup(graph_path)
+    records[idx]["user_take"] = user_take
+    _write_jsonl(graph_path, records)
+    return {"ok": True, "vouched": key, "case": "graph_update"}
+
+
+def merge_record(rec: dict[str, Any], *, graph_path: str | Path = _GRAPH) -> dict[str, Any]:
+    """Validate + dedup + strip + APPEND one ready record to the graph (Case C: a
+    brand vouched straight in, never staged). Backs up the graph first."""
+    graph_path = Path(graph_path)
+    res = validate_entry(rec)
+    if res["errors"]:
+        return {"ok": False, "reason": "; ".join(res["errors"])}
+    slug = str(rec.get("brand", "")).strip().lower()
+    if slug in _existing_slugs(graph_path):
+        return {"ok": False, "reason": f"{slug!r} already in the graph"}
+    _backup(graph_path)
+    with graph_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(_strip_metadata(rec), ensure_ascii=False) + "\n")
+    return {"ok": True, "merged": slug, "case": "new_merge"}
+
+
 def stage_report(report: dict[str, Any], *, staging_path: str | Path = _STAGING) -> dict[str, Any]:
-    """Write a vet report's keepers (NEW + is_real + add/watch) to the staging
-    buffer with a `_review` block (sources / eura_view) for fast human triage.
-    Deduped against what's already staged. This is what 'make entries for them'
-    does — candidates land in STAGING, never the graph."""
+    """Write a vet report's keepers (NEW + is_real) to the staging buffer, each
+    carrying EURA'S OWN take (she generates it when she vets) plus a `_review` block
+    for triage. user_take stays blank — that's yours to add later. Deduped against
+    what's already staged. Candidates land in STAGING, never the graph."""
     from services.fashion.brand_graph_intake import to_staging_record
 
     staging_path = Path(staging_path)
@@ -171,18 +211,18 @@ def stage_report(report: dict[str, Any], *, staging_path: str | Path = _STAGING)
         if r.get("status") != "NEW":
             continue
         j = r.get("judgment") or {}
-        if not (j.get("is_real") and j.get("recommendation") in ("add", "watch")):
+        if not j.get("is_real"):
             continue
         c = r.get("candidate", {})
         slug = str(c.get("brand", "")).strip().lower()
         if not slug or slug in seen:
             continue
         rec = to_staging_record(c)
+        rec["eura_take"] = j.get("eura_take", "")  # Eura's own opinion, generated at sourcing
         rec["_review"] = {
-            "recommendation": j.get("recommendation"),
+            "recommendation": j.get("recommendation"),  # add/watch — a hint only
             "editorial_sources": c.get("editorial_sources"),
             "sources": (c.get("sources") or [])[:3],
-            "eura_view": j.get("eura_view"),
             "needs_deep_check": c.get("needs_deep_check", False),
         }
         existing.append(rec)
@@ -193,25 +233,19 @@ def stage_report(report: dict[str, Any], *, staging_path: str | Path = _STAGING)
     return {"staged": len(added), "brands": added}
 
 
-def list_pending_vouches(*, staging_path: str | Path = _STAGING) -> list[dict[str, Any]]:
-    """The 'add' brands awaiting an eura_take, each with the grounded context
-    (sources + Eura's hedged view) so you author from real info, not blind. Drives
-    the 'Eura asks you each vouch' loop."""
+def list_brands(*, graph_path: str | Path = _GRAPH) -> list[dict[str, Any]]:
+    """The names of brands in the graph, so you can pick one to add your take to.
+    Flags whether each already has YOUR user_take (so you know what's left to vouch)
+    and a one-line `tier` for context. Eura's eura_take is on every brand (she vets
+    them) — this list is about where YOUR POV is or isn't."""
     out: list[dict[str, Any]] = []
-    for rec in _read_jsonl(Path(staging_path)):
-        if _recommendation(rec) != "add" or str(rec.get("eura_take", "")).strip():
-            continue
-        review = rec.get("_review") or {}
+    for rec in _read_jsonl(Path(graph_path)):
         out.append(
             {
                 "brand": rec.get("brand"),
                 "full_name": rec.get("full_name"),
                 "tier": rec.get("tier"),
-                "price_range": rec.get("price_range"),
-                "best_categories": rec.get("best_categories"),
-                "editorial_sources": review.get("editorial_sources"),
-                "sources": review.get("sources", []),
-                "eura_view": review.get("eura_view"),
+                "has_user_take": bool(str(rec.get("user_take", "")).strip()),
             }
         )
     return out
@@ -222,10 +256,10 @@ def main() -> None:
     report = merge_staging(dry_run=dry)
     c = report["counts"]
     tag = "(dry-run) " if dry else ""
-    print(f"{tag}merge -- merged {c['merged']} | pending {c['pending']} | invalid {c['invalid']} | dup {c['dup']}")
+    print(f"{tag}merge -- merged {c['merged']} | invalid {c['invalid']} | dup {c['dup']}")
     if report["merged"]:
         print(f"  merged: {report['merged']}")
-    for label in ("pending", "invalid", "dup"):
+    for label in ("invalid", "dup"):
         for item in report[label]:
             print(f"  [{label}] {item}")
 

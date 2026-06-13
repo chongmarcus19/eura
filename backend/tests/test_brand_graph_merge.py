@@ -1,4 +1,4 @@
-"""Unit tests for the staging->graph merge (add-only policy).
+"""Unit tests for the staging->graph merge + the user-take (vouch) model.
 
 All file I/O is against tmp_path — the real brand_graph.jsonl is never touched.
 
@@ -13,179 +13,193 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from services.fashion.brand_graph_merge import accept_brand, list_pending_vouches, merge_staging, stage_report
+from services.fashion.brand_graph_merge import (
+    add_user_take,
+    list_brands,
+    merge_record,
+    merge_staging,
+    stage_report,
+    vouch_staged,
+)
 
 
-def _cand(slug, rec, **over):
-    c = {
-        "brand": slug,
-        "full_name": slug.replace("_", " ").title(),
-        "tier": "premium",
-        "price_range": "$100-400",
-        "taste_directions": ["classic"],
-        "best_categories": ["outerwear"],
-        "editorial_sources": 5,
-        "sources": [f"https://{slug}.com"],
-    }
-    c.update(over)
-    return {
-        "status": "NEW",
-        "brand": slug,
-        "full_name": c["full_name"],
-        "dedup": "new",
-        "errors": [],
-        "candidate": c,
-        "judgment": {"is_real": True, "recommendation": rec, "eura_view": f"{slug} take"},
-    }
-
-
-def _base(slug, rec="watch", **over):
+def _staged(slug, **over):
+    """A staging record: graph-shaped, carries EURA's take, blank user_take."""
     r = {
         "brand": slug,
-        "full_name": slug.title(),
+        "full_name": slug.replace("_", " ").title(),
         "tier": "premium",
         "price_range": "$100-300",
         "taste_directions": ["classic"],
         "best_categories": ["boots"],
-        "eura_take": "",
-        "quality_note": "",
-        "_review": {"recommendation": rec, "editorial_sources": 5},
+        "eura_take": f"Eura on {slug}.",
+        "user_take": "",
+        "_review": {"recommendation": "watch", "sources": ["https://x.com"]},
         "editorial_sources": 5,
-        "sources": ["https://x.com"],
     }
     r.update(over)
     return r
+
+
+def _row(slug, rec="watch", eura_take=None, **cand_over):
+    c = {
+        "brand": slug,
+        "full_name": slug.replace("_", " ").title(),
+        "tier": "premium",
+        "price_range": "$100-300",
+        "taste_directions": ["classic"],
+        "best_categories": ["boots"],
+        "editorial_sources": 5,
+        "sources": [f"https://{slug}.com"],
+    }
+    c.update(cand_over)
+    return {
+        "status": "NEW",
+        "brand": slug,
+        "candidate": c,
+        "judgment": {"is_real": True, "recommendation": rec, "eura_take": eura_take or f"Eura on {slug}."},
+    }
 
 
 def _write(path, records):
     path.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
 
 
-def test_watch_merges_with_blank_voice(tmp_path):
+def _read(path):
+    if not Path(path).exists():
+        return []
+    return [json.loads(x) for x in Path(path).read_text(encoding="utf-8").splitlines() if x.strip()]
+
+
+# --- merge_staging: everything valid merges as coverage (no add-only gate) -------
+
+
+def test_merge_staging_merges_all_valid_as_coverage(tmp_path):
     staging, graph = tmp_path / "s.jsonl", tmp_path / "g.jsonl"
-    _write(staging, [_base("vans", "watch")])
+    _write(staging, [_staged("vans"), _staged("filson")])
     graph.write_text("", encoding="utf-8")
     report = merge_staging(staging, graph)
-    assert report["counts"]["merged"] == 1
-    assert "vans" in report["merged"]
-    # staging emptied; graph has vans WITHOUT intake metadata.
-    assert _read(staging) == []
-    g = _read(graph)
-    assert g[0]["brand"] == "vans"
-    assert "_review" not in g[0] and "editorial_sources" not in g[0] and "sources" not in g[0]
+    assert report["counts"]["merged"] == 2
+    assert _read(staging) == []  # all moved out
+    g = {r["brand"]: r for r in _read(graph)}
+    assert g["vans"]["eura_take"] == "Eura on vans."  # Eura's take rides along
+    assert "_review" not in g["vans"] and "editorial_sources" not in g["vans"]  # metadata stripped
 
 
-def test_add_without_take_is_pending(tmp_path):
+def test_merge_invalid_skipped(tmp_path):
     staging, graph = tmp_path / "s.jsonl", tmp_path / "g.jsonl"
-    _write(staging, [_base("filson", "add")])  # add + blank eura_take
-    graph.write_text("", encoding="utf-8")
-    report = merge_staging(staging, graph)
-    assert report["counts"]["merged"] == 0
-    assert report["counts"]["pending"] == 1
-    assert _read(staging)[0]["brand"] == "filson"  # left in staging
-
-
-def test_add_with_take_merges(tmp_path):
-    staging, graph = tmp_path / "s.jsonl", tmp_path / "g.jsonl"
-    _write(staging, [_base("filson", "add", eura_take="Heritage workwear that earns its keep.")])
-    graph.write_text("", encoding="utf-8")
-    report = merge_staging(staging, graph)
-    assert "filson" in report["merged"]
-
-
-def test_dup_is_skipped(tmp_path):
-    staging, graph = tmp_path / "s.jsonl", tmp_path / "g.jsonl"
-    _write(staging, [_base("uniqlo", "watch")])
-    graph.write_text(json.dumps({"brand": "uniqlo"}) + "\n", encoding="utf-8")
-    report = merge_staging(staging, graph)
-    assert report["counts"]["merged"] == 0 and report["counts"]["dup"] == 1
-    assert _read(staging)[0]["brand"] == "uniqlo"  # kept
-
-
-def test_invalid_is_skipped(tmp_path):
-    staging, graph = tmp_path / "s.jsonl", tmp_path / "g.jsonl"
-    _write(staging, [_base("bad", "watch", tier="mythical")])  # bad tier
+    _write(staging, [_staged("bad", tier="mythical")])
     graph.write_text("", encoding="utf-8")
     report = merge_staging(staging, graph)
     assert report["counts"]["invalid"] == 1 and report["counts"]["merged"] == 0
 
 
+def test_merge_dup_skipped(tmp_path):
+    staging, graph = tmp_path / "s.jsonl", tmp_path / "g.jsonl"
+    _write(staging, [_staged("uniqlo")])
+    graph.write_text(json.dumps({"brand": "uniqlo"}) + "\n", encoding="utf-8")
+    report = merge_staging(staging, graph)
+    assert report["counts"]["dup"] == 1 and report["counts"]["merged"] == 0
+
+
 def test_dry_run_writes_nothing(tmp_path):
     staging, graph = tmp_path / "s.jsonl", tmp_path / "g.jsonl"
-    _write(staging, [_base("vans", "watch")])
+    _write(staging, [_staged("vans")])
     graph.write_text("", encoding="utf-8")
     report = merge_staging(staging, graph, dry_run=True)
     assert report["counts"]["merged"] == 1  # would merge
     assert _read(graph) == [] and len(_read(staging)) == 1  # but nothing written
 
 
-def test_accept_brand_authors_then_merges(tmp_path):
-    staging, graph = tmp_path / "s.jsonl", tmp_path / "g.jsonl"
-    _write(staging, [_base("filson", "add")])  # add, no take yet
-    graph.write_text("", encoding="utf-8")
-    out = accept_brand("filson", eura_take="The real thing.", staging_path=staging, graph_path=graph)
-    assert out["ok"] is True
-    g = _read(graph)
-    assert g[0]["brand"] == "filson" and g[0]["eura_take"] == "The real thing."
-
-
 def test_backup_written_before_graph_change(tmp_path):
     staging, graph = tmp_path / "s.jsonl", tmp_path / "g.jsonl"
-    _write(staging, [_base("vans", "watch")])
+    _write(staging, [_staged("vans")])
     graph.write_text(json.dumps({"brand": "old"}) + "\n", encoding="utf-8")
     merge_staging(staging, graph)
     assert (tmp_path / "g.jsonl.bak").exists()
 
 
-def test_stage_report_writes_keepers_with_review(tmp_path):
+# --- stage_report: Eura's take rides onto each staged record; user_take blank -----
+
+
+def test_stage_report_carries_eura_take_blank_user_take(tmp_path):
     staging = tmp_path / "s.jsonl"
     report = {
         "rows": [
-            _cand("filson", "add"),
-            _cand("vans", "watch"),
-            {
-                "status": "DUP",
-                "brand": "uniqlo",
-                "dedup": "duplicate",
-                "candidate": {"brand": "uniqlo"},
-                "judgment": {},
-            },
-            {
-                "status": "NEW",
-                "brand": "junk",
-                "candidate": {"brand": "junk"},
-                "judgment": {"is_real": False, "recommendation": "reject"},
-            },
+            _row("filson", "add", eura_take="Heritage waxed canvas, buy once."),
+            {"status": "NEW", "brand": "junk", "candidate": {"brand": "junk"}, "judgment": {"is_real": False}},
         ]
     }
     out = stage_report(report, staging_path=staging)
-    assert out["staged"] == 2 and set(out["brands"]) == {"filson", "vans"}  # DUP + not-real skipped
-    recs = {r["brand"]: r for r in _read(staging)}
-    assert recs["filson"]["eura_take"] == "" and recs["filson"]["_review"]["recommendation"] == "add"
-    assert recs["filson"]["_review"]["sources"] == ["https://filson.com"]
+    assert out["brands"] == ["filson"]  # not-real skipped
+    rec = _read(staging)[0]
+    assert rec["eura_take"] == "Heritage waxed canvas, buy once."  # Eura's own take
+    assert rec.get("user_take", "") == ""  # yours stays blank
 
 
-def test_stage_report_dedups_against_existing_staging(tmp_path):
-    staging = tmp_path / "s.jsonl"
-    stage_report({"rows": [_cand("filson", "add")]}, staging_path=staging)
-    out = stage_report({"rows": [_cand("filson", "add"), _cand("barbour", "add")]}, staging_path=staging)
-    assert out["brands"] == ["barbour"]  # filson already staged
-    assert len(_read(staging)) == 2
+# --- vouch (user_take): three cases -------------------------------------------
 
 
-def test_list_pending_vouches_only_unauthored_adds(tmp_path):
-    staging = tmp_path / "s.jsonl"
-    stage_report(
-        {"rows": [_cand("filson", "add"), _cand("vans", "watch"), _cand("barbour", "add")]}, staging_path=staging
+def test_add_user_take_in_place(tmp_path):
+    graph = tmp_path / "g.jsonl"
+    _write(graph, [{"brand": "vans", "full_name": "Vans", "eura_take": "Eura on vans."}])
+    out = add_user_take("vans", "I skate in these, they last a season.", graph_path=graph)
+    assert out["ok"] is True
+    g = _read(graph)[0]
+    assert g["user_take"].startswith("I skate") and g["eura_take"] == "Eura on vans."  # both present, separate
+
+
+def test_add_user_take_no_clobber(tmp_path):
+    graph = tmp_path / "g.jsonl"
+    _write(graph, [{"brand": "vans", "user_take": "old note"}])
+    blocked = add_user_take("vans", "new note", graph_path=graph)
+    assert blocked["ok"] is False and "force" in blocked["reason"]
+    forced = add_user_take("vans", "new note", graph_path=graph, force=True)
+    assert forced["ok"] is True and _read(graph)[0]["user_take"] == "new note"
+
+
+def test_vouch_staged_adds_user_take_and_merges(tmp_path):
+    staging, graph = tmp_path / "s.jsonl", tmp_path / "g.jsonl"
+    _write(staging, [_staged("filson")])
+    graph.write_text("", encoding="utf-8")
+    out = vouch_staged("filson", "My everyday jacket.", staging_path=staging, graph_path=graph)
+    assert out["ok"] is True
+    g = _read(graph)[0]
+    assert g["user_take"] == "My everyday jacket." and g["eura_take"] == "Eura on filson."
+
+
+def test_vouch_staged_not_in_staging_returns_error(tmp_path):
+    staging, graph = tmp_path / "s.jsonl", tmp_path / "g.jsonl"
+    staging.write_text("", encoding="utf-8")
+    graph.write_text("", encoding="utf-8")
+    out = vouch_staged("nope", "x", staging_path=staging, graph_path=graph)
+    assert "error" in out  # caller falls through to the brand-new path
+
+
+def test_merge_record_appends_new(tmp_path):
+    graph = tmp_path / "g.jsonl"
+    graph.write_text("", encoding="utf-8")
+    rec = _staged("drakes")
+    rec["user_take"] = "Best knit I own."
+    out = merge_record(rec, graph_path=graph)
+    assert out["ok"] is True
+    g = _read(graph)[0]
+    assert g["brand"] == "drakes" and g["user_take"] == "Best knit I own."
+    assert "_review" not in g  # metadata stripped
+
+
+# --- list_brands ---------------------------------------------------------------
+
+
+def test_list_brands_names_and_user_take_flag(tmp_path):
+    graph = tmp_path / "g.jsonl"
+    _write(
+        graph,
+        [
+            {"brand": "vans", "full_name": "Vans", "tier": "accessible", "user_take": "I skate."},
+            {"brand": "filson", "full_name": "Filson", "tier": "premium"},
+        ],
     )
-    # author barbour -> it leaves the pending list; vans is 'watch' so never on it.
-    accept_brand("barbour", eura_take="The waxed jacket.", staging_path=staging, graph_path=tmp_path / "g.jsonl")
-    pending = list_pending_vouches(staging_path=staging)
-    assert [p["brand"] for p in pending] == ["filson"]
-    assert pending[0]["eura_view"] == "filson take" and pending[0]["sources"] == ["https://filson.com"]
-
-
-def _read(path):
-    if not Path(path).exists():
-        return []
-    return [json.loads(x) for x in Path(path).read_text(encoding="utf-8").splitlines() if x.strip()]
+    names = {b["brand"]: b for b in list_brands(graph_path=graph)}
+    assert names["vans"]["has_user_take"] is True
+    assert names["filson"]["has_user_take"] is False

@@ -56,7 +56,7 @@ _GOOD_JUDGMENT = {
     "legitimacy_note": "established London maker with its own stores",
     "worth_adding": True,
     "recommendation": "add",
-    "eura_view": "the reference point for old-money knitwear",
+    "eura_take": "the reference point for old-money knitwear",
     "confidence": "high",
     "reason": "distinctive and genuinely good at knit",
 }
@@ -140,7 +140,7 @@ def test_judge_brand_returns_normalized_judgment():
     assert j["worth_adding"] is True
     assert j["recommendation"] == "add"
     assert j["dropship_flag"] is False
-    assert j["eura_view"]
+    assert j["eura_take"]  # Eura's own generated opinion
 
 
 def test_judge_brand_dropship_blocklist_overrides_model():
@@ -203,14 +203,14 @@ def test_summarize_report_groups_vouch_known_skipped():
                 "brand": "filson",
                 "full_name": "Filson",
                 "candidate": {"tier": "premium", "price_range": "$100-400", "editorial_sources": 5},
-                "judgment": {"recommendation": "add", "eura_view": "heritage workwear"},
+                "judgment": {"recommendation": "add", "eura_take": "heritage workwear"},
             },
             {
                 "status": "NEW",
                 "brand": "vans",
                 "full_name": "Vans",
                 "candidate": {"tier": "accessible", "price_range": "$50-90"},
-                "judgment": {"recommendation": "watch", "eura_view": "skate staple"},
+                "judgment": {"recommendation": "watch", "eura_take": "skate staple"},
             },
             {
                 "status": "DUP",
@@ -225,21 +225,54 @@ def test_summarize_report_groups_vouch_known_skipped():
     }
     md = summarize_report(report)
     assert "# Brand intake — heritage" in md
-    assert "## Vouch — 1 (need your eura_take)" in md and "Filson" in md
-    assert "## Known — 1 (merge as-is)" in md and "Vans" in md
+    assert "## Eura's picks — 1 (distinctive — vouch if you wear them)" in md and "Filson" in md
+    assert "## Known staples — 1 (merge as coverage)" in md and "Vans" in md
     assert "## Skipped — 1" in md and "Uniqlo" in md
-    assert "5 sources" in md and "heritage workwear" in md
-    # the legend (definitions) + the tool order are embedded in the doc itself.
-    assert "**Vouch (add)**" in md and "**Known (watch)**" in md and "needs deep check" in md
-    assert "How to use these tools, in order" in md and "accept_brand" in md
+    assert "5 sources" in md and "heritage workwear" in md  # Eura's take shown
+    # the legend (two-take definitions) + the tool order are embedded in the doc.
+    assert "**eura_take**" in md and "**user_take**" in md and "needs deep check" in md
+    assert "How to use these tools, in order" in md and "vouch_brand" in md
 
 
 def test_intake_guide_has_definitions_and_order():
     from services.fashion.brand_graph_research import intake_guide
 
     g = intake_guide()
-    assert "Vouch (add)" in g and "Known (watch)" in g and "Skipped" in g
-    assert "merge_staging" in g and "list_pending_vouches" in g and "accept_brand" in g
+    assert "eura_take" in g and "user_take" in g and "Skipped" in g
+    assert "merge_staging" in g and "list_brands" in g and "vouch_brand" in g
+
+
+def test_vouch_brand_new_brand_sources_and_merges(tmp_path):
+    # Case C: brand isn't in graph or staging -> Eura enriches + forms HER take, you
+    # add yours, it merges carrying both. Offline via fake completer.
+    from services.fashion.brand_graph_research import vouch_brand
+
+    staging, graph = tmp_path / "s.jsonl", tmp_path / "g.jsonl"
+    staging.write_text("", encoding="utf-8")
+    graph.write_text("", encoding="utf-8")
+    completer = _smart_completer(enrich={**_DRAKES, "confidence": "high"}, judgment={**_GOOD_JUDGMENT})
+    out = asyncio.run(
+        vouch_brand(
+            "Drake's",
+            "Best knit I own.",
+            completer=completer,
+            searcher=_searcher_returning(),  # offline, deterministic
+            staging_path=staging,
+            graph_path=graph,
+        )
+    )
+    assert out["ok"] is True
+    g0 = next(json.loads(x) for x in graph.read_text(encoding="utf-8").splitlines() if x.strip())
+    assert g0["brand"] == "drakes"
+    assert g0["user_take"] == "Best knit I own."  # yours
+    assert g0["eura_take"] == _GOOD_JUDGMENT["eura_take"]  # Eura's own, generated
+
+
+def test_vouch_brand_requires_user_take():
+    from services.fashion.brand_graph_research import vouch_brand
+
+    out = asyncio.run(vouch_brand("Drake's", "  "))
+    assert out["ok"] is False and "user_take" in out["reason"]
 
 
 # --- value tier + grounding -----------------------------------------------------

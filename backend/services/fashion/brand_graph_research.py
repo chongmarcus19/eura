@@ -302,8 +302,8 @@ _JUDGE_PROMPT = (
     '  "legitimacy_note": one line on why it is or isn\'t real\n'
     '  "worth_adding": true|false  (distinctive and good enough to VOUCH for, not just real)\n'
     f'  "recommendation": one of {list(_RECOMMENDATIONS)}\n'
-    '  "eura_view": one hedged line in your voice on what this brand is and who it\'s for '
-    "(a first impression, NOT a final vouch)\n"
+    '  "eura_take": YOUR genuine opinion on this brand, in your own stylist voice — what you\'d '
+    "actually tell a user about it (who it's for, what's good, what to skip). 1-2 sentences.\n"
     '  "confidence": "high"|"medium"|"low"\n'
     '  "reason": one line justifying the recommendation\n\n'
     "RECOMMENDATION RULE: 'add' = a distinctive brand worth vouching for; 'watch' = a real, "
@@ -335,18 +335,18 @@ def _normalize_judgment(j: dict[str, Any]) -> dict[str, Any]:
         "legitimacy_note": str(j.get("legitimacy_note", "")),
         "worth_adding": bool(j.get("worth_adding", False)),
         "recommendation": rec if rec in _RECOMMENDATIONS else "watch",
-        "eura_view": str(j.get("eura_view", "")),
+        "eura_take": str(j.get("eura_take", "")),  # Eura's own genuine opinion (she vets it herself)
         "confidence": str(j.get("confidence", "")).strip().lower() or "low",
         "reason": str(j.get("reason", "")),
     }
 
 
 async def judge_brand(candidate: dict[str, Any], *, completer: Completer | None = None) -> dict[str, Any]:
-    """Eura's quality judgment on one candidate: is_real, worth_adding, a hedged
-    take, recommendation (add/watch/reject), plus value-tier + caveat and the
-    grounding footprint. Two deterministic overrides beat the LLM: a known-SCAM hit
-    -> reject; a known value/fast-fashion brand -> real-but-caveated (never a vouch).
-    Editorial footprint is REPORTED, not punitive."""
+    """Eura's quality judgment on one candidate: is_real, worth_adding, her OWN take
+    (eura_take — her genuine opinion in her voice), recommendation (add/watch/reject),
+    plus value-tier + caveat and the grounding footprint. Two deterministic overrides
+    beat the LLM: a known-SCAM hit -> reject; a known value/fast-fashion brand ->
+    real-but-caveated (never a vouch). Editorial footprint is REPORTED, not punitive."""
     name = candidate.get("full_name") or candidate.get("brand") or ""
     brand = candidate.get("brand", "")
     url = candidate.get("url", "")
@@ -453,26 +453,87 @@ async def vet_brands(
     return report
 
 
+async def vouch_brand(
+    name: str,
+    user_take: str,
+    *,
+    completer: Completer | None = None,
+    searcher: Searcher | None = None,
+    force: bool = False,
+    overrides: dict[str, Any] | None = None,
+    staging_path: Any = None,
+    graph_path: Any = None,
+) -> dict[str, Any]:
+    """Add YOUR (developer) take to a brand you wear. user_take is your personal POV
+    — "I wear this and why" — kept SEPARATE from eura_take (Eura's own opinion, which
+    she generates when she vets the brand). Vouching is yours to choose; Eura never
+    nominates it. Three cases:
+      (A) already in the graph -> add your user_take in place (no-clobber unless force),
+      (B) sitting in staging    -> add your user_take + merge it,
+      (C) brand new             -> Eura sources it (generates her eura_take + grounds),
+                                   then merges it carrying both takes.
+    A real brand only — if Eura flags a brand-new name as not-real/scam, it's refused."""
+    from services.fashion.brand_graph_intake import to_staging_record
+    from services.fashion.brand_graph_merge import (
+        _GRAPH,
+        _STAGING,
+        add_user_take,
+        find_in_graph,
+        merge_record,
+        vouch_staged,
+    )
+
+    if not user_take.strip():
+        return {"ok": False, "reason": "a vouch needs a user_take — your POV on the brand"}
+    gpath = graph_path if graph_path is not None else _GRAPH
+    spath = staging_path if staging_path is not None else _STAGING
+    slug = _slugify(name)
+
+    # Case A — already in the graph: add your take in place (Eura's take is untouched).
+    if find_in_graph(slug, gpath) is not None:
+        return add_user_take(slug, user_take, force=force, graph_path=gpath)
+
+    # Case B — sitting in staging. vouch_staged returns 'error' only when it's not in
+    # staging -> fall through to the brand-new path.
+    staged = vouch_staged(slug, user_take, staging_path=spath, graph_path=gpath)
+    if "error" not in staged:
+        return staged
+
+    # Case C — brand new: Eura sources it (enrich + ground), forms HER take (judge),
+    # then merges with your user_take. Refuse if she can't vouch it's real.
+    candidate = await enrich_brand(name, completer=completer, searcher=searcher, force_ground=True)
+    if overrides:
+        candidate.update(overrides)
+    judgment = await judge_brand(candidate, completer=completer)
+    if not judgment.get("is_real"):
+        return {"ok": False, "reason": f"Eura flags {name!r} as not-real ({judgment.get('legitimacy_note', '')})"}
+    rec = to_staging_record(candidate)
+    rec["eura_take"] = judgment.get("eura_take", "")  # Eura's own opinion
+    rec["user_take"] = user_take  # yours
+    return merge_record(rec, graph_path=gpath)
+
+
 # Shared docs so the definitions + order live in the summary doc itself (and in
 # the standalone intake_guide()), not just in someone's head.
 _LEGEND = (
-    "**Legend**\n"
-    "- **Vouch (add)** — Eura thinks it's distinctive enough to vouch for. Needs YOUR "
-    "`eura_take` before it merges.\n"
-    "- **Known (watch)** — a real, recognizable brand Eura should know even if it's not a "
-    "statement. Merges as-is, no take needed.\n"
+    "**Legend** — two separate opinions per brand:\n"
+    "- **eura_take** — Eura's OWN genuine opinion, which she generates when she vets the brand. "
+    "Every brand she sources carries one. This is hers, not yours.\n"
+    "- **user_take** — YOUR developer POV: 'I wear this and why', in your own voice. Optional; you "
+    "add it via `vouch_brand` for brands you actually own. Separate from Eura's take.\n"
+    "- **add/watch** — Eura's hint on whether a brand is distinctive (add) or just a known staple "
+    "(watch). A hint only — it does NOT decide what you vouch.\n"
     "- **Skipped** — duplicate (already in the graph) or invalid (didn't pass schema).\n"
-    "- **needs deep check** — Eura couldn't confirm the brand is real (0 editorial sources). "
-    "Verify it before trusting — NOT a vouch request."
+    "- **needs deep check** — Eura couldn't confirm the brand is real (0 editorial sources). Verify."
 )
 _WORKFLOW = (
     "**How to use these tools, in order**\n"
-    '1. `propose_brands("<aesthetic>")` — generate + vet + stage; read this summary.\n'
-    "2. `merge_staging(dry_run=True)` — preview what's ready.\n"
-    "3. `merge_staging()` — adds the **Known (watch)** staples (no authoring).\n"
-    "4. `list_pending_vouches()` — see each **Vouch** with its sources + Eura's view.\n"
-    '5. `accept_brand("<slug>", eura_take="...")` — author each Vouch; it merges on the spot.\n'
-    "6. `merge_staging()` — commit anything still pending once authored."
+    '1. `propose_brands("<aesthetic>")` — Eura sources + vets + forms HER take + stages; read the summary.\n'
+    "2. `merge_staging(dry_run=True)` — preview what would merge.\n"
+    "3. `merge_staging()` — adds it all to the graph (each carries Eura's own take).\n"
+    "4. `list_brands()` — the names, flagged by whether they have YOUR user_take yet.\n"
+    '5. `vouch_brand("<brand you wear>", user_take="I wear this because...")` — add YOUR POV (works '
+    "whether the brand is already in the graph, in staging, or brand-new)."
 )
 
 
@@ -509,13 +570,13 @@ def summarize_report(report: dict[str, Any]) -> str:
             line += f" · {src} sources"
         if j.get("needs_deep_check"):
             line += " · needs deep check"
-        if j.get("eura_view"):
-            line += f"\n  - _{j['eura_view']}_"
+        if j.get("eura_take"):
+            line += f"\n  - _{j['eura_take']}_"  # Eura's own take
         (adds if j.get("recommendation") == "add" else watches).append(line)
     if adds:
-        lines += ["", f"## Vouch — {len(adds)} (need your eura_take)", *adds]
+        lines += ["", f"## Eura's picks — {len(adds)} (distinctive — vouch if you wear them)", *adds]
     if watches:
-        lines += ["", f"## Known — {len(watches)} (merge as-is)", *watches]
+        lines += ["", f"## Known staples — {len(watches)} (merge as coverage)", *watches]
     if skipped:
         lines += ["", f"## Skipped — {len(skipped)}", *skipped]
     lines += ["", "---", "", _WORKFLOW]
