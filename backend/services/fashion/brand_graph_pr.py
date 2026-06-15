@@ -16,6 +16,7 @@ the real repo and opens real PRs, so it is a HUMAN-TRIGGERED step — never auto
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -23,6 +24,11 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+# Per-command ceiling. A git/gh call that hangs (e.g. waiting on a credential
+# prompt) would otherwise block forever and drop the stdio MCP server — this fails
+# fast instead, and the tool wrapper turns it into a clean error.
+_CMD_TIMEOUT_SEC = 60
 
 # Repo root is four up from this file: fashion -> services -> backend -> <repo>.
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -43,7 +49,23 @@ _PR_BODY = (
 
 
 def _default_runner(cmd: list[str], *, cwd: Path | None = None) -> str:
-    return subprocess.run(cmd, cwd=str(cwd or _REPO_ROOT), check=True, capture_output=True, text=True).stdout
+    # GIT_TERMINAL_PROMPT=0 makes git FAIL instead of blocking on a credential
+    # prompt; gh uses its keyring token non-interactively. Plus a hard timeout.
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never"}
+    try:
+        return subprocess.run(
+            cmd,
+            cwd=str(cwd or _REPO_ROOT),
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=_CMD_TIMEOUT_SEC,
+            env=env,
+        ).stdout
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f"`{' '.join(cmd[:3])}` timed out after {_CMD_TIMEOUT_SEC}s") from e
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError(f"`{' '.join(cmd[:3])}` failed: {(e.stderr or e.stdout or '').strip()[:300]}") from e
 
 
 def _open_brand_branch(run: Runner) -> str | None:
