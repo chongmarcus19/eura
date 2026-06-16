@@ -575,3 +575,21 @@ def test_no_directive_mixes_any_with_specific_occasions(entries):
         if isinstance(occ, list) and "any" in occ and len(occ) > 1:
             offenders.append((e.get("rule"), occ))
     assert not offenders, f"mixed-'any' occasion lists (strip 'any'): {offenders}"
+
+
+def test_any_stripped_then_event_gated_on_cold_turn():
+    """Guardrail feeds the Defect #6 cold-turn event-gate too, not just the warm-turn
+    occasion hard-gate. ["wedding", "any"] with occasion=None strips to ["wedding"],
+    which is event-gated -> suppressed on a cold turn; it still fires when the event
+    occasion is present. Pins that BOTH downstream gates inherit the normalization."""
+    entry = _directive(["wedding", "any"])
+    assert _score(entry, None) == 0.0  # "any" stripped -> {wedding} ⊆ events -> cold-gated
+    assert _score(entry, "wedding") > 0.0  # fires when the event occasion is present
+
+
+def test_any_stripped_register_directive_still_fires_on_cold_turn():
+    """Symmetric guard: stripping "any" from a register entry (["office","work","any"])
+    must NOT cold-gate it — [office, work] is not a subset of the discrete-event set, so
+    it still fires on a no-occasion turn. Pins the guardrail doesn't over-suppress."""
+    entry = _directive(["office", "work", "any"])
+    assert _score(entry, None) > 0.0
