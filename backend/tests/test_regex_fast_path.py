@@ -262,6 +262,14 @@ class TestRegexFastPathClosingSignals:
             "works for me",
             "I'll do that",
             "I'm set",
+            # "we ('re/are) good/set/done" variants + trailing "?" (Pass 2.3 coverage gap)
+            "we good",
+            "we're good",
+            "we are good",
+            "we're set",
+            "we done",
+            "we good now?",
+            "we're good?",
         ],
     )
     def test_closing_signals_route_to_general_chat(self, text):
@@ -281,6 +289,9 @@ class TestRegexFastPathClosingSignals:
             "that works but the shoes are off",  # genuine follow-up — needs LLM
             "I'm going to the gym",  # not a closing — needs LLM
             "should I go with this or that",  # a question — needs LLM
+            "were good",  # past tense, not "we're" — apostrophe required in the pattern
+            "we're good at matching colors",  # not a closing — has a trailing clause
+            "we're going out tonight",  # not good/set/done — needs LLM
         ],
     )
     def test_real_followups_do_not_match_closing_signal(self, text):

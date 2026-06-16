@@ -198,8 +198,9 @@ _REGEX_INTENTS = {
                 r"|i'?ll\s+(do|go\s+with|wear)\s+(this|that|it)"
                 r"|i\s+feel\s+good\s+about\s+(this|that|it)"
                 r"|i(?:'?m|\s+am)\s+(good|set|done)(\s+with\s+(this|it|that))?"
+                r"|we(?:'re|\s+are)?\s+(good|set|done)"
                 r"|that\s+works|works\s+for\s+me)"
-                r"[.!, ]*\s*(now)?[.!, ]*\s*(for\s+me|thanks|thank you|i'?m\s+good)?[.!]*\s*$",
+                r"[.!, ]*\s*(now)?[.!, ]*\s*(for\s+me|thanks|thank you|i'?m\s+good)?[.!?]*\s*$",
                 re.I,
             ),
             # Brand-preference mentions. Use \s* between syllables for brand
