@@ -421,6 +421,32 @@ _COMMON_ENGLISH_STOP: frozenset[str] = frozenset(
         "sorta",
         "maybe",
         "also",
+        # 2026-06: common color words captured as trend/fallback entities
+        # (live bug: Round 1 Theo T2 — "navy" matched as a trend entity →
+        # entity="navy", wasted Tavily call). A bare color is not a trend/brand
+        # entity; "navy Carhartt jacket" still fires on the brand via the
+        # brand/trend branch (the filter only rejects when the WHOLE entity is a
+        # stop token). Same mechanism as the intensifier guard above.
+        "navy",
+        "olive",
+        "burgundy",
+        "charcoal",
+        "cream",
+        "rust",
+        "sage",
+        "tan",
+        "slate",
+        "ivory",
+        "mauve",
+        "taupe",
+        "khaki",
+        "camel",
+        "mustard",
+        "coral",
+        "wine",
+        "plum",
+        "forest",
+        "cobalt",
         # Common adjectives in fashion questions
         "good",
         "bad",
