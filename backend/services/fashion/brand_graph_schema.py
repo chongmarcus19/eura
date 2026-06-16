@@ -58,6 +58,30 @@ TASTE_DIRECTIONS: frozenset[str] = frozenset(
 # brand-safety policy) — never a taste vouch.
 BASE_TIERS: frozenset[str] = frozenset({"value", "entry", "entry_plus", "accessible", "premium", "luxury"})
 
+
+# --- Invariant: taste and budget are SEPARATE axes -----------------------------
+# A brand's PRICE tier (BASE_TIERS) and its TASTE directions (TASTE_DIRECTIONS) are
+# distinct vocabularies and MUST stay disjoint. Budget is resolved from price/tier
+# and the user's spend — never from taste; ranking is by taste fit — never by price
+# tier. Keeping them separate is what makes "old-money taste on a student budget"
+# answerable: show the look at his price (aspiration_alternatives), never priced-out
+# or dumbed-down. The two token sets overlapping would let a tier be read as a taste
+# tag (or vice versa), silently merging the axes — so we forbid it structurally and
+# check at import, not just in a test.
+def assert_taste_budget_disjoint() -> None:
+    """Guarantee the price-tier and taste vocabularies never overlap. Raises if a
+    future edit puts the same token in both — the one way the axes could merge in
+    the data model. Called at import; also covered by a test."""
+    overlap = BASE_TIERS & TASTE_DIRECTIONS
+    if overlap:
+        raise AssertionError(
+            f"taste/budget separation violated: {sorted(overlap)} appear in BOTH BASE_TIERS "
+            "and TASTE_DIRECTIONS. Price tier and taste are separate axes — keep them disjoint."
+        )
+
+
+assert_taste_budget_disjoint()
+
 # The canonical garment taxonomy brand_gate matches a need against. Deliberately
 # coarse — one shelf per token — because the gate's job is "is this brand good at
 # THIS kind of thing," not micro-merchandising.
@@ -229,6 +253,45 @@ CATEGORY_ALIASES: dict[str, str] = {
     "trend_testing": "tees",
     "trend_silhouettes": "outerwear",
 }
+
+# How hard brand_gate should steer for a given CANONICAL category. Set per-category,
+# not per-brand: a brand is only "steer-worthy" relative to a category (John Smedley
+# steers for knit, is irrelevant to sneakers), and brand quality/safety is already
+# carried by tier/value/caveat. Three modes:
+#   steer — bias the search toward the curated allowlist (the proven-best behavior).
+#   floor — no allowlist bias; keep open-web breadth + apply the budget/color and
+#           legitimacy floors. The MECHANISM is built (and unit-tested), but it is
+#           deliberately UNASSIGNED right now.
+#   none  — behave like open intent: no curation at all (too thin to curate).
+#
+# WHY no category is `floor` (CC+CD decision, 2026-06-16): floor was measured twice
+# (with and without the legitimacy filter) and lost to steer on broad categories.
+# CD's diagnosis: the grader is circular — allowlist_compliance (0.30 weight) DEFINES
+# "good" partly as "we curated it," so floor (open-web) structurally cannot win; it
+# never got a fair trial. Floor's real value is the long tail broad categories can't
+# cover, but we cannot evaluate it fairly until (1) the grader separates brand QUALITY
+# from graph MEMBERSHIP and (2) measurement uses frozen SerpAPI fixtures (live
+# timeout variance ~±0.013 drowns effects this size). Until then: steer + none only.
+GATE_MODES: tuple[str, ...] = ("steer", "floor", "none")
+_DEFAULT_GATE_MODE = "steer"
+CATEGORY_GATE_MODE: dict[str, str] = {
+    # none — too thin to curate; behave like open intent (steering 1-4 brands loses
+    # to open web). Everything else defaults to `steer`.
+    "polos": "none",
+    "sandals": "none",
+    "joggers": "none",
+    "loungewear": "none",
+}
+
+
+def gate_mode_for(canonical_category: str | None) -> str:
+    """Gate behavior for a canonical category. Defaults to `steer` (the measured-best
+    behavior); only the genuinely-thin cells are `none`. `floor` exists as a mode but
+    is currently unassigned (see the note on CATEGORY_GATE_MODE)."""
+    if not canonical_category:
+        return _DEFAULT_GATE_MODE
+    return CATEGORY_GATE_MODE.get(canonical_category, _DEFAULT_GATE_MODE)
+
 
 REQUIRED_FIELDS: tuple[str, ...] = ("brand", "tier", "price_range", "taste_directions", "best_categories")
 # Authored on acceptance (Marcus's voice) — absence is a warning, not an error.

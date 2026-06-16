@@ -21,7 +21,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from services.mart.harness.domains import domain_of, normalize_tokens, parse_price
+from services.mart.harness.domains import (
+    classify_domain,
+    domain_of,
+    is_known_dropship,
+    normalize_tokens,
+    parse_price,
+)
 
 # A search function: (query, brands, max_results, start) -> list[raw product dict].
 # Defaults to the real SearchService; tests inject a fake.
@@ -91,6 +97,7 @@ class EngineConfig:
     max_results: int = 10
     brand_gate: bool = False  # W1.1 — bias the query to selected brand-graph slugs
     constraint_filter: bool = False  # W1.1b — post-fetch drop of over-budget/off-color items
+    legitimacy_filter: bool = False  # W1.1c — post-fetch drop of scam/junk sources (the floor)
     rerank: bool = False  # Phase 3 / W1.2 — taste-rerank pass
     affiliate_wrap: bool = False  # Phase 3 / W1.3 — Skimlinks/Sovrn wrapping
 
@@ -100,6 +107,7 @@ class EngineConfig:
             "max_results": self.max_results,
             "brand_gate": self.brand_gate,
             "constraint_filter": self.constraint_filter,
+            "legitimacy_filter": self.legitimacy_filter,
             "rerank": self.rerank,
             "affiliate_wrap": self.affiliate_wrap,
         }
@@ -127,7 +135,15 @@ def resolve_config(config: str | EngineConfig | dict[str, Any]) -> EngineConfig:
         return ENGINE_CONFIGS[config]
     if isinstance(config, dict):
         name = config.get("name", "custom")
-        known = {"name", "max_results", "brand_gate", "constraint_filter", "rerank", "affiliate_wrap"}
+        known = {
+            "name",
+            "max_results",
+            "brand_gate",
+            "constraint_filter",
+            "legitimacy_filter",
+            "rerank",
+            "affiliate_wrap",
+        }
         unknown = set(config) - known
         if unknown:
             raise ValueError(f"Unknown EngineConfig fields: {sorted(unknown)}")
@@ -149,22 +165,25 @@ def _guard_unimplemented(cfg: EngineConfig) -> None:
 
 def _build_query(
     spec: Any, cfg: EngineConfig, *, counters: dict[str, Any] | None = None
-) -> tuple[str, list[str] | None]:
-    """Map a spec to (query, brands) for the search call.
+) -> tuple[str, list[str] | None, bool]:
+    """Map a spec to (query, brands, apply_floor) for the search call.
 
     raw_serpapi: pass the query through, no brand constraint.
-    brand_gate: select category-appropriate graph brands (vouched intent) and bias
-    the single call toward them; open intent bypasses to identical raw behavior; a
-    category with no graph coverage falls through to an open-web requery (no
-    off-category brands). The selection trace is stashed in counters['brand_gate']."""
+    brand_gate: per-category gate_mode (see brand_graph_schema) — `steer` selects
+    category-appropriate graph brands and biases the call toward them; `floor` keeps
+    the raw query (open-web breadth) but flags the budget/color floor; `none` and
+    open intent bypass to identical raw behavior. A steer category with no graph
+    coverage falls through to an open-web requery (no off-category brands). The
+    selection trace is stashed in counters['brand_gate']; `apply_floor` tells the
+    caller to run the constraint filter even when cfg.constraint_filter is off."""
     if not cfg.brand_gate:
-        return spec.query, None
+        return spec.query, None, False
     from services.mart.harness.brand_gate import plan_brand_gate_query
 
     query, brands, debug = plan_brand_gate_query(spec)
     if counters is not None:
         counters["brand_gate"] = debug
-    return query, brands
+    return query, brands, bool(debug.get("apply_floor"))
 
 
 def _violates_constraints(p: Product, constraints: dict[str, Any]) -> bool:
@@ -201,6 +220,35 @@ def _apply_constraint_filter(products: list[Product], spec: Any, *, min_results:
     return ok + bad[: max(0, min_results - len(ok))]
 
 
+def _is_scam(p: Product) -> bool:
+    """Known-scam storefront (authored blocklist) — never surfaced, ever."""
+    host = domain_of(p.product_url) or (p.source or "")
+    return is_known_dropship(p.source, p.brand, host, p.title)
+
+
+def _is_junk(p: Product) -> bool:
+    """Junk marketplace (aliexpress/temu/...) — scam-seller risk. Dropped, but may
+    backfill a thin feed (less-bad than a known scam). Mirrors the grader's 0.10
+    legitimacy tier; 'value' / 'marketplace' / own-domain / graph are NOT junk."""
+    verdict = classify_domain(p.source)
+    if verdict == "ok":
+        verdict = classify_domain(p.product_url)
+    return verdict == "junk"
+
+
+def _apply_legitimacy_filter(products: list[Product], *, min_results: int = 3) -> list[Product]:
+    """Post-fetch pass (W1.1c — the floor's legitimacy guard): drop scam + junk
+    sources so `floor` (open-web breadth, no allowlist bias) still can't surface
+    garbage. Cheap-but-real 'value' brands are KEPT (recommendable with a caveat).
+    Known scams are never surfaced; junk may backfill only to avoid an empty feed."""
+    not_scam = [p for p in products if not _is_scam(p)]
+    legit = [p for p in not_scam if not _is_junk(p)]
+    if len(legit) >= min_results:
+        return legit
+    junk = [p for p in not_scam if _is_junk(p)]
+    return legit + junk[: max(0, min_results - len(legit))]
+
+
 def run_spec_through_engine(
     spec: Any,
     config: str | EngineConfig | dict[str, Any],
@@ -218,17 +266,30 @@ def run_spec_through_engine(
     cfg = resolve_config(config)
     _guard_unimplemented(cfg)
 
-    query, brands = _build_query(spec, cfg, counters=counters)
+    query, brands, apply_floor = _build_query(spec, cfg, counters=counters)
     raw = search_fn(query, brands, cfg.max_results, 0) or []
     if counters is not None:
         counters["search_calls"] = counters.get("search_calls", 0) + 1
 
     products = [Product.from_raw(r) for r in raw if isinstance(r, dict)]
-    if cfg.constraint_filter:
+    # gate_mode=floor applies BOTH post-fetch floors per-spec even on the plain
+    # brand_gate config: the budget/color floor and the legitimacy floor. The
+    # brand_gate_filtered config applies the budget floor to every spec; an explicit
+    # legitimacy_filter flag forces the legitimacy floor on every spec.
+    if cfg.constraint_filter or apply_floor:
         before = len(products)
         products = _apply_constraint_filter(products, spec)
         if counters is not None:
             counters["constraint_filter"] = {
+                "before": before,
+                "after": len(products),
+                "dropped": before - len(products),
+            }
+    if cfg.legitimacy_filter or apply_floor:
+        before = len(products)
+        products = _apply_legitimacy_filter(products)
+        if counters is not None:
+            counters["legitimacy_filter"] = {
                 "before": before,
                 "after": len(products),
                 "dropped": before - len(products),

@@ -219,46 +219,296 @@ def test_brand_gate_bypasses_open_intent_identical():
     assert gate_counters["brand_gate"]["bypassed"] is True
 
 
-def test_brand_gate_selects_brands_for_covered_category():
-    """Vouched knit (graph-covered) -> brand-biased single call, no requery."""
+def test_gate_mode_for_assignment_and_default():
+    """floor lost to steer + is currently unassigned: broad categories steer, only the
+    genuinely-thin cells are none, default steer. The floor MECHANISM is still tested
+    below via an explicit override."""
+    from services.fashion.brand_graph_schema import gate_mode_for
+
+    assert gate_mode_for("sneakers") == "steer"
+    assert gate_mode_for("knitwear") == "steer"
+    assert gate_mode_for("polos") == "none"
+    assert gate_mode_for("totally_unknown") == "steer"  # default steer
+    assert gate_mode_for(None) == "steer"
+
+
+def test_brand_gate_steer_selects_brands_for_covered_category():
+    """A STEER category with coverage (sneakers) -> brand-biased single call, no requery."""
     spec = ProductSpec(
-        spec_id="v_knit",
-        query="a knit that fits my style",
+        spec_id="v_sneak",
+        query="a clean everyday sneaker",
         intent="vouched",
-        category="old_money_knit",
-        constraints={"budget_max": 250, "currency": "USD"},
-        user_context={"taste_identity": "old-money, heritage"},
+        category="streetwear_sneakers",
+        constraints={"budget_max": 150, "currency": "USD"},
+        user_context={"taste_identity": "streetwear, minimalist"},
     )
     fn = _capturing_search([DM_BLACK])
     counters: dict = {}
     run_spec_through_engine(spec, "brand_gate", fn, counters=counters)
     gate = counters["brand_gate"]
     assert counters["search_calls"] == 1  # <=1 call on the bias path
+    assert gate["gate_mode"] == "steer"
     assert gate["bypassed"] is False
     assert gate["requery"] is False
-    assert gate["selected"], "expected graph knitwear brands to be selected"
+    assert gate["selected"], "expected graph sneaker brands to be selected"
     assert fn.calls[0]["brands"] == gate["selected"]  # the bias reached the call
 
 
-def test_brand_gate_requeries_uncovered_category_no_offcategory_brands():
-    """Suiting has zero graph coverage -> open-web requery, never off-category brands."""
+def test_brand_gate_floor_no_bias_but_applies_budget_floor(monkeypatch):
+    """floor mode: no allowlist bias (open-web breadth kept), but the budget/color
+    floor still runs -- even on the plain brand_gate config. floor is unassigned by
+    default now, so force suiting->floor to exercise the mechanism."""
+    from services.fashion import brand_graph_schema as schema
+
+    monkeypatch.setitem(schema.CATEGORY_GATE_MODE, "suits", "floor")
     spec = ProductSpec(
         spec_id="v_suit",
+        query="first proper charcoal business suit",
+        intent="vouched",
+        category="suiting",
+        constraints={"budget_max": 150, "currency": "USD"},
+        user_context={"taste_identity": "old-money, classic"},
+    )
+    items = [
+        _raw("a", "Charcoal suit A", "BrA", "$100.00", "a.com", "https://a.com"),
+        _raw("b", "Charcoal suit B", "BrB", "$120.00", "b.com", "https://b.com"),
+        _raw("c", "Charcoal suit C", "BrC", "$140.00", "c.com", "https://c.com"),
+        DM_BLACK,  # $170 — over budget
+        OVER_BUDGET,  # $320 — over budget
+    ]
+    fn = _capturing_search(items)
+    counters: dict = {}
+    out = run_spec_through_engine(spec, "brand_gate", fn, counters=counters)
+    gate = counters["brand_gate"]
+    assert gate["gate_mode"] == "floor"
+    assert gate["bypassed"] is False
+    assert fn.calls[0]["brands"] is None  # no allowlist bias — open-web breadth kept
+    assert counters["constraint_filter"]["dropped"] == 2  # floor ran w/o _filtered config
+    assert all(p.price_amount <= 150 for p in out)
+
+
+def test_brand_gate_none_mode_bypasses_identical_to_raw(monkeypatch):
+    """A NONE category behaves like open intent: no bias, no floor, identical to raw."""
+    from services.fashion import brand_graph_schema as schema
+
+    monkeypatch.setitem(schema.CATEGORY_GATE_MODE, "denim", "none")
+    spec = ProductSpec(
+        spec_id="v_denim",
+        query="raw denim jeans",
+        intent="vouched",
+        category="denim",
+        constraints={"budget_max": 130, "currency": "USD"},
+        user_context={"taste_identity": "heritage"},
+    )
+    fn = _capturing_search([DM_BLACK, OVER_BUDGET])
+    counters: dict = {}
+    out = run_spec_through_engine(spec, "brand_gate", fn, counters=counters)
+    gate = counters["brand_gate"]
+    assert gate["gate_mode"] == "none"
+    assert gate["bypassed"] is True
+    assert fn.calls[0]["brands"] is None
+    assert "constraint_filter" not in counters  # none => no floor, untouched feed
+    assert len(out) == 2
+
+
+def test_brand_gate_steer_uncovered_requeries_no_offcategory_brands(monkeypatch):
+    """A STEER category with no graph coverage -> open-web requery, never off-category
+    brands. Forced via an empty graph + a steer override so the path stays tested."""
+    import types
+
+    from services.fashion import brand_graph_schema as schema
+
+    monkeypatch.setitem(schema.CATEGORY_GATE_MODE, "suits", "steer")
+    spec = ProductSpec(
+        spec_id="v_suit2",
         query="first proper charcoal business suit",
         intent="vouched",
         category="suiting",
         constraints={"budget_max": 700, "currency": "USD"},
         user_context={"taste_identity": "old-money, classic"},
     )
-    fn = _capturing_search([DM_BLACK])
+    empty_graph = types.SimpleNamespace(brands={})
+    query, brands, debug = bg.plan_brand_gate_query(spec, graph=empty_graph)
+    assert debug["gate_mode"] == "steer"
+    assert debug["requery"] is True
+    assert brands is None  # NO off-category graph brands injected
+    assert "suit" in query.lower()  # query tightened on the garment
+
+
+def test_budget_ceiling_independent_of_taste():
+    """taste != budget (structural): changing the user's taste must NOT move the
+    resolved budget ceiling. Locks the separation in the gate's budget resolver."""
+    base = dict(spec_id="b", query="a knit", category="old_money_knit", constraints={})
+    prep = ProductSpec(**base, user_context={"taste_identity": "old-money, prep"})
+    street = ProductSpec(**base, user_context={"taste_identity": "streetwear, creative"})
+    assert bg.resolve_budget_ceiling(prep) == bg.resolve_budget_ceiling(street)
+
+
+def test_select_brands_budget_filters_by_price_not_taste():
+    """taste != budget (structural): the budget filter gates on PRICE only. A
+    perfect-taste brand over the ceiling is dropped; an in-budget brand survives even
+    with weak taste fit — so aspirational taste can never price the user out."""
+    import types
+
+    graph = types.SimpleNamespace(
+        brands={
+            "lux_perfect": {
+                "brand": "lux_perfect",
+                "best_categories": ["knitwear"],
+                "taste_directions": ["prep", "classic"],  # perfect fit for the user
+                "price_min": 800,
+                "price_max": 2000,
+            },
+            "cheap_meh": {
+                "brand": "cheap_meh",
+                "best_categories": ["knitwear"],
+                "taste_directions": ["streetwear"],  # poor fit for the user
+                "price_min": 40,
+                "price_max": 120,
+            },
+        }
+    )
+    spec = ProductSpec(
+        spec_id="b",
+        query="a knit",
+        intent="vouched",
+        category="old_money_knit",
+        constraints={"budget_max": 200, "currency": "USD"},
+        user_context={"taste_identity": "old-money, prep"},
+    )
+    selected, _dbg = bg.select_brands(spec, graph)
+    assert "lux_perfect" not in selected  # perfect taste but over $200 -> dropped on PRICE
+    assert "cheap_meh" in selected  # weak taste but in budget -> survives
+
+
+def _owned_graph():
+    import types
+
+    return types.SimpleNamespace(
+        brands={
+            "apc": {"brand": "apc", "best_categories": ["knitwear", "denim"], "price_min": 100, "price_max": 400},
+            "sunspel": {"brand": "sunspel", "best_categories": ["knitwear", "tees"], "price_min": 50, "price_max": 500},
+            "uniqlo": {"brand": "uniqlo", "best_categories": ["knitwear", "basics"], "price_min": 10, "price_max": 60},
+        }
+    )
+
+
+def test_infer_spend_from_owned_uses_category_median():
+    """Spend inferred from owned brands = median price_max of the owned brands that
+    cover the category (median resists a single splurge)."""
+    spec = ProductSpec(
+        spec_id="o",
+        query="a knit",
+        category="old_money_knit",
+        constraints={},
+        user_context={"owned_brands": ["Sunspel", "Uniqlo", "apc"]},
+    )
+    # knitwear price_max = [400, 500, 60] -> sorted [60, 400, 500] -> median 400
+    assert bg.infer_spend_from_owned(spec, _owned_graph(), "knitwear") == 400.0
+    # No owned brands -> no signal.
+    bare = ProductSpec(spec_id="o2", query="a knit", category="old_money_knit", constraints={}, user_context={})
+    assert bg.infer_spend_from_owned(bare, _owned_graph(), "knitwear") is None
+
+
+def test_budget_ceiling_inference_order():
+    """Ceiling order: explicit budget > learned_spend > inferred-from-owned > band."""
+    owned_ctx = {"owned_brands": ["Sunspel", "Uniqlo", "apc"]}
+    g = _owned_graph()
+    # Inferred (400) beats the cold-start band (old_money_knit band = 200).
+    infer = ProductSpec(spec_id="c", query="q", category="old_money_knit", constraints={}, user_context=owned_ctx)
+    assert bg.resolve_budget_ceiling(infer, graph=g) == 400.0
+    # Explicit budget wins over inference.
+    explicit = ProductSpec(
+        spec_id="c", query="q", category="old_money_knit", constraints={"budget_max": 150}, user_context=owned_ctx
+    )
+    assert bg.resolve_budget_ceiling(explicit, graph=g) == 150.0
+    # No owned signal -> authored cold-start band.
+    cold = ProductSpec(spec_id="c", query="q", category="old_money_knit", constraints={}, user_context={})
+    assert bg.resolve_budget_ceiling(cold, graph=g) == 200.0
+
+
+def test_owned_brands_move_budget_never_taste():
+    """taste != budget at the INFERENCE boundary (CD): owning premium brands moves the
+    budget ceiling but must NEVER nudge taste. Own A.P.C./Sunspel with streetwear
+    taste -> higher budget, unchanged taste tags."""
+    g = _owned_graph()
+    no_owned = ProductSpec(
+        spec_id="x", query="q", category="old_money_knit", constraints={}, user_context={"taste_identity": "streetwear"}
+    )
+    owns_premium = ProductSpec(
+        spec_id="x",
+        query="q",
+        category="old_money_knit",
+        constraints={},
+        user_context={"taste_identity": "streetwear", "owned_brands": ["apc", "sunspel"]},
+    )
+    # Owned brands never leak into taste — the parsed taste tags are identical.
+    assert bg._parse_taste(no_owned.user_context["taste_identity"]) == bg._parse_taste(
+        owns_premium.user_context["taste_identity"]
+    )
+    # But the budget ceiling DID move (premium owned -> above the cold-start band).
+    assert bg.resolve_budget_ceiling(owns_premium, graph=g) > bg.resolve_budget_ceiling(no_owned, graph=g)
+
+
+# --- legitimacy filter (W1.1c — the floor's scam/junk guard) --------------------
+
+_SCAM = _raw("scam", "Charcoal Suit Cheap", "Cicinia", "$90.00", "cicinia.com", "https://cicinia.com/suit")
+
+
+def test_legitimacy_filter_drops_scam_and_junk_keeps_real():
+    spec = ProductSpec(spec_id="lf", query="x", constraints={})
+    items = [
+        _raw("a", "Real A", "BrA", "$100.00", "a.com", "https://a.com"),
+        _raw("b", "Real B", "BrB", "$110.00", "b.com", "https://b.com"),
+        _raw("c", "Real C", "BrC", "$120.00", "c.com", "https://c.com"),
+        JUNK,  # aliexpress — junk marketplace
+        _SCAM,  # Cicinia — authored known scam
+    ]
     counters: dict = {}
-    run_spec_through_engine(spec, "brand_gate", fn, counters=counters)
-    gate = counters["brand_gate"]
-    assert gate["requery"] is True
-    assert gate["selected"] == []
-    assert counters["search_calls"] == 1  # still <=1 call
-    assert fn.calls[0]["brands"] is None  # NO off-category graph brands injected
-    assert "suit" in fn.calls[0]["query"].lower()  # query tightened on the garment
+    out = run_spec_through_engine(
+        spec, {"name": "lf", "legitimacy_filter": True}, _fake_search(items), counters=counters
+    )
+    assert not any("cicinia" in p.source.lower() for p in out)  # scam gone
+    assert not any("aliexpress" in (p.domain + p.source).lower() for p in out)  # junk gone
+    assert len(out) == 3 and counters["legitimacy_filter"]["dropped"] == 2
+
+
+def test_legitimacy_filter_never_surfaces_scam_even_when_thin():
+    """Known scams are never surfaced; junk may backfill a thin feed, scams cannot."""
+    spec = ProductSpec(spec_id="lf2", query="x", constraints={})
+    items = [_raw("a", "Real A", "BrA", "$50.00", "a.com", "https://a.com"), JUNK, _SCAM]
+    out = run_spec_through_engine(spec, {"name": "lf", "legitimacy_filter": True}, _fake_search(items))
+    assert not any("cicinia" in p.source.lower() for p in out)  # scam NEVER backfilled
+    assert any("aliexpress" in p.domain.lower() for p in out)  # junk backfilled to avoid empty
+
+
+def test_floor_applies_legitimacy_filter_on_plain_brand_gate(monkeypatch):
+    """gate_mode=floor runs the legitimacy floor even on the plain brand_gate config.
+    floor is unassigned by default; force suiting->floor to exercise the mechanism."""
+    from services.fashion import brand_graph_schema as schema
+
+    monkeypatch.setitem(schema.CATEGORY_GATE_MODE, "suits", "floor")
+    spec = ProductSpec(
+        spec_id="vs",
+        query="charcoal business suit",
+        intent="vouched",
+        category="suiting",  # forced to floor above
+        constraints={},
+        user_context={"taste_identity": "classic"},
+    )
+    items = [
+        _raw("a", "Suit A", "BrA", "$200.00", "a.com", "https://a.com"),
+        _raw("b", "Suit B", "BrB", "$210.00", "b.com", "https://b.com"),
+        _raw("c", "Suit C", "BrC", "$220.00", "c.com", "https://c.com"),
+        JUNK,
+        _SCAM,
+    ]
+    counters: dict = {}
+    out = run_spec_through_engine(spec, "brand_gate", _fake_search(items), counters=counters)
+    assert counters["brand_gate"]["gate_mode"] == "floor"
+    assert "legitimacy_filter" in counters  # floor triggered it without the _filtered config
+    assert not any("cicinia" in p.source.lower() for p in out)
+    assert not any("aliexpress" in p.domain.lower() for p in out)
 
 
 def test_brand_gate_filtered_registered():
@@ -478,6 +728,26 @@ def test_aggregate_weight_coverage_open():
     assert 0.0 <= agg["overall"] <= 1.0
     # taste not present -> weight coverage is retrieval+constraint+junk = 0.90.
     assert abs(agg["weight_coverage"] - 0.90) < 1e-9
+
+
+def test_vouched_overall_weights_quality_not_membership():
+    """De-circularized grader: the vouched overall weights legitimacy (source QUALITY),
+    NOT allowlist_compliance (graph MEMBERSHIP). A zero allowlist score must not drag a
+    high-quality result down — membership is reported but unweighted."""
+    v = grader._WEIGHTS["vouched"]
+    assert "allowlist_compliance" not in v  # membership demoted to diagnostic
+    assert v.get("legitimacy") == 0.30 and abs(sum(v.values()) - 1.0) < 1e-9
+    axes = [
+        grader.AxisResult("taste_alignment", applicable=True, score=0.8, detail={}),
+        grader.AxisResult("legitimacy", applicable=True, score=0.9, detail={}),
+        grader.AxisResult("constraint_satisfaction", applicable=True, score=1.0, detail={}),
+        grader.AxisResult("junk_rate", applicable=True, score=1.0, detail={}),
+        grader.AxisResult("allowlist_compliance", applicable=True, score=0.0, detail={}),  # off-graph
+    ]
+    agg = grader.aggregate(axes, "vouched")
+    # 0.4*0.8 + 0.3*0.9 + 0.2*1.0 + 0.1*1.0 = 0.89 — allowlist=0 is ignored.
+    assert abs(agg["overall"] - 0.89) < 1e-9
+    assert "allowlist_compliance" not in agg["weighted_axes"]
 
 
 # --- runner: end to end (offline, no taste) -------------------------------------

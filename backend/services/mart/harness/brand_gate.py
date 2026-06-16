@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -151,10 +152,57 @@ def _lower_set(values: Any) -> set[str]:
     return {str(v).strip().lower() for v in (values or []) if isinstance(v, str)}
 
 
-def resolve_budget_ceiling(spec: Any, learned_spend: float | None = None) -> float | None:
+def _slug(name: str) -> str:
+    """Match a free-text brand name to a graph slug ('A.P.C.' -> 'a_p_c')."""
+    return re.sub(r"[^a-z0-9]+", "_", str(name).strip().lower()).strip("_")
+
+
+def infer_spend_from_owned(spec: Any, graph: Any, graph_cat: str | None = None) -> float | None:
+    """Infer the user's typical spend from brands he OWNS/mentions, via the graph's
+    price_max. Per-category when those owned brands cover graph_cat, else across all
+    owned. Uses the MEDIAN so a single splurge/gift doesn't drag the posture up
+    (owned != willing-to-spend-again). Returns None when there's no usable signal.
+
+    This is a SOFT posture signal, never a hard cap: it only fills the `learned_spend`
+    slot in resolve_budget_ceiling, where a user's explicit budget_max still wins, and
+    it is derived from PRICE only — taste never feeds it (taste != budget).
+
+    FUTURE HARDENING (CD, 2026-06-16): a single owned brand is likely a gift/hand-me-
+    down (a student "owns a Barbour" he was given), so it shouldn't set the posture.
+    When Mart purchase history exists, weight self-selected purchases above
+    conversational mentions, and weight multiple owned brands in a category above a
+    lone item. The median already blunts one outlier; full weighting is a later pass."""
+    owned = (spec.user_context or {}).get("owned_brands") or []
+    if not owned or graph is None:
+        return None
+    from services.fashion.brand_graph_schema import canonical_categories
+
+    brands = getattr(graph, "brands", {})
+    in_cat: list[float] = []
+    overall: list[float] = []
+    for name in owned:
+        rec = brands.get(_slug(name))
+        if not rec:
+            continue
+        pmax = rec.get("price_max")
+        if not isinstance(pmax, (int, float)):
+            continue
+        overall.append(float(pmax))
+        if graph_cat and graph_cat in canonical_categories(rec.get("best_categories")):
+            in_cat.append(float(pmax))
+    pool = sorted(in_cat or overall)
+    if not pool:
+        return None
+    mid = len(pool) // 2
+    return pool[mid] if len(pool) % 2 else (pool[mid - 1] + pool[mid]) / 2.0
+
+
+def resolve_budget_ceiling(spec: Any, learned_spend: float | None = None, *, graph: Any = None) -> float | None:
     """Per-category CEILING. Order: explicit per-query budget -> learned spend
-    (known_facts; passed in by the caller when available) -> authored cold-start
-    band. Returns None only when the category is unknown and nothing was given."""
+    (known_facts; passed in by the caller when available) -> spend INFERRED from the
+    user's owned brands (when a graph is given) -> authored cold-start band
+    (mid-range default). Returns None only when the category is unknown and nothing
+    was given. Taste never enters here (taste != budget)."""
     explicit = (spec.constraints or {}).get("budget_max")
     if explicit is not None:
         try:
@@ -163,6 +211,10 @@ def resolve_budget_ceiling(spec: Any, learned_spend: float | None = None) -> flo
             pass
     if learned_spend is not None:
         return float(learned_spend)
+    if graph is not None:
+        inferred = infer_spend_from_owned(spec, graph, _CATEGORY_TO_GRAPH.get(spec.category))
+        if inferred is not None:
+            return inferred
     return _CATEGORY_PRICE_BAND.get(spec.category)
 
 
@@ -177,7 +229,8 @@ def select_brands(
     taste fit and filtered to the budget ceiling. Returns (brand_slugs, debug).
     Empty list => no graph coverage for this category (caller should requery)."""
     graph_cat = _CATEGORY_TO_GRAPH.get(spec.category)
-    ceiling = resolve_budget_ceiling(spec, learned_spend)
+    # Pass the graph so the ceiling can fall back to spend inferred from owned brands.
+    ceiling = resolve_budget_ceiling(spec, learned_spend, graph=graph)
     taste = _parse_taste((spec.user_context or {}).get("taste_identity", ""))
     idf = _idf_weights(graph)
 
@@ -258,21 +311,41 @@ def plan_brand_gate_query(
     graph: Any = None,
     learned_spend: float | None = None,
 ) -> tuple[str, list[str] | None, dict[str, Any]]:
-    """Decide the single search call for the brand_gate engine.
+    """Decide the single search call for the brand_gate engine. Behavior depends on
+    the category's gate_mode (steer/floor/none — see brand_graph_schema).
 
     Returns (query, brands, debug):
-      - open intent           -> (spec.query, None)            [bypass: identical to raw]
-      - vouched + brands found -> (spec.query, [slugs])        [one brand-biased call]
-      - vouched + no coverage  -> (tightened query, None)      [open-web requery]
+      - open intent OR gate_mode=none -> (spec.query, None)     [bypass: identical to raw]
+      - gate_mode=floor               -> (spec.query, None)     [no bias; debug.apply_floor]
+      - steer + brands found          -> (spec.query, [slugs])  [one brand-biased call]
+      - steer + no coverage           -> (tightened query, None)[open-web requery]
+
+    `apply_floor` in debug tells the engine to run the budget/color floor for this
+    spec even when the config's constraint_filter is off (that's what `floor` means).
     """
     if spec.intent != "vouched":
-        return spec.query, None, {"bypassed": True, "reason": "open intent — gate off"}
+        return spec.query, None, {"bypassed": True, "reason": "open intent — gate off", "gate_mode": "n/a"}
 
+    from services.fashion.brand_graph_schema import gate_mode_for
+
+    graph_cat = _CATEGORY_TO_GRAPH.get(spec.category)
+    mode = gate_mode_for(graph_cat)
+    base = {"category": spec.category, "graph_category": graph_cat, "gate_mode": mode}
+
+    if mode == "none":
+        return spec.query, None, {**base, "bypassed": True, "reason": "gate_mode=none"}
+
+    if mode == "floor":
+        # No allowlist bias — keep open-web breadth — but flag the budget/color floor.
+        return spec.query, None, {**base, "bypassed": False, "requery": False, "apply_floor": True}
+
+    # mode == "steer": select the curated allowlist and bias the single call.
     graph = graph if graph is not None else _safe_graph()
     if graph is None:
-        return spec.query, None, {"bypassed": True, "reason": "brand graph unavailable"}
+        return spec.query, None, {**base, "bypassed": True, "reason": "brand graph unavailable"}
 
     selected, debug = select_brands(spec, graph, learned_spend=learned_spend)
+    debug["gate_mode"] = mode
     if selected:
         debug.update({"bypassed": False, "requery": False})
         return spec.query, selected, debug

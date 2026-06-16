@@ -21,6 +21,22 @@ from services.fashion.brand_graph_intake import (
     to_staging_record,
 )
 
+# A clearly-synthetic brand guaranteed never to be in the real graph, so dedup
+# stays "new" regardless of how many brands the live graph happens to hold.
+_NEW = {
+    "brand": "zzztest_madeup_brand",
+    "full_name": "ZZZ Test Madeup Brand",
+    "tier": "premium",
+    "price_range": "$150-400",
+    "taste_directions": ["classic", "prep"],
+    "best_categories": ["knitwear", "shirts", "accessories"],
+    "skip_categories": ["streetwear"],
+    "adjacencies": ["our_legacy"],
+    "url": "https://www.zzztest-madeup-brand.example",
+    "source_why": "synthetic fixture; never a real brand in the graph",
+    "confidence": "high",
+}
+
 _GOOD = {
     "brand": "drakes",
     "full_name": "Drake's",
@@ -48,12 +64,12 @@ def test_dedup_flags_existing_brand():
 
 
 def test_dedup_passes_new_brand():
-    verdict, _ = dedup_check(_GOOD, _graph())
+    verdict, _ = dedup_check(_NEW, _graph())
     assert verdict == "new"
 
 
 def test_review_candidate_new_is_clean():
-    r = review_candidate(_GOOD, _graph())
+    r = review_candidate(_NEW, _graph())
     assert r["status"] == "NEW"
     assert r["errors"] == []
 
@@ -74,7 +90,7 @@ def test_review_candidate_existing_is_dup():
 def test_review_batch_summary_counts():
     bad = {**_GOOD, "brand": "madeupco", "best_categories": ["space_suits"]}
     dup = {**_GOOD, "brand": "uniqlo"}
-    out = review_batch([_GOOD, bad, dup], _graph())
+    out = review_batch([_NEW, bad, dup], _graph())
     assert out["summary"] == {"total": 3, "new": 1, "dup": 1, "invalid": 1}
 
 

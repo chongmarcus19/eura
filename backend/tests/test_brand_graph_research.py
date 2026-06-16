@@ -41,6 +41,23 @@ _DRAKES = {
     "confidence": "high",
 }
 
+# A clearly-synthetic brand guaranteed never to be in the real graph, so dedup
+# yields NEW regardless of how many brands the live graph happens to hold. Tests
+# that assert the NEW/enrich/judge path use this instead of a real brand like
+# Drake's (which now lives in the graph).
+_NEW = {
+    "brand": "zzztest_madeup_brand",
+    "full_name": "ZZZ Test Madeup Brand",
+    "tier": "premium",
+    "price_range": "$150-400",
+    "taste_directions": ["classic", "prep"],
+    "best_categories": ["knitwear", "shirts"],
+    "skip_categories": ["streetwear"],
+    "url": "https://www.zzztest-madeup-brand.example",
+    "source_why": "synthetic fixture; never a real brand in the graph",
+    "confidence": "high",
+}
+
 
 def _completer_returning(payload):
     text = json.dumps(payload)
@@ -111,25 +128,25 @@ def test_propose_and_vet_with_fake_completer():
         "taste_directions": ["minimalist"],
         "best_categories": ["basics"],
     }
-    completer = _completer_returning([_DRAKES, uniqlo])
+    completer = _completer_returning([_NEW, uniqlo])
     report = asyncio.run(propose_and_vet("old-money knit", count=2, completer=completer))
     statuses = {r["brand"]: r["status"] for r in report["rows"]}
-    assert statuses["drakes"] == "NEW"
+    assert statuses["zzztest_madeup_brand"] == "NEW"  # synthetic — never in the graph
     assert statuses["uniqlo"] == "DUP"  # already in the real graph
     assert report["aesthetic"] == "old-money knit"
 
 
 def test_vet_brands_enriches_names():
-    # Eura "enriches" the name -> the fake completer returns a full Drake's record.
-    completer = _completer_returning(_DRAKES)
-    report = asyncio.run(vet_brands(["Drake's"], completer=completer))
+    # Eura "enriches" the name -> the fake completer returns a full synthetic record.
+    completer = _completer_returning(_NEW)
+    report = asyncio.run(vet_brands(["ZZZ Test Madeup Brand"], completer=completer))
     assert report["rows"][0]["status"] == "NEW"
-    assert report["rows"][0]["brand"] == "drakes"
+    assert report["rows"][0]["brand"] == "zzztest_madeup_brand"
 
 
 def test_vet_brands_accepts_dicts_without_llm():
     # Structure-only pass (with_judgment=False) needs no completer at all.
-    report = asyncio.run(vet_brands([_DRAKES], with_judgment=False))
+    report = asyncio.run(vet_brands([_NEW], with_judgment=False))
     assert report["rows"][0]["status"] == "NEW"
     assert "judgment" not in report["rows"][0]
 
@@ -138,9 +155,9 @@ def test_vet_brands_stage_writes_keepers_as_coverage(tmp_path):
     # The 'curated household-name list -> stage as coverage' path: each staged
     # record carries Eura's own take; user_take stays blank (you add it later).
     staging = tmp_path / "s.jsonl"
-    completer = _smart_completer(enrich={**_DRAKES, "confidence": "high"}, judgment={**_GOOD_JUDGMENT})
-    report = asyncio.run(vet_brands(["Drake's"], completer=completer, stage=True, staging_path=staging))
-    assert report["staged"]["brands"] == ["drakes"]
+    completer = _smart_completer(enrich={**_NEW, "confidence": "high"}, judgment={**_GOOD_JUDGMENT})
+    report = asyncio.run(vet_brands(["ZZZ Test Madeup Brand"], completer=completer, stage=True, staging_path=staging))
+    assert report["staged"]["brands"] == ["zzztest_madeup_brand"]
     rec = next(json.loads(x) for x in staging.read_text(encoding="utf-8").splitlines() if x.strip())
     assert rec["eura_take"] == _GOOD_JUDGMENT["eura_take"]  # Eura's own
     assert rec.get("user_take", "") == ""  # yours stays blank until you vouch
@@ -167,7 +184,7 @@ def test_judge_brand_dropship_blocklist_overrides_model():
 
 
 def test_propose_and_vet_attaches_judgment_to_new_rows():
-    completer = _smart_completer(batch=[_DRAKES])
+    completer = _smart_completer(batch=[_NEW])
     report = asyncio.run(propose_and_vet("old-money knit", count=1, completer=completer))
     new_row = next(r for r in report["rows"] if r["status"] == "NEW")
     assert new_row["judgment"]["recommendation"] == "add"
@@ -175,8 +192,8 @@ def test_propose_and_vet_attaches_judgment_to_new_rows():
 
 
 def test_vet_names_enriches_then_judges():
-    completer = _smart_completer(enrich=_DRAKES)
-    report = asyncio.run(vet_brands(["Drake's"], completer=completer))
+    completer = _smart_completer(enrich=_NEW)
+    report = asyncio.run(vet_brands(["ZZZ Test Madeup Brand"], completer=completer))
     row = report["rows"][0]
     assert row["status"] == "NEW"
     assert row["judgment"]["worth_adding"] is True

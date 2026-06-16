@@ -496,6 +496,16 @@ async def grade_taste(products: list[Product], spec: Any, *, top_k: int = 3) -> 
 
 # Weights per intent. link_validity is intentionally excluded from the overall
 # (network-dependent + affiliate wrap is Phase 3); it's reported standalone.
+#
+# "Good" for a vouched request = taste-appropriate + legitimate source + in budget —
+# NOT "is it one of the brands we curated." allowlist_compliance (pure graph
+# MEMBERSHIP) is computed + reported but DELIBERATELY UNWEIGHTED: at 0.30 it made 30%
+# of the score "did we curate it," which structurally locked open-web `floor` out and
+# penalized the product for an incomplete graph (CD, 2026-06-16). legitimacy carries
+# the source-QUALITY signal instead — it credits an off-graph legit retailer highly
+# (own-domain 0.8, neutral 0.5) and only a mild bonus for being on the graph (1.0),
+# so membership is a weak positive, not a gate. This is what lets floor get a fair
+# trial once it's re-evaluated on the frozen fixture.
 _WEIGHTS: dict[str, dict[str, float]] = {
     "open": {
         "retrieval_correctness": 0.35,
@@ -505,7 +515,7 @@ _WEIGHTS: dict[str, dict[str, float]] = {
     },
     "vouched": {
         "taste_alignment": 0.40,
-        "allowlist_compliance": 0.30,
+        "legitimacy": 0.30,  # source QUALITY (membership-light), replaces allowlist_compliance
         "constraint_satisfaction": 0.20,
         "junk_rate": 0.10,
     },

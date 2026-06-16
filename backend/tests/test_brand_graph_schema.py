@@ -14,12 +14,47 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import pytest
+
 from services.fashion.brand_graph_schema import (
+    BASE_TIERS,
+    TASTE_DIRECTIONS,
+    assert_taste_budget_disjoint,
     canonical_categories,
     canonical_category,
+    gate_mode_for,
     validate_entry,
     validate_graph_file,
 )
+
+
+def test_taste_and_budget_vocabularies_are_disjoint():
+    """Structural taste != budget rule: price tier and taste tags must never share a
+    token, or one could be silently read as the other. assert_taste_budget_disjoint
+    runs at import; this locks it and proves it would catch a violation."""
+    assert not (BASE_TIERS & TASTE_DIRECTIONS)
+    assert_taste_budget_disjoint()  # passes on the real vocab
+    # And it actually catches a merge: monkeypatch a tier into the taste set.
+    import services.fashion.brand_graph_schema as schema
+
+    original = schema.TASTE_DIRECTIONS
+    schema.TASTE_DIRECTIONS = frozenset(original | {"premium"})  # "premium" is a tier
+    try:
+        with pytest.raises(AssertionError):
+            schema.assert_taste_budget_disjoint()
+    finally:
+        schema.TASTE_DIRECTIONS = original
+
+
+def test_gate_mode_for_steer_default_none_for_thin():
+    # floor lost to steer in measurement and is currently unassigned (see schema note):
+    # broad categories steer, only the genuinely-thin cells are none, default is steer.
+    assert gate_mode_for("sneakers") == "steer"
+    assert gate_mode_for("knitwear") == "steer"
+    assert gate_mode_for("suits") == "steer"
+    assert gate_mode_for("polos") == "none"
+    assert gate_mode_for("unknown_category") == "steer"
+    assert "floor" not in {gate_mode_for(c) for c in ("sneakers", "knitwear", "suits", "shirts", "outerwear")}
 
 
 def test_canonical_category_resolves_fragments_to_one_shelf():
