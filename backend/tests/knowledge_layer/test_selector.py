@@ -539,3 +539,39 @@ def test_event_gate_never_raises_on_malformed_occasions():
     score = _score(entry, None)
     assert isinstance(score, float)
     assert score > 0.0  # not event-gated (malformed tokens ∉ event set) -> passes
+
+
+# ---------------------------------------------------------------------------
+# Pass 3B — "any" wildcard guardrail. A literal "any" alongside specific occasion
+# tokens (e.g. ["office", "work", "any"]) used to blanket-skip the occasion hard
+# gate and leak the entry onto every occasion (Pass 3A: casual_office /
+# hot_weather). The guardrail strips "any" when it's not the sole token; a sole
+# ["any"] stays a true wildcard. Reuses the _directive/_score helpers above
+# (idf_map=None flat fallback -> corpus-independent, deterministic).
+# ---------------------------------------------------------------------------
+
+
+def test_any_alongside_specific_gates_on_specific_only():
+    """['office', 'work', 'any'] must gate on [office, work] — "any" ignored: drop
+    on a non-matching occasion, fire on a matching one."""
+    entry = _directive(["office", "work", "any"])
+    assert _score(entry, "dinner") == 0.0  # leak occasion -> gated out ("any" stripped)
+    assert _score(entry, "work") > 0.0  # specific token still fires
+
+
+def test_sole_any_remains_unconstrained():
+    """A sole ['any'] is a true wildcard and fires on any occasion."""
+    entry = _directive(["any"])
+    assert _score(entry, "dinner") > 0.0
+
+
+def test_no_directive_mixes_any_with_specific_occasions(entries):
+    """Corpus lint (Pass 3B): "any" in conditions.occasion ALONGSIDE specific tokens
+    silently defeats the occasion hard-gate. Use a sole ['any'] for unconstrained,
+    or list the specific occasions — never both. Guards against re-introduction."""
+    offenders = []
+    for e in entries:
+        occ = (e.get("conditions") or {}).get("occasion") or []
+        if isinstance(occ, list) and "any" in occ and len(occ) > 1:
+            offenders.append((e.get("rule"), occ))
+    assert not offenders, f"mixed-'any' occasion lists (strip 'any'): {offenders}"

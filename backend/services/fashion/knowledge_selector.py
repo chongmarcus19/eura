@@ -498,6 +498,15 @@ def _score_entry(
         conditions = raw_conditions if isinstance(raw_conditions, dict) else {}
         # occasion: must overlap if entry constrains it and context provides it
         cond_occasions = conditions.get("occasion") or []
+        # 2026-06-16 Pass 3B guardrail: "any" is a true wildcard ONLY when it is
+        # the sole token. Alongside specific occasions (e.g. ["office", "work",
+        # "any"]) it's an authoring slip that would blanket-skip the hard gate and
+        # leak the entry onto every occasion (Pass 3A: casual_office / hot_weather).
+        # Drop it so both gates below operate on the specific tokens; a sole
+        # ["any"] is left intact (unconstrained). Per-call (not load-time) keeps
+        # the change scoped to this function — trivial on the ~277-entry corpus.
+        if isinstance(cond_occasions, list) and "any" in cond_occasions and len(cond_occasions) > 1:
+            cond_occasions = [o for o in cond_occasions if o != "any"]
         if (
             isinstance(cond_occasions, list)
             and cond_occasions
