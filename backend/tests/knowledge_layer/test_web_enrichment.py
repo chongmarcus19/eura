@@ -454,6 +454,42 @@ def test_color_plus_real_brand_still_fires_on_brand():
     )
 
 
+# Every color in the Pass-2.2 list must be suppressed — a typo in the source
+# list (e.g. "burgandy") would silently leak that one color. The trend-lifecycle
+# frame "is X still relevant" fires for any real concept (see
+# test_trend_pattern_still_fires_on_real_concept), so None here proves the
+# stopword caught it, not that the frame failed to match.
+_PASS22_COLORS = [
+    "navy",
+    "olive",
+    "burgundy",
+    "charcoal",
+    "cream",
+    "rust",
+    "sage",
+    "tan",
+    "slate",
+    "ivory",
+    "mauve",
+    "taupe",
+    "khaki",
+    "camel",
+    "mustard",
+    "coral",
+    "wine",
+    "plum",
+    "forest",
+    "cobalt",
+]
+
+
+@pytest.mark.parametrize("color", _PASS22_COLORS)
+def test_every_pass22_color_is_suppressed(color):
+    assert detect_enrichment_trigger(f"is {color} still relevant") is None, (
+        f"color {color!r} leaked through the stopword filter (missing/typo'd in _COMMON_ENGLISH_STOP?)"
+    )
+
+
 # 2026-05-27: Fix 20 — open-ended definition + hearsay patterns. Live bug:
 # "What is Samuel Zelig. I heard its a cool brand" was missed by all existing
 # patterns (none catch "what is X" without a trailing qualifier like "like"

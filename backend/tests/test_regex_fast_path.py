@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
-from controller.intent_classifier import _try_regex_fast_path
+from controller.intent_classifier import _try_regex_fast_path, classify_intents
 
 
 class TestRegexFastPathPositives:
@@ -287,3 +287,27 @@ class TestRegexFastPathClosingSignals:
         result = _try_regex_fast_path(text)
         # Must NOT fast-path as general_chat via the closing-signal pattern.
         assert result is None or result[0]["intent"] != "general_chat"
+
+    # Integration: prove closing signals survive the REAL entry point
+    # (classify_intents runs classify_chat_type before the regex fast-path).
+    # These phrases short-circuit at the regex, so no OpenAI call is made —
+    # the test stays offline. A regression where classify_chat_type or ordering
+    # swallowed the phrase would surface here, not in the isolated-helper tests.
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "I'm going with this",
+            "cool, I'll do that",
+            "that works, I'm good",
+            "I feel good about this now, thanks",
+            "works for me",
+        ],
+    )
+    async def test_closing_signal_routes_via_classify_intents(self, text):
+        intents = await classify_intents(text, current_flow="rating")
+        assert intents, f"no intent returned for {text!r}"
+        assert intents[0]["intent"] == "general_chat", (
+            f"{text!r} routed to {intents[0]['intent']!r} via the real entry point, "
+            f"expected general_chat (closing signal must not reach analyze_outfit)"
+        )
