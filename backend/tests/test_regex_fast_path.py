@@ -313,6 +313,10 @@ class TestRegexFastPathClosingSignals:
             "that works, I'm good",
             "I feel good about this now, thanks",
             "works for me",
+            # new 2.3 variants must survive the REAL entry point (classify_chat_type
+            # runs first — proves the "we"-branch + "?"-tail aren't swallowed there)
+            "we good now?",
+            "we're good",
         ],
     )
     async def test_closing_signal_routes_via_classify_intents(self, text):
