@@ -1,10 +1,12 @@
 """Unit tests for SearchService timeout + failure handling.
 
 Covers the live-user correctness fix: the SerpAPI timeout is configurable
-(default 10s, was a hardcoded 3s), and on a network failure the service returns
-an EMPTY list rather than mock placeholder products — mock is reserved strictly
-for the no-API-key dev path. With a real key set, a live user must never be
-shown fake "Premium Quality" items linking to brand homepages.
+(default 15s, was a hardcoded 3s), transient timeouts are RETRIED (default 2
+extra attempts) so one slow Google Shopping response doesn't return an empty
+feed, and on a real failure the service returns an EMPTY list rather than mock
+placeholder products — mock is reserved strictly for the no-API-key dev path.
+With a real key set, a live user must never be shown fake "Premium Quality"
+items linking to brand homepages.
 
 Fully offline: requests.get is monkeypatched, so no SerpAPI call is made.
 
@@ -24,10 +26,10 @@ from services.mart import search_service
 from services.mart.search_service import SearchService
 
 
-def test_timeout_defaults_to_ten_seconds(monkeypatch):
+def test_timeout_defaults_to_fifteen_seconds(monkeypatch):
     monkeypatch.delenv("SERPAPI_TIMEOUT", raising=False)
     svc = SearchService(api_key="test-key")
-    assert svc.timeout == 10.0
+    assert svc.timeout == 15.0
 
 
 def test_timeout_reads_env_var(monkeypatch):
@@ -42,10 +44,10 @@ def test_timeout_explicit_arg_overrides_env(monkeypatch):
     assert svc.timeout == 4.5
 
 
-def test_invalid_env_timeout_falls_back_to_ten(monkeypatch):
+def test_invalid_env_timeout_falls_back_to_fifteen(monkeypatch):
     monkeypatch.setenv("SERPAPI_TIMEOUT", "not-a-number")
     svc = SearchService(api_key="test-key")
-    assert svc.timeout == 10.0
+    assert svc.timeout == 15.0
 
 
 def test_configured_timeout_is_passed_to_requests(monkeypatch):
@@ -76,7 +78,7 @@ def test_timeout_returns_empty_not_mock(monkeypatch):
         raise requests.exceptions.Timeout("simulated SerpAPI timeout")
 
     monkeypatch.setattr(search_service.requests, "get", _raise_timeout)
-    svc = SearchService(api_key="test-key", timeout=1.0)
+    svc = SearchService(api_key="test-key", timeout=1.0, max_retries=0)
     results = svc.search_products(query="white leather sneakers")
     assert results == []
 
@@ -88,7 +90,7 @@ def test_request_exception_returns_empty_not_mock(monkeypatch):
         raise requests.exceptions.ConnectionError("simulated connection drop")
 
     monkeypatch.setattr(search_service.requests, "get", _raise_conn)
-    svc = SearchService(api_key="test-key")
+    svc = SearchService(api_key="test-key", max_retries=0)
     results = svc.search_products(query="brown suede chelsea boot")
     # Must NOT be the 3-item mock board the no-key path returns.
     assert results == []
@@ -102,3 +104,56 @@ def test_no_api_key_still_returns_mock_for_dev(monkeypatch):
     results = svc.search_products(query="anything")
     assert len(results) > 0
     assert all(p["product_id"].startswith("mock-") for p in results)
+
+
+# --- retry on transient timeout (the live-feed reliability fix) -----------------
+
+
+def _results_resp():
+    class _Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"shopping_results": [{"product_id": "p1", "title": "A Sweater", "source": "shop.com"}]}
+
+    return _Resp()
+
+
+def test_retry_defaults_to_two(monkeypatch):
+    monkeypatch.delenv("SERPAPI_MAX_RETRIES", raising=False)
+    assert SearchService(api_key="test-key").max_retries == 2
+
+
+def test_retry_succeeds_after_transient_timeout(monkeypatch):
+    """A timeout on the first attempt is retried; the second attempt's results are
+    returned (a single slow response no longer empties the feed)."""
+    monkeypatch.setattr(search_service.time, "sleep", lambda *_: None)  # no real backoff
+    calls = {"n": 0}
+
+    def _flaky_get(url, params=None, timeout=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise requests.exceptions.Timeout("transient")
+        return _results_resp()
+
+    monkeypatch.setattr(search_service.requests, "get", _flaky_get)
+    svc = SearchService(api_key="test-key", max_retries=2)
+    results = svc.search_products(query="a knit")
+    assert calls["n"] == 2  # retried once, then succeeded
+    assert len(results) == 1 and results[0]["product_id"] == "p1"
+
+
+def test_retries_exhausted_returns_empty(monkeypatch):
+    """Every attempt times out -> [] after max_retries + 1 tries (never mock)."""
+    monkeypatch.setattr(search_service.time, "sleep", lambda *_: None)
+    calls = {"n": 0}
+
+    def _always_timeout(url, params=None, timeout=None):
+        calls["n"] += 1
+        raise requests.exceptions.Timeout("persistent")
+
+    monkeypatch.setattr(search_service.requests, "get", _always_timeout)
+    svc = SearchService(api_key="test-key", max_retries=2)
+    assert svc.search_products(query="x") == []
+    assert calls["n"] == 3  # 1 initial + 2 retries

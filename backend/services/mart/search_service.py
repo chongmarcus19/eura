@@ -7,6 +7,7 @@ Designed to be easily replaceable with other search providers.
 
 import logging
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -47,17 +48,22 @@ except ImportError:
 class SearchService:
     """Product search using SerpAPI"""
 
-    def __init__(self, api_key: str | None = None, timeout: float | None = None):
+    def __init__(self, api_key: str | None = None, timeout: float | None = None, max_retries: int | None = None):
         """
         Initialize search service.
 
         Args:
             api_key: SerpAPI key (defaults to SERPAPI_KEY env var)
             timeout: per-request timeout in seconds (defaults to SERPAPI_TIMEOUT
-                env var, else 10s). The old 3s default silently timed out the
-                majority of real Google Shopping queries (which take ~2-6s).
-                Mart is a REST/visual feed off the voice path, so a longer
-                timeout is safe.
+                env var, else 15s). The old 3s default silently timed out the
+                majority of real Google Shopping queries (which take ~2-6s);
+                brand-filtered queries (the closet-gap feed + brand_gate) are
+                heavier still. Mart is a REST/visual feed off the voice path, so
+                a longer timeout is safe.
+            max_retries: extra attempts on a transient timeout/connection error
+                (defaults to SERPAPI_MAX_RETRIES env var, else 2). A single slow
+                response otherwise returns an empty feed; one retry usually
+                succeeds. Total attempts = max_retries + 1.
         """
         self.api_key = api_key or os.getenv("SERPAPI_KEY")
         if not self.api_key:
@@ -65,10 +71,16 @@ class SearchService:
 
         if timeout is None:
             try:
-                timeout = float(os.getenv("SERPAPI_TIMEOUT", "10"))
+                timeout = float(os.getenv("SERPAPI_TIMEOUT", "15"))
             except ValueError:
-                timeout = 10.0
+                timeout = 15.0
         self.timeout = timeout
+        if max_retries is None:
+            try:
+                max_retries = int(os.getenv("SERPAPI_MAX_RETRIES", "2"))
+            except ValueError:
+                max_retries = 2
+        self.max_retries = max(0, max_retries)
         self.base_url = "https://serpapi.com/search"
 
     def search_products(
@@ -117,30 +129,39 @@ class SearchService:
         if start > 0:
             params["start"] = start
 
-        try:
-            response = requests.get(self.base_url, params=params, timeout=self.timeout)
-            response.raise_for_status()
-            data = response.json()
+        # Retry on transient timeout/connection errors: a single slow Google
+        # Shopping response otherwise returns an empty feed for that query, and
+        # heavier brand-filtered queries time out disproportionately. One retry
+        # usually succeeds; backoff is short so the feed stays responsive.
+        for attempt in range(self.max_retries + 1):
+            try:
+                response = requests.get(self.base_url, params=params, timeout=self.timeout)
+                response.raise_for_status()
+                data = response.json()
 
-            # Parse shopping results
-            products = []
-            shopping_results = data.get("shopping_results", [])
+                # Parse shopping results
+                products = []
+                shopping_results = data.get("shopping_results", [])
 
-            for result in shopping_results[:max_results]:
-                product = self._parse_product(result)
-                if product:
-                    products.append(product)
+                for result in shopping_results[:max_results]:
+                    product = self._parse_product(result)
+                    if product:
+                        products.append(product)
 
-            logger.info(f"Found {len(products)} products for query: {query}")
-            return products
+                logger.info(f"Found {len(products)} products for query: {query}")
+                return products
 
-        except requests.exceptions.RequestException as e:
-            # Do NOT fall back to mock data here: with a real API key, returning
-            # placeholder products to a live user is worse than an empty result
-            # (they'd see fake "Premium Quality" items linking to brand homepages).
-            # Mock is reserved for the no-API-key dev path above.
-            logger.error(f"Search API error (timeout={self.timeout}s): {e}")
-            return []
+            except requests.exceptions.RequestException as e:
+                # Do NOT fall back to mock data here: with a real API key, returning
+                # placeholder products to a live user is worse than an empty result
+                # (they'd see fake "Premium Quality" items linking to brand homepages).
+                # Mock is reserved for the no-API-key dev path above.
+                if attempt < self.max_retries:
+                    time.sleep(0.6 * (attempt + 1))  # 0.6s, 1.2s, ...
+                    continue
+                logger.error(f"Search API error after {attempt + 1} attempts (timeout={self.timeout}s): {e}")
+                return []
+        return []  # unreachable; satisfies the type checker
 
     def _parse_product(self, result: dict) -> dict[str, Any] | None:
         """Parse a single SerpAPI shopping result"""
