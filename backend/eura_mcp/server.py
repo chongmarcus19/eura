@@ -38,6 +38,7 @@ with contextlib.redirect_stdout(sys.stderr):
     from eura_mcp import build_loop, diagnostics
     from eura_mcp.profiles import (
         ProfileError,
+        format_weather,
         inspect_profile_async,
         read_scenario,
         reset_profile,
@@ -153,13 +154,21 @@ def set_profile(
 
 
 @mcp.tool()
-def set_scenario(user_id: str, in_play: str | None = None, occasion: str | None = None) -> dict:
-    """Set/replace just the per-session SCENARIO (in_play + occasion) on an already-seeded
-    user — no profile re-seed, no DB write. `occasion` is applied to the live FSM on the next
-    send_message; `in_play` is stored for reference (the transcript names it in-turn). Use to
-    run several scenarios against one seeded wardrobe without re-seeding."""
+def set_scenario(
+    user_id: str,
+    in_play: str | None = None,
+    occasion: str | None = None,
+    weather: dict | None = None,
+) -> dict:
+    """Set/replace just the per-session SCENARIO (in_play + occasion + weather) on an
+    already-seeded user — no profile re-seed, no DB write. `occasion` is applied to the live
+    FSM on the next send_message; `in_play` is stored for reference (the transcript names it
+    in-turn). `weather` is a TEST-only MOCK — pass {"temp_f": 80, "condition": "clear"} (or a
+    plain string) and it is rendered into the coaching prompt's SESSION CONTEXT "Weather:" line
+    via state.context on the next send_message; there is no product weather feed. Use to run
+    several scenarios against one seeded wardrobe without re-seeding."""
     try:
-        return seed_scenario(_db, _db_pool(), user_id, in_play=in_play, occasion=occasion)
+        return seed_scenario(_db, _db_pool(), user_id, in_play=in_play, occasion=occasion, weather=weather)
     except ProfileError as e:
         return {"error": str(e)}
 
@@ -229,6 +238,13 @@ async def send_message(
         fsm = getattr(controller, "fsm", None)
         if scenario.get("occasion") and fsm is not None:
             controller.fsm.occasion = scenario["occasion"]
+
+        # Build-loop weather MOCK (TEST-only): format the seeded weather into the readable
+        # string the coaching prompt already renders (SESSION CONTEXT "Weather:" line, fed from
+        # state.context["weather"]). No CV, no feed, no prompt edit. Reset rebuilds the
+        # controller, so weather falls back to the state default ("mild") between personas.
+        if scenario.get("weather") is not None:
+            controller.state.context["weather"] = format_weather(scenario["weather"])
 
         # Build-loop camera SIMULATION (test-only): feed a SCRIPTED on-body read into the
         # real analyze/rate path for THIS turn — no camera, no CV. Stub a fresh frame so the
@@ -316,6 +332,8 @@ async def send_message(
             **build_loop.grade(response if isinstance(response, str) else ""),
             "in_play": scenario.get("in_play"),
             "occasion_applied": scenario.get("occasion"),
+            # weather MOCK as rendered into the coaching prompt this turn (None if unseeded)
+            "weather_applied": format_weather(scenario["weather"]) if scenario.get("weather") is not None else None,
             "camera_sim": camera_result is not None,  # this turn carried a simulated on-body read
         },
         "state_diff": {
