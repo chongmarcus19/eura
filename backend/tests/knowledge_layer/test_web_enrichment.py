@@ -424,6 +424,72 @@ def test_english_stop_does_not_block_real_brand():
     assert detect_enrichment_trigger("Is barbiecore dead?") == ("trend", "barbiecore")
 
 
+# 2026-06: Pass 2.2 — bare color words must not trigger Tavily. Live bug:
+# Round 1 Theo T2 — "navy" matched as a trend entity (entity="navy",
+# tavily_called=true). Colors added to _COMMON_ENGLISH_STOP, same mechanism
+# as the intensifier guard.
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "what about navy",
+        "what do you think about olive",
+        "tell me about burgundy",
+        "is navy still relevant",
+        "is olive dead",
+        "what's the deal with charcoal",
+    ],
+)
+def test_color_words_never_trigger_enrichment(transcript):
+    assert detect_enrichment_trigger(transcript) is None, (
+        f"color word leaked: {transcript!r} → {detect_enrichment_trigger(transcript)}"
+    )
+
+
+def test_color_plus_real_brand_still_fires_on_brand():
+    """A color qualifying a real brand must still trigger on the brand — the
+    stopword filter only rejects when the WHOLE entity is a stop token."""
+    assert detect_enrichment_trigger("what do you think about navy samuel zelig") == (
+        "brand",
+        "navy samuel zelig",
+    )
+
+
+# Every color in the Pass-2.2 list must be suppressed — a typo in the source
+# list (e.g. "burgandy") would silently leak that one color. The trend-lifecycle
+# frame "is X still relevant" fires for any real concept (see
+# test_trend_pattern_still_fires_on_real_concept), so None here proves the
+# stopword caught it, not that the frame failed to match.
+_PASS22_COLORS = [
+    "navy",
+    "olive",
+    "burgundy",
+    "charcoal",
+    "cream",
+    "rust",
+    "sage",
+    "tan",
+    "slate",
+    "ivory",
+    "mauve",
+    "taupe",
+    "khaki",
+    "camel",
+    "mustard",
+    "coral",
+    "wine",
+    "plum",
+    "forest",
+    "cobalt",
+]
+
+
+@pytest.mark.parametrize("color", _PASS22_COLORS)
+def test_every_pass22_color_is_suppressed(color):
+    assert detect_enrichment_trigger(f"is {color} still relevant") is None, (
+        f"color {color!r} leaked through the stopword filter (missing/typo'd in _COMMON_ENGLISH_STOP?)"
+    )
+
+
 # 2026-05-27: Fix 20 — open-ended definition + hearsay patterns. Live bug:
 # "What is Samuel Zelig. I heard its a cool brand" was missed by all existing
 # patterns (none catch "what is X" without a trailing qualifier like "like"

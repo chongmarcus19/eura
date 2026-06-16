@@ -184,6 +184,24 @@ _REGEX_INTENTS = {
                 re.I,
             ),
             re.compile(r"^(no+|nope|nah)[.!, ]*\s*(thanks|thank you)?[.!]*\s*$", re.I),
+            # Closing signals — user is settling on a look. Optional leading
+            # confirmation ("cool, I'll do that"), contracted + uncontracted
+            # ("I'm"/"I am"), and "that works"/"works for me". These miss the
+            # bare-confirmation pattern above and otherwise fall to the LLM, which
+            # reads "this/it" as an outfit ref -> analyze_outfit -> blind re-ask
+            # (rating_handlers.py:602-610). Route to general_chat so the coaching
+            # prompt's closing-signal directive sends them off instead of reopening
+            # a settled outfit.
+            re.compile(
+                r"^(?:(?:cool|ok(?:ay)?|alright|yeah|yep|sure)[,!.\s]+)?"
+                r"(i(?:'?m|\s+am)\s+(gonna\s+)?(go|going|roll|rolling)\s+with\s+(this|it|that)"
+                r"|i'?ll\s+(do|go\s+with|wear)\s+(this|that|it)"
+                r"|i\s+feel\s+good\s+about\s+(this|that|it)"
+                r"|i(?:'?m|\s+am)\s+(good|set|done)(\s+with\s+(this|it|that))?"
+                r"|that\s+works|works\s+for\s+me)"
+                r"[.!, ]*\s*(now)?[.!, ]*\s*(for\s+me|thanks|thank you|i'?m\s+good)?[.!]*\s*$",
+                re.I,
+            ),
             # Brand-preference mentions. Use \s* between syllables for brand
             # names Hume frequently mis-transcribes as two words
             # ("uni clo" / "uni qlo" for Uniqlo, "new balance" stays multi-word).
@@ -472,6 +490,7 @@ IMPORTANT (general):
   * "just got promoted actually" → small_talk (celebration, not a request)
 - If user asks fashion knowledge questions -> fashion_question (e.g., "what matches navy?", "how to wear blazers?")
 - "do X and Y go together?", "does X match Y?", "how do X and Y pair?" (specific named items) -> check_compatibility (NOT analyze_outfit or find_complementary)
+- CLOSING SIGNALS: If the user is settling on / accepting a look rather than asking for feedback — "I'm going with this", "rolling with it", "I'll do that", "I feel good about this now", "I'm set", "that works, I'm good" — route to general_chat (NOT analyze_outfit). "this/it" here is a decision, not a request to be re-rated.
 - suggest_improvements is for feedback on user's OWN photo/outfit
 - "what watch should I wear", "which belt", "any jewelry" -> accessory_question (NOT fashion_question — this is about THEIR outfit, not general knowledge)
 - "cologne", "perfume", "fragrance", "scent" -> scent_question

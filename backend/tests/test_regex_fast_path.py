@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
-from controller.intent_classifier import _try_regex_fast_path
+from controller.intent_classifier import _try_regex_fast_path, classify_intents
 
 
 class TestRegexFastPathPositives:
@@ -239,3 +239,75 @@ class TestRegexFastPathMultiIntent:
     def test_multi_intent_bails_out(self, text):
         result = _try_regex_fast_path(text)
         assert result is None
+
+
+class TestRegexFastPathClosingSignals:
+    """Pass 2.3 — closing signals route to general_chat, not analyze_outfit.
+
+    These miss the bare-confirmation pattern and otherwise fall to the LLM,
+    which reads "this/it" as an outfit ref → analyze_outfit → blind re-ask.
+    general_chat is flow_aware, so they fire even during an active rating flow
+    (the realistic scenario — the user just got a read and is settling).
+    """
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "cool, I'll do that",
+            "I am going with this",
+            "that works, I'm good",
+            "I feel good about this now, thanks",
+            "I'm going with this",
+            "I'm rolling with it",
+            "works for me",
+            "I'll do that",
+            "I'm set",
+        ],
+    )
+    def test_closing_signals_route_to_general_chat(self, text):
+        result = _try_regex_fast_path(text)
+        assert result is not None, f"closing signal missed regex: {text!r}"
+        assert result[0]["intent"] == "general_chat"
+
+    def test_closing_signal_fires_during_active_rating_flow(self):
+        # general_chat is flow_aware → must still fire mid-rating.
+        result = _try_regex_fast_path("I'm going with this", current_flow="rating")
+        assert result is not None
+        assert result[0]["intent"] == "general_chat"
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "that works but the shoes are off",  # genuine follow-up — needs LLM
+            "I'm going to the gym",  # not a closing — needs LLM
+            "should I go with this or that",  # a question — needs LLM
+        ],
+    )
+    def test_real_followups_do_not_match_closing_signal(self, text):
+        result = _try_regex_fast_path(text)
+        # Must NOT fast-path as general_chat via the closing-signal pattern.
+        assert result is None or result[0]["intent"] != "general_chat"
+
+    # Integration: prove closing signals survive the REAL entry point
+    # (classify_intents runs classify_chat_type before the regex fast-path).
+    # These phrases short-circuit at the regex, so no OpenAI call is made —
+    # the test stays offline. A regression where classify_chat_type or ordering
+    # swallowed the phrase would surface here, not in the isolated-helper tests.
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "I'm going with this",
+            "cool, I'll do that",
+            "that works, I'm good",
+            "I feel good about this now, thanks",
+            "works for me",
+        ],
+    )
+    async def test_closing_signal_routes_via_classify_intents(self, text):
+        intents = await classify_intents(text, current_flow="rating")
+        assert intents, f"no intent returned for {text!r}"
+        assert intents[0]["intent"] == "general_chat", (
+            f"{text!r} routed to {intents[0]['intent']!r} via the real entry point, "
+            f"expected general_chat (closing signal must not reach analyze_outfit)"
+        )

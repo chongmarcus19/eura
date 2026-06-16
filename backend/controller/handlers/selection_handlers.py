@@ -737,10 +737,19 @@ class SelectionHandlersMixin:
             item_names = params.get("item_names", [])
 
             if len(item_names) < 2:
-                return {
-                    "response": "I'd need at least two items to check compatibility. Which pieces are you thinking about?",
-                    "data": None,
-                }
+                # Round 1 Cole T3: the user often establishes the outfit across
+                # prior turns and asks a one-item question ("brown boots or
+                # should I look for something else?"). Counting only this turn's
+                # named items bounced those with "I'd need at least two items".
+                # Route to the coaching path — it has items_mentioned_this_session
+                # + recent_conversation and reasons about the pairing in Eura's
+                # voice (prompt_captured=true). Same exit already used below for
+                # unresolved items.
+                logger.info(
+                    "[PIPELINE] stage=reroute | from=check_compatibility | "
+                    "to=fashion_question | reason=insufficient_named_items"
+                )
+                return await self._handle_fashion_question(params, user_input, context)
 
             # Resolve item names to closet items
             resolved = await self._resolve_items_by_name(item_names[:2])
