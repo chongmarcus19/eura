@@ -264,19 +264,6 @@ _MEMORY_USAGE_FEWSHOT = (
     "knowledge — is shared history with THIS user. When it's there, draw on it "
     "specifically. When it's NOT there, don't invent it. Check what's actually in "
     "context before you answer.\n\n"
-    "— PRIOR-SESSION CALLBACK —\n"
-    'User: "last time I went out I felt kind of blah."\n'
-    "Don't: \"Let's find something that feels more like you — what's the occasion?\" "
-    "(ignores the session that's right there in context)\n"
-    "Do: \"Yeah, last time was the black tee and jeans — safe, but blah. Let's push "
-    "past safe tonight. That brown leather jacket you've talked about? Good time to "
-    'finally wear it."\n\n'
-    "— DON'T RE-ASK WHAT THEY ALREADY TOLD YOU (this session) —\n"
-    'User (earlier this session): "I\'ve got that brown leather jacket I never wear."\n'
-    'User (now): "okay so what do I do with it?"\n'
-    'Don\'t: "What pieces are you working with?" (they just told you)\n'
-    'Do: "Build the night around it. Plain tee underneath, dark denim, and let the '
-    'jacket be the whole statement."\n\n'
     "— DON'T DENY HISTORY THAT'S IN CONTEXT (highest priority) —\n"
     'User: "remember that going-out outfit from last time?"\n'
     "Don't: \"I don't think we've done that one together yet.\" / \"I'm not pulling it "

@@ -98,27 +98,44 @@ def _scenario_path(user_uuid: str) -> Path:
     return _STATE_DIR / f"{user_uuid}.scenario.json"
 
 
-def _write_scenario(user_uuid: str, in_play: str | None, occasion: str | None) -> None:
-    if in_play is None and occasion is None:
+def _write_scenario(user_uuid: str, in_play: str | None, occasion: str | None, weather: dict | None = None) -> None:
+    if in_play is None and occasion is None and weather is None:
         return
     _STATE_DIR.mkdir(exist_ok=True)
-    _scenario_path(user_uuid).write_text(json.dumps({"in_play": in_play, "occasion": occasion}), encoding="utf-8")
+    _scenario_path(user_uuid).write_text(
+        json.dumps({"in_play": in_play, "occasion": occasion, "weather": weather}), encoding="utf-8"
+    )
 
 
 def read_scenario(user_uuid: str) -> dict:
-    """Public: send_message reads this to apply `occasion` to the live FSM."""
+    """Public: send_message reads this to apply `occasion` to the live FSM and `weather`
+    (TEST-only mock) to state.context."""
     path = _scenario_path(user_uuid)
     if not path.exists():
-        return {"in_play": None, "occasion": None}
+        return {"in_play": None, "occasion": None, "weather": None}
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
-        return {"in_play": d.get("in_play"), "occasion": d.get("occasion")}
+        return {"in_play": d.get("in_play"), "occasion": d.get("occasion"), "weather": d.get("weather")}
     except (json.JSONDecodeError, OSError):
-        return {"in_play": None, "occasion": None}
+        return {"in_play": None, "occasion": None, "weather": None}
 
 
 def _clear_scenario(user_uuid: str) -> None:
     _scenario_path(user_uuid).unlink(missing_ok=True)
+
+
+def format_weather(weather) -> str:
+    """Render a seeded weather MOCK into the readable string the coaching prompt's
+    SESSION CONTEXT already prints (Weather: ...). {"temp_f": 80, "condition": "clear"}
+    -> "80°F, clear". A plain string passes through; an empty/partial dict degrades
+    gracefully. TEST-only — there is no product weather feed."""
+    if isinstance(weather, str):
+        return weather
+    if not isinstance(weather, dict):
+        return "unknown"
+    temp = weather.get("temp_f")
+    parts = [f"{temp}°F" if temp is not None else None, weather.get("condition")]
+    return ", ".join(p for p in parts if p) or "unknown"
 
 
 # --------------------------------------------------------------------------- #
@@ -361,13 +378,22 @@ def seed_profile(
     return seeded
 
 
-def seed_scenario(db, pool, slug: str, in_play: str | None = None, occasion: str | None = None) -> dict:
-    """Set/replace just the per-session scenario (in_play + occasion) for an already
-    seeded user, without re-seeding the profile. occasion is applied to the live FSM
-    on the next send_message; in_play is stored for reference. No DB write."""
+def seed_scenario(
+    db,
+    pool,
+    slug: str,
+    in_play: str | None = None,
+    occasion: str | None = None,
+    weather: dict | None = None,
+) -> dict:
+    """Set/replace just the per-session scenario (in_play + occasion + weather) for an
+    already seeded user, without re-seeding the profile. occasion is applied to the live
+    FSM on the next send_message; weather (TEST-only mock — {"temp_f": int, "condition":
+    str}) is formatted into state.context["weather"]; in_play is stored for reference.
+    No DB write."""
     require_test_slug(slug)
     user_uuid = slug_to_uuid(slug)
-    _write_scenario(user_uuid, in_play, occasion)
+    _write_scenario(user_uuid, in_play, occasion, weather)
     return {
         "user_id": slug,
         "resolved_uuid": user_uuid,
