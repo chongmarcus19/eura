@@ -27,6 +27,7 @@ import json
 import logging
 import re
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -424,34 +425,18 @@ def grade_links(products: list[Product], *, check_links: bool = False, timeout: 
 _TASTE_TASK = "batch_scoring"  # routes to gpt-4o-mini via model_router
 
 
-async def grade_taste(products: list[Product], spec: Any, *, top_k: int = 3) -> AxisResult:
+def build_taste_prompt(products: list[Product], spec: Any, *, top_k: int = 3) -> str:
+    """The taste-judge prompt. Pure + deterministic given (spec, products) — so it
+    doubles as the cache key for frozen taste judgments (same prompt -> same score)."""
     user = spec.user_context or {}
-    taste = user.get("taste_identity")
-    if not taste:
-        return AxisResult(
-            "taste_alignment", applicable=False, score=None, detail={"reason": "no taste_identity on spec"}
-        )
-    if not products:
-        return AxisResult("taste_alignment", applicable=True, score=0.0, detail={"reason": "no results to judge"})
-
-    try:
-        from services.llm.model_router import get_client, get_model_for_task
-
-        client = get_client(_TASTE_TASK)
-        model = get_model_for_task(_TASTE_TASK)
-    except Exception as e:  # missing key etc. — skip gracefully
-        return AxisResult(
-            "taste_alignment", applicable=False, score=None, detail={"reason": f"LLM client unavailable: {e}"}
-        )
-
     judged = products[:top_k]
     lines = [
         f"{i + 1}. {p.title} | brand={p.brand or '?'} | {p.raw_price or '?'} | source={p.source or '?'}"
         for i, p in enumerate(judged)
     ]
-    prompt = (
+    return (
         "You are grading how well a shopping result set fits ONE user's taste.\n"
-        f"User taste identity: {taste}\n"
+        f"User taste identity: {user.get('taste_identity')}\n"
         f"Budget tier: {user.get('budget_tier', 'unspecified')}\n"
         f"Known gaps: {', '.join(user.get('known_gaps', [])) or 'none'}\n"
         f"They searched for: {spec.query!r}\n\n"
@@ -461,19 +446,49 @@ async def grade_taste(products: list[Product], spec: Any, *, top_k: int = 3) -> 
         '{"score": 0.0-1.0, "reasoning": "one sentence", '
         '"per_item": [{"rank": 1, "verdict": "keep|cut", "why": "few words"}]}'
     )
-    try:
-        resp = await client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0,
-            max_tokens=400,
+
+
+# A taste judge: prompt -> raw JSON content string. The default hits the LLM; a
+# frozen one (see harness.frozen) replays recorded content for a deterministic A/B.
+TasteJudgeFn = Callable[[str], Awaitable[str]]
+
+
+async def _default_taste_judge(prompt: str) -> str:
+    """Real taste judge — one gpt-4o-mini call (temp 0). Raises if no client/key."""
+    from services.llm.model_router import get_client, get_model_for_task
+
+    client = get_client(_TASTE_TASK)
+    model = get_model_for_task(_TASTE_TASK)
+    resp = await client.chat.completions.create(
+        model=model,
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.0,
+        max_tokens=400,
+    )
+    return (resp.choices[0].message.content or "").strip()
+
+
+async def grade_taste(
+    products: list[Product], spec: Any, *, top_k: int = 3, judge_fn: TasteJudgeFn | None = None
+) -> AxisResult:
+    """Taste-fit axis. `judge_fn` (prompt -> raw JSON) is injectable: the default
+    calls the LLM; a frozen judge replays recorded content so the A/B is deterministic."""
+    taste = (spec.user_context or {}).get("taste_identity")
+    if not taste:
+        return AxisResult(
+            "taste_alignment", applicable=False, score=None, detail={"reason": "no taste_identity on spec"}
         )
-        content = (resp.choices[0].message.content or "").strip()
+    if not products:
+        return AxisResult("taste_alignment", applicable=True, score=0.0, detail={"reason": "no results to judge"})
+
+    judge = judge_fn or _default_taste_judge
+    prompt = build_taste_prompt(products, spec, top_k=top_k)
+    try:
+        content = (await judge(prompt)).strip()
         if content.startswith("```"):
             content = content.strip("`").split("\n", 1)[-1]  # strip ``` / ```json fence
         data = json.loads(content)
-        score = float(data.get("score"))
-        score = max(0.0, min(1.0, score))
+        score = max(0.0, min(1.0, float(data.get("score"))))
         return AxisResult(
             "taste_alignment",
             applicable=True,
@@ -481,13 +496,14 @@ async def grade_taste(products: list[Product], spec: Any, *, top_k: int = 3) -> 
             detail={
                 "reasoning": data.get("reasoning", ""),
                 "per_item": data.get("per_item", []),
-                "model": model,
-                "judged_count": len(judged),
+                "judged_count": len(products[:top_k]),
+                "frozen": judge_fn is not None,
             },
         )
     except Exception as e:
-        logger.warning(f"taste judge failed: {e}")
-        return AxisResult("taste_alignment", applicable=False, score=None, detail={"reason": f"judge error: {e}"})
+        # No client/key (default judge) or a bad/missing recording (frozen) — skip.
+        logger.warning(f"taste judge unavailable/failed: {e}")
+        return AxisResult("taste_alignment", applicable=False, score=None, detail={"reason": f"taste judge: {e}"})
 
 
 # ---------------------------------------------------------------------------

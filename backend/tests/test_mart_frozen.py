@@ -17,14 +17,18 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
-from services.mart.harness import runner
+from services.mart.harness import grader, runner
+from services.mart.harness.engine import Product
 from services.mart.harness.frozen import (
     _call_key,
+    frozen_judge,
     frozen_search,
     load_fixture,
+    recording_judge,
     recording_search,
     save_fixture,
 )
+from services.mart.harness.specs import ProductSpec
 
 
 def _deterministic_real_fn(calls: list | None = None):
@@ -112,3 +116,47 @@ def test_frozen_replay_is_deterministic_across_runs():
     assert cmp1["mean_overall_delta"] == cmp2["mean_overall_delta"]
     assert cmp1["by_axis_delta"] == cmp2["by_axis_delta"]
     assert cmp1["per_spec_delta"] == cmp2["per_spec_delta"]
+
+
+# --- frozen TASTE judge (the 40% LLM axis) --------------------------------------
+
+
+def test_recording_judge_dedupes_by_prompt():
+    calls: list = []
+
+    async def real(prompt):
+        calls.append(prompt)
+        return '{"score": 0.5}'
+
+    store: dict = {}
+    rj = recording_judge(real, store)
+    asyncio.run(rj("PROMPT A"))
+    asyncio.run(rj("PROMPT A"))  # same prompt -> served from store
+    asyncio.run(rj("PROMPT B"))
+    assert len(calls) == 2 and len(store) == 2
+
+
+def test_frozen_judge_miss_empty_and_raise():
+    fz = frozen_judge({})
+    assert asyncio.run(fz("never recorded")) == "{}"  # degrades, doesn't crash
+    assert fz.misses == ["never recorded"]
+    fzr = frozen_judge({}, on_miss="raise")
+    with pytest.raises(KeyError):
+        asyncio.run(fzr("x"))
+
+
+def test_grade_taste_uses_injected_judge_deterministically():
+    """A frozen judge replays recorded content keyed by the (deterministic) prompt,
+    so the taste axis is reproducible with no LLM call."""
+    spec = ProductSpec(spec_id="t", query="a knit", intent="vouched", user_context={"taste_identity": "old-money"})
+    products = [
+        Product.from_raw(
+            {"product_id": "a", "title": "Lambswool Sweater", "brand": "A.P.C.", "price": "$200", "source": "apc.com"}
+        )
+    ]
+    prompt = grader.build_taste_prompt(products, spec)
+    store = {prompt: '{"score": 0.73, "reasoning": "fits old-money", "per_item": []}'}
+    fz = frozen_judge(store, on_miss="raise")
+    res = asyncio.run(grader.grade_taste(products, spec, judge_fn=fz))
+    assert res.applicable and abs(res.score - 0.73) < 1e-9
+    assert res.detail["frozen"] is True

@@ -74,7 +74,40 @@ def frozen_search(store: dict[str, list[dict[str, Any]]], *, on_miss: str = "emp
     return _search
 
 
-def save_fixture(store: dict[str, list[dict[str, Any]]], path: str | Path) -> Path:
+def recording_judge(real_judge_fn: Any, store: dict[str, str]) -> Any:
+    """Wrap the async taste judge so each DISTINCT prompt is scored once and cached
+    into `store` (prompt -> raw JSON content). The prompt is fully determined by the
+    spec + surfaced products, so it's a complete cache key."""
+
+    async def _judge(prompt: str) -> str:
+        if prompt not in store:
+            store[prompt] = await real_judge_fn(prompt)
+        return store[prompt]
+
+    return _judge
+
+
+def frozen_judge(store: dict[str, str], *, on_miss: str = "empty") -> Any:
+    """Serve recorded taste judgments from `store` — offline, deterministic. A miss
+    (on_miss='empty') returns '{}' so the taste axis degrades to not-applicable rather
+    than crashing, and the prompt is appended to `.misses`; on_miss='raise' fails loud.
+    A clean record-then-replay of the same configs + frozen search has zero misses."""
+    if on_miss not in ("empty", "raise"):
+        raise ValueError(f"on_miss must be 'empty' or 'raise', got {on_miss!r}")
+
+    async def _judge(prompt: str) -> str:
+        if prompt in store:
+            return store[prompt]
+        if on_miss == "raise":
+            raise KeyError("frozen_judge: no recorded judgment for this prompt — fixture incomplete")
+        _judge.misses.append(prompt)  # type: ignore[attr-defined]
+        return "{}"
+
+    _judge.misses = []  # type: ignore[attr-defined]
+    return _judge
+
+
+def save_fixture(store: dict[str, Any], path: str | Path) -> Path:
     """Write the recorded store to JSON (one fixture per spec set)."""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -82,6 +115,6 @@ def save_fixture(store: dict[str, list[dict[str, Any]]], path: str | Path) -> Pa
     return p
 
 
-def load_fixture(path: str | Path) -> dict[str, list[dict[str, Any]]]:
-    """Load a recorded store from JSON."""
+def load_fixture(path: str | Path) -> dict[str, Any]:
+    """Load a recorded store from JSON (search store or taste store)."""
     return json.loads(Path(path).read_text(encoding="utf-8"))

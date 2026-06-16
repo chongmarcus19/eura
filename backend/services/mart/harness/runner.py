@@ -47,8 +47,10 @@ async def run_spec(
     search_fn: SearchFn | None = None,
     with_taste: bool = True,
     check_links: bool = False,
+    judge_fn: Any = None,
 ) -> dict[str, Any]:
-    """Run one spec through one engine config and grade all axes."""
+    """Run one spec through one engine config and grade all axes. `judge_fn` (optional)
+    injects a frozen taste judge for a deterministic taste axis."""
     cfg = resolve_config(config)
     fn = search_fn or default_search_fn()
     counters: dict[str, Any] = {}
@@ -65,7 +67,7 @@ async def run_spec(
         grader.grade_links(products, check_links=check_links),
     ]
     if with_taste:
-        axes.append(await grader.grade_taste(products, spec))
+        axes.append(await grader.grade_taste(products, spec, judge_fn=judge_fn))
 
     aggregate = grader.aggregate(axes, spec.intent)
     result = {
@@ -101,6 +103,7 @@ async def run_spec_set(
     with_taste: bool = True,
     check_links: bool = False,
     specs: list[ProductSpec] | None = None,
+    judge_fn: Any = None,
 ) -> dict[str, Any]:
     """Run a batch (sequential — SerpAPI rate-friendly) and aggregate scores."""
     batch = specs if specs is not None else get_spec_set(set_id)
@@ -110,7 +113,9 @@ async def run_spec_set(
     result_ids: list[str] = []
     total_search_calls = 0
     for spec in batch:
-        res = await run_spec(spec, config, search_fn=fn, with_taste=with_taste, check_links=check_links)
+        res = await run_spec(
+            spec, config, search_fn=fn, with_taste=with_taste, check_links=check_links, judge_fn=judge_fn
+        )
         result_ids.append(res["result_id"])
         total_search_calls += res["counters"].get("search_calls", 0)
         per_spec.append(
@@ -165,12 +170,18 @@ async def compare_engines(
     search_fn: SearchFn | None = None,
     with_taste: bool = True,
     check_links: bool = False,
+    judge_fn: Any = None,
 ) -> dict[str, Any]:
     """Run the same spec set through two configs; report per-axis deltas (b - a).
-    This is the harness's headline use case — settling each W1 change by a number."""
+    This is the harness's headline use case — settling each W1 change by a number.
+    Pass a frozen search_fn + judge_fn for a fully deterministic A/B."""
     fn = search_fn or default_search_fn()
-    run_a = await run_spec_set(set_id, config_a, search_fn=fn, with_taste=with_taste, check_links=check_links)
-    run_b = await run_spec_set(set_id, config_b, search_fn=fn, with_taste=with_taste, check_links=check_links)
+    run_a = await run_spec_set(
+        set_id, config_a, search_fn=fn, with_taste=with_taste, check_links=check_links, judge_fn=judge_fn
+    )
+    run_b = await run_spec_set(
+        set_id, config_b, search_fn=fn, with_taste=with_taste, check_links=check_links, judge_fn=judge_fn
+    )
 
     def _delta(x: float | None, y: float | None) -> float | None:
         return (y - x) if (x is not None and y is not None) else None
