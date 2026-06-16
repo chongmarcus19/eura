@@ -220,6 +220,9 @@ CATEGORY_ALIASES: dict[str, str] = {
     "bags": "accessories",
     "eyewear": "accessories",
     "jewelry": "accessories",
+    "ties": "accessories",
+    "neckwear": "accessories",
+    "pocket_squares": "accessories",
     # leather goods
     "leather": "leather_goods",
     # graph tokens that are real shelves but rare / experimental — map to nearest
