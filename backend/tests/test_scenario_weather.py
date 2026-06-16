@@ -15,14 +15,15 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from eura_mcp import profiles  # noqa: E402
-from eura_mcp.profiles import format_weather, read_scenario  # noqa: E402
+from eura_mcp import profiles
+from eura_mcp.profiles import format_weather, read_scenario
 
 
 @pytest.mark.parametrize(
     "weather,expected",
     [
         ({"temp_f": 80, "condition": "clear"}, "80°F, clear"),
+        ({"temp_f": 0, "condition": "snow"}, "0°F, snow"),  # 0 is valid, not falsy-dropped
         ({"temp_f": 45, "condition": "rainy"}, "45°F, rainy"),
         ({"temp_f": 60}, "60°F"),  # condition omitted
         ({"condition": "windy"}, "windy"),  # temp omitted
@@ -69,3 +70,19 @@ def test_missing_sidecar_reads_none(tmp_path, monkeypatch):
     monkeypatch.setattr(profiles, "_STATE_DIR", tmp_path)
     out = read_scenario("00000000-0000-0000-0000-0000000000cc")
     assert out == {"in_play": None, "occasion": None, "weather": None}
+
+
+def test_formatted_weather_renders_in_coaching_prompt():
+    """End-to-end render seam: the harness writes format_weather(...) into
+    state.context["weather"], which _build_coaching_context passes through as
+    context["weather"]. Prove the coaching prompt's SESSION CONTEXT line renders the
+    readable string (NOT a raw "{...}" dict), and that absent weather degrades to "unknown".
+    This is the one product-visible effect of the whole 4A.2 change."""
+    from prompts.eura_coaching_system import build_coaching_prompt
+
+    seeded = build_coaching_prompt({"weather": format_weather({"temp_f": 80, "condition": "clear"})})
+    assert "Weather: 80°F, clear" in seeded
+    assert "{'temp_f'" not in seeded  # never leak a raw dict repr into the prompt
+
+    unseeded = build_coaching_prompt({})
+    assert "Weather: unknown" in unseeded
