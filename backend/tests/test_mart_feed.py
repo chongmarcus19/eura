@@ -109,6 +109,20 @@ def test_feed_empty_need_is_uncovered_not_a_crash():
     assert res["size"] == 1 and res["categories"] == ["outerwear"]
 
 
+def test_embed_images_adds_data_urls(monkeypatch):
+    """Hotlink-protected thumbnails are base64'd into data URLs (board #69). Uses a
+    data-URI image so fetch_image_bytes decodes it offline (no network)."""
+    import base64
+
+    from mart_mcp.server import _embed_images
+
+    payload = base64.b64encode(b"\x89PNG\r\n fake bytes").decode("ascii")
+    items = [{"image_url": f"data:image/png;base64,{payload}"}, {"image_url": ""}]
+    _embed_images(items)
+    assert items[0]["image_b64"].startswith("data:image/png;base64,")
+    assert "image_b64" not in items[1]  # no fetchable image -> no field added
+
+
 def test_personas_are_the_buildloop_roster_with_cold_warm_tiers():
     ids = {p["persona_id"] for p in list_personas()}
     assert ids == {"marcus", "dev", "theo", "cole"}  # the canonical build-loop roster
