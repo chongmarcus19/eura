@@ -434,6 +434,13 @@ def build_taste_prompt(products: list[Product], spec: Any, *, top_k: int = 3) ->
         f"{i + 1}. {p.title} | brand={p.brand or '?'} | {p.raw_price or '?'} | source={p.source or '?'}"
         for i, p in enumerate(judged)
     ]
+    # Audience is per-account (gender), mirroring the engine's gendered search. The
+    # garment gate must check the SAME audience the search was built for, or it zeroes
+    # legitimate results (a women's account got women's items flagged wrong-audience).
+    # Default men's (men-first launch), matching the prior hardcoded behavior.
+    gender = user.get("gender") if user.get("gender") in ("men", "women") else "men"
+    aud = "MEN'S" if gender == "men" else "WOMEN'S"
+    wrong_aud = "women's" if gender == "men" else "men's"
     return (
         "You are grading how well a shopping result set fits ONE user's taste.\n"
         f"User taste identity: {user.get('taste_identity')}\n"
@@ -447,9 +454,10 @@ def build_taste_prompt(products: list[Product], spec: Any, *, top_k: int = 3) ->
         "for this flag (those are judged elsewhere). Set garment_ok=false ONLY when the "
         "item is a fundamentally DIFFERENT TYPE of garment than asked (e.g. a t-shirt or "
         "shorts when they asked for a sweater; a belt when they asked for a jacket) OR a "
-        "kids'/boys'/girls'/toddler/women's item (this is a MEN'S adult shopper). A men's "
-        "item of the RIGHT type is garment_ok=true even if its style or price isn't ideal "
-        "(e.g. a men's jacket for a jacket/outerwear request is true). Respond ONLY with "
+        f"kids'/boys'/girls'/toddler/{wrong_aud} item (this is a {aud} adult shopper). A "
+        f"{aud.lower()} item of the RIGHT type is garment_ok=true even if its style or price "
+        f"isn't ideal (e.g. a {aud.lower()} jacket for a jacket/outerwear request is true). "
+        "Respond ONLY with "
         'JSON: {"score": 0.0-1.0, "reasoning": "one sentence", '
         '"per_item": [{"rank": 1, "verdict": "keep|cut", "garment_ok": true, "why": "few words"}]}'
     )
