@@ -123,6 +123,41 @@ def test_embed_images_adds_data_urls(monkeypatch):
     assert "image_b64" not in items[1]  # no fetchable image -> no field added
 
 
+def test_feed_report_html_is_self_contained():
+    """The HTML report inlines images as data URLs + carries profile/judge/items so it
+    renders offline (board #71 — gstatic is unreachable from the artifact iframe)."""
+    from mart_mcp.server import _feed_report_html
+
+    result = {
+        "who": {"name": "Marcus", "tier": "cold"},
+        "profile": {"taste_identity": "rugged", "owns": ["boots"], "preferences": ["earthy"], "rejections": ["flashy"]},
+        "judge": {"score_10": 8, "reasoning": "good", "issues": ["belt missing"]},
+        "size": 1,
+        "origins": {"gap": 1},
+        "needs_covered": 1,
+        "needs_total": 1,
+        "feed": [
+            {
+                "origin": "gap",
+                "title": "Waxed Jacket",
+                "brand": "Filson",
+                "price": "$200",
+                "source": "filson.com",
+                "url": "https://x/p",
+                "score": 0.9,
+                "image_b64": "data:image/png;base64,AAAA",
+                "rationale": "why",
+            }
+        ],
+    }
+    html = _feed_report_html([result])
+    assert "<!doctype html>" in html.lower()
+    assert "Marcus" in html and "rugged" in html and "flashy" in html  # profile rendered
+    assert "data:image/png;base64,AAAA" in html  # image inlined, not a gstatic URL
+    assert "Waxed Jacket" in html and "https://x/p" in html  # item + product link
+    assert "8/10" in html and "belt missing" in html  # judge score + issues
+
+
 def test_personas_are_the_buildloop_roster_with_cold_warm_tiers():
     ids = {p["persona_id"] for p in list_personas()}
     assert ids == {"marcus", "dev", "theo", "cole"}  # the canonical build-loop roster
