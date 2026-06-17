@@ -219,6 +219,42 @@ async def preview_mart(
 
 
 @mcp.tool()
+async def feed(
+    persona_id: str = "",
+    top_n: int = 8,
+    config: str = "brand_gate_filtered",
+    with_taste: bool = True,
+) -> dict[str, Any]:
+    """Assemble a curated, scored FEED for a simulated persona — the proactive mart
+    surface (what Eura would surface from what she knows). Each of the persona's Needs
+    runs through the shipping engine; the picks are deduped, capped per category, and
+    cut to `top_n`. Call with no persona_id to LIST the available personas.
+
+    Step-2 scope: the Needs are HAND-STUBBED per persona (the LLM need-generator is a
+    later step). Returns the assembled feed + per-need coverage + a `thin` flag when
+    the feed falls below 5 items (a coverage gap). persona_id one of: rugged_value,
+    streetwear_mid, minimal_premium, oldmoney_student.
+    """
+    with contextlib.redirect_stdout(sys.stderr):
+        from services.mart.harness.feed import build_feed
+        from services.mart.harness.personas import get_persona, list_personas
+
+        if not persona_id:
+            return {"personas": list_personas()}
+        persona = get_persona(persona_id)
+        if persona is None:
+            return {"error": f"unknown persona {persona_id!r}", "personas": [p["persona_id"] for p in list_personas()]}
+        result = await build_feed(persona.needs(), config, with_taste=with_taste, max_size=top_n)
+        result["persona"] = {
+            "persona_id": persona.persona_id,
+            "gender": persona.gender,
+            "taste_identity": persona.taste_identity,
+            "owns": persona.owns,
+        }
+        return result
+
+
+@mcp.tool()
 def inspect_result(result_id: str) -> dict[str, Any]:
     """Full stored breakdown of one run: raw products + per-axis scoring + why."""
     return runner.inspect_result(result_id)

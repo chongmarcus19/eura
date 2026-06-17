@@ -1,0 +1,104 @@
+"""Feed assembly — turn a SET of Needs into one curated, scored board.
+
+The FEED is the proactive surface: given what Eura knows about a user (a profile +
+the Needs that fall out of it), run each Need through the shipping engine and
+assemble a coherent 5-10 item board. This is the mart side of the coaching<->mart
+contract — coaching emits Needs, mart fulfills + assembles (board #59-63).
+
+Assembly is deliberately DUMB (top pick per Need -> dedup -> per-category cap ->
+size cut) until measurement shows it needs more. The holistic "would a stylist send
+this" feed judge is a later step (board #63 Q3); here each item just inherits its
+Need's per-set score as a proxy, and `thin` flags a coverage gap.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from services.mart.harness import runner
+from services.mart.harness.engine import SearchFn
+from services.mart.harness.specs import ProductSpec
+
+FEED_MIN = 5
+FEED_MAX = 10
+
+
+def _identity(p: dict[str, Any]) -> tuple[str, str]:
+    """Dedup key: the same product can be returned by two different Needs."""
+    return ((p.get("title") or "").strip().lower(), (p.get("source") or "").strip().lower())
+
+
+def _flat(p: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "title": p.get("title"),
+        "brand": p.get("brand"),
+        "price": p.get("price"),
+        "source": p.get("source"),
+        "url": p.get("product_url") or p.get("url"),
+        "image_url": p.get("image_url"),
+    }
+
+
+async def build_feed(
+    needs: list[ProductSpec],
+    config: str | Any = "brand_gate_filtered",
+    *,
+    search_fn: SearchFn | None = None,
+    with_taste: bool = True,
+    judge_fn: Any = None,
+    per_need: int = 1,
+    max_per_category: int = 2,
+    max_size: int = FEED_MAX,
+) -> dict[str, Any]:
+    """Run each Need through `config`, take its top `per_need` pick(s), then assemble:
+    dedup identical products, cap per category, cut to `max_size` — keeping the
+    highest-scoring Need's pick when something has to drop."""
+    per_need_rows: list[dict[str, Any]] = []
+    candidates: list[dict[str, Any]] = []
+    for need in needs:
+        res = await runner.run_spec(need, config, search_fn=search_fn, with_taste=with_taste, judge_fn=judge_fn)
+        picks = res["products"][:per_need]
+        per_need_rows.append(
+            {
+                "need": need.spec_id,
+                "category": need.category,
+                "query": need.query,
+                "intent": need.intent,
+                "overall": res["aggregate"]["overall"],
+                "n_results": res["n_results"],
+                "covered": bool(picks),
+            }
+        )
+        for p in picks:
+            candidates.append(
+                {"category": need.category, "need": need.spec_id, "score": res["aggregate"]["overall"], "product": p}
+            )
+
+    # Best Needs first, so a dedup/cap/size drop sheds the weakest pick.
+    candidates.sort(key=lambda c: (c["score"] is None, -(c["score"] or 0.0)))
+    seen: set[tuple[str, str]] = set()
+    per_cat: dict[str, int] = {}
+    feed: list[dict[str, Any]] = []
+    for c in candidates:
+        pid = _identity(c["product"])
+        if pid in seen or per_cat.get(c["category"], 0) >= max_per_category:
+            continue
+        if len(feed) >= max_size:
+            break
+        seen.add(pid)
+        per_cat[c["category"]] = per_cat.get(c["category"], 0) + 1
+        feed.append(c)
+
+    scores = [c["score"] for c in feed if c["score"] is not None]
+    return {
+        "size": len(feed),
+        "thin": len(feed) < FEED_MIN,  # coverage-gap signal (per board #45)
+        "categories": sorted({c["category"] for c in feed}),
+        "mean_item_score": round(sum(scores) / len(scores), 4) if scores else None,
+        "needs_total": len(needs),
+        "needs_covered": sum(1 for r in per_need_rows if r["covered"]),
+        "feed": [
+            {"category": c["category"], "need": c["need"], "score": c["score"], **_flat(c["product"])} for c in feed
+        ],
+        "per_need": per_need_rows,
+    }
