@@ -47,10 +47,15 @@ class ProductSpec:
     category: str = ""  # product cell (e.g. "suiting", "boots_dress_shoes") — lets
     # compare_engines report deltas per category, and keeps each cell honestly
     # sampled (>=3 specs, varied persona/budget/color) rather than resting on one run.
+    # When a spec is a FEED Need (generated from a profile), these carry its origin:
+    origin: str = ""  # "" | "gap" | "affinity" | "enhancement" — why Eura surfaced it
+    rationale: str = ""  # the "why" in Eura's voice (for coaching delivery + feed judge)
 
     def __post_init__(self) -> None:
         if self.intent not in ("open", "vouched"):
             raise ValueError(f"spec {self.spec_id}: intent must be 'open' or 'vouched', got {self.intent!r}")
+        if self.origin not in ("", "gap", "affinity", "enhancement"):
+            raise ValueError(f"spec {self.spec_id}: origin must be gap/affinity/enhancement, got {self.origin!r}")
         # Allow dicts from JSON/MCP callers to flow in as Expected.
         if isinstance(self.expected, dict):
             self.expected = Expected(**self.expected)

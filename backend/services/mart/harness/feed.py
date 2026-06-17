@@ -64,6 +64,8 @@ async def build_feed(
                 "category": need.category,
                 "query": need.query,
                 "intent": need.intent,
+                "origin": need.origin or None,
+                "rationale": need.rationale or None,
                 "overall": res["aggregate"]["overall"],
                 "n_results": res["n_results"],
                 "covered": bool(picks),
@@ -71,7 +73,14 @@ async def build_feed(
         )
         for p in picks:
             candidates.append(
-                {"category": need.category, "need": need.spec_id, "score": res["aggregate"]["overall"], "product": p}
+                {
+                    "category": need.category,
+                    "need": need.spec_id,
+                    "origin": need.origin or None,
+                    "rationale": need.rationale or None,
+                    "score": res["aggregate"]["overall"],
+                    "product": p,
+                }
             )
 
     # Best Needs first, so a dedup/cap/size drop sheds the weakest pick.
@@ -97,8 +106,21 @@ async def build_feed(
         "mean_item_score": round(sum(scores) / len(scores), 4) if scores else None,
         "needs_total": len(needs),
         "needs_covered": sum(1 for r in per_need_rows if r["covered"]),
+        "origins": {
+            o: sum(1 for c in feed if c.get("origin") == o)
+            for o in ("gap", "affinity", "enhancement")
+            if any(c.get("origin") == o for c in feed)
+        },
         "feed": [
-            {"category": c["category"], "need": c["need"], "score": c["score"], **_flat(c["product"])} for c in feed
+            {
+                "category": c["category"],
+                "need": c["need"],
+                "origin": c.get("origin"),
+                "rationale": c.get("rationale"),
+                "score": c["score"],
+                **_flat(c["product"]),
+            }
+            for c in feed
         ],
         "per_need": per_need_rows,
     }

@@ -224,19 +224,23 @@ async def feed(
     top_n: int = 8,
     config: str = "brand_gate_filtered",
     with_taste: bool = True,
+    source: str = "generated",
 ) -> dict[str, Any]:
     """Assemble a curated, scored FEED for a simulated persona — the proactive mart
-    surface (what Eura would surface from what she knows). Each of the persona's Needs
-    runs through the shipping engine; the picks are deduped, capped per category, and
-    cut to `top_n`. Call with no persona_id to LIST the available personas.
+    surface (what Eura would surface from what she knows). Each Need runs through the
+    shipping engine; picks are deduped, capped per category, and cut to `top_n`. Call
+    with no persona_id to LIST the available personas.
 
-    Step-2 scope: the Needs are HAND-STUBBED per persona (the LLM need-generator is a
-    later step). Returns the assembled feed + per-need coverage + a `thin` flag when
-    the feed falls below 5 items (a coverage gap). persona_id one of: rugged_value,
-    streetwear_mid, minimal_premium, oldmoney_student.
+    source: 'generated' (default) runs the LLM need-generator over the persona's
+    PROFILE (gender/taste/owns/budget) to derive a mixed-origin set of Needs —
+    gap/affinity/enhancement; 'stubbed' uses the hand-authored Needs (the benchmark).
+    Returns the assembled feed (each item tagged with its origin + rationale) + an
+    origins breakdown + per-need coverage + a `thin` flag (<5 items = a coverage gap).
+    personas: rugged_value, streetwear_mid, minimal_premium, oldmoney_student.
     """
     with contextlib.redirect_stdout(sys.stderr):
         from services.mart.harness.feed import build_feed
+        from services.mart.harness.need_generator import generate_needs
         from services.mart.harness.personas import get_persona, list_personas
 
         if not persona_id:
@@ -244,12 +248,20 @@ async def feed(
         persona = get_persona(persona_id)
         if persona is None:
             return {"error": f"unknown persona {persona_id!r}", "personas": [p["persona_id"] for p in list_personas()]}
-        result = await build_feed(persona.needs(), config, with_taste=with_taste, max_size=top_n)
+        if source == "generated":
+            needs = await generate_needs(persona.profile(), n=max(top_n, 7))
+            if not needs:  # generator failed -> fall back to the stubbed benchmark
+                needs, source = persona.needs(), "stubbed (generator returned nothing)"
+        else:
+            needs = persona.needs()
+        result = await build_feed(needs, config, with_taste=with_taste, max_size=top_n)
+        result["source"] = source
         result["persona"] = {
             "persona_id": persona.persona_id,
             "gender": persona.gender,
             "taste_identity": persona.taste_identity,
             "owns": persona.owns,
+            "budget_posture": persona.budget_posture,
         }
         return result
 

@@ -27,7 +27,18 @@ class Persona:
     gender: str
     taste_identity: str
     owns: list[str]
+    budget_posture: str = "mid"  # value | mid | premium | student — feeds the generator
     _needs: list[_NeedSpec] = field(default_factory=list)
+
+    def profile(self) -> dict:
+        """The input the need-generator consumes (the 'what Eura knows' model). Note it
+        does NOT include the hand-authored _needs — the generator derives its own."""
+        return {
+            "gender": self.gender,
+            "taste_identity": self.taste_identity,
+            "owns": list(self.owns),
+            "budget_posture": self.budget_posture,
+        }
 
     def needs(self) -> list[ProductSpec]:
         uc = {"gender": self.gender, "taste_identity": self.taste_identity}
@@ -51,6 +62,7 @@ _PERSONAS: dict[str, Persona] = {
     for p in [
         Persona(
             persona_id="rugged_value",
+            budget_posture="value",
             gender="men",
             taste_identity="rugged-casual, heritage-leaning, practical",
             owns=["work boots", "two flannel shirts", "basic tees"],
@@ -65,6 +77,7 @@ _PERSONAS: dict[str, Persona] = {
         ),
         Persona(
             persona_id="streetwear_mid",
+            budget_posture="mid",
             gender="men",
             taste_identity="streetwear, clean fits, hype-aware",
             owns=["Air Force 1s", "graphic tees", "a black hoodie"],
@@ -79,6 +92,7 @@ _PERSONAS: dict[str, Persona] = {
         ),
         Persona(
             persona_id="minimal_premium",
+            budget_posture="premium",
             gender="men",
             taste_identity="clean, minimal, quiet-luxury",
             owns=["white leather sneakers", "tailored trousers", "a few oxford shirts"],
@@ -93,6 +107,7 @@ _PERSONAS: dict[str, Persona] = {
         ),
         Persona(
             persona_id="oldmoney_student",
+            budget_posture="student",
             gender="men",
             taste_identity="old-money, ivy/prep, classic",
             owns=["a couple oxford button-downs", "chinos", "penny loafers"],
