@@ -89,6 +89,19 @@ def test_generate_needs_empty_on_garbage():
     assert asyncio.run(generate_needs(_PROFILE, completer=_fake("not json at all"))) == []
 
 
+def test_generate_needs_clamps_budget_by_posture():
+    student = {**_PROFILE, "budget_posture": "student"}  # cap 130
+    payload = json.dumps(
+        [
+            {"category": "knitwear", "query": "cashmere crewneck", "budget_max": 200, "origin": "affinity"},
+            {"category": "tees", "query": "pocket tee", "budget_max": 40, "origin": "gap"},
+        ]
+    )
+    needs = asyncio.run(generate_needs(student, completer=_fake(payload)))
+    assert needs[0].constraints["budget_max"] == 130  # $200 clamped to the student cap
+    assert needs[1].constraints["budget_max"] == 40  # already under -> untouched
+
+
 def test_generation_prompt_is_deterministic_and_profile_aware():
     p = get_persona("oldmoney_student")
     prompt = build_generation_prompt(p.profile())

@@ -32,6 +32,11 @@ Completer = Callable[[str], Awaitable[str]]
 
 _GEN_TASK = "research_extraction"  # gpt-4o-mini via model_router (same as brand research)
 _ORIGINS = ("gap", "affinity", "enhancement")
+# Per-posture budget CEILING (deterministic backstop): the model honors posture only
+# loosely, so clamp any returned budget_max above the posture's cap. taste != budget —
+# a student gets "the look at his price", not a $200 ceiling. premium is effectively
+# uncapped. A cap, not a target: a well-priced item below it is still the right pick.
+_POSTURE_CAP = {"value": 150, "student": 130, "mid": 300, "premium": 900}
 
 
 async def _default_completer(prompt: str) -> str:
@@ -60,8 +65,10 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7) -> str:
         f"account. You know this about him:\n"
         f"- Taste / aesthetic: {taste}\n"
         f"- Already owns: {owns_str}\n"
-        f"- Budget posture: {posture} (value=keep it cheap, mid=sensible, premium=invests, "
-        f"student=wants the look cheaply)\n\n"
+        f"- Budget posture: {posture}. Each budget_max is a CEILING that must fit it — "
+        f"value: ~$30-90, a key piece up to $150; mid: ~$50-150, a key piece up to $250; "
+        f"premium: invests, $150-500+; student: wants THE LOOK cheaply, ~$20-80, a rare "
+        f"splurge up to $120.\n\n"
         f"Propose {n} items for his feed. Each item has an ORIGIN — and you MUST include a MIX, "
         f"not only gaps:\n"
         f"- gap: a missing ESSENTIAL he should own. Be CONSERVATIVE — only an obvious hole, never "
@@ -93,6 +100,10 @@ def _coerce_need(d: dict[str, Any], profile: dict[str, Any], idx: int) -> Produc
         budget = int(float(d.get("budget_max"))) if d.get("budget_max") is not None else None
     except (TypeError, ValueError):
         budget = None
+    # Backstop the loosely-honored posture: clamp an over-posture ceiling down.
+    cap = _POSTURE_CAP.get(profile.get("budget_posture", "mid"))
+    if budget and cap:
+        budget = min(budget, cap)
     constraints: dict[str, Any] = {"currency": "USD"}
     if budget:
         constraints["budget_max"] = budget
