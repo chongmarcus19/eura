@@ -442,12 +442,15 @@ def build_taste_prompt(products: list[Product], spec: Any, *, top_k: int = 3) ->
         f"They searched for: {spec.query!r}\n\n"
         "Top results:\n" + "\n".join(lines) + "\n\n"
         "Judge brand-tier fit and whether the ordering is sensible for THIS user "
-        "(not generic quality). ALSO, for each item set garment_ok=false if it is NOT "
-        "the garment they searched for (e.g. a t-shirt when they asked for a knit "
-        "sweater) OR is a kids'/boys'/girls'/toddler/women's item — this is a MEN'S "
-        "adult shopper, and a wrong-garment or wrong-audience item is garbage "
-        "regardless of brand or price. Respond ONLY with JSON: "
-        '{"score": 0.0-1.0, "reasoning": "one sentence", '
+        "(not generic quality). SEPARATELY, set garment_ok for each item. garment_ok "
+        "is ONLY about garment TYPE and AUDIENCE — IGNORE style/vibe, price, and brand "
+        "for this flag (those are judged elsewhere). Set garment_ok=false ONLY when the "
+        "item is a fundamentally DIFFERENT TYPE of garment than asked (e.g. a t-shirt or "
+        "shorts when they asked for a sweater; a belt when they asked for a jacket) OR a "
+        "kids'/boys'/girls'/toddler/women's item (this is a MEN'S adult shopper). A men's "
+        "item of the RIGHT type is garment_ok=true even if its style or price isn't ideal "
+        "(e.g. a men's jacket for a jacket/outerwear request is true). Respond ONLY with "
+        'JSON: {"score": 0.0-1.0, "reasoning": "one sentence", '
         '"per_item": [{"rank": 1, "verdict": "keep|cut", "garment_ok": true, "why": "few words"}]}'
     )
 
