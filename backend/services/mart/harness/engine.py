@@ -17,6 +17,7 @@ pipeline can be unit-tested without a network.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -29,9 +30,10 @@ from services.mart.harness.domains import (
     parse_price,
 )
 
-# A search function: (query, brands, max_results, start) -> list[raw product dict].
-# Defaults to the real SearchService; tests inject a fake.
-SearchFn = Callable[[str, "list[str] | None", int, int], "list[dict[str, Any]]"]
+# A search function: (query, brands, max_results, start, max_price=None) -> raw rows.
+# max_price is an optional budget cap honored at the source. Defaults to the real
+# SearchService; tests inject a fake. (Callers pass max_price as a keyword.)
+SearchFn = Callable[..., "list[dict[str, Any]]"]
 
 
 @dataclass
@@ -99,6 +101,7 @@ class EngineConfig:
     constraint_filter: bool = False  # W1.1b — post-fetch drop of over-budget/off-color items
     legitimacy_filter: bool = False  # W1.1c — post-fetch drop of scam/junk sources (the floor)
     brand_match: bool = False  # W1.1d — enforce steered brands; floor-fallback when they don't come back
+    budget_cap: bool = False  # W1.2b — cap the SEARCH at the budget (live prices, google_shopping max_price)
     rerank: bool = False  # Phase 3 / W1.2 — taste-rerank pass
     affiliate_wrap: bool = False  # Phase 3 / W1.3 — Skimlinks/Sovrn wrapping
 
@@ -110,6 +113,7 @@ class EngineConfig:
             "constraint_filter": self.constraint_filter,
             "legitimacy_filter": self.legitimacy_filter,
             "brand_match": self.brand_match,
+            "budget_cap": self.budget_cap,
             "rerank": self.rerank,
             "affiliate_wrap": self.affiliate_wrap,
         }
@@ -128,6 +132,11 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
     # too few come back (thin cell) fall back to an honest open-web requery.
     "brand_gate_matched": EngineConfig(
         name="brand_gate_matched", brand_gate=True, constraint_filter=True, brand_match=True
+    ),
+    # W1.2b — brand_gate_filtered + source-side budget cap: constrain the search to
+    # in-budget items at the source (live prices), targeting the knitwear regression.
+    "brand_gate_budget": EngineConfig(
+        name="brand_gate_budget", brand_gate=True, constraint_filter=True, budget_cap=True
     ),
 }
 
@@ -149,6 +158,7 @@ def resolve_config(config: str | EngineConfig | dict[str, Any]) -> EngineConfig:
             "constraint_filter",
             "legitimacy_filter",
             "brand_match",
+            "budget_cap",
             "rerank",
             "affiliate_wrap",
         }
@@ -257,6 +267,67 @@ def _apply_legitimacy_filter(products: list[Product], *, min_results: int = 3) -
     return legit + junk[: max(0, min_results - len(legit))]
 
 
+# Gender is a per-account attribute. Eura constructs a gendered search from the user's
+# intent ("everyday jeans" on a men's account -> a "mens everyday jeans" search), and a
+# deterministic guard drops any wrong-gender items that still leak. Both genders
+# supported; driven by user_context['gender'] ('men' | 'women'). The men's pattern can't
+# match "women" ('men' sits mid-word in wo-men, no word boundary).
+_WRONG_GENDER = {
+    "men": re.compile(r"\b(women'?s?|woman|ladies|girls?|girl'?s)\b", re.I),
+    "women": re.compile(r"\b(men'?s|boys?|boy'?s)\b", re.I),
+}
+
+
+def _gender(spec: Any) -> str | None:
+    g = (getattr(spec, "user_context", None) or {}).get("gender")
+    return g if g in ("men", "women") else None
+
+
+# Cross-gender cue: an explicit possessive gender token in the user's own words.
+# Word-bounded so "men" never matches inside "women" (no \b before the mid-word 'm'),
+# and "boy" never matches inside "boyfriend" (a women's cut, not a men's request).
+_MENS_CUE = re.compile(r"\bmen('?s)?\b", re.I)
+_WOMENS_CUE = re.compile(r"\bwomen('?s)?\b", re.I)
+
+
+def resolve_query_gender(query: str, account_gender: str | None) -> str | None:
+    """Effective gender for THIS query. The account gender is the default prior; an
+    EXPLICIT cross-gender cue in the request overrides it for this query only (a woman
+    asking for a "men's crewneck" gets men's results, not womens-prepended + dropped).
+    The fluid case: borrowing across genders is per-item, not a standing setting."""
+    if account_gender not in ("men", "women"):
+        return account_gender
+    other = "men" if account_gender == "women" else "women"
+    other_cue = _MENS_CUE if other == "men" else _WOMENS_CUE
+    own_cue = _WOMENS_CUE if other == "men" else _MENS_CUE
+    # Flip only on an unambiguous cross-gender cue (and not when they also named their
+    # own gender, e.g. "men's and women's" — leave that on the account default).
+    if other_cue.search(query or "") and not own_cue.search(query or ""):
+        return other
+    return account_gender
+
+
+def _gender_query(query: str, gender: str | None) -> str:
+    """Prepend the account gender so the SEARCH is constrained at the source — unless
+    the query already names it."""
+    if not gender or re.search(rf"\b{gender}('?s)?\b", query, re.IGNORECASE):
+        return query
+    return f"{'mens' if gender == 'men' else 'womens'} {query}"
+
+
+def _apply_gender_filter(products: list[Product], gender: str | None, *, min_results: int = 3) -> list[Product]:
+    """Drop wrong-gender items (a men's account must not see women's), with a backfill
+    floor so the feed is never emptied."""
+    if not gender:
+        return products
+    pat = _WRONG_GENDER[gender]
+    ok = [p for p in products if not pat.search(p.title)]
+    if len(ok) >= min_results:
+        return ok
+    wrong = [p for p in products if pat.search(p.title)]
+    return ok + wrong[: max(0, min_results - len(ok))]
+
+
 # Below this share of in-brand results, the gate steered toward brands that didn't
 # come back (Google substituted related brands / had no in-budget items) — the cell
 # is thin, so fall back to an honest open-web requery instead of wrong-brand items.
@@ -310,12 +381,28 @@ def run_spec_through_engine(
     cfg = resolve_config(config)
     _guard_unimplemented(cfg)
 
+    # W1.2b — source-side budget cap: constrain the search to in-budget items using
+    # LIVE prices (google_shopping max_price), grounded in the spec's resolved ceiling
+    # (explicit budget -> learned spend -> band), NOT the unvetted graph price_range.
+    cap: float | None = None
+    if cfg.budget_cap:
+        from services.mart.harness.brand_gate import resolve_budget_ceiling
+
+        cap = resolve_budget_ceiling(spec)
+
+    # Gender: Eura constructs a gendered search from intent + a wrong-gender guard.
+    # Applies to EVERY config (a real user's search is always gendered), so the A/B
+    # stays fair. The account (user_context['gender']) is the default prior; an explicit
+    # cross-gender cue in the query overrides it for this query (the fluid case).
+    gender = resolve_query_gender(spec.query, _gender(spec))
+
     query, brands, apply_floor = _build_query(spec, cfg, counters=counters)
-    raw = search_fn(query, brands, cfg.max_results, 0) or []
+    raw = search_fn(_gender_query(query, gender), brands, cfg.max_results, 0, max_price=cap) or []
     if counters is not None:
         counters["search_calls"] = counters.get("search_calls", 0) + 1
 
     products = [Product.from_raw(r) for r in raw if isinstance(r, dict)]
+    products = _apply_gender_filter(products, gender)
 
     # Brand-match (W1.1d): when the gate steered toward brands, ENFORCE them. If a
     # healthy share came back, keep only the in-brand items (kills the wrong-brand
@@ -332,10 +419,10 @@ def run_spec_through_engine(
                 "floor_fallback": floored,
             }
         if floored:
-            raw2 = search_fn(spec.query, None, cfg.max_results, 0) or []
+            raw2 = search_fn(_gender_query(spec.query, gender), None, cfg.max_results, 0, max_price=cap) or []
             if counters is not None:
                 counters["search_calls"] = counters.get("search_calls", 0) + 1
-            products = [Product.from_raw(r) for r in raw2 if isinstance(r, dict)]
+            products = _apply_gender_filter([Product.from_raw(r) for r in raw2 if isinstance(r, dict)], gender)
             apply_floor = True  # open-web fallback gets the budget + legitimacy floors
         else:
             products = matched
@@ -373,7 +460,11 @@ def default_search_fn() -> SearchFn:
 
     service = SearchService()
 
-    def _search(query: str, brands: list[str] | None, max_results: int, start: int) -> list[dict[str, Any]]:
-        return service.search_products(query=query, brands=brands, max_results=max_results, start=start)
+    def _search(
+        query: str, brands: list[str] | None, max_results: int, start: int, max_price: float | None = None
+    ) -> list[dict[str, Any]]:
+        return service.search_products(
+            query=query, brands=brands, max_results=max_results, start=start, max_price=max_price
+        )
 
     return _search

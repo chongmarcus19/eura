@@ -130,23 +130,42 @@ async def compare_engines(
             return {"error": str(e)}
 
 
+def _fmt_score(v: Any) -> str:
+    """Format an axis score defensively: a float -> 2dp, anything else (None) -> n/a."""
+    return f"{v:.2f}" if isinstance(v, (int, float)) else "n/a"
+
+
 @mcp.tool()
 async def preview_mart(
     query: str,
     taste_identity: str = "",
+    gender: str = "men",
     budget_max: float | None = None,
     intent: str = "open",
     top_n: int = 5,
     currency: str = "USD",
+    with_taste: bool = True,
 ) -> list:
     """Simulate a seeded user's Mart: search for `query` (the thing they want, OR what
-    Eura would recommend them) under their `taste_identity` + `budget_max`, and return
-    the top item IMAGES as a visual board, each with a caption (title | brand | price |
-    source). Use this to eyeball "what's in this user's Mart" — seed a persona, pick a
-    need, see the actual pictures. `intent`: 'open' (any source) or 'vouched' (taste fit).
+    Eura would recommend them) under their `taste_identity` + `gender` + `budget_max`,
+    run it through the LOCKED shipping engine (brand_gate_filtered), and return a SCORED
+    visual board — a header with the run's scores, then the top item IMAGES each with a
+    caption (title | brand | price | source). Use this to eyeball "what's actually in
+    this user's Mart" — seed a persona, pick a need, see the real pictures + how it scores.
+
+    gender: per-account attribute, "men" or "women" (default "men" for the men-first
+    launch). Drives the gendered search + the garment hard-gate audience; other values
+    are ignored. intent: 'open' (any source) or 'vouched' (taste fit). with_taste runs
+    the LLM taste judge (degrades gracefully — scores show n/a — with no LLM key).
     """
     from services.mart.harness.preview import fetch_image_bytes
     from services.mart.harness.specs import ProductSpec
+
+    user_context: dict[str, Any] = {}
+    if taste_identity:
+        user_context["taste_identity"] = taste_identity
+    if gender in ("men", "women"):
+        user_context["gender"] = gender
 
     try:
         spec = ProductSpec(
@@ -154,22 +173,39 @@ async def preview_mart(
             query=query,
             intent=intent if intent in ("open", "vouched") else "open",
             constraints={"budget_max": budget_max, "currency": currency} if budget_max else {},
-            user_context={"taste_identity": taste_identity} if taste_identity else {},
+            user_context=user_context,
         )
     except (ValueError, TypeError) as e:
         return [f"error: {e}"]
 
     with contextlib.redirect_stdout(sys.stderr):
-        # with_taste=False keeps the board fast; this surface is for eyeballing, not scoring.
-        res = await runner.run_spec(spec, "raw_serpapi", with_taste=False, check_links=False)
+        # brand_gate_filtered is the LOCKED shipping config, so the board reflects what
+        # we actually ship. with_taste scores it (judge degrades to n/a without a key).
+        res = await runner.run_spec(spec, "brand_gate_filtered", with_taste=with_taste, check_links=False)
         products = res["products"][: max(1, top_n)]
-        on_graph = res["axes"]["allowlist_compliance"]["detail"]
+        axes = res.get("axes", {})
+        on_graph = axes.get("allowlist_compliance", {}).get("detail", {})
+
+        def _axis(name: str) -> Any:
+            return axes.get(name, {}).get("score")
+
+        overall = (res.get("aggregate") or {}).get("overall")
+        garment_rate = (axes.get("taste_alignment", {}).get("detail") or {}).get("garment_correct_rate")
 
         budget_str = f", <= {currency} {budget_max:g}" if budget_max else ""
         matched = on_graph.get("matched_brands", [])
         matched_str = f" ({', '.join(matched)})" if matched else ""
+        scores_line = (
+            f"scores [brand_gate_filtered]: overall {_fmt_score(overall)} | "
+            f"taste {_fmt_score(_axis('taste_alignment'))} | "
+            f"constraint {_fmt_score(_axis('constraint_satisfaction'))} | "
+            f"legitimacy {_fmt_score(_axis('legitimacy'))}"
+        )
+        if garment_rate is not None:
+            scores_line += f" | garment_correct {_fmt_score(garment_rate)}"
         header = (
-            f"Mart preview — {query!r} (taste: {taste_identity or 'none'}{budget_str})\n"
+            f"Mart preview — {query!r} ({gender}, taste: {taste_identity or 'none'}{budget_str})\n"
+            f"{scores_line}\n"
             f"{on_graph.get('on_allowlist', 0)}/{on_graph.get('total', 0)} are brands Eura vouches for{matched_str}."
         )
         board: list = [header]

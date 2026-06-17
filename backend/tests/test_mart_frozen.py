@@ -35,7 +35,7 @@ def _deterministic_real_fn(calls: list | None = None):
     """A fake 'SerpAPI' whose output depends only on its inputs (so it's stable),
     but which RECORDS each call so we can prove the recorder dedupes."""
 
-    def _fn(query, brands, max_results, start):
+    def _fn(query, brands, max_results, start, max_price=None):
         if calls is not None:
             calls.append((query, tuple(brands) if brands else None))
         b = ",".join(brands) if brands else "open"

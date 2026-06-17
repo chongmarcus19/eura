@@ -157,3 +157,42 @@ def test_retries_exhausted_returns_empty(monkeypatch):
     svc = SearchService(api_key="test-key", max_retries=2)
     assert svc.search_products(query="x") == []
     assert calls["n"] == 3  # 1 initial + 2 retries
+
+
+# --- max_price budget cap (google_shopping engine; must be an integer) -----------
+
+
+def _capture_params(monkeypatch):
+    captured: dict = {}
+
+    class _Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"shopping_results": []}
+
+    def _fake_get(url, params=None, timeout=None):
+        captured.clear()
+        captured.update(params or {})
+        return _Resp()
+
+    monkeypatch.setattr(search_service.requests, "get", _fake_get)
+    return captured
+
+
+def test_max_price_uses_google_shopping_engine_coerced_to_int(monkeypatch):
+    """A float ceiling (120.0) must be coerced to int — SerpAPI 400s on a float."""
+    captured = _capture_params(monkeypatch)
+    SearchService(api_key="k", max_retries=0).search_products(query="knit", max_price=120.0)
+    assert captured.get("engine") == "google_shopping"
+    assert captured.get("max_price") == 120 and isinstance(captured["max_price"], int)
+    assert "tbm" not in captured  # legacy endpoint dropped when capping
+
+
+def test_no_max_price_keeps_legacy_engine(monkeypatch):
+    """Default path unchanged: legacy tbm=shop, no engine/max_price params."""
+    captured = _capture_params(monkeypatch)
+    SearchService(api_key="k", max_retries=0).search_products(query="knit")
+    assert captured.get("tbm") == "shop"
+    assert "engine" not in captured and "max_price" not in captured

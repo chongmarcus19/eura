@@ -94,7 +94,7 @@ AFFILIATE = _raw(
 
 
 def _fake_search(results):
-    def _fn(query, brands, max_results, start):
+    def _fn(query, brands, max_results, start, max_price=None):
         return results[:max_results]
 
     return _fn
@@ -104,7 +104,7 @@ def _capturing_search(results):
     """Like _fake_search but records each (query, brands) call for assertions."""
     calls: list[dict] = []
 
-    def _fn(query, brands, max_results, start):
+    def _fn(query, brands, max_results, start, max_price=None):
         calls.append({"query": query, "brands": brands})
         return results[:max_results]
 
@@ -869,7 +869,7 @@ def test_brand_match_floor_fallback_requeries_open_web():
     leaked = _raw("x", "Random Brand Shoe", "RandomCo", "$50", "randomco.com", "https://x")
     openweb = _raw("ow", "Open Web Sneaker", "SomeShop", "$50", "someshop.com", "https://ow")
 
-    def fake(query, brands, max_results, start):
+    def fake(query, brands, max_results, start, max_price=None):
         return [leaked] * 5 if brands else [openweb] * 5
 
     counters: dict = {}
@@ -877,3 +877,124 @@ def test_brand_match_floor_fallback_requeries_open_web():
     assert counters["brand_match"]["floor_fallback"] is True  # all leaked -> floored
     assert counters["search_calls"] == 2  # brand-biased call + open-web requery
     assert out and all(p.product_id == "ow" for p in out)  # served the open-web requery
+
+
+def test_garment_gate_hard_floors_overall():
+    """Wrong-garment/audience products are zeroed: aggregate multiplies the overall by
+    the garment-correct rate (a hard floor, not a weighted axis)."""
+    axes = [
+        grader.AxisResult("taste_alignment", applicable=True, score=0.8, detail={"garment_correct_rate": 0.5}),
+        grader.AxisResult("legitimacy", applicable=True, score=0.9, detail={}),
+        grader.AxisResult("constraint_satisfaction", applicable=True, score=1.0, detail={}),
+        grader.AxisResult("junk_rate", applicable=True, score=1.0, detail={}),
+    ]
+    agg = grader.aggregate(axes, "vouched")
+    # base overall = .4*.8 + .3*.9 + .2*1 + .1*1 = .89 ; gated *0.5 = .445
+    assert abs(agg["overall"] - 0.445) < 1e-9 and agg["garment_gate"] == 0.5
+    # all wrong-garment -> overall is floored to 0
+    axes2 = [
+        grader.AxisResult("taste_alignment", applicable=True, score=0.8, detail={"garment_correct_rate": 0.0}),
+        grader.AxisResult("legitimacy", applicable=True, score=0.9, detail={}),
+    ]
+    assert grader.aggregate(axes2, "vouched")["overall"] == 0.0
+
+
+# --- gender: per-account query construction + wrong-gender guard ----------------
+
+
+def test_gender_query_prepends_account_gender():
+    from services.mart.harness import engine as E
+
+    assert E._gender_query("everyday jeans", "men") == "mens everyday jeans"
+    assert E._gender_query("everyday jeans", "women") == "womens everyday jeans"
+    assert E._gender_query("mens slim jeans", "men") == "mens slim jeans"  # already gendered
+    assert E._gender_query("men's chinos", "men") == "men's chinos"
+    assert E._gender_query("everyday jeans", None) == "everyday jeans"  # no account gender
+
+
+def test_gender_filter_drops_wrong_gender():
+    from services.mart.harness import engine as E
+
+    mens = [
+        Product.from_raw(_raw(str(i), t, "B", "$50", "s.com", "https://x"))
+        for i, t in enumerate(["Mens Wool Sweater", "Banana Republic Men's Crew", "Lands End Cardigan"])
+    ]
+    women = [
+        Product.from_raw(_raw("w" + str(i), t, "B", "$50", "s.com", "https://x"))
+        for i, t in enumerate(["Women's Fuzzy Sweater", "Ladies Cardigan", "Girls Knit Top"])
+    ]
+    kept = E._apply_gender_filter(mens + women, "men")
+    assert all("women" not in p.title.lower() and "ladies" not in p.title.lower() for p in kept)
+    assert len(kept) == 3  # the 3 men's kept, 3 women's dropped (>= min_results)
+    # 'men' guard must NOT match the 'men' inside 'women'
+    assert E._WRONG_GENDER["men"].search("Womens Sweater") and not E._WRONG_GENDER["women"].search("Womens Sweater")
+
+
+# --- fluid: per-query cross-gender override --------------------------------------
+
+
+def test_resolve_query_gender_defaults_to_account():
+    from services.mart.harness.engine import resolve_query_gender as R
+
+    # no cross-gender cue -> account gender (the default prior), both directions
+    assert R("a warm sweater for fall", "women") == "women"
+    assert R("good everyday jeans", "men") == "men"
+    assert R("a sweater", None) is None  # no account gender -> unchanged
+
+
+def test_resolve_query_gender_explicit_cue_overrides():
+    from services.mart.harness.engine import resolve_query_gender as R
+
+    # a woman explicitly asking for a men's piece (the fluid case) -> men's results
+    assert R("an oversized men's crewneck", "women") == "men"
+    assert R("mens chore jacket", "women") == "men"
+    # a man explicitly asking for a women's piece -> women's results
+    assert R("women's slim trousers", "men") == "women"
+    # naming your own gender is a no-op (not a cross-gender flip)
+    assert R("women's dress", "women") == "women"
+
+
+def test_resolve_query_gender_boyfriend_does_not_flip():
+    from services.mart.harness.engine import resolve_query_gender as R
+
+    # 'boyfriend' is a women's CUT, not a men's request: 'boy'/'men' must not match
+    assert R("boyfriend jeans", "women") == "women"
+    assert R("a leather belt", "men") == "men"
+
+
+def test_cross_gender_override_drives_search_and_audience():
+    """The override must flow through BOTH the engine search and the grader audience,
+    or the gate would zero the cross-gender item the engine correctly returned."""
+    from services.mart.harness.engine import _apply_gender_filter, _gender_query, resolve_query_gender
+    from services.mart.harness.grader import build_taste_prompt
+    from services.mart.harness.specs import ProductSpec
+
+    spec = ProductSpec(
+        "x", "an oversized men's crewneck", user_context={"taste_identity": "minimal", "gender": "women"}
+    )
+    eff = resolve_query_gender(spec.query, spec.user_context["gender"])
+    assert eff == "men"
+    # search is not womens-prepended (the query already names men's)
+    assert _gender_query(spec.query, eff) == spec.query
+    # the wrong-gender guard now keeps men's, drops women's
+    from services.mart.harness.engine import Product
+
+    prods = [Product.from_raw({"title": t}) for t in ["Men's Wool Crewneck", "Women's Cardigan"]]
+    kept = _apply_gender_filter(prods, eff, min_results=1)
+    assert [p.title for p in kept] == ["Men's Wool Crewneck"]
+    # the garment-gate audience tracks the searched gender (men's), not the account (women)
+    assert "this is a MEN'S adult shopper" in build_taste_prompt([], spec)
+
+
+def test_no_cue_keeps_men_grader_prompt_byte_identical():
+    """The locked +0.06-0.10 result rests on the men's prompt; resolving with no cue
+    must leave it byte-identical (frozen taste fixtures stay valid)."""
+    from services.mart.harness.grader import build_taste_prompt
+    from services.mart.harness.specs import ProductSpec
+
+    explicit_men = build_taste_prompt(
+        [], ProductSpec("m", "a warm sweater", user_context={"taste_identity": "x", "gender": "men"})
+    )
+    no_gender = build_taste_prompt([], ProductSpec("m", "a warm sweater", user_context={"taste_identity": "x"}))
+    assert explicit_men == no_gender
+    assert "this is a MEN'S adult shopper" in explicit_men
