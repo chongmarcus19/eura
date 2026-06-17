@@ -442,9 +442,13 @@ def build_taste_prompt(products: list[Product], spec: Any, *, top_k: int = 3) ->
         f"They searched for: {spec.query!r}\n\n"
         "Top results:\n" + "\n".join(lines) + "\n\n"
         "Judge brand-tier fit and whether the ordering is sensible for THIS user "
-        "(not generic quality). Respond ONLY with JSON: "
+        "(not generic quality). ALSO, for each item set garment_ok=false if it is NOT "
+        "the garment they searched for (e.g. a t-shirt when they asked for a knit "
+        "sweater) OR is a kids'/boys'/girls'/toddler/women's item — this is a MEN'S "
+        "adult shopper, and a wrong-garment or wrong-audience item is garbage "
+        "regardless of brand or price. Respond ONLY with JSON: "
         '{"score": 0.0-1.0, "reasoning": "one sentence", '
-        '"per_item": [{"rank": 1, "verdict": "keep|cut", "why": "few words"}]}'
+        '"per_item": [{"rank": 1, "verdict": "keep|cut", "garment_ok": true, "why": "few words"}]}'
     )
 
 
@@ -489,14 +493,22 @@ async def grade_taste(
             content = content.strip("`").split("\n", 1)[-1]  # strip ``` / ```json fence
         data = json.loads(content)
         score = max(0.0, min(1.0, float(data.get("score"))))
+        per_item = data.get("per_item", []) or []
+        # Hard gate (CD): a wrong-garment / wrong-audience item is garbage regardless
+        # of taste. garment_correct_rate = share of judged items that are OK; a missing
+        # flag is treated as OK (lenient). aggregate() multiplies the overall by it.
+        judged = per_item or [{}] * len(products[:top_k])
+        ok = sum(1 for it in judged if it.get("garment_ok", True) is not False)
+        garment_rate = ok / len(judged) if judged else 1.0
         return AxisResult(
             "taste_alignment",
             applicable=True,
             score=score,
             detail={
                 "reasoning": data.get("reasoning", ""),
-                "per_item": data.get("per_item", []),
+                "per_item": per_item,
                 "judged_count": len(products[:top_k]),
+                "garment_correct_rate": round(garment_rate, 3),
                 "frozen": judge_fn is not None,
             },
         )
@@ -551,9 +563,18 @@ def aggregate(axes: list[AxisResult], intent: str) -> dict[str, Any]:
             denom += w
             used[axis_name] = a.score
     overall = (num / denom) if denom else None
+    # HARD GATE (CD): wrong-garment / wrong-audience products are garbage regardless of
+    # any axis. The taste judge flags them per-item; multiply the overall by the share
+    # of garment-correct items (a missing rate => 1.0, no gate). Not a weighted axis —
+    # a hard floor: an all-wrong-garment result set scores 0.
+    taste = by_name.get("taste_alignment")
+    garment_rate = (taste.detail or {}).get("garment_correct_rate") if taste and taste.applicable else None
+    if overall is not None and garment_rate is not None:
+        overall = overall * float(garment_rate)
     return {
         "intent": intent,
         "overall": overall,
+        "garment_gate": garment_rate,
         "weighted_axes": used,
         "weight_coverage": denom,  # how much of the intended weight was gradeable
     }

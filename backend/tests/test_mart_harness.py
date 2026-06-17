@@ -877,3 +877,23 @@ def test_brand_match_floor_fallback_requeries_open_web():
     assert counters["brand_match"]["floor_fallback"] is True  # all leaked -> floored
     assert counters["search_calls"] == 2  # brand-biased call + open-web requery
     assert out and all(p.product_id == "ow" for p in out)  # served the open-web requery
+
+
+def test_garment_gate_hard_floors_overall():
+    """Wrong-garment/audience products are zeroed: aggregate multiplies the overall by
+    the garment-correct rate (a hard floor, not a weighted axis)."""
+    axes = [
+        grader.AxisResult("taste_alignment", applicable=True, score=0.8, detail={"garment_correct_rate": 0.5}),
+        grader.AxisResult("legitimacy", applicable=True, score=0.9, detail={}),
+        grader.AxisResult("constraint_satisfaction", applicable=True, score=1.0, detail={}),
+        grader.AxisResult("junk_rate", applicable=True, score=1.0, detail={}),
+    ]
+    agg = grader.aggregate(axes, "vouched")
+    # base overall = .4*.8 + .3*.9 + .2*1 + .1*1 = .89 ; gated *0.5 = .445
+    assert abs(agg["overall"] - 0.445) < 1e-9 and agg["garment_gate"] == 0.5
+    # all wrong-garment -> overall is floored to 0
+    axes2 = [
+        grader.AxisResult("taste_alignment", applicable=True, score=0.8, detail={"garment_correct_rate": 0.0}),
+        grader.AxisResult("legitimacy", applicable=True, score=0.9, detail={}),
+    ]
+    assert grader.aggregate(axes2, "vouched")["overall"] == 0.0
