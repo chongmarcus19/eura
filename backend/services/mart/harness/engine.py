@@ -283,6 +283,30 @@ def _gender(spec: Any) -> str | None:
     return g if g in ("men", "women") else None
 
 
+# Cross-gender cue: an explicit possessive gender token in the user's own words.
+# Word-bounded so "men" never matches inside "women" (no \b before the mid-word 'm'),
+# and "boy" never matches inside "boyfriend" (a women's cut, not a men's request).
+_MENS_CUE = re.compile(r"\bmen('?s)?\b", re.I)
+_WOMENS_CUE = re.compile(r"\bwomen('?s)?\b", re.I)
+
+
+def resolve_query_gender(query: str, account_gender: str | None) -> str | None:
+    """Effective gender for THIS query. The account gender is the default prior; an
+    EXPLICIT cross-gender cue in the request overrides it for this query only (a woman
+    asking for a "men's crewneck" gets men's results, not womens-prepended + dropped).
+    The fluid case: borrowing across genders is per-item, not a standing setting."""
+    if account_gender not in ("men", "women"):
+        return account_gender
+    other = "men" if account_gender == "women" else "women"
+    other_cue = _MENS_CUE if other == "men" else _WOMENS_CUE
+    own_cue = _WOMENS_CUE if other == "men" else _MENS_CUE
+    # Flip only on an unambiguous cross-gender cue (and not when they also named their
+    # own gender, e.g. "men's and women's" — leave that on the account default).
+    if other_cue.search(query or "") and not own_cue.search(query or ""):
+        return other
+    return account_gender
+
+
 def _gender_query(query: str, gender: str | None) -> str:
     """Prepend the account gender so the SEARCH is constrained at the source — unless
     the query already names it."""
@@ -368,8 +392,9 @@ def run_spec_through_engine(
 
     # Gender: Eura constructs a gendered search from intent + a wrong-gender guard.
     # Applies to EVERY config (a real user's search is always gendered), so the A/B
-    # stays fair. Driven by the account (user_context['gender']).
-    gender = _gender(spec)
+    # stays fair. The account (user_context['gender']) is the default prior; an explicit
+    # cross-gender cue in the query overrides it for this query (the fluid case).
+    gender = resolve_query_gender(spec.query, _gender(spec))
 
     query, brands, apply_floor = _build_query(spec, cfg, counters=counters)
     raw = search_fn(_gender_query(query, gender), brands, cfg.max_results, 0, max_price=cap) or []

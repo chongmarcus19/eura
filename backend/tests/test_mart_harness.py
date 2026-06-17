@@ -928,3 +928,73 @@ def test_gender_filter_drops_wrong_gender():
     assert len(kept) == 3  # the 3 men's kept, 3 women's dropped (>= min_results)
     # 'men' guard must NOT match the 'men' inside 'women'
     assert E._WRONG_GENDER["men"].search("Womens Sweater") and not E._WRONG_GENDER["women"].search("Womens Sweater")
+
+
+# --- fluid: per-query cross-gender override --------------------------------------
+
+
+def test_resolve_query_gender_defaults_to_account():
+    from services.mart.harness.engine import resolve_query_gender as R
+
+    # no cross-gender cue -> account gender (the default prior), both directions
+    assert R("a warm sweater for fall", "women") == "women"
+    assert R("good everyday jeans", "men") == "men"
+    assert R("a sweater", None) is None  # no account gender -> unchanged
+
+
+def test_resolve_query_gender_explicit_cue_overrides():
+    from services.mart.harness.engine import resolve_query_gender as R
+
+    # a woman explicitly asking for a men's piece (the fluid case) -> men's results
+    assert R("an oversized men's crewneck", "women") == "men"
+    assert R("mens chore jacket", "women") == "men"
+    # a man explicitly asking for a women's piece -> women's results
+    assert R("women's slim trousers", "men") == "women"
+    # naming your own gender is a no-op (not a cross-gender flip)
+    assert R("women's dress", "women") == "women"
+
+
+def test_resolve_query_gender_boyfriend_does_not_flip():
+    from services.mart.harness.engine import resolve_query_gender as R
+
+    # 'boyfriend' is a women's CUT, not a men's request: 'boy'/'men' must not match
+    assert R("boyfriend jeans", "women") == "women"
+    assert R("a leather belt", "men") == "men"
+
+
+def test_cross_gender_override_drives_search_and_audience():
+    """The override must flow through BOTH the engine search and the grader audience,
+    or the gate would zero the cross-gender item the engine correctly returned."""
+    from services.mart.harness.engine import _apply_gender_filter, _gender_query, resolve_query_gender
+    from services.mart.harness.grader import build_taste_prompt
+    from services.mart.harness.specs import ProductSpec
+
+    spec = ProductSpec(
+        "x", "an oversized men's crewneck", user_context={"taste_identity": "minimal", "gender": "women"}
+    )
+    eff = resolve_query_gender(spec.query, spec.user_context["gender"])
+    assert eff == "men"
+    # search is not womens-prepended (the query already names men's)
+    assert _gender_query(spec.query, eff) == spec.query
+    # the wrong-gender guard now keeps men's, drops women's
+    from services.mart.harness.engine import Product
+
+    prods = [Product.from_raw({"title": t}) for t in ["Men's Wool Crewneck", "Women's Cardigan"]]
+    kept = _apply_gender_filter(prods, eff, min_results=1)
+    assert [p.title for p in kept] == ["Men's Wool Crewneck"]
+    # the garment-gate audience tracks the searched gender (men's), not the account (women)
+    assert "this is a MEN'S adult shopper" in build_taste_prompt([], spec)
+
+
+def test_no_cue_keeps_men_grader_prompt_byte_identical():
+    """The locked +0.06-0.10 result rests on the men's prompt; resolving with no cue
+    must leave it byte-identical (frozen taste fixtures stay valid)."""
+    from services.mart.harness.grader import build_taste_prompt
+    from services.mart.harness.specs import ProductSpec
+
+    explicit_men = build_taste_prompt(
+        [], ProductSpec("m", "a warm sweater", user_context={"taste_identity": "x", "gender": "men"})
+    )
+    no_gender = build_taste_prompt([], ProductSpec("m", "a warm sweater", user_context={"taste_identity": "x"}))
+    assert explicit_men == no_gender
+    assert "this is a MEN'S adult shopper" in explicit_men

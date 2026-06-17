@@ -39,7 +39,7 @@ from services.mart.harness.domains import (
     is_value_brand,
     normalize_tokens,
 )
-from services.mart.harness.engine import Product
+from services.mart.harness.engine import Product, resolve_query_gender
 
 logger = logging.getLogger(__name__)
 
@@ -437,8 +437,11 @@ def build_taste_prompt(products: list[Product], spec: Any, *, top_k: int = 3) ->
     # Audience is per-account (gender), mirroring the engine's gendered search. The
     # garment gate must check the SAME audience the search was built for, or it zeroes
     # legitimate results (a women's account got women's items flagged wrong-audience).
-    # Default men's (men-first launch), matching the prior hardcoded behavior.
-    gender = user.get("gender") if user.get("gender") in ("men", "women") else "men"
+    # Default men's (men-first launch). An explicit cross-gender cue in the query
+    # overrides the account prior for this query (fluid case) — resolved the SAME way as
+    # the engine, so the gate audience tracks what was actually searched.
+    account = user.get("gender") if user.get("gender") in ("men", "women") else "men"
+    gender = resolve_query_gender(getattr(spec, "query", "") or "", account)
     aud = "MEN'S" if gender == "men" else "WOMEN'S"
     wrong_aud = "women's" if gender == "men" else "men's"
     return (
