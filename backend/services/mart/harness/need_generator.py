@@ -1,17 +1,21 @@
 """Need-generator — turn a user PROFILE into a set of feed Needs (step 3).
 
 The mart-owned LLM step (board #62/#63): consumes the user model coaching produces
-(gender, taste, owned items, budget posture) and emits the Needs a curated feed is
-built from. Each Need carries an ORIGIN (board clarification 2026-06-17):
+(gender, taste, declared preferences, rejections, owned items) and emits the Needs a
+curated feed is built from. Each Need carries an ORIGIN (board 2026-06-17):
 
   gap         — a missing essential they should own.
   affinity    — "you'll like this," aligned to their aesthetic, fills no gap (the
                 stylist's "this is so you" — the piece they didn't know they wanted).
   enhancement — levels up or completes what they ALREADY own.
 
-Design principle (CD's "is unmentioned a gap?" worry): be CONSERVATIVE on gaps —
-do not invent a gap from silence; lean on affinity/enhancement, which reason from
-what's KNOWN (taste + owned items) and are both safer and higher-value.
+Design principles:
+- CONSERVATIVE on gaps (CD): never invent a gap from silence; lean on affinity/
+  enhancement, which reason from what's KNOWN (taste + owns).
+- AVOID rejections (CD #66): the user's dislikes are a hard filter on what to surface.
+- BUDGET is NOT asked of the model (board #66) — the model guessed loosely. It's
+  resolved DETERMINISTICALLY per-category by resolve_budget_ceiling: owned-brand
+  inference -> authored cold-start band. Faithful to the infer-first design.
 
 The completer is injectable (default routes through model_router's research model),
 so tests run offline with a fake — same pattern as brand_graph_research.py.
@@ -24,6 +28,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from services.fashion.brand_graph_research import parse_json_array
+from services.mart.harness.brand_gate import resolve_budget_ceiling
 from services.mart.harness.specs import ProductSpec
 
 logger = logging.getLogger(__name__)
@@ -32,11 +37,6 @@ Completer = Callable[[str], Awaitable[str]]
 
 _GEN_TASK = "research_extraction"  # gpt-4o-mini via model_router (same as brand research)
 _ORIGINS = ("gap", "affinity", "enhancement")
-# Per-posture budget CEILING (deterministic backstop): the model honors posture only
-# loosely, so clamp any returned budget_max above the posture's cap. taste != budget —
-# a student gets "the look at his price", not a $200 ceiling. premium is effectively
-# uncapped. A cap, not a target: a well-priced item below it is still the right pick.
-_POSTURE_CAP = {"value": 150, "student": 130, "mid": 300, "premium": 900}
 
 
 async def _default_completer(prompt: str) -> str:
@@ -53,22 +53,51 @@ async def _default_completer(prompt: str) -> str:
     return resp.choices[0].message.content or ""
 
 
+def _safe_graph() -> Any:
+    try:
+        from services.fashion.brand_graph import get_brand_graph
+
+        return get_brand_graph()
+    except Exception as e:  # offline / no data -> cold-start bands still apply
+        logger.warning(f"need_generator: brand graph unavailable ({e}); budget falls to cold-start bands")
+        return None
+
+
+def _owned_brands_from_owns(owns: list[str], graph: Any) -> list[str]:
+    """Pull graph-known brand names out of free-text owns ('my APC denim' -> 'A.P.C.')
+    so the per-category budget inference can fire. Brandless items ('white tee') match
+    nothing -> the cold-start band applies, which is the realistic week-1 case."""
+    if graph is None:
+        return []
+    brands = getattr(graph, "brands", {})
+    found: list[str] = []
+    for phrase in owns or []:
+        pl = str(phrase).lower()
+        for slug, rec in brands.items():
+            names = [rec.get("full_name") or "", *(rec.get("aliases") or [])]
+            if any(n and n.lower() in pl for n in names):
+                found.append(rec.get("full_name") or slug)
+                break
+    return found
+
+
 def build_generation_prompt(profile: dict[str, Any], *, n: int = 7) -> str:
     """Pure + deterministic given (profile, n) — so it doubles as a cache key."""
     gender = profile.get("gender", "men")
     taste = profile.get("taste_identity", "")
     owns = profile.get("owns", []) or []
-    posture = profile.get("budget_posture", "mid")
+    prefs = profile.get("preferences", []) or []
+    rejections = profile.get("rejections", []) or []
     owns_str = "; ".join(owns) if owns else "nothing mentioned yet"
+    prefs_str = "; ".join(prefs) if prefs else "none stated"
+    avoid_str = "; ".join(rejections) if rejections else "none stated"
     return (
         f"You are Eura, a sharp personal stylist building a CURATED SHOPPING FEED for a {gender}'s "
         f"account. You know this about him:\n"
         f"- Taste / aesthetic: {taste}\n"
-        f"- Already owns: {owns_str}\n"
-        f"- Budget posture: {posture}. Each budget_max is a CEILING that must fit it — "
-        f"value: ~$30-90, a key piece up to $150; mid: ~$50-150, a key piece up to $250; "
-        f"premium: invests, $150-500+; student: wants THE LOOK cheaply, ~$20-80, a rare "
-        f"splurge up to $120.\n\n"
+        f"- Stated preferences: {prefs_str}\n"
+        f"- AVOID (his dislikes — never surface these or anything close): {avoid_str}\n"
+        f"- Already owns: {owns_str}\n\n"
         f"Propose {n} items for his feed. Each item has an ORIGIN — and you MUST include a MIX, "
         f"not only gaps:\n"
         f"- gap: a missing ESSENTIAL he should own. Be CONSERVATIVE — only an obvious hole, never "
@@ -76,58 +105,58 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7) -> str:
         f"- affinity: 'this is so you' — aligned to his aesthetic, fills no gap, the piece he didn't "
         f"know he wanted. Reason from his TASTE.\n"
         f"- enhancement: levels up or completes something he ALREADY owns. Reason from his OWNS list.\n\n"
-        f"Rules: taste tier != budget tier — give 'the look at his price', never over-budget brands "
-        f"(budget is a CEILING). Each `query` is an EFFECTIVE search string (specific garment + "
-        f"material/style, e.g. 'waxed cotton field jacket' not 'a jacket'). Men's items only.\n\n"
+        f"Rules: respect the AVOID list strictly. Each `query` is an EFFECTIVE search string (specific "
+        f"garment + material/style, e.g. 'waxed cotton field jacket' not 'a jacket'). Men's items only. "
+        f"Do NOT include price or budget — that's handled separately.\n\n"
         f"Respond ONLY with a JSON array of {n} objects:\n"
         f'[{{"category": "outerwear", "query": "waxed cotton field jacket", "intent": "vouched", '
-        f'"budget_max": 200, "origin": "gap", "rationale": "one sentence in your voice on why him, why now"}}]\n'
+        f'"origin": "gap", "rationale": "one sentence in your voice on why him, why now"}}]\n'
         f"category: one of outerwear/knitwear/shirts/denim/trousers/chinos/sneakers/boots/tees/"
         f'sweatshirts/accessories. intent: "vouched" (you recommend the kind of thing) or "open" '
-        f"(a specific named product). budget_max: a USD integer ceiling fit to the category + posture."
+        f"(a specific named product)."
     )
 
 
-def _coerce_need(d: dict[str, Any], profile: dict[str, Any], idx: int) -> ProductSpec | None:
-    """Turn one model object into a ProductSpec Need, or None if unusable."""
+def _coerce_need(d: dict[str, Any], gender: str, taste: str, owned_brands: list[str], idx: int) -> ProductSpec | None:
+    """Turn one model object into a ProductSpec Need (no budget yet — resolved later)."""
     query = (d.get("query") or "").strip()
     if not query:
         return None
     category = (d.get("category") or "").strip() or "uncategorized"
     intent = d.get("intent") if d.get("intent") in ("open", "vouched") else "vouched"
     origin = d.get("origin") if d.get("origin") in _ORIGINS else "affinity"
-    try:
-        budget = int(float(d.get("budget_max"))) if d.get("budget_max") is not None else None
-    except (TypeError, ValueError):
-        budget = None
-    # Backstop the loosely-honored posture: clamp an over-posture ceiling down.
-    cap = _POSTURE_CAP.get(profile.get("budget_posture", "mid"))
-    if budget and cap:
-        budget = min(budget, cap)
-    constraints: dict[str, Any] = {"currency": "USD"}
-    if budget:
-        constraints["budget_max"] = budget
     return ProductSpec(
         spec_id=f"gen_{category}_{idx}",
         query=query,
         intent=intent,
         category=category,
-        constraints=constraints,
-        user_context={"gender": profile.get("gender", "men"), "taste_identity": profile.get("taste_identity", "")},
+        constraints={"currency": "USD"},
+        user_context={"gender": gender, "taste_identity": taste, "owned_brands": owned_brands},
         origin=origin,
         rationale=(d.get("rationale") or "").strip(),
     )
 
 
 async def generate_needs(
-    profile: dict[str, Any], *, completer: Completer | None = None, n: int = 7
+    profile: dict[str, Any], *, completer: Completer | None = None, n: int = 7, graph: Any = None
 ) -> list[ProductSpec]:
-    """Profile -> a mixed-origin set of feed Needs. Returns [] on a bad/empty model
-    response (the caller can fall back to stubbed needs) rather than raising."""
+    """Profile -> a mixed-origin set of feed Needs, each with a per-category budget
+    ceiling resolved deterministically (owned-brand inference -> cold-start band).
+    Returns [] on a bad/empty model response rather than raising."""
     fn = completer or _default_completer
     raw = await fn(build_generation_prompt(profile, n=n))
     objs = parse_json_array(raw)
-    needs = [s for i, d in enumerate(objs) if (s := _coerce_need(d, profile, i))]
+
+    g = graph if graph is not None else _safe_graph()
+    gender = profile.get("gender", "men")
+    taste = profile.get("taste_identity", "")
+    owned_brands = _owned_brands_from_owns(profile.get("owns", []), g)
+
+    needs = [s for i, d in enumerate(objs) if (s := _coerce_need(d, gender, taste, owned_brands, i))]
+    for nd in needs:  # per-category budget, infer-first (CD #66) — NOT from the model
+        cap = resolve_budget_ceiling(nd, graph=g)
+        if cap:
+            nd.constraints["budget_max"] = int(cap)
     if not needs:
         logger.warning("need_generator: model returned no usable needs")
     return needs

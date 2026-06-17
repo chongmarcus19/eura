@@ -109,13 +109,15 @@ def test_feed_empty_need_is_uncovered_not_a_crash():
     assert res["size"] == 1 and res["categories"] == ["outerwear"]
 
 
-def test_personas_registered_and_well_formed():
+def test_personas_are_the_buildloop_roster_with_cold_warm_tiers():
     ids = {p["persona_id"] for p in list_personas()}
-    assert ids == {"rugged_value", "streetwear_mid", "minimal_premium", "oldmoney_student"}
-    p = get_persona("oldmoney_student")
-    needs = p.needs()
-    assert len(needs) == 6
-    assert all(n.user_context["gender"] == "men" for n in needs)
-    assert all(n.constraints.get("budget_max") for n in needs)  # every Need has a budget
-    # taste != budget stress case: old-money taste, student-tier budgets
-    assert max(n.constraints["budget_max"] for n in needs) <= 150
+    assert ids == {"marcus", "dev", "theo", "cole"}  # the canonical build-loop roster
+    theo = get_persona("theo")
+    cold = theo.profile("cold")
+    warm = theo.profile("warm")
+    # the real coaching-model struct (no hand-authored needs, no budget field)
+    assert set(cold) == {"gender", "taste_identity", "preferences", "rejections", "owns"}
+    assert cold["gender"] == "men"
+    assert "logos" in cold["rejections"]  # rejections carried from the roster
+    assert len(cold["owns"]) <= 3 < len(warm["owns"])  # cold is the stripped week-1 closet
+    assert set(cold["owns"]).issubset(set(warm["owns"]))  # cold is a subset of warm
