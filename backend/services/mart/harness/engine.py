@@ -98,6 +98,7 @@ class EngineConfig:
     brand_gate: bool = False  # W1.1 — bias the query to selected brand-graph slugs
     constraint_filter: bool = False  # W1.1b — post-fetch drop of over-budget/off-color items
     legitimacy_filter: bool = False  # W1.1c — post-fetch drop of scam/junk sources (the floor)
+    brand_match: bool = False  # W1.1d — enforce steered brands; floor-fallback when they don't come back
     rerank: bool = False  # Phase 3 / W1.2 — taste-rerank pass
     affiliate_wrap: bool = False  # Phase 3 / W1.3 — Skimlinks/Sovrn wrapping
 
@@ -108,6 +109,7 @@ class EngineConfig:
             "brand_gate": self.brand_gate,
             "constraint_filter": self.constraint_filter,
             "legitimacy_filter": self.legitimacy_filter,
+            "brand_match": self.brand_match,
             "rerank": self.rerank,
             "affiliate_wrap": self.affiliate_wrap,
         }
@@ -122,6 +124,11 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
     "raw_serpapi": EngineConfig(name="raw_serpapi"),
     "brand_gate": EngineConfig(name="brand_gate", brand_gate=True),
     "brand_gate_filtered": EngineConfig(name="brand_gate_filtered", brand_gate=True, constraint_filter=True),
+    # W1.1d — brand_gate_filtered + brand-match: enforce the steered brands, and when
+    # too few come back (thin cell) fall back to an honest open-web requery.
+    "brand_gate_matched": EngineConfig(
+        name="brand_gate_matched", brand_gate=True, constraint_filter=True, brand_match=True
+    ),
 }
 
 
@@ -141,6 +148,7 @@ def resolve_config(config: str | EngineConfig | dict[str, Any]) -> EngineConfig:
             "brand_gate",
             "constraint_filter",
             "legitimacy_filter",
+            "brand_match",
             "rerank",
             "affiliate_wrap",
         }
@@ -249,6 +257,42 @@ def _apply_legitimacy_filter(products: list[Product], *, min_results: int = 3) -
     return legit + junk[: max(0, min_results - len(legit))]
 
 
+# Below this share of in-brand results, the gate steered toward brands that didn't
+# come back (Google substituted related brands / had no in-budget items) — the cell
+# is thin, so fall back to an honest open-web requery instead of wrong-brand items.
+# 0.6 is the natural break measured on core_v1 (a clean gap: a low cluster <=50% vs a
+# high mass >=70%, nothing at 60%). See DESIGN_LOG (2026-06-17).
+_FLOOR_ATTRIBUTION_THRESHOLD = 0.6
+
+
+def _safe_graph() -> Any:
+    try:
+        from services.fashion.brand_graph import get_brand_graph
+
+        return get_brand_graph()
+    except Exception:  # graph optional; brand-match degrades to keep-all
+        return None
+
+
+def _brand_match_strings(slug: str, graph: Any) -> list[str]:
+    """Normalized names a result must contain to count as 'from this brand':
+    full_name, the slug as words, and any aliases."""
+    rec = (graph.brands.get(slug) if graph is not None else None) or {}
+    cand = [rec.get("full_name", ""), slug.replace("_", " ")] + (rec.get("aliases") or [])
+    return [normalize_tokens(c) for c in cand if c and len(normalize_tokens(c)) >= 3]
+
+
+def _brand_match(products: list[Product], selected: list[str], graph: Any) -> tuple[list[Product], float]:
+    """Keep only products whose brand/title/source resolves to one of the SELECTED
+    brands (the gate biased toward them; this ENFORCES them, killing the wrong-brand
+    leak). Returns (matched, attribution_rate)."""
+    if not selected or not products:
+        return products, 1.0
+    ms = [m for slug in selected for m in _brand_match_strings(slug, graph)]
+    matched = [p for p in products if any(m in normalize_tokens(f"{p.brand} {p.title} {p.source}") for m in ms)]
+    return matched, len(matched) / len(products)
+
+
 def run_spec_through_engine(
     spec: Any,
     config: str | EngineConfig | dict[str, Any],
@@ -272,6 +316,30 @@ def run_spec_through_engine(
         counters["search_calls"] = counters.get("search_calls", 0) + 1
 
     products = [Product.from_raw(r) for r in raw if isinstance(r, dict)]
+
+    # Brand-match (W1.1d): when the gate steered toward brands, ENFORCE them. If a
+    # healthy share came back, keep only the in-brand items (kills the wrong-brand
+    # leak). If too few did, the cell is thin — requery the open web honestly (same
+    # call raw makes) rather than show 1 curated + 9 backfill (incoherent UX).
+    if cfg.brand_match and brands:
+        matched, attribution = _brand_match(products, brands, _safe_graph())
+        floored = attribution < _FLOOR_ATTRIBUTION_THRESHOLD
+        if counters is not None:
+            counters["brand_match"] = {
+                "attribution": round(attribution, 3),
+                "kept": len(matched),
+                "total": len(products),
+                "floor_fallback": floored,
+            }
+        if floored:
+            raw2 = search_fn(spec.query, None, cfg.max_results, 0) or []
+            if counters is not None:
+                counters["search_calls"] = counters.get("search_calls", 0) + 1
+            products = [Product.from_raw(r) for r in raw2 if isinstance(r, dict)]
+            apply_floor = True  # open-web fallback gets the budget + legitimacy floors
+        else:
+            products = matched
+
     # gate_mode=floor applies BOTH post-fetch floors per-spec even on the plain
     # brand_gate config: the budget/color floor and the legitimacy floor. The
     # brand_gate_filtered config applies the budget floor to every spec; an explicit

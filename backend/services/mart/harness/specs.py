@@ -384,8 +384,87 @@ DEPTH_CATEGORIES: tuple[str, ...] = (
 )
 
 
+# ---------------------------------------------------------------------------
+# core_v1 — persona-varied coverage for exhaustive quality testing (CD plan,
+# 2026-06-16). Garment-neutral categories (the cell is the garment; the persona
+# lives in taste_identity, since taste != the cell). Core men-launch categories
+# get all 4 personas; secondary categories get 2. All vouched (the gate's domain).
+# The 4 personas: streetwear+mid (the core demo), rugged-casual+value,
+# clean/minimal+mid-premium, old-money+student (the taste!=budget stress test).
+# ---------------------------------------------------------------------------
+_PERSONAS: dict[str, dict[str, str]] = {
+    "streetwear_mid": {"taste_identity": "streetwear", "budget_tier": "accessible"},
+    "rugged_value": {"taste_identity": "rugged-casual, workwear", "budget_tier": "value"},
+    "minimal_premium": {"taste_identity": "minimalist, smart-casual", "budget_tier": "elevated"},
+    "oldmoney_student": {"taste_identity": "old-money, classic", "budget_tier": "value"},
+}
+
+
+def _v(cat: str, persona: str, query: str, budget: int) -> ProductSpec:
+    """A vouched persona spec: garment cell + the persona's taste/budget tier."""
+    p = _PERSONAS[persona]
+    return ProductSpec(
+        spec_id=f"{cat}__{persona}",
+        query=query,
+        intent="vouched",
+        category=cat,
+        constraints={"budget_max": budget, "currency": "USD"},
+        user_context={"taste_identity": p["taste_identity"], "budget_tier": p["budget_tier"], "known_gaps": []},
+        note=f"{cat} / {persona}",
+    )
+
+
+_CORE_V1: list[ProductSpec] = [
+    # sneakers
+    _v("sneakers", "streetwear_mid", "a fresh pair of everyday sneakers", 150),
+    _v("sneakers", "rugged_value", "tough everyday sneakers that last", 80),
+    _v("sneakers", "minimal_premium", "clean minimal leather sneakers", 300),
+    _v("sneakers", "oldmoney_student", "understated white sneakers for the weekend", 110),
+    # boots
+    _v("boots", "rugged_value", "durable work boots for everyday wear", 130),
+    _v("boots", "oldmoney_student", "classic leather boots that look refined", 180),
+    _v("boots", "minimal_premium", "sleek minimal chelsea boots", 350),
+    _v("boots", "streetwear_mid", "boots that work with streetwear fits", 160),
+    # denim
+    _v("denim", "streetwear_mid", "a good pair of relaxed jeans", 120),
+    _v("denim", "rugged_value", "rugged jeans that hold up", 70),
+    _v("denim", "minimal_premium", "clean slim dark denim", 250),
+    _v("denim", "oldmoney_student", "timeless straight-leg jeans", 100),
+    # knitwear
+    _v("knitwear", "oldmoney_student", "a classic wool sweater on a budget", 110),
+    _v("knitwear", "minimal_premium", "a fine-gauge merino crewneck", 300),
+    _v("knitwear", "rugged_value", "a warm everyday knit", 80),
+    _v("knitwear", "streetwear_mid", "a knit that works with streetwear", 130),
+    # outerwear
+    _v("outerwear", "rugged_value", "a rugged jacket for cold weather", 150),
+    _v("outerwear", "streetwear_mid", "a versatile everyday jacket", 200),
+    _v("outerwear", "minimal_premium", "a clean minimalist overcoat", 450),
+    _v("outerwear", "oldmoney_student", "a timeless jacket that looks expensive but isn't", 180),
+    # tees / basics
+    _v("tees", "minimal_premium", "premium heavyweight plain tees", 80),
+    _v("tees", "streetwear_mid", "good everyday graphic tees", 50),
+    _v("tees", "rugged_value", "durable plain cotton t-shirts", 30),
+    _v("tees", "oldmoney_student", "classic well-made plain tees", 40),
+    # shirts / button-downs
+    _v("shirts", "oldmoney_student", "a crisp oxford button-down", 90),
+    _v("shirts", "minimal_premium", "a refined minimalist dress shirt", 200),
+    _v("shirts", "streetwear_mid", "a relaxed casual button-up", 110),
+    _v("shirts", "rugged_value", "a sturdy flannel shirt", 70),
+    # --- secondary categories (2 personas each) --------------------------------
+    _v("chinos", "minimal_premium", "tailored slim chinos", 180),
+    _v("chinos", "oldmoney_student", "classic khaki chinos", 90),
+    _v("sweatshirts", "streetwear_mid", "a heavyweight hoodie", 120),
+    _v("sweatshirts", "minimal_premium", "a clean premium crewneck sweatshirt", 220),
+    _v("accessories", "oldmoney_student", "a classic leather belt", 100),
+    _v("accessories", "streetwear_mid", "an everyday cap", 60),
+    _v("suits", "oldmoney_student", "an affordable navy suit that looks sharp", 350),
+    _v("suits", "minimal_premium", "a well-cut charcoal suit", 700),
+]
+
+
 _SPEC_SETS: dict[str, list[ProductSpec]] = {
     "starter_v1": _STARTER_V1,
+    "core_v1": _CORE_V1,
 }
 
 

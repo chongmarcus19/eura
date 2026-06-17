@@ -44,7 +44,8 @@ logger = logging.getLogger(__name__)
 # Spec category cell -> the brand-graph `best_categories` token to match on.
 # Unmapped categories can't be gated and fall through to open-web requery.
 _CATEGORY_TO_GRAPH: dict[str, str] = {
-    "suiting": "suits",  # zero graph coverage today -> requery
+    # legacy starter_v1 cells (vibe-named)
+    "suiting": "suits",
     "rugged_outerwear": "outerwear",
     "streetwear_sneakers": "sneakers",
     "old_money_knit": "knitwear",
@@ -53,6 +54,18 @@ _CATEGORY_TO_GRAPH: dict[str, str] = {
     "overshirt": "shirts",
     "denim": "denim",
     "shirt": "shirts",
+    # garment-neutral cells (core_v1 persona-varied set): category is the garment,
+    # the persona lives in user_context.taste_identity (taste != the cell name).
+    "sneakers": "sneakers",
+    "boots": "boots",
+    "knitwear": "knitwear",
+    "outerwear": "outerwear",
+    "shirts": "shirts",
+    "tees": "tees",
+    "chinos": "chinos",
+    "sweatshirts": "sweatshirts",
+    "accessories": "accessories",
+    "suits": "suits",
 }
 
 # A noun to tighten the open-web requery with when the gate finds no graph brand,
@@ -67,6 +80,16 @@ _CATEGORY_NOUN: dict[str, str] = {
     "overshirt": "overshirt",
     "denim": "jeans",
     "shirt": "shirt",
+    "sneakers": "sneakers",
+    "boots": "boots",
+    "knitwear": "sweater",
+    "outerwear": "jacket",
+    "shirts": "shirt",
+    "tees": "t-shirt",
+    "chinos": "chinos",
+    "sweatshirts": "sweatshirt",
+    "accessories": "accessory",
+    "suits": "suit",
 }
 
 # Authored cold-start price ceilings per category (USD). ONLY used when the spec
@@ -82,6 +105,16 @@ _CATEGORY_PRICE_BAND: dict[str, float] = {
     "overshirt": 160.0,
     "denim": 130.0,
     "shirt": 100.0,
+    "sneakers": 150.0,
+    "boots": 220.0,
+    "knitwear": 200.0,
+    "outerwear": 300.0,
+    "shirts": 100.0,
+    "tees": 45.0,
+    "chinos": 110.0,
+    "sweatshirts": 90.0,
+    "accessories": 80.0,
+    "suits": 600.0,
 }
 
 # Map free-text taste_identity fragments to brand-graph taste_direction tags.

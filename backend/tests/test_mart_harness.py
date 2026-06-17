@@ -819,3 +819,61 @@ def test_depth_categories_have_three_specs_each():
         budgets = {s.constraints.get("budget_max") for s in rows}
         assert len(personas) >= 2, f"category {cat!r} reuses the same persona"
         assert len(budgets) >= 2, f"category {cat!r} reuses the same budget"
+
+
+def test_core_v1_registered_and_gate_mappable():
+    """core_v1 is the persona-varied set; every category must map to the gate so the
+    gate actually engages (else it can't steer and the comparison is meaningless)."""
+    from services.mart.harness.specs import count_by_category, get_spec_set
+
+    specs = get_spec_set("core_v1")
+    assert len(specs) == 36
+    assert all(s.intent == "vouched" for s in specs)
+    unmapped = sorted({s.category for s in specs if s.category not in bg._CATEGORY_TO_GRAPH})
+    assert not unmapped, f"core_v1 categories not gate-mappable: {unmapped}"
+    # core men-launch categories each present with >=4 specs (per-category floor needs depth)
+    counts = count_by_category(specs)
+    for core in ("sneakers", "boots", "denim", "knitwear", "outerwear", "tees", "shirts"):
+        assert counts.get(core, 0) >= 4, f"{core} undersampled: {counts.get(core, 0)}"
+
+
+# --- brand-match (W1.1d): enforce steered brands + floor-fallback ---------------
+
+
+def test_brand_match_keeps_only_selected_brands():
+    """The filter keeps results that resolve to a selected brand and drops the leak."""
+    import types
+
+    from services.mart.harness import engine as E
+
+    graph = types.SimpleNamespace(
+        brands={"good_brand": {"brand": "good_brand", "full_name": "GoodBrand", "aliases": []}}
+    )
+    good = Product.from_raw(_raw("a", "GoodBrand Wool Sweater", "GoodBrand", "$50", "goodbrand.com", "https://x"))
+    leak = Product.from_raw(_raw("b", "OtherCo Sweater", "OtherCo", "$50", "otherco.com", "https://y"))
+    matched, rate = E._brand_match([good, leak], ["good_brand"], graph)
+    assert [p.product_id for p in matched] == ["a"] and rate == 0.5
+
+
+def test_brand_match_floor_fallback_requeries_open_web():
+    """When the steered brands don't come back (attribution < 0.6), the cell is thin:
+    requery the open web (spec.query, no brands) instead of showing wrong-brand items."""
+    spec = ProductSpec(
+        spec_id="v",
+        query="everyday sneakers",
+        intent="vouched",
+        category="streetwear_sneakers",
+        constraints={},
+        user_context={"taste_identity": "streetwear"},
+    )
+    leaked = _raw("x", "Random Brand Shoe", "RandomCo", "$50", "randomco.com", "https://x")
+    openweb = _raw("ow", "Open Web Sneaker", "SomeShop", "$50", "someshop.com", "https://ow")
+
+    def fake(query, brands, max_results, start):
+        return [leaked] * 5 if brands else [openweb] * 5
+
+    counters: dict = {}
+    out = run_spec_through_engine(spec, "brand_gate_matched", fake, counters=counters)
+    assert counters["brand_match"]["floor_fallback"] is True  # all leaked -> floored
+    assert counters["search_calls"] == 2  # brand-biased call + open-web requery
+    assert out and all(p.product_id == "ow" for p in out)  # served the open-web requery
