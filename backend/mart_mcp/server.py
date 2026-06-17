@@ -246,6 +246,24 @@ def _feed_board(result: dict[str, Any]) -> list:
     return board
 
 
+def _embed_images(items: list[dict[str, Any]]) -> None:
+    """Base64 the (hotlink-protected) Google thumbnails into data URLs so downstream
+    consumers — calibration reports, artifacts, app product cards — can render them
+    without a 403 from Google's CDN (board #69). Mutates each item, adding `image_b64`.
+    The MCP server already downloads these for the visual board; this just encodes them
+    for the structured response. (Prod will still need a real image proxy in the
+    sidecar — this is the cheapest version of the same fix.)"""
+    import base64
+
+    from services.mart.harness.preview import fetch_image_bytes
+
+    for it in items:
+        fetched = fetch_image_bytes(it.get("image_url") or "")
+        if fetched:
+            data, fmt = fetched
+            it["image_b64"] = f"data:image/{fmt};base64," + base64.b64encode(data).decode("ascii")
+
+
 @mcp.tool()
 async def feed(
     persona_id: str = "",
@@ -257,6 +275,7 @@ async def feed(
     judge: bool = True,
     visual: bool = True,
     log: bool = True,
+    embed_images: bool = True,
 ) -> Any:
     """Build a curated, scored FEED for a simulated user — the proactive mart surface.
     The need-generator derives a mixed-origin set of Needs (gap/affinity/enhancement)
@@ -270,7 +289,10 @@ async def feed(
 
     Budget is NOT supplied — it's inferred per-category (owned-brand -> cold-start band).
     Rejections are avoided. visual=True returns a picture board (header w/ judge score +
-    captions + images) for human evaluation; visual=False returns the structured dict.
+    captions + images) for human evaluation; visual=False returns the structured dict —
+    each feed item carries `url` (the full Google Shopping product link) and, when
+    embed_images=True, `image_b64` (a data URL) so reports/artifacts/app cards render the
+    thumbnail without a 403 from Google's hotlink-protected CDN (board #69).
     Every run appends to the calibration log (board #66) for the Wahab+CD judge-calibration
     loop.
     """
@@ -302,9 +324,13 @@ async def feed(
         result["who"] = who
         if judge:
             result["judge"] = await judge_feed(result, prof)
-        if log:
+        if log:  # log BEFORE embedding images so the JSONL stays lean (no b64 blobs)
             result["calibration_log"] = log_feed_eval(build_record(prof, needs, result, result.get("judge")))
-        return _feed_board(result) if visual else result
+        if visual:
+            return _feed_board(result)
+        if embed_images:
+            _embed_images(result["feed"])
+        return result
 
 
 @mcp.tool()
