@@ -897,3 +897,34 @@ def test_garment_gate_hard_floors_overall():
         grader.AxisResult("legitimacy", applicable=True, score=0.9, detail={}),
     ]
     assert grader.aggregate(axes2, "vouched")["overall"] == 0.0
+
+
+# --- gender: per-account query construction + wrong-gender guard ----------------
+
+
+def test_gender_query_prepends_account_gender():
+    from services.mart.harness import engine as E
+
+    assert E._gender_query("everyday jeans", "men") == "mens everyday jeans"
+    assert E._gender_query("everyday jeans", "women") == "womens everyday jeans"
+    assert E._gender_query("mens slim jeans", "men") == "mens slim jeans"  # already gendered
+    assert E._gender_query("men's chinos", "men") == "men's chinos"
+    assert E._gender_query("everyday jeans", None) == "everyday jeans"  # no account gender
+
+
+def test_gender_filter_drops_wrong_gender():
+    from services.mart.harness import engine as E
+
+    mens = [
+        Product.from_raw(_raw(str(i), t, "B", "$50", "s.com", "https://x"))
+        for i, t in enumerate(["Mens Wool Sweater", "Banana Republic Men's Crew", "Lands End Cardigan"])
+    ]
+    women = [
+        Product.from_raw(_raw("w" + str(i), t, "B", "$50", "s.com", "https://x"))
+        for i, t in enumerate(["Women's Fuzzy Sweater", "Ladies Cardigan", "Girls Knit Top"])
+    ]
+    kept = E._apply_gender_filter(mens + women, "men")
+    assert all("women" not in p.title.lower() and "ladies" not in p.title.lower() for p in kept)
+    assert len(kept) == 3  # the 3 men's kept, 3 women's dropped (>= min_results)
+    # 'men' guard must NOT match the 'men' inside 'women'
+    assert E._WRONG_GENDER["men"].search("Womens Sweater") and not E._WRONG_GENDER["women"].search("Womens Sweater")

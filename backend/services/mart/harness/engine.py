@@ -17,6 +17,7 @@ pipeline can be unit-tested without a network.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -266,6 +267,43 @@ def _apply_legitimacy_filter(products: list[Product], *, min_results: int = 3) -
     return legit + junk[: max(0, min_results - len(legit))]
 
 
+# Gender is a per-account attribute. Eura constructs a gendered search from the user's
+# intent ("everyday jeans" on a men's account -> a "mens everyday jeans" search), and a
+# deterministic guard drops any wrong-gender items that still leak. Both genders
+# supported; driven by user_context['gender'] ('men' | 'women'). The men's pattern can't
+# match "women" ('men' sits mid-word in wo-men, no word boundary).
+_WRONG_GENDER = {
+    "men": re.compile(r"\b(women'?s?|woman|ladies|girls?|girl'?s)\b", re.I),
+    "women": re.compile(r"\b(men'?s|boys?|boy'?s)\b", re.I),
+}
+
+
+def _gender(spec: Any) -> str | None:
+    g = (getattr(spec, "user_context", None) or {}).get("gender")
+    return g if g in ("men", "women") else None
+
+
+def _gender_query(query: str, gender: str | None) -> str:
+    """Prepend the account gender so the SEARCH is constrained at the source — unless
+    the query already names it."""
+    if not gender or re.search(rf"\b{gender}('?s)?\b", query, re.IGNORECASE):
+        return query
+    return f"{'mens' if gender == 'men' else 'womens'} {query}"
+
+
+def _apply_gender_filter(products: list[Product], gender: str | None, *, min_results: int = 3) -> list[Product]:
+    """Drop wrong-gender items (a men's account must not see women's), with a backfill
+    floor so the feed is never emptied."""
+    if not gender:
+        return products
+    pat = _WRONG_GENDER[gender]
+    ok = [p for p in products if not pat.search(p.title)]
+    if len(ok) >= min_results:
+        return ok
+    wrong = [p for p in products if pat.search(p.title)]
+    return ok + wrong[: max(0, min_results - len(ok))]
+
+
 # Below this share of in-brand results, the gate steered toward brands that didn't
 # come back (Google substituted related brands / had no in-budget items) — the cell
 # is thin, so fall back to an honest open-web requery instead of wrong-brand items.
@@ -328,12 +366,18 @@ def run_spec_through_engine(
 
         cap = resolve_budget_ceiling(spec)
 
+    # Gender: Eura constructs a gendered search from intent + a wrong-gender guard.
+    # Applies to EVERY config (a real user's search is always gendered), so the A/B
+    # stays fair. Driven by the account (user_context['gender']).
+    gender = _gender(spec)
+
     query, brands, apply_floor = _build_query(spec, cfg, counters=counters)
-    raw = search_fn(query, brands, cfg.max_results, 0, max_price=cap) or []
+    raw = search_fn(_gender_query(query, gender), brands, cfg.max_results, 0, max_price=cap) or []
     if counters is not None:
         counters["search_calls"] = counters.get("search_calls", 0) + 1
 
     products = [Product.from_raw(r) for r in raw if isinstance(r, dict)]
+    products = _apply_gender_filter(products, gender)
 
     # Brand-match (W1.1d): when the gate steered toward brands, ENFORCE them. If a
     # healthy share came back, keep only the in-brand items (kills the wrong-brand
@@ -350,10 +394,10 @@ def run_spec_through_engine(
                 "floor_fallback": floored,
             }
         if floored:
-            raw2 = search_fn(spec.query, None, cfg.max_results, 0, max_price=cap) or []
+            raw2 = search_fn(_gender_query(spec.query, gender), None, cfg.max_results, 0, max_price=cap) or []
             if counters is not None:
                 counters["search_calls"] = counters.get("search_calls", 0) + 1
-            products = [Product.from_raw(r) for r in raw2 if isinstance(r, dict)]
+            products = _apply_gender_filter([Product.from_raw(r) for r in raw2 if isinstance(r, dict)], gender)
             apply_floor = True  # open-web fallback gets the budget + legitimacy floors
         else:
             products = matched
