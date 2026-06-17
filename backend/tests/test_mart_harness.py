@@ -94,7 +94,7 @@ AFFILIATE = _raw(
 
 
 def _fake_search(results):
-    def _fn(query, brands, max_results, start):
+    def _fn(query, brands, max_results, start, max_price=None):
         return results[:max_results]
 
     return _fn
@@ -104,7 +104,7 @@ def _capturing_search(results):
     """Like _fake_search but records each (query, brands) call for assertions."""
     calls: list[dict] = []
 
-    def _fn(query, brands, max_results, start):
+    def _fn(query, brands, max_results, start, max_price=None):
         calls.append({"query": query, "brands": brands})
         return results[:max_results]
 
@@ -869,7 +869,7 @@ def test_brand_match_floor_fallback_requeries_open_web():
     leaked = _raw("x", "Random Brand Shoe", "RandomCo", "$50", "randomco.com", "https://x")
     openweb = _raw("ow", "Open Web Sneaker", "SomeShop", "$50", "someshop.com", "https://ow")
 
-    def fake(query, brands, max_results, start):
+    def fake(query, brands, max_results, start, max_price=None):
         return [leaked] * 5 if brands else [openweb] * 5
 
     counters: dict = {}

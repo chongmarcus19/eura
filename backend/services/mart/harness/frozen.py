@@ -32,11 +32,14 @@ from typing import Any
 from services.mart.harness.engine import SearchFn
 
 
-def _call_key(query: str, brands: list[str] | None, max_results: int, start: int) -> str:
-    """Stable string key for one search call. Same (query, brands, max_results,
-    start) -> same key, so every config requesting that call gets the identical
-    recorded results. brands kept in order (the selector is deterministic)."""
-    return json.dumps([query, list(brands) if brands else None, max_results, start], ensure_ascii=False)
+def _call_key(
+    query: str, brands: list[str] | None, max_results: int, start: int, max_price: float | None = None
+) -> str:
+    """Stable string key for one search call. Same (query, brands, max_results, start,
+    max_price) -> same key, so every config requesting that call gets the identical
+    recorded results. brands kept in order (the selector is deterministic); max_price
+    is part of the key (a budget-capped search returns different items)."""
+    return json.dumps([query, list(brands) if brands else None, max_results, start, max_price], ensure_ascii=False)
 
 
 def recording_search(real_search_fn: SearchFn, store: dict[str, list[dict[str, Any]]]) -> SearchFn:
@@ -44,10 +47,12 @@ def recording_search(real_search_fn: SearchFn, store: dict[str, list[dict[str, A
     `store` (keyed by call signature). Running several configs through this dedupes
     shared calls — raw and brand_gate's bypass both hit (query, None) just once."""
 
-    def _search(query: str, brands: list[str] | None, max_results: int, start: int) -> list[dict[str, Any]]:
-        key = _call_key(query, brands, max_results, start)
+    def _search(
+        query: str, brands: list[str] | None, max_results: int, start: int, max_price: float | None = None
+    ) -> list[dict[str, Any]]:
+        key = _call_key(query, brands, max_results, start, max_price)
         if key not in store:
-            store[key] = list(real_search_fn(query, brands, max_results, start) or [])
+            store[key] = list(real_search_fn(query, brands, max_results, start, max_price=max_price) or [])
         return [dict(r) for r in store[key]]  # copy so callers can't mutate the fixture
 
     return _search
@@ -61,8 +66,10 @@ def frozen_search(store: dict[str, list[dict[str, Any]]], *, on_miss: str = "emp
     if on_miss not in ("empty", "raise"):
         raise ValueError(f"on_miss must be 'empty' or 'raise', got {on_miss!r}")
 
-    def _search(query: str, brands: list[str] | None, max_results: int, start: int) -> list[dict[str, Any]]:
-        key = _call_key(query, brands, max_results, start)
+    def _search(
+        query: str, brands: list[str] | None, max_results: int, start: int, max_price: float | None = None
+    ) -> list[dict[str, Any]]:
+        key = _call_key(query, brands, max_results, start, max_price)
         if key in store:
             return [dict(r) for r in store[key]]
         if on_miss == "raise":

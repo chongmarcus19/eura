@@ -28,7 +28,7 @@ from services.mart.harness.frozen import (  # noqa: E402
 )
 from services.mart.harness.grader import _default_taste_judge  # noqa: E402
 
-_CONFIGS = ("raw_serpapi", "brand_gate", "brand_gate_filtered")
+_CONFIGS = ("raw_serpapi", "brand_gate", "brand_gate_filtered", "brand_gate_budget")
 _FIXTURE_DIR = Path(__file__).parent / "fixtures"
 
 

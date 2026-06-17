@@ -89,6 +89,7 @@ class SearchService:
         brands: list[str] | None = None,
         max_results: int = 10,
         start: int = 0,
+        max_price: float | None = None,
     ) -> list[dict[str, Any]]:
         """
         Search for products using Google Shopping.
@@ -97,6 +98,11 @@ class SearchService:
             query: Search query (e.g., "white t-shirt")
             brands: Preferred brands to prioritize
             max_results: Maximum number of results to return
+            max_price: optional budget cap. When set, the search is constrained to
+                items at/under it AT THE SOURCE (Google returns only in-budget
+                results) via the `google_shopping` engine, which honors `max_price`;
+                the legacy `tbm=shop` endpoint ignores it. Grounds budget in live
+                prices rather than the (unvetted) brand-graph price_range.
 
         Returns:
             List of product dictionaries with:
@@ -120,12 +126,19 @@ class SearchService:
             brand_filter = " OR ".join([f'"{brand}"' for brand in brands])
             search_query = f"{query} ({brand_filter})"
 
-        params = {
+        params: dict[str, Any] = {
             "q": search_query,
-            "tbm": "shop",  # Google Shopping
             "api_key": self.api_key,
             "num": max_results,
         }
+        if max_price is not None and max_price > 0:
+            # google_shopping engine honors max_price; legacy tbm=shop ignores it.
+            # SerpAPI requires an INTEGER ("must be an integer greater than 0") — a
+            # float like 120.0 returns 400, so coerce (ceilings arrive as floats).
+            params["engine"] = "google_shopping"
+            params["max_price"] = int(max_price)
+        else:
+            params["tbm"] = "shop"  # Google Shopping (legacy endpoint, unchanged default)
         if start > 0:
             params["start"] = start
 

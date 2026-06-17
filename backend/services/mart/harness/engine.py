@@ -29,9 +29,10 @@ from services.mart.harness.domains import (
     parse_price,
 )
 
-# A search function: (query, brands, max_results, start) -> list[raw product dict].
-# Defaults to the real SearchService; tests inject a fake.
-SearchFn = Callable[[str, "list[str] | None", int, int], "list[dict[str, Any]]"]
+# A search function: (query, brands, max_results, start, max_price=None) -> raw rows.
+# max_price is an optional budget cap honored at the source. Defaults to the real
+# SearchService; tests inject a fake. (Callers pass max_price as a keyword.)
+SearchFn = Callable[..., "list[dict[str, Any]]"]
 
 
 @dataclass
@@ -99,6 +100,7 @@ class EngineConfig:
     constraint_filter: bool = False  # W1.1b — post-fetch drop of over-budget/off-color items
     legitimacy_filter: bool = False  # W1.1c — post-fetch drop of scam/junk sources (the floor)
     brand_match: bool = False  # W1.1d — enforce steered brands; floor-fallback when they don't come back
+    budget_cap: bool = False  # W1.2b — cap the SEARCH at the budget (live prices, google_shopping max_price)
     rerank: bool = False  # Phase 3 / W1.2 — taste-rerank pass
     affiliate_wrap: bool = False  # Phase 3 / W1.3 — Skimlinks/Sovrn wrapping
 
@@ -110,6 +112,7 @@ class EngineConfig:
             "constraint_filter": self.constraint_filter,
             "legitimacy_filter": self.legitimacy_filter,
             "brand_match": self.brand_match,
+            "budget_cap": self.budget_cap,
             "rerank": self.rerank,
             "affiliate_wrap": self.affiliate_wrap,
         }
@@ -128,6 +131,11 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
     # too few come back (thin cell) fall back to an honest open-web requery.
     "brand_gate_matched": EngineConfig(
         name="brand_gate_matched", brand_gate=True, constraint_filter=True, brand_match=True
+    ),
+    # W1.2b — brand_gate_filtered + source-side budget cap: constrain the search to
+    # in-budget items at the source (live prices), targeting the knitwear regression.
+    "brand_gate_budget": EngineConfig(
+        name="brand_gate_budget", brand_gate=True, constraint_filter=True, budget_cap=True
     ),
 }
 
@@ -149,6 +157,7 @@ def resolve_config(config: str | EngineConfig | dict[str, Any]) -> EngineConfig:
             "constraint_filter",
             "legitimacy_filter",
             "brand_match",
+            "budget_cap",
             "rerank",
             "affiliate_wrap",
         }
@@ -310,8 +319,17 @@ def run_spec_through_engine(
     cfg = resolve_config(config)
     _guard_unimplemented(cfg)
 
+    # W1.2b — source-side budget cap: constrain the search to in-budget items using
+    # LIVE prices (google_shopping max_price), grounded in the spec's resolved ceiling
+    # (explicit budget -> learned spend -> band), NOT the unvetted graph price_range.
+    cap: float | None = None
+    if cfg.budget_cap:
+        from services.mart.harness.brand_gate import resolve_budget_ceiling
+
+        cap = resolve_budget_ceiling(spec)
+
     query, brands, apply_floor = _build_query(spec, cfg, counters=counters)
-    raw = search_fn(query, brands, cfg.max_results, 0) or []
+    raw = search_fn(query, brands, cfg.max_results, 0, max_price=cap) or []
     if counters is not None:
         counters["search_calls"] = counters.get("search_calls", 0) + 1
 
@@ -332,7 +350,7 @@ def run_spec_through_engine(
                 "floor_fallback": floored,
             }
         if floored:
-            raw2 = search_fn(spec.query, None, cfg.max_results, 0) or []
+            raw2 = search_fn(spec.query, None, cfg.max_results, 0, max_price=cap) or []
             if counters is not None:
                 counters["search_calls"] = counters.get("search_calls", 0) + 1
             products = [Product.from_raw(r) for r in raw2 if isinstance(r, dict)]
@@ -373,7 +391,11 @@ def default_search_fn() -> SearchFn:
 
     service = SearchService()
 
-    def _search(query: str, brands: list[str] | None, max_results: int, start: int) -> list[dict[str, Any]]:
-        return service.search_products(query=query, brands=brands, max_results=max_results, start=start)
+    def _search(
+        query: str, brands: list[str] | None, max_results: int, start: int, max_price: float | None = None
+    ) -> list[dict[str, Any]]:
+        return service.search_products(
+            query=query, brands=brands, max_results=max_results, start=start, max_price=max_price
+        )
 
     return _search
