@@ -218,6 +218,95 @@ async def preview_mart(
     return board
 
 
+def _feed_board(result: dict[str, Any]) -> list:
+    """Render an assembled feed as a VISUAL board (header w/ scores + captions + images)
+    so a human can evaluate the look, not just titles."""
+    from services.mart.harness.preview import fetch_image_bytes
+
+    j = result.get("judge") or {}
+    who = result.get("who") or {}
+    label = who.get("name") or who.get("persona_id") or "inline profile"
+    tier = f", {who['tier']}" if who.get("tier") else ""
+    head = (
+        f"FEED — {label}{tier} ({result.get('profile', {}).get('taste_identity', '')})\n"
+        f"judge {_fmt_score(j.get('score_10'))}/10 | item-score {_fmt_score(result.get('mean_item_score'))} | "
+        f"size {result.get('size')} thin={result.get('thin')} | origins {result.get('origins')} | "
+        f"covered {result.get('needs_covered')}/{result.get('needs_total')}\n"
+        f"judge: {(j.get('reasoning') or 'n/a')}"
+    )
+    board: list = [head]
+    for it in result.get("feed", []):
+        board.append(
+            f"[{it.get('origin') or '?'}] {(it.get('title') or '')[:64]} | {it.get('brand') or '?'} | "
+            f"{it.get('price') or '?'} | {it.get('source') or '?'}  — {(it.get('rationale') or '')[:70]}"
+        )
+        fetched = fetch_image_bytes(it.get("image_url") or "")
+        if fetched:
+            board.append(Image(data=fetched[0], format=fetched[1]))
+    return board
+
+
+@mcp.tool()
+async def feed(
+    persona_id: str = "",
+    profile: dict[str, Any] | None = None,
+    tier: str = "cold",
+    top_n: int = 8,
+    config: str = "brand_gate_filtered",
+    with_taste: bool = True,
+    judge: bool = True,
+    visual: bool = True,
+    log: bool = True,
+) -> Any:
+    """Build a curated, scored FEED for a simulated user — the proactive mart surface.
+    The need-generator derives a mixed-origin set of Needs (gap/affinity/enhancement)
+    from the user model, each Need runs through the shipping engine, picks are deduped /
+    capped per category / cut to `top_n`, then the holistic judge rates the set.
+
+    Set the user EITHER by `profile` (an inline struct — the REAL coaching model:
+    {gender, taste_identity, preferences[], rejections[], owns[]}) OR by `persona_id`
+    (a build-loop roster persona: marcus, dev, theo, cole) with `tier` 'cold' (2-3 owns,
+    the week-1 test) or 'warm' (full closet). Call with neither to LIST personas.
+
+    Budget is NOT supplied — it's inferred per-category (owned-brand -> cold-start band).
+    Rejections are avoided. visual=True returns a picture board (header w/ judge score +
+    captions + images) for human evaluation; visual=False returns the structured dict.
+    Every run appends to the calibration log (board #66) for the Wahab+CD judge-calibration
+    loop.
+    """
+    with contextlib.redirect_stdout(sys.stderr):
+        from services.mart.harness.feed import build_feed
+        from services.mart.harness.feed_calibration import build_record, log_feed_eval
+        from services.mart.harness.feed_judge import judge_feed
+        from services.mart.harness.need_generator import generate_needs
+        from services.mart.harness.personas import get_persona, list_personas
+
+        if profile:
+            prof = profile
+            who = {"source": "inline"}
+        elif persona_id:
+            persona = get_persona(persona_id)
+            if persona is None:
+                return {
+                    "error": f"unknown persona {persona_id!r}",
+                    "personas": [p["persona_id"] for p in list_personas()],
+                }
+            prof = persona.profile(tier)
+            who = {"persona_id": persona.persona_id, "name": persona.name, "tier": tier}
+        else:
+            return {"personas": list_personas()}
+
+        needs = await generate_needs(prof, n=max(top_n, 7))
+        result = await build_feed(needs, config, with_taste=with_taste, max_size=top_n)
+        result["profile"] = prof
+        result["who"] = who
+        if judge:
+            result["judge"] = await judge_feed(result, prof)
+        if log:
+            result["calibration_log"] = log_feed_eval(build_record(prof, needs, result, result.get("judge")))
+        return _feed_board(result) if visual else result
+
+
 @mcp.tool()
 def inspect_result(result_id: str) -> dict[str, Any]:
     """Full stored breakdown of one run: raw products + per-axis scoring + why."""

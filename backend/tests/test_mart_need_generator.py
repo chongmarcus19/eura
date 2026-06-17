@@ -1,0 +1,102 @@
+"""Unit tests for the need-generator — deterministic (fake completer + fake graph)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from services.mart.harness.need_generator import build_generation_prompt, generate_needs
+from services.mart.harness.personas import get_persona
+
+_PROFILE = {
+    "gender": "men",
+    "taste_identity": "rugged-casual, heritage",
+    "preferences": ["earthy tones"],
+    "rejections": ["nothing flashy"],
+    "owns": ["work boots", "flannels"],
+}
+
+
+class _EmptyGraph:
+    """No brands -> owned-brand inference never fires -> budgets fall to cold-start
+    bands, so per-category budget is deterministic without loading the real graph."""
+
+    brands: dict = {}
+
+
+def _fake(content: str):
+    async def _fn(prompt: str) -> str:
+        return content
+
+    return _fn
+
+
+def test_generate_needs_parses_origins_and_resolves_per_category_budget():
+    payload = json.dumps(
+        [
+            {
+                "category": "outerwear",
+                "query": "waxed cotton field jacket",
+                "intent": "vouched",
+                "origin": "gap",
+                "rationale": "no jacket yet",
+            },
+            {
+                "category": "knitwear",
+                "query": "shawl-collar cardigan",
+                "intent": "vouched",
+                "origin": "affinity",
+                "rationale": "very you",
+            },
+            {
+                "category": "accessories",
+                "query": "leather belt to match your boots",
+                "intent": "open",
+                "origin": "enhancement",
+                "rationale": "ties the boots in",
+            },
+        ]
+    )
+    needs = asyncio.run(generate_needs(_PROFILE, completer=_fake(payload), graph=_EmptyGraph()))
+    assert [n.origin for n in needs] == ["gap", "affinity", "enhancement"]
+    assert [n.category for n in needs] == ["outerwear", "knitwear", "accessories"]
+    # budget is the per-category COLD-START band (not from the model), deterministic:
+    assert needs[0].constraints["budget_max"] == 300  # outerwear band
+    assert needs[1].constraints["budget_max"] == 200  # knitwear band
+    assert needs[2].constraints["budget_max"] == 80  # accessories band
+    assert all(n.user_context["gender"] == "men" for n in needs)
+    assert needs[1].rationale == "very you"
+
+
+def test_generate_needs_ignores_model_budget_and_coerces_bad_fields():
+    payload = json.dumps(
+        [
+            {"category": "tees", "query": "boxy tee", "intent": "nonsense", "origin": "weird", "budget_max": 9999},
+            {"category": "denim", "query": "", "origin": "gap"},  # no query -> dropped
+        ]
+    )
+    needs = asyncio.run(generate_needs(_PROFILE, completer=_fake(payload), graph=_EmptyGraph()))
+    assert len(needs) == 1  # the empty-query one is dropped
+    n = needs[0]
+    assert n.intent == "vouched"  # bad intent -> default
+    assert n.origin == "affinity"  # bad origin -> default
+    assert n.constraints["budget_max"] == 45  # tees cold-start band, NOT the model's 9999
+
+
+def test_generate_needs_empty_on_garbage():
+    assert asyncio.run(generate_needs(_PROFILE, completer=_fake("not json"), graph=_EmptyGraph())) == []
+
+
+def test_generation_prompt_surfaces_avoids_and_origin_mix():
+    p = get_persona("theo")
+    prompt = build_generation_prompt(p.profile("warm"))
+    assert prompt == build_generation_prompt(p.profile("warm"))  # pure
+    assert "clean old-money" in prompt  # taste surfaced
+    assert "logos" in prompt and "streetwear" in prompt  # rejections -> AVOID list
+    assert "AVOID" in prompt
+    assert "gap" in prompt and "affinity" in prompt and "enhancement" in prompt
+    assert "budget" not in prompt.split("Do NOT include")[0]  # model isn't asked for budget

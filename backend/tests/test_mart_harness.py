@@ -254,6 +254,54 @@ def test_brand_gate_steer_selects_brands_for_covered_category():
     assert fn.calls[0]["brands"] == gate["selected"]  # the bias reached the call
 
 
+def test_gate_empty_requeries_open_web():
+    """brand_gate_filtered: a steered (vouched, covered) query whose brand-biased call
+    comes back EMPTY must requery the open web rather than starve the slot. Fires only on
+    an empty gated result, so a non-empty result is untouched."""
+    open_items = [
+        _raw("o1", "White Leather Sneakers", "Nike", "$90.00", "nike.com", "https://nike.com/x"),
+        _raw("o2", "Minimal White Sneaker", "Adidas", "$110.00", "adidas.com", "https://adidas.com/y"),
+        _raw("o3", "Clean Court Sneaker", "Reebok", "$80.00", "reebok.com", "https://reebok.com/z"),
+    ]
+
+    def _branching_search(query, brands, max_results, start, max_price=None):
+        # brand-biased call (gate steered) returns empty; the open requery (brands=None) hits
+        return [] if brands else open_items[:max_results]
+
+    spec = ProductSpec(
+        spec_id="v_empty_sneak",
+        query="a clean everyday sneaker",
+        intent="vouched",
+        category="streetwear_sneakers",
+        constraints={"budget_max": 150, "currency": "USD"},
+        user_context={"taste_identity": "streetwear, minimalist"},
+    )
+    counters: dict = {}
+    out = run_spec_through_engine(spec, "brand_gate_filtered", _branching_search, counters=counters)
+    assert counters["brand_gate"]["selected"], "test needs the gate to actually steer"
+    assert counters["search_calls"] == 2  # gated (empty) + open-web requery
+    assert counters["gate_open_fallback"]["requeried"] is True
+    assert len(out) == 3 and all("sneaker" in p.title.lower() for p in out)  # open items recovered
+
+
+def test_gate_nonempty_does_not_requery():
+    """The fallback must NOT fire when the gate returns items — it can only ADD on empty,
+    so any non-empty (incl. the locked frozen) result stays a single call, untouched."""
+    spec = ProductSpec(
+        spec_id="v_sneak_ok",
+        query="a clean everyday sneaker",
+        intent="vouched",
+        category="streetwear_sneakers",
+        constraints={"budget_max": 150, "currency": "USD"},
+        user_context={"taste_identity": "streetwear, minimalist"},
+    )
+    ok = [_raw("s1", "White Leather Sneaker", "Nike", "$90.00", "nike.com", "https://nike.com/s")]
+    counters: dict = {}
+    run_spec_through_engine(spec, "brand_gate_filtered", _fake_search(ok), counters=counters)
+    assert counters["search_calls"] == 1
+    assert "gate_open_fallback" not in counters
+
+
 def test_brand_gate_floor_no_bias_but_applies_budget_floor(monkeypatch):
     """floor mode: no allowlist bias (open-web breadth kept), but the budget/color
     floor still runs -- even on the plain brand_gate config. floor is unassigned by

@@ -404,6 +404,21 @@ def run_spec_through_engine(
     products = [Product.from_raw(r) for r in raw if isinstance(r, dict)]
     products = _apply_gender_filter(products, gender)
 
+    # Vouched-empty -> open fallback: when the gate STEERED to specific brands but the
+    # (often narrow) query ∩ those brands came back EMPTY, requery the open web with the
+    # user's query rather than starve the slot ("olive cotton field jacket" vouched -> 0,
+    # but open -> a full feed). Mirrors the brand-match floor requery below, but fires
+    # ONLY on an empty gated result, so it can only ADD results and leaves any non-empty
+    # result (incl. the locked frozen fixtures, where an empty call simply misses) byte-
+    # identical. The brand_match config has its own attribution-driven requery -> skip.
+    if brands and not cfg.brand_match and not products:
+        raw2 = search_fn(_gender_query(spec.query, gender), None, cfg.max_results, 0, max_price=cap) or []
+        if counters is not None:
+            counters["search_calls"] = counters.get("search_calls", 0) + 1
+            counters["gate_open_fallback"] = {"reason": "empty_gated_result", "requeried": True}
+        products = _apply_gender_filter([Product.from_raw(r) for r in raw2 if isinstance(r, dict)], gender)
+        apply_floor = True  # open-web fallback still gets the budget + legitimacy floors
+
     # Brand-match (W1.1d): when the gate steered toward brands, ENFORCE them. If a
     # healthy share came back, keep only the in-brand items (kills the wrong-brand
     # leak). If too few did, the cell is thin — requery the open web honestly (same
