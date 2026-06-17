@@ -225,6 +225,7 @@ async def feed(
     config: str = "brand_gate_filtered",
     with_taste: bool = True,
     source: str = "generated",
+    judge: bool = True,
 ) -> dict[str, Any]:
     """Assemble a curated, scored FEED for a simulated persona — the proactive mart
     surface (what Eura would surface from what she knows). Each Need runs through the
@@ -263,6 +264,10 @@ async def feed(
             "owns": persona.owns,
             "budget_posture": persona.budget_posture,
         }
+        if judge:
+            from services.mart.harness.feed_judge import judge_feed
+
+            result["judge"] = await judge_feed(result, persona.profile())
         return result
 
 
