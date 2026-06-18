@@ -385,7 +385,7 @@ async def feed(
     persona_id: str = "",
     profile: dict[str, Any] | None = None,
     tier: str = "cold",
-    top_n: int = 8,
+    top_n: int = 10,
     config: str = "brand_gate_filtered",
     with_taste: bool = True,
     judge: bool = True,
