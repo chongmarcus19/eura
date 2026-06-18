@@ -55,9 +55,16 @@ async def build_feed(
     highest-scoring Need's pick when something has to drop."""
     per_need_rows: list[dict[str, Any]] = []
     candidates: list[dict[str, Any]] = []
+    all_queries: list[dict[str, Any]] = []  # the actual searches Eura fired (cost + tuning)
+    serp_calls = 0
     for need in needs:
         res = await runner.run_spec(need, config, search_fn=search_fn, with_taste=with_taste, judge_fn=judge_fn)
         picks = res["products"][:per_need]
+        counters = res.get("counters") or {}
+        fired = counters.get("queries") or []
+        serp_calls += counters.get("search_calls", 0)
+        for q in fired:
+            all_queries.append({"need": need.spec_id, "category": need.category, **q})
         per_need_rows.append(
             {
                 "need": need.spec_id,
@@ -69,6 +76,8 @@ async def build_feed(
                 "overall": res["aggregate"]["overall"],
                 "n_results": res["n_results"],
                 "covered": bool(picks),
+                "serp_calls": counters.get("search_calls", 0),
+                "fired_queries": [q.get("query") for q in fired],
             }
         )
         for p in picks:
@@ -106,6 +115,8 @@ async def build_feed(
         "mean_item_score": round(sum(scores) / len(scores), 4) if scores else None,
         "needs_total": len(needs),
         "needs_covered": sum(1 for r in per_need_rows if r["covered"]),
+        "serp_calls": serp_calls,  # SerpAPI calls this feed cost (track over time)
+        "queries": all_queries,  # the actual searches Eura fired
         "origins": {
             o: sum(1 for c in feed if c.get("origin") == o)
             for o in ("gap", "affinity", "enhancement")

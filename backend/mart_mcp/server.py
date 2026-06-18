@@ -305,6 +305,8 @@ def _feed_report_html(results: list[dict[str, Any]]) -> str:
         ".title{font-weight:600;font-size:13px;margin:4px 0;line-height:1.3}"
         ".meta{font-size:12px;color:#666}.rat{font-size:12px;color:#444;margin-top:6px;font-style:italic}"
         "a{color:#3a6ea5;text-decoration:none}"
+        ".queries{margin:8px 0 4px;font-size:12px;color:#555}.queries summary{cursor:pointer;color:#7a5}"
+        ".queries code{background:#efece7;padding:1px 5px;border-radius:4px}.queries .br{color:#999}"
     )
     parts = ["<!doctype html><meta charset='utf-8'><title>Eura Feed Report</title><style>", css, "</style>"]
     for r in results:
@@ -326,6 +328,23 @@ def _feed_report_html(results: list[dict[str, Any]]) -> str:
             + f"<br><small>size {r.get('size')} · origins {r.get('origins')} · "
             f"covered {r.get('needs_covered')}/{r.get('needs_total')}</small></div>"
         )
+        qs = r.get("queries") or []
+        if qs:
+            q_items = "".join(
+                f"<li>{_html.escape(str(q.get('category') or ''))}: <code>{_html.escape(str(q.get('query') or ''))}</code>"
+                + (
+                    f" <span class='br'>+ {_html.escape(', '.join(q.get('brands') or []))}</span>"
+                    if q.get("brands")
+                    else ""
+                )
+                + (f" <em>[{_html.escape(str(q.get('fallback')))} fallback]</em>" if q.get("fallback") else "")
+                + "</li>"
+                for q in qs
+            )
+            parts.append(
+                f"<details class='queries'><summary><b>Queries Eura fired — {r.get('serp_calls', len(qs))} "
+                f"SerpAPI calls</b></summary><ul>{q_items}</ul></details>"
+            )
         parts.append("<div class='grid'>")
         for it in r.get("feed", []):
             origin = it.get("origin") or "affinity"
@@ -517,11 +536,14 @@ def _parse_report(html_text: str) -> list[dict[str, Any]]:
                     "meta": _strip(meta.group(1)) if meta else "",
                 }
             )
+        serp_m = re.search(r"Queries Eura fired — (\d+) SerpAPI", head)
         personas.append(
             {
                 "name": _strip(name_m.group(1)) if name_m else "?",
                 "profile": [_strip(p) for p in re.findall(r"<div class='prof'>(.*?)</div>", head, re.DOTALL)],
                 "judge": _strip(judge_m.group(1)) if judge_m else "",
+                "serp_calls": int(serp_m.group(1)) if serp_m else None,
+                "queries": [_strip(li) for li in re.findall(r"<li>(.*?)</li>", head, re.DOTALL)],
                 "items": items,
             }
         )
@@ -551,13 +573,19 @@ def view_report(name: str) -> list:
     personas = _parse_report(p.read_text(encoding="utf-8"))
     board: list = [f"REPORT {p.name} — grade against the profile; the item images are below for CD to see."]
     for per in personas:
-        board.append(
+        head = (
             "\n=== "
             + per["name"]
             + " ===\n"
             + "\n".join(per["profile"])
             + ("\n" + per["judge"] if per["judge"] else "")
         )
+        if per.get("queries"):
+            head += (
+                f"\nQueries Eura fired ({per.get('serp_calls') or len(per['queries'])} SerpAPI calls):\n"
+                + "\n".join(f"  - {q}" for q in per["queries"])
+            )
+        board.append(head)
         for i, it in enumerate(per["items"], 1):
             board.append(f"{i}. [{it['origin']}] {it['title']} | {it['meta']} | {it['url']}")
             fetched = fetch_image_bytes(it["img"] or "")

@@ -109,6 +109,17 @@ def test_feed_empty_need_is_uncovered_not_a_crash():
     assert res["size"] == 1 and res["categories"] == ["outerwear"]
 
 
+def test_feed_captures_fired_queries_and_serp_count():
+    """The feed records the actual searches Eura fired + the SerpAPI call-count (cost
+    tracking + query-construction tuning) — one search per Need here."""
+    by_query = {"waxed jacket": [_raw("a", "A Jacket")], "a belt": [_raw("b", "A Belt")]}
+    needs = [_need("outerwear", "waxed jacket"), _need("accessories", "a belt")]
+    res = asyncio.run(build_feed(needs, "raw_serpapi", search_fn=_keyed_search(by_query), with_taste=False))
+    assert res["serp_calls"] == 2  # one SerpAPI call per Need
+    assert [q["query"] for q in res["queries"]] == ["waxed jacket", "a belt"]  # no gender on _need -> no prepend
+    assert all(r["serp_calls"] == 1 for r in res["per_need"])
+
+
 def test_embed_images_adds_data_urls(monkeypatch):
     """Hotlink-protected thumbnails are base64'd into data URLs (board #69). Uses a
     data-URI image so fetch_image_bytes decodes it offline (no network)."""
