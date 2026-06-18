@@ -8,6 +8,8 @@ Task 2.1 scope: identity, tone, teaching, uncertainty.
 User context formatting is NOT owned here — deferred to Taste Ledger (task 2.6).
 """
 
+import re
+
 from controller.response_rewriter import _SUBSTANTIVE_INTENTS
 
 EURA_NAME = "Eura"
@@ -523,6 +525,69 @@ Don't: re-asking after they declined or ignored it (one-ask discipline)
 Don't: inviting on turn 1 before any outfit is on the table (premature)"""
 
 
+# 2026-06-18: Pass 5A-tail — condensed activation reminders for the cached-prefix
+# 5A sections (taste few-shots / phrase suppression / default diversity), which
+# sit at 37-60% prompt depth where Haiku under-attends. Restated at the tail
+# (the pattern that works for BANNED FILLERS / GROUNDED SPECIFICS). Appended in
+# get_system_prompt after the 1C group, before _brevity. Each reverts independently.
+# Pass 5A.2-tail — phrase-tic suppression (always-on)
+_PHRASE_SUPPRESSION_TAIL = """PHRASE SUPPRESSION (STRICT):
+Never say: "that's the move", "without trying", "intentional", "grounds it", "does the work/heavy lifting."
+Never say "you're done/set/good" before accessories are covered — say "that's the base" instead.
+Say what you mean in concrete terms. Decisiveness IS the personality — no catchphrases."""
+# Pass 5A.3-tail — default-outfit diversity (always-on)
+_DEFAULT_DIVERSITY_TAIL = """DEFAULT-OUTFIT DIVERSITY (STRICT):
+Do NOT propose "dark jeans + clean tee + button-up" as the default for every user. Draw garment categories from the user's taste anchor:
+- Streetwear taste → cargos, graphic pieces, statement layers, chunky shoes
+- Classic/clean taste → trousers, knits, oxfords, loafers
+- Workwear taste → flannels, heavyweight tees, carpenter pants, boots
+The generic template is ONLY for users with no taste signal."""
+# Pass 5A.1-tail — taste-activation reminder (gated on a non-empty taste anchor)
+_TASTE_ACTIVATION_TAIL = """TASTE-DIFFERENTIATED COACHING:
+Match your language, garment vocabulary, and framing of "good" to the user's taste anchor. A streetwear user hears faster, looser language and "presence" framing. A classic user hears measured language and "quality" framing. A workwear user hears direct, minimal language and "practical" framing. See the taste-differentiated examples in the coaching prompt for the pattern."""
+
+
+# ---------------------------------------------------------------------------
+# Pass 5A — dynamic lane garment-vocab injection (A/B winner, board id=11).
+# Prompt-prose bans (negative or BAD->GOOD) and purging the attractor did nothing
+# (0/6 lanes); injecting POSITIVE lane-specific garments next to the user turn
+# flipped all three lanes (6/6). Keyword-match the taste anchor -> lane; a
+# womenswear signal or no confident match -> None (inject nothing, generic path
+# stands — menswear lanes only until Phase F). Lanes/vocab are men-first.
+# ---------------------------------------------------------------------------
+_WOMENSWEAR_SIGNAL = re.compile(r"\b(femin\w+|women'?s?|woman|girly|dress(?:es)?|skirt|heels?)\b", re.I)
+_LANE_KEYWORDS = [
+    ("streetwear", re.compile(r"\b(streetwear|street|graphic|bold|hype|loud|oversized|baggy)\b", re.I)),
+    ("workwear", re.compile(r"\b(workwear|rugged|utilitarian|heavyweight|carpenter|flannel|military)\b", re.I)),
+    # classic is broadest ("clean"/"minimal") — checked LAST so a streetwear/workwear
+    # anchor that also says "clean" isn't miscategorized.
+    ("classic", re.compile(r"\b(classic|clean|tailored|minimal|quiet|preppy|refined|timeless)\b", re.I)),
+]
+_LANE_VOCAB = {
+    "streetwear": "GARMENT VOCABULARY FOR THIS USER: cargos, wide pants, graphic tees, camp collar shirts, oversized layers, bomber jackets, chunky sneakers, combat boots.",
+    "classic": "GARMENT VOCABULARY FOR THIS USER: trousers, chinos, knits, cashmere, oxfords, polos, loafers, leather shoes, minimal accessories.",
+    "workwear": "GARMENT VOCABULARY FOR THIS USER: carpenter pants, flannels, heavyweight tees, overshirts, chore jackets, boots, durable fabrics.",
+}
+
+
+def _lane_garment_vocab(taste_identity, gender_preference=None) -> str | None:
+    """Map a taste anchor to a menswear lane's garment-vocab block, or None when
+    there's no confident lane / a womenswear signal (then inject nothing and let
+    the generic path stand). Validated: Marcus 'rugged-casual'->workwear,
+    Noor 'feminine, classic with edge'->None, no-anchor->None."""
+    anchor = ((taste_identity or {}).get("synthesized_anchor") or "").strip()
+    if not anchor:
+        return None
+    if (gender_preference or "").lower() in ("womenswear", "women", "female"):
+        return None
+    if _WOMENSWEAR_SIGNAL.search(anchor):
+        return None
+    for lane, pat in _LANE_KEYWORDS:
+        if pat.search(anchor):
+            return _LANE_VOCAB[lane]
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -553,6 +618,17 @@ def get_system_prompt(
         from prompts.eura_coaching_system import build_coaching_prompt
 
         prompt = build_coaching_prompt(coaching_context)
+        # Pass 5A — inject lane garment-vocab into SESSION CONTEXT, right before the
+        # user turn (A/B winner, board id=11). None => no confident lane / womenswear
+        # => inject nothing. Targets the "User said:" marker in build_coaching_prompt's
+        # body (present before the tail appends below). Done in the CALLER, not in
+        # Marcus's read-only eura_coaching_system.py.
+        _lane_vocab = _lane_garment_vocab(
+            (coaching_context or {}).get("taste_identity"),
+            (coaching_context or {}).get("gender_preference"),
+        )
+        if _lane_vocab:
+            prompt = prompt.replace("User said:", _lane_vocab + "\n\n" + "User said:", 1)
         # 2026-05-27: Fix 1 — append within-session conversation history so the
         # coaching LLM can reference earlier turns (e.g. not re-ask the vibe the
         # user already gave). Done here in the CALLER, not in build_coaching_prompt
@@ -681,6 +757,20 @@ def get_system_prompt(
         # and to trim crowding; the in-text restraint handles premature/declined.
         if not _cc.get("camera_active"):
             prompt = f"{prompt}\n\n---\n\n{_CAMERA_INVITE}"
+        # 2026-06-18: Pass 5A-tail — activation reminders for the cached-prefix 5A
+        # sections (taste few-shots / phrase suppression / default diversity), which
+        # sit at 37-60% depth where Haiku under-attends. Restated condensed here at
+        # the tail (the pattern that works for BANNED FILLERS / GROUNDED SPECIFICS).
+        # AFTER the 1C group, BEFORE _brevity (stays last). Order least→most-resistant
+        # per file convention: 5A.1 (soft framing, gated) → 5A.3 (default template) →
+        # 5A.2 (hard "never say", closest to brevity for max recency). Each reverts
+        # independently. 5A.1-tail gated on a taste anchor (the per-lane language
+        # reminder is only actionable when one exists; the prefix few-shots it points
+        # to are always-on, so the reference never dangles).
+        if (_cc.get("taste_identity") or {}).get("synthesized_anchor"):
+            prompt = f"{prompt}\n\n---\n\n{_TASTE_ACTIVATION_TAIL}"  # Pass 5A.1-tail (gated)
+        prompt = f"{prompt}\n\n---\n\n{_DEFAULT_DIVERSITY_TAIL}"  # Pass 5A.3-tail
+        prompt = f"{prompt}\n\n---\n\n{_PHRASE_SUPPRESSION_TAIL}"  # Pass 5A.2-tail
         # 2026-06-03: A4 brevity directive — appended last (volatile tail), voice
         # substantive turns only. See _brevity_directive. Uses the reliable
         # _primary_intent from coaching_context (the handler arg mislabels
