@@ -459,6 +459,35 @@ async def feed(
 
 
 @mcp.tool()
+def list_reports() -> dict[str, Any]:
+    """List the feed reports already saved in evals/ (newest first). FREE — reads the
+    folder, no SerpAPI / no LLM / no re-fetch. Pair with get_report to view an EXISTING
+    report without regenerating it."""
+    d = _BACKEND.parent / "evals"
+    files = sorted(d.glob("feed_report_*.html"), key=lambda p: p.stat().st_mtime, reverse=True) if d.exists() else []
+    return {"reports": [{"name": p.name, "kb": p.stat().st_size // 1024} for p in files]}
+
+
+@mcp.tool()
+def get_report(name: str) -> dict[str, Any]:
+    """Return a SAVED feed report's self-contained HTML (images already baked in) so you
+    can render it as an inline ARTIFACT and review it together — WITHOUT re-running any
+    search. FREE: reads the file, no SerpAPI / no LLM. `name` is a filename from
+    list_reports, or a persona slug (newest matching report). Single-persona reports
+    (~75-110KB) render cleanly as artifacts; the combined report_all (~800KB) is likely
+    too big for an artifact — open that one as a browser file instead."""
+    d = _BACKEND.parent / "evals"
+    safe = Path(name).name  # strip any path components
+    p = d / safe
+    if not p.exists():
+        matches = sorted(d.glob(f"feed_report_{safe}_*.html"), key=lambda x: x.stat().st_mtime, reverse=True)
+        if not matches:
+            return {"error": f"no report {name!r}", "available": [x.name for x in d.glob("feed_report_*.html")]}
+        p = matches[0]
+    return {"name": p.name, "kb": p.stat().st_size // 1024, "html": p.read_text(encoding="utf-8")}
+
+
+@mcp.tool()
 def inspect_result(result_id: str) -> dict[str, Any]:
     """Full stored breakdown of one run: raw products + per-axis scoring + why."""
     return runner.inspect_result(result_id)
