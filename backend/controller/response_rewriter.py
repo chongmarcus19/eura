@@ -160,6 +160,94 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Pass 5A — phrase-tic scrub (post-gen, deterministic)                         #
+# --------------------------------------------------------------------------- #
+# 4 A/B iterations proved Haiku ignores prompt-level phrase bans regardless of
+# format/position. So banned phrase-tics get a deterministic post-gen pass — same
+# posture as the "your X" rewriter above (collect spans vs ORIGINAL -> de-overlap
+# longest-first -> apply end-to-start). Two action classes mirror this module's
+# safe/unsafe split: CUT/SWAP mutates (safe — trailing qualifiers + a 1:1 word
+# swap); predicate tics are DETECT-ONLY (cutting "grounds it"/"does the work"
+# leaves a fragment, and the right replacement is context-specific). No LLM/DB.
+
+# CUT: excise the matched phrase entirely (no recoverable meaning). Longest/most-
+# specific first so a broad pattern doesn't eat a span a narrower one should own.
+_PHRASE_CUT_PATTERNS = [
+    re.compile(r"\bthat(?:'s| is)\s+(?:the|your)\s+move\b", re.I),
+    re.compile(
+        r"\bwithout\s+(?:looking like you(?:'?re)?\s+|making it look like you(?:'?re)?\s+)?"
+        r"(?:trying|tried)(?:\s+(?:too|so)\s+hard)?\b",
+        re.I,
+    ),
+    re.compile(r"\bwithout\s+(?:thinking about it too hard|overthinking it|overdoing it)\b", re.I),
+    re.compile(r"\bnot\s+(?:trying\s+(?:too|so)\s+hard|overdoing it|overthinking it)\b", re.I),
+    re.compile(r"\b(?:you\s+)?don'?t\s+(?:wanna\s+|want to\s+)?look like you(?:'?re)?\s+trying\b", re.I),
+]
+# SWAP: single-word, context-safe 1:1 replacement.
+_PHRASE_SWAP_PATTERNS = [
+    (re.compile(r"\b(?:more\s+)?intentional\b", re.I), "put-together"),
+]
+# DETECT-ONLY: predicate tics — log, never mutate (cutting mangles grammar).
+_PHRASE_DETECT_PATTERNS = [
+    re.compile(r"\b(?:keeps it grounded|grounds?\s+it|grounds?\s+the\s+(?:outfit|look))\b", re.I),
+    re.compile(r"\b(?:does|do|doing)\s+the\s+(?:heavy lifting|work)\b", re.I),
+]
+
+
+def _phrase_cleanup(text: str) -> str:
+    """Repair punctuation/whitespace left by CUT excisions."""
+    text = re.sub(r"\s+(?:and|but|so|or)\s*([.!?])", r"\1", text, flags=re.I)  # dangling conjunction
+    text = re.sub(r"\s*[,—-]\s*([.!?,;])", r"\1", text)  # dangling connector before punct
+    text = re.sub(r"\s+([.!?,;])", r"\1", text)  # space before punct
+    text = re.sub(r"\s{2,}", " ", text)  # collapse whitespace
+    text = re.sub(r"([.!?])[\s.]*\1", r"\1", text)  # doubled terminal punct
+    text = re.sub(r"([.!?]\s+)(?:and|but|so)\s+", r"\1", text, flags=re.I)  # leading connector after sentence
+    text = re.sub(r"[\s,;:—-]+$", "", text)  # dangling tail
+    text = text.strip()
+    if text and text[0].islower():
+        text = text[0].upper() + text[1:]
+    return text
+
+
+def scrub_phrase_tics(response: str) -> str:
+    """Excise banned phrase-tics and swap banned single words; log (never mutate)
+    predicate tics. Pure function, safe on every coaching turn. Returns the
+    cleaned response."""
+    if not response or not isinstance(response, str):
+        return response
+    try:
+        # Detect-only predicate tics — log like detect_capability_leaks.
+        detected = [m.group(0) for pat in _PHRASE_DETECT_PATTERNS for m in pat.finditer(response)]
+        if detected:
+            logger.warning("[PHRASE_TIC_DETECT] %s", detected)
+
+        cands: list[tuple[int, int, str]] = []
+        for pat in _PHRASE_CUT_PATTERNS:
+            for m in pat.finditer(response):
+                cands.append((m.start(), m.end(), ""))
+        for pat, repl in _PHRASE_SWAP_PATTERNS:
+            for m in pat.finditer(response):
+                cands.append((m.start(), m.end(), repl))
+        if not cands:
+            return response
+
+        cands.sort(key=lambda c: (c[0], -(c[1] - c[0])))
+        kept: list[tuple[int, int, str]] = []
+        last_end = -1
+        for start, end, repl in cands:
+            if start < last_end:
+                continue
+            kept.append((start, end, repl))
+            last_end = end
+
+        for start, end, repl in reversed(kept):
+            response = response[:start] + repl + response[end:]
+        return _phrase_cleanup(response)
+    except Exception:
+        return response  # a scrub regression must never drop the coaching response
+
+
+# --------------------------------------------------------------------------- #
 # A3 / A6 capability-leak detector (detection-only backstop)                   #
 # --------------------------------------------------------------------------- #
 # Prompt-only bans leak (the "your X" ban above is the precedent), so A3
