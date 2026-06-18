@@ -550,6 +550,30 @@ def get_report(name: str) -> dict[str, Any]:
     }
 
 
+@mcp.tool()
+def open_report(name: str) -> dict[str, Any]:
+    """Open a SAVED feed report in the LOCAL browser — full-quality card grid, instant,
+    ZERO token cost (no HTML re-emission, no compression, no artifact). The companion to
+    view_report: call BOTH in the same turn so Wahab sees the full report in a browser tab
+    while CD sees the same items inline as Image objects — both looking at the same feed at
+    once, without the artifact/regurgitation cost (board #85). FREE: opens a local file,
+    no SerpAPI / no LLM. `name` = a filename from list_reports or a persona slug (newest
+    matching report). Runs on the local machine (the MCP server is local), so it opens on
+    Wahab's desktop."""
+    import webbrowser
+
+    d = _BACKEND.parent / "evals"
+    safe = Path(name).name  # strip any path components
+    p = d / safe
+    if not p.exists():
+        matches = sorted(d.glob(f"feed_report_{safe}_*.html"), key=lambda x: x.stat().st_mtime, reverse=True)
+        if not matches:
+            return {"error": f"no report {name!r}", "available": [x.name for x in d.glob("feed_report_*.html")]}
+        p = matches[0]
+    opened = webbrowser.open(p.resolve().as_uri())
+    return {"opened": opened, "name": p.name, "path": str(p)}
+
+
 def _parse_report(html_text: str) -> list[dict[str, Any]]:
     """Pull the structured pieces back out of a saved report (our own template): per
     persona, the profile + judge + each item's image data-URL + caption. Lets view_report

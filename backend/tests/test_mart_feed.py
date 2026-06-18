@@ -229,6 +229,32 @@ def test_compact_html_images_shrinks_report_and_is_defensive():
     assert _compact_html_images(garbage) == garbage  # undecodable left as-is
 
 
+def test_open_report_invokes_browser_and_errors_on_missing(monkeypatch):
+    """open_report resolves a saved report (slug or filename) and hands its file:// URI to
+    the local browser — full quality, zero tokens (board #85); a missing name returns an
+    error without touching the browser."""
+    import webbrowser
+
+    from mart_mcp.server import _BACKEND, open_report
+
+    calls: list[str] = []
+    monkeypatch.setattr(webbrowser, "open", lambda uri: calls.append(uri) or True)
+
+    assert "error" in open_report("definitely_no_such_report_xyz")  # missing -> error
+    assert not calls  # browser untouched on the error path
+
+    evals = _BACKEND.parent / "evals"
+    evals.mkdir(parents=True, exist_ok=True)
+    f = evals / "feed_report_zzpytest_20990101-000000.html"
+    f.write_text("<html>ok</html>", encoding="utf-8")
+    try:
+        res = open_report("zzpytest")  # resolve by persona slug
+        assert res.get("opened") is True and res["name"] == f.name
+        assert calls and calls[-1].startswith("file://") and calls[-1].endswith(".html")
+    finally:
+        f.unlink(missing_ok=True)
+
+
 def test_personas_are_the_buildloop_roster_with_cold_warm_tiers():
     ids = {p["persona_id"] for p in list_personas()}
     assert ids == {"marcus", "dev", "theo", "cole"}  # the canonical build-loop roster
