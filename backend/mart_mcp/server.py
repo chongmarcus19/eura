@@ -264,6 +264,102 @@ def _embed_images(items: list[dict[str, Any]]) -> None:
             it["image_b64"] = f"data:image/{fmt};base64," + base64.b64encode(data).decode("ascii")
 
 
+async def _run_feed(
+    prof: dict[str, Any], who: dict[str, Any], *, top_n, config, with_taste, judge, log
+) -> dict[str, Any]:
+    """One feed end to end: profile -> needs -> assemble -> judge -> log. (Images are
+    embedded by the caller only where needed, so the JSONL log stays lean.)"""
+    from services.mart.harness.feed import build_feed
+    from services.mart.harness.feed_calibration import build_record, log_feed_eval
+    from services.mart.harness.feed_judge import judge_feed
+    from services.mart.harness.need_generator import generate_needs
+
+    needs = await generate_needs(prof, n=max(top_n, 7))
+    result = await build_feed(needs, config, with_taste=with_taste, max_size=top_n)
+    result["profile"] = prof
+    result["who"] = who
+    if judge:
+        result["judge"] = await judge_feed(result, prof)
+    if log:
+        result["calibration_log"] = log_feed_eval(build_record(prof, needs, result, result.get("judge")))
+    return result
+
+
+def _feed_report_html(results: list[dict[str, Any]]) -> str:
+    """Render feed result(s) into ONE self-contained HTML doc with the b64 images baked
+    in — a downloadable calibration report (board #71). gstatic is unreachable from the
+    artifact iframe / container, so the images must be inlined as data URLs here."""
+    import html as _html
+
+    css = (
+        "body{font-family:system-ui,-apple-system,sans-serif;margin:24px;background:#faf9f7;color:#222}"
+        "h2{margin:0 0 2px}.persona{margin-bottom:44px;border-bottom:2px solid #eee;padding-bottom:28px}"
+        ".prof{font-size:13px;color:#555;margin:4px 0}.judge{background:#f0ede8;padding:10px 14px;"
+        "border-radius:8px;margin:12px 0;font-size:14px}"
+        ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px;margin-top:12px}"
+        ".card{border:1px solid #e3e0da;border-radius:10px;overflow:hidden;background:#fff}"
+        ".card img{width:100%;height:230px;object-fit:contain;background:#f4f2ef}.card .body{padding:10px}"
+        ".origin{display:inline-block;font-size:11px;padding:2px 8px;border-radius:10px;color:#fff;margin-bottom:6px}"
+        ".gap{background:#c0683f}.affinity{background:#5b8a72}.enhancement{background:#6a7fa6}"
+        ".title{font-weight:600;font-size:13px;margin:4px 0;line-height:1.3}"
+        ".meta{font-size:12px;color:#666}.rat{font-size:12px;color:#444;margin-top:6px;font-style:italic}"
+        "a{color:#3a6ea5;text-decoration:none}"
+    )
+    parts = ["<!doctype html><meta charset='utf-8'><title>Eura Feed Report</title><style>", css, "</style>"]
+    for r in results:
+        who, prof, j = r.get("who", {}), r.get("profile", {}), (r.get("judge") or {})
+        label = who.get("name") or who.get("persona_id") or "inline profile"
+        parts.append(
+            f"<div class='persona'><h2>{_html.escape(str(label))} <small>{_html.escape(str(who.get('tier', '')))}</small></h2>"
+        )
+        parts.append(f"<div class='prof'><b>Taste:</b> {_html.escape(prof.get('taste_identity', ''))}</div>")
+        parts.append(f"<div class='prof'><b>Owns:</b> {_html.escape(', '.join(prof.get('owns', []) or []))}</div>")
+        parts.append(
+            f"<div class='prof'><b>Prefers:</b> {_html.escape(', '.join(prof.get('preferences', []) or []))} "
+            f"&nbsp;·&nbsp; <b>Avoids:</b> {_html.escape(', '.join(prof.get('rejections', []) or []))}</div>"
+        )
+        issues = j.get("issues") or []
+        parts.append(
+            f"<div class='judge'><b>Judge {j.get('score_10', 'n/a')}/10</b> — {_html.escape(j.get('reasoning', '') or '')}"
+            + (f"<br><b>Issues:</b> {_html.escape('; '.join(str(x) for x in issues))}" if issues else "")
+            + f"<br><small>size {r.get('size')} · origins {r.get('origins')} · "
+            f"covered {r.get('needs_covered')}/{r.get('needs_total')}</small></div>"
+        )
+        parts.append("<div class='grid'>")
+        for it in r.get("feed", []):
+            origin = it.get("origin") or "affinity"
+            img = it.get("image_b64") or ""
+            url = _html.escape(str(it.get("url") or "#"))
+            parts.append(
+                "<div class='card'>"
+                + (f"<img src='{img}' alt=''>" if img else "<div style='height:230px;background:#f4f2ef'></div>")
+                + "<div class='body'>"
+                + f"<span class='origin {origin}'>{origin}</span>"
+                + f"<div class='title'><a href='{url}' target='_blank'>{_html.escape(str(it.get('title') or ''))}</a></div>"
+                + f"<div class='meta'>{_html.escape(str(it.get('brand') or '?'))} · {_html.escape(str(it.get('price') or '?'))} "
+                f"· {_html.escape(str(it.get('source') or '?'))} · score {it.get('score')}</div>"
+                + (
+                    f"<div class='rat'>{_html.escape(str(it.get('rationale') or ''))}</div>"
+                    if it.get("rationale")
+                    else ""
+                )
+                + "</div></div>"
+            )
+        parts.append("</div></div>")
+    return "".join(parts)
+
+
+def _write_report(results: list[dict[str, Any]], name: str) -> str:
+    """Write the HTML report to evals/ and return the path."""
+    import datetime
+
+    ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = _BACKEND.parent / "evals" / f"feed_report_{name}_{ts}.html"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_feed_report_html(results), encoding="utf-8")
+    return str(path)
+
+
 @mcp.tool()
 async def feed(
     persona_id: str = "",
@@ -276,6 +372,8 @@ async def feed(
     visual: bool = True,
     log: bool = True,
     embed_images: bool = True,
+    report: bool = False,
+    report_all: bool = False,
 ) -> Any:
     """Build a curated, scored FEED for a simulated user — the proactive mart surface.
     The need-generator derives a mixed-origin set of Needs (gap/affinity/enhancement)
@@ -293,19 +391,40 @@ async def feed(
     each feed item carries `url` (the full Google Shopping product link) and, when
     embed_images=True, `image_b64` (a data URL) so reports/artifacts/app cards render the
     thumbnail without a 403 from Google's hotlink-protected CDN (board #69).
-    Every run appends to the calibration log (board #66) for the Wahab+CD judge-calibration
-    loop.
+    report=True writes a self-contained downloadable HTML report (images baked in) to
+    evals/ and returns its path — for visual evaluation OUTSIDE inline chat, where the
+    artifact iframe / container can't reach Google's CDN (board #71). report_all=True
+    runs all four roster personas at `tier` into ONE combined report (the calibration
+    workflow: one command -> a scrollable report). Every run appends to the calibration
+    log (board #66) for the Wahab+CD judge-calibration loop.
     """
     with contextlib.redirect_stdout(sys.stderr):
-        from services.mart.harness.feed import build_feed
-        from services.mart.harness.feed_calibration import build_record, log_feed_eval
-        from services.mart.harness.feed_judge import judge_feed
-        from services.mart.harness.need_generator import generate_needs
         from services.mart.harness.personas import get_persona, list_personas
 
+        _kw = dict(top_n=top_n, config=config, with_taste=with_taste, judge=judge, log=log)
+
+        if report_all:
+            results = []
+            for pid in ("marcus", "dev", "theo", "cole"):
+                p = get_persona(pid)
+                r = await _run_feed(p.profile(tier), {"persona_id": pid, "name": p.name, "tier": tier}, **_kw)
+                _embed_images(r["feed"])
+                results.append(r)
+            path = _write_report(results, f"all_{tier}")
+            return {
+                "report_path": path,
+                "personas": [
+                    {
+                        "persona_id": r["who"]["persona_id"],
+                        "judge": (r.get("judge") or {}).get("score_10"),
+                        "size": r["size"],
+                    }
+                    for r in results
+                ],
+            }
+
         if profile:
-            prof = profile
-            who = {"source": "inline"}
+            prof, who = profile, {"source": "inline"}
         elif persona_id:
             persona = get_persona(persona_id)
             if persona is None:
@@ -313,22 +432,23 @@ async def feed(
                     "error": f"unknown persona {persona_id!r}",
                     "personas": [p["persona_id"] for p in list_personas()],
                 }
-            prof = persona.profile(tier)
-            who = {"persona_id": persona.persona_id, "name": persona.name, "tier": tier}
+            prof, who = persona.profile(tier), {"persona_id": persona.persona_id, "name": persona.name, "tier": tier}
         else:
             return {"personas": list_personas()}
 
-        needs = await generate_needs(prof, n=max(top_n, 7))
-        result = await build_feed(needs, config, with_taste=with_taste, max_size=top_n)
-        result["profile"] = prof
-        result["who"] = who
-        if judge:
-            result["judge"] = await judge_feed(result, prof)
-        if log:  # log BEFORE embedding images so the JSONL stays lean (no b64 blobs)
-            result["calibration_log"] = log_feed_eval(build_record(prof, needs, result, result.get("judge")))
+        result = await _run_feed(prof, who, **_kw)
+        if report:
+            _embed_images(result["feed"])
+            path = _write_report([result], who.get("persona_id") or "inline")
+            return {
+                "report_path": path,
+                "judge": result.get("judge"),
+                "size": result["size"],
+                "origins": result.get("origins"),
+            }
         if visual:
             return _feed_board(result)
-        if embed_images:
+        if embed_images:  # structured: embed AFTER the (lean) log was written
             _embed_images(result["feed"])
         return result
 
