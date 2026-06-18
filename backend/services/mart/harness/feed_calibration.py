@@ -40,8 +40,19 @@ def build_record(
         ],
         "feed_summary": {
             k: feed_result.get(k)
-            for k in ("size", "thin", "categories", "origins", "mean_item_score", "needs_covered", "needs_total")
+            for k in (
+                "size",
+                "thin",
+                "categories",
+                "origins",
+                "mean_item_score",
+                "needs_covered",
+                "needs_total",
+                "serp_calls",
+            )
         },
+        "serp_calls": feed_result.get("serp_calls"),  # cost tracking over time
+        "queries": feed_result.get("queries"),  # the actual searches Eura fired
         "feed": feed_result.get("feed"),
         "judge": judge,
         # --- human evaluators fill these (Wahab + CD) ---

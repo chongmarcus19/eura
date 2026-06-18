@@ -397,9 +397,11 @@ def run_spec_through_engine(
     gender = resolve_query_gender(spec.query, _gender(spec))
 
     query, brands, apply_floor = _build_query(spec, cfg, counters=counters)
-    raw = search_fn(_gender_query(query, gender), brands, cfg.max_results, 0, max_price=cap) or []
+    q_sent = _gender_query(query, gender)
+    raw = search_fn(q_sent, brands, cfg.max_results, 0, max_price=cap) or []
     if counters is not None:
         counters["search_calls"] = counters.get("search_calls", 0) + 1
+        counters.setdefault("queries", []).append({"query": q_sent, "brands": list(brands) if brands else None})
 
     products = [Product.from_raw(r) for r in raw if isinstance(r, dict)]
     products = _apply_gender_filter(products, gender)
@@ -412,10 +414,12 @@ def run_spec_through_engine(
     # result (incl. the locked frozen fixtures, where an empty call simply misses) byte-
     # identical. The brand_match config has its own attribution-driven requery -> skip.
     if brands and not cfg.brand_match and not products:
-        raw2 = search_fn(_gender_query(spec.query, gender), None, cfg.max_results, 0, max_price=cap) or []
+        q_fb = _gender_query(spec.query, gender)
+        raw2 = search_fn(q_fb, None, cfg.max_results, 0, max_price=cap) or []
         if counters is not None:
             counters["search_calls"] = counters.get("search_calls", 0) + 1
             counters["gate_open_fallback"] = {"reason": "empty_gated_result", "requeried": True}
+            counters.setdefault("queries", []).append({"query": q_fb, "brands": None, "fallback": "empty_gate"})
         products = _apply_gender_filter([Product.from_raw(r) for r in raw2 if isinstance(r, dict)], gender)
         apply_floor = True  # open-web fallback still gets the budget + legitimacy floors
 
@@ -434,9 +438,11 @@ def run_spec_through_engine(
                 "floor_fallback": floored,
             }
         if floored:
-            raw2 = search_fn(_gender_query(spec.query, gender), None, cfg.max_results, 0, max_price=cap) or []
+            q_bm = _gender_query(spec.query, gender)
+            raw2 = search_fn(q_bm, None, cfg.max_results, 0, max_price=cap) or []
             if counters is not None:
                 counters["search_calls"] = counters.get("search_calls", 0) + 1
+                counters.setdefault("queries", []).append({"query": q_bm, "brands": None, "fallback": "brand_match"})
             products = _apply_gender_filter([Product.from_raw(r) for r in raw2 if isinstance(r, dict)], gender)
             apply_floor = True  # open-web fallback gets the budget + legitimacy floors
         else:
