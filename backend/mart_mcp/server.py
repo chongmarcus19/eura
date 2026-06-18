@@ -487,6 +487,85 @@ def get_report(name: str) -> dict[str, Any]:
     return {"name": p.name, "kb": p.stat().st_size // 1024, "html": p.read_text(encoding="utf-8")}
 
 
+def _parse_report(html_text: str) -> list[dict[str, Any]]:
+    """Pull the structured pieces back out of a saved report (our own template): per
+    persona, the profile + judge + each item's image data-URL + caption. Lets view_report
+    hand the images back as Image objects (which CD can SEE) without re-running anything."""
+    import html as _html
+    import re
+
+    def _strip(s: str) -> str:
+        return _html.unescape(re.sub(r"<.*?>", " ", s)).replace("\xa0", " ").strip()
+
+    personas: list[dict[str, Any]] = []
+    for sec in html_text.split("<div class='persona'>")[1:]:
+        head = sec.split("<div class='grid'>")[0]
+        name_m = re.search(r"<h2>(.*?)</h2>", head, re.DOTALL)
+        judge_m = re.search(r"<div class='judge'>(.*?)</div>", head, re.DOTALL)
+        items = []
+        for c in sec.split("<div class='card'>")[1:]:
+            img = re.search(r"src='(data:image/[^']+)'", c)
+            origin = re.search(r"<span class='origin (\w+)'>", c)
+            title = re.search(r"<div class='title'><a href='([^']*)'[^>]*>(.*?)</a>", c, re.DOTALL)
+            meta = re.search(r"<div class='meta'>(.*?)</div>", c, re.DOTALL)
+            items.append(
+                {
+                    "img": img.group(1) if img else None,
+                    "origin": origin.group(1) if origin else "?",
+                    "url": title.group(1) if title else "",
+                    "title": _strip(title.group(2)) if title else "",
+                    "meta": _strip(meta.group(1)) if meta else "",
+                }
+            )
+        personas.append(
+            {
+                "name": _strip(name_m.group(1)) if name_m else "?",
+                "profile": [_strip(p) for p in re.findall(r"<div class='prof'>(.*?)</div>", head, re.DOTALL)],
+                "judge": _strip(judge_m.group(1)) if judge_m else "",
+                "items": items,
+            }
+        )
+    return personas
+
+
+@mcp.tool()
+def view_report(name: str) -> list:
+    """Return a SAVED feed report as an inline board CD can SEE — the persona PROFILE
+    (closet, likes, dislikes) + judge, then each item's caption and IMAGE (as an Image
+    object, i.e. real vision input, so CD reasons over the actual pictures). FREE: reads
+    the saved HTML, no SerpAPI / no LLM / no re-fetch. This is the 'CD sees the pictures'
+    tool (get_report only returns raw HTML the model can't see). `name` = a filename from
+    list_reports or a persona slug (newest match). A single-persona report (~8 images) is
+    the sweet spot; the combined report_all is ~32 images (heavy but works)."""
+    from services.mart.harness.preview import fetch_image_bytes
+
+    d = _BACKEND.parent / "evals"
+    safe = Path(name).name
+    p = d / safe
+    if not p.exists():
+        matches = sorted(d.glob(f"feed_report_{safe}_*.html"), key=lambda x: x.stat().st_mtime, reverse=True)
+        if not matches:
+            return [f"no report {name!r} — call list_reports() to see what's saved."]
+        p = matches[0]
+
+    personas = _parse_report(p.read_text(encoding="utf-8"))
+    board: list = [f"REPORT {p.name} — grade against the profile; the item images are below for CD to see."]
+    for per in personas:
+        board.append(
+            "\n=== "
+            + per["name"]
+            + " ===\n"
+            + "\n".join(per["profile"])
+            + ("\n" + per["judge"] if per["judge"] else "")
+        )
+        for i, it in enumerate(per["items"], 1):
+            board.append(f"{i}. [{it['origin']}] {it['title']} | {it['meta']} | {it['url']}")
+            fetched = fetch_image_bytes(it["img"] or "")
+            if fetched:
+                board.append(Image(data=fetched[0], format=fetched[1]))
+    return board
+
+
 @mcp.tool()
 def inspect_result(result_id: str) -> dict[str, Any]:
     """Full stored breakdown of one run: raw products + per-axis scoring + why."""
