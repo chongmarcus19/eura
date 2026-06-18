@@ -247,22 +247,35 @@ def _feed_board(result: dict[str, Any]) -> list:
     return board
 
 
-def _embed_images(items: list[dict[str, Any]]) -> None:
+REPORT_IMG_PX = 200  # compact thumbnail size for report base64 (emittable as an artifact)
+
+
+def _embed_images(items: list[dict[str, Any]], *, max_px: int | None = None, quality: int = 55) -> None:
     """Base64 the (hotlink-protected) Google thumbnails into data URLs so downstream
     consumers — calibration reports, artifacts, app product cards — can render them
     without a 403 from Google's CDN (board #69). Mutates each item, adding `image_b64`.
     The MCP server already downloads these for the visual board; this just encodes them
     for the structured response. (Prod will still need a real image proxy in the
-    sidecar — this is the cheapest version of the same fix.)"""
+    sidecar — this is the cheapest version of the same fix.)
+
+    `max_px` downscales each thumbnail to a small JPEG first (board #80-82): a report's
+    base64 has to be emittable into a sandboxed artifact, and full-size images blow past
+    the model's regurgitation wall — so the report paths pass a compact size while the
+    structured (app-card) path keeps full resolution."""
     import base64
 
-    from services.mart.harness.preview import fetch_image_bytes
+    from services.mart.harness.preview import downscale_image, fetch_image_bytes
 
     for it in items:
         fetched = fetch_image_bytes(it.get("image_url") or "")
-        if fetched:
-            data, fmt = fetched
-            it["image_b64"] = f"data:image/{fmt};base64," + base64.b64encode(data).decode("ascii")
+        if not fetched:
+            continue
+        data, fmt = fetched
+        if max_px:
+            smaller = downscale_image(data, max_px=max_px)
+            if smaller:
+                data, fmt = smaller
+        it["image_b64"] = f"data:image/{fmt};base64," + base64.b64encode(data).decode("ascii")
 
 
 async def _run_feed(
@@ -430,7 +443,7 @@ async def feed(
             async def _one(pid: str) -> dict[str, Any]:
                 p = get_persona(pid)
                 r = await _run_feed(p.profile(tier), {"persona_id": pid, "name": p.name, "tier": tier}, **_kw)
-                await asyncio.to_thread(_embed_images, r["feed"])
+                await asyncio.to_thread(_embed_images, r["feed"], max_px=REPORT_IMG_PX)
                 return r
 
             results = list(await asyncio.gather(*[_one(pid) for pid in ("marcus", "dev", "theo", "cole")]))
@@ -462,7 +475,7 @@ async def feed(
 
         result = await _run_feed(prof, who, **_kw)
         if report:
-            _embed_images(result["feed"])
+            _embed_images(result["feed"], max_px=REPORT_IMG_PX)
             path = _write_report([result], who.get("persona_id") or "inline")
             return {
                 "report_path": path,
@@ -487,14 +500,39 @@ def list_reports() -> dict[str, Any]:
     return {"reports": [{"name": p.name, "kb": p.stat().st_size // 1024} for p in files]}
 
 
+def _compact_html_images(html_text: str, *, max_px: int = REPORT_IMG_PX, quality: int = 55) -> str:
+    """Downscale every base64 thumbnail in a saved report's HTML, in place — so EXISTING
+    full-size reports (written before write-time compaction) still come back small enough
+    to emit as a sandboxed artifact (board #80-82). Idempotent: already-compact images
+    barely change. Best-effort per image — a decode failure leaves that one untouched."""
+    import base64
+    import re
+
+    from services.mart.harness.preview import downscale_image
+
+    def _sub(m: re.Match[str]) -> str:
+        try:
+            raw = base64.b64decode(m.group(1))
+        except Exception:
+            return m.group(0)
+        smaller = downscale_image(raw, max_px=max_px, quality=quality)
+        if not smaller:
+            return m.group(0)
+        return "src='data:image/jpeg;base64," + base64.b64encode(smaller[0]).decode("ascii") + "'"
+
+    return re.sub(r"src='data:image/[a-zA-Z0-9.+-]+;base64,([A-Za-z0-9+/=]+)'", _sub, html_text)
+
+
 @mcp.tool()
 def get_report(name: str) -> dict[str, Any]:
-    """Return a SAVED feed report's self-contained HTML (images already baked in) so you
-    can render it as an inline ARTIFACT and review it together — WITHOUT re-running any
-    search. FREE: reads the file, no SerpAPI / no LLM. `name` is a filename from
-    list_reports, or a persona slug (newest matching report). Single-persona reports
-    (~75-110KB) render cleanly as artifacts; the combined report_all (~800KB) is likely
-    too big for an artifact — open that one as a browser file instead."""
+    """Return a SAVED feed report's self-contained HTML (images baked in) so you can render
+    it as an inline ARTIFACT and review it together — WITHOUT re-running any search. FREE:
+    reads the file, no SerpAPI / no LLM. `name` is a filename from list_reports, or a
+    persona slug (newest matching report). Thumbnails are downscaled on the way out
+    (~200px JPEG) so even older full-size reports stay small enough to emit as an artifact
+    without hitting the regurgitation wall (board #80-82): a single persona is ~20-30KB,
+    report_all ~4x. `kb` is the (compacted) payload returned; `kb_file` is the file on
+    disk."""
     d = _BACKEND.parent / "evals"
     safe = Path(name).name  # strip any path components
     p = d / safe
@@ -503,7 +541,13 @@ def get_report(name: str) -> dict[str, Any]:
         if not matches:
             return {"error": f"no report {name!r}", "available": [x.name for x in d.glob("feed_report_*.html")]}
         p = matches[0]
-    return {"name": p.name, "kb": p.stat().st_size // 1024, "html": p.read_text(encoding="utf-8")}
+    compact = _compact_html_images(p.read_text(encoding="utf-8"))
+    return {
+        "name": p.name,
+        "kb": len(compact.encode("utf-8")) // 1024,
+        "kb_file": p.stat().st_size // 1024,
+        "html": compact,
+    }
 
 
 def _parse_report(html_text: str) -> list[dict[str, Any]]:

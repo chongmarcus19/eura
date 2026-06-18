@@ -169,6 +169,66 @@ def test_feed_report_html_is_self_contained():
     assert "8/10" in html and "belt missing" in html  # judge score + issues
 
 
+def _real_png_bytes(px: int = 600) -> bytes:
+    """A genuinely-decodable PNG so the downscale path actually runs (not fake bytes)."""
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (px, px), (120, 80, 40)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_downscale_image_shrinks_to_jpeg_and_handles_garbage():
+    """Report thumbnails get downscaled to a small JPEG so the base64 is artifact-emittable
+    (board #80-82); undecodable bytes return None so the caller falls back to the original."""
+    import io
+
+    from PIL import Image
+
+    from services.mart.harness.preview import downscale_image
+
+    out = downscale_image(_real_png_bytes(600), max_px=200)
+    assert out is not None and out[1] == "jpeg"
+    assert len(out[0]) < len(_real_png_bytes(600))  # smaller payload
+    assert max(Image.open(io.BytesIO(out[0])).size) == 200  # really 200px on its longest side
+    assert downscale_image(b"not an image at all", max_px=200) is None
+
+
+def test_embed_images_max_px_yields_smaller_b64_than_full(monkeypatch):
+    """_embed_images(max_px=...) (the report path) produces a strictly smaller data URL than
+    the full-res structured path, while still embedding a usable image."""
+    import base64
+
+    from mart_mcp.server import _embed_images
+
+    url = "data:image/png;base64," + base64.b64encode(_real_png_bytes(600)).decode("ascii")
+    full = [{"image_url": url}]
+    compact = [{"image_url": url}]
+    _embed_images(full)
+    _embed_images(compact, max_px=200)
+    assert full[0]["image_b64"].startswith("data:image/")
+    assert compact[0]["image_b64"].startswith("data:image/jpeg;base64,")
+    assert len(compact[0]["image_b64"]) < len(full[0]["image_b64"])
+
+
+def test_compact_html_images_shrinks_report_and_is_defensive():
+    """get_report's read-time compaction shrinks an existing report's baked-in images and
+    leaves anything it can't decode untouched (so a stray token never corrupts the HTML)."""
+    import base64
+
+    from mart_mcp.server import _compact_html_images
+
+    big = base64.b64encode(_real_png_bytes(600)).decode("ascii")
+    html = f"<div class='card'><img src='data:image/png;base64,{big}'></div>"
+    compact = _compact_html_images(html)
+    assert "data:image/jpeg;base64," in compact
+    assert len(compact) < len(html)  # the image got smaller
+    garbage = "src='data:image/jpeg;base64,@@@notb64@@@'"
+    assert _compact_html_images(garbage) == garbage  # undecodable left as-is
+
+
 def test_personas_are_the_buildloop_roster_with_cold_warm_tiers():
     ids = {p["persona_id"] for p in list_personas()}
     assert ids == {"marcus", "dev", "theo", "cole"}  # the canonical build-loop roster

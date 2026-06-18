@@ -63,3 +63,31 @@ def fetch_image_bytes(url: str, *, timeout: float = 6.0, max_bytes: int = 4_000_
         return (data, fmt) if data else None
     except Exception:
         return None
+
+
+def downscale_image(data: bytes, *, max_px: int = 200, quality: int = 55) -> tuple[bytes, str] | None:
+    """Downscale + re-encode raw image bytes to a small JPEG, so base64-embedded report
+    thumbnails stay tiny. A calibration report's HTML has to be emittable into a sandboxed
+    artifact, and full-size thumbnails blow past the model's regurgitation wall (~93KB of
+    base64 / ~23k tokens for 4 items) — 200px/q55 cuts that ~4x (board #80-82). `max_px`
+    caps the longest side (never upscales); JPEG quality trades size for sharpness.
+
+    Returns (jpeg_bytes, "jpeg"), or None if Pillow is missing or the bytes aren't a
+    decodable image — callers fall back to the original so a thumbnail is never lost."""
+    try:
+        import io
+
+        from PIL import Image
+    except Exception:
+        return None
+    try:
+        im = Image.open(io.BytesIO(data))
+        im.load()
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        im.thumbnail((max_px, max_px))  # in place, preserves aspect ratio, shrink-only
+        out = io.BytesIO()
+        im.save(out, format="JPEG", quality=quality, optimize=True)
+        return out.getvalue(), "jpeg"
+    except Exception:
+        return None
