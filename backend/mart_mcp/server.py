@@ -407,6 +407,7 @@ async def feed(
     embed_images: bool = True,
     report: bool = False,
     report_all: bool = False,
+    show: bool = False,
 ) -> Any:
     """Build a curated, scored FEED for a simulated user — the proactive mart surface.
     The need-generator derives a mixed-origin set of Needs (gap/affinity/enhancement)
@@ -428,7 +429,10 @@ async def feed(
     evals/ and returns its path — for visual evaluation OUTSIDE inline chat, where the
     artifact iframe / container can't reach Google's CDN (board #71). report_all=True
     runs all four roster personas at `tier` into ONE combined report (the calibration
-    workflow: one command -> a scrollable report). Every run appends to the calibration
+    workflow: one command -> a scrollable report). show=True is the paired-review mode
+    (board #85): build the feed, write a full-quality report, OPEN it in Wahab's browser
+    (the card grid) AND return the inline Image board for CD — both see the same feed at
+    once, in one call, no separate open_report step. Every run appends to the calibration
     log (board #66) for the Wahab+CD judge-calibration loop.
     """
     with contextlib.redirect_stdout(sys.stderr):
@@ -443,7 +447,7 @@ async def feed(
             async def _one(pid: str) -> dict[str, Any]:
                 p = get_persona(pid)
                 r = await _run_feed(p.profile(tier), {"persona_id": pid, "name": p.name, "tier": tier}, **_kw)
-                await asyncio.to_thread(_embed_images, r["feed"], max_px=REPORT_IMG_PX)
+                await asyncio.to_thread(_embed_images, r["feed"])  # full-res in the file (get_report shrinks on read)
                 return r
 
             results = list(await asyncio.gather(*[_one(pid) for pid in ("marcus", "dev", "theo", "cole")]))
@@ -475,7 +479,7 @@ async def feed(
 
         result = await _run_feed(prof, who, **_kw)
         if report:
-            _embed_images(result["feed"], max_px=REPORT_IMG_PX)
+            _embed_images(result["feed"])  # full-res in the file; get_report shrinks on read
             path = _write_report([result], who.get("persona_id") or "inline")
             return {
                 "report_path": path,
@@ -483,6 +487,18 @@ async def feed(
                 "size": result["size"],
                 "origins": result.get("origins"),
             }
+        if show:
+            # ONE call -> Wahab sees the full-quality card grid in a browser tab AND CD sees
+            # the same items inline as Image objects (board #85): build + open + return-board,
+            # so every calibration run pairs the two views with no manual open_report step.
+            import webbrowser
+
+            _embed_images(result["feed"])  # full-res for the saved report + browser
+            path = _write_report([result], who.get("persona_id") or "inline")
+            webbrowser.open(Path(path).resolve().as_uri())
+            board = _feed_board(result)
+            board.insert(0, f"Opened the full card-grid report in your browser: {Path(path).name}")
+            return board
         if visual:
             return _feed_board(result)
         if embed_images:  # structured: embed AFTER the (lean) log was written

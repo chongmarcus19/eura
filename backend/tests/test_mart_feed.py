@@ -255,6 +255,44 @@ def test_open_report_invokes_browser_and_errors_on_missing(monkeypatch):
         f.unlink(missing_ok=True)
 
 
+def test_feed_show_mode_opens_browser_and_returns_board(monkeypatch):
+    """feed(show=True) is the paired-review mode (board #85): it opens the report in the
+    browser AND returns the inline Image board in one call. Heavy deps are stubbed so this
+    stays offline — we assert the wiring (browser opened + board returned), not the search."""
+    import webbrowser
+
+    import mart_mcp.server as srv
+
+    canned = {
+        "who": {"source": "inline"},
+        "profile": {"taste_identity": "rugged"},
+        "judge": {"score_10": 8, "reasoning": "ok"},
+        "size": 1,
+        "thin": False,
+        "origins": {"gap": 1},
+        "needs_covered": 1,
+        "needs_total": 1,
+        "mean_item_score": 0.9,
+        "feed": [
+            {"origin": "gap", "title": "Jacket", "brand": "Filson", "price": "$200", "source": "f.com", "image_url": ""}
+        ],
+    }
+
+    async def _fake_run_feed(*a, **k):
+        return canned
+
+    opened: list[str] = []
+    monkeypatch.setattr(srv, "_run_feed", _fake_run_feed)
+    monkeypatch.setattr(srv, "_embed_images", lambda *a, **k: None)
+    monkeypatch.setattr(srv, "_write_report", lambda results, name: "evals/feed_report_test_x.html")
+    monkeypatch.setattr(webbrowser, "open", lambda uri: opened.append(uri) or True)
+
+    board = asyncio.run(srv.feed(profile={"taste_identity": "rugged"}, show=True, log=False))
+    assert isinstance(board, list)
+    assert "browser" in board[0].lower()  # the "opened in your browser" note leads the board
+    assert opened and opened[-1].startswith("file://")  # the report was opened locally
+
+
 def test_personas_are_the_buildloop_roster_with_cold_warm_tiers():
     ids = {p["persona_id"] for p in list_personas()}
     assert ids == {"marcus", "dev", "theo", "cole"}  # the canonical build-loop roster
