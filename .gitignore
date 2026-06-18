@@ -326,3 +326,6 @@ backend/tests/harness/results/
 backend/.venv311/
 .DS_Store
 *.prec1c2
+
+# Local scratch / coordination artifacts (A/B harness, prototypes, board log)
+planning/
