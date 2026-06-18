@@ -121,6 +121,14 @@ _EXCERPT_WINDOW = 700  # per-window cap; two windows stay under the 1500 total
 _BREVITY_ROOMY_MARKER = "2-3 sentences, 65 words maximum"  # eura_persona.py:137
 _BREVITY_TIGHT_MARKER = "1-2 sentences, 35 words maximum"  # eura_persona.py:136
 
+# Pass 5A-tail markers (eura_persona.py) — verify the tail activation reminders
+# actually reached the model on this turn. PHRASE/DEFAULT are always-on (the
+# delivery signal); TASTE is gated on a taste anchor, so its absence alone is not
+# a delivery failure. Headers, not full blocks — substring match is sufficient.
+_PASS_5A2_TAIL_MARKER = "PHRASE SUPPRESSION (STRICT)"  # eura_persona.py _PHRASE_SUPPRESSION_TAIL
+_PASS_5A3_TAIL_MARKER = "DEFAULT-OUTFIT DIVERSITY (STRICT)"  # eura_persona.py _DEFAULT_DIVERSITY_TAIL
+_PASS_5A1_TAIL_MARKER = "TASTE-DIFFERENTIATED COACHING:"  # eura_persona.py _TASTE_ACTIVATION_TAIL
+
 
 def _has_prior_session(prompt: str) -> bool:
     """True iff the prior-session block rendered real content — header present AND
@@ -182,6 +190,9 @@ def prompt_snapshot() -> dict:
         "prompt_has_insession_history": False,
         "prompt_has_memory_fewshot": False,
         "prompt_has_coverage_hedge": False,
+        "prompt_has_5a_tail": False,
+        "prompt_5a_tail": {"phrase_suppression": False, "default_diversity": False, "taste_activation": False},
+        "prompt_tail_excerpt": None,
         "prompt_memory_excerpt": None,
         "brevity_directive": None,
         "_primary_intent": None,
@@ -229,6 +240,19 @@ def prompt_snapshot() -> dict:
         # absent" on a coverage_gap turn.
         coverage_hedge = ep._COVERAGE_GAP_SENTINEL in prompt
 
+        # Pass 5A-tail — did the tail activation reminders reach the model this turn?
+        # has_5a_tail is the delivery signal: the two always-on blocks present. The
+        # gated taste_activation is reported separately (its absence on an anchorless
+        # user is correct, not a failure). prompt_tail_excerpt is the last ~600 chars
+        # (what Haiku sees last) so a human can eyeball the true tail ordering.
+        tail_5a = {
+            "phrase_suppression": _PASS_5A2_TAIL_MARKER in prompt,
+            "default_diversity": _PASS_5A3_TAIL_MARKER in prompt,
+            "taste_activation": _PASS_5A1_TAIL_MARKER in prompt,
+        }
+        has_5a_tail = tail_5a["phrase_suppression"] and tail_5a["default_diversity"]
+        tail_excerpt = (prompt[-600:] if len(prompt) > 600 else prompt) or None
+
         return {
             "prompt_captured": True,
             "prompt_has_prior_session": _has_prior_session(prompt),
@@ -236,6 +260,9 @@ def prompt_snapshot() -> dict:
             "prompt_has_insession_history": _INSESSION_MARKER in prompt,
             "prompt_has_memory_fewshot": memory_fewshot,
             "prompt_has_coverage_hedge": coverage_hedge,
+            "prompt_has_5a_tail": has_5a_tail,
+            "prompt_5a_tail": tail_5a,
+            "prompt_tail_excerpt": tail_excerpt,
             "prompt_memory_excerpt": excerpt or None,
             "brevity_directive": brevity,
             "_primary_intent": cap.get("primary_intent"),

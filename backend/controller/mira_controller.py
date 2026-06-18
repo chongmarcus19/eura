@@ -40,6 +40,7 @@ from controller.response_rewriter import (
     _SUBSTANTIVE_INTENTS,
     detect_density_overage,
     rewrite_assertive_conversational,
+    scrub_phrase_tics,
 )
 from controller.response_formatter import format_error_response
 from controller.fsm_session import EuraState, FSMSession
@@ -798,6 +799,12 @@ class MiraController(
                     final_response,
                     (self._tier1_memory or {}).get("wardrobe_knowledge", []),
                 )
+
+                # 3b-ii. Pass 5A — deterministic phrase-tic scrub. Prompt-level bans
+                # don't hold on Haiku (4 A/B iterations); excise the "without trying"
+                # family / "that's the move", swap "intentional"->"put-together", and
+                # log (never cut) predicate tics. Pure function; never raises.
+                final_response = scrub_phrase_tics(final_response)
 
                 # 3c. A4 density measurement (detection-only). Substantive turns
                 # (knowledge/prescription/probe) ran 63-80w in Round 2 against a ≤40w

@@ -15,6 +15,7 @@ from controller.response_rewriter import (
     detect_capability_leaks,
     detect_density_overage,
     rewrite_assertive_conversational,
+    scrub_phrase_tics,
 )
 
 
@@ -293,3 +294,57 @@ class TestDensityOverageDetector:
     def test_unknown_or_none_intent_not_flagged(self):
         assert detect_density_overage(self._words(80), None) is None
         assert detect_density_overage(self._words(80), "some_future_intent") is None
+
+
+class TestPhraseScrub:
+    """Pass 5A — deterministic phrase-tic scrub. Prompt-level bans don't hold on
+    Haiku (4 A/B iterations); these lock in the post-gen excisions so a regression
+    can't silently reintroduce the tics."""
+
+    def test_empty_and_non_str_passthrough(self):
+        assert scrub_phrase_tics("") == ""
+        assert scrub_phrase_tics(None) is None
+        assert scrub_phrase_tics(123) == 123
+
+    def test_clean_text_unchanged(self):
+        text = "Cargos, a graphic tee, chunky sneakers. Done."
+        assert scrub_phrase_tics(text) == text
+
+    def test_cuts_without_trying_family(self):
+        # The dominant real leak across the A/B runs.
+        for text in (
+            "That's your fit — shows up without trying too hard.",
+            "you show up looking like you know what you're doing without trying.",
+            "you want to look good without looking like you tried.",
+        ):
+            out = scrub_phrase_tics(text)
+            assert "trying" not in out.lower() and "tried" not in out.lower(), out
+            assert not out.endswith(" .") and " ," not in out, f"punctuation not repaired: {out!r}"
+
+    def test_swaps_intentional(self):
+        out = scrub_phrase_tics("Simple, looks intentional without trying.")
+        assert "intentional" not in out.lower()
+        assert "put-together" in out
+        assert "trying" not in out.lower()
+
+    def test_cuts_thats_the_move(self):
+        out = scrub_phrase_tics("Olive knit, dark jeans, boots. That's the move.")
+        assert "the move" not in out.lower()
+        # the real outfit content survives the cut
+        assert "Olive knit" in out
+
+    def test_predicate_tics_are_detect_only_not_mutated(self):
+        # "grounds it" / "does the work" are the sentence's verb — cutting mangles,
+        # so they're logged, never excised. Text must come back unchanged.
+        text = "The darker shoes ground it and it does the work."
+        assert scrub_phrase_tics(text) == text
+
+    def test_returns_str_and_never_raises(self):
+        # Stress odd punctuation/spacing — the live caller must always get a usable string.
+        for text in (
+            "without trying",  # whole response is the tic
+            "intentional. intentional. intentional.",
+            "That's the move — without trying too hard, that's the move.",
+        ):
+            out = scrub_phrase_tics(text)
+            assert isinstance(out, str)

@@ -320,6 +320,13 @@ async def send_message(
         # Pair with enrichment_routing.drop_reason == "coverage_gap" to confirm the
         # signal-to-directive wiring (vs an observable-only drop_reason).
         "prompt_has_coverage_hedge": prompt_diag.get("prompt_has_coverage_hedge"),
+        # Pass 5A-tail — did the tail activation reminders reach the model this turn?
+        # has_5a_tail = both always-on blocks present (delivery signal); the per-marker
+        # dict breaks out the gated taste_activation; tail_excerpt is the last ~600
+        # chars Haiku sees, to confirm ordering before _brevity.
+        "prompt_has_5a_tail": prompt_diag.get("prompt_has_5a_tail"),
+        "prompt_5a_tail": prompt_diag.get("prompt_5a_tail"),
+        "prompt_tail_excerpt": prompt_diag.get("prompt_tail_excerpt"),
         "prompt_memory_excerpt": prompt_diag.get("prompt_memory_excerpt"),
         # Round 4 Step 2a — brevity routing signals (read-only).
         "brevity_directive": prompt_diag.get("brevity_directive"),
