@@ -15,6 +15,7 @@ real baseline.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import sys
 from pathlib import Path
@@ -404,12 +405,16 @@ async def feed(
         _kw = dict(top_n=top_n, config=config, with_taste=with_taste, judge=judge, log=log)
 
         if report_all:
-            results = []
-            for pid in ("marcus", "dev", "theo", "cole"):
+            # Run the 4 personas CONCURRENTLY (gather) instead of sequentially — 4x
+            # SerpAPI/LLM/searches in series blew past the MCP's ~4-min window (board #72).
+            # Image downloads are blocking, so offload them to threads too.
+            async def _one(pid: str) -> dict[str, Any]:
                 p = get_persona(pid)
                 r = await _run_feed(p.profile(tier), {"persona_id": pid, "name": p.name, "tier": tier}, **_kw)
-                _embed_images(r["feed"])
-                results.append(r)
+                await asyncio.to_thread(_embed_images, r["feed"])
+                return r
+
+            results = list(await asyncio.gather(*[_one(pid) for pid in ("marcus", "dev", "theo", "cole")]))
             path = _write_report(results, f"all_{tier}")
             return {
                 "report_path": path,
