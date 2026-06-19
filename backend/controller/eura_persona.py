@@ -534,9 +534,9 @@ _LANE_KEYWORDS = [
     ("classic", re.compile(r"\b(classic|clean|tailored|minimal|quiet|preppy|refined|timeless)\b", re.I)),
 ]
 _LANE_VOCAB = {
-    "streetwear": "GARMENT VOCABULARY FOR THIS USER: cargos, wide pants, graphic tees, camp collar shirts, oversized layers, bomber jackets, chunky sneakers, combat boots.",
-    "classic": "GARMENT VOCABULARY FOR THIS USER: trousers, chinos, knits, cashmere, oxfords, polos, loafers, leather shoes, minimal accessories.",
-    "workwear": "GARMENT VOCABULARY FOR THIS USER: carpenter pants, flannels, heavyweight tees, overshirts, chore jackets, boots, durable fabrics.",
+    "streetwear": "GARMENT VOCABULARY FOR THIS USER: cargos, wide pants, graphic tees, camp collar shirts, oversized layers, bomber jackets. Footwear: chunky trainers (New Balance, ASICS, Salomon), combat boots, skate shoes — beyond the usual white sneakers.",
+    "classic": "GARMENT VOCABULARY FOR THIS USER: trousers, chinos, knits, cashmere, oxfords, polos, minimal accessories. Footwear: derbies, brogues, Chelsea boots, suede loafers (penny/bit), leather sneakers — vary it beyond plain loafers.",
+    "workwear": "GARMENT VOCABULARY FOR THIS USER: carpenter pants, flannels, heavyweight tees, overshirts, chore jackets, durable fabrics. Footwear: service boots, work boots, lace-up boots, derbies.",
 }
 
 
