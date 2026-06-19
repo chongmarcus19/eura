@@ -560,9 +560,21 @@ def test_floor_applies_legitimacy_filter_on_plain_brand_gate(monkeypatch):
 
 
 def test_brand_gate_filtered_registered():
+    # SHIP config (board #103): gate + constraint filter + knowledge_rules folded in.
     assert "brand_gate_filtered" in ENGINE_CONFIGS
     cfg = resolve_config("brand_gate_filtered")
     assert cfg.brand_gate is True and cfg.constraint_filter is True
+    assert cfg.knowledge_rules is True
+
+
+def test_brand_gate_filtered_norules_is_rollback_baseline():
+    # Rollback / frozen-baseline config: same as ship but with the fit rules OFF.
+    assert "brand_gate_filtered_norules" in ENGINE_CONFIGS
+    cfg = resolve_config("brand_gate_filtered_norules")
+    assert cfg.brand_gate is True and cfg.constraint_filter is True
+    assert cfg.knowledge_rules is False
+    # the retired separate rules config is gone (folded into ship)
+    assert "brand_gate_filtered_rules" not in ENGINE_CONFIGS
 
 
 def test_constraint_filter_drops_over_budget():
