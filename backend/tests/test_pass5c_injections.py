@@ -205,3 +205,20 @@ def test_clean_close_guard():
     assert EuraState.COACHING_CLOTHING in _COACHING_STATES
     assert EuraState.COACHING_ACCESSORIES in _COACHING_STATES
     assert EuraState.IDLE not in _COACHING_STATES
+
+
+def test_should_keep_in_coaching_decision():
+    # The actual remap predicate used in process_user_request (extracted so the
+    # decision — not just its helpers — is pinned).
+    from controller.fsm_session import EuraState
+    from controller.mira_controller import _should_keep_in_coaching as keep
+
+    # casual turn mid-coaching, not a clean close → remap into the coaching handler
+    assert keep("general_chat", EuraState.COACHING_CLOTHING, "ok cool")
+    assert keep("small_talk", EuraState.COACHING_ACCESSORIES, "bet, that one")
+    # clean close mid-coaching → stays general_chat (clean send-off)
+    assert not keep("general_chat", EuraState.COACHING_CLOTHING, "thanks, see you later")
+    # not in a coaching state → no remap
+    assert not keep("general_chat", EuraState.IDLE, "ok cool")
+    # already a coaching/fashion intent → no remap needed
+    assert not keep("fashion_question", EuraState.COACHING_CLOTHING, "ok cool")

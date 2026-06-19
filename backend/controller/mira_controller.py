@@ -179,6 +179,16 @@ def _is_clean_close(user_input: str) -> bool:
     return any(sig in low for sig in _CLOSE_THANKS_SIGNALS)
 
 
+def _should_keep_in_coaching(intent: str, fsm_state, user_input: str) -> bool:
+    """Pass 5C routing fix decision: a casual turn (general_chat/small_talk) while the
+    FSM is in a coaching state should be kept in the coaching handler (remapped to
+    fashion_question) so the injected 5C beats aren't suppressed by general_chat's
+    50-token budget — UNLESS it's a clean close (greeting/goodbye/thanks)."""
+    return (
+        intent in ("general_chat", "small_talk") and fsm_state in _COACHING_STATES and not _is_clean_close(user_input)
+    )
+
+
 def _history_has_substantive_intent(history) -> bool:
     """True if any turn in `history` carried a substantive (knowledge/coaching)
     intent — the A4 brevity-tier signal. Pure function so it's unit-testable
@@ -718,13 +728,7 @@ class MiraController(
                 # for the beat) AND keeps the coaching state (fashion_question is in
                 # INTENT_STATE_MAP, so the transition below won't IDLE). Skip clean
                 # closes (greeting/goodbye/thanks) so "thanks, see you" stays clean.
-                if (
-                    self.fsm
-                    and intents
-                    and intents[0]["intent"] in ("general_chat", "small_talk")
-                    and self.fsm.state in _COACHING_STATES
-                    and not _is_clean_close(user_input)
-                ):
+                if self.fsm and intents and _should_keep_in_coaching(intents[0]["intent"], self.fsm.state, user_input):
                     logger.info(
                         f"[PIPELINE] stage=coaching_route_keep | session={self.state.session_id} | "
                         f"from={intents[0]['intent']} | to=fashion_question | fsm={self.fsm.state.value}"
