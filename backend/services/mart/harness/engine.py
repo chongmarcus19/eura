@@ -102,6 +102,7 @@ class EngineConfig:
     legitimacy_filter: bool = False  # W1.1c — post-fetch drop of scam/junk sources (the floor)
     brand_match: bool = False  # W1.1d — enforce steered brands; floor-fallback when they don't come back
     budget_cap: bool = False  # W1.2b — cap the SEARCH at the budget (live prices, google_shopping max_price)
+    knowledge_rules: bool = False  # board #88 — shape query + drop results from knowledge-layer fit rules
     rerank: bool = False  # Phase 3 / W1.2 — taste-rerank pass
     affiliate_wrap: bool = False  # Phase 3 / W1.3 — Skimlinks/Sovrn wrapping
 
@@ -114,6 +115,7 @@ class EngineConfig:
             "legitimacy_filter": self.legitimacy_filter,
             "brand_match": self.brand_match,
             "budget_cap": self.budget_cap,
+            "knowledge_rules": self.knowledge_rules,
             "rerank": self.rerank,
             "affiliate_wrap": self.affiliate_wrap,
         }
@@ -138,6 +140,12 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
     "brand_gate_budget": EngineConfig(
         name="brand_gate_budget", brand_gate=True, constraint_filter=True, budget_cap=True
     ),
+    # board #88 — brand_gate_filtered + knowledge-layer fit rules: shape the query toward
+    # the entry's fit_default + drop results hitting its exclude_terms. Separate config so
+    # compare_engines(brand_gate_filtered, brand_gate_filtered_rules) isolates the lift.
+    "brand_gate_filtered_rules": EngineConfig(
+        name="brand_gate_filtered_rules", brand_gate=True, constraint_filter=True, knowledge_rules=True
+    ),
 }
 
 
@@ -159,6 +167,7 @@ def resolve_config(config: str | EngineConfig | dict[str, Any]) -> EngineConfig:
             "legitimacy_filter",
             "brand_match",
             "budget_cap",
+            "knowledge_rules",
             "rerank",
             "affiliate_wrap",
         }
@@ -235,6 +244,24 @@ def _apply_constraint_filter(products: list[Product], spec: Any, *, min_results:
         return ok
     bad = [p for p in products if _violates_constraints(p, constraints)]
     bad.sort(key=lambda p: p.price_amount if p.price_amount is not None else float("inf"))
+    return ok + bad[: max(0, min_results - len(ok))]
+
+
+def _apply_knowledge_filter(
+    products: list[Product], exclude_terms: tuple[str, ...], *, min_results: int = 3
+) -> list[Product]:
+    """Post-fetch pass (board #88): drop results whose title hits a knowledge rule's
+    exclude_terms (e.g. a men's straight-default category dropping 'skinny' / 'slim'),
+    with a backfill floor so the feed is never emptied if EVERYTHING came back excluded.
+    Mirrors the constraint / legitimacy / gender floors."""
+    from services.mart.harness.mart_rules import violates_exclude
+
+    if not exclude_terms:
+        return products
+    ok = [p for p in products if not violates_exclude(p.title, exclude_terms)]
+    if len(ok) >= min_results:
+        return ok
+    bad = [p for p in products if violates_exclude(p.title, exclude_terms)]
     return ok + bad[: max(0, min_results - len(ok))]
 
 
@@ -398,6 +425,26 @@ def run_spec_through_engine(
 
     query, brands, apply_floor = _build_query(spec, cfg, counters=counters)
     q_sent = _gender_query(query, gender)
+
+    # Knowledge-layer fit rules (board #88): fold the entry's fit_default into the query
+    # (e.g. men's jeans -> "... straight fit") and remember its exclude_terms for a post-
+    # fetch drop. Gated by cfg.knowledge_rules, so every other config (and the frozen
+    # fixtures) sees a byte-identical query. The gender is the RESOLVED query gender, so a
+    # men-scoped rule correctly fires on the fluid "men's X" case and not on a women's acct.
+    rule_excludes: tuple[str, ...] = ()
+    if cfg.knowledge_rules:
+        from services.mart.harness.mart_rules import shape_query
+
+        shaped = shape_query(q_sent, getattr(spec, "category", "") or "", gender or "")
+        q_sent = shaped.query
+        rule_excludes = shaped.exclude_terms
+        if counters is not None and shaped.applied:
+            counters["knowledge_rules"] = {
+                "applied": list(shaped.applied),
+                "fit_default": shaped.fit_default,
+                "excludes": list(rule_excludes),
+            }
+
     raw = search_fn(q_sent, brands, cfg.max_results, 0, max_price=cap) or []
     if counters is not None:
         counters["search_calls"] = counters.get("search_calls", 0) + 1
@@ -466,6 +513,15 @@ def run_spec_through_engine(
         products = _apply_legitimacy_filter(products)
         if counters is not None:
             counters["legitimacy_filter"] = {
+                "before": before,
+                "after": len(products),
+                "dropped": before - len(products),
+            }
+    if cfg.knowledge_rules and rule_excludes:
+        before = len(products)
+        products = _apply_knowledge_filter(products, rule_excludes)
+        if counters is not None:
+            counters["knowledge_filter"] = {
                 "before": before,
                 "after": len(products),
                 "dropped": before - len(products),
