@@ -657,10 +657,17 @@ def get_system_prompt(
         if int((coaching_context or {}).get("session_turn_count") or 0) < _INJECT_DEPTH_CAP:
             _eura_text = "\n".join(_eura_turns(_recent))
             _all_text = _recent + "\n" + ((coaching_context or {}).get("transcript") or "")
-            # 5C.2 — camera offer: outfit proposed, not already offered, camera off.
+            # 5C.2 — camera offer: outfit proposed, accessories already addressed,
+            # not already offered, camera off. Pass 9.1 — gated AFTER accessories
+            # (has_accessory_term) so the flow is shoes → accessories → camera, not
+            # shoes → camera → accessories. The accessory beat (5C.1) fires while
+            # has_accessory_term is false and names a watch/chain, which flips it
+            # true on the next turn → camera unlocks. The two gates are therefore
+            # mutually exclusive in any single turn.
             if (
                 not (coaching_context or {}).get("camera_active")
                 and has_full_outfit(_all_text)
+                and has_accessory_term(_all_text)
                 and not has_camera_invite(_eura_text)
             ):
                 prompt = prompt.replace("User said:", _CAMERA_OFFER_5C2 + "\n\n" + "User said:", 1)

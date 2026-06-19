@@ -74,15 +74,27 @@ def test_detect_lane():
 # --------------------------------------------------------------------------- #
 # 5C.1 / 5C.2 injection gates + ordering + tail removal
 # --------------------------------------------------------------------------- #
-def test_base_case_both_inject_in_order_and_old_tails_gone():
+def test_base_case_accessory_first_camera_gated_and_old_tails_gone():
+    # Pass 9.1 — with accessories not yet addressed, the accessory beat fires and
+    # the camera offer is GATED (depends on has_accessory_term). The two beats are
+    # mutually exclusive in a single turn → no shoes-before-accessories camera offer.
     p = _prompt()
-    assert "ACCESSORY BEAT" in p  # 5C.1
-    assert "CAMERA OFFER" in p  # 5C.2
-    # Camera offer before accessory beat before the user turn (accessory marker-adjacent).
-    assert p.find("CAMERA OFFER") < p.find("ACCESSORY BEAT") < p.find("User said:")
+    assert "ACCESSORY BEAT" in p  # 5C.1 fires
+    assert "CAMERA OFFER" not in p  # 5C.2 gated until accessories addressed
+    assert p.find("ACCESSORY BEAT") < p.find("User said:")
     # The removed 1B.1 / 1C.2 always-on tails must not reappear.
     assert "DON'T CLOSE AT TOP/BOTTOM/SHOES" not in p
     assert "CAMERA INVITE — OFFER A LOOK" not in p
+
+
+def test_camera_unlocks_once_accessories_addressed():
+    # Pass 9.1 — once accessories are in the transcript (Eura asked, or user
+    # mentioned them), the accessory beat suppresses and the camera offer fires.
+    # This is the sequencing handoff: shoes → accessories → camera.
+    p = _prompt(accessories=True)
+    assert "ACCESSORY BEAT" not in p  # accessories covered → beat suppresses
+    assert "CAMERA OFFER" in p  # camera now unlocked
+    assert p.find("CAMERA OFFER") < p.find("User said:")
 
 
 def test_accessory_copy_is_lane_matched():
