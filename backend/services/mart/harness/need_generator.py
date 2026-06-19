@@ -81,8 +81,11 @@ def _owned_brands_from_owns(owns: list[str], graph: Any) -> list[str]:
     return found
 
 
-def build_generation_prompt(profile: dict[str, Any], *, n: int = 7) -> str:
-    """Pure + deterministic given (profile, n) — so it doubles as a cache key."""
+def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_rules: bool = False) -> str:
+    """Pure + deterministic given (profile, n, knowledge_rules) — so it doubles as a
+    cache key. When knowledge_rules is on, the current fit guidance (board #88 (a)) is
+    injected so the generator stops emitting dated cuts (e.g. 'slim-fit chinos') at the
+    source, rather than relying on the search-side filter to clean up after it."""
     gender = profile.get("gender", "men")
     taste = profile.get("taste_identity", "")
     owns = profile.get("owns", []) or []
@@ -91,13 +94,24 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7) -> str:
     owns_str = "; ".join(owns) if owns else "nothing mentioned yet"
     prefs_str = "; ".join(prefs) if prefs else "none stated"
     avoid_str = "; ".join(rejections) if rejections else "none stated"
+    fit_line = ""
+    if knowledge_rules:
+        from services.mart.harness.mart_rules import fit_guidance
+
+        g = fit_guidance(gender)
+        if g:
+            fit_line = (
+                f"- CURRENT FIT GUIDANCE ({gender}'s silhouette in 2026 — follow this over any "
+                f"default cut you'd otherwise reach for; phrase the query in the right cut): {g}\n"
+            )
     return (
         f"You are Eura, a sharp personal stylist building a CURATED SHOPPING FEED for a {gender}'s "
         f"account. You know this about him:\n"
         f"- Taste / aesthetic: {taste}\n"
         f"- Stated preferences: {prefs_str}\n"
         f"- AVOID (his dislikes — never surface these or anything close): {avoid_str}\n"
-        f"- Already owns: {owns_str}\n\n"
+        f"- Already owns: {owns_str}\n"
+        f"{fit_line}\n"
         f"Propose {n} items for his feed. Each item has an ORIGIN — and you MUST include a MIX, "
         f"not only gaps:\n"
         f"- gap: a missing ESSENTIAL he should own. Be CONSERVATIVE — only an obvious hole, never "
@@ -138,13 +152,20 @@ def _coerce_need(d: dict[str, Any], gender: str, taste: str, owned_brands: list[
 
 
 async def generate_needs(
-    profile: dict[str, Any], *, completer: Completer | None = None, n: int = 7, graph: Any = None
+    profile: dict[str, Any],
+    *,
+    completer: Completer | None = None,
+    n: int = 7,
+    graph: Any = None,
+    knowledge_rules: bool = False,
 ) -> list[ProductSpec]:
     """Profile -> a mixed-origin set of feed Needs, each with a per-category budget
     ceiling resolved deterministically (owned-brand inference -> cold-start band).
-    Returns [] on a bad/empty model response rather than raising."""
+    Returns [] on a bad/empty model response rather than raising. knowledge_rules makes
+    generation rule-aware (board #88 (a)) — tie it to the engine's knowledge_rules
+    config so the whole rules pipeline is one switch and the A/B stays clean."""
     fn = completer or _default_completer
-    raw = await fn(build_generation_prompt(profile, n=n))
+    raw = await fn(build_generation_prompt(profile, n=n, knowledge_rules=knowledge_rules))
     objs = parse_json_array(raw)
 
     g = graph if graph is not None else _safe_graph()

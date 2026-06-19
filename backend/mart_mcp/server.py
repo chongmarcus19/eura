@@ -283,12 +283,16 @@ async def _run_feed(
 ) -> dict[str, Any]:
     """One feed end to end: profile -> needs -> assemble -> judge -> log. (Images are
     embedded by the caller only where needed, so the JSONL log stays lean.)"""
+    from services.mart.harness.engine import resolve_config
     from services.mart.harness.feed import build_feed
     from services.mart.harness.feed_calibration import build_record, log_feed_eval
     from services.mart.harness.feed_judge import judge_feed
     from services.mart.harness.need_generator import generate_needs
 
-    needs = await generate_needs(prof, n=max(top_n, 7))
+    # Tie generation rule-awareness to the engine config so the whole knowledge-rules
+    # pipeline (generation + search) is one switch — keeps the A/B clean (board #101).
+    knowledge_rules = resolve_config(config).knowledge_rules
+    needs = await generate_needs(prof, n=max(top_n, 7), knowledge_rules=knowledge_rules)
     result = await build_feed(needs, config, with_taste=with_taste, max_size=top_n)
     result["profile"] = prof
     result["who"] = who
