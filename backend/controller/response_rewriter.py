@@ -175,7 +175,13 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
 # CUT: excise the matched phrase entirely (no recoverable meaning). Longest/most-
 # specific first so a broad pattern doesn't eat a span a narrower one should own.
 _PHRASE_CUT_PATTERNS = [
-    re.compile(r"\bthat(?:'s| is)\s+(?:the|your)\s+move\b", re.I),
+    # Pass 10.1 — widened from "that's/that is the move" to the full pronoun-subject
+    # set + verb forms. Anchored on a fixed pronoun list (NOT an unbounded \w+
+    # subject, which matches leftmost and eats a whole clause); the "(the|your)
+    # move" tail rejects "make a move" / "move on" / "move the …". Noun-subject
+    # forms ("the henley is the move") are intentionally NOT cut — excising the
+    # predicate orphans the subject — they're DETECT-logged below instead.
+    re.compile(r"\b(?:that|it|this|those|these|they)(?:'s|'re| is| are)\s+(?:the|your)\s+move\b", re.I),
     re.compile(
         r"\bwithout\s+(?:looking like you(?:'?re)?\s+|making it look like you(?:'?re)?\s+)?"
         r"(?:trying|tried)(?:\s+(?:too|so)\s+hard)?\b",
@@ -184,6 +190,10 @@ _PHRASE_CUT_PATTERNS = [
     re.compile(r"\bwithout\s+(?:thinking about it too hard|overthinking it|overdoing it)\b", re.I),
     re.compile(r"\bnot\s+(?:trying\s+(?:too|so)\s+hard|overdoing it|overthinking it)\b", re.I),
     re.compile(r"\b(?:you\s+)?don'?t\s+(?:wanna\s+|want to\s+)?look like you(?:'?re)?\s+trying\b", re.I),
+    # Pass 10.1 — "not overdressed" family. "overdoing it" is covered above; add the
+    # overdress stems. Cut unconditionally (function sees only the response string,
+    # no transcript) — false-positive rate is near zero.
+    re.compile(r"\b(?:without\s+overdressing|not\s+overdressed)\b", re.I),
 ]
 # SWAP: single-word, context-safe 1:1 replacement.
 _PHRASE_SWAP_PATTERNS = [
@@ -193,6 +203,11 @@ _PHRASE_SWAP_PATTERNS = [
 _PHRASE_DETECT_PATTERNS = [
     re.compile(r"\b(?:keeps it grounded|grounds?\s+it|grounds?\s+the\s+(?:outfit|look))\b", re.I),
     re.compile(r"\b(?:does|do|doing)\s+the\s+(?:heavy lifting|work)\b", re.I),
+    # Pass 10.1 — noun-subject "X is the move" ("the henley is the move"). The
+    # pronoun forms are CUT above; this logs the noun-subject variant for
+    # visibility without mutating (cutting the predicate would orphan the subject).
+    # Negative lookahead skips the pronoun subjects already handled by the CUT.
+    re.compile(r"\b(?!(?:that|it|this|those|these|they)\b)\w+\s+(?:is|are)\s+(?:the|your)\s+move\b", re.I),
 ]
 
 
