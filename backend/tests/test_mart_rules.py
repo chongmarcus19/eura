@@ -58,3 +58,10 @@ def test_violates_exclude_catches_slim_titles():
     assert mart_rules.violates_exclude("Levi's 510 Skinny Fit Jean", ex)
     assert mart_rules.violates_exclude("Bonobos Slim Stretch Chino", ex)
     assert not mart_rules.violates_exclude("Levi's 501 Straight Leg Jean", ex)
+
+
+def test_rules_match_need_generator_vocab():
+    # need_generator emits 'denim'/'trousers' (not 'jeans'/'chinos') — the rules MUST
+    # match its vocab or they silently no-op in a real feed. Guards that mismatch.
+    assert mart_rules.shape_query("mens jeans", "denim", "men").applied
+    assert mart_rules.shape_query("mens trousers", "trousers", "men").applied
