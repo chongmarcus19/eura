@@ -98,9 +98,12 @@ def test_camera_unlocks_once_accessories_addressed():
 
 
 def test_accessory_copy_is_lane_matched():
-    assert "a watch or bracelet" in _prompt(anchor="classic clean")  # classic
+    # Pass 11.2: copy now leads with occasion-appropriate non-jewelry and demotes
+    # jewelry to a lane-matched "fall back" clause. Assert the lane-unique fallback
+    # token so this still verifies the right lane string is selected.
+    assert "a watch or minimal jewelry" in _prompt(anchor="classic clean")  # classic
     assert "a chain or rings" in _prompt(anchor="streetwear loud graphic")  # streetwear
-    assert "whatever's their style" in _prompt(anchor="")  # no lane → default
+    assert "a watch or chain for the evening" in _prompt(anchor="")  # no lane → default
 
 
 def test_depth_cap_stops_injection_at_six_turns():
