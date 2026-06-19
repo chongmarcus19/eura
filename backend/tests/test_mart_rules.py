@@ -65,3 +65,20 @@ def test_rules_match_need_generator_vocab():
     # match its vocab or they silently no-op in a real feed. Guards that mismatch.
     assert mart_rules.shape_query("mens jeans", "denim", "men").applied
     assert mart_rules.shape_query("mens trousers", "trousers", "men").applied
+
+
+def test_strips_contradicting_cut_before_appending():
+    # board #101: a generator-supplied 'slim-fit' must be removed, not left next to the
+    # appended 'straight fit' (the self-contradictory query we saw in the Marcus run).
+    sq = mart_rules.shape_query("mens slim-fit olive green chinos", "denim", "men")
+    assert "slim" not in sq.query.lower()
+    assert "straight fit" in sq.query.lower()
+    assert sq.query.lower() == "mens olive green chinos straight fit"
+
+
+def test_fit_guidance_gender_scoped():
+    # The generator-facing summary carries the men's rule and is empty for an unruled
+    # gender (women have no seed rules) so the women's prompt stays unchanged.
+    men = mart_rules.fit_guidance("men")
+    assert "straight" in men.lower() and "skinny" in men.lower()
+    assert mart_rules.fit_guidance("women") == ""

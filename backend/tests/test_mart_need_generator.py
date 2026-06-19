@@ -21,6 +21,16 @@ _PROFILE = {
 }
 
 
+def test_prompt_rule_awareness_gated():
+    # board #88 (a): with knowledge_rules on, the men's fit guidance is injected so the
+    # generator stops emitting dated cuts; off (default) the prompt is unchanged.
+    plain = build_generation_prompt(_PROFILE, n=7)
+    ruled = build_generation_prompt(_PROFILE, n=7, knowledge_rules=True)
+    assert "CURRENT FIT GUIDANCE" not in plain
+    assert "CURRENT FIT GUIDANCE" in ruled
+    assert "straight" in ruled.lower()
+
+
 class _EmptyGraph:
     """No brands -> owned-brand inference never fires -> budgets fall to cold-start
     bands, so per-category budget is deterministic without loading the real graph."""

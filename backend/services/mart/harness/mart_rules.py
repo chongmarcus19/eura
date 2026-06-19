@@ -130,33 +130,49 @@ def rules_for(category: str, gender: str) -> list[MartRule]:
     return [r for r in load_rules() if r.applies_to(category, gender)]
 
 
+def _strip_excluded(query: str, exclude_terms: tuple[str, ...]) -> str:
+    """Drop whole whitespace tokens that contain a banned cut word (hyphens read as
+    spaces, word-bounded). Stops a generator-supplied 'slim-fit' from surviving right
+    next to an appended 'straight fit' (board #101). Only ruled categories reach here,
+    where 'slim'/'skinny' is always the dated cut — so dropping the token is safe."""
+    if not exclude_terms:
+        return query
+    kept = [
+        tok
+        for tok in query.split()
+        if not any(re.search(rf"\b{re.escape(term)}\b", tok.lower().replace("-", " ")) for term in exclude_terms)
+    ]
+    return " ".join(kept)
+
+
 def shape_query(query: str, category: str, gender: str) -> ShapedQuery:
-    """Fold matching rules' query_hints into the query and collect their exclude_terms.
-    No matching rule -> the query is returned byte-identical (so an un-ruled Need's
-    search is unchanged). The hint is only appended when its words aren't already in the
-    query, so 'mens straight fit jeans' doesn't become '... straight fit straight fit'."""
+    """Apply matching rules to a Need's query: STRIP any contradicting dated cut the
+    query already carries, then append the rule's query_hint, and collect its
+    exclude_terms for the post-fetch drop. No matching rule -> the query is returned
+    byte-identical (an un-ruled Need's search is unchanged). The hint is only appended
+    when absent, so 'mens straight fit jeans' doesn't gain a second 'straight fit'."""
     matched = rules_for(category, gender)
     if not matched:
         return ShapedQuery(query=query)
-    q = query
-    q_lower = q.lower()
     excludes: list[str] = []
+    hints: list[str] = []
     applied: list[str] = []
     fit_default: str | None = None
     for r in matched:
         applied.append(r.rule_id)
         excludes.extend(r.exclude_terms)
+        if r.query_hint:
+            hints.append(r.query_hint)
         if fit_default is None:
             fit_default = r.fit_default
-        if r.query_hint and r.query_hint.lower() not in q_lower:
-            q = f"{q} {r.query_hint}".strip()
+    excludes_t = tuple(dict.fromkeys(excludes))
+    q = _strip_excluded(query, excludes_t)  # (b) remove the contradicting cut first
+    q_lower = q.lower()
+    for hint in dict.fromkeys(hints):
+        if hint.lower() not in q_lower:
+            q = f"{q} {hint}".strip()
             q_lower = q.lower()
-    return ShapedQuery(
-        query=q,
-        exclude_terms=tuple(dict.fromkeys(excludes)),
-        applied=tuple(applied),
-        fit_default=fit_default,
-    )
+    return ShapedQuery(query=q, exclude_terms=excludes_t, applied=tuple(applied), fit_default=fit_default)
 
 
 def violates_exclude(title: str, exclude_terms: tuple[str, ...]) -> bool:
@@ -168,3 +184,26 @@ def violates_exclude(title: str, exclude_terms: tuple[str, ...]) -> bool:
         return False
     low = title.lower()
     return any(re.search(rf"\b{re.escape(term)}\b", low) for term in exclude_terms)
+
+
+def fit_guidance(gender: str) -> str:
+    """A prompt-ready summary of the fit rules for this gender, so the need-generator
+    can be made rule-aware and stop emitting dated cuts at the source (board #88 (a) /
+    #101). Empty string when no rule applies -> the generator prompt is unchanged."""
+    g = (gender or "").strip().lower()
+    seen: set[tuple[str, str | None]] = set()
+    parts: list[str] = []
+    for r in load_rules():
+        if r.gender_scope not in ("unisex", g):
+            continue
+        cats = "/".join(sorted(r.categories))
+        key = (cats, r.fit_default)
+        if key in seen:
+            continue
+        seen.add(key)
+        avoid = ", ".join(r.exclude_terms)
+        if r.fit_default:
+            parts.append(f"{cats} -> default to {r.fit_default}, never {avoid}")
+        elif avoid:
+            parts.append(f"{cats} -> never {avoid}")
+    return "; ".join(parts)
