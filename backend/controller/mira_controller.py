@@ -29,7 +29,7 @@ from controller.handlers.rating_handlers import RatingHandlersMixin
 from controller.handlers.scheduling_handlers import SchedulingHandlersMixin
 from controller.handlers.selection_handlers import SelectionHandlersMixin
 from controller.image_processing import ImageProcessingMixin
-from controller.intent_classifier import classify_intents
+from controller.intent_classifier import classify_chat_type, classify_intents
 
 # 2026-05-27: Fix 2 — combiner severed from the request loop. Import kept so
 # the module stays in the dependency graph for potential future use; ruff
@@ -38,6 +38,7 @@ from controller.intent_classifier import classify_intents
 from controller.response_combiner import combine_responses  # noqa: F401
 from controller.response_rewriter import (
     _SUBSTANTIVE_INTENTS,
+    defuse_premature_closure,
     detect_density_overage,
     rewrite_assertive_conversational,
     scrub_phrase_tics,
@@ -137,6 +138,45 @@ _FASHION_PRIORITY_INTENTS = frozenset(
         "weather_check",
     }
 )
+
+# Pass 5C routing fix — FSM coaching states in which a casual (general_chat /
+# small_talk) turn should be kept in the coaching handler so the injected 5C
+# accessory/camera beat can fire (general_chat caps at 50 tokens / "one sentence"
+# and suppresses it). See the remap in process_user_request.
+_COACHING_STATES = frozenset(
+    {
+        EuraState.COACHING_CLOTHING,
+        EuraState.COACHING_ACCESSORIES,
+        EuraState.COACHING_GROOMING,
+    }
+)
+# Compound greeting/goodbye/thanks signals that classify_chat_type misses (it only
+# matches short exact phrases) — e.g. "thanks, see you later". A turn matching
+# these stays a clean close and is NOT pulled into the coaching handler.
+_CLOSE_THANKS_SIGNALS = (
+    "thank",
+    "appreciate it",
+    "bye",
+    "see you",
+    "see ya",
+    "talk later",
+    "talk soon",
+    "gotta go",
+    "gotta run",
+    "catch you later",
+    "take care",
+    "good night",
+    "goodnight",
+)
+
+
+def _is_clean_close(user_input: str) -> bool:
+    """True when the turn is a greeting/goodbye/thanks — it should keep its clean
+    close and NOT be remapped into the coaching handler by the 5C routing fix."""
+    if classify_chat_type(user_input) in ("greeting", "goodbye", "thanks"):
+        return True
+    low = (user_input or "").lower()
+    return any(sig in low for sig in _CLOSE_THANKS_SIGNALS)
 
 
 def _history_has_substantive_intent(history) -> bool:
@@ -669,6 +709,28 @@ class MiraController(
                             f"reason=fashion_priority"
                         )
 
+                # Pass 5C routing fix — a casual turn (general_chat / small_talk)
+                # while the FSM is already in a coaching state otherwise routes to
+                # _handle_general_chat (max_tokens=50, "one sentence, acknowledge"),
+                # which SUPPRESSES the injected 5C accessory/camera beat even though
+                # it's in the system prompt, and drops the FSM to IDLE below. Remap
+                # to fashion_question → the coaching handler (max_tokens=250, room
+                # for the beat) AND keeps the coaching state (fashion_question is in
+                # INTENT_STATE_MAP, so the transition below won't IDLE). Skip clean
+                # closes (greeting/goodbye/thanks) so "thanks, see you" stays clean.
+                if (
+                    self.fsm
+                    and intents
+                    and intents[0]["intent"] in ("general_chat", "small_talk")
+                    and self.fsm.state in _COACHING_STATES
+                    and not _is_clean_close(user_input)
+                ):
+                    logger.info(
+                        f"[PIPELINE] stage=coaching_route_keep | session={self.state.session_id} | "
+                        f"from={intents[0]['intent']} | to=fashion_question | fsm={self.fsm.state.value}"
+                    )
+                    intents[0]["intent"] = "fashion_question"
+
                 # 2026-05-26: [PIPELINE] Stage 3 — classified intent + latency.
                 # The fast-path vs LLM method is logged inside classify_intents
                 # (stage=intent_classify). This line adds session/user/latency.
@@ -805,6 +867,17 @@ class MiraController(
                 # family / "that's the move", swap "intentional"->"put-together", and
                 # log (never cut) predicate tics. Pure function; never raises.
                 final_response = scrub_phrase_tics(final_response)
+
+                # 3b-iii. Pass 5C.3 — defuse premature closure. Post-gen enforcement
+                # of the 5A.2-tail rule: when Eura says "you're set" before accessories
+                # or a camera look are covered, swap to "that's the base" so the
+                # 5C.1/5C.2 injections can drive the next turn. Gated inside the
+                # function on prior Eura turns + camera state. Pure; never raises.
+                final_response = defuse_premature_closure(
+                    final_response,
+                    [h.get("mira", "") for h in (self.state.conversation_history or [])],
+                    camera_active=self.camera_active,
+                )
 
                 # 3c. A4 density measurement (detection-only). Substantive turns
                 # (knowledge/prescription/probe) ran 63-80w in Round 2 against a ≤40w
@@ -1331,6 +1404,10 @@ class MiraController(
         _prior_substantive_turn = _history_has_substantive_intent(getattr(self.state, "conversation_history", None))
         return {
             "camera_active": self.camera_active,
+            # Pass 5C — full (untruncated) this-session Eura-turn count for the
+            # 5C.1/5C.2 injection depth cap. recent_conversation is windowed to 5
+            # exchanges so it can't measure "6+ turns"; this additive key can.
+            "session_turn_count": len(getattr(self.state, "conversation_history", []) or []),
             "occasion": self.fsm.occasion if self.fsm else None,
             "weather": self.state.context.get("weather"),
             "current_season": self.state.context.get("season", "unknown"),

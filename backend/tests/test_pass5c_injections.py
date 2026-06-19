@@ -1,0 +1,207 @@
+"""Unit tests for Pass 5C — accessory-finish (5C.1) and camera-invite (5C.2)
+per-turn injections in eura_persona.get_system_prompt(), and the premature-closure
+gate (5C.3) in response_rewriter.defuse_premature_closure().
+
+No LLM / no DB — pure prompt assembly + pure string rewrite. Pins the gates,
+injection ordering, depth cap, removal of the old 1B.1/1C.2 tails, and the
+closure-regex anchoring (so "looks good" can't be defused but "you're good" is).
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from controller import eura_persona as ep
+from controller.coaching_keywords import (
+    has_accessory_term,
+    has_camera_invite,
+    has_full_outfit,
+)
+from controller.response_rewriter import defuse_premature_closure
+
+
+def _ctx(turns=3, accessories=False, outfit=True, camera=False, count=2, anchor="classic clean tailored"):
+    """Seed a coaching_context with `turns` Eura lines. The last line carries the
+    outfit (or, if outfit=False, a vague non-outfit line); accessories=True adds a
+    watch so the 5C.1 gate suppresses."""
+    eura = [
+        "Eura: what is the occasion?",
+        "Eura: nice, what do you have?",
+        "Eura: chinos and an oxford with boots, clean.",
+    ]
+    if accessories:
+        eura[-1] = "Eura: chinos, an oxford, boots, and a watch on the wrist."
+    if not outfit:
+        eura[-1] = "Eura: what kind of vibe are you going for?"
+    eura = eura[:turns]
+    recent = "\n".join(f"User: msg{i}\n{line}" for i, line in enumerate(eura))
+    return {
+        "camera_active": camera,
+        "session_turn_count": count,
+        "recent_conversation": recent,
+        "transcript": "ok cool",
+        "taste_identity": {"confidence": 0.85, "synthesized_anchor": anchor},
+        "_primary_intent": "fashion_question",
+        "_prior_substantive_turn": True,
+    }
+
+
+def _prompt(**kw):
+    return ep.get_system_prompt("fashion_question", modality="voice", coaching_context=_ctx(**kw))
+
+
+# --------------------------------------------------------------------------- #
+# Shared keyword scanners
+# --------------------------------------------------------------------------- #
+def test_keyword_scanners():
+    assert has_accessory_term("throw a watch on") and not has_accessory_term("navy chinos and a tee")
+    assert has_full_outfit("oxford shirt, chinos, loafers")
+    assert not has_full_outfit("oxford shirt and chinos")  # no shoe
+    assert has_camera_invite("want to show me how it is sitting?")
+    assert not has_camera_invite("that looks clean on you")
+
+
+def test_detect_lane():
+    assert ep._detect_lane("streetwear, loud graphic") == "streetwear"
+    assert ep._detect_lane("classic / clean tailored") == "classic"
+    assert ep._detect_lane("rugged workwear heavyweight") == "workwear"
+    assert ep._detect_lane("") is None and ep._detect_lane(None) is None
+
+
+# --------------------------------------------------------------------------- #
+# 5C.1 / 5C.2 injection gates + ordering + tail removal
+# --------------------------------------------------------------------------- #
+def test_base_case_both_inject_in_order_and_old_tails_gone():
+    p = _prompt()
+    assert "ACCESSORY BEAT" in p  # 5C.1
+    assert "CAMERA OFFER" in p  # 5C.2
+    # Camera offer before accessory beat before the user turn (accessory marker-adjacent).
+    assert p.find("CAMERA OFFER") < p.find("ACCESSORY BEAT") < p.find("User said:")
+    # The removed 1B.1 / 1C.2 always-on tails must not reappear.
+    assert "DON'T CLOSE AT TOP/BOTTOM/SHOES" not in p
+    assert "CAMERA INVITE — OFFER A LOOK" not in p
+
+
+def test_accessory_copy_is_lane_matched():
+    assert "a watch or bracelet" in _prompt(anchor="classic clean")  # classic
+    assert "a chain or rings" in _prompt(anchor="streetwear loud graphic")  # streetwear
+    assert "whatever's their style" in _prompt(anchor="")  # no lane → default
+
+
+def test_depth_cap_stops_injection_at_six_turns():
+    p = _prompt(count=6)
+    assert "ACCESSORY BEAT" not in p and "CAMERA OFFER" not in p
+
+
+def test_accessory_gate_suppressed_when_already_covered():
+    assert "ACCESSORY BEAT" not in _prompt(accessories=True)
+
+
+def test_camera_gate_suppressed_when_camera_active():
+    assert "CAMERA OFFER" not in _prompt(camera=True)
+
+
+def test_accessory_gate_needs_three_eura_turns():
+    assert "ACCESSORY BEAT" not in _prompt(turns=2)
+
+
+def test_camera_gate_needs_full_outfit():
+    # turns=2 → last line is the outfit line is dropped; only 2 Eura turns, no full outfit yet.
+    assert "CAMERA OFFER" not in _prompt(turns=2, outfit=False)
+
+
+# --------------------------------------------------------------------------- #
+# 5C.3 — premature-closure rewriter
+# --------------------------------------------------------------------------- #
+def test_closure_defused_when_outfit_unfinished():
+    out = defuse_premature_closure("Top, bottom, boots. You're set.", [])
+    assert "that's the base" in out.lower() and "you're set" not in out.lower()
+
+
+def test_closure_regex_anchoring():
+    # bare "good" must NOT trip; "you're good" must.
+    assert defuse_premature_closure("That looks good on you.", []) == "That looks good on you."
+    assert defuse_premature_closure("The layering is good.", []) == "The layering is good."
+    assert "that's the base" in defuse_premature_closure("You're good.", []).lower()
+
+
+def test_closure_left_alone_when_accessory_present():
+    assert defuse_premature_closure("Throw the watch on, you're set.", []) == "Throw the watch on, you're set."
+
+
+def test_closure_left_alone_when_camera_active_or_offered():
+    assert defuse_premature_closure("You're set.", [], camera_active=True) == "You're set."
+    assert defuse_premature_closure("You're set.", ["want to show me how it's sitting?"]) == "You're set."
+
+
+def test_closure_rewriter_never_raises_on_bad_input():
+    assert defuse_premature_closure(None, None) is None
+    assert defuse_premature_closure("", []) == ""
+
+
+def test_closure_locked_in_patterns():
+    # "locked in" / "lock it in" are the same premature-close family.
+    assert "that's the base" in defuse_premature_closure("Top, bottom, boots. You're locked in.", []).lower()
+    assert "that's the base" in defuse_premature_closure("Bet, lock it in.", []).lower()
+    # verb sense with an object is left alone (not a close)
+    assert defuse_premature_closure("I locked in the loafers.", []) == "I locked in the loafers."
+
+
+def test_closure_casing_after_period():
+    # the swap that opens a new sentence is capitalized, not "…boots. that's the base."
+    out = defuse_premature_closure("Top, bottom, boots. You're set.", [])
+    assert "boots. That's the base" in out
+
+
+def test_closure_cuts_send_off_farewells():
+    # Pass 7 closure-attractor fix — send-offs are CUT, not swapped. These are the
+    # exact strings from the Sonnet poke that the old rewriter missed.
+    assert defuse_premature_closure("That's the base, Theo. Have fun tonight.", []) == "That's the base, Theo."
+    out = defuse_premature_closure(
+        "Clean call. Band tee, olive cargos, black Dunks — that's a solid fit. Have fun tonight.", []
+    )
+    assert "have fun" not in out.lower() and out.startswith("Clean call.")
+    # "go ..." send-offs and trailing "— go" also cut
+    assert "go kill it" not in defuse_premature_closure("Looks loud. Go kill it tonight.", []).lower()
+    assert defuse_premature_closure("You're good — go.", []).lower().startswith("that's the base")
+
+
+def test_closure_send_off_left_alone_when_finished():
+    # accessory raised, camera offered, or camera on → the send-off has earned it
+    assert defuse_premature_closure("Throw the watch on, you're set. Have fun tonight.", []) == (
+        "Throw the watch on, you're set. Have fun tonight."
+    )
+    assert (
+        defuse_premature_closure("You're set. Have fun tonight.", ["want to show me how it's sitting?"])
+        == "You're set. Have fun tonight."
+    )
+    assert defuse_premature_closure("You're set. Have fun tonight.", [], camera_active=True) == (
+        "You're set. Have fun tonight."
+    )
+    # a non-closer "Go loud..." must not be mangled
+    assert defuse_premature_closure("Go loud up top — graphic tee.", []) == "Go loud up top — graphic tee."
+
+
+# --------------------------------------------------------------------------- #
+# Pass 5C routing fix — clean-close guard (greeting/goodbye/thanks skip)
+# --------------------------------------------------------------------------- #
+def test_clean_close_guard():
+    from controller.fsm_session import EuraState
+    from controller.mira_controller import _COACHING_STATES, _is_clean_close
+
+    # greeting/goodbye/thanks — keep the clean close, do NOT remap
+    assert _is_clean_close("thanks")
+    assert _is_clean_close("bye")
+    assert _is_clean_close("thanks, see you later")  # compound — classify_chat_type misses it
+    assert _is_clean_close("appreciate it")
+    # coaching continuations — should remap (NOT a clean close)
+    assert not _is_clean_close("ok cool")
+    assert not _is_clean_close("I'll go with the loafers")
+    assert not _is_clean_close("bet, good looks")
+    # the coaching states the remap applies in
+    assert EuraState.COACHING_CLOTHING in _COACHING_STATES
+    assert EuraState.COACHING_ACCESSORIES in _COACHING_STATES
+    assert EuraState.IDLE not in _COACHING_STATES

@@ -77,13 +77,17 @@ PROVIDERS: dict[str, dict[str, Any]] = {
 
 MODEL_ROUTES: dict[str, dict[str, str]] = {
     "intent_classification": {"provider": "openai", "model": "gpt-4o-mini"},
-    # Persona + coaching voice → Claude Haiku 4.5. Switched from Gemini 2.5
-    # Flash on 2026-05-08 after the Phase 1 model comparison harness showed
-    # Haiku unlocks behaviors Flash never managed (S09d honesty, 0% "Okay"
-    # opener, S01 reference-faithful arc) at comparable cached cost.
+    # Pass 7 — model switch Haiku → Sonnet 4.6 (2026-06-19). Pass 7 testing
+    # (7 Final / 7B / 7C / 7D, 60+ multi-turn conversations across 9 models)
+    # showed Sonnet is the only model strong on BOTH voice quality and proactive
+    # instruction-following (the 5C accessory/camera beats) without leaning on the
+    # deterministic post-gen enforcement. Haiku had the voice but not the beats.
+    # The 5C.3 closure rewriter / phrase scrub / 5A injections stay as safety nets
+    # (Sonnet still closed early 12/36 + 3 tics at temp 0.9). Prior history: Gemini
+    # 2.5 Flash → Haiku 4.5 on 2026-05-08, Haiku → Sonnet 4.6 here.
     # Env overrides still supported via MODEL_ROUTE_PERSONA_RESPONSE etc.
-    "persona_response": {"provider": "anthropic", "model": "claude-haiku-4-5-20251001"},
-    "coaching_read": {"provider": "anthropic", "model": "claude-haiku-4-5-20251001"},
+    "persona_response": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
+    "coaching_read": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
     # Scoring/rating/classification tasks stay on OpenAI — validated there,
     # not re-tested on Gemini yet.
     "batch_scoring": {"provider": "openai", "model": "gpt-4o-mini"},

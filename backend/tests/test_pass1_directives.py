@@ -7,8 +7,12 @@ would silently break:
   - GATING: each conditional directive fires only on its signal (and the
     occupation token-list tightening that excludes "meeting the parents").
   - ALWAYS-ON: the unconditional directives land on every coaching turn.
-  - TAIL ORDER: the recency-ordered sequence 1A.2 → 1A.3 → 1A.1 → 1B.1 → 1B.2 →
-    1B.3 → 1C.1 → 1C.2 → brevity (last), which the whole design depends on.
+  - TAIL ORDER: the recency-ordered sequence 1A.2 → 1A.3 → 1A.1 → 1B.2 → 1B.3 →
+    1C.1 → brevity (last), which the whole design depends on.
+
+Pass 5C (2026-06-18) removed the 1B.1 (accessory finish) and 1C.2 (camera invite)
+always-on tails, replacing them with conditional per-turn injections near the user
+turn (see test_pass5c_injections.py). Their assertions were dropped here.
 """
 
 from __future__ import annotations
@@ -21,9 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pytest
 
 from controller.eura_persona import (
-    _ACCESSORY_FINISH,
     _BREVITY_TIGHT,
-    _CAMERA_INVITE,
     _CLOSING_SIGNAL,
     _COLD_DISCOVERY,
     _LAYERING_ADD,
@@ -84,7 +86,7 @@ def _prompt(**overrides):
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize(
     "directive",
-    [_READS_VERB_SUPPRESSION, _ACCESSORY_FINISH, _LAYERING_ADD, _VOICE_CALIBRATION, _CLOSING_SIGNAL],
+    [_READS_VERB_SUPPRESSION, _LAYERING_ADD, _VOICE_CALIBRATION, _CLOSING_SIGNAL],
 )
 def test_always_on_directives_present_even_when_all_gates_off(directive):
     # Default ctx has every conditional gate OFF; always-on directives must still land.
@@ -130,25 +132,8 @@ def test_occupation_calibration_not_triggered_by_meeting_the_parents():
     assert _OCCUPATION_CALIBRATION not in _prompt(known_facts={}, occasion="meeting the parents tonight")
 
 
-# --------------------------------------------------------------------------- #
-# 1C.2 — camera invite gates on NOT camera_active
-# --------------------------------------------------------------------------- #
-def test_camera_invite_present_when_camera_off():
-    assert _CAMERA_INVITE in _prompt(camera_active=False)
-
-
-def test_camera_invite_absent_when_camera_on():
-    assert _CAMERA_INVITE not in _prompt(camera_active=True)
-
-
-def test_camera_invite_phrasing_is_leak_invisible():
-    # The Do-line phrasings must fire the harness camera_invite detector
-    # ("let me see how") while staying out of the production camera_reach log
-    # (which keys on bare "show me"). "show me" appears ONLY in the Don't example.
-    assert "let me see how" in _CAMERA_INVITE
-    # exactly one "show me" occurrence, and it is the hard-push Don't example
-    assert _CAMERA_INVITE.lower().count("show me") == 1
-    assert "Don't: \"You should show me" in _CAMERA_INVITE
+# 1C.2 (camera invite) moved to a conditional injection in Pass 5C — see
+# test_pass5c_injections.py. Its old always-on/gated tail assertions were removed.
 
 
 # --------------------------------------------------------------------------- #
@@ -171,11 +156,9 @@ def test_full_tail_order_is_strictly_ascending():
         _OCCUPATION_CALIBRATION,  # 1A.2
         _READS_VERB_SUPPRESSION,  # 1A.3
         _COLD_DISCOVERY,  # 1A.1
-        _ACCESSORY_FINISH,  # 1B.1
         _LAYERING_ADD,  # 1B.2
         _VOICE_CALIBRATION,  # 1B.3
         _CLOSING_SIGNAL,  # 1C.1
-        _CAMERA_INVITE,  # 1C.2
         _BREVITY_TIGHT,  # last
     ]
     positions = [p.find(block) for block in ordered]

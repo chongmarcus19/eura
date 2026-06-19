@@ -32,6 +32,8 @@ from __future__ import annotations
 import logging
 import re
 
+from controller.coaching_keywords import has_accessory_term, has_camera_invite
+
 logger = logging.getLogger(__name__)
 
 
@@ -245,6 +247,87 @@ def scrub_phrase_tics(response: str) -> str:
         return _phrase_cleanup(response)
     except Exception:
         return response  # a scrub regression must never drop the coaching response
+
+
+# --------------------------------------------------------------------------- #
+# Pass 5C.3 — premature-closure gate (post-gen enforcement of the 5A.2-tail rule  #
+# "never say you're done/set/good before accessories are covered — say that's the #
+# base"). Prompt-level bans don't hold on Haiku (same lesson as scrub_phrase_tics);#
+# this is the deterministic backstop. SWAP (not CUT) → leaves a grammatical close. #
+# Anchored to you're/that's + completion so a bare "good" ("that looks good") can't #
+# trip it. Gated: only rewrites when the close is genuinely premature (no accessory #
+# AND no camera covered, this turn or prior). Reuses scrub's de-overlap + cleanup.  #
+# --------------------------------------------------------------------------- #
+_CLOSURE_SWAP_PATTERNS = [
+    (re.compile(r"\byou'?re\s+(?:all\s+)?(?:done|set|good)\b", re.I), "that's the base"),
+    (re.compile(r"\bthat'?s\s+(?:you\s+)?(?:all\s+)?(?:done|set|sorted)\b", re.I), "that's the base"),
+    # "locked in" / "lock it in" — same premature-close family (leaked on Dev T3/T4,
+    # Theo T1). Anchored so the verb sense ("I locked in the loafers") is left alone.
+    (re.compile(r"\b(?:you'?re|we'?re|that'?s|it'?s)\s+locked in\b", re.I), "that's the base"),
+    (re.compile(r"\block it in\b", re.I), "that's the base"),
+]
+# Pass 7 (closure-attractor fix) — SEND-OFF farewells. These signal the conversation
+# is over ("Have fun tonight", "go kill it"). Unlike the completion-CLAIMS above they
+# can't swap to "that's the base" (would double up when the model already said it), so
+# they're CUT entirely — excising "Have fun tonight." off "That's the base, Theo. Have
+# fun tonight." leaves a clean turn so the next-turn 5C injection can drive accessories.
+_CLOSURE_CUT_PATTERNS = [
+    re.compile(
+        r"\bgo (?:have (?:fun|a (?:good|great) (?:one|night|time))|kill it|get it"
+        r"|enjoy yourself|crush it|make some noise)\b[^.!?\n]*[.!?]?",
+        re.I,
+    ),
+    re.compile(r"\bhave (?:fun|a (?:good|great|sick) (?:one|night|time))\b[^.!?\n]*[.!?]?", re.I),
+    re.compile(r"[\s,—-]+go\b\.?(?=\s*$)", re.I),  # trailing "— go." / ", go"
+]
+
+
+def defuse_premature_closure(response: str, prior_eura_turns=None, *, camera_active: bool = False) -> str:
+    """Defuse premature closes when the outfit isn't actually finished — no accessories
+    raised and no camera look covered, neither in `prior_eura_turns` nor this `response`.
+    Completion-claims ("you're set") SWAP to "that's the base"; send-off farewells ("Have
+    fun tonight", "go kill it") are CUT. Closing right after an accessory line, or with the
+    camera on, is legitimate and left alone. Pure; never raises (must not drop the response)."""
+    if not response or not isinstance(response, str):
+        return response
+    try:
+        prior = " ".join(prior_eura_turns or [])
+        accessories_covered = has_accessory_term(prior) or has_accessory_term(response)
+        camera_covered = camera_active or has_camera_invite(prior) or has_camera_invite(response)
+        if accessories_covered or camera_covered:
+            return response  # the close has earned it
+
+        cands: list[tuple[int, int, str]] = []
+        for pat, repl in _CLOSURE_SWAP_PATTERNS:
+            for m in pat.finditer(response):
+                cands.append((m.start(), m.end(), repl))
+        for pat in _CLOSURE_CUT_PATTERNS:
+            for m in pat.finditer(response):
+                cands.append((m.start(), m.end(), ""))
+        if not cands:
+            return response
+
+        cands.sort(key=lambda c: (c[0], -(c[1] - c[0])))
+        kept: list[tuple[int, int, str]] = []
+        last_end = -1
+        for start, end, repl in cands:
+            if start < last_end:
+                continue
+            kept.append((start, end, repl))
+            last_end = end
+        if kept:
+            logger.info("[CLOSURE_DEFUSE] defused %d premature-close span(s)", len(kept))
+        for start, end, repl in reversed(kept):
+            # Capitalize a non-empty swap when it opens the text or a sentence, so a
+            # mid-sentence "…boots. that's the base." reads "…boots. That's the base."
+            # (mirrors rewrite_assertive_conversational's casing handling). CUTs (repl="")
+            # skip this.
+            if repl and (start == 0 or (start >= 2 and response[start - 2 : start] in (". ", "! ", "? "))):
+                repl = repl[0].upper() + repl[1:]
+            response = response[:start] + repl + response[end:]
+        return _phrase_cleanup(response)
+    except Exception:
+        return response
 
 
 # --------------------------------------------------------------------------- #

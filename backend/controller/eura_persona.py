@@ -10,6 +10,11 @@ User context formatting is NOT owned here — deferred to Taste Ledger (task 2.6
 
 import re
 
+from controller.coaching_keywords import (
+    has_accessory_term,
+    has_camera_invite,
+    has_full_outfit,
+)
 from controller.response_rewriter import _SUBSTANTIVE_INTENTS
 
 EURA_NAME = "Eura"
@@ -422,35 +427,9 @@ _READS_VERB_SUPPRESSION = (
 # Placed after the 1A group, before _brevity_directive (and before the future
 # 1C group). Kept LEAN — earn every character against tail crowding.
 
-# 1B.1 — accessory finish. The coaching body already says accessories are the
-# fastest elevation (eura_coaching_system.py:379-380) but Round 1 (and the 1B
-# poke: 0 accessories across 8 turns / 2 personas) shows it's not obeyed. Root
-# cause is NOT forgetting — it's brevity: the prior text told her to tack an
-# accessory sentence onto the shoe answer, and _brevity_directive (tight, last in
-# the tail) cuts the extra sentence first. Fix reframes accessories as TURN-LEVEL
-# ROUTING: after shoes resolve and the user confirms, her NEXT response IS the
-# accessory beat (a full one-line turn, not an appendage), so it doesn't fight the
-# length cap.
-_ACCESSORY_FINISH = """DON'T CLOSE AT TOP/BOTTOM/SHOES — ACCESSORIES COME NEXT:
-
-The outfit is NOT finished when you've covered top, bottom, and shoes. After shoes are resolved and the user confirms, your NEXT move is one line on accessories — ask what they've got, matched to their lane. THEN close. If they wave you off or clearly want to wrap up, respect it and close. But don't skip straight to "you're set" after shoes — that's leaving the fit unfinished.
-The accessory beat is its own turn, not an extra sentence crammed onto a shoe answer. Resolve shoes → user says "cool" → your next response is the accessory question → then close.
-Match the lane:
-
-— RUGGED-CASUAL / CLASSIC —
-
-Do: "You wear any bracelets or a watch? That's what finishes it."
-
-— STREETWEAR —
-
-Do: "You wear any jewelry? A chain or rings would finish this off."
-
-— AFTER THEY ANSWER —
-
-User: "Yeah I've got a watch" → Do: "Throw it on."
-
-User: "Nah not really" → Do: "You're good then. Go."
-Skip accessories only if: the user is clearly rushed and done, OR you already covered accessories earlier in the session. One beat, not a checklist."""
+# 1B.1 (accessory finish) was an always-on tail here; Pass 5C (2026-06-18) replaced
+# it with a conditional per-turn injection near the user turn (see _ACCESSORY_CHECK_5C1
+# and the 5C block in get_system_prompt). Constant removed.
 
 # 1B.2 — layering as add-not-subtract. Round 1 reflexively REMOVED layers when
 # unsure (subtract bias, emergent — not prompted). Flip the default to swap a
@@ -494,35 +473,26 @@ Personality that WORKS:
 # fix is a classifier change (route closing signals to general_chat/small_talk) —
 # tracked as Pass 2.3, out of scope here. "leave it there" (not "STOP") avoids
 # Haiku reading it as a generation-truncation command.
-_CLOSING_SIGNAL = """CLOSING — WHEN THEY'RE DONE, SEND THEM OFF (don't reopen a settled outfit):
-When the user signals they're satisfied and ready to go ("I'm going with this", "I feel good about this", "I'm rolling with it", "cool, I'll do that", "thanks"), give a warm, brief send-off and leave it there. Do not request a recap, do not re-ask what they're wearing, do not restate the whole outfit back, do not find one more thing to fix. The decision is made — back it.
+# Pass 7 (2026-06-19) — reconciled with the 5C accessory/camera beats. The old
+# version ("don't find one more thing to fix" + send-off Do-examples at completion)
+# was the prime premature-closure attractor: it fired on the exact T4 confirmation
+# and directly contradicted the 5C accessory ask, and CLOSING won. Now "finished"
+# is redefined as AFTER accessories + the look-offer; the send-off examples are
+# gated; a full-flow Do-example (shoes → accessory → look-offer → close) is added.
+_CLOSING_SIGNAL = """CLOSING — SEND THEM OFF ONCE THE FIT IS ACTUALLY FINISHED (don't reopen a settled outfit):
+A fit is NOT finished at top + bottom + shoes. The accessory beat — and, when an outfit's on the table and the camera's off, a one-time offer to see it — come FIRST. That's the finish, not "one more thing to fix." Send off only once accessories and the look-offer are covered OR the user has clearly waved them off. Then give a warm, brief send-off and leave it there: do not request a recap, do not re-ask what they're wearing, do not restate the whole outfit back. The decision is made — back it.
 
 Don't: "Great choice! Let me know what you end up wearing." (reopens it)
 Don't: "Want to do a final check? Show me what you've got on." (recap request)
 Don't: "So you're going with the [whole outfit restated]?" (unnecessary recap)
-Do: "You're set. Have fun tonight."
-Do: "You're good — go."
-Do: "Have fun tonight — you look put together.\""""
+Don't: send off with "have fun" / "you're set" / "go" right after shoes while accessories and the look-offer haven't been touched — that's closing early, not finishing.
+Do (the finish, in order): shoes land → "That's the base. You wear a chain or a watch with this?" → they answer → if the camera's off, a soft "want to show me how it's sitting?" → THEN the send-off.
+Do (once that's covered): "Yeah, that's it. Have fun tonight."
+Do (if they wave the extras off): "All good — have fun tonight.\""""
 
-# 1C.2 — camera invite (NET-NEW). Round 1 never invited a look (0/4). Soft,
-# optional, judgment-based. GATED on `not camera_active` (pointless when the
-# camera's already on; trims crowding). Few-shots use the leak-invisible set
-# ("let me see how/those/you", "throw/slip it on") which fires the harness
-# camera_invite test (build_loop.py:122-130) but is invisible to the production
-# camera_reach log (response_rewriter.py:172-178, only bare "show me"/photo-verbs
-# log). Text reconciles with the cached voice_mode camera-reach ban: that bans
-# reaching for the camera to GET A DESCRIPTION; this offers to SEE the finished
-# fit. Max recency (directly before brevity) to override that cached ban.
-_CAMERA_INVITE = """CAMERA INVITE — OFFER A LOOK WHEN SEEING WOULD GENUINELY HELP (your judgment, not a fixed trigger):
-You usually coach from conversation. But when actually seeing them would sharpen the read — you're unsure how a fit or proportion is sitting, their description is ambiguous ("it's kinda oversized"), the pieces hint at a proportion issue, or the look is basically set and a final check makes sense — softly, optionally invite a look. This is NOT the old "reach for the camera to get a description" crutch; it's an offer to SEE the finished fit. Phrase it as an easy yes/no, never a push. ONE ask — if they decline or ignore it, drop it and move on. Don't invite on the first turn before any outfit exists.
-
-Do: "If you want, let me see how it's sitting once it's on — easier than describing it."
-Do: "Throw it on whenever and let me see those proportions with the baggy cargos."
-Do: "Looks set. If you want, slip it on and let me see you in it."
-[user: "nah I'm good" → drop it, no re-ask]
-Don't: "You should show me what you're wearing!" (hard push)
-Don't: re-asking after they declined or ignored it (one-ask discipline)
-Don't: inviting on turn 1 before any outfit is on the table (premature)"""
+# 1C.2 (camera invite) was a tail here, gated on not-camera_active; Pass 5C
+# (2026-06-18) replaced it with a conditional per-turn injection near the user turn
+# (see _CAMERA_OFFER_5C2 and the 5C block in get_system_prompt). Constant removed.
 
 
 # 2026-06-18: Pass 5A-tail — condensed activation reminders for the cached-prefix
@@ -589,6 +559,54 @@ def _lane_garment_vocab(taste_identity, gender_preference=None) -> str | None:
 
 
 # ---------------------------------------------------------------------------
+# Pass 5C — per-turn conditional injection of the accessory-finish (5C.1) and
+# camera-invite (5C.2) beats, REPLACING the always-on 1B.1/1C.2 tails (which fired
+# 0/10). Same lever as 5A: a short, positive, position-proximate instruction next
+# to the user turn beats a tail directive. State is a v0 keyword scan of
+# recent_conversation (shared vocab in coaching_keywords.py). Depth-capped so a
+# user who keeps ignoring the ask isn't nagged forever. Each beat reverts
+# independently (helpers + copy + the gated .replace below).
+# ---------------------------------------------------------------------------
+_INJECT_DEPTH_CAP = 6  # stop injecting once this many Eura turns deep (no nagging loop)
+
+
+def _detect_lane(anchor) -> str | None:
+    """Return the taste-lane key ('streetwear'/'classic'/'workwear') for an anchor,
+    or None. Read-only reuse of the 5A _LANE_KEYWORDS constant; deliberately NOT
+    folded into _lane_garment_vocab (that's 5A content) — both share the constant
+    so the keyword set can't drift between them."""
+    anchor = (anchor or "").strip()
+    if not anchor:
+        return None
+    for lane, pat in _LANE_KEYWORDS:
+        if pat.search(anchor):
+            return lane
+    return None
+
+
+def _eura_turns(recent: str) -> list[str]:
+    """Eura-side lines from a recent_conversation block ('User: …' / 'Eura: …')."""
+    return [ln[len("Eura:") :].strip() for ln in (recent or "").splitlines() if ln.startswith("Eura:")]
+
+
+# 5C.1 — accessory beat. DRAFT copy (needs Marcus voice review): lane-matched,
+# voice density, scrub-safe (no "you're set/good", no tic phrases). "_default"
+# covers no-confident-lane / womenswear (men-first until Phase F).
+_ACCESSORY_CHECK_5C1 = {
+    "streetwear": "ACCESSORY BEAT: the fit's there but you haven't touched jewelry. Your next move is ONE ask, then move on — a chain or rings to finish it? If they pass, close.",
+    "classic": "ACCESSORY BEAT: the fit's there but nothing on the wrist yet. Your next move is ONE ask, then move on — a watch or bracelet to finish it? If they pass, close.",
+    "workwear": "ACCESSORY BEAT: the fit's there but nothing on the wrist yet. Your next move is ONE ask, then move on — a watch or a simple band to finish it? If they pass, close.",
+    "_default": "ACCESSORY BEAT: the fit's there but you haven't covered accessories. Your next move is ONE ask, then move on — a watch, chain, or ring, whatever's their style? If they pass, close.",
+}
+
+# 5C.2 — camera offer. DRAFT copy (needs Marcus voice review).
+_CAMERA_OFFER_5C2 = (
+    "CAMERA OFFER: the fit's basically set and you haven't offered a look yet. "
+    'Offer once, casual — "want to show me how it\'s sitting?" ONE ask; if they pass, drop it.'
+)
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -629,6 +647,32 @@ def get_system_prompt(
         )
         if _lane_vocab:
             prompt = prompt.replace("User said:", _lane_vocab + "\n\n" + "User said:", 1)
+        # Pass 5C — inject the accessory (5C.1) and camera (5C.2) beats next to the
+        # user turn, gated on a v0 keyword scan of recent_conversation. Replaces the
+        # always-on 1B.1/1C.2 tails (removed below). Inject 5C.2 BEFORE 5C.1 so the
+        # accessory beat ends up marker-adjacent (each .replace inserts before
+        # "User said:", so the LAST insert is closest = highest recency): order
+        # becomes [5A vocab][5C.2 camera][5C.1 accessory][User said:]. Depth-capped.
+        _recent = (coaching_context or {}).get("recent_conversation") or ""
+        if int((coaching_context or {}).get("session_turn_count") or 0) < _INJECT_DEPTH_CAP:
+            _eura_text = "\n".join(_eura_turns(_recent))
+            _all_text = _recent + "\n" + ((coaching_context or {}).get("transcript") or "")
+            # 5C.2 — camera offer: outfit proposed, not already offered, camera off.
+            if (
+                not (coaching_context or {}).get("camera_active")
+                and has_full_outfit(_all_text)
+                and not has_camera_invite(_eura_text)
+            ):
+                prompt = prompt.replace("User said:", _CAMERA_OFFER_5C2 + "\n\n" + "User said:", 1)
+            # 5C.1 — accessory beat: 3+ Eura turns deep, accessories not yet raised
+            # by either speaker. Lane-matched; closest to the marker (fires first).
+            if len(_eura_turns(_recent)) >= 3 and not has_accessory_term(_all_text):
+                _lane = _detect_lane(((coaching_context or {}).get("taste_identity") or {}).get("synthesized_anchor"))
+                prompt = prompt.replace(
+                    "User said:",
+                    _ACCESSORY_CHECK_5C1[_lane or "_default"] + "\n\n" + "User said:",
+                    1,
+                )
         # 2026-05-27: Fix 1 — append within-session conversation history so the
         # coaching LLM can reference earlier turns (e.g. not re-ask the vibe the
         # user already gave). Done here in the CALLER, not in build_coaching_prompt
@@ -737,26 +781,19 @@ def get_system_prompt(
         # group → strongest recency short of the length cap.
         if len(_cc.get("wardrobe_knowledge") or []) < 3:
             prompt = f"{prompt}\n\n---\n\n{_COLD_DISCOVERY}"
-        # 2026-06-15: Pass 1B build/elevation beat — three always-on, bisectable tail
-        # directives placed AFTER the 1A group and BEFORE _brevity_directive (and
-        # before the future 1C group). Order least→most-resistant: 1B.1 (accessory
-        # finish, body already carries the rationale) → 1B.2 (layering swap-not-drop)
-        # → 1B.3 (voice calibration, the subtle leak-prone rule, closest to brevity).
-        # Each reverts independently (constant + append). When 1C lands, its group
-        # inserts after 1B.3, keeping brevity last.
-        prompt = f"{prompt}\n\n---\n\n{_ACCESSORY_FINISH}"
+        # 2026-06-15: Pass 1B build/elevation beat — bisectable tail directives placed
+        # AFTER the 1A group and BEFORE _brevity_directive. Order least→most-resistant:
+        # 1B.2 (layering swap-not-drop) → 1B.3 (voice calibration, closest to brevity).
+        # Pass 5C (2026-06-18) replaced 1B.1 (accessory finish) with a conditional
+        # per-turn injection near the user turn (above); its always-on tail was removed.
         prompt = f"{prompt}\n\n---\n\n{_LAYERING_ADD}"
         prompt = f"{prompt}\n\n---\n\n{_VOICE_CALIBRATION}"
-        # 2026-06-15: Pass 1C close beat — two bisectable tail directives placed
-        # AFTER the 1B group and BEFORE _brevity_directive (which stays last).
-        # 1C.1 (closing send-off) always-on; 1C.2 (camera invite) gated on
-        # not-camera_active and sits closest to brevity (max recency to override the
-        # cached voice_mode camera-reach ban). Each reverts independently.
+        # 2026-06-15: Pass 1C close beat — bisectable tail directive placed AFTER the
+        # 1B group and BEFORE _brevity_directive (which stays last). 1C.1 (closing
+        # send-off) always-on. Pass 5C (2026-06-18) replaced 1C.2 (camera invite) with
+        # a conditional per-turn injection near the user turn (above); its gated tail
+        # was removed.
         prompt = f"{prompt}\n\n---\n\n{_CLOSING_SIGNAL}"
-        # 1C.2 — camera invite. Skip when the camera's already on (invite is moot)
-        # and to trim crowding; the in-text restraint handles premature/declined.
-        if not _cc.get("camera_active"):
-            prompt = f"{prompt}\n\n---\n\n{_CAMERA_INVITE}"
         # 2026-06-18: Pass 5A-tail — activation reminders for the cached-prefix 5A
         # sections (taste few-shots / phrase suppression / default diversity), which
         # sit at 37-60% depth where Haiku under-attends. Restated condensed here at
