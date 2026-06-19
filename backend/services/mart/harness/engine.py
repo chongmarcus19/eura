@@ -124,12 +124,27 @@ class EngineConfig:
 # Named configs the MCP / runner can select by string. raw_serpapi is the Phase 1
 # baseline and stays the default. brand_gate is the W1.1 selection ranker (vouched
 # intent only; open intent bypasses to identical raw behavior). brand_gate_filtered
-# adds the post-fetch constraint pass (W1.1b) so the A/B can isolate its lift.
-# rerank/affiliate_wrap remain Phase 3 and guarded.
+# is the SHIP config: gate + post-fetch constraint pass (W1.1b) + gender construction
+# + knowledge-layer fit rules (board #103). rerank/affiliate_wrap remain Phase 3 and
+# guarded.
 ENGINE_CONFIGS: dict[str, EngineConfig] = {
     "raw_serpapi": EngineConfig(name="raw_serpapi"),
     "brand_gate": EngineConfig(name="brand_gate", brand_gate=True),
-    "brand_gate_filtered": EngineConfig(name="brand_gate_filtered", brand_gate=True, constraint_filter=True),
+    # SHIP config (board #103): brand gate + per-product constraint filter + knowledge-
+    # layer fit rules (shape the query toward the entry's fit_default + drop results
+    # hitting its exclude_terms). knowledge_rules ALSO makes need-generation rule-aware
+    # (mart_mcp _run_feed reads it off the resolved config), so the whole pipeline —
+    # generation AND search — flips on one flag.
+    "brand_gate_filtered": EngineConfig(
+        name="brand_gate_filtered", brand_gate=True, constraint_filter=True, knowledge_rules=True
+    ),
+    # Rollback / debug baseline (board #103): the pre-rules ship config (gate + filter,
+    # NO knowledge_rules). Roll the fit rules back by pointing at this; it also stays the
+    # frozen gate-vs-raw baseline whose recorded fixtures predate query-shaping, so the
+    # locked +0.083/+0.075 stays measurable without a billable re-record.
+    "brand_gate_filtered_norules": EngineConfig(
+        name="brand_gate_filtered_norules", brand_gate=True, constraint_filter=True
+    ),
     # W1.1d — brand_gate_filtered + brand-match: enforce the steered brands, and when
     # too few come back (thin cell) fall back to an honest open-web requery.
     "brand_gate_matched": EngineConfig(
@@ -139,12 +154,6 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
     # in-budget items at the source (live prices), targeting the knitwear regression.
     "brand_gate_budget": EngineConfig(
         name="brand_gate_budget", brand_gate=True, constraint_filter=True, budget_cap=True
-    ),
-    # board #88 — brand_gate_filtered + knowledge-layer fit rules: shape the query toward
-    # the entry's fit_default + drop results hitting its exclude_terms. Separate config so
-    # compare_engines(brand_gate_filtered, brand_gate_filtered_rules) isolates the lift.
-    "brand_gate_filtered_rules": EngineConfig(
-        name="brand_gate_filtered_rules", brand_gate=True, constraint_filter=True, knowledge_rules=True
     ),
 }
 
