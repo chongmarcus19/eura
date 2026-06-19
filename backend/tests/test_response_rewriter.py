@@ -333,6 +333,47 @@ class TestPhraseScrub:
         # the real outfit content survives the cut
         assert "Olive knit" in out
 
+    def test_cuts_pronoun_subject_is_the_move_variants(self):
+        # Pass 10.1 — widened beyond "that's the move" to the full pronoun-subject
+        # set + verb forms. All pronoun subjects are throwaway → clean cut.
+        for text in (
+            "It's the move with those jeans.",
+            "This is the move for tonight.",
+            "Those are the move with that jacket.",
+            "They're the move, honestly.",
+        ):
+            out = scrub_phrase_tics(text)
+            assert "the move" not in out.lower(), out
+            assert not out.endswith(" .") and " ," not in out, f"punctuation not repaired: {out!r}"
+
+    def test_noun_subject_is_the_move_is_detected_not_cut(self):
+        # Pass 10.1 — a real noun subject carries meaning; cutting the predicate
+        # orphans it, so noun-subject "X is the move" is DETECT-logged, NOT excised.
+        for text in ("The henley is the move tonight.", "Those boots are the move."):
+            out = scrub_phrase_tics(text)
+            assert out == text, f"noun-subject must be left intact: {out!r}"
+
+    def test_noun_subject_is_the_move_logs_detect(self, caplog):
+        # The detect path must actually fire on the noun-subject variant.
+        import logging
+
+        with caplog.at_level(logging.WARNING):
+            scrub_phrase_tics("The henley is the move tonight.")
+        assert "PHRASE_TIC_DETECT" in caplog.text
+
+    def test_is_the_move_negatives_untouched(self):
+        # The "(the|your) move" anchor must not trip on unrelated uses of "move".
+        for text in ("Make a move on that jacket.", "Move on to the shoes.", "Move the belt up a notch."):
+            assert scrub_phrase_tics(text) == text, text
+
+    def test_cuts_overdressed_family(self):
+        # Pass 10.1 — "without overdressing" / "not overdressed" cut unconditionally.
+        for text in ("Sharp without overdressing.", "You look put-together, not overdressed."):
+            out = scrub_phrase_tics(text)
+            low = out.lower()
+            assert "overdress" not in low, out
+            assert not out.endswith(" .") and " ," not in out, f"punctuation not repaired: {out!r}"
+
     def test_predicate_tics_are_detect_only_not_mutated(self):
         # "grounds it" / "does the work" are the sentence's verb — cutting mangles,
         # so they're logged, never excised. Text must come back unchanged.
