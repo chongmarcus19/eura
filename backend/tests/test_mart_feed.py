@@ -305,3 +305,62 @@ def test_personas_are_the_buildloop_roster_with_cold_warm_tiers():
     assert "logos" in cold["rejections"]  # rejections carried from the roster
     assert len(cold["owns"]) <= 3 < len(warm["owns"])  # cold is the stripped week-1 closet
     assert set(cold["owns"]).issubset(set(warm["owns"]))  # cold is a subset of warm
+
+
+def test_build_feed_records_per_need_diagnostics():
+    """build_feed surfaces the gate's budget trace per Need (board #107): the resolved
+    ceiling + source, the brand OR-bias, the brands knocked out by the ceiling (ranked
+    by taste fit), and the floors. A vouched tee on the $45 cold-start band is the
+    canonical case — the right rugged brands get eliminated by a few dollars."""
+    tee = ProductSpec(
+        spec_id="n_tees",
+        query="mens long-sleeve tee",
+        intent="vouched",  # vouched -> the gate steers + computes the budget trace
+        category="tees",
+        user_context={"taste_identity": "rugged-casual menswear, muted earthy tones", "gender": "men"},
+    )
+    search = _keyed_search({"mens long-sleeve tee": [_raw("t1", "Nautica Tee", price="$17.00")]})
+    res = asyncio.run(build_feed([tee], "brand_gate_filtered", search_fn=search, with_taste=False))
+    pn = res["per_need"][0]
+
+    assert pn["ceiling"] == 45.0  # the cold-start tees band
+    assert pn["ceiling_source"] == "cold_start_band"
+    assert pn["selected_brands"]  # the OR-bias the gate applied
+    elim = pn["eliminated_by_ceiling"]
+    assert elim and all(e["price_min"] > 45 for e in elim)  # only over-ceiling brands
+    fits = [e.get("fit", 0.0) for e in elim]
+    assert fits == sorted(fits, reverse=True)  # ranked by taste fit (most-wanted first)
+    assert isinstance(pn["floors"], dict)
+
+
+def test_report_diag_round_trips_through_view_report_parse():
+    """The 'why these brands' block renders in the HTML and parses back out, scoped so it
+    doesn't contaminate the queries list (and vice versa)."""
+    from mart_mcp.server import _feed_report_html, _parse_report
+
+    result = {
+        "who": {"name": "Marcus", "tier": "cold"},
+        "profile": {"taste_identity": "rugged", "owns": [], "preferences": [], "rejections": []},
+        "judge": {"score_10": 7, "reasoning": "ok"},
+        "size": 1,
+        "queries": [{"category": "tees", "query": "mens tee", "brands": ["dickies", "nautica"]}],
+        "per_need": [
+            {
+                "category": "tees",
+                "ceiling": 45.0,
+                "ceiling_source": "cold_start_band",
+                "selected_brands": [{"brand": "dickies"}, {"brand": "nautica"}],
+                "eliminated_by_ceiling": [{"brand": "flint_and_tinder", "price_min": 50, "fit": 1.2}],
+                "floors": {"legitimacy_filter": 2},
+            }
+        ],
+        "feed": [{"origin": "gap", "title": "Tee", "brand": "Nautica", "price": "$17", "url": "#", "image_b64": ""}],
+    }
+    html = _feed_report_html([result])
+    assert "Why these brands" in html
+    parsed = _parse_report(html)[0]
+    assert len(parsed["queries"]) == 1  # queries list is NOT polluted by the diag <li>
+    assert len(parsed["diag"]) == 1
+    assert "ceiling $45 (cold_start_band)" in parsed["diag"][0]
+    assert "flint_and_tinder $50" in parsed["diag"][0]  # the on-taste casualty is shown
+    assert "legitimacy -2" in parsed["diag"][0]

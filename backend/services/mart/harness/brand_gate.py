@@ -236,19 +236,30 @@ def resolve_budget_ceiling(spec: Any, learned_spend: float | None = None, *, gra
     user's owned brands (when a graph is given) -> authored cold-start band
     (mid-range default). Returns None only when the category is unknown and nothing
     was given. Taste never enters here (taste != budget)."""
+    return resolve_budget_ceiling_with_source(spec, learned_spend, graph=graph)[0]
+
+
+def resolve_budget_ceiling_with_source(
+    spec: Any, learned_spend: float | None = None, *, graph: Any = None
+) -> tuple[float | None, str]:
+    """Same resolution as `resolve_budget_ceiling`, but also returns WHICH rung of the
+    order produced the ceiling ('explicit' | 'learned_spend' | 'owned_brands' |
+    'cold_start_band' | 'none') — diagnostics only, so the report can show a human WHY a
+    given Need was capped where it was (board #107)."""
     explicit = (spec.constraints or {}).get("budget_max")
     if explicit is not None:
         try:
-            return float(explicit)
+            return float(explicit), "explicit"
         except (TypeError, ValueError):
             pass
     if learned_spend is not None:
-        return float(learned_spend)
+        return float(learned_spend), "learned_spend"
     if graph is not None:
         inferred = infer_spend_from_owned(spec, graph, _CATEGORY_TO_GRAPH.get(spec.category))
         if inferred is not None:
-            return inferred
-    return _CATEGORY_PRICE_BAND.get(spec.category)
+            return inferred, "owned_brands"
+    band = _CATEGORY_PRICE_BAND.get(spec.category)
+    return band, ("cold_start_band" if band is not None else "none")
 
 
 def select_brands(
@@ -263,7 +274,7 @@ def select_brands(
     Empty list => no graph coverage for this category (caller should requery)."""
     graph_cat = _CATEGORY_TO_GRAPH.get(spec.category)
     # Pass the graph so the ceiling can fall back to spend inferred from owned brands.
-    ceiling = resolve_budget_ceiling(spec, learned_spend, graph=graph)
+    ceiling, ceiling_source = resolve_budget_ceiling_with_source(spec, learned_spend, graph=graph)
     taste = _parse_taste((spec.user_context or {}).get("taste_identity", ""))
     idf = _idf_weights(graph)
 
@@ -271,9 +282,13 @@ def select_brands(
         "category": spec.category,
         "graph_category": graph_cat,
         "budget_ceiling": ceiling,
+        "ceiling_source": ceiling_source,
         "taste_tags": sorted(taste),
         "n_category_candidates": 0,
         "selected": [],
+        # Category-fit brands knocked out by the ceiling — the line that makes a too-low
+        # cold-start band obvious (e.g. taylor_stitch $50 > $45 tee ceiling). Diagnostics.
+        "eliminated_by_ceiling": [],
     }
     if graph_cat is None:
         debug["reason"] = f"no graph-category mapping for {spec.category!r}"
@@ -290,17 +305,25 @@ def select_brands(
             continue
         if graph_cat in canonical_categories(rec.get("skip_categories")):
             continue
-        price_min = rec.get("price_min")
-        if ceiling is not None and isinstance(price_min, (int, float)) and price_min > ceiling:
-            continue  # entry price already over the ceiling -> unreachable
         dirs = _lower_set(rec.get("taste_directions"))
         # IDF-weighted taste overlap — a distinctive match outweighs casual-default.
         fit = sum(idf.get(t, 0.0) for t in (dirs & taste))
+        price_min = rec.get("price_min")
+        if ceiling is not None and isinstance(price_min, (int, float)) and price_min > ceiling:
+            # Record the taste fit too, so the diagnostic can rank casualties by how
+            # much we WANTED them (an on-taste brand lost to the ceiling is the signal).
+            debug["eliminated_by_ceiling"].append(
+                {"brand": rec.get("brand"), "price_min": price_min, "fit": round(fit, 3)}
+            )
+            continue  # entry price already over the ceiling -> unreachable
         # Tie-break by the brand's own distinctiveness (sum of its tag IDFs), so a
         # more opinionated brand wins over a generic one at equal taste fit.
         distinct = sum(idf.get(t, 0.0) for t in dirs)
         scored.append((fit, distinct, rec))
 
+    # Rank the ceiling casualties by taste fit so the diagnostic shows the brands we
+    # most WANTED first (e.g. flint_and_tinder before a random over-budget label).
+    debug["eliminated_by_ceiling"].sort(key=lambda e: e.get("fit", 0.0), reverse=True)
     debug["n_category_candidates"] = len(scored)
     if not scored:
         debug["reason"] = f"no graph brand lists {graph_cat!r} in best_categories"

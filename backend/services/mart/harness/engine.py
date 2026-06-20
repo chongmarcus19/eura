@@ -460,7 +460,14 @@ def run_spec_through_engine(
         counters.setdefault("queries", []).append({"query": q_sent, "brands": list(brands) if brands else None})
 
     products = [Product.from_raw(r) for r in raw if isinstance(r, dict)]
+    _g_before = len(products)
     products = _apply_gender_filter(products, gender)
+    if counters is not None and gender:
+        counters["gender_filter"] = {
+            "before": _g_before,
+            "after": len(products),
+            "dropped": _g_before - len(products),
+        }
 
     # Vouched-empty -> open fallback: when the gate STEERED to specific brands but the
     # (often narrow) query ∩ those brands came back EMPTY, requery the open web with the
