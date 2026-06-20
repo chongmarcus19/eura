@@ -102,6 +102,12 @@ MODEL_ROUTES: dict[str, dict[str, str]] = {
     # (Pass 5C/7), where gpt-4o-mini / Haiku hit a ceiling. Anthropic SDK path, not
     # OpenAI-compatible (knowledge_intake calls AsyncAnthropic directly).
     "knowledge_rule_sourcing": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
+    # Brand intake (propose/enrich/judge). FRONTIER tier — same reasoning as
+    # knowledge_rule_sourcing: vetting a brand for the curated moat is structured
+    # stylist judgment, above the gpt-4o-mini ceiling. SEPARATE route from
+    # research_extraction so upgrading brand intake does NOT silently move the mart
+    # need_generator, which still shares research_extraction.
+    "brand_intake_research": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
     # Memory tasks — structured JSON, OpenAI is reliable, no reason to switch.
     "memory_extraction": {"provider": "openai", "model": "gpt-4o-mini"},  # conversational entries
     "memory_distillation": {"provider": "openai", "model": "gpt-4o-mini"},  # post-session summary
