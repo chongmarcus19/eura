@@ -42,7 +42,7 @@ Completer = Callable[[str], Awaitable[str]]
 # A sync searcher: brand name -> Tavily-shaped result dict. Default uses Tavily.
 Searcher = Callable[[str], dict]
 
-_RESEARCH_TASK = "research_extraction"  # gpt-4o-mini via model_router
+_RESEARCH_TASK = "brand_intake_research"  # claude-sonnet-4-6 via model_router (frontier; #103.4)
 
 # Honest preface for value / fast-fashion brands — "advise once, then concede".
 # Surfaced by the judgment; the coaching/Mart layer decides WHEN to show it (only
@@ -74,18 +74,11 @@ _ENRICH_PROMPT = (
 
 
 async def _default_completer(prompt: str) -> str:
-    """Route the prompt through Eura's research model (model_router)."""
-    from services.llm.model_router import get_client, get_model_for_task
+    """Route the prompt through Eura's brand-intake model (frontier, via the shared
+    provider-agnostic completer — Anthropic SDK under the new route)."""
+    from services.llm.task_completer import complete
 
-    client = get_client(_RESEARCH_TASK)
-    model = get_model_for_task(_RESEARCH_TASK)
-    resp = await client.chat.completions.create(
-        model=model,
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.4,
-        max_tokens=3000,
-    )
-    return resp.choices[0].message.content or ""
+    return await complete(_RESEARCH_TASK, prompt, max_tokens=3000, temperature=0.4)
 
 
 def _strip_fence(text: str) -> str:

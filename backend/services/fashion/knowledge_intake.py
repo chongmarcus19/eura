@@ -26,7 +26,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -50,23 +49,11 @@ _RECOMMENDATIONS = ("add", "watch", "reject")
 
 
 async def _default_completer(prompt: str) -> str:
-    """Route the prompt through the frontier sourcing model (Anthropic SDK directly —
-    model_router's get_client is OpenAI-only, so we mirror persona_client's path)."""
-    from anthropic import AsyncAnthropic
+    """Route the prompt through the frontier sourcing model (via the shared
+    provider-agnostic completer — Anthropic SDK under the route)."""
+    from services.llm.task_completer import complete
 
-    from services.llm.model_router import get_model_for_task
-
-    api_key = os.getenv("ANTHROPIC_API_KEY", "")
-    if not api_key:
-        raise ValueError("Missing ANTHROPIC_API_KEY for knowledge_rule_sourcing")
-    client = AsyncAnthropic(api_key=api_key, timeout=60.0)
-    resp = await client.messages.create(
-        model=get_model_for_task(_SOURCING_TASK),
-        max_tokens=4000,
-        messages=[{"role": "user", "content": prompt}],
-    )
-    parts = [b.text for b in resp.content if getattr(b, "type", "") == "text"]
-    return "".join(parts)
+    return await complete(_SOURCING_TASK, prompt)
 
 
 # --- JSON parsing (tolerant of fences / leading prose) --------------------------
