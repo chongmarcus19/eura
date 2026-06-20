@@ -14,10 +14,13 @@ A rule is any knowledge entry carrying a `mart_rule` block:
       exclude_terms: [<str>...],     # result titles hitting these are dropped/deranked
     }
 
-Rules are read from TWO sources, identically (board: A reads staging, B writes it):
-  - entries.jsonl           the merged, human-approved corpus (Marcus's lane)
-  - knowledge_staging.jsonl proposed-but-unmerged rules — the seed file for A, and the
-                            knowledge-sourcer's staging output for B. NOT human-vouched.
+Rules are read from ONE source — entries.jsonl, the curated corpus the coaching layer
+also loads (board #103). This mirrors the brand graph exactly: brand_graph.py loads only
+brand_graph.jsonl, and knowledge_staging.jsonl is a TRANSIENT intake buffer, never read
+live. Eura's rule sourcer (step B) proposes into staging; knowledge_merge lands the valid
+ones into entries.jsonl (so they go live locally, uncommitted, like the staged brands in
+brand_graph.jsonl); open_knowledge_pr carries that onto main for the human vet. A rule is
+"live" exactly when it sits in entries.jsonl — staging never shapes a real feed.
 
 The live coaching loader ignores the mart_rule block; only the mart reads it. This is
 intentionally a DETERMINISTIC consumer — it carries the trend currency. The feed judge
@@ -35,7 +38,10 @@ from typing import Any
 from services.fashion.fit_vocab import is_cut, is_gender_scope
 
 _DATA = Path(__file__).resolve().parents[2] / "fashion" / "data"
-_SOURCES = ("entries.jsonl", "knowledge_staging.jsonl")
+# ONE live source — the curated corpus. Staging is a transient intake buffer (written
+# by the rule sourcer, landed via knowledge_merge), never read live. Mirrors the brand
+# graph, where brand_graph.py loads only brand_graph.jsonl.
+_SOURCES = ("entries.jsonl",)
 
 
 @dataclass(frozen=True)
