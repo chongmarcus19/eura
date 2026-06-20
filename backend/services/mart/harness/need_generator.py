@@ -38,6 +38,37 @@ Completer = Callable[[str], Awaitable[str]]
 _GEN_TASK = "research_extraction"  # gpt-4o-mini via model_router (same as brand research)
 _ORIGINS = ("gap", "affinity", "enhancement")
 
+# Undertone -> a SOFT tone family the generator leans toward (board #96): warm skin reads
+# best in earthy tones, cool in jewel tones, neutral in balanced. This is the "understand
+# undertone logic, don't pass raw JSONB" step. Soft preference only — never a hard filter.
+_UNDERTONE_TONES: dict[str, str] = {
+    "warm": "warm, earthy tones — camel, olive, rust, tobacco, cream, terracotta",
+    "cool": "cool, jewel tones — navy, charcoal, emerald, burgundy, slate, crisp white",
+    "neutral": "balanced tones that flatter either way — soft white, grey, navy, sage, taupe",
+}
+
+
+def _color_guidance(palette: dict[str, Any] | None) -> str:
+    """A SOFT color-preference line from the user's color_palette (season/undertone/
+    best_colors), or "" when absent — so a palette-less profile's prompt is byte-identical.
+    Per board #96: shapes the Need toward flattering colors, NOT a hard query constraint."""
+    if not isinstance(palette, dict) or not palette:
+        return ""
+    undertone = str(palette.get("undertone", "")).strip().lower()
+    best = [str(c).strip() for c in (palette.get("best_colors") or []) if str(c).strip()]
+    tones = _UNDERTONE_TONES.get(undertone, "")
+    if not tones and not best:
+        return ""
+    bits = []
+    if tones:
+        bits.append(tones)
+    if best:
+        bits.append(f"his analyzed best colors are {', '.join(best[:8])}")
+    return (
+        "- COLOR (soft preference — lean here where color is a real choice, e.g. knitwear/"
+        "outerwear/shirts; never force it, skip for items where color is incidental): " + "; ".join(bits) + "\n"
+    )
+
 
 async def _default_completer(prompt: str) -> str:
     from services.llm.model_router import get_client, get_model_for_task
@@ -94,6 +125,7 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
     owns_str = "; ".join(owns) if owns else "nothing mentioned yet"
     prefs_str = "; ".join(prefs) if prefs else "none stated"
     avoid_str = "; ".join(rejections) if rejections else "none stated"
+    color_line = _color_guidance(profile.get("color_palette"))
     fit_line = ""
     if knowledge_rules:
         from services.mart.harness.mart_rules import fit_guidance
@@ -111,6 +143,7 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
         f"- Stated preferences: {prefs_str}\n"
         f"- AVOID (his dislikes — never surface these or anything close): {avoid_str}\n"
         f"- Already owns: {owns_str}\n"
+        f"{color_line}"
         f"{fit_line}\n"
         f"Propose {n} items for his feed. Each item has an ORIGIN — and you MUST include a MIX, "
         f"not only gaps:\n"

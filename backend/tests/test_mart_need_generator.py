@@ -101,6 +101,33 @@ def test_generate_needs_empty_on_garbage():
     assert asyncio.run(generate_needs(_PROFILE, completer=_fake("not json"), graph=_EmptyGraph())) == []
 
 
+def test_palette_absent_prompt_unchanged():
+    # board #96: no color_palette -> prompt is byte-identical (graceful degradation).
+    assert "COLOR (soft preference" not in build_generation_prompt(_PROFILE, n=7)
+
+
+def test_palette_warm_undertone_injects_earth_tones():
+    p = {**_PROFILE, "color_palette": {"season": "autumn", "undertone": "warm", "best_colors": ["olive", "rust"]}}
+    prompt = build_generation_prompt(p, n=7)
+    assert "COLOR (soft preference" in prompt
+    assert "earthy tones" in prompt and "camel" in prompt  # undertone logic, not raw JSONB
+    assert "olive, rust" in prompt  # best_colors surfaced
+    assert "never force it" in prompt  # stays a soft preference
+
+
+def test_palette_cool_undertone_injects_jewel_tones():
+    p = {**_PROFILE, "color_palette": {"undertone": "cool", "best_colors": []}}
+    prompt = build_generation_prompt(p, n=7)
+    assert "jewel tones" in prompt and "emerald" in prompt
+
+
+def test_palette_empty_or_unknown_undertone_no_line():
+    # empty dict, or an undertone we don't map + no best_colors -> no line (still graceful).
+    assert "COLOR (soft preference" not in build_generation_prompt({**_PROFILE, "color_palette": {}}, n=7)
+    p = {**_PROFILE, "color_palette": {"undertone": "mysterious", "best_colors": []}}
+    assert "COLOR (soft preference" not in build_generation_prompt(p, n=7)
+
+
 def test_generation_prompt_surfaces_avoids_and_origin_mix():
     p = get_persona("theo")
     prompt = build_generation_prompt(p.profile("warm"))
