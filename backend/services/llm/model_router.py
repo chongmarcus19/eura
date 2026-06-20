@@ -96,6 +96,12 @@ MODEL_ROUTES: dict[str, dict[str, str]] = {
     "rating_items": {"provider": "openai", "model": "gpt-4o-mini"},
     "target_inference": {"provider": "openai", "model": "gpt-4o-mini"},
     "research_extraction": {"provider": "openai", "model": "gpt-4o-mini"},
+    # Knowledge-rule sourcing (board #103.4 / step B): Claude-as-2026-stylist proposes
+    # mart fit rules + Eura vets them. FRONTIER tier on purpose — structured stylist
+    # judgment with conditionals is the same instruction-following class as coaching
+    # (Pass 5C/7), where gpt-4o-mini / Haiku hit a ceiling. Anthropic SDK path, not
+    # OpenAI-compatible (knowledge_intake calls AsyncAnthropic directly).
+    "knowledge_rule_sourcing": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
     # Memory tasks — structured JSON, OpenAI is reliable, no reason to switch.
     "memory_extraction": {"provider": "openai", "model": "gpt-4o-mini"},  # conversational entries
     "memory_distillation": {"provider": "openai", "model": "gpt-4o-mini"},  # post-session summary
