@@ -65,6 +65,15 @@ async def build_feed(
         serp_calls += counters.get("search_calls", 0)
         for q in fired:
             all_queries.append({"need": need.spec_id, "category": need.category, **q})
+        # Diagnostics (board #107): the budget ceiling + selected/eliminated brands the
+        # gate computed, and how many items each post-fetch floor dropped — so the report
+        # can show WHY a Need's brands were chosen, not just the resulting items.
+        gate = counters.get("brand_gate") or {}
+        floors = {
+            k: counters[k]["dropped"]
+            for k in ("constraint_filter", "legitimacy_filter", "knowledge_filter", "gender_filter")
+            if counters.get(k, {}).get("dropped")
+        }
         per_need_rows.append(
             {
                 "need": need.spec_id,
@@ -78,6 +87,11 @@ async def build_feed(
                 "covered": bool(picks),
                 "serp_calls": counters.get("search_calls", 0),
                 "fired_queries": [q.get("query") for q in fired],
+                "ceiling": gate.get("budget_ceiling"),
+                "ceiling_source": gate.get("ceiling_source"),
+                "selected_brands": gate.get("ranked") or [{"brand": b} for b in (gate.get("selected") or [])],
+                "eliminated_by_ceiling": gate.get("eliminated_by_ceiling") or [],
+                "floors": floors,
             }
         )
         for p in picks:

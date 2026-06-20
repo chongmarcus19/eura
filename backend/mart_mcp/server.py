@@ -219,6 +219,37 @@ async def preview_mart(
     return board
 
 
+def _fmt_money(v: Any) -> str:
+    """'$45' for whole dollars, '$45.5' otherwise; '?' when missing."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return "?"
+    return f"${int(f)}" if f.is_integer() else f"${f}"
+
+
+def _diag_need_line(pn: dict[str, Any]) -> str:
+    """One human-readable 'why these brands' line for a Need: the resolved budget
+    ceiling + its source, the brand OR-bias, the brands knocked out by the ceiling, and
+    how many items each post-fetch floor dropped (board #107). Pure diagnostics."""
+    parts = [str(pn.get("category") or "?")]
+    if pn.get("ceiling") is not None:
+        src = pn.get("ceiling_source")
+        parts.append(f"ceiling {_fmt_money(pn.get('ceiling'))}" + (f" ({src})" if src else ""))
+    sel = [str(b.get("brand")) for b in (pn.get("selected_brands") or []) if b.get("brand")]
+    if sel:
+        parts.append("bias: " + ", ".join(sel))
+    elim = pn.get("eliminated_by_ceiling") or []
+    if elim:
+        parts.append(
+            "over-ceiling: " + ", ".join(f"{x.get('brand')} {_fmt_money(x.get('price_min'))}" for x in elim[:6])
+        )
+    floors = pn.get("floors") or {}
+    if floors:
+        parts.append("floors dropped: " + ", ".join(f"{k.replace('_filter', '')} -{v}" for k, v in floors.items()))
+    return " · ".join(parts)
+
+
 def _feed_board(result: dict[str, Any]) -> list:
     """Render an assembled feed as a VISUAL board (header w/ scores + captions + images)
     so a human can evaluate the look, not just titles."""
@@ -236,6 +267,11 @@ def _feed_board(result: dict[str, Any]) -> list:
         f"judge: {(j.get('reasoning') or 'n/a')}"
     )
     board: list = [head]
+    diag = [_diag_need_line(pn) for pn in (result.get("per_need") or [])]
+    if diag:
+        board.append(
+            "WHY THESE BRANDS (ceiling · bias · over-ceiling · floors):\n" + "\n".join(f"  - {d}" for d in diag)
+        )
     for it in result.get("feed", []):
         board.append(
             f"[{it.get('origin') or '?'}] {(it.get('title') or '')[:64]} | {it.get('brand') or '?'} | "
@@ -324,6 +360,8 @@ def _feed_report_html(results: list[dict[str, Any]]) -> str:
         "a{color:#3a6ea5;text-decoration:none}"
         ".queries{margin:8px 0 4px;font-size:12px;color:#555}.queries summary{cursor:pointer;color:#7a5}"
         ".queries code{background:#efece7;padding:1px 5px;border-radius:4px}.queries .br{color:#999}"
+        ".diag{margin:6px 0 4px;font-size:12px;color:#555}.diag summary{cursor:pointer;color:#a86}"
+        ".diag .cat{font-weight:600}.diag .elim{color:#c0683f}.diag .fl{color:#8a5b8a}.diag li{margin:3px 0}"
     )
     parts = ["<!doctype html><meta charset='utf-8'><title>Eura Feed Report</title><style>", css, "</style>"]
     for r in results:
@@ -361,6 +399,13 @@ def _feed_report_html(results: list[dict[str, Any]]) -> str:
             parts.append(
                 f"<details class='queries'><summary><b>Queries Eura fired — {r.get('serp_calls', len(qs))} "
                 f"SerpAPI calls</b></summary><ul>{q_items}</ul></details>"
+            )
+        pns = r.get("per_need") or []
+        if pns:
+            d_items = "".join(f"<li>{_html.escape(_diag_need_line(pn))}</li>" for pn in pns)
+            parts.append(
+                "<details class='diag'><summary><b>Why these brands — budget ceiling · OR-bias · "
+                f"over-ceiling eliminations · floor drops</b></summary><ul>{d_items}</ul></details>"
             )
         parts.append("<div class='grid'>")
         for it in r.get("feed", []):
@@ -625,13 +670,22 @@ def _parse_report(html_text: str) -> list[dict[str, Any]]:
                 }
             )
         serp_m = re.search(r"Queries Eura fired — (\d+) SerpAPI", head)
+        # Scope each <li> harvest to its own <details> block so the queries list and the
+        # 'why these brands' diag list (board #107) don't bleed into each other.
+        q_block = re.search(r"<details class='queries'>(.*?)</details>", head, re.DOTALL)
+        d_block = re.search(r"<details class='diag'>(.*?)</details>", head, re.DOTALL)
         personas.append(
             {
                 "name": _strip(name_m.group(1)) if name_m else "?",
                 "profile": [_strip(p) for p in re.findall(r"<div class='prof'>(.*?)</div>", head, re.DOTALL)],
                 "judge": _strip(judge_m.group(1)) if judge_m else "",
                 "serp_calls": int(serp_m.group(1)) if serp_m else None,
-                "queries": [_strip(li) for li in re.findall(r"<li>(.*?)</li>", head, re.DOTALL)],
+                "queries": [_strip(li) for li in re.findall(r"<li>(.*?)</li>", q_block.group(1), re.DOTALL)]
+                if q_block
+                else [],
+                "diag": [_strip(li) for li in re.findall(r"<li>(.*?)</li>", d_block.group(1), re.DOTALL)]
+                if d_block
+                else [],
                 "items": items,
             }
         )
@@ -672,6 +726,10 @@ def view_report(name: str) -> list:
             head += (
                 f"\nQueries Eura fired ({per.get('serp_calls') or len(per['queries'])} SerpAPI calls):\n"
                 + "\n".join(f"  - {q}" for q in per["queries"])
+            )
+        if per.get("diag"):
+            head += "\nWhy these brands (ceiling · bias · over-ceiling · floors):\n" + "\n".join(
+                f"  - {d}" for d in per["diag"]
             )
         board.append(head)
         for i, it in enumerate(per["items"], 1):
