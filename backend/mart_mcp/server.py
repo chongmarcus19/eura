@@ -244,6 +244,9 @@ def _diag_need_line(pn: dict[str, Any]) -> str:
         parts.append(
             "over-ceiling: " + ", ".join(f"{x.get('brand')} {_fmt_money(x.get('price_min'))}" for x in elim[:6])
         )
+    subs = pn.get("substitutions") or []
+    if subs:
+        parts.append("substituted: " + ", ".join(f"{s.get('over_ceiling')}→{s.get('substitute')}" for s in subs[:6]))
     floors = pn.get("floors") or {}
     if floors:
         parts.append("floors dropped: " + ", ".join(f"{k.replace('_filter', '')} -{v}" for k, v in floors.items()))

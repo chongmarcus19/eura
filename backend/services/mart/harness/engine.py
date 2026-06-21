@@ -103,6 +103,9 @@ class EngineConfig:
     brand_match: bool = False  # W1.1d — enforce steered brands; floor-fallback when they don't come back
     budget_cap: bool = False  # W1.2b — cap the SEARCH at the budget (live prices, google_shopping max_price)
     knowledge_rules: bool = False  # board #88 — shape query + drop results from knowledge-layer fit rules
+    budget_substitution: bool = (
+        False  # board #114 — over-budget on-taste brand -> its value counterpart (cut-or-substitute)
+    )
     rerank: bool = False  # Phase 3 / W1.2 — taste-rerank pass
     affiliate_wrap: bool = False  # Phase 3 / W1.3 — Skimlinks/Sovrn wrapping
 
@@ -116,6 +119,7 @@ class EngineConfig:
             "brand_match": self.brand_match,
             "budget_cap": self.budget_cap,
             "knowledge_rules": self.knowledge_rules,
+            "budget_substitution": self.budget_substitution,
             "rerank": self.rerank,
             "affiliate_wrap": self.affiliate_wrap,
         }
@@ -155,6 +159,17 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
     "brand_gate_budget": EngineConfig(
         name="brand_gate_budget", brand_gate=True, constraint_filter=True, budget_cap=True
     ),
+    # board #114 — ship config + budget substitution: when the ceiling eliminates an
+    # on-taste brand, route to its value counterpart (inverse aspiration_alternatives)
+    # instead of starving the lane. The A/B config for measuring the substitution lift
+    # before folding it into brand_gate_filtered.
+    "brand_gate_filtered_substitution": EngineConfig(
+        name="brand_gate_filtered_substitution",
+        brand_gate=True,
+        constraint_filter=True,
+        knowledge_rules=True,
+        budget_substitution=True,
+    ),
 }
 
 
@@ -177,6 +192,7 @@ def resolve_config(config: str | EngineConfig | dict[str, Any]) -> EngineConfig:
             "brand_match",
             "budget_cap",
             "knowledge_rules",
+            "budget_substitution",
             "rerank",
             "affiliate_wrap",
         }
@@ -216,7 +232,7 @@ def _build_query(
         return spec.query, None, False
     from services.mart.harness.brand_gate import plan_brand_gate_query
 
-    query, brands, debug = plan_brand_gate_query(spec)
+    query, brands, debug = plan_brand_gate_query(spec, substitute=cfg.budget_substitution)
     if counters is not None:
         counters["brand_gate"] = debug
     return query, brands, bool(debug.get("apply_floor"))

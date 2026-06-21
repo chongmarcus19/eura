@@ -364,3 +364,65 @@ def test_report_diag_round_trips_through_view_report_parse():
     assert "ceiling $45 (cold_start_band)" in parsed["diag"][0]
     assert "flint_and_tinder $50" in parsed["diag"][0]  # the on-taste casualty is shown
     assert "legitimacy -2" in parsed["diag"][0]
+
+
+def test_aspiration_inverse_reverses_value_to_premium_edges():
+    """The stored edges point value->premium (uniqlo->cos); the inverse index gives, for
+    a premium brand, its cheaper precursors (cos <- uniqlo) — the down-traversal the
+    substitution uses (board #114)."""
+    from services.fashion.brand_graph import get_brand_graph
+    from services.mart.harness.brand_gate import _aspiration_inverse
+
+    inv = _aspiration_inverse(get_brand_graph())
+    assert "uniqlo" in inv.get("cos", set())  # uniqlo lists cos as an aspiration -> cos's value cousin is uniqlo
+    assert "cos" not in inv.get("uniqlo", set())  # direction is reversed, not symmetric
+
+
+def test_budget_substitution_promotes_affordable_cousin_only_when_over_budget():
+    """Over a tight ceiling, an on-taste aspirational brand's affordable cousin is PROMOTED
+    into selection (it inherits the casualty's taste fit). With an ample budget nothing is
+    eliminated, so substitution is a strict no-op (board #114)."""
+    from services.fashion.brand_graph import get_brand_graph
+    from services.mart.harness.brand_gate import select_brands
+
+    g = get_brand_graph()
+
+    def knit(budget):
+        return ProductSpec(
+            spec_id="k",
+            query="mens crewneck sweater",
+            category="knitwear",
+            intent="vouched",
+            constraints={"budget_max": budget, "currency": "USD"},
+            user_context={"taste_identity": "old-money prep classic", "gender": "men"},
+        )
+
+    # ample budget: nothing over ceiling -> substitution changes nothing
+    amp0, _ = select_brands(knit(300), g, substitute=False)
+    amp1, ampd = select_brands(knit(300), g, substitute=True)
+    assert amp0 == amp1
+    assert ampd["substitutions"] == []
+
+    # tight budget: aspirational brands cut -> their value cousins promoted
+    tight0, _ = select_brands(knit(40), g, substitute=False)
+    tight1, td = select_brands(knit(40), g, substitute=True)
+    assert td["substitutions"], "expected substitutions at a tight ceiling"
+    assert tight0 != tight1, "promotion should change the top-6 selection"
+    elim = {e["brand"] for e in td["eliminated_by_ceiling"]}
+    for s in td["substitutions"]:
+        assert s["over_ceiling"] in elim  # only over-ceiling brands are substituted from
+
+
+def test_diag_line_renders_substitutions():
+    from mart_mcp.server import _diag_need_line
+
+    line = _diag_need_line(
+        {
+            "category": "knitwear",
+            "ceiling": 40.0,
+            "ceiling_source": "explicit",
+            "selected_brands": [{"brand": "everlane"}],
+            "substitutions": [{"over_ceiling": "todd_snyder", "substitute": "jcrew"}],
+        }
+    )
+    assert "substituted: todd_snyder→jcrew" in line

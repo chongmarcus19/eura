@@ -262,16 +262,38 @@ def resolve_budget_ceiling_with_source(
     return band, ("cold_start_band" if band is not None else "none")
 
 
+def _aspiration_inverse(graph: Any) -> dict[str, set[str]]:
+    """Invert the graph's `aspiration_alternatives` edges (board #113/#114). The stored
+    edges point value->premium (a value brand lists the pricier brands it aspires to:
+    uniqlo -> [cos, arket, asket]). Inverting gives, for a PREMIUM brand, the set of
+    cheaper precursors that aspire to it (cos -> {uniqlo, everlane, zara}) — the value
+    counterparts the gate substitutes DOWN to when the premium brand is over budget."""
+    inv: dict[str, set[str]] = {}
+    for rec in getattr(graph, "brands", {}).values():
+        src = rec.get("brand")
+        if not src:
+            continue
+        for tgt in rec.get("aspiration_alternatives") or []:
+            inv.setdefault(str(tgt), set()).add(str(src))
+    return inv
+
+
 def select_brands(
     spec: Any,
     graph: Any,
     *,
     max_brands: int = 6,
     learned_spend: float | None = None,
+    substitute: bool = False,
 ) -> tuple[list[str], dict[str, Any]]:
     """Pick category-appropriate graph brands for a vouched spec, IDF-ranked by
     taste fit and filtered to the budget ceiling. Returns (brand_slugs, debug).
-    Empty list => no graph coverage for this category (caller should requery)."""
+    Empty list => no graph coverage for this category (caller should requery).
+
+    When `substitute` is set (board #114), an ON-TASTE brand knocked out by the ceiling
+    routes DOWN to its value counterpart (inverse aspiration_alternatives) instead of
+    just dropping — 'cut-or-substitute'. Ceiling-only, no floor (Marcus #109): we never
+    push UP. Ranking stays taste-only; the substitute enters the pool on its OWN fit."""
     graph_cat = _CATEGORY_TO_GRAPH.get(spec.category)
     # Pass the graph so the ceiling can fall back to spend inferred from owned brands.
     ceiling, ceiling_source = resolve_budget_ceiling_with_source(spec, learned_spend, graph=graph)
@@ -289,6 +311,8 @@ def select_brands(
         # Category-fit brands knocked out by the ceiling — the line that makes a too-low
         # cold-start band obvious (e.g. taylor_stitch $50 > $45 tee ceiling). Diagnostics.
         "eliminated_by_ceiling": [],
+        # Over-budget on-taste brand -> value counterpart routed in (board #114).
+        "substitutions": [],
     }
     if graph_cat is None:
         debug["reason"] = f"no graph-category mapping for {spec.category!r}"
@@ -324,6 +348,46 @@ def select_brands(
     # Rank the ceiling casualties by taste fit so the diagnostic shows the brands we
     # most WANTED first (e.g. flint_and_tinder before a random over-budget label).
     debug["eliminated_by_ceiling"].sort(key=lambda e: e.get("fit", 0.0), reverse=True)
+
+    # Cut-or-substitute (board #114): an ON-TASTE brand dropped by the ceiling routes
+    # DOWN to its value counterpart (inverse aspiration_alternatives). The pool already
+    # holds every in-budget category brand (taste only RANKS), so the affordable cousin
+    # is usually present but ranks low on its own thin taste tags. The fix is about RANK:
+    # the cousin INHERITS the over-budget brand's taste fit — it stands IN for the brand
+    # the user aspires to, taking its slot ("the $40 version of the $400 look"). The
+    # borrowed score is still taste-DERIVED (the casualty's own fit), so ranking stays a
+    # taste signal, never a budget bonus. Ceiling-only: we never push UP to a floor.
+    if substitute and debug["eliminated_by_ceiling"]:
+        inv = _aspiration_inverse(graph)
+        by_slug = {rec.get("brand"): rec for rec in getattr(graph, "brands", {}).values()}
+        pool_idx = {rec.get("brand"): i for i, (_f, _d, rec) in enumerate(scored)}
+        for casualty in debug["eliminated_by_ceiling"]:
+            fit_over = casualty.get("fit") or 0.0
+            if fit_over <= 0:  # only substitute brands we actually WANTED (on-taste)
+                continue
+            over = casualty["brand"]
+            for val_slug in sorted(inv.get(over, ())):
+                rec = by_slug.get(val_slug)
+                if not rec or graph_cat not in canonical_categories(rec.get("best_categories")):
+                    continue
+                if graph_cat in canonical_categories(rec.get("skip_categories")):
+                    continue
+                pm = rec.get("price_min")
+                if ceiling is not None and isinstance(pm, (int, float)) and pm > ceiling:
+                    continue  # the value cousin is itself over budget -> not a substitute
+                dirs = _lower_set(rec.get("taste_directions"))
+                own_distinct = sum(idf.get(t, 0.0) for t in dirs)
+                if val_slug in pool_idx:  # already a candidate -> PROMOTE to the casualty's fit
+                    i = pool_idx[val_slug]
+                    cur_fit, cur_distinct, cur_rec = scored[i]
+                    if fit_over > cur_fit:
+                        scored[i] = (fit_over, cur_distinct, cur_rec)
+                        debug["substitutions"].append({"over_ceiling": over, "substitute": val_slug})
+                else:  # not in the pool (edge case) -> add it standing in for the casualty
+                    scored.append((fit_over, own_distinct, rec))
+                    pool_idx[val_slug] = len(scored) - 1
+                    debug["substitutions"].append({"over_ceiling": over, "substitute": val_slug})
+
     debug["n_category_candidates"] = len(scored)
     if not scored:
         debug["reason"] = f"no graph brand lists {graph_cat!r} in best_categories"
@@ -366,6 +430,7 @@ def plan_brand_gate_query(
     *,
     graph: Any = None,
     learned_spend: float | None = None,
+    substitute: bool = False,
 ) -> tuple[str, list[str] | None, dict[str, Any]]:
     """Decide the single search call for the brand_gate engine. Behavior depends on
     the category's gate_mode (steer/floor/none — see brand_graph_schema).
@@ -400,7 +465,7 @@ def plan_brand_gate_query(
     if graph is None:
         return spec.query, None, {**base, "bypassed": True, "reason": "brand graph unavailable"}
 
-    selected, debug = select_brands(spec, graph, learned_spend=learned_spend)
+    selected, debug = select_brands(spec, graph, learned_spend=learned_spend, substitute=substitute)
     debug["gate_mode"] = mode
     if selected:
         debug.update({"bypassed": False, "requery": False})
