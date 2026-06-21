@@ -426,3 +426,61 @@ def test_diag_line_renders_substitutions():
         }
     )
     assert "substituted: todd_snyder→jcrew" in line
+
+
+def test_substitution_only_fires_for_on_taste_casualties():
+    """Contract: only an ON-TASTE over-budget brand (fit > 0) routes to a value cousin —
+    a cheap-but-off-taste casualty must NOT trigger a promotion (board #114)."""
+    from services.fashion.brand_graph import get_brand_graph
+    from services.mart.harness.brand_gate import select_brands
+
+    spec = ProductSpec(
+        spec_id="k",
+        query="mens crewneck sweater",
+        category="knitwear",
+        intent="vouched",
+        constraints={"budget_max": 40, "currency": "USD"},
+        user_context={"taste_identity": "old-money prep classic", "gender": "men"},
+    )
+    _, d = select_brands(spec, get_brand_graph(), substitute=True)
+    elim_fit = {e["brand"]: (e.get("fit") or 0.0) for e in d["eliminated_by_ceiling"]}
+    assert d["substitutions"]  # sanity: something fired
+    for s in d["substitutions"]:
+        assert elim_fit.get(s["over_ceiling"], 0.0) > 0  # every substitution came from an on-taste casualty
+
+
+def test_resolve_ceiling_with_source_reports_each_rung():
+    """resolve_budget_ceiling_with_source labels which rung set the ceiling — the new
+    diagnostics field (board #107/#114). Covers explicit / learned / band / none."""
+    from services.mart.harness.brand_gate import resolve_budget_ceiling_with_source
+
+    def s(cat, **constraints):
+        return ProductSpec(spec_id="s", query="x", category=cat, intent="vouched", constraints=constraints)
+
+    assert resolve_budget_ceiling_with_source(s("tees", budget_max=75)) == (75.0, "explicit")
+    assert resolve_budget_ceiling_with_source(s("tees")) == (45.0, "cold_start_band")
+    assert resolve_budget_ceiling_with_source(s("tees"), 120.0) == (120.0, "learned_spend")
+    assert resolve_budget_ceiling_with_source(s("not_a_real_category")) == (None, "none")
+
+
+def test_build_feed_threads_budget_substitution_flag_end_to_end():
+    """The flag wiring: config -> engine -> gate -> feed.per_need. brand_gate_filtered_substitution
+    produces substitutions on a tight-budget aspirational Need; the plain ship config does not
+    (proves the config flag actually controls the new path, end to end)."""
+    need = ProductSpec(
+        spec_id="k",
+        query="mens crewneck sweater",
+        category="knitwear",
+        intent="vouched",
+        constraints={"budget_max": 40, "currency": "USD"},
+        user_context={"taste_identity": "old-money prep classic", "gender": "men"},
+    )
+    items = [_raw("x1", "Everlane Cashmere Sweater", price="$30.00")]
+
+    def fn(query, brands, max_results, start, max_price=None):
+        return items  # query-agnostic: substitutions come from the gate, not the search results
+
+    base = asyncio.run(build_feed([need], "brand_gate_filtered", search_fn=fn, with_taste=False))
+    sub = asyncio.run(build_feed([need], "brand_gate_filtered_substitution", search_fn=fn, with_taste=False))
+    assert base["per_need"][0]["substitutions"] == []  # flag off -> no substitution
+    assert sub["per_need"][0]["substitutions"]  # flag on -> substitutions recorded in per_need
