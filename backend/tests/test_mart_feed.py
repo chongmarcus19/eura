@@ -364,3 +364,123 @@ def test_report_diag_round_trips_through_view_report_parse():
     assert "ceiling $45 (cold_start_band)" in parsed["diag"][0]
     assert "flint_and_tinder $50" in parsed["diag"][0]  # the on-taste casualty is shown
     assert "legitimacy -2" in parsed["diag"][0]
+
+
+def test_aspiration_inverse_reverses_value_to_premium_edges():
+    """The stored edges point value->premium (uniqlo->cos); the inverse index gives, for
+    a premium brand, its cheaper precursors (cos <- uniqlo) — the down-traversal the
+    substitution uses (board #114)."""
+    from services.fashion.brand_graph import get_brand_graph
+    from services.mart.harness.brand_gate import _aspiration_inverse
+
+    inv = _aspiration_inverse(get_brand_graph())
+    assert "uniqlo" in inv.get("cos", set())  # uniqlo lists cos as an aspiration -> cos's value cousin is uniqlo
+    assert "cos" not in inv.get("uniqlo", set())  # direction is reversed, not symmetric
+
+
+def test_budget_substitution_promotes_affordable_cousin_only_when_over_budget():
+    """Over a tight ceiling, an on-taste aspirational brand's affordable cousin is PROMOTED
+    into selection (it inherits the casualty's taste fit). With an ample budget nothing is
+    eliminated, so substitution is a strict no-op (board #114)."""
+    from services.fashion.brand_graph import get_brand_graph
+    from services.mart.harness.brand_gate import select_brands
+
+    g = get_brand_graph()
+
+    def knit(budget):
+        return ProductSpec(
+            spec_id="k",
+            query="mens crewneck sweater",
+            category="knitwear",
+            intent="vouched",
+            constraints={"budget_max": budget, "currency": "USD"},
+            user_context={"taste_identity": "old-money prep classic", "gender": "men"},
+        )
+
+    # ample budget: nothing over ceiling -> substitution changes nothing
+    amp0, _ = select_brands(knit(300), g, substitute=False)
+    amp1, ampd = select_brands(knit(300), g, substitute=True)
+    assert amp0 == amp1
+    assert ampd["substitutions"] == []
+
+    # tight budget: aspirational brands cut -> their value cousins promoted
+    tight0, _ = select_brands(knit(40), g, substitute=False)
+    tight1, td = select_brands(knit(40), g, substitute=True)
+    assert td["substitutions"], "expected substitutions at a tight ceiling"
+    assert tight0 != tight1, "promotion should change the top-6 selection"
+    elim = {e["brand"] for e in td["eliminated_by_ceiling"]}
+    for s in td["substitutions"]:
+        assert s["over_ceiling"] in elim  # only over-ceiling brands are substituted from
+
+
+def test_diag_line_renders_substitutions():
+    from mart_mcp.server import _diag_need_line
+
+    line = _diag_need_line(
+        {
+            "category": "knitwear",
+            "ceiling": 40.0,
+            "ceiling_source": "explicit",
+            "selected_brands": [{"brand": "everlane"}],
+            "substitutions": [{"over_ceiling": "todd_snyder", "substitute": "jcrew"}],
+        }
+    )
+    assert "substituted: todd_snyder→jcrew" in line
+
+
+def test_substitution_only_fires_for_on_taste_casualties():
+    """Contract: only an ON-TASTE over-budget brand (fit > 0) routes to a value cousin —
+    a cheap-but-off-taste casualty must NOT trigger a promotion (board #114)."""
+    from services.fashion.brand_graph import get_brand_graph
+    from services.mart.harness.brand_gate import select_brands
+
+    spec = ProductSpec(
+        spec_id="k",
+        query="mens crewneck sweater",
+        category="knitwear",
+        intent="vouched",
+        constraints={"budget_max": 40, "currency": "USD"},
+        user_context={"taste_identity": "old-money prep classic", "gender": "men"},
+    )
+    _, d = select_brands(spec, get_brand_graph(), substitute=True)
+    elim_fit = {e["brand"]: (e.get("fit") or 0.0) for e in d["eliminated_by_ceiling"]}
+    assert d["substitutions"]  # sanity: something fired
+    for s in d["substitutions"]:
+        assert elim_fit.get(s["over_ceiling"], 0.0) > 0  # every substitution came from an on-taste casualty
+
+
+def test_resolve_ceiling_with_source_reports_each_rung():
+    """resolve_budget_ceiling_with_source labels which rung set the ceiling — the new
+    diagnostics field (board #107/#114). Covers explicit / learned / band / none."""
+    from services.mart.harness.brand_gate import resolve_budget_ceiling_with_source
+
+    def s(cat, **constraints):
+        return ProductSpec(spec_id="s", query="x", category=cat, intent="vouched", constraints=constraints)
+
+    assert resolve_budget_ceiling_with_source(s("tees", budget_max=75)) == (75.0, "explicit")
+    assert resolve_budget_ceiling_with_source(s("tees")) == (45.0, "cold_start_band")
+    assert resolve_budget_ceiling_with_source(s("tees"), 120.0) == (120.0, "learned_spend")
+    assert resolve_budget_ceiling_with_source(s("not_a_real_category")) == (None, "none")
+
+
+def test_build_feed_threads_budget_substitution_flag_end_to_end():
+    """The flag wiring: config -> engine -> gate -> feed.per_need. brand_gate_filtered_substitution
+    produces substitutions on a tight-budget aspirational Need; the plain ship config does not
+    (proves the config flag actually controls the new path, end to end)."""
+    need = ProductSpec(
+        spec_id="k",
+        query="mens crewneck sweater",
+        category="knitwear",
+        intent="vouched",
+        constraints={"budget_max": 40, "currency": "USD"},
+        user_context={"taste_identity": "old-money prep classic", "gender": "men"},
+    )
+    items = [_raw("x1", "Everlane Cashmere Sweater", price="$30.00")]
+
+    def fn(query, brands, max_results, start, max_price=None):
+        return items  # query-agnostic: substitutions come from the gate, not the search results
+
+    base = asyncio.run(build_feed([need], "brand_gate_filtered", search_fn=fn, with_taste=False))
+    sub = asyncio.run(build_feed([need], "brand_gate_filtered_substitution", search_fn=fn, with_taste=False))
+    assert base["per_need"][0]["substitutions"] == []  # flag off -> no substitution
+    assert sub["per_need"][0]["substitutions"]  # flag on -> substitutions recorded in per_need

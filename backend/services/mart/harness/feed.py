@@ -91,6 +91,7 @@ async def build_feed(
                 "ceiling_source": gate.get("ceiling_source"),
                 "selected_brands": gate.get("ranked") or [{"brand": b} for b in (gate.get("selected") or [])],
                 "eliminated_by_ceiling": gate.get("eliminated_by_ceiling") or [],
+                "substitutions": gate.get("substitutions") or [],
                 "floors": floors,
             }
         )
