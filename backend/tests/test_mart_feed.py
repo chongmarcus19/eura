@@ -381,14 +381,53 @@ def test_aspiration_inverse_reverses_value_to_premium_edges():
     assert "cos" not in inv.get("uniqlo", set())  # direction is reversed, not symmetric
 
 
+def _sub_test_graph():
+    """A tiny, fixed knitwear graph so the substitution MECHANICS are tested
+    deterministically — independent of how the real brand graph's edges evolve (the
+    earlier version read the live graph and broke as edges were added, board #118):
+      - lux_knit  ($400, classic+prep)  the on-taste premium casualty over a tight ceiling
+      - other_knit ($45,  classic)      an in-budget rival that out-ranks value_knit on its own
+      - value_knit ($30,  casual)       lux_knit's value cousin (lists it as an aspiration)
+    Promotion lifts value_knit to lux_knit's (higher) taste fit, vaulting it past other_knit."""
+    import types
+
+    return types.SimpleNamespace(
+        brands={
+            "lux_knit": {
+                "brand": "lux_knit",
+                "best_categories": ["knitwear"],
+                "skip_categories": [],
+                "taste_directions": ["classic", "prep"],
+                "price_min": 400,
+                "aspiration_alternatives": [],
+            },
+            "other_knit": {
+                "brand": "other_knit",
+                "best_categories": ["knitwear"],
+                "skip_categories": [],
+                "taste_directions": ["classic"],
+                "price_min": 45,
+                "aspiration_alternatives": [],
+            },
+            "value_knit": {
+                "brand": "value_knit",
+                "best_categories": ["knitwear"],
+                "skip_categories": [],
+                "taste_directions": ["casual-default"],
+                "price_min": 30,
+                "aspiration_alternatives": ["lux_knit"],
+            },
+        }
+    )
+
+
 def test_budget_substitution_promotes_affordable_cousin_only_when_over_budget():
     """Over a tight ceiling, an on-taste aspirational brand's affordable cousin is PROMOTED
     into selection (it inherits the casualty's taste fit). With an ample budget nothing is
     eliminated, so substitution is a strict no-op (board #114)."""
-    from services.fashion.brand_graph import get_brand_graph
     from services.mart.harness.brand_gate import select_brands
 
-    g = get_brand_graph()
+    g = _sub_test_graph()
 
     def knit(budget):
         return ProductSpec(
@@ -401,19 +440,22 @@ def test_budget_substitution_promotes_affordable_cousin_only_when_over_budget():
         )
 
     # ample budget: nothing over ceiling -> substitution changes nothing
-    amp0, _ = select_brands(knit(300), g, substitute=False)
-    amp1, ampd = select_brands(knit(300), g, substitute=True)
+    amp0, _ = select_brands(knit(500), g, substitute=False)
+    amp1, ampd = select_brands(knit(500), g, substitute=True)
     assert amp0 == amp1
     assert ampd["substitutions"] == []
 
-    # tight budget: aspirational brands cut -> their value cousins promoted
-    tight0, _ = select_brands(knit(40), g, substitute=False)
-    tight1, td = select_brands(knit(40), g, substitute=True)
-    assert td["substitutions"], "expected substitutions at a tight ceiling"
-    assert tight0 != tight1, "promotion should change the top-6 selection"
+    # tight budget: lux_knit (on-taste, over $50) is cut -> its value cousin value_knit is
+    # promoted to lux_knit's fit, overtaking other_knit -> the selection ORDER changes.
+    tight0, _ = select_brands(knit(50), g, substitute=False)
+    tight1, td = select_brands(knit(50), g, substitute=True)
+    assert td["substitutions"] == [{"over_ceiling": "lux_knit", "substitute": "value_knit"}]
+    assert tight0 == ["other_knit", "value_knit"]  # without promotion, fit ranks other_knit first
+    assert tight1 == ["value_knit", "other_knit"]  # promotion vaults the cousin to the top
     elim = {e["brand"] for e in td["eliminated_by_ceiling"]}
+    assert "lux_knit" in elim  # only over-ceiling brands are substituted from
     for s in td["substitutions"]:
-        assert s["over_ceiling"] in elim  # only over-ceiling brands are substituted from
+        assert s["over_ceiling"] in elim
 
 
 def test_diag_line_renders_substitutions():
