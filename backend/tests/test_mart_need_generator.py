@@ -77,7 +77,7 @@ def test_generate_needs_parses_origins_and_resolves_per_category_budget():
     # budget is the per-category COLD-START band (not from the model), deterministic:
     assert needs[0].constraints["budget_max"] == 300  # outerwear band
     assert needs[1].constraints["budget_max"] == 200  # knitwear band
-    assert needs[2].constraints["budget_max"] == 80  # accessories band
+    assert needs[2].constraints["budget_max"] == 100  # accessories band (CD #118)
     assert all(n.user_context["gender"] == "men" for n in needs)
     assert needs[1].rationale == "very you"
 
@@ -94,7 +94,16 @@ def test_generate_needs_ignores_model_budget_and_coerces_bad_fields():
     n = needs[0]
     assert n.intent == "vouched"  # bad intent -> default
     assert n.origin == "affinity"  # bad origin -> default
-    assert n.constraints["budget_max"] == 45  # tees cold-start band, NOT the model's 9999
+    assert n.constraints["budget_max"] == 70  # tees cold-start band (CD #118), NOT the model's 9999
+
+
+def test_generate_needs_folds_jorts_into_shorts():
+    # CD #118: jorts and shorts are one category -> jorts gets the shorts band/mapping.
+    payload = json.dumps([{"category": "jorts", "query": "denim jorts", "origin": "affinity"}])
+    needs = asyncio.run(generate_needs(_PROFILE, completer=_fake(payload), graph=_EmptyGraph()))
+    assert len(needs) == 1
+    assert needs[0].category == "shorts"
+    assert needs[0].constraints["budget_max"] == 80  # the shorts cold-start band
 
 
 def test_generate_needs_empty_on_garbage():

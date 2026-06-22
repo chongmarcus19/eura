@@ -310,8 +310,9 @@ def test_personas_are_the_buildloop_roster_with_cold_warm_tiers():
 def test_build_feed_records_per_need_diagnostics():
     """build_feed surfaces the gate's budget trace per Need (board #107): the resolved
     ceiling + source, the brand OR-bias, the brands knocked out by the ceiling (ranked
-    by taste fit), and the floors. A vouched tee on the $45 cold-start band is the
-    canonical case — the right rugged brands get eliminated by a few dollars."""
+    by taste fit), and the floors. A vouched tee on the revised $70 cold-start band
+    (CD #118): the $50 rugged brands (flint_and_tinder/buck_mason) now CLEAR the
+    ceiling; only genuinely premium tees ($70+) get eliminated."""
     tee = ProductSpec(
         spec_id="n_tees",
         query="mens long-sleeve tee",
@@ -323,11 +324,13 @@ def test_build_feed_records_per_need_diagnostics():
     res = asyncio.run(build_feed([tee], "brand_gate_filtered", search_fn=search, with_taste=False))
     pn = res["per_need"][0]
 
-    assert pn["ceiling"] == 45.0  # the cold-start tees band
+    assert pn["ceiling"] == 70.0  # the revised cold-start tees band (CD #118)
     assert pn["ceiling_source"] == "cold_start_band"
     assert pn["selected_brands"]  # the OR-bias the gate applied
     elim = pn["eliminated_by_ceiling"]
-    assert elim and all(e["price_min"] > 45 for e in elim)  # only over-ceiling brands
+    assert elim and all(e["price_min"] > 70 for e in elim)  # only over-ceiling brands
+    # the band fix: $50 rugged tee brands are no longer cut by a few dollars
+    assert "flint_and_tinder" not in {e["brand"] for e in elim}
     fits = [e.get("fit", 0.0) for e in elim]
     assert fits == sorted(fits, reverse=True)  # ranked by taste fit (most-wanted first)
     assert isinstance(pn["floors"], dict)
@@ -347,10 +350,10 @@ def test_report_diag_round_trips_through_view_report_parse():
         "per_need": [
             {
                 "category": "tees",
-                "ceiling": 45.0,
+                "ceiling": 70.0,
                 "ceiling_source": "cold_start_band",
                 "selected_brands": [{"brand": "dickies"}, {"brand": "nautica"}],
-                "eliminated_by_ceiling": [{"brand": "flint_and_tinder", "price_min": 50, "fit": 1.2}],
+                "eliminated_by_ceiling": [{"brand": "ami_paris", "price_min": 150, "fit": 1.2}],
                 "floors": {"legitimacy_filter": 2},
             }
         ],
@@ -361,8 +364,8 @@ def test_report_diag_round_trips_through_view_report_parse():
     parsed = _parse_report(html)[0]
     assert len(parsed["queries"]) == 1  # queries list is NOT polluted by the diag <li>
     assert len(parsed["diag"]) == 1
-    assert "ceiling $45 (cold_start_band)" in parsed["diag"][0]
-    assert "flint_and_tinder $50" in parsed["diag"][0]  # the on-taste casualty is shown
+    assert "ceiling $70 (cold_start_band)" in parsed["diag"][0]
+    assert "ami_paris $150" in parsed["diag"][0]  # the on-taste casualty is shown
     assert "legitimacy -2" in parsed["diag"][0]
 
 
@@ -458,9 +461,12 @@ def test_resolve_ceiling_with_source_reports_each_rung():
         return ProductSpec(spec_id="s", query="x", category=cat, intent="vouched", constraints=constraints)
 
     assert resolve_budget_ceiling_with_source(s("tees", budget_max=75)) == (75.0, "explicit")
-    assert resolve_budget_ceiling_with_source(s("tees")) == (45.0, "cold_start_band")
+    assert resolve_budget_ceiling_with_source(s("tees")) == (70.0, "cold_start_band")
     assert resolve_budget_ceiling_with_source(s("tees"), 120.0) == (120.0, "learned_spend")
     assert resolve_budget_ceiling_with_source(s("not_a_real_category")) == (None, "none")
+    # new casual categories (CD #118)
+    assert resolve_budget_ceiling_with_source(s("shorts")) == (80.0, "cold_start_band")
+    assert resolve_budget_ceiling_with_source(s("sweatpants")) == (100.0, "cold_start_band")
 
 
 def test_build_feed_threads_budget_substitution_flag_end_to_end():
