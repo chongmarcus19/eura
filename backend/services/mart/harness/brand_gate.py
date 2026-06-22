@@ -66,6 +66,9 @@ _CATEGORY_TO_GRAPH: dict[str, str] = {
     "sweatshirts": "sweatshirts",
     "accessories": "accessories",
     "suits": "suits",
+    # casual categories (CD #118): sweatpants maps to the canonical `joggers` shelf.
+    "shorts": "shorts",
+    "sweatpants": "joggers",
 }
 
 # A noun to tighten the open-web requery with when the gate finds no graph brand,
@@ -90,31 +93,41 @@ _CATEGORY_NOUN: dict[str, str] = {
     "sweatshirts": "sweatshirt",
     "accessories": "accessory",
     "suits": "suit",
+    "shorts": "shorts",
+    "sweatpants": "sweatpants",
 }
 
 # Authored cold-start price ceilings per category (USD). ONLY used when the spec
 # carries no explicit budget and no learned spend is available — a ceiling for
 # "what this category usually costs," not a target to spend up to.
+# Bands revised CD #118 (board #118, Marcus-approved) toward taste-quality floors:
+# tees 45->70, shirts 100->130, denim 130->160, boots 220->280, sneakers 150->165,
+# sweatshirts 90->120, accessories 80->100. Legacy vibe-named twins synced to match
+# their garment equivalent (streetwear_sneakers/boots_dress_shoes/shirt). knitwear/
+# trousers/outerwear unchanged (correctly cut luxury). NEW casual categories: shorts/
+# sweatpants (jorts fold into shorts).
 _CATEGORY_PRICE_BAND: dict[str, float] = {
     "suiting": 600.0,
     "rugged_outerwear": 300.0,
-    "streetwear_sneakers": 150.0,
+    "streetwear_sneakers": 165.0,
     "old_money_knit": 200.0,
-    "boots_dress_shoes": 220.0,
+    "boots_dress_shoes": 280.0,
     "trousers": 150.0,
     "overshirt": 160.0,
-    "denim": 130.0,
-    "shirt": 100.0,
-    "sneakers": 150.0,
-    "boots": 220.0,
+    "denim": 160.0,
+    "shirt": 130.0,
+    "sneakers": 165.0,
+    "boots": 280.0,
     "knitwear": 200.0,
     "outerwear": 300.0,
-    "shirts": 100.0,
-    "tees": 45.0,
+    "shirts": 130.0,
+    "tees": 70.0,
     "chinos": 110.0,
-    "sweatshirts": 90.0,
-    "accessories": 80.0,
+    "sweatshirts": 120.0,
+    "accessories": 100.0,
     "suits": 600.0,
+    "shorts": 80.0,
+    "sweatpants": 100.0,
 }
 
 # Map free-text taste_identity fragments to brand-graph taste_direction tags.

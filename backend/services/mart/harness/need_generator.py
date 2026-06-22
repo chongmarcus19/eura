@@ -159,7 +159,8 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
         f'[{{"category": "outerwear", "query": "waxed cotton field jacket", "intent": "vouched", '
         f'"origin": "gap", "rationale": "one sentence in your voice on why him, why now"}}]\n'
         f"category: one of outerwear/knitwear/shirts/denim/trousers/chinos/sneakers/boots/tees/"
-        f'sweatshirts/accessories. intent: "vouched" (you recommend the kind of thing) or "open" '
+        f"sweatshirts/accessories/shorts/sweatpants (denim jorts count as shorts). "
+        f'intent: "vouched" (you recommend the kind of thing) or "open" '
         f"(a specific named product)."
     )
 
@@ -170,6 +171,8 @@ def _coerce_need(d: dict[str, Any], gender: str, taste: str, owned_brands: list[
     if not query:
         return None
     category = (d.get("category") or "").strip() or "uncategorized"
+    if category == "jorts":  # CD #118: jorts are the same category as shorts
+        category = "shorts"
     intent = d.get("intent") if d.get("intent") in ("open", "vouched") else "vouched"
     origin = d.get("origin") if d.get("origin") in _ORIGINS else "affinity"
     return ProductSpec(
