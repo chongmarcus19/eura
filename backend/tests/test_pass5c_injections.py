@@ -279,6 +279,39 @@ def test_12_1_does_not_block_later_5c2():
     assert "CAMERA OFFER" in p  # 5C.2 not blocked by the earlier 12.1 offer
 
 
+def test_12_1_respects_depth_cap_boundary():
+    # 12.1 lives inside the shared `session_turn_count < _INJECT_DEPTH_CAP` block.
+    # Just under the cap it can fire; at the cap the whole injection block is skipped.
+    assert "CAMERA SHORTCUT" in _vprompt(turn_count=ep._INJECT_DEPTH_CAP - 1)
+    assert "CAMERA SHORTCUT" not in _vprompt(turn_count=ep._INJECT_DEPTH_CAP)
+
+
+def test_12_1_counts_repeated_same_item():
+    # Documented behavior: the scan counts garment MENTIONS, not distinct items, so
+    # the same vague item repeated across turns accumulates. Acceptable (12.1 fires
+    # once, and a repeatedly-undescribed item still warrants the offer) — pin it so a
+    # future dedup change is a conscious decision, not an accident.
+    assert count_vague_garment_mentions("I have a blue sweater. yeah the blue sweater") == 2
+
+
+def test_vague_proximity_window():
+    # A specificity term within ~5 words disqualifies the mention; far enough away it
+    # doesn't bleed. "slim" right on "jeans" → specific (0). A specificity word far
+    # from the only garment → still vague (1).
+    assert count_vague_garment_mentions("slim jeans") == 0
+    far = "merino is a great fabric in general but anyway i grabbed a blue sweater"
+    assert count_vague_garment_mentions(far) == 1
+
+
+def test_user_turns_requires_exact_prefix():
+    # The gate scans _user_turns(recent); it keys strictly on the "User:" prefix.
+    # If production ever changed the casing/label, _user_turns would return [] and the
+    # gate would silently never fire — pin the contract.
+    assert ep._user_turns(None) == [] and ep._user_turns("") == []
+    parsed = ep._user_turns("user: lower\nUser: real one\nEura: hi there\nno prefix here")
+    assert parsed == ["real one"]  # lowercase + non-prefixed + Eura lines all dropped
+
+
 # --------------------------------------------------------------------------- #
 # 5C.3 — premature-closure rewriter
 # --------------------------------------------------------------------------- #
