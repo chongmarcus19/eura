@@ -105,6 +105,8 @@ _HANDLER_TIMEOUTS = {
     "celebrity_style": 20,
     "venue_dress_code": 20,
     "weather_check": 20,
+    # Live product search (SerpAPI fetch + engine filters + narration)
+    "shop_for_item": 25,
 }  # Default for unlisted handlers (e.g. _handle_unclear_request): 15s
 
 # 2026-05-27: Fix 2 — intents that justify staying in ConversationFlow.RATING.
@@ -1523,6 +1525,8 @@ class MiraController(
             "celebrity_style": self._handle_celebrity_style,
             "venue_dress_code": self._handle_venue_dress_code,
             "weather_check": self._handle_weather_check,
+            # Live product search — vouched recommendations via the Mart engine
+            "shop_for_item": self._handle_shop_for_item,
         }
 
         handler = handlers.get(intent, self._handle_unclear_request)

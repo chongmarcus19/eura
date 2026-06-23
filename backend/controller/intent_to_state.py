@@ -28,6 +28,7 @@ INTENT_STATE_MAP = {
     "weather_check": EuraState.RESEARCHING,
     "celebrity_style": EuraState.RESEARCHING,
     "venue_dress_code": EuraState.RESEARCHING,
+    "shop_for_item": EuraState.RESEARCHING,
     "sleep_request": EuraState.SLEEP,
     "session_end": EuraState.ENDED,
     # Unmapped intents (no state change, execute within current state):

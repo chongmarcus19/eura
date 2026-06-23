@@ -13,6 +13,7 @@ Requires the backend's own env (.env: DB_*, ANTHROPIC_API_KEY, OPENAI_API_KEY).
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import sys
 import threading
@@ -20,7 +21,7 @@ import time
 from pathlib import Path
 
 from dotenv import load_dotenv
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
 
 # Make backend importable AND load its .env by ABSOLUTE path, so the server works
 # regardless of the launcher's cwd. (Claude Desktop does not reliably honor the
@@ -173,6 +174,38 @@ def set_scenario(
         return {"error": str(e)}
 
 
+def _shop_board(out: dict, products: list, data: dict) -> list:
+    """Render a shop turn's products INLINE so the conversation flow shows Eura's
+    response + the actual product pictures (caption + Image) for image<->item
+    verification. Each caption carries the clickable product URL; the header carries
+    the machine-checkable shop_grade (count / all-have-image / all-have-url /
+    in-budget) as evidence under CD's visual call. Mirrors mart_mcp's preview board;
+    a product whose image can't be fetched still contributes its caption + URL."""
+    from eura_mcp import build_loop
+    from services.mart.harness.preview import fetch_image_bytes
+
+    query = (data or {}).get("query")
+    budget = (data or {}).get("budget_max")
+    shop = build_loop.grade_shop(products, budget)
+    header = (
+        f"{out.get('response') or ''}\n\n"
+        f"[shop turn] query={query!r} budget={budget} intent={out.get('intent')} latency={out.get('latency_ms')}ms\n"
+        f"shop_grade: count={shop['count']} all_have_image={shop['all_have_image']} "
+        f"all_have_url={shop['all_have_url']} all_in_budget={shop['all_in_budget']} brands={shop['brands']}"
+    )
+    board: list = [header]
+    for i, p in enumerate(products, 1):
+        board.append(
+            f"{i}. {(p.get('title') or '')[:70]} | {p.get('brand') or '?'} | "
+            f"{p.get('price') or '?'} | {p.get('source') or '?'}\n"
+            f"   url: {p.get('product_url') or '?'}"
+        )
+        fetched = fetch_image_bytes(p.get("image_url") or "")
+        if fetched:
+            board.append(Image(data=fetched[0], format=fetched[1]))
+    return board
+
+
 @mcp.tool()
 async def send_message(
     user_id: str,
@@ -180,8 +213,15 @@ async def send_message(
     modality: str = "voice",
     disable_knowledge: str = "off",
     camera_result: str | list | dict | None = None,
-) -> dict:
+) -> dict | list:
     """Send a turn through the real MiraController and return response + diagnostics.
+
+    SHOP TURNS: when the turn routes to shop_for_item (live product search), the
+    handler tucks product cards into result.data.products and this tool returns an
+    INLINE board instead of the dict — Eura's response, then each pick's caption +
+    IMAGE — so you can verify image<->item match inside the conversation flow. The
+    structured products are also on out['products']. Every other turn returns the
+    usual diagnostics dict unchanged.
 
     camera_result (build-loop camera SIMULATION): a SCRIPTED on-body read, fed into the
     real analyze/rate path with no camera and no CV. Pass free text ("black tee tucked
@@ -289,7 +329,7 @@ async def send_message(
 
     response = result.get("response") if isinstance(result, dict) else result
 
-    return {
+    out = {
         "user_id": user_id,
         "modality": modality,
         "response": response,
@@ -349,6 +389,19 @@ async def send_message(
             "sessions_added": diagnostics.session_count_delta(before_mem, after_mem),
         },
     }
+
+    # Shop turns (shop_for_item handler) tuck product cards into result.data.products.
+    # When present, return an INLINE board (response + caption + Image per product) so
+    # the conversation flow shows the actual pictures for image<->item verification.
+    # The image fetch is blocking, so it's offloaded to a thread. Non-shop turns return
+    # the structured dict unchanged.
+    data = result.get("data") if isinstance(result, dict) else None
+    products = data.get("products") if isinstance(data, dict) else None
+    if products:
+        out["products"] = products  # also expose structured, for programmatic checks
+        with contextlib.redirect_stdout(sys.stderr):
+            return await asyncio.to_thread(_shop_board, out, products, data)
+    return out
 
 
 @mcp.tool()
