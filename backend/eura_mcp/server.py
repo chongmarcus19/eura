@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 from dotenv import load_dotenv
-from mcp.server.fastmcp import FastMCP, Image
+from mcp.server.fastmcp import FastMCP
 
 # Make backend importable AND load its .env by ABSOLUTE path, so the server works
 # regardless of the launcher's cwd. (Claude Desktop does not reliably honor the
@@ -218,61 +218,24 @@ def _stash_shop_results(out: dict, products: list, data: dict) -> str:
         return f"(stash failed: {type(e).__name__})"
 
 
-def _shop_board(out: dict, products: list, data: dict) -> list:
-    """Render a shop turn's products INLINE so the conversation flow shows Eura's
-    response + the actual product pictures (caption + Image) for image<->item
-    verification. Each caption carries the clickable product URL; the header carries
-    the machine-checkable shop_grade (count / all-have-image / all-have-url /
-    in-budget) as evidence under CD's visual call. Mirrors mart_mcp's preview board;
-    a product whose image can't be fetched still contributes its caption + URL."""
-    from eura_mcp import build_loop
-    from services.mart.harness.preview import fetch_image_bytes
-
-    query = (data or {}).get("query")
-    budget = (data or {}).get("budget_max")
-    shop = build_loop.grade_shop(products, budget)
-    header = (
-        f"{out.get('response') or ''}\n\n"
-        f"[shop turn] query={query!r} budget={budget} intent={out.get('intent')} latency={out.get('latency_ms')}ms\n"
-        f"shop_grade: count={shop['count']} all_have_image={shop['all_have_image']} "
-        f"all_have_url={shop['all_have_url']} all_in_budget={shop['all_in_budget']} brands={shop['brands']}\n"
-        f"stash: {out.get('shop_stash')}  (eura-mart-harness: view_shop_results / get_shop_results / open_shop_results)"
-    )
-    board: list = [header]
-    for i, p in enumerate(products, 1):
-        board.append(
-            f"{i}. {(p.get('title') or '')[:70]} | {p.get('brand') or '?'} | "
-            f"{p.get('price') or '?'} | {p.get('source') or '?'}\n"
-            f"   url: {p.get('product_url') or '?'}"
-        )
-        fetched = fetch_image_bytes(p.get("image_url") or "")
-        if fetched:
-            board.append(Image(data=fetched[0], format=fetched[1]))
-    return board
-
-
-# structured_output=False: shop turns return an inline board that includes FastMCP
-# `Image` content blocks. With a structured (dict-typed) return, FastMCP builds an
-# output_model and `model_dump(mode="json")` the result — which can't serialize an
-# Image and raises PydanticSerializationError (board #124). Forcing unstructured
-# routes the return through _convert_to_content, which renders str + Image as content
-# blocks; a plain-dict turn still serializes fine. Mirrors mart_mcp's image tools.
-@mcp.tool(structured_output=False)
+@mcp.tool()
 async def send_message(
     user_id: str,
     text: str,
     modality: str = "voice",
     disable_knowledge: str = "off",
     camera_result: str | list | dict | None = None,
-) -> dict | list:
+) -> dict:
     """Send a turn through the real MiraController and return response + diagnostics.
 
-    SHOP TURNS: when the turn routes to shop_for_item (live product search), the
-    handler tucks product cards into result.data.products and this tool returns an
-    INLINE board instead of the dict — Eura's response, then each pick's caption +
-    IMAGE — so you can verify image<->item match inside the conversation flow. The
-    structured products are also on out['products']. Every other turn returns the
-    usual diagnostics dict unchanged.
+    SHOP TURNS: when the turn routes to shop_for_item (live product search), the return
+    stays a lightweight TEXT dict — `products` (title/brand/price/source/image_url/
+    product_url), `shop_grade`, and `shop_stash` (the saved filename). Images are NOT
+    inlined per turn (that would burn vision tokens every turn). They're baked into the
+    stash at capture; render them ON DEMAND from the eura-mart-harness MCP:
+    view_shop_results() (inline pics), get_shop_results() (artifact card grid), or
+    open_shop_results() (full-size browser) — newest by default. Every other turn
+    returns the usual diagnostics dict unchanged.
 
     camera_result (build-loop camera SIMULATION): a SCRIPTED on-body read, fed into the
     real analyze/rate path with no camera and no CV. Pass free text ("black tee tucked
@@ -449,11 +412,18 @@ async def send_message(
     data = result.get("data") if isinstance(result, dict) else None
     products = data.get("products") if isinstance(data, dict) else None
     if products:
-        out["products"] = products  # also expose structured, for programmatic checks
+        # Text-only by design: stash the turn (bakes images to disk at capture), and
+        # return products + grade + the stash pointer. Images are rendered ON DEMAND from
+        # the stash (eura-mart-harness view/get/open_shop_results), so a shop turn doesn't
+        # burn vision tokens every time — only when CD actually looks.
+        out["products"] = products
+        out["shop_grade"] = build_loop.grade_shop(products, (data or {}).get("budget_max"))
         with contextlib.redirect_stdout(sys.stderr):
-            # Stash first (bakes images at capture), then render the live inline board.
             out["shop_stash"] = await asyncio.to_thread(_stash_shop_results, out, products, data)
-            return await asyncio.to_thread(_shop_board, out, products, data)
+        out["shop_hint"] = (
+            f"Images saved to stash {out['shop_stash']!r} (not inlined, to save tokens). On eura-mart-harness "
+            "call view_shop_results() / get_shop_results() / open_shop_results() (newest by default) to see the cards."
+        )
     return out
 
 
