@@ -11,9 +11,11 @@ User context formatting is NOT owned here — deferred to Taste Ledger (task 2.6
 import re
 
 from controller.coaching_keywords import (
+    count_vague_garment_mentions,
     has_accessory_term,
     has_camera_invite,
     has_full_outfit,
+    has_vague_camera_suggest,
 )
 from controller.response_rewriter import _SUBSTANTIVE_INTENTS
 
@@ -589,6 +591,13 @@ def _eura_turns(recent: str) -> list[str]:
     return [ln[len("Eura:") :].strip() for ln in (recent or "").splitlines() if ln.startswith("Eura:")]
 
 
+def _user_turns(recent: str) -> list[str]:
+    """User-side lines from a recent_conversation block ('User: …' / 'Eura: …').
+    Pass 12.1 — the vague-description scan reads USER turns only so Eura's own rich
+    vocabulary can't suppress the gate."""
+    return [ln[len("User:") :].strip() for ln in (recent or "").splitlines() if ln.startswith("User:")]
+
+
 # 5C.1 — accessory beat. DRAFT copy (needs Marcus voice review): lane-matched,
 # voice density, scrub-safe (no "you're set/good", no tic phrases). "_default"
 # covers no-confident-lane / womenswear (men-first until Phase F).
@@ -603,6 +612,19 @@ _ACCESSORY_CHECK_5C1 = {
 _CAMERA_OFFER_5C2 = (
     "CAMERA OFFER: the fit's basically set and you haven't offered a look yet. "
     'Offer once, casual — "want to show me how it\'s sitting?" ONE ask; if they pass, drop it.'
+)
+
+# Pass 12.1 — camera shortcut for vague descriptions. Conditional injection (Step 2),
+# the position-adjacent backstop to the Step 1 styling_knowledge directive (which
+# under-fired in validation). Fires EARLY (2+ vague user descriptions, before an
+# outfit is assembled); independent of the late 5C.2 fit-invite. DRAFT copy.
+_CAMERA_SHORTCUT_12_1 = (
+    "CAMERA SHORTCUT: The user has described 2+ pieces vaguely — just colors and basic types, no "
+    'detail on fit, fabric, or silhouette. You can\'t coach precisely on "blue sweater" or '
+    '"black pants." Offer the camera ONCE as a faster alternative: "Want to show me what you\'ve '
+    'got on? Easier than describing it." One sentence, soft. Do NOT also ask a verbal clarification '
+    "question this turn — the camera IS the clarification. If they pass, coach with what you have "
+    "and don't re-ask."
 )
 
 
@@ -654,17 +676,39 @@ def get_system_prompt(
         # "User said:", so the LAST insert is closest = highest recency): order
         # becomes [5A vocab][5C.2 camera][5C.1 accessory][User said:]. Depth-capped.
         _recent = (coaching_context or {}).get("recent_conversation") or ""
-        if int((coaching_context or {}).get("session_turn_count") or 0) < _INJECT_DEPTH_CAP:
+        _turn_count = int((coaching_context or {}).get("session_turn_count") or 0)
+        if _turn_count < _INJECT_DEPTH_CAP:
             _eura_text = "\n".join(_eura_turns(_recent))
             _all_text = _recent + "\n" + ((coaching_context or {}).get("transcript") or "")
+            # Pass 12.1 — camera shortcut for vague descriptions. Position-adjacent
+            # backstop to the Step 1 styling_knowledge directive (under-fired in
+            # validation). Scans USER turns ONLY — prior user turns from _recent plus
+            # the CURRENT message (transcript; not yet in conversation_history, so the
+            # 2nd vague mention on this turn counts). session_turn_count excludes the
+            # current turn (add_to_history runs after prompt-build), so >= 1 means
+            # "not the user's first message" — the board's >= 2 would lag a turn since
+            # the 2nd vague mention lands at T2 (count == 1). Uses has_vague_camera_
+            # suggest (12.1 piece-invite), NOT has_camera_invite (5C.2 fit-invite), so
+            # 12.1 and 5C.2 suppress independently — a 12.1 offer must not block 5C.2.
+            # Checked BEFORE the 5C beats and mutually exclusive with them this turn.
+            _user_text = "\n".join(_user_turns(_recent)) + "\n" + ((coaching_context or {}).get("transcript") or "")
+            _fired_12_1 = False
+            if (
+                _turn_count >= 1
+                and not (coaching_context or {}).get("camera_active")
+                and count_vague_garment_mentions(_user_text) >= 2
+                and not has_vague_camera_suggest(_eura_text)
+            ):
+                prompt = prompt.replace("User said:", _CAMERA_SHORTCUT_12_1 + "\n\n" + "User said:", 1)
+                _fired_12_1 = True
             # 5C.2 — camera offer: outfit proposed, accessories already addressed,
             # not already offered, camera off. Pass 9.1 — gated AFTER accessories
             # (has_accessory_term) so the flow is shoes → accessories → camera, not
             # shoes → camera → accessories. The accessory beat (5C.1) fires while
             # has_accessory_term is false and names a watch/chain, which flips it
             # true on the next turn → camera unlocks. The two gates are therefore
-            # mutually exclusive in any single turn.
-            if (
+            # mutually exclusive in any single turn. Skipped the turn 12.1 fires.
+            if not _fired_12_1 and (
                 not (coaching_context or {}).get("camera_active")
                 and has_full_outfit(_all_text)
                 and has_accessory_term(_all_text)
@@ -673,7 +717,7 @@ def get_system_prompt(
                 prompt = prompt.replace("User said:", _CAMERA_OFFER_5C2 + "\n\n" + "User said:", 1)
             # 5C.1 — accessory beat: 3+ Eura turns deep, accessories not yet raised
             # by either speaker. Lane-matched; closest to the marker (fires first).
-            if len(_eura_turns(_recent)) >= 3 and not has_accessory_term(_all_text):
+            if not _fired_12_1 and len(_eura_turns(_recent)) >= 3 and not has_accessory_term(_all_text):
                 _lane = _detect_lane(((coaching_context or {}).get("taste_identity") or {}).get("synthesized_anchor"))
                 prompt = prompt.replace(
                     "User said:",
