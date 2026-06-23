@@ -129,18 +129,24 @@ class EngineConfig:
 # baseline and stays the default. brand_gate is the W1.1 selection ranker (vouched
 # intent only; open intent bypasses to identical raw behavior). brand_gate_filtered
 # is the SHIP config: gate + post-fetch constraint pass (W1.1b) + gender construction
-# + knowledge-layer fit rules (board #103). rerank/affiliate_wrap remain Phase 3 and
-# guarded.
+# + knowledge-layer fit rules (board #103) + budget substitution (board #121).
+# rerank/affiliate_wrap remain Phase 3 and guarded.
 ENGINE_CONFIGS: dict[str, EngineConfig] = {
     "raw_serpapi": EngineConfig(name="raw_serpapi"),
     "brand_gate": EngineConfig(name="brand_gate", brand_gate=True),
-    # SHIP config (board #103): brand gate + per-product constraint filter + knowledge-
-    # layer fit rules (shape the query toward the entry's fit_default + drop results
-    # hitting its exclude_terms). knowledge_rules ALSO makes need-generation rule-aware
-    # (mart_mcp _run_feed reads it off the resolved config), so the whole pipeline —
-    # generation AND search — flips on one flag.
+    # SHIP config (board #103 + #121): brand gate + per-product constraint filter +
+    # knowledge-layer fit rules + budget substitution. knowledge_rules ALSO makes
+    # need-generation rule-aware (mart_mcp _run_feed reads it off the resolved config), so
+    # the whole pipeline — generation AND search — flips on one flag. budget_substitution
+    # (board #114) routes an over-budget on-taste brand DOWN to its value counterpart;
+    # promoted to ship after the Theo A/B (board #121: substitution fired correctly across
+    # lanes with the all-104 edges, item quality 0.85->0.87, no-harm elsewhere).
     "brand_gate_filtered": EngineConfig(
-        name="brand_gate_filtered", brand_gate=True, constraint_filter=True, knowledge_rules=True
+        name="brand_gate_filtered",
+        brand_gate=True,
+        constraint_filter=True,
+        knowledge_rules=True,
+        budget_substitution=True,
     ),
     # Rollback / debug baseline (board #103): the pre-rules ship config (gate + filter,
     # NO knowledge_rules). Roll the fit rules back by pointing at this; it also stays the
@@ -159,16 +165,14 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
     "brand_gate_budget": EngineConfig(
         name="brand_gate_budget", brand_gate=True, constraint_filter=True, budget_cap=True
     ),
-    # board #114 — ship config + budget substitution: when the ceiling eliminates an
-    # on-taste brand, route to its value counterpart (inverse aspiration_alternatives)
-    # instead of starving the lane. The A/B config for measuring the substitution lift
-    # before folding it into brand_gate_filtered.
-    "brand_gate_filtered_substitution": EngineConfig(
-        name="brand_gate_filtered_substitution",
-        brand_gate=True,
-        constraint_filter=True,
-        knowledge_rules=True,
-        budget_substitution=True,
+    # Rollback / regression baseline for substitution (board #121): the PRE-substitution
+    # ship config (gate + filter + knowledge_rules, NO budget_substitution). The old
+    # `brand_gate_filtered` — point here to roll substitution back, or to re-measure the
+    # substitution lift (ship vs this). `brand_gate_filtered_substitution` was REMOVED
+    # (it is now identical to ship); a call with that name errors, same as the #244
+    # `brand_gate_filtered_rules` removal.
+    "brand_gate_filtered_nosub": EngineConfig(
+        name="brand_gate_filtered_nosub", brand_gate=True, constraint_filter=True, knowledge_rules=True
     ),
 }
 

@@ -512,8 +512,9 @@ def test_resolve_ceiling_with_source_reports_each_rung():
 
 
 def test_build_feed_threads_budget_substitution_flag_end_to_end():
-    """The flag wiring: config -> engine -> gate -> feed.per_need. brand_gate_filtered_substitution
-    produces substitutions on a tight-budget aspirational Need; the plain ship config does not
+    """The flag wiring: config -> engine -> gate -> feed.per_need. The SHIP config
+    brand_gate_filtered (substitution folded in, board #121) produces substitutions on a
+    tight-budget aspirational Need; the brand_gate_filtered_nosub baseline does not
     (proves the config flag actually controls the new path, end to end)."""
     need = ProductSpec(
         spec_id="k",
@@ -528,7 +529,7 @@ def test_build_feed_threads_budget_substitution_flag_end_to_end():
     def fn(query, brands, max_results, start, max_price=None):
         return items  # query-agnostic: substitutions come from the gate, not the search results
 
-    base = asyncio.run(build_feed([need], "brand_gate_filtered", search_fn=fn, with_taste=False))
-    sub = asyncio.run(build_feed([need], "brand_gate_filtered_substitution", search_fn=fn, with_taste=False))
-    assert base["per_need"][0]["substitutions"] == []  # flag off -> no substitution
-    assert sub["per_need"][0]["substitutions"]  # flag on -> substitutions recorded in per_need
+    base = asyncio.run(build_feed([need], "brand_gate_filtered_nosub", search_fn=fn, with_taste=False))
+    sub = asyncio.run(build_feed([need], "brand_gate_filtered", search_fn=fn, with_taste=False))
+    assert base["per_need"][0]["substitutions"] == []  # baseline (flag off) -> no substitution
+    assert sub["per_need"][0]["substitutions"]  # ship (flag on) -> substitutions recorded in per_need
