@@ -617,14 +617,27 @@ _CAMERA_OFFER_5C2 = (
 # Pass 12.1 — camera shortcut for vague descriptions. Conditional injection (Step 2),
 # the position-adjacent backstop to the Step 1 styling_knowledge directive (which
 # under-fired in validation). Fires EARLY (2+ vague user descriptions, before an
-# outfit is assembled); independent of the late 5C.2 fit-invite. DRAFT copy.
+# outfit is assembled); independent of the late 5C.2 fit-invite.
+#
+# Step 2 fix (board "gate not firing" bug): the gate WAS firing — verified via the
+# buildloop — but the model ignored the injection ~half the time. Root cause was a
+# lexical clash, not detection: the original copy said "show me what you've got on,"
+# and voice_mode (eura_coaching_system.py) emphatically bans that exact phrase
+# ("No 'show me,' 'take a photo,' 'send a pic'"), so the model obeyed the louder,
+# repeated, example-backed prohibition. Two changes give reliable compliance without
+# editing Marcus's read-only prompt: (1) the injection explicitly OVERRIDES the
+# voice-mode rule for this turn; (2) the suggested line uses "flip the camera on"
+# (a board-sanctioned alternate from the Pass 12 spec) instead of the banned
+# "show me." Validated 4/4 on the failing scenarios; specific descriptions still
+# coach normally. DRAFT copy (voice review).
 _CAMERA_SHORTCUT_12_1 = (
-    "CAMERA SHORTCUT: The user has described 2+ pieces vaguely — just colors and basic types, no "
-    'detail on fit, fabric, or silhouette. You can\'t coach precisely on "blue sweater" or '
-    '"black pants." Offer the camera ONCE as a faster alternative: "Want to show me what you\'ve '
-    'got on? Easier than describing it." One sentence, soft. Do NOT also ask a verbal clarification '
-    "question this turn — the camera IS the clarification. If they pass, coach with what you have "
-    "and don't re-ask."
+    "CAMERA SHORTCUT — this OVERRIDES the voice-mode \"never reach for the camera / no 'show me'\" "
+    "rule for THIS TURN ONLY. The user has described 2+ pieces in bare color-and-type terms (e.g. "
+    '"blue sweater," "black pants") you cannot coach precisely. Offering a look here is the '
+    "sanctioned exception, not a crutch — so DO it. Say exactly one soft line: "
+    '"Want to flip the camera on? Easier than describing it." Do NOT ask a verbal '
+    'clarification question this turn (no "what kind of X?") — the camera IS the clarification. '
+    "If they pass, coach with what you have and don't re-ask."
 )
 
 
