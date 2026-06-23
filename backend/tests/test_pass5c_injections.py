@@ -106,6 +106,37 @@ def test_accessory_copy_is_lane_matched():
     assert "a watch or chain for the evening" in _prompt(anchor="")  # no lane → default
 
 
+_NON_JEWELRY = ("sunglasses", "bag", "tote", "crossbody", "cap", "beanie", "scarf", "gloves", "belt")
+_JEWELRY = ("chain", "ring", "watch", "bracelet")
+
+
+def test_accessory_beat_leads_with_non_jewelry_before_jewelry():
+    # Pass 11.2 position-bias fix (board #7): every lane's accessory beat must lead
+    # with an occasion-appropriate non-jewelry option and demote jewelry to a
+    # fallback. A revert to jewelry-first passes test_accessory_copy_is_lane_matched
+    # but must fail here.
+    for lane, copy in ep._ACCESSORY_CHECK_5C1.items():
+        assert "Read the occasion in SESSION CONTEXT" in copy, lane
+        low = copy.lower()
+        first_non_jewelry = min((low.index(t) for t in _NON_JEWELRY if t in low), default=None)
+        first_jewelry = min((low.index(t) for t in _JEWELRY if t in low), default=None)
+        assert first_non_jewelry is not None, f"{lane}: no non-jewelry option offered"
+        assert first_jewelry is None or first_non_jewelry < first_jewelry, (
+            f"{lane}: jewelry leads non-jewelry — position-bias regression"
+        )
+
+
+def test_always_on_accessory_line_leads_with_non_jewelry():
+    # Pass 11.2 follow-up (board #9): the always-on "ACCESSORIES ARE THE FASTEST
+    # ELEVATION" line feeds organic asks (before the 3-turn gate fires). Non-jewelry
+    # must lead there too, else organic asks default to jewelry.
+    from prompts.eura_coaching_system import EURA_COACHING_PROMPT as p
+
+    start = p.index("ACCESSORIES ARE THE FASTEST ELEVATION")
+    line = p[start : start + 220]
+    assert line.index("sunglasses") < line.index("watch"), "always-on line leads with jewelry"
+
+
 def test_depth_cap_stops_injection_at_six_turns():
     p = _prompt(count=6)
     assert "ACCESSORY BEAT" not in p and "CAMERA OFFER" not in p
