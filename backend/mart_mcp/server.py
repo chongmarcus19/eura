@@ -752,16 +752,26 @@ def view_report(name: str) -> list:
 
 _SHOP_DIR = _BACKEND.parent / "evals" / "shop"
 
-_SHOP_CSS = (
-    "body{font-family:system-ui,-apple-system,sans-serif;margin:24px;background:#faf9f7;color:#222}"
-    "h2{margin:0 0 2px}.judge{background:#f0ede8;padding:10px 14px;border-radius:8px;margin:12px 0;font-size:14px}"
-    ".prof{font-size:13px;color:#555;margin:6px 0 14px;font-style:italic}"
-    ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}"
-    ".card{border:1px solid #e3e0da;border-radius:10px;overflow:hidden;background:#fff}"
-    ".card img{width:100%;height:230px;object-fit:contain;background:#f4f2ef}.card .body{padding:10px}"
-    ".title{font-weight:600;font-size:13px;margin:2px 0;line-height:1.3}.meta{font-size:12px;color:#666}"
-    "a{color:#3a6ea5;text-decoration:none}"
-)
+# The report FORMAT lives in a template (templates/shop_report.html), not in code: a run
+# just fills the slots. Edit the template to restyle the card grid without touching Python.
+# The markup between <!--CARD-->...<!--/CARD--> is the per-product sub-template.
+_SHOP_TEMPLATE_PATH = Path(__file__).parent / "templates" / "shop_report.html"
+_shop_template_cache: tuple[Any, Any] | None = None
+
+
+def _load_shop_template() -> tuple[Any, Any]:
+    """Load + cache the report template as (document, card) string.Templates. Uses
+    string.Template ($-substitution) so the CSS braces pass through untouched, and reads
+    the file ONCE (cached) — the format isn't rebuilt per run, only its data slots."""
+    global _shop_template_cache
+    if _shop_template_cache is None:
+        import string
+
+        raw = _SHOP_TEMPLATE_PATH.read_text(encoding="utf-8")
+        doc, _, card = raw.partition("<!--CARD-->")
+        card = card.replace("<!--/CARD-->", "").strip()
+        _shop_template_cache = (string.Template(doc), string.Template(card))
+    return _shop_template_cache
 
 
 def _resolve_shop(name: str | None) -> Path | None:
@@ -779,34 +789,41 @@ def _resolve_shop(name: str | None) -> Path | None:
 
 
 def _shop_html(stash: dict[str, Any]) -> str:
-    """Self-contained HTML card grid for one shop stash (images already base64-baked).
-    Adds the product URL (clickable) + the shop_grade badges."""
+    """Fill the shop report template with ONE stash's data (images already base64-baked).
+    Format/CSS live in templates/shop_report.html — this only injects values into the slots
+    ($query/$budget/$ts/$grade/$response/$cards, and per card $img/$url/$title/$brand/
+    $price/$source)."""
     import html as _html
 
+    doc_t, card_t = _load_shop_template()
     g = stash.get("shop_grade") or {}
-    parts = ["<!doctype html><meta charset='utf-8'><title>Eura Shop Results</title><style>", _SHOP_CSS, "</style>"]
-    parts.append(
-        f"<h2>Shop — {_html.escape(str(stash.get('query') or '?'))} "
-        f"<small>budget {stash.get('budget_max')} · {_html.escape(str(stash.get('ts') or ''))}</small></h2>"
-        f"<div class='judge'>grade: count {g.get('count')} · all_image {g.get('all_have_image')} · "
+    grade = (
+        f"grade: count {g.get('count')} · all_image {g.get('all_have_image')} · "
         f"all_url {g.get('all_have_url')} · in_budget {g.get('all_in_budget')} · "
-        f"brands {_html.escape(', '.join(g.get('brands') or []))}</div>"
-        f"<div class='prof'>{_html.escape(str(stash.get('response') or ''))}</div><div class='grid'>"
+        f"brands {_html.escape(', '.join(g.get('brands') or []))}"
     )
+    cards = []
     for it in stash.get("products", []):
         img = it.get("image_b64") or ""
-        url = _html.escape(str(it.get("product_url") or "#"))
-        parts.append(
-            "<div class='card'>"
-            + (f"<img src='{img}' alt=''>" if img else "<div style='height:230px;background:#f4f2ef'></div>")
-            + "<div class='body'>"
-            + f"<div class='title'><a href='{url}' target='_blank'>{_html.escape(str(it.get('title') or ''))}</a></div>"
-            + f"<div class='meta'>{_html.escape(str(it.get('brand') or '?'))} · "
-            f"{_html.escape(str(it.get('price') or '?'))} · {_html.escape(str(it.get('source') or '?'))}</div>"
-            + "</div></div>"
+        img_tag = f"<img src='{img}' alt=''>" if img else "<div style='height:230px;background:#f4f2ef'></div>"
+        cards.append(
+            card_t.substitute(
+                img=img_tag,
+                url=_html.escape(str(it.get("product_url") or "#")),
+                title=_html.escape(str(it.get("title") or "")),
+                brand=_html.escape(str(it.get("brand") or "?")),
+                price=_html.escape(str(it.get("price") or "?")),
+                source=_html.escape(str(it.get("source") or "?")),
+            )
         )
-    parts.append("</div>")
-    return "".join(parts)
+    return doc_t.substitute(
+        query=_html.escape(str(stash.get("query") or "?")),
+        budget=_html.escape(str(stash.get("budget_max"))),
+        ts=_html.escape(str(stash.get("ts") or "")),
+        grade=grade,
+        response=_html.escape(str(stash.get("response") or "")),
+        cards="".join(cards),
+    )
 
 
 @mcp.tool()
