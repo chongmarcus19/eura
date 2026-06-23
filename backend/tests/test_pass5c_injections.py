@@ -16,9 +16,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from controller import eura_persona as ep
 from controller.coaching_keywords import (
+    count_vague_garment_mentions,
     has_accessory_term,
     has_camera_invite,
     has_full_outfit,
+    has_vague_camera_suggest,
 )
 from controller.response_rewriter import defuse_premature_closure
 
@@ -157,6 +159,157 @@ def test_accessory_gate_needs_three_eura_turns():
 def test_camera_gate_needs_full_outfit():
     # turns=2 → last line is the outfit line is dropped; only 2 Eura turns, no full outfit yet.
     assert "CAMERA OFFER" not in _prompt(turns=2, outfit=False)
+
+
+# --------------------------------------------------------------------------- #
+# Pass 12.1 — vague-description camera shortcut (scanners + injection gate)
+# --------------------------------------------------------------------------- #
+def test_vague_scanner_counts_and_threshold():
+    assert count_vague_garment_mentions("I have a blue sweater\nblack pants today") == 2
+    assert count_vague_garment_mentions("charcoal merino crewneck and slim olive chinos") == 0
+    assert count_vague_garment_mentions("just a blue sweater") == 1
+    assert count_vague_garment_mentions("") == 0
+
+
+def test_vague_camera_suggest_detector_is_scoped():
+    # 12.1 piece-invite matches; 5C.2 fit-invite copy must NOT match it (independence).
+    assert has_vague_camera_suggest("Want to show me what you've got on? Easier than describing it.")
+    assert not has_vague_camera_suggest("want to show me how it's sitting?")
+
+
+def test_narrowed_camera_invite_keeps_5c2_drops_piece_invite():
+    # Pass 12.1 narrowed has_camera_invite to 5C.2 fit-invite phrasing only:
+    # the "it is" spelling still matches (pin), the 12.1 piece-invite no longer does
+    # (so a 12.1 offer can't trip 5C.2's suppressor → beats stay independent).
+    assert has_camera_invite("want to show me how it is sitting?")
+    assert has_camera_invite("how it's sitting")
+    assert not has_camera_invite("show me what you've got on")
+
+
+def _vague_ctx(turn_count=1, camera=False, eura_offered=False, specific=False, transcript="ok cool"):
+    """coaching_context whose USER turns carry vague garment descriptions. Eura turns
+    are neutral unless eura_offered (then Eura already gave the 12.1 piece-invite)."""
+    user_lines = (
+        ["charcoal merino crewneck", "slim olive chinos", "suede chelsea boots"]
+        if specific
+        else ["blue sweater", "black pants", "brown shoes"]
+    )
+    eura_line = (
+        "Eura: show me what you've got on? easier than describing it" if eura_offered else "Eura: nice, tell me more"
+    )
+    recent = "\n".join(f"User: {u}\n{eura_line}" for u in user_lines)
+    return {
+        "camera_active": camera,
+        "session_turn_count": turn_count,
+        "recent_conversation": recent,
+        "transcript": transcript,
+        "taste_identity": {"confidence": 0.85, "synthesized_anchor": "classic clean tailored"},
+        "_primary_intent": "fashion_question",
+        "_prior_substantive_turn": True,
+    }
+
+
+def _vprompt(**kw):
+    return ep.get_system_prompt("fashion_question", modality="voice", coaching_context=_vague_ctx(**kw))
+
+
+def test_12_1_fires_on_two_plus_vague_descriptions():
+    assert "CAMERA SHORTCUT" in _vprompt()
+
+
+def test_12_1_counts_current_turn_transcript():
+    # The 2nd vague mention lands on THIS turn (transcript), with one prior in
+    # history → must still fire (transcript is not yet in conversation_history).
+    ctx = {
+        "camera_active": False,
+        "session_turn_count": 1,
+        "recent_conversation": "User: blue sweater\nEura: nice, tell me more",
+        "transcript": "and some black pants",
+        "taste_identity": {"confidence": 0.85, "synthesized_anchor": "classic clean tailored"},
+        "_primary_intent": "fashion_question",
+        "_prior_substantive_turn": True,
+    }
+    assert "CAMERA SHORTCUT" in ep.get_system_prompt("fashion_question", modality="voice", coaching_context=ctx)
+
+
+def test_12_1_suppressed_on_first_turn():
+    # session_turn_count == 0 → user's first message; don't fire even if 2+ vague.
+    assert "CAMERA SHORTCUT" not in _vprompt(turn_count=0)
+
+
+def test_12_1_suppressed_when_camera_active():
+    assert "CAMERA SHORTCUT" not in _vprompt(camera=True)
+
+
+def test_12_1_suppressed_when_already_offered():
+    assert "CAMERA SHORTCUT" not in _vprompt(eura_offered=True)
+
+
+def test_12_1_not_fired_on_specific_descriptions():
+    assert "CAMERA SHORTCUT" not in _vprompt(specific=True)
+
+
+def test_12_1_mutually_exclusive_with_5c_beats():
+    # 3 vague user turns + 3 neutral Eura turns, no accessories → the 5C.1 accessory
+    # beat WOULD be eligible (>=3 Eura turns, no accessory), but 12.1 fires first and
+    # skips the 5C block this turn.
+    p = _vprompt()
+    assert "CAMERA SHORTCUT" in p
+    assert "ACCESSORY BEAT" not in p and "CAMERA OFFER" not in p
+
+
+def test_12_1_does_not_block_later_5c2():
+    # Independence: a prior 12.1 piece-invite in Eura's transcript must not satisfy
+    # the 5C.2 suppressor. Drive a full outfit + accessories addressed with the 12.1
+    # line present in history → 5C.2 still fires.
+    recent = (
+        "User: blue sweater\nEura: show me what you've got on? easier than describing it\n"
+        "User: ok i turned it off\nEura: chinos, an oxford, boots, and a watch on the wrist."
+    )
+    ctx = {
+        "camera_active": False,
+        "session_turn_count": 2,
+        "recent_conversation": recent,
+        "transcript": "ok cool",
+        "taste_identity": {"confidence": 0.85, "synthesized_anchor": "classic clean tailored"},
+        "_primary_intent": "fashion_question",
+        "_prior_substantive_turn": True,
+    }
+    p = ep.get_system_prompt("fashion_question", modality="voice", coaching_context=ctx)
+    assert "CAMERA OFFER" in p  # 5C.2 not blocked by the earlier 12.1 offer
+
+
+def test_12_1_respects_depth_cap_boundary():
+    # 12.1 lives inside the shared `session_turn_count < _INJECT_DEPTH_CAP` block.
+    # Just under the cap it can fire; at the cap the whole injection block is skipped.
+    assert "CAMERA SHORTCUT" in _vprompt(turn_count=ep._INJECT_DEPTH_CAP - 1)
+    assert "CAMERA SHORTCUT" not in _vprompt(turn_count=ep._INJECT_DEPTH_CAP)
+
+
+def test_12_1_counts_repeated_same_item():
+    # Documented behavior: the scan counts garment MENTIONS, not distinct items, so
+    # the same vague item repeated across turns accumulates. Acceptable (12.1 fires
+    # once, and a repeatedly-undescribed item still warrants the offer) — pin it so a
+    # future dedup change is a conscious decision, not an accident.
+    assert count_vague_garment_mentions("I have a blue sweater. yeah the blue sweater") == 2
+
+
+def test_vague_proximity_window():
+    # A specificity term within ~5 words disqualifies the mention; far enough away it
+    # doesn't bleed. "slim" right on "jeans" → specific (0). A specificity word far
+    # from the only garment → still vague (1).
+    assert count_vague_garment_mentions("slim jeans") == 0
+    far = "merino is a great fabric in general but anyway i grabbed a blue sweater"
+    assert count_vague_garment_mentions(far) == 1
+
+
+def test_user_turns_requires_exact_prefix():
+    # The gate scans _user_turns(recent); it keys strictly on the "User:" prefix.
+    # If production ever changed the casing/label, _user_turns would return [] and the
+    # gate would silently never fire — pin the contract.
+    assert ep._user_turns(None) == [] and ep._user_turns("") == []
+    parsed = ep._user_turns("user: lower\nUser: real one\nEura: hi there\nno prefix here")
+    assert parsed == ["real one"]  # lowercase + non-prefixed + Eura lines all dropped
 
 
 # --------------------------------------------------------------------------- #

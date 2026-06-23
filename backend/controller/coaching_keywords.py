@@ -41,11 +41,49 @@ _SHOE_RE = re.compile(
     re.I,
 )
 
-# Camera-invite phrasing Eura uses to offer a look (scan EURA turns only, so a
-# user's "show me options" can't be misread as an already-made offer).
+# 5C.2 FIT-INVITE phrasing — Eura offering a look at the ASSEMBLED outfit ("how
+# it's sitting"). Pass 12.1 narrowed this from the old broad "show me" set so the
+# EARLY 12.1 piece-invite ("show me what you've got on") no longer trips it —
+# otherwise a 12.1 offer would suppress the late 5C.2 beat (board's independence
+# requirement). The 12.1 piece-invite has its own detector, has_vague_camera_suggest.
+# The `it(?:'?s| is)?` alternation covers "how it's / how its / how it is sitting".
+# Scan EURA turns only, so a user's "show me options" can't read as an offer.
 _CAMERA_INVITE_RE = re.compile(
-    r"(show me|let me see|lemme see|slip it on|throw it on|how it'?s sitting"
-    r"|see how it|see those|can i see|want(?:\s+to|na)\s+show me|show you)",
+    r"(how it(?:'?s| is)?\s+(?:sitting|looking|coming together)"
+    r"|how it all (?:looks|sits)"
+    r"|how it looks on you"
+    r"|how the fit (?:looks|sits)"
+    r"|see how it(?:'?s| is)?\s+(?:sitting|looking))",
+    re.I,
+)
+
+# 12.1 PIECE-INVITE phrasing — Eura offering the camera EARLY to see individual
+# pieces the user can't describe ("show me what you've got on"). Kept SEPARATE from
+# the 5C.2 fit-invite above so the two beats suppress independently: a 12.1 offer
+# must not block the later 5C.2 offer. Used only by has_vague_camera_suggest as
+# 12.1's own "already offered" check.
+_VAGUE_CAMERA_SUGGEST_RE = re.compile(
+    r"(show me what you(?:'?ve| have| ')?\s*(?:got|have)(?:\s+on)?"
+    r"|show me what you'?re (?:working with|wearing|in)"
+    r"|(?:flip|turn|switch) (?:the |your )?camera on"
+    r"|want(?:\s+to|na)?\s+(?:show me|see) what you (?:have|'?ve got|got)"
+    r"|easier than describing it)",
+    re.I,
+)
+
+# Pass 12.1 vague-description detection. A garment mention is "vague" when a
+# category word (top/bottom/shoe) appears with no fit / texture / silhouette / brand
+# detail nearby — "blue sweater," "black pants." Color does NOT make it specific
+# (and isn't required at all — "a sweater" is even vaguer); _SPECIFICITY_RE nearby is
+# the only disqualifier. Brand-proximity is approximated by the word list only — a
+# full brand-graph lookup would need I/O (this module is pure/regex-only), so the
+# gate's 2+ threshold is the real under-fire backstop against a missed brand.
+_SPECIFICITY_RE = re.compile(
+    r"\b(slim|oversized|cropped|wide|baggy|tapered|boxy|fitted|relaxed|straight[- ]?leg"
+    r"|cable[- ]?knit|merino|linen|corduroy|flannel|ribbed|suede|leather|denim|cotton"
+    r"|wool|silk|cashmere|tweed|chambray|satin"
+    r"|crew[- ]?neck|v[- ]?neck|henley|turtleneck|mock[- ]?neck|button[- ]?down|polo"
+    r"|oxford|double[- ]?breasted|quarter[- ]?zip)\b",
     re.I,
 )
 
@@ -65,3 +103,27 @@ def has_full_outfit(text: str) -> bool:
     if not text:
         return False
     return bool(_TOP_RE.search(text) and _BOTTOM_RE.search(text) and _SHOE_RE.search(text))
+
+
+def has_vague_camera_suggest(text: str) -> bool:
+    """True if `text` contains a 12.1 PIECE-invite ("show me what you've got on").
+    Separate from has_camera_invite (5C.2 fit-invite) so the two beats suppress
+    independently — a 12.1 offer must not block the later 5C.2 offer."""
+    return bool(text) and bool(_VAGUE_CAMERA_SUGGEST_RE.search(text))
+
+
+def count_vague_garment_mentions(text: str) -> int:
+    """Count garment mentions that are "vague" — a top/bottom/shoe category word with
+    no fit / texture / silhouette / brand detail within ~5 words. "blue sweater" and
+    "black pants" each count 1; "charcoal merino crewneck" counts 0. Under-fires by
+    design (board id=22): a nearby specificity term disqualifies the mention."""
+    if not text:
+        return 0
+    count = 0
+    for cat_re in (_TOP_RE, _BOTTOM_RE, _SHOE_RE):
+        for m in cat_re.finditer(text):
+            window = text[max(0, m.start() - 30) : m.end() + 30]
+            if _SPECIFICITY_RE.search(window):
+                continue  # fit/texture/silhouette/brand nearby → specific, not vague
+            count += 1
+    return count
