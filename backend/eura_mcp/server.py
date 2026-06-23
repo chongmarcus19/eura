@@ -206,7 +206,13 @@ def _shop_board(out: dict, products: list, data: dict) -> list:
     return board
 
 
-@mcp.tool()
+# structured_output=False: shop turns return an inline board that includes FastMCP
+# `Image` content blocks. With a structured (dict-typed) return, FastMCP builds an
+# output_model and `model_dump(mode="json")` the result — which can't serialize an
+# Image and raises PydanticSerializationError (board #124). Forcing unstructured
+# routes the return through _convert_to_content, which renders str + Image as content
+# blocks; a plain-dict turn still serializes fine. Mirrors mart_mcp's image tools.
+@mcp.tool(structured_output=False)
 async def send_message(
     user_id: str,
     text: str,
