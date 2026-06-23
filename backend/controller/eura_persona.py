@@ -534,9 +534,9 @@ _LANE_KEYWORDS = [
     ("classic", re.compile(r"\b(classic|clean|tailored|minimal|quiet|preppy|refined|timeless)\b", re.I)),
 ]
 _LANE_VOCAB = {
-    "streetwear": "GARMENT VOCABULARY FOR THIS USER: cargos, wide pants, graphic tees, camp collar shirts, oversized layers, bomber jackets, chunky sneakers, combat boots.",
-    "classic": "GARMENT VOCABULARY FOR THIS USER: trousers, chinos, knits, cashmere, oxfords, polos, loafers, leather shoes, minimal accessories.",
-    "workwear": "GARMENT VOCABULARY FOR THIS USER: carpenter pants, flannels, heavyweight tees, overshirts, chore jackets, boots, durable fabrics.",
+    "streetwear": "GARMENT VOCABULARY FOR THIS USER: cargos, wide pants, graphic tees, camp collar shirts, oversized layers, bomber jackets. Footwear: chunky trainers (New Balance, ASICS, Salomon), combat boots, skate shoes — beyond the usual white sneakers.",
+    "classic": "GARMENT VOCABULARY FOR THIS USER: trousers, chinos, knits, cashmere, oxfords, polos, minimal accessories. Footwear: derbies, brogues, Chelsea boots, suede loafers (penny/bit), leather sneakers — vary it beyond plain loafers.",
+    "workwear": "GARMENT VOCABULARY FOR THIS USER: carpenter pants, flannels, heavyweight tees, overshirts, chore jackets, durable fabrics. Footwear: service boots, work boots, lace-up boots, derbies.",
 }
 
 
@@ -593,10 +593,10 @@ def _eura_turns(recent: str) -> list[str]:
 # voice density, scrub-safe (no "you're set/good", no tic phrases). "_default"
 # covers no-confident-lane / womenswear (men-first until Phase F).
 _ACCESSORY_CHECK_5C1 = {
-    "streetwear": "ACCESSORY BEAT: the fit's there but you haven't touched jewelry. Your next move is ONE ask, then move on — a chain or rings to finish it? If they pass, close.",
-    "classic": "ACCESSORY BEAT: the fit's there but nothing on the wrist yet. Your next move is ONE ask, then move on — a watch or bracelet to finish it? If they pass, close.",
-    "workwear": "ACCESSORY BEAT: the fit's there but nothing on the wrist yet. Your next move is ONE ask, then move on — a watch or a simple band to finish it? If they pass, close.",
-    "_default": "ACCESSORY BEAT: the fit's there but you haven't covered accessories. Your next move is ONE ask, then move on — a watch, chain, or ring, whatever's their style? If they pass, close.",
+    "streetwear": "ACCESSORY BEAT: the fit's there but accessories are untouched. Read the occasion in SESSION CONTEXT and lead with what fits it — sunglasses or a cap if they're outside, a crossbody or tote if they're moving around all day, a scarf or beanie if it's cold; fall back to a chain or rings for an evening out. ONE ask, one or two categories, then move on. If they pass, close.",
+    "classic": "ACCESSORY BEAT: the fit's there but accessories are untouched. Read the occasion in SESSION CONTEXT and lead with what fits it — sunglasses and a leather bag for daytime out, a texture-matched scarf or gloves if it's cold, a cap for casual outdoors; fall back to a watch or minimal jewelry for dinner or formal. ONE ask, one or two categories, then move on. If they pass, close.",
+    "workwear": "ACCESSORY BEAT: the fit's there but accessories are untouched. Read the occasion in SESSION CONTEXT and lead with what fits it — a cap or beanie outdoors, a bag if they're carrying for the day, a scarf if it's cold, a belt if they're tucking; fall back to a watch or simple band for a night out. ONE ask, one or two categories, then move on. If they pass, close.",
+    "_default": "ACCESSORY BEAT: the fit's there but accessories are untouched. Read the occasion in SESSION CONTEXT and lead with what fits it — sunglasses or a bag for daytime, a cap outdoors, a scarf if it's cold; fall back to a watch or chain for the evening. ONE ask, one or two categories, then move on. If they pass, close.",
 }
 
 # 5C.2 — camera offer. DRAFT copy (needs Marcus voice review).
