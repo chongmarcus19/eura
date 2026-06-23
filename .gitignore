@@ -329,3 +329,5 @@ backend/.venv311/
 
 # Local scratch / coordination artifacts (A/B harness, prototypes, board log)
 planning/
+# Shop-result stashes + generated card-grid HTML (buildloop shop turns, runtime)
+evals/shop/

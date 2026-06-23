@@ -174,6 +174,50 @@ def set_scenario(
         return {"error": str(e)}
 
 
+def _stash_shop_results(out: dict, products: list, data: dict) -> str:
+    """Persist a shop turn to evals/shop/<...>.json with images BAKED IN (downscaled
+    base64) AT CAPTURE TIME. Google thumbnail URLs are transient, so baking now is what
+    lets an old shop result still render weeks later — the point of a longitudinal log
+    (same idea as feed_calibration.jsonl). The eura-mart-harness MCP's
+    view_shop_results / get_shop_results / open_shop_results render from these stashes.
+    Returns the stash filename. Never raises — a stash failure must not break the turn."""
+    import base64 as _b64
+    import datetime as _dt
+    import json as _json
+
+    from eura_mcp import build_loop
+    from services.mart.harness.preview import downscale_image, fetch_image_bytes
+
+    try:
+        query = (data or {}).get("query")
+        budget = (data or {}).get("budget_max")
+        baked = []
+        for p in products:
+            rec = dict(p)  # copy — never mutate the live products the board still renders
+            fetched = fetch_image_bytes(p.get("image_url") or "")
+            if fetched:
+                small = downscale_image(fetched[0], max_px=400, quality=72) or fetched
+                rec["image_b64"] = "data:image/{};base64,{}".format(small[1], _b64.b64encode(small[0]).decode("ascii"))
+            baked.append(rec)
+        stash = {
+            "ts": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+            "user_id": out.get("user_id"),
+            "query": query,
+            "budget_max": budget,
+            "shop_grade": build_loop.grade_shop(products, budget),
+            "response": out.get("response"),
+            "products": baked,
+        }
+        d = _BACKEND.parent / "evals" / "shop"
+        d.mkdir(parents=True, exist_ok=True)
+        user = str(out.get("user_id") or "user").replace("/", "_")
+        name = f"shop_{user}_{_dt.datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+        (d / name).write_text(_json.dumps(stash, ensure_ascii=False), encoding="utf-8")
+        return name
+    except Exception as e:  # stash is a convenience log; never fail the turn over it
+        return f"(stash failed: {type(e).__name__})"
+
+
 def _shop_board(out: dict, products: list, data: dict) -> list:
     """Render a shop turn's products INLINE so the conversation flow shows Eura's
     response + the actual product pictures (caption + Image) for image<->item
@@ -191,7 +235,8 @@ def _shop_board(out: dict, products: list, data: dict) -> list:
         f"{out.get('response') or ''}\n\n"
         f"[shop turn] query={query!r} budget={budget} intent={out.get('intent')} latency={out.get('latency_ms')}ms\n"
         f"shop_grade: count={shop['count']} all_have_image={shop['all_have_image']} "
-        f"all_have_url={shop['all_have_url']} all_in_budget={shop['all_in_budget']} brands={shop['brands']}"
+        f"all_have_url={shop['all_have_url']} all_in_budget={shop['all_in_budget']} brands={shop['brands']}\n"
+        f"stash: {out.get('shop_stash')}  (eura-mart-harness: view_shop_results / get_shop_results / open_shop_results)"
     )
     board: list = [header]
     for i, p in enumerate(products, 1):
@@ -406,6 +451,8 @@ async def send_message(
     if products:
         out["products"] = products  # also expose structured, for programmatic checks
         with contextlib.redirect_stdout(sys.stderr):
+            # Stash first (bakes images at capture), then render the live inline board.
+            out["shop_stash"] = await asyncio.to_thread(_stash_shop_results, out, products, data)
             return await asyncio.to_thread(_shop_board, out, products, data)
     return out
 
