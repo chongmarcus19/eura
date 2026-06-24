@@ -172,9 +172,46 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
 # swap); predicate tics are DETECT-ONLY (cutting "grounds it"/"does the work"
 # leaves a fragment, and the right replacement is context-specific). No LLM/DB.
 
+# Pass 15.1 — staccato adjective wrap-ups ("Easy, put-together, done." / "Clean,
+# simple, sharp."). AI summary cadence where the model labels its own output; a
+# friend doesn't narrate the completion of a thought in three adjectives. Gated to a
+# closure-adjective VOCAB (not any \w+) so legit standalone lists ("Navy, grey,
+# cream.") are never touched — the board's suggested generic regex would have eaten
+# those. Seed set is the two known Round-4 true positives plus the diversity words a
+# reviewer flagged from Sonnet output; Round-04 readout isn't in the repo, so the
+# corpus is thin. TODO: expand vocab from production logs once [EM_DASH_DENSITY]-style
+# telemetry surfaces real wrap-ups.
+# Scoped (?i:) so the vocab matches a capitalized sentence-opener ("Clean") while the
+# surrounding patterns stay case-sensitive (the [A-Z] next-sentence lookahead must mean
+# a real capital).
+_WRAPUP_ADJ = (
+    r"(?i:easy|clean|simple|sharp|done|polished|effortless|put-together|sorted|crisp"
+    r"|solid|set|minimal|sleek|perfect|casual|cool|relaxed|confident)"
+)
+
 # CUT: excise the matched phrase entirely (no recoverable meaning). Longest/most-
 # specific first so a broad pattern doesn't eat a span a narrower one should own.
 _PHRASE_CUT_PATTERNS = [
+    # Pass 15.1 — staccato adjective wrap-up: 2-3 vocab adjectives, comma-separated
+    # (optional trailing "and"), as a STANDALONE concluding sentence. Left-anchored to
+    # a sentence boundary (^ or fixed-width post-punctuation lookbehind) so we excise
+    # only the wrap-up, not the prior sentence's period; right side requires the
+    # closing period to end the response or precede a new sentence ([A-Z], kept
+    # case-sensitive via scoped (?i:) on the vocab only). Dual anchor + vocab gate is
+    # what keeps mid-sentence/material lists out of scope.
+    re.compile(
+        r"(?:^|(?<=[.!?]\s))"
+        rf"{_WRAPUP_ADJ}(?:,\s+(?:and\s+)?{_WRAPUP_ADJ}){{1,2}}\."
+        r"(?=\s*$|\s+[A-Z])"
+    ),
+    # Pass 15.1 — "Easy. Next." family: a single vocab adjective + "Next." closer at
+    # end of response. Cut as a unit so neither orphan survives. De-overlap lets this
+    # win over the single-word closer below for the shared "Next." span.
+    re.compile(r"(?:^|(?<=[.!?]\s))" rf"{_WRAPUP_ADJ}\.\s+Next\.(?=\s*$)"),
+    # Pass 15.1 — standalone single-word closer at end: "Done." / "Easy." / "Next."
+    # Chatbot punctuation. Gated to the vocab (plus "Next") and the end of the
+    # response so ordinary short declaratives mid-turn are never touched.
+    re.compile(r"(?:^|(?<=[.!?]\s))" rf"(?:{_WRAPUP_ADJ}|Next)\.(?=\s*$)"),
     # Pass 10.1 — widened from "that's/that is the move" to the full pronoun-subject
     # set + verb forms. Anchored on a fixed pronoun list (NOT an unbounded \w+
     # subject, which matches leftmost and eats a whole clause); the "(the|your)
@@ -264,6 +301,23 @@ def scrub_phrase_tics(response: str) -> str:
         return response  # a scrub regression must never drop the coaching response
 
 
+def reduce_em_dash_density(response: str) -> str:
+    """Pass 15.2 (Phase 1) — DETECT + LOG only. Count em dashes (both — and the
+    ASCII -- digraph); when a response carries 2+, log so we can see the
+    distribution before writing replacement heuristics. Does NOT mutate yet —
+    one em dash per response is fine, the issue is accumulation. Phase 2 will add
+    auto-replacement once the logs justify the heuristics. Pure; never raises."""
+    if not response or not isinstance(response, str):
+        return response
+    try:
+        n = response.count("—") + response.count("--")
+        if n >= 2:
+            logger.warning("[EM_DASH_DENSITY] count=%d %r", n, response)
+        return response
+    except Exception:
+        return response
+
+
 # --------------------------------------------------------------------------- #
 # Pass 5C.3 — premature-closure gate (post-gen enforcement of the 5A.2-tail rule  #
 # "never say you're done/set/good before accessories are covered — say that's the #
@@ -276,6 +330,12 @@ def scrub_phrase_tics(response: str) -> str:
 _CLOSURE_SWAP_PATTERNS = [
     (re.compile(r"\byou'?re\s+(?:all\s+)?(?:done|set|good)\b", re.I), "that's the base"),
     (re.compile(r"\bthat'?s\s+(?:you\s+)?(?:all\s+)?(?:done|set|sorted)\b", re.I), "that's the base"),
+    # Pass 15.1 — "That's your outfit" / "that's your fit" is the same premature-close
+    # claim, routed here (NOT scrub_phrase_tics) because the cut is accessory-gated:
+    # this function already returns early when accessories are covered, so the swap
+    # only fires when the close is genuinely premature. SWAP → grammatical close that
+    # lets the next-turn 5C accessory beat drive.
+    (re.compile(r"\bthat'?s\s+your\s+(?:outfit|fit)\b", re.I), "that's the base"),
     # "locked in" / "lock it in" — same premature-close family (leaked on Dev T3/T4,
     # Theo T1). Anchored so the verb sense ("I locked in the loafers") is left alone.
     (re.compile(r"\b(?:you'?re|we'?re|that'?s|it'?s)\s+locked in\b", re.I), "that's the base"),

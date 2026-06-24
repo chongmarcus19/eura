@@ -12,11 +12,14 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from controller import eura_persona as ep
 from controller.coaching_keywords import (
     count_vague_garment_mentions,
+    extract_temperature_f,
     has_accessory_term,
     has_camera_invite,
     has_full_outfit,
@@ -421,3 +424,100 @@ def test_should_keep_in_coaching_decision():
     assert not keep("general_chat", EuraState.IDLE, "ok cool")
     # already a coaching/fashion intent → no remap needed
     assert not keep("fashion_question", EuraState.COACHING_CLOTHING, "ok cool")
+
+
+# --------------------------------------------------------------------------- #
+# Pass 16.1 — cold-weather layer guarantee (T1 injection in get_system_prompt) #
+# --------------------------------------------------------------------------- #
+_WEATHER_SENTINEL = "WEATHER NOTE"
+
+
+def _ctx_16_1(weather="58°F", prior_substantive=False):
+    """coaching_context for the 16.1 gate: weather string + first-substantive-turn flag.
+    Minimal — the gate only reads `weather` and `_prior_substantive_turn`."""
+    return {
+        "camera_active": False,
+        "session_turn_count": 0,
+        "recent_conversation": "",
+        "transcript": "what should I wear today",
+        "taste_identity": {"confidence": 0.85, "synthesized_anchor": "classic clean tailored"},
+        "_primary_intent": "fashion_question",
+        "weather": weather,
+        "_prior_substantive_turn": prior_substantive,
+    }
+
+
+def _wprompt(**kw):
+    return ep.get_system_prompt("fashion_question", modality="voice", coaching_context=_ctx_16_1(**kw))
+
+
+def test_16_1_fires_mild_at_58_on_t1():
+    # Round-4 failure case (Marcus, 58°F, no layer on T1).
+    p = _wprompt(weather="58°F")
+    assert _WEATHER_SENTINEL in p
+    assert "Include a layer" in p  # mild tier
+    assert "heavier layer" not in p
+    assert p.find(_WEATHER_SENTINEL) < p.find("User said:")  # marker-adjacent
+
+
+def test_16_1_fires_mild_at_62_on_t1():
+    # Round-4 failure case (Dev, 62°F).
+    p = _wprompt(weather="62°F")
+    assert _WEATHER_SENTINEL in p and "Include a layer" in p
+
+
+def test_16_1_fires_cold_at_38_on_t1():
+    p = _wprompt(weather="38°F")
+    assert _WEATHER_SENTINEL in p
+    assert "heavier layer" in p and "not optional" in p  # cold tier
+
+
+def test_16_1_silent_at_70():
+    assert _WEATHER_SENTINEL not in _wprompt(weather="70°F")
+
+
+def test_16_1_silent_on_t2_plus_even_when_cold():
+    # _prior_substantive_turn=True → not the opening turn; the 10.2 directive carries it.
+    assert _WEATHER_SENTINEL not in _wprompt(weather="58°F", prior_substantive=True)
+
+
+def test_16_1_silent_when_weather_unknown():
+    for w in ("mild", "unknown", ""):
+        assert _WEATHER_SENTINEL not in _wprompt(weather=w), w
+
+
+@pytest.mark.parametrize(
+    "temp,fires,tier_marker",
+    [
+        ("65°F", False, None),  # boundary: >=65 → no fire
+        ("64°F", True, "Include a layer"),  # mild
+        ("50°F", True, "Include a layer"),  # boundary: 50 → mild, not cold
+        ("49°F", True, "heavier layer"),  # boundary: <50 → cold
+    ],
+)
+def test_16_1_tier_boundaries(temp, fires, tier_marker):
+    # Pins the <65 / <50 thresholds against off-by-one drift.
+    p = _wprompt(weather=temp)
+    assert (_WEATHER_SENTINEL in p) is fires
+    if fires:
+        assert tier_marker in p
+
+
+def test_extract_temperature_f_parses_formats():
+    assert extract_temperature_f("58°F, clear") == 58
+    assert extract_temperature_f("58F") == 58
+    assert extract_temperature_f("58 degrees") == 58
+    assert extract_temperature_f("0°F") == 0
+    assert extract_temperature_f("-5°F") == -5
+
+
+def test_extract_temperature_f_returns_none_on_missing():
+    for t in ("mild", "unknown", "", None):
+        assert extract_temperature_f(t) is None
+
+
+def test_extract_temperature_f_non_string_is_none():
+    # Defensive isinstance guard — a dict (or any non-str) yields None, so the gate
+    # no-ops rather than throwing on an unexpected weather shape.
+    assert extract_temperature_f({"temp_f": 58}) is None
+    assert extract_temperature_f(58) is None

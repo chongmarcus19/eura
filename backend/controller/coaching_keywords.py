@@ -88,6 +88,12 @@ _SPECIFICITY_RE = re.compile(
 )
 
 
+# Pass 16.1 — Fahrenheit temperature in a weather string. Rendered form is "58°F"
+# (format_weather), but also accept "58F", "58 degrees", "fahrenheit"; allow a leading
+# minus. Number is captured; the unit token is required so bare counts don't false-match.
+_TEMP_RE = re.compile(r"(-?\d+)\s*(?:°\s*F|degrees?|fahrenheit|F)\b", re.I)
+
+
 def has_accessory_term(text: str) -> bool:
     """True if any accessory is mentioned in `text`."""
     return bool(text) and bool(_ACCESSORY_RE.search(text))
@@ -110,6 +116,19 @@ def has_vague_camera_suggest(text: str) -> bool:
     Separate from has_camera_invite (5C.2 fit-invite) so the two beats suppress
     independently — a 12.1 offer must not block the later 5C.2 offer."""
     return bool(text) and bool(_VAGUE_CAMERA_SUGGEST_RE.search(text))
+
+
+def extract_temperature_f(text: str) -> int | None:
+    """Pull a Fahrenheit integer from a session-context weather string (Pass 16.1).
+
+    Handles the rendered "58°F, clear" / "58°F" forms plus "58F", "58 degrees",
+    and negatives ("0°F", "-5°F"). Returns the FIRST match's int (the rendered
+    format leads with the temp), or None when absent/unparseable — so the default
+    "mild"/"unknown" strings safely yield no temperature. Pure, no I/O."""
+    if not text or not isinstance(text, str):
+        return None
+    m = _TEMP_RE.search(text)
+    return int(m.group(1)) if m else None
 
 
 def count_vague_garment_mentions(text: str) -> int:

@@ -12,8 +12,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from controller.response_rewriter import (
+    defuse_premature_closure,
     detect_capability_leaks,
     detect_density_overage,
+    reduce_em_dash_density,
     rewrite_assertive_conversational,
     scrub_phrase_tics,
 )
@@ -307,7 +309,9 @@ class TestPhraseScrub:
         assert scrub_phrase_tics(123) == 123
 
     def test_clean_text_unchanged(self):
-        text = "Cargos, a graphic tee, chunky sneakers. Done."
+        # NB: a trailing "Done." is now cut by Pass 15.1 (chatbot punctuation), so the
+        # clean-text fixture no longer ends with it — see TestWrapUpScrub.
+        text = "Cargos, a graphic tee, chunky sneakers."
         assert scrub_phrase_tics(text) == text
 
     def test_cuts_without_trying_family(self):
@@ -389,3 +393,129 @@ class TestPhraseScrub:
         ):
             out = scrub_phrase_tics(text)
             assert isinstance(out, str)
+
+
+class TestWrapUpScrub:
+    """Pass 15.1 — staccato adjective wrap-ups and "Done."/"Next." closers. AI summary
+    cadence; vocab-gated so legit standalone lists ("Navy, grey, cream.") survive."""
+
+    def test_cuts_staccato_adjective_wrapup(self):
+        # The two known Round-4 true positives + a same-shape variant.
+        for text in ("Easy, put-together, done.", "Clean, simple, sharp.", "Cool, easy, relaxed."):
+            assert scrub_phrase_tics(text) == "", text
+
+    def test_cuts_wrapup_but_keeps_real_outfit_content(self):
+        out = scrub_phrase_tics("Solid fit. Clean, simple, sharp.")
+        assert out == "Solid fit.", out
+        out = scrub_phrase_tics("Olive knit, dark jeans, boots. Sharp, clean, done.")
+        assert out == "Olive knit, dark jeans, boots.", out
+
+    def test_cuts_two_adjective_wrapup(self):
+        # Lower bound of the {1,2} repeat — a 2-word wrap-up must also go.
+        assert scrub_phrase_tics("Solid fit. Clean, sharp.") == "Solid fit."
+
+    def test_cuts_wrapup_with_trailing_and(self):
+        # The optional "and" before the last adjective (board-spec variant).
+        assert scrub_phrase_tics("Easy, put-together, and done.") == ""
+
+    def test_cuts_wrapup_followed_by_another_sentence(self):
+        # The realistic production shape: wrap-up mid-response, more text after.
+        # Exercises the `\s+[A-Z]` right-anchor branch (not just end-of-string).
+        assert scrub_phrase_tics("Clean, simple, sharp. Now add a watch.") == "Now add a watch."
+
+    def test_cuts_easy_next_family(self):
+        assert scrub_phrase_tics("Easy. Next.") == "", "both staccato closers should go"
+        assert scrub_phrase_tics("Throw it on. Easy. Next.") == "Throw it on."
+
+    def test_cuts_standalone_done_closer(self):
+        assert scrub_phrase_tics("Cargos, a graphic tee, chunky sneakers. Done.") == (
+            "Cargos, a graphic tee, chunky sneakers."
+        )
+        assert scrub_phrase_tics("Done.") == ""
+
+    def test_negatives_left_untouched(self):
+        # Short declaratives, embedded color lists, and a vocab word used mid-sentence
+        # must all survive — the target is the standalone-sentence wrap-up only.
+        for text in (
+            "You're good.",
+            "Stick with the jacket.",
+            "Try navy, grey, and cream.",  # embedded list, not a standalone wrap-up
+            "Navy, grey, cream.",  # standalone list but not closure-adjectives
+            "The fit is clean and simple.",  # vocab words mid-sentence, not comma-list
+            "Keep it cool, easy, relaxed under the jacket.",  # not a standalone sentence
+        ):
+            assert scrub_phrase_tics(text) == text, text
+
+    def test_em_dash_ended_wrapup_not_cut(self):
+        # Anchored on a closing PERIOD; a wrap-up that runs into an em-dash aside
+        # ("Clean, sharp, done — that's you.") is a different shape and left alone.
+        text = "Clean, sharp, done — that's you."
+        assert scrub_phrase_tics(text) == text
+
+
+class TestThatsYourOutfitGating:
+    """Pass 15.1 — "That's your outfit" routed through defuse_premature_closure so it
+    inherits the accessory gate: cut only when the close is genuinely premature."""
+
+    def test_cut_when_no_accessory_covered(self):
+        out = defuse_premature_closure("That's your outfit.", [])
+        assert "your outfit" not in out.lower()
+        assert "that's the base" in out.lower()
+
+    def test_preserved_when_accessory_covered(self):
+        # An accessory in the same turn means the close has earned it — leave it.
+        text = "That's your outfit, now grab a watch."
+        assert defuse_premature_closure(text, []) == text
+
+    def test_preserved_when_accessory_in_prior_turn(self):
+        text = "That's your outfit."
+        prior = ["Add a leather belt to pull it together."]
+        assert defuse_premature_closure(text, prior) == text
+
+    def test_cuts_thats_your_fit_variant(self):
+        # The |fit alternation, same premature-close family as |outfit.
+        out = defuse_premature_closure("That's your fit.", [])
+        assert "your fit" not in out.lower() and "that's the base" in out.lower()
+
+
+class TestEmDashDensity:
+    """Pass 15.2 (Phase 1) — detect + log only, never mutate yet."""
+
+    def test_under_two_unchanged_and_no_log(self, caplog):
+        import logging
+
+        with caplog.at_level(logging.WARNING):
+            for text in ("One em dash — only.", "No dashes here.", ""):
+                assert reduce_em_dash_density(text) == text
+        assert "EM_DASH_DENSITY" not in caplog.text
+
+    def test_two_or_more_logs_but_does_not_mutate(self, caplog):
+        import logging
+
+        for text in ("A — B — C", "list -- item -- another"):
+            with caplog.at_level(logging.WARNING):
+                caplog.clear()
+                assert reduce_em_dash_density(text) == text  # Phase 1: no mutation
+                assert "EM_DASH_DENSITY" in caplog.text
+
+    def test_non_str_passthrough(self):
+        assert reduce_em_dash_density(None) is None
+        assert reduce_em_dash_density(123) == 123
+
+
+class TestPass15PipelineOrdering:
+    """Pass 15 — scrub_phrase_tics runs before reduce_em_dash_density in the controller.
+    The wrap-up is excised first, so the em-dash counter sees the post-scrub text."""
+
+    def test_scrub_then_emdash_counts_post_scrub(self, caplog):
+        import logging
+
+        # Real cut-able wrap-up sentence + 2 em dashes elsewhere.
+        raw = "Canvas pants — heavyweight tee — that's the base. Clean, simple, sharp."
+        scrubbed = scrub_phrase_tics(raw)
+        assert scrubbed == "Canvas pants — heavyweight tee — that's the base.", scrubbed
+        with caplog.at_level(logging.WARNING):
+            out = reduce_em_dash_density(scrubbed)
+        # Still 2 em dashes after the wrap-up is gone → density fires on scrubbed text.
+        assert out == scrubbed
+        assert "EM_DASH_DENSITY" in caplog.text
