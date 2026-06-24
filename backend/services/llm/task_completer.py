@@ -40,11 +40,14 @@ async def complete(
         if not api_key:
             raise ValueError(f"Missing ANTHROPIC_API_KEY for task={task}")
         client = AsyncAnthropic(api_key=api_key, timeout=_TIMEOUT_SEC)
-        resp = await client.messages.create(
-            model=model,
-            max_tokens=max_tokens,
-            messages=[{"role": "user", "content": prompt}],
-        )
+        anthropic_kwargs: dict[str, Any] = {
+            "model": model,
+            "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        if temperature is not None:
+            anthropic_kwargs["temperature"] = temperature
+        resp = await client.messages.create(**anthropic_kwargs)
         return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
 
     # OpenAI-compatible providers (openai / mistral / gemini).
