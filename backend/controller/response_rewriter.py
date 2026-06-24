@@ -233,8 +233,14 @@ _PHRASE_CUT_PATTERNS = [
     re.compile(r"\b(?:without\s+overdressing|not\s+overdressed)\b", re.I),
 ]
 # SWAP: single-word, context-safe 1:1 replacement.
+# Pass 20.1 — "genuinely" as a compliment intensifier ("genuinely strong",
+# "genuinely clean"). A Claude-specific AI tic. Gated to a positive-adjective VOCAB via
+# lookahead so the adjective stays OUTSIDE the matched span (we swap only the adverb) and
+# ordinary uses ("I genuinely don't know", "genuinely curious") are never touched.
+_GENUINELY_ADJ = r"strong|good|great|solid|sharp|clean|nice|cool|smart|fire|hard|well|perfect|sick|dope|tight"
 _PHRASE_SWAP_PATTERNS = [
     (re.compile(r"\b(?:more\s+)?intentional\b", re.I), "put-together"),
+    (re.compile(rf"\bgenuinely\b(?=\s+(?:{_GENUINELY_ADJ})\b)", re.I), "really"),
 ]
 # DETECT-ONLY: predicate tics — log, never mutate (cutting mangles grammar).
 _PHRASE_DETECT_PATTERNS = [
