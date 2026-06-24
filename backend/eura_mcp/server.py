@@ -218,12 +218,38 @@ def _stash_shop_results(out: dict, products: list, data: dict) -> str:
         return f"(stash failed: {type(e).__name__})"
 
 
+# Build-loop shop gate: a per-test-user STICKY override for EURA_SHOP_ENABLED. An explicit
+# shop="on"/"off" on send_message sets it; it persists across the user's turns and is cleared
+# by reset() (the run boundary) → the next run falls back to the env default (off). Keyed by
+# user_uuid. Test-harness state only; the live controller path is untouched.
+_shop_override: dict[str, bool] = {}
+
+
+@contextlib.contextmanager
+def _shop_config_override(enabled: bool | None):
+    """Patch utils.config.EURA_SHOP_ENABLED for one turn (None = no override → leave the
+    env/config default). Restored after. The handler reads the flag at call time, so this
+    monkeypatch reaches it — mirrors how disable_knowledge patches the knowledge layer."""
+    if enabled is None:
+        yield
+        return
+    import utils.config as _cfg
+
+    prev = _cfg.EURA_SHOP_ENABLED
+    _cfg.EURA_SHOP_ENABLED = enabled
+    try:
+        yield
+    finally:
+        _cfg.EURA_SHOP_ENABLED = prev
+
+
 @mcp.tool()
 async def send_message(
     user_id: str,
     text: str,
     modality: str = "voice",
     disable_knowledge: str = "off",
+    shop: str = "default",
     camera_result: str | list | dict | None = None,
 ) -> dict:
     """Send a turn through the real MiraController and return response + diagnostics.
@@ -261,6 +287,14 @@ async def send_message(
     knowledge layer per-turn at the MCP layer — the live controller path is
     untouched.
 
+    shop (build-loop gate for shop_for_item): "default" | "on" | "off". STICKY per
+    test-user — an explicit "on"/"off" sets the gate for THIS user and persists across
+    every turn; "default" inherits the sticky value (or the EURA_SHOP_ENABLED env default
+    = OFF). reset(user_id) clears it, so the next run starts from the default again. Patches
+    utils.config.EURA_SHOP_ENABLED for the turn at the MCP layer; the live controller path
+    is untouched. `shop_enabled` in the return shows the effective state. With it OFF, a
+    shop_for_item turn deflects with NO live search (and no product narration).
+
     NOTE for an on/off A/B: vary the transcript per arm. The controller caches
     responses by transcript, so reusing one string short-circuits the pipeline on
     the repeat call (select_knowledge never runs) and that turn reports
@@ -280,6 +314,15 @@ async def send_message(
 
     # B1 knowledge on/off toggle — coerce unknown values to "off".
     mode = disable_knowledge if disable_knowledge in ("off", "selector", "selector+brand") else "off"
+
+    # Build-loop shop gate (STICKY per user; reset() clears it). An explicit on/off sets it
+    # for the run; "default"/unknown inherits the current sticky value (None → env default).
+    if shop in ("on", "off"):
+        _shop_override[user_uuid] = shop == "on"
+    shop_enabled = _shop_override.get(user_uuid)  # None → fall back to the env/config default
+    import utils.config as _shop_cfg
+
+    shop_effective = shop_enabled if shop_enabled is not None else _shop_cfg.EURA_SHOP_ENABLED
 
     # The coaching turn can print to stdout; keep it off the MCP protocol stream.
     with contextlib.redirect_stdout(sys.stderr):
@@ -324,7 +367,7 @@ async def send_message(
         # disable-stub on a disabled turn (knowledge_fired == []) and both fully
         # revert before the next turn. Read cap.fired here — do NOT reintroduce a
         # drain-style take_*; it would read [] after the wrapper is removed.
-        with diagnostics.knowledge_disabled(mode):
+        with _shop_config_override(shop_enabled), diagnostics.knowledge_disabled(mode):
             with diagnostics.knowledge_capture() as cap:
                 result = await controller.process_user_request(text, return_full_result=True)
             knowledge_fired = cap.fired
@@ -352,6 +395,7 @@ async def send_message(
         "knowledge_count": metrics.get("knowledge_count"),
         "knowledge_fired": knowledge_fired,
         "disable_knowledge": mode,
+        "shop_enabled": shop_effective,
         "knowledge_layers_active": {
             "selector": mode == "off",
             "celebrity_floor": mode == "off",
@@ -438,8 +482,10 @@ async def inspect_state(user_id: str) -> dict:
 
 @mcp.tool()
 def reset(user_id: str) -> dict:
-    """Wipe a test user back to empty state (clears DB rows + invalidates controllers)."""
+    """Wipe a test user back to empty state (clears DB rows + invalidates controllers).
+    Also clears the sticky shop override → the next run starts from the env default (off)."""
     try:
+        _shop_override.pop(slug_to_uuid(user_id), None)  # run boundary: drop the shop gate override
         return reset_profile(_db, _db_pool(), user_id)
     except ProfileError as e:
         return {"error": str(e)}

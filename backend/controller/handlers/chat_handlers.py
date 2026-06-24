@@ -889,11 +889,24 @@ Hard-to-pair items: {orphan_desc}.
         gender-correct, in-budget. Narrates 2-3 picks in Eura's voice and returns the
         products in `data.products` (title/brand/price/source/image_url).
 
-        The products ride in `data` ONLY. The live CLM turn streams `response` and
-        ignores `data`, so prod is a silent no-op until a card surface exists; the
-        eura_mcp harness reads `data.products` to render them inline for image<->item
-        verification.
+        Gated by EURA_SHOP_ENABLED (default OFF): when off, deflect WITHOUT running a
+        search or recommending products. The products ride in `data` (cards); the live
+        CLM streams `response` — Eura's narration IS spoken — and ignores `data` (no card
+        surface yet). The eura_mcp harness reads `data.products` to render on demand.
         """
+        from utils.config import EURA_SHOP_ENABLED  # call-time read (build-loop monkeypatchable)
+
+        if not EURA_SHOP_ENABLED:
+            # Flag off: no live search, no product narration. Deflect cleanly — stay in
+            # the coaching register, offer style direction (never a commerce dead-end).
+            return {
+                "response": (
+                    "I'm not pulling up products to shop just yet — but tell me what you're after "
+                    "and I'll help you nail the direction so you know exactly what to look for."
+                ),
+                "data": None,
+            }
+
         from controller.eura_persona import get_system_prompt
         from services.mart.recommend import recommend_products
 

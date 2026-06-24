@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pytest
 
 import services.mart.recommend as rec_mod
+import utils.config as cfg
 from controller import eura_persona
 from controller.handlers import chat_handlers
 from controller.handlers.chat_handlers import (
@@ -164,6 +165,7 @@ def _fake_self():
 def _patch_common(monkeypatch, reco):
     monkeypatch.setattr(rec_mod, "recommend_products", reco)
     monkeypatch.setattr(eura_persona, "get_system_prompt", lambda *a, **k: "SYS")
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)  # gate ON for the post-gate behavior tests
 
 
 async def test_handler_happy_path(monkeypatch):
@@ -250,6 +252,25 @@ async def test_handler_taste_identity_load_failure_is_nonfatal(monkeypatch):
     out = await ChatHandlersMixin._handle_shop_for_item(self, {"item": "jacket"}, "find a jacket", {})
     assert out["data"]["products"]  # still returned
     assert captured["kw"]["taste_identity"] == ""  # degraded to empty taste
+
+
+async def test_handler_gated_off_deflects_without_search(monkeypatch):
+    """EURA_SHOP_ENABLED off → deflect, and NEVER call the live search (no SerpAPI)."""
+    called = {"reco": False}
+
+    async def reco(query, **kw):
+        called["reco"] = True
+        return [{"title": "x", "brand": "B", "price": "$1", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    monkeypatch.setattr(rec_mod, "recommend_products", reco)
+    monkeypatch.setattr(eura_persona, "get_system_prompt", lambda *a, **k: "SYS")
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", False)  # gate OFF
+    out = await ChatHandlersMixin._handle_shop_for_item(
+        _fake_self(), {"item": "field jacket"}, "find me a field jacket under $300", {}
+    )
+    assert out["data"] is None
+    assert called["reco"] is False  # search never ran
+    assert "products" in out["response"].lower() or "shop" in out["response"].lower()
 
 
 # --- intent routing (regex fast-path) -------------------------------------------
