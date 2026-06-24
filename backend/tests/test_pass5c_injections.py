@@ -28,7 +28,16 @@ from controller.coaching_keywords import (
 from controller.response_rewriter import defuse_premature_closure
 
 
-def _ctx(turns=3, accessories=False, outfit=True, camera=False, count=2, anchor="classic clean tailored"):
+def _ctx(
+    turns=3,
+    accessories=False,
+    outfit=True,
+    camera=False,
+    count=2,
+    anchor="classic clean tailored",
+    weather=None,
+    occasion=None,
+):
     """Seed a coaching_context with `turns` Eura lines. The last line carries the
     outfit (or, if outfit=False, a vague non-outfit line); accessories=True adds a
     watch so the 5C.1 gate suppresses."""
@@ -51,6 +60,8 @@ def _ctx(turns=3, accessories=False, outfit=True, camera=False, count=2, anchor=
         "taste_identity": {"confidence": 0.85, "synthesized_anchor": anchor},
         "_primary_intent": "fashion_question",
         "_prior_substantive_turn": True,
+        "weather": weather,
+        "occasion": occasion,
     }
 
 
@@ -129,6 +140,86 @@ def test_accessory_beat_leads_with_non_jewelry_before_jewelry():
         assert first_jewelry is None or first_non_jewelry < first_jewelry, (
             f"{lane}: jewelry leads non-jewelry — position-bias regression"
         )
+
+
+# --------------------------------------------------------------------------- #
+# Pass 17.1 — context-aware 5C.1 tiers (cold / formal / blend / lane default)
+# --------------------------------------------------------------------------- #
+def test_5c1_cold_tier_leads_with_warmth():
+    p = _prompt(weather="42°F, clear")
+    assert "ACCESSORY BEAT" in p and "untouched, and it's cold out" in p
+    assert "Lead with warmth — scarf, gloves, or a beanie" in p
+    assert "Read the occasion in SESSION CONTEXT" not in p  # not the lane default
+    # Pass 17.3 tightening: cold tier drops the watch clause (model latched onto it).
+    assert "watch" not in ep._ACCESSORY_CHECK_5C1_COLD
+
+
+def test_5c1_formal_tier_leads_with_occasion_accessories():
+    p = _prompt(occasion="wedding")
+    assert "ACCESSORY BEAT" in p and "untouched, and this is a dressed-up" in p
+    assert "belt matched to the shoes" in p and "pocket square" in p
+    assert "Read the occasion in SESSION CONTEXT" not in p
+    # "date night" is a formal token too (Pass 17.2 review add).
+    assert "untouched, and this is a dressed-up" in _prompt(occasion="date night plans")
+
+
+def test_5c1_blend_tier_when_cold_and_formal():
+    p = _prompt(weather="40°F", occasion="client dinner")
+    assert "ACCESSORY BEAT" in p and "it's cold and the occasion's" in p
+    assert "a scarf or gloves" in p and "finishing piece for the occasion" in p
+    # Pass 17.3 tightening: formal finish stays vague — no named jewelry in the blend.
+    assert "watch" not in ep._ACCESSORY_CHECK_5C1_COLD_FORMAL
+
+
+def test_5c1_casual_falls_through_to_lane_default():
+    # Warm + no occasion → neither cold nor formal tier; lane-matched default fires.
+    p = _prompt(weather="72°F, sunny")
+    assert "Read the occasion in SESSION CONTEXT" in p
+    # Anchor on the injection-unique sentence stems (bare "it's cold out" / "dressed-up"
+    # also appear in the always-on prompt body, so match the full beat opener).
+    assert "untouched, and it's cold out" not in p
+    assert "untouched, and this is a dressed-up" not in p
+
+
+def test_5c1_gloves_gated_below_50f():
+    # Pass 17.2 — gloves only in the cold tier (below 50°F), never warmer. Use a
+    # glove-free lane (anchor="" → _default) for the warm cases so the assertion
+    # isolates the tier — the classic lane default already mentions gloves.
+    assert "gloves" in _prompt(weather="42°F", anchor="")  # cold → gloves offered
+    assert "gloves" not in _prompt(weather="55°F", anchor="")  # not cold → no gloves
+    assert "gloves" not in _prompt(weather="70°F", anchor="")
+    # Cold + formal blend also carries gloves.
+    assert "gloves" in _prompt(weather="40°F", occasion="wedding", anchor="")
+
+
+def test_5c1_selector_helper_branches():
+    cold = ep._ACCESSORY_CHECK_5C1_COLD
+    formal = ep._ACCESSORY_CHECK_5C1_FORMAL
+    blend = ep._ACCESSORY_CHECK_5C1_COLD_FORMAL
+    default = ep._ACCESSORY_CHECK_5C1["_default"]
+    assert ep._accessory_check_5c1("classic", "42°F", "wedding") == blend
+    assert ep._accessory_check_5c1("classic", "42°F", None) == cold
+    assert ep._accessory_check_5c1("classic", "72°F", "wedding") == formal
+    assert ep._accessory_check_5c1("classic", "72°F", "grocery run") == ep._ACCESSORY_CHECK_5C1["classic"]
+    assert ep._accessory_check_5c1(None, None, None) == default
+    # 50°F is the boundary — below 50 only, so exactly 50 is NOT cold.
+    assert ep._accessory_check_5c1("classic", "50°F", None) == ep._ACCESSORY_CHECK_5C1["classic"]
+    assert ep._accessory_check_5c1("classic", "49°F", None) == cold
+
+
+def test_5c1_logs_inputs_and_selected_tier(caplog):
+    # Pass 17.2 diagnostic (board id=2): the [ACCESSORY_5C1] log is the tool that
+    # resolved the harness "default every time" bug. Pin its format so a silent
+    # regression (removed log, wrong tier label, broken format string) is caught.
+    import logging
+
+    with caplog.at_level(logging.INFO, logger="controller.eura_persona"):
+        ep._accessory_check_5c1("classic", "42°F, cold and clear", "drinks at a dive bar")
+    recs = [r for r in caplog.records if "[ACCESSORY_5C1]" in r.getMessage()]
+    assert len(recs) == 1
+    msg = recs[0].getMessage()
+    assert "tier=cold" in msg and "temp=42" in msg and "cold=True" in msg and "formal=False" in msg
+    assert "42°F, cold and clear" in msg and "dive bar" in msg  # inputs echoed for diagnosis
 
 
 def test_always_on_accessory_line_leads_with_non_jewelry():
