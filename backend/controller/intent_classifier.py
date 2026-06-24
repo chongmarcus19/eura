@@ -32,6 +32,7 @@ RESEARCH_INTENTS = {
     "weather_check",
     "celebrity_style",
     "venue_dress_code",
+    "shop_for_item",
 }
 
 logger = logging.getLogger(__name__)
@@ -141,6 +142,34 @@ _REGEX_INTENTS = {
             re.compile(
                 r"^(should i|do i)\s+(bring|wear|pack)\s+"
                 r"(layers?|a sweater|a jacket|a coat|an umbrella|umbrella)",
+                re.I,
+            ),
+        ],
+    },
+    # Live product search — vouched recommendations via the Mart engine. Ordered
+    # AFTER find_complementary so "find something that goes with X" still wins; the
+    # ambiguous verbs (find/get/recommend/need) only fire with a garment noun so
+    # "get me hyped" / "I need help" fall through to the LLM.
+    "shop_for_item": {
+        "flow_aware": False,
+        "patterns": [
+            # Unambiguous shopping verbs — the object is whatever follows.
+            re.compile(
+                r"^(?:can you |could you |please |hey )?(?:help me )?"
+                r"(?:buy|shop for|look for|search for|cop|pick up|purchase)\s+(?:me\s+)?"
+                r"(?:a|an|some|the|new)?\s*\S",
+                re.I,
+            ),
+            re.compile(r"^where can i (?:get|buy|find|shop for)\b", re.I),
+            re.compile(r"^i'?m looking (?:for|to buy|to cop)\b", re.I),
+            # Ambiguous verbs — require a garment noun to fire.
+            re.compile(
+                r"^(?:recommend|suggest|find|get|i need|i want|i'?d like)\b.*\b"
+                r"(jackets?|coats?|shirts?|tees?|t-?shirts?|sweaters?|sweatshirts?|hoodies?|"
+                r"crewnecks?|knits?|jeans|pants|trousers|chinos|shorts|boots?|shoes|sneakers|"
+                r"trainers|loafers|sandals|belts?|watch(?:es)?|bags?|scarf|scarves|hats?|caps?|"
+                r"beanies?|blazers?|suits?|overshirts?|cardigans?|polos?|henleys?|vests?|"
+                r"parkas?|trench(?:es)?|chelseas?|derbies?|oxfords?)\b",
                 re.I,
             ),
         ],
@@ -319,6 +348,7 @@ async def classify_intents(
         - weather_check: User asks about CURRENT or FORECASTED conditions — "what's the weather", "is it cold today", "should I bring a jacket". NOT conceptual / comparative "weather wise" phrasings (those go to fashion_question)
         - celebrity_style: User wants to dress like a specific person
         - venue_dress_code: User asks about a specific venue's dress code
+        - shop_for_item: User wants to FIND or BUY a specific product to add to their wardrobe (e.g., "find me a navy field jacket", "where can I get good chelsea boots under $300", "recommend me a crewneck", "I need new jeans"). Extract the item param. NOT fashion_question (that's advice, no product); NOT find_complementary (that matches an item they already have).
         - clarification_response: User is answering a clarifying question (only when pending_clarification is set)
         - unclear: Cannot determine intent
     """
@@ -435,6 +465,7 @@ Available intents:
 - scent_question: User asks about fragrance, cologne, perfume, deodorant (e.g., "what cologne for a date?", "any fragrance suggestions?", "what perfume goes with this vibe?")
 - grooming_question: User asks about grooming, hair styling, or small detail finishing touches (e.g., "should I do something with my hair?", "any grooming tips?", "should I roll my sleeves?", "tuck or untuck?")
 - venue_dress_code: User mentions a SPECIFIC venue, club, restaurant, or event and asks about dress code (e.g., "what should I wear to Carbone", "dress code at Zuma Miami", "is Delilah's strict about dress code"). Extract venue_name param. DO NOT use for generic occasions (work, date, brunch) or activities (gym, volleyball, hiking) — those are handled from general knowledge.
+- shop_for_item: User wants to FIND or BUY a specific product to add to their wardrobe (e.g., "find me a navy field jacket", "where can I get good chelsea boots under $300", "recommend me a crewneck", "I need new jeans", "look for a waxed cotton jacket"). Extract the `item` param (the garment phrase, e.g. "navy field jacket", "chelsea boots"). DO NOT use for: styling ADVICE with no product ("what colors go with navy?" → fashion_question); matching something they ALREADY have ("what goes with my black jeans?" → find_complementary).
 - unclear: Cannot determine what user wants - LAST RESORT only
 
 NOT venue_dress_code (a generic occasion or activity is not a NAMED venue — route these to fashion_question):
@@ -461,6 +492,7 @@ For each intent found, extract relevant parameters:
 - schedule_date: For schedule_outfit/check_schedule - the date mentioned (e.g., "Saturday", "March 15", "next Tuesday"). Return the natural language date string as-is.
 - venue_name: For venue_dress_code - the specific venue/restaurant/club/event name (e.g., "Carbone", "Zuma Miami", "The Ned NoMad"). Preserve casing and full name.
 - celebrity_name: For celebrity_style - the celebrity or influencer name (e.g., "SGA", "Zendaya", "Rihanna"). Preserve casing.
+- item: For shop_for_item - the garment/product phrase to search for (e.g., "navy field jacket", "chelsea boots", "crewneck sweater", "selvedge jeans"). Strip lead-in verbs and budget clauses ("find me a navy field jacket under $300" → "navy field jacket").
 
 IMPORTANT for find_complementary:
 - "What pants go with this?" → target_category="pants", seed_scope="item"

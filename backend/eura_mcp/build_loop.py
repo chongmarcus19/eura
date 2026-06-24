@@ -161,6 +161,38 @@ def _capability_leak(response: str) -> list:
         return []
 
 
+def _price_amount(raw: object) -> float | None:
+    """Best-effort numeric price from a raw string like '$209.25' / '£129'."""
+    m = re.search(r"(\d[\d,]*\.?\d*)", str(raw or ""))
+    if not m:
+        return None
+    try:
+        return float(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def grade_shop(products: list | None, budget_max: float | None = None) -> dict:
+    """Machine-checkable signals for a shop_for_item turn — the EVIDENCE under CD's
+    visual call. Did the live search return real products, do they ALL carry both an
+    image AND a clickable product URL, and (if a budget was stated) are they within it?
+    The taste-fit and image<->item-match verdicts stay with CD eyeballing the board.
+
+    `all_in_budget` is None when no budget was stated; a product with an unparseable
+    price counts as in-budget (we don't fail a pick on a missing price)."""
+    products = products or []
+    in_budget: bool | None = None
+    if budget_max is not None:
+        in_budget = all((_price_amount(p.get("price")) or 0) <= float(budget_max) for p in products)
+    return {
+        "count": len(products),
+        "all_have_image": bool(products) and all(p.get("image_url") for p in products),
+        "all_have_url": bool(products) and all(p.get("product_url") for p in products),
+        "all_in_budget": in_budget,
+        "brands": [p.get("brand") for p in products if p.get("brand")][:8],
+    }
+
+
 def grade(response: str) -> dict:
     """The `build_loop` block surfaced on send_message (spec §A.2)."""
     response = response or ""

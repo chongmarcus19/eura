@@ -13,6 +13,7 @@ Requires the backend's own env (.env: DB_*, ANTHROPIC_API_KEY, OPENAI_API_KEY).
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import sys
 import threading
@@ -173,15 +174,94 @@ def set_scenario(
         return {"error": str(e)}
 
 
+def _stash_shop_results(out: dict, products: list, data: dict) -> str:
+    """Persist a shop turn to evals/shop/<...>.json with images BAKED IN (downscaled
+    base64) AT CAPTURE TIME. Google thumbnail URLs are transient, so baking now is what
+    lets an old shop result still render weeks later — the point of a longitudinal log
+    (same idea as feed_calibration.jsonl). The eura-mart-harness MCP's
+    view_shop_results / get_shop_results / open_shop_results render from these stashes.
+    Returns the stash filename. Never raises — a stash failure must not break the turn."""
+    import base64 as _b64
+    import datetime as _dt
+    import json as _json
+
+    from eura_mcp import build_loop
+    from services.mart.harness.preview import downscale_image, fetch_image_bytes
+
+    try:
+        query = (data or {}).get("query")
+        budget = (data or {}).get("budget_max")
+        baked = []
+        for p in products:
+            rec = dict(p)  # copy — never mutate the live products the board still renders
+            fetched = fetch_image_bytes(p.get("image_url") or "")
+            if fetched:
+                small = downscale_image(fetched[0], max_px=400, quality=72) or fetched
+                rec["image_b64"] = "data:image/{};base64,{}".format(small[1], _b64.b64encode(small[0]).decode("ascii"))
+            baked.append(rec)
+        stash = {
+            "ts": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+            "user_id": out.get("user_id"),
+            "query": query,
+            "budget_max": budget,
+            "shop_grade": build_loop.grade_shop(products, budget),
+            "response": out.get("response"),
+            "products": baked,
+        }
+        d = _BACKEND.parent / "evals" / "shop"
+        d.mkdir(parents=True, exist_ok=True)
+        user = str(out.get("user_id") or "user").replace("/", "_")
+        name = f"shop_{user}_{_dt.datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+        (d / name).write_text(_json.dumps(stash, ensure_ascii=False), encoding="utf-8")
+        return name
+    except Exception as e:  # stash is a convenience log; never fail the turn over it
+        return f"(stash failed: {type(e).__name__})"
+
+
+# Build-loop shop gate: a per-test-user STICKY override for EURA_SHOP_ENABLED. An explicit
+# shop="on"/"off" on send_message sets it; it persists across the user's turns and is cleared
+# by reset() (the run boundary) → the next run falls back to the env default (off). Keyed by
+# user_uuid. Test-harness state only; the live controller path is untouched.
+_shop_override: dict[str, bool] = {}
+
+
+@contextlib.contextmanager
+def _shop_config_override(enabled: bool | None):
+    """Patch utils.config.EURA_SHOP_ENABLED for one turn (None = no override → leave the
+    env/config default). Restored after. The handler reads the flag at call time, so this
+    monkeypatch reaches it — mirrors how disable_knowledge patches the knowledge layer."""
+    if enabled is None:
+        yield
+        return
+    import utils.config as _cfg
+
+    prev = _cfg.EURA_SHOP_ENABLED
+    _cfg.EURA_SHOP_ENABLED = enabled
+    try:
+        yield
+    finally:
+        _cfg.EURA_SHOP_ENABLED = prev
+
+
 @mcp.tool()
 async def send_message(
     user_id: str,
     text: str,
     modality: str = "voice",
     disable_knowledge: str = "off",
+    shop: str = "default",
     camera_result: str | list | dict | None = None,
 ) -> dict:
     """Send a turn through the real MiraController and return response + diagnostics.
+
+    SHOP TURNS: when the turn routes to shop_for_item (live product search), the return
+    stays a lightweight TEXT dict — `products` (title/brand/price/source/image_url/
+    product_url), `shop_grade`, and `shop_stash` (the saved filename). Images are NOT
+    inlined per turn (that would burn vision tokens every turn). They're baked into the
+    stash at capture; render them ON DEMAND from the eura-mart-harness MCP:
+    view_shop_results() (inline pics), get_shop_results() (artifact card grid), or
+    open_shop_results() (full-size browser) — newest by default. Every other turn
+    returns the usual diagnostics dict unchanged.
 
     camera_result (build-loop camera SIMULATION): a SCRIPTED on-body read, fed into the
     real analyze/rate path with no camera and no CV. Pass free text ("black tee tucked
@@ -207,6 +287,14 @@ async def send_message(
     knowledge layer per-turn at the MCP layer — the live controller path is
     untouched.
 
+    shop (build-loop gate for shop_for_item): "default" | "on" | "off". STICKY per
+    test-user — an explicit "on"/"off" sets the gate for THIS user and persists across
+    every turn; "default" inherits the sticky value (or the EURA_SHOP_ENABLED env default
+    = OFF). reset(user_id) clears it, so the next run starts from the default again. Patches
+    utils.config.EURA_SHOP_ENABLED for the turn at the MCP layer; the live controller path
+    is untouched. `shop_enabled` in the return shows the effective state. With it OFF, a
+    shop_for_item turn deflects with NO live search (and no product narration).
+
     NOTE for an on/off A/B: vary the transcript per arm. The controller caches
     responses by transcript, so reusing one string short-circuits the pipeline on
     the repeat call (select_knowledge never runs) and that turn reports
@@ -226,6 +314,15 @@ async def send_message(
 
     # B1 knowledge on/off toggle — coerce unknown values to "off".
     mode = disable_knowledge if disable_knowledge in ("off", "selector", "selector+brand") else "off"
+
+    # Build-loop shop gate (STICKY per user; reset() clears it). An explicit on/off sets it
+    # for the run; "default"/unknown inherits the current sticky value (None → env default).
+    if shop in ("on", "off"):
+        _shop_override[user_uuid] = shop == "on"
+    shop_enabled = _shop_override.get(user_uuid)  # None → fall back to the env/config default
+    import utils.config as _shop_cfg
+
+    shop_effective = shop_enabled if shop_enabled is not None else _shop_cfg.EURA_SHOP_ENABLED
 
     # The coaching turn can print to stdout; keep it off the MCP protocol stream.
     with contextlib.redirect_stdout(sys.stderr):
@@ -270,7 +367,7 @@ async def send_message(
         # disable-stub on a disabled turn (knowledge_fired == []) and both fully
         # revert before the next turn. Read cap.fired here — do NOT reintroduce a
         # drain-style take_*; it would read [] after the wrapper is removed.
-        with diagnostics.knowledge_disabled(mode):
+        with _shop_config_override(shop_enabled), diagnostics.knowledge_disabled(mode):
             with diagnostics.knowledge_capture() as cap:
                 result = await controller.process_user_request(text, return_full_result=True)
             knowledge_fired = cap.fired
@@ -289,7 +386,7 @@ async def send_message(
 
     response = result.get("response") if isinstance(result, dict) else result
 
-    return {
+    out = {
         "user_id": user_id,
         "modality": modality,
         "response": response,
@@ -298,6 +395,7 @@ async def send_message(
         "knowledge_count": metrics.get("knowledge_count"),
         "knowledge_fired": knowledge_fired,
         "disable_knowledge": mode,
+        "shop_enabled": shop_effective,
         "knowledge_layers_active": {
             "selector": mode == "off",
             "celebrity_floor": mode == "off",
@@ -350,6 +448,28 @@ async def send_message(
         },
     }
 
+    # Shop turns (shop_for_item handler) tuck product cards into result.data.products.
+    # When present, return an INLINE board (response + caption + Image per product) so
+    # the conversation flow shows the actual pictures for image<->item verification.
+    # The image fetch is blocking, so it's offloaded to a thread. Non-shop turns return
+    # the structured dict unchanged.
+    data = result.get("data") if isinstance(result, dict) else None
+    products = data.get("products") if isinstance(data, dict) else None
+    if products:
+        # Text-only by design: stash the turn (bakes images to disk at capture), and
+        # return products + grade + the stash pointer. Images are rendered ON DEMAND from
+        # the stash (eura-mart-harness view/get/open_shop_results), so a shop turn doesn't
+        # burn vision tokens every time — only when CD actually looks.
+        out["products"] = products
+        out["shop_grade"] = build_loop.grade_shop(products, (data or {}).get("budget_max"))
+        with contextlib.redirect_stdout(sys.stderr):
+            out["shop_stash"] = await asyncio.to_thread(_stash_shop_results, out, products, data)
+        out["shop_hint"] = (
+            f"Images saved to stash {out['shop_stash']!r} (not inlined, to save tokens). On eura-mart-harness "
+            "call view_shop_results() / get_shop_results() / open_shop_results() (newest by default) to see the cards."
+        )
+    return out
+
 
 @mcp.tool()
 async def inspect_state(user_id: str) -> dict:
@@ -362,8 +482,10 @@ async def inspect_state(user_id: str) -> dict:
 
 @mcp.tool()
 def reset(user_id: str) -> dict:
-    """Wipe a test user back to empty state (clears DB rows + invalidates controllers)."""
+    """Wipe a test user back to empty state (clears DB rows + invalidates controllers).
+    Also clears the sticky shop override → the next run starts from the env default (off)."""
     try:
+        _shop_override.pop(slug_to_uuid(user_id), None)  # run boundary: drop the shop gate override
         return reset_profile(_db, _db_pool(), user_id)
     except ProfileError as e:
         return {"error": str(e)}

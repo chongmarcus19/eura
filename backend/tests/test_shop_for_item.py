@@ -1,0 +1,311 @@
+"""Unit tests for the conversational shop path (shop_for_item).
+
+Covers, fully offline (no SerpAPI, no LLM, no DB):
+  - the utterance parsers (_parse_shop_budget / _clean_shop_query)
+  - recommend_products card mapping + engine filtering via an injected fake search
+  - build_loop.grade_shop signals
+  - the _handle_shop_for_item handler (stubbed self + monkeypatched search/prompt)
+  - the regex fast-path routing for shop phrasings
+
+Run:  cd backend && pytest tests/test_shop_for_item.py -q
+"""
+
+from __future__ import annotations
+
+import sys
+import types
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import pytest
+
+import services.mart.recommend as rec_mod
+import utils.config as cfg
+from controller import eura_persona
+from controller.handlers import chat_handlers
+from controller.handlers.chat_handlers import (
+    ChatHandlersMixin,
+    _clean_shop_query,
+    _parse_shop_budget,
+)
+from controller.intent_classifier import _try_regex_fast_path
+from eura_mcp import build_loop
+
+# --- utterance parsers ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("find me a navy field jacket under $300", 300.0),
+        ("chelsea boots below 250", 250.0),
+        ("a crewneck for around $120", 120.0),
+        ("i want a 200 dollar watch", 200.0),
+        ("recommend me jeans", None),
+        ("where can i get loafers", None),
+    ],
+)
+def test_parse_shop_budget(text, expected):
+    assert _parse_shop_budget(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("find me a navy field jacket under $300", "navy field jacket"),
+        ("recommend me a crewneck", "crewneck"),
+        ("where can i get chelsea boots", "chelsea boots"),
+        ("i'm looking for a waxed cotton jacket around $250", "waxed cotton jacket"),
+    ],
+)
+def test_clean_shop_query(text, expected):
+    assert _clean_shop_query(text) == expected
+
+
+# --- recommend_products: card mapping + engine filtering (fake search) -----------
+
+
+def _raw(pid, title, brand, price, source, currency="USD"):
+    return {
+        "product_id": pid,
+        "title": title,
+        "brand": brand,
+        "price": price,
+        "currency": currency,
+        "image_url": f"https://img/{pid}.jpg",
+        "product_url": f"https://shop/{pid}",
+        "source": source,
+    }
+
+
+async def test_recommend_products_maps_cards_and_filters(monkeypatch):
+    """Vouched men's search drops the women's item and the over-budget item, and
+    returns trimmed card dicts (title/brand/price/source/image_url/product_url)."""
+
+    def fake_search(query, brands, max_results, start, max_price=None):
+        # gender is constructed at the source — the men-first query is prepended.
+        assert query.startswith("mens "), query
+        return [
+            _raw("1", "Mens Wax London Field Jacket Navy", "Wax London", "$295", "waxlondon.com"),
+            _raw("2", "Womens Cropped Jacket", "Gen", "$80", "temu.com"),
+            _raw("3", "Mens Cotton Field Jacket Olive", "Uniqlo", "$60", "uniqlo.com"),
+            _raw("4", "Mens Barbour Field Jacket", "Barbour", "$450", "barbour.com"),
+            _raw("5", "Mens Field Jacket Charcoal", "Taylor Stitch", "$240", "taylorstitch.com"),
+        ]
+
+    monkeypatch.setattr(rec_mod, "_search_fn", fake_search)
+    out = await rec_mod.recommend_products(
+        "field jacket", taste_identity="rugged heritage", gender="men", budget_max=300, top_n=5
+    )
+    titles = " ".join(c["title"] for c in out)
+    assert "Womens" not in titles  # gender filter
+    assert all(c["brand"] != "Barbour" for c in out)  # over-$300 dropped
+    assert out and all({"title", "brand", "price", "source", "image_url", "product_url"} <= set(c) for c in out)
+
+
+# --- build_loop.grade_shop ------------------------------------------------------
+
+
+def test_grade_shop_signals():
+    prods = [
+        {"price": "$100", "image_url": "i", "product_url": "u", "brand": "A"},
+        {"price": "$450", "image_url": "i", "product_url": "u", "brand": "B"},
+    ]
+    g = build_loop.grade_shop(prods, budget_max=300)
+    assert g["count"] == 2
+    assert g["all_have_image"] is True and g["all_have_url"] is True
+    assert g["all_in_budget"] is False  # $450 over
+    assert g["brands"] == ["A", "B"]
+
+
+def test_grade_shop_no_budget_and_empty():
+    assert build_loop.grade_shop([], None) == {
+        "count": 0,
+        "all_have_image": False,
+        "all_have_url": False,
+        "all_in_budget": None,
+        "brands": [],
+    }
+    # unparseable price is NOT counted as over-budget
+    g = build_loop.grade_shop([{"price": "", "image_url": "i", "product_url": "u"}], budget_max=100)
+    assert g["all_in_budget"] is True
+
+
+def test_grade_shop_missing_url_flags():
+    g = build_loop.grade_shop([{"price": "$10", "image_url": "i", "product_url": ""}])
+    assert g["all_have_url"] is False and g["all_have_image"] is True
+
+
+# --- _handle_shop_for_item handler ----------------------------------------------
+
+
+def _fake_self():
+    """Minimal stand-in for the MiraController mixin self the handler reaches into."""
+    s = types.SimpleNamespace()
+    s.user_id = "test_user"
+    s.modality = "voice"
+    s.db = types.SimpleNamespace(
+        get_taste_identity=lambda uid: {"synthesized_anchor": "rugged heritage", "confidence": 0.7}
+    )
+
+    async def _narrate(prompt, max_tokens, temperature, system_message):
+        return {"response": "I'd point you at the Filson."}
+
+    s.persona_llm = types.SimpleNamespace(analyze_with_text_async=_narrate)
+
+    async def _bcc(user_input):
+        return ""
+
+    s._build_coaching_context = _bcc
+    s._get_taste_context_block = lambda: ""
+    return s
+
+
+def _patch_common(monkeypatch, reco):
+    monkeypatch.setattr(rec_mod, "recommend_products", reco)
+    monkeypatch.setattr(eura_persona, "get_system_prompt", lambda *a, **k: "SYS")
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)  # gate ON for the post-gate behavior tests
+
+
+async def test_handler_happy_path(monkeypatch):
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["query"] = query
+        captured["kw"] = kw
+        return [
+            {
+                "title": "Filson Dry Wax Field Jacket",
+                "brand": "Filson",
+                "price": "$209",
+                "source": "filson.com",
+                "image_url": "i",
+                "product_url": "u",
+            }
+        ]
+
+    _patch_common(monkeypatch, reco)
+    out = await ChatHandlersMixin._handle_shop_for_item(
+        _fake_self(), {"item": "field jacket"}, "find me a field jacket under $300", {}
+    )
+    assert out["data"]["products"][0]["brand"] == "Filson"
+    assert out["data"]["query"] == "field jacket"
+    assert out["data"]["budget_max"] == 300.0
+    assert out["response"]
+    # taste_identity (synthesized_anchor) + men + budget threaded into the search
+    assert captured["kw"]["taste_identity"] == "rugged heritage"
+    assert captured["kw"]["gender"] == "men"
+    assert captured["kw"]["budget_max"] == 300.0
+
+
+async def test_handler_empty_query_asks(monkeypatch):
+    async def reco(query, **kw):
+        raise AssertionError("search should not run on an empty query")
+
+    _patch_common(monkeypatch, reco)
+    # No item param and an utterance that cleans to empty.
+    out = await ChatHandlersMixin._handle_shop_for_item(_fake_self(), {}, "find me", {})
+    assert out["data"] is None
+    assert "hunting for" in out["response"].lower()
+
+
+async def test_handler_no_products(monkeypatch):
+    async def reco(query, **kw):
+        return []
+
+    _patch_common(monkeypatch, reco)
+    out = await ChatHandlersMixin._handle_shop_for_item(
+        _fake_self(), {"item": "field jacket"}, "find a field jacket", {}
+    )
+    assert out["data"] is None
+    assert "nothing clean" in out["response"].lower()
+
+
+async def test_handler_search_error_is_graceful(monkeypatch):
+    async def reco(query, **kw):
+        raise RuntimeError("serpapi down")
+
+    _patch_common(monkeypatch, reco)
+    out = await ChatHandlersMixin._handle_shop_for_item(
+        _fake_self(), {"item": "field jacket"}, "find a field jacket", {}
+    )
+    assert out["data"] is None
+    assert "couldn't pull" in out["response"].lower()
+
+
+async def test_handler_taste_identity_load_failure_is_nonfatal(monkeypatch):
+    """A DB blow-up on taste load must not crash the turn — it degrades to no taste."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["kw"] = kw
+        return [{"title": "X", "brand": "B", "price": "$10", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    self = _fake_self()
+
+    def _boom(uid):
+        raise RuntimeError("db down")
+
+    self.db = types.SimpleNamespace(get_taste_identity=_boom)
+    out = await ChatHandlersMixin._handle_shop_for_item(self, {"item": "jacket"}, "find a jacket", {})
+    assert out["data"]["products"]  # still returned
+    assert captured["kw"]["taste_identity"] == ""  # degraded to empty taste
+
+
+async def test_handler_gated_off_deflects_without_search(monkeypatch):
+    """EURA_SHOP_ENABLED off → deflect, and NEVER call the live search (no SerpAPI)."""
+    called = {"reco": False}
+
+    async def reco(query, **kw):
+        called["reco"] = True
+        return [{"title": "x", "brand": "B", "price": "$1", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    monkeypatch.setattr(rec_mod, "recommend_products", reco)
+    monkeypatch.setattr(eura_persona, "get_system_prompt", lambda *a, **k: "SYS")
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", False)  # gate OFF
+    out = await ChatHandlersMixin._handle_shop_for_item(
+        _fake_self(), {"item": "field jacket"}, "find me a field jacket under $300", {}
+    )
+    assert out["data"] is None
+    assert called["reco"] is False  # search never ran
+    assert "products" in out["response"].lower() or "shop" in out["response"].lower()
+
+
+# --- intent routing (regex fast-path) -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "find me a navy field jacket under $300",
+        "where can i get good chelsea boots",
+        "recommend me a crewneck",
+        "i need new selvedge jeans",
+        "look for a waxed cotton jacket",
+        "shop for some loafers",
+    ],
+)
+def test_regex_routes_shop(text):
+    r = _try_regex_fast_path(text)
+    assert r and r[0]["intent"] == "shop_for_item"
+
+
+@pytest.mark.parametrize(
+    "text,not_intent",
+    [
+        ("what goes with my black jeans", "shop_for_item"),  # find_complementary
+        ("what colors go with navy", "shop_for_item"),  # advice -> LLM
+        ("get me hyped for tonight", "shop_for_item"),  # no garment -> LLM
+        ("i need help", "shop_for_item"),  # no garment -> LLM
+    ],
+)
+def test_regex_does_not_overmatch_shop(text, not_intent):
+    r = _try_regex_fast_path(text)
+    got = r[0]["intent"] if r else None
+    assert got != not_intent
+
+
+# silence unused-import lint when chat_handlers is only used via the mixin
+_ = chat_handlers

@@ -17,6 +17,52 @@ from methods.retrieval import get_closet_items
 logger = logging.getLogger(__name__)
 
 
+# Lead-in verbs stripped so the SEARCH query is the garment phrase, not the whole
+# utterance ("find me a navy field jacket under $300" -> "navy field jacket"). The
+# engine gendered-prepends + query-shapes from here, so keep it to the item.
+_SHOP_LEAD_INS = re.compile(
+    r"^(?:can you |could you |please |hey )?"
+    r"(?:find|get|show|recommend|suggest|look for|search for|help me find|"
+    r"i need|i want|i'?m looking for|where can i (?:get|buy|find)|point me to)"
+    r"\b(?:\s+me)?(?:\s+a|\s+an|\s+some|\s+the)?\s*",
+    re.IGNORECASE,
+)
+# Budget clause: "under $300", "below 300", "max 250", "around $200", "for under 300".
+_SHOP_BUDGET = re.compile(
+    r"\b(?:under|below|less than|max(?:imum)?|up to|around|about|for under|no more than|cheaper than)\s*"
+    r"\$?\s*(\d[\d,]*)\b",
+    re.IGNORECASE,
+)
+# Bare price ("$200", "200 dollars") — fallback when there's no "under/around" cue.
+_SHOP_PRICE_PLAIN = re.compile(r"\$\s*(\d[\d,]*)|\b(\d[\d,]*)\s*(?:dollars?|bucks?|usd)\b", re.IGNORECASE)
+
+
+def _parse_shop_budget(text: str) -> float | None:
+    """Pull a budget ceiling from the utterance. None when no price is stated."""
+    m = _SHOP_BUDGET.search(text)
+    if m:
+        raw = m.group(1)
+    else:
+        m2 = _SHOP_PRICE_PLAIN.search(text)
+        if not m2:
+            return None
+        raw = m2.group(1) or m2.group(2)
+    try:
+        return float(raw.replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def _clean_shop_query(text: str) -> str:
+    """Reduce the utterance to the garment phrase: strip the budget clause and the
+    lead-in verb so the search is 'navy field jacket', not the whole sentence."""
+    q = _SHOP_BUDGET.sub("", text)
+    q = _SHOP_PRICE_PLAIN.sub("", q)
+    q = _SHOP_LEAD_INS.sub("", q.strip())
+    q = re.sub(r"\b(for me|please|thanks|thank you)\b", "", q, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", q).strip(" .,!?")
+
+
 class ChatHandlersMixin:
     """Mixin providing chat/question handler methods for MiraController."""
 
@@ -30,17 +76,17 @@ class ChatHandlersMixin:
         # round-trip. This prevents "I don't, actually!" when we know the name.
         input_lower = (user_input or "").lower().strip()
         identity_signals = (
-            "my name", "know me", "who i am", "remember me", "who am i",
+            "my name",
+            "know me",
+            "who i am",
+            "remember me",
+            "who am i",
         )
         if any(sig in input_lower for sig in identity_signals):
             await self._ensure_tier1_loaded()
             tier1 = getattr(self, "_tier1_memory", None) or {}
             known_facts = tier1.get("known_facts") or {}
-            name = (
-                known_facts.get("name")
-                or known_facts.get("first_name")
-                or known_facts.get("preferred_name")
-            )
+            name = known_facts.get("name") or known_facts.get("first_name") or known_facts.get("preferred_name")
             if name:
                 return {
                     "response": f"Yeah — you're {name}. What are we working on?",
@@ -328,9 +374,17 @@ Hard-to-pair items: {orphan_desc}.
 
         # Mode 2: Off-topic deflection.
         off_topic_signals = [
-            "recipe", "math", "code", "programming", "homework",
-            "news", "stocks", "sports score",
-            "translate", "calculate", "write me a",
+            "recipe",
+            "math",
+            "code",
+            "programming",
+            "homework",
+            "news",
+            "stocks",
+            "sports score",
+            "translate",
+            "calculate",
+            "write me a",
         ]
         if any(sig in input_lower for sig in off_topic_signals):
             deflections = [
@@ -426,15 +480,58 @@ Hard-to-pair items: {orphan_desc}.
         # reroute to general chat rather than burning a Gemini call + returning
         # "Uniqlo wears a tee with jeans" nonsense.
         _BRAND_NAMES = {
-            "uniqlo", "uni clo", "uni qlo", "nike", "adidas", "new balance",
-            "jordan", "supreme", "stussy", "patagonia", "arcteryx", "arc'teryx",
-            "arc teryx", "dior", "gucci", "prada", "balenciaga", "loewe",
-            "miu miu", "celine", "the row", "bottega", "bode",
-            "aime leon dore", "ald", "a.l.d.", "a l d", "noah", "kith",
-            "cdg", "comme des garcons", "comme des garçons", "issey miyake",
-            "carhartt", "dickies", "levi's", "levis", "levi", "muji", "acne",
-            "rick owens", "j.crew", "j crew", "jcrew", "madewell", "everlane",
-            "zara", "h&m", "h and m", "cos", "reformation", "aritzia",
+            "uniqlo",
+            "uni clo",
+            "uni qlo",
+            "nike",
+            "adidas",
+            "new balance",
+            "jordan",
+            "supreme",
+            "stussy",
+            "patagonia",
+            "arcteryx",
+            "arc'teryx",
+            "arc teryx",
+            "dior",
+            "gucci",
+            "prada",
+            "balenciaga",
+            "loewe",
+            "miu miu",
+            "celine",
+            "the row",
+            "bottega",
+            "bode",
+            "aime leon dore",
+            "ald",
+            "a.l.d.",
+            "a l d",
+            "noah",
+            "kith",
+            "cdg",
+            "comme des garcons",
+            "comme des garçons",
+            "issey miyake",
+            "carhartt",
+            "dickies",
+            "levi's",
+            "levis",
+            "levi",
+            "muji",
+            "acne",
+            "rick owens",
+            "j.crew",
+            "j crew",
+            "jcrew",
+            "madewell",
+            "everlane",
+            "zara",
+            "h&m",
+            "h and m",
+            "cos",
+            "reformation",
+            "aritzia",
         }
         normalized = re.sub(r"\s+", " ", name.lower()).strip(" .")
         if normalized in _BRAND_NAMES:
@@ -490,7 +587,7 @@ Hard-to-pair items: {orphan_desc}.
 
         research_summary = "\n".join(f"- {b}" for b in bits)
         user_msg = (
-            f'The user asked about dressing like {name}. Research findings:\n{research_summary}\n\n'
+            f"The user asked about dressing like {name}. Research findings:\n{research_summary}\n\n"
             f'User\'s exact phrasing: "{user_input[:400]}"\n\n'
             "Translate this into ONE concrete outfit blueprint the user could copy — "
             "name the pieces (silhouette + color), call out one signature move that "
@@ -564,7 +661,7 @@ Hard-to-pair items: {orphan_desc}.
         )
 
         user_msg = (
-            f'The user asked about the weather in {location}. Conditions:\n'
+            f"The user asked about the weather in {location}. Conditions:\n"
             f"- {research.get('temperature_f', '?')}°F (feels like {research.get('feels_like_f', '?')}°F)\n"
             f"- {research.get('description', 'unknown')}\n"
             f"- {research.get('outfit_context', '')}\n\n"
@@ -600,9 +697,26 @@ Hard-to-pair items: {orphan_desc}.
     # Voice STT regularly emits "is it cold outside" / "for today" — feeding
     # these to Tomorrow.io returns garbage. Treat as "no location".
     _WEATHER_LOC_STOPWORDS = {
-        "outside", "out", "today", "tomorrow", "tonight", "now", "later",
-        "here", "home", "work", "all", "him", "her", "me", "us", "them",
-        "real", "sure", "now", "real",
+        "outside",
+        "out",
+        "today",
+        "tomorrow",
+        "tonight",
+        "now",
+        "later",
+        "here",
+        "home",
+        "work",
+        "all",
+        "him",
+        "her",
+        "me",
+        "us",
+        "them",
+        "real",
+        "sure",
+        "now",
+        "real",
     }
 
     async def _resolve_weather_location(self, params: dict, user_input: str) -> str:
@@ -739,7 +853,7 @@ Hard-to-pair items: {orphan_desc}.
 
         research_summary = "\n".join(f"- {b}" for b in bits)
         user_msg = (
-            f'The user asked about the dress code for {venue}. Research findings:\n{research_summary}\n\n'
+            f"The user asked about the dress code for {venue}. Research findings:\n{research_summary}\n\n"
             f'User\'s exact phrasing: "{user_input[:400]}"\n\n'
             "Translate this into a concrete outfit direction — name the pieces the user "
             "should target, call out anything to avoid, and end with ONE short question "
@@ -762,8 +876,127 @@ Hard-to-pair items: {orphan_desc}.
         except Exception as e:
             logger.warning(f"venue_dress_code narration failed: {e}")
             level = research.get("dress_code_level", "smart casual")
-            response_text = (
-                f"{venue} reads {level}. What do you already have that could anchor this?"
-            )
+            response_text = f"{venue} reads {level}. What do you already have that could anchor this?"
 
         return {"response": response_text, "data": {"research": research}}
+
+    async def _handle_shop_for_item(self, params: dict, user_input: str, context: dict) -> dict:
+        """Handle: 'find me a navy field jacket', 'where can I get chelsea boots under
+        $300', 'recommend me a crewneck'.
+
+        Runs a LIVE product search through the calibrated Mart engine
+        (services/mart/recommend.py -> brand_gate_filtered): vouched (on-taste),
+        gender-correct, in-budget. Narrates 2-3 picks in Eura's voice and returns the
+        products in `data.products` (title/brand/price/source/image_url).
+
+        Gated by EURA_SHOP_ENABLED (default OFF): when off, deflect WITHOUT running a
+        search or recommending products. The products ride in `data` (cards); the live
+        CLM streams `response` — Eura's narration IS spoken — and ignores `data` (no card
+        surface yet). The eura_mcp harness reads `data.products` to render on demand.
+        """
+        from utils.config import EURA_SHOP_ENABLED  # call-time read (build-loop monkeypatchable)
+
+        if not EURA_SHOP_ENABLED:
+            # Flag off: no live search, no product narration. Deflect cleanly — stay in
+            # the coaching register, offer style direction (never a commerce dead-end).
+            return {
+                "response": (
+                    "I'm not pulling up products to shop just yet — but tell me what you're after "
+                    "and I'll help you nail the direction so you know exactly what to look for."
+                ),
+                "data": None,
+            }
+
+        from controller.eura_persona import get_system_prompt
+        from services.mart.recommend import recommend_products
+
+        # Query: prefer a classifier-extracted item, else reduce the utterance.
+        query = str((params or {}).get("item") or (params or {}).get("query") or "").strip()
+        if not query:
+            query = _clean_shop_query(user_input)
+        if not query:
+            return {
+                "response": "What are you hunting for? Name the piece and I'll pull some options.",
+                "data": None,
+            }
+
+        budget_max = _parse_shop_budget(user_input)
+
+        # Taste identity (synthesized_anchor) from the live model; gender defaults to
+        # men for the men-first launch (no gender column yet).
+        taste_identity = ""
+        try:
+            ti = self.db.get_taste_identity(self.user_id)
+            if isinstance(ti, dict):
+                taste_identity = str(ti.get("synthesized_anchor") or "").strip()
+        except Exception as e:
+            logger.warning(f"shop_for_item: taste_identity load failed (non-critical): {e}")
+
+        try:
+            products = await recommend_products(
+                query,
+                taste_identity=taste_identity,
+                gender="men",
+                budget_max=budget_max,
+                top_n=5,
+            )
+        except Exception as e:
+            logger.error(f"shop_for_item search failed for {query!r}: {e}")
+            return {
+                "response": f"I couldn't pull options for {query} right now — want to try again in a sec?",
+                "data": None,
+            }
+
+        if not products:
+            return {
+                "response": (
+                    f"Nothing clean came back for {query}. Want to loosen it up — different budget, or a broader style?"
+                ),
+                "data": None,
+            }
+
+        # Compact summary for narration — brand + short title + price, no URLs.
+        lines = []
+        for p in products[:4]:
+            title = (p.get("title") or "").strip()
+            price = p.get("price") or ""
+            lines.append(f"- {p.get('brand') or '?'}: {title[:60]}" + (f" ({price})" if price else ""))
+        picks_summary = "\n".join(lines)
+
+        coaching_ctx = await self._build_coaching_context(user_input)
+        system_msg = get_system_prompt(
+            "general_chat",
+            self.modality,
+            user_context_block=self._get_taste_context_block(),
+            coaching_context=coaching_ctx,
+        )
+        budget_note = f" They capped budget at ${budget_max:g}." if budget_max else ""
+        user_msg = (
+            f'The user asked you to find: "{query}".{budget_note}\n'
+            "You ran a live product search and these came back (brand: item (price)):\n"
+            f"{picks_summary}\n\n"
+            f'User\'s exact phrasing: "{user_input[:400]}"\n\n'
+            "Recommend 2-3 of these in your own voice — name the brand and why it fits "
+            "their taste, note price only if it matters, and end with ONE short question "
+            "(which direction, or want to see more). 2-3 sentences. Do NOT list all of "
+            "them. Do NOT claim the user owns anything. Be specific."
+        )
+
+        try:
+            result = await self.persona_llm.analyze_with_text_async(
+                prompt=user_msg,
+                max_tokens=180,
+                temperature=0.7,
+                system_message=system_msg,
+            )
+            response_text = result.get("response", str(result)) if isinstance(result, dict) else str(result)
+            response_text = response_text.strip().strip('"')
+        except Exception as e:
+            logger.warning(f"shop_for_item narration failed: {e}")
+            top = products[0]
+            response_text = (
+                f"I'd start with the {top.get('brand') or 'first option'} — "
+                f"{(top.get('title') or '').strip()[:50]}. Want to see a few more?"
+            )
+
+        return {"response": response_text, "data": {"products": products, "query": query, "budget_max": budget_max}}

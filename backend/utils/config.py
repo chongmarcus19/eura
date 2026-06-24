@@ -191,3 +191,21 @@ EURA_VENUE_RESEARCH_ENABLED = os.getenv("EURA_VENUE_RESEARCH_ENABLED", "").strip
     "yes",
     "on",
 )
+
+# =============================================================================
+# Conversational shop (chat_handlers._handle_shop_for_item)
+# =============================================================================
+# EURA_SHOP_ENABLED gates the shop_for_item live product search (SerpAPI via the
+# brand_gate_filtered engine) + Eura's product narration. DEFAULT OFF: the handler
+# is on main but stays dark in prod until validated. NOTE the prod path is NOT a
+# silent no-op — the live CLM ignores the product CARDS (result['data']) but Eura's
+# narration is in result['response'], which IS spoken. So with this OFF, Eura
+# deflects instead of running a search or verbally recommending products; with it
+# ON she does the full shop. Call-time read so the build-loop MCP can monkeypatch it
+# per run (eura_mcp send_message `shop` override, cleared on reset).
+EURA_SHOP_ENABLED = os.getenv("EURA_SHOP_ENABLED", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)

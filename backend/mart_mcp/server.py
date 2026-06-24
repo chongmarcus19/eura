@@ -743,6 +743,185 @@ def view_report(name: str) -> list:
     return board
 
 
+# ---------------------------------------------------------------------------
+# Shop results — render the eura-profile-injection MCP's shop_for_item stashes
+# (written to evals/shop/ with images baked in at capture). Mirrors the feed
+# report tools (list_/view_/get_/open_report) so a shop turn's cards render with
+# images that survive the transient Google URLs + the artifact sandbox (board #126).
+# ---------------------------------------------------------------------------
+
+_SHOP_DIR = _BACKEND.parent / "evals" / "shop"
+
+# The report FORMAT lives in a template (templates/shop_report.html), not in code: a run
+# just fills the slots. Edit the template to restyle the card grid without touching Python.
+# The markup between <!--CARD-->...<!--/CARD--> is the per-product sub-template.
+_SHOP_TEMPLATE_PATH = Path(__file__).parent / "templates" / "shop_report.html"
+_shop_template_cache: tuple[Any, Any] | None = None
+
+
+def _load_shop_template() -> tuple[Any, Any]:
+    """Load + cache the report template as (document, card) string.Templates. Uses
+    string.Template ($-substitution) so the CSS braces pass through untouched, and reads
+    the file ONCE (cached) — the format isn't rebuilt per run, only its data slots."""
+    global _shop_template_cache
+    if _shop_template_cache is None:
+        import string
+
+        raw = _SHOP_TEMPLATE_PATH.read_text(encoding="utf-8")
+        doc, _, card = raw.partition("<!--CARD-->")
+        card = card.replace("<!--/CARD-->", "").strip()
+        _shop_template_cache = (string.Template(doc), string.Template(card))
+    return _shop_template_cache
+
+
+def _resolve_shop(name: str | None) -> Path | None:
+    """Resolve a shop stash file: an explicit/partial name, else the NEWEST."""
+    if not _SHOP_DIR.exists():
+        return None
+    if name:
+        p = _SHOP_DIR / Path(name).name
+        if p.exists():
+            return p
+        matches = sorted(_SHOP_DIR.glob(f"*{Path(name).name}*.json"), key=lambda x: x.stat().st_mtime, reverse=True)
+        return matches[0] if matches else None
+    files = sorted(_SHOP_DIR.glob("shop_*.json"), key=lambda x: x.stat().st_mtime, reverse=True)
+    return files[0] if files else None
+
+
+def _shop_html(stash: dict[str, Any]) -> str:
+    """Fill the shop report template with ONE stash's data (images already base64-baked).
+    Format/CSS live in templates/shop_report.html — this only injects values into the slots
+    ($query/$budget/$ts/$grade/$response/$cards, and per card $img/$url/$title/$brand/
+    $price/$source)."""
+    import html as _html
+
+    doc_t, card_t = _load_shop_template()
+    g = stash.get("shop_grade") or {}
+    grade = (
+        f"grade: count {g.get('count')} · all_image {g.get('all_have_image')} · "
+        f"all_url {g.get('all_have_url')} · in_budget {g.get('all_in_budget')} · "
+        f"brands {_html.escape(', '.join(g.get('brands') or []))}"
+    )
+    cards = []
+    for it in stash.get("products", []):
+        img = it.get("image_b64") or ""
+        img_tag = f"<img src='{img}' alt=''>" if img else "<div style='height:230px;background:#f4f2ef'></div>"
+        cards.append(
+            card_t.substitute(
+                img=img_tag,
+                url=_html.escape(str(it.get("product_url") or "#")),
+                title=_html.escape(str(it.get("title") or "")),
+                brand=_html.escape(str(it.get("brand") or "?")),
+                price=_html.escape(str(it.get("price") or "?")),
+                source=_html.escape(str(it.get("source") or "?")),
+            )
+        )
+    return doc_t.substitute(
+        query=_html.escape(str(stash.get("query") or "?")),
+        budget=_html.escape(str(stash.get("budget_max"))),
+        ts=_html.escape(str(stash.get("ts") or "")),
+        grade=grade,
+        response=_html.escape(str(stash.get("response") or "")),
+        cards="".join(cards),
+    )
+
+
+@mcp.tool()
+def list_shop_results() -> dict[str, Any]:
+    """List saved shop-result stashes (newest first). FREE — reads evals/shop/, no search.
+    Each shop_for_item turn on the eura-profile-injection MCP writes one (images baked in
+    at capture, so old entries still render). The longitudinal shop log — diff same/similar
+    queries over time."""
+    import json as _json
+
+    out: list[dict[str, Any]] = []
+    if _SHOP_DIR.exists():
+        for p in sorted(_SHOP_DIR.glob("shop_*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+            try:
+                s = _json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            out.append(
+                {
+                    "name": p.name,
+                    "query": s.get("query"),
+                    "budget_max": s.get("budget_max"),
+                    "n": len(s.get("products") or []),
+                    "user_id": s.get("user_id"),
+                    "ts": s.get("ts"),
+                }
+            )
+    return {"shop_results": out}
+
+
+@mcp.tool()
+def view_shop_results(name: str | None = None) -> list:
+    """Return a saved shop stash as an inline board CD can SEE — header + grade, then each
+    pick's caption (brand · price · source · product URL) + the item IMAGE (baked-in base64,
+    so it renders even after the original Google URL expires). `name` = a filename from
+    list_shop_results, or omit for the NEWEST. FREE: reads the stash, no search/LLM/refetch."""
+    import json as _json
+
+    from services.mart.harness.preview import fetch_image_bytes
+
+    p = _resolve_shop(name)
+    if p is None:
+        return [
+            f"no shop results{(' for ' + name) if name else ''} — run a shop_for_item turn, or call list_shop_results()."
+        ]
+    s = _json.loads(p.read_text(encoding="utf-8"))
+    g = s.get("shop_grade") or {}
+    board: list = [
+        f"SHOP {p.name} — query {s.get('query')!r} · budget {s.get('budget_max')}\n"
+        f"grade: count {g.get('count')} · all_image {g.get('all_have_image')} · all_url {g.get('all_have_url')} · "
+        f"in_budget {g.get('all_in_budget')} · brands {', '.join(g.get('brands') or [])}\n"
+        f"{s.get('response') or ''}"
+    ]
+    for i, it in enumerate(s.get("products", []), 1):
+        board.append(
+            f"{i}. {(it.get('title') or '')[:70]} | {it.get('brand') or '?'} | "
+            f"{it.get('price') or '?'} | {it.get('source') or '?'}\n   {it.get('product_url') or '?'}"
+        )
+        fetched = fetch_image_bytes(it.get("image_b64") or it.get("image_url") or "")
+        if fetched:
+            board.append(Image(data=fetched[0], format=fetched[1]))
+    return board
+
+
+@mcp.tool()
+def get_shop_results(name: str | None = None) -> dict[str, Any]:
+    """Return a saved shop stash as self-contained HTML (images baked in, downscaled on the
+    way out) to render as an inline ARTIFACT / Visualizer card grid — no re-running search.
+    FREE. `name` = a filename from list_shop_results, or omit for the NEWEST."""
+    import json as _json
+
+    p = _resolve_shop(name)
+    if p is None:
+        avail = [x.name for x in _SHOP_DIR.glob("shop_*.json")] if _SHOP_DIR.exists() else []
+        return {"error": f"no shop results{(' for ' + name) if name else ''}", "available": avail}
+    s = _json.loads(p.read_text(encoding="utf-8"))
+    html = _compact_html_images(_shop_html(s))  # shrink baked thumbnails to clear the artifact wall
+    return {"name": p.name, "kb": len(html.encode("utf-8")) // 1024, "html": html}
+
+
+@mcp.tool()
+def open_shop_results(name: str | None = None) -> dict[str, Any]:
+    """Open a saved shop stash in the LOCAL browser — FULL-SIZE card grid (no downscale),
+    zero token cost. The highest-fidelity look. FREE. `name` = a filename from
+    list_shop_results, or omit for the NEWEST. Opens on the local machine (the MCP is local)."""
+    import json as _json
+    import webbrowser
+
+    p = _resolve_shop(name)
+    if p is None:
+        return {"error": f"no shop results{(' for ' + name) if name else ''}"}
+    s = _json.loads(p.read_text(encoding="utf-8"))
+    htmlpath = p.with_suffix(".html")
+    htmlpath.write_text(_shop_html(s), encoding="utf-8")
+    opened = webbrowser.open(htmlpath.resolve().as_uri())
+    return {"opened": opened, "name": htmlpath.name, "path": str(htmlpath)}
+
+
 @mcp.tool()
 def inspect_result(result_id: str) -> dict[str, Any]:
     """Full stored breakdown of one run: raw products + per-axis scoring + why."""
