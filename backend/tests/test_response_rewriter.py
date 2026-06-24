@@ -395,6 +395,44 @@ class TestPhraseScrub:
             assert isinstance(out, str)
 
 
+class TestGenuinelyScrub:
+    """Pass 20.1 — "genuinely + positive adjective" compliment intensifier (a
+    Claude-specific AI tic). Lookahead-gated SWAP: only the adverb is replaced with
+    "really"; the adjective and ordinary uses of "genuinely" stay intact."""
+
+    def test_swaps_genuinely_before_positive_adjective(self):
+        out = scrub_phrase_tics("That fit is genuinely strong.")
+        assert "genuinely" not in out.lower(), out
+        assert out == "That fit is really strong."
+
+    def test_keeps_the_adjective_after_swap(self):
+        # The lookahead must leave the adjective in place — only the adverb swaps.
+        out = scrub_phrase_tics("This is genuinely clean and sharp.")
+        assert out == "This is really clean and sharp.", out
+
+    def test_swaps_each_vocab_adjective(self):
+        # Spot-check across the vocab so a future trim of the list is caught.
+        for adj in ("good", "great", "solid", "sharp", "nice", "fire", "perfect", "dope"):
+            out = scrub_phrase_tics(f"Honestly genuinely {adj}.")
+            assert "genuinely" not in out.lower(), out
+            assert f"really {adj}" in out, out
+
+    def test_leaves_genuinely_without_positive_adjective(self):
+        # The compliment-intensifier gate: "genuinely" + non-vocab word is untouched.
+        for text in ("I genuinely don't know.", "She's genuinely curious about the fit.", "Genuinely, try the boots."):
+            assert scrub_phrase_tics(text) == text, text
+
+    def test_word_boundary_blocks_adjacent_word(self):
+        # "goodlooking" is not the adjective "good" — the trailing \b must reject it.
+        assert scrub_phrase_tics("That's genuinely goodlooking.") == "That's genuinely goodlooking."
+
+    def test_de_overlaps_with_intentional_swap(self):
+        # Both SWAP entries fire on one string without colliding in the de-overlap loop.
+        out = scrub_phrase_tics("More intentional and genuinely solid.")
+        assert "intentional" not in out.lower() and "genuinely" not in out.lower(), out
+        assert "put-together" in out.lower() and "really solid" in out, out
+
+
 class TestWrapUpScrub:
     """Pass 15.1 — staccato adjective wrap-ups and "Done."/"Next." closers. AI summary
     cadence; vocab-gated so legit standalone lists ("Navy, grey, cream.") survive."""
