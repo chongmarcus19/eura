@@ -142,6 +142,32 @@ def test_resolve_immersive_network_error_returns_none(monkeypatch):
     assert svc.resolve_immersive("TOK") is None
 
 
+def test_resolve_immersive_skips_store_with_empty_link(monkeypatch):
+    # Real responses sometimes have a first store with no link — take the next that has one.
+    payload = {
+        "product_results": {
+            "stores": [
+                {"name": "NoLink Shop", "link": ""},
+                {"name": "Real Retailer", "link": "https://realstore.com/p"},
+            ],
+            "thumbnails": [],
+        }
+    }
+    import services.mart.search_service as ss
+
+    monkeypatch.setattr(ss.requests, "get", lambda *a, **k: _FakeResp(payload))
+    assert SearchService(api_key="x").resolve_immersive("TOK")["link"] == "https://realstore.com/p"
+
+
+def test_resolve_immersive_none_when_no_link_and_no_thumbnails(monkeypatch):
+    # No usable data -> None, so the caller keeps the existing Google link (graceful).
+    payload = {"product_results": {"stores": [{"name": "X", "link": ""}], "thumbnails": []}}
+    import services.mart.search_service as ss
+
+    monkeypatch.setattr(ss.requests, "get", lambda *a, **k: _FakeResp(payload))
+    assert SearchService(api_key="x").resolve_immersive("TOK") is None
+
+
 # --------------------------------------------------------------------------- #
 # resolve_retailer_links — the shared pass                                     #
 # --------------------------------------------------------------------------- #
@@ -149,6 +175,38 @@ def test_no_resolver_is_noop():
     items = [{"immersive_token": "T", "url": "g", "product_url": "g", "image_url": "i"}]
     out = asyncio.run(resolve_retailer_links(items, resolver=None))
     assert out[0]["url"] == "g" and "retailer_url" not in out[0]
+
+
+def test_empty_items_is_noop():
+    assert asyncio.run(resolve_retailer_links([], resolver=_resolver({"T": {"link": "r"}}))) == []
+
+
+def test_footwear_thumb_swaps_even_when_no_retailer_link():
+    # link resolution can fail/be absent while thumbnails resolve — the footwear thumb
+    # swap must still happen, and with no link there's no retailer_url marker.
+    items = [{"immersive_token": "T", "product_url": "g", "image_url": "front", "title": "Suede Boots"}]
+    resolved = {"T": {"link": "", "thumbnails": ["a", "side"]}}
+    out = asyncio.run(resolve_retailer_links(items, resolver=_resolver(resolved)))
+    assert out[0]["image_url"] == "side"
+    assert out[0]["product_url"] == "g" and "retailer_url" not in out[0]
+
+
+def test_mixed_batch_each_item_handled_independently():
+    # The real call passes the WHOLE feed at once: a footwear+token item, a no-token item,
+    # and a non-footwear+token item must each resolve correctly in one gather.
+    items = [
+        {"immersive_token": "B", "url": "g1", "product_url": "g1", "image_url": "f1", "title": "Chukka Boots"},
+        {"immersive_token": "", "url": "g2", "product_url": "g2", "image_url": "f2", "title": "Plain Tee"},
+        {"immersive_token": "K", "url": "g3", "product_url": "g3", "image_url": "f3", "title": "Merino Sweater"},
+    ]
+    resolved = {
+        "B": {"link": "https://store.com/boot", "thumbnails": ["x", "side"]},
+        "K": {"link": "https://store.com/knit", "thumbnails": ["y", "z"]},
+    }
+    out = asyncio.run(resolve_retailer_links(items, resolver=_resolver(resolved)))
+    assert out[0]["url"] == "https://store.com/boot" and out[0]["image_url"] == "side"  # footwear: link + thumb
+    assert out[1]["url"] == "g2" and "retailer_url" not in out[1]  # no token: untouched
+    assert out[2]["url"] == "https://store.com/knit" and out[2]["image_url"] == "f3"  # non-footwear: link only
 
 
 def test_item_without_token_is_untouched():
