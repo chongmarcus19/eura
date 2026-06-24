@@ -23,6 +23,16 @@ _ACCESSORY_RE = re.compile(
     re.I,
 )
 
+# Pass 21 — WARMTH accessories only (scarf/gloves/beanie/etc.). A SEPARATE vocabulary
+# from _ACCESSORY_RE above, used to gate the cold/blend 5C.1 tiers: a style accessory
+# (tie, watch) raised in a 38°F scene must NOT suppress the scarf/gloves ask. `hat`/
+# `beanie` overlap with _ACCESSORY_RE by design — the two regexes are independent.
+_WARMTH_ACCESSORY_RE = re.compile(
+    r"\b(scarf|scarves|gloves?|beanie|beanies|hat|hats"
+    r"|earmuffs?|mittens?|ear ?warmers?)\b",
+    re.I,
+)
+
 # Garment categories for "a full outfit has been proposed" = top AND bottom AND
 # shoe all present. "oxford" lives in TOP (oxford shirt); shoe set omits it to
 # avoid a double-count.
@@ -97,6 +107,13 @@ _TEMP_RE = re.compile(r"(-?\d+)\s*(?:°\s*F|degrees?|fahrenheit|F)\b", re.I)
 def has_accessory_term(text: str) -> bool:
     """True if any accessory is mentioned in `text`."""
     return bool(text) and bool(_ACCESSORY_RE.search(text))
+
+
+def has_warmth_accessory_term(text: str) -> bool:
+    """True if a warmth accessory (scarf/gloves/beanie/hat/etc.) is mentioned in `text`.
+    Pass 21 — separate from has_accessory_term so the cold/blend 5C.1 tiers gate on
+    warmth coverage only, not on a style accessory like a tie."""
+    return bool(text) and bool(_WARMTH_ACCESSORY_RE.search(text))
 
 
 def has_camera_invite(text: str) -> bool:

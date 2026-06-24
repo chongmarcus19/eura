@@ -17,6 +17,7 @@ from controller.coaching_keywords import (
     has_camera_invite,
     has_full_outfit,
     has_vague_camera_suggest,
+    has_warmth_accessory_term,
 )
 from controller.response_rewriter import _SUBSTANTIVE_INTENTS
 
@@ -789,23 +790,37 @@ def get_system_prompt(
             ):
                 prompt = prompt.replace("User said:", _CAMERA_SHORTCUT_12_1 + "\n\n" + "User said:", 1)
                 _fired_12_1 = True
+            # 5C.1 fire decision — computed BEFORE 5C.2 so the camera offer can stay
+            # mutually exclusive with it (see 5C.2 note below). Pass 21 — the cold and
+            # blend tiers (temp < 50, matching _accessory_check_5c1's `cold` boundary)
+            # gate on WARMTH coverage only: a style accessory (tie, watch) raised in a
+            # 38°F scene must not suppress the scarf/gloves ask. Formal/default tiers
+            # (temp >= 50) keep the general has_accessory_term check, unchanged.
+            _temp_5c1 = extract_temperature_f((coaching_context or {}).get("weather"))
+            _cold_5c1 = _temp_5c1 is not None and _temp_5c1 < 50
+            _acc_addressed = has_warmth_accessory_term(_all_text) if _cold_5c1 else has_accessory_term(_all_text)
+            _fire_5c1 = not _fired_12_1 and len(_eura_turns(_recent)) >= 3 and not _acc_addressed
             # 5C.2 — camera offer: outfit proposed, accessories already addressed,
             # not already offered, camera off. Pass 9.1 — gated AFTER accessories
             # (has_accessory_term) so the flow is shoes → accessories → camera, not
-            # shoes → camera → accessories. The accessory beat (5C.1) fires while
-            # has_accessory_term is false and names a watch/chain, which flips it
-            # true on the next turn → camera unlocks. The two gates are therefore
-            # mutually exclusive in any single turn. Skipped the turn 12.1 fires.
-            if not _fired_12_1 and (
-                not (coaching_context or {}).get("camera_active")
-                and has_full_outfit(_all_text)
-                and has_accessory_term(_all_text)
-                and not has_camera_invite(_eura_text)
+            # shoes → camera → accessories. Pass 21 — `not _fire_5c1` preserves the
+            # documented single-turn mutual exclusion: the cold 5C.1 gate now keys on
+            # warmth, not all accessories, so a style accessory in a cold scene would
+            # otherwise let BOTH beats fire. Skipped the turn 12.1 fires.
+            if (
+                not _fired_12_1
+                and not _fire_5c1
+                and (
+                    not (coaching_context or {}).get("camera_active")
+                    and has_full_outfit(_all_text)
+                    and has_accessory_term(_all_text)
+                    and not has_camera_invite(_eura_text)
+                )
             ):
                 prompt = prompt.replace("User said:", _CAMERA_OFFER_5C2 + "\n\n" + "User said:", 1)
             # 5C.1 — accessory beat: 3+ Eura turns deep, accessories not yet raised
             # by either speaker. Lane-matched; closest to the marker (fires first).
-            if not _fired_12_1 and len(_eura_turns(_recent)) >= 3 and not has_accessory_term(_all_text):
+            if _fire_5c1:
                 _lane = _detect_lane(((coaching_context or {}).get("taste_identity") or {}).get("synthesized_anchor"))
                 # Pass 17.1 — context-aware tier (cold / formal / blend / lane default).
                 # _accessory_check_5c1 logs [ACCESSORY_5C1] with the inputs + selected tier.

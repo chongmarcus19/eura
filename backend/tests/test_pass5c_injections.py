@@ -24,6 +24,7 @@ from controller.coaching_keywords import (
     has_camera_invite,
     has_full_outfit,
     has_vague_camera_suggest,
+    has_warmth_accessory_term,
 )
 from controller.response_rewriter import defuse_premature_closure, scrub_phrase_tics
 from prompts.eura_coaching_system import _PROMPT_SECTIONS
@@ -32,6 +33,7 @@ from prompts.eura_coaching_system import _PROMPT_SECTIONS
 def _ctx(
     turns=3,
     accessories=False,
+    warmth_accessory=False,
     outfit=True,
     camera=False,
     count=2,
@@ -41,7 +43,8 @@ def _ctx(
 ):
     """Seed a coaching_context with `turns` Eura lines. The last line carries the
     outfit (or, if outfit=False, a vague non-outfit line); accessories=True adds a
-    watch so the 5C.1 gate suppresses."""
+    watch (style accessory) and warmth_accessory=True adds a scarf so the 5C.1 gate
+    suppresses (Pass 21 — warmth gates the cold/blend tiers)."""
     eura = [
         "Eura: what is the occasion?",
         "Eura: nice, what do you have?",
@@ -49,6 +52,8 @@ def _ctx(
     ]
     if accessories:
         eura[-1] = "Eura: chinos, an oxford, boots, and a watch on the wrist."
+    if warmth_accessory:
+        eura[-1] = "Eura: chinos, an oxford, boots, and a wool scarf."
     if not outfit:
         eura[-1] = "Eura: what kind of vibe are you going for?"
     eura = eura[:turns]
@@ -79,6 +84,9 @@ def test_keyword_scanners():
     assert not has_full_outfit("oxford shirt and chinos")  # no shoe
     assert has_camera_invite("want to show me how it is sitting?")
     assert not has_camera_invite("that looks clean on you")
+    # Pass 21 — warmth scanner: warmth accessories match, style accessories don't.
+    assert has_warmth_accessory_term("grab a wool scarf") and has_warmth_accessory_term("leather gloves")
+    assert not has_warmth_accessory_term("a leather watch") and not has_warmth_accessory_term("silk tie")
 
 
 def test_detect_lane():
@@ -241,6 +249,43 @@ def test_depth_cap_stops_injection_at_six_turns():
 
 def test_accessory_gate_suppressed_when_already_covered():
     assert "ACCESSORY BEAT" not in _prompt(accessories=True)
+
+
+# --------------------------------------------------------------------------- #
+# Pass 21 — cold/blend tiers gate on WARMTH coverage, not all accessories
+# --------------------------------------------------------------------------- #
+def test_5c1_cold_still_fires_when_only_style_accessory_mentioned():
+    # 38°F + a watch (style accessory) raised, but no warmth piece → the cold tier
+    # must STILL ask about scarf/gloves (the bug Pass 21 fixes).
+    p = _prompt(accessories=True, weather="38°F, clear")
+    assert "ACCESSORY BEAT" in p
+
+
+def test_5c1_cold_suppressed_when_warmth_accessory_mentioned():
+    # 38°F + a scarf raised → warmth is covered, so the cold tier suppresses.
+    assert "ACCESSORY BEAT" not in _prompt(warmth_accessory=True, weather="38°F, clear")
+
+
+def test_5c1_camera_offer_stays_mutually_exclusive_in_cold():
+    # 38°F + watch (style) → cold 5C.1 fires; the 5C.2 camera offer must be skipped
+    # this turn (the `not _fire_5c1` guard preserves single-turn mutual exclusion).
+    p = _prompt(accessories=True, weather="38°F, clear")
+    assert "ACCESSORY BEAT" in p and "CAMERA OFFER" not in p
+
+
+def test_5c1_blend_still_fires_when_only_style_accessory_mentioned():
+    # cold + formal + a watch (style) but no warmth piece → the blend tier gates on
+    # warmth too, so the beat must STILL fire (parity with the cold tier).
+    p = _prompt(accessories=True, weather="40°F", occasion="client dinner")
+    assert "ACCESSORY BEAT" in p and "it's cold and the occasion's" in p
+
+
+def test_5c1_formal_tier_still_gates_on_general_accessory():
+    # NON-cold formal + a watch (style) → formal tier is UNCHANGED by Pass 21: it
+    # still suppresses on the general check. Pins that formal did not flip to warmth.
+    assert "ACCESSORY BEAT" not in _prompt(accessories=True, occasion="wedding")
+    # ...and with no accessory raised, the formal beat still fires.
+    assert "ACCESSORY BEAT" in _prompt(occasion="wedding")
 
 
 def test_camera_gate_suppressed_when_camera_active():
