@@ -25,7 +25,8 @@ from controller.coaching_keywords import (
     has_full_outfit,
     has_vague_camera_suggest,
 )
-from controller.response_rewriter import defuse_premature_closure
+from controller.response_rewriter import defuse_premature_closure, scrub_phrase_tics
+from prompts.eura_coaching_system import _PROMPT_SECTIONS
 
 
 def _ctx(
@@ -612,3 +613,24 @@ def test_extract_temperature_f_non_string_is_none():
     # no-ops rather than throwing on an unexpected weather shape.
     assert extract_temperature_f({"temp_f": 58}) is None
     assert extract_temperature_f(58) is None
+
+
+def _disagreement_eura_lines():
+    # Extract the modeled "Eura:" few-shot turns from the Pass 18 disagreement_register
+    # section so we can assert the prompt never teaches a phrase the deterministic
+    # rewriters would undo at runtime.
+    section = _PROMPT_SECTIONS["disagreement_register"]
+    return [line[len("Eura:") :].strip() for line in section.splitlines() if line.strip().startswith("Eura:")]
+
+
+def test_pass18_disagreement_fewshots_are_scrub_safe():
+    # Pass 18 regression: the disagreement-register few-shots must not model any phrase
+    # that defuse_premature_closure swaps or scrub_phrase_tics cuts — otherwise the
+    # prompt teaches Eura a line the post-gen rewriters then rewrite (the "You're good."
+    # / "Done." class of bug). Strictest gate: empty prior, camera off. If a line legitimately
+    # contains an accessory term, defuse returns it early — still unchanged, still safe.
+    lines = _disagreement_eura_lines()
+    assert lines, "expected Eura: few-shot lines in disagreement_register"
+    for line in lines:
+        assert defuse_premature_closure(line, []) == line, f"closure rewriter alters few-shot: {line!r}"
+        assert scrub_phrase_tics(line) == line, f"phrase-tic scrub alters few-shot: {line!r}"
