@@ -157,6 +157,8 @@ def test_5c1_formal_tier_leads_with_occasion_accessories():
     assert "ACCESSORY BEAT" in p and "untouched, and this is a dressed-up" in p
     assert "belt matched to the shoes" in p and "pocket square" in p
     assert "Read the occasion in SESSION CONTEXT" not in p
+    # "date night" is a formal token too (Pass 17.2 review add).
+    assert "untouched, and this is a dressed-up" in _prompt(occasion="date night plans")
 
 
 def test_5c1_blend_tier_when_cold_and_formal():
@@ -173,6 +175,17 @@ def test_5c1_casual_falls_through_to_lane_default():
     # also appear in the always-on prompt body, so match the full beat opener).
     assert "untouched, and it's cold out" not in p
     assert "untouched, and this is a dressed-up" not in p
+
+
+def test_5c1_gloves_gated_below_50f():
+    # Pass 17.2 — gloves only in the cold tier (below 50°F), never warmer. Use a
+    # glove-free lane (anchor="" → _default) for the warm cases so the assertion
+    # isolates the tier — the classic lane default already mentions gloves.
+    assert "gloves" in _prompt(weather="42°F", anchor="")  # cold → gloves offered
+    assert "gloves" not in _prompt(weather="55°F", anchor="")  # not cold → no gloves
+    assert "gloves" not in _prompt(weather="70°F", anchor="")
+    # Cold + formal blend also carries gloves.
+    assert "gloves" in _prompt(weather="40°F", occasion="wedding", anchor="")
 
 
 def test_5c1_selector_helper_branches():

@@ -613,13 +613,13 @@ _ACCESSORY_CHECK_5C1 = {
 # and formal accessories inside a "fall back to…" clause; these tiers make the ask LEAD
 # with the right categories instead. _accessory_check_5c1 picks: cold (below 50°F) and
 # formal each get a leading tier, both → a warmth-first blend, else the lane default.
-_FORMAL_OCCASION_TOKENS = ("wedding", "interview", "client", "dinner date", "gala", "ceremony")
+_FORMAL_OCCASION_TOKENS = ("wedding", "interview", "client", "dinner date", "date night", "gala", "ceremony")
 # Multi-word/low-collision tokens, same conservative approach as 1A.2's _is_work check.
 # Bare "dinner" deliberately excluded (a casual dinner isn't formal).
 
 _ACCESSORY_CHECK_5C1_COLD = (  # below 50°F — warmth leads (Pass 17.1; gloves added in 17.2)
     "ACCESSORY BEAT: the fit's there but accessories are untouched, and it's cold out. "
-    "Lead with warmth — a scarf or a beanie — before any jewelry; a watch can finish it "
+    "Lead with warmth — a scarf, gloves, or a beanie — before any jewelry; a watch can finish it "
     "but warmth comes first. ONE ask, one or two categories, then move on. If they pass, close."
 )
 _ACCESSORY_CHECK_5C1_FORMAL = (  # formal occasion (Pass 17.1)
@@ -629,8 +629,8 @@ _ACCESSORY_CHECK_5C1_FORMAL = (  # formal occasion (Pass 17.1)
 )
 _ACCESSORY_CHECK_5C1_COLD_FORMAL = (  # cold AND formal — blend, warmth first (Pass 17.1; gloves in 17.2)
     "ACCESSORY BEAT: the fit's there but accessories are untouched — it's cold and the occasion's "
-    "dressed up. Lead with warmth that still reads sharp — a scarf — then one formal finish like a "
-    "watch. Warmth first. ONE ask, one or two categories, then move on. If they pass, close."
+    "dressed up. Lead with warmth that still reads sharp — a scarf or gloves — then one formal finish "
+    "like a watch. Warmth first. ONE ask, one or two categories, then move on. If they pass, close."
 )
 
 
@@ -641,12 +641,32 @@ def _accessory_check_5c1(lane: str | None, weather: str | None, occasion: str | 
     cold = temp is not None and temp < 50
     formal = any(t in (occasion or "").lower() for t in _FORMAL_OCCASION_TOKENS)
     if cold and formal:
-        return _ACCESSORY_CHECK_5C1_COLD_FORMAL
-    if cold:
-        return _ACCESSORY_CHECK_5C1_COLD
-    if formal:
-        return _ACCESSORY_CHECK_5C1_FORMAL
-    return _ACCESSORY_CHECK_5C1.get(lane or "_default", _ACCESSORY_CHECK_5C1["_default"])
+        text, tier = _ACCESSORY_CHECK_5C1_COLD_FORMAL, "blend"
+    elif cold:
+        text, tier = _ACCESSORY_CHECK_5C1_COLD, "cold"
+    elif formal:
+        text, tier = _ACCESSORY_CHECK_5C1_FORMAL, "formal"
+    else:
+        text, tier = _ACCESSORY_CHECK_5C1.get(lane or "_default", _ACCESSORY_CHECK_5C1["_default"]), "default"
+    # Pass 17.2 — diagnostic (board id=2): log the inputs AND the selected tier on every
+    # call so a None/misformatted weather or occasion at the call site is immediately
+    # visible (a default fire alone can't distinguish "warm casual" from "weather lost").
+    # Mirrors Pass 16.1's [WEATHER_16_1] idiom; guarded so it can never break assembly.
+    try:
+        import logging as _logging
+
+        _logging.getLogger(__name__).info(
+            "[ACCESSORY_5C1] weather=%r occasion=%r temp=%s cold=%s formal=%s tier=%s",
+            weather,
+            occasion,
+            temp,
+            cold,
+            formal,
+            tier,
+        )
+    except Exception:
+        pass
+    return text
 
 
 # 5C.2 — camera offer. DRAFT copy (needs Marcus voice review).
@@ -788,17 +808,13 @@ def get_system_prompt(
             if not _fired_12_1 and len(_eura_turns(_recent)) >= 3 and not has_accessory_term(_all_text):
                 _lane = _detect_lane(((coaching_context or {}).get("taste_identity") or {}).get("synthesized_anchor"))
                 # Pass 17.1 — context-aware tier (cold / formal / blend / lane default).
-                prompt = prompt.replace(
-                    "User said:",
-                    _accessory_check_5c1(
-                        _lane,
-                        (coaching_context or {}).get("weather"),
-                        (coaching_context or {}).get("occasion"),
-                    )
-                    + "\n\n"
-                    + "User said:",
-                    1,
+                # _accessory_check_5c1 logs [ACCESSORY_5C1] with the inputs + selected tier.
+                _acc_text = _accessory_check_5c1(
+                    _lane,
+                    (coaching_context or {}).get("weather"),
+                    (coaching_context or {}).get("occasion"),
                 )
+                prompt = prompt.replace("User said:", _acc_text + "\n\n" + "User said:", 1)
         # Pass 16.1 — cold-weather layer guarantee on the OPENING proposal. Independent of
         # the 5C depth-cap block above: gated on _prior_substantive_turn (the first
         # substantive turn, so the layer lands in the first real outfit even if the user
