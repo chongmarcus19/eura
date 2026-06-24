@@ -40,6 +40,7 @@ from controller.response_rewriter import (
     _SUBSTANTIVE_INTENTS,
     defuse_premature_closure,
     detect_density_overage,
+    reduce_em_dash_density,
     rewrite_assertive_conversational,
     scrub_phrase_tics,
 )
@@ -873,6 +874,13 @@ class MiraController(
                 # family / "that's the move", swap "intentional"->"put-together", and
                 # log (never cut) predicate tics. Pure function; never raises.
                 final_response = scrub_phrase_tics(final_response)
+
+                # 3b-ii-b. Pass 15.2 (Phase 1) — em-dash density detect+log. Runs after
+                # scrub so it measures the final text. Phase 2 em-dash→period replacement
+                # creates sentence boundaries — it must run BEFORE defuse_premature_closure
+                # so premature-closure detection sees the final sentence structure. Phase 1
+                # only logs, so ordering is harmless today; the position is set for Phase 2.
+                final_response = reduce_em_dash_density(final_response)
 
                 # 3b-iii. Pass 5C.3 — defuse premature closure. Post-gen enforcement
                 # of the 5A.2-tail rule: when Eura says "you're set" before accessories
