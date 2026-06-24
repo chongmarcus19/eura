@@ -12,6 +12,7 @@ import re
 
 from controller.coaching_keywords import (
     count_vague_garment_mentions,
+    extract_temperature_f,
     has_accessory_term,
     has_camera_invite,
     has_full_outfit,
@@ -640,6 +641,20 @@ _CAMERA_SHORTCUT_12_1 = (
     "If they pass, coach with what you have and don't re-ask."
 )
 
+# Pass 16.1 — cold-weather layer guarantee. T1 backstop to the 10.2 cool-to-cold directive
+# in eura_coaching_system.py, which under-fires in the 55-65°F band (it competes with the
+# model's default top+bottom+shoes structure and loses). This injection fires ONLY on the
+# first substantive turn, so the layer lands in the OPENING proposal; the 10.2 directive
+# carries subsequent turns. Two tiers ({temp} interpolated at gate time).
+_WEATHER_LAYER_16_1_MILD = (  # 50-64°F
+    "WEATHER NOTE: It is {temp}°F. Include a layer — jacket, overshirt, or blazer "
+    "matched to the taste lane and occasion — as part of the outfit, not as a separate suggestion."
+)
+_WEATHER_LAYER_16_1_COLD = (  # below 50°F
+    "WEATHER NOTE: It is {temp}°F. Include a heavier layer — overcoat, puffer, or parka — "
+    "as part of the outfit. This is not optional at this temperature."
+)
+
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -737,6 +752,25 @@ def get_system_prompt(
                     _ACCESSORY_CHECK_5C1[_lane or "_default"] + "\n\n" + "User said:",
                     1,
                 )
+        # Pass 16.1 — cold-weather layer guarantee on the OPENING proposal. Independent of
+        # the 5C depth-cap block above: gated on _prior_substantive_turn (the first
+        # substantive turn, so the layer lands in the first real outfit even if the user
+        # opened with small talk), NOT raw turn count. Tiered at 50°F; silent >=65°F (the
+        # 10.2 directive owns the styling-option zone) and when temp is unknown. 16.1 is
+        # T1-only and 5C is T3+, so they never collide — no mutual-exclusion flag needed.
+        if not (coaching_context or {}).get("_prior_substantive_turn"):
+            _temp = extract_temperature_f((coaching_context or {}).get("weather"))
+            if _temp is not None and _temp < 65:
+                _tier = _WEATHER_LAYER_16_1_COLD if _temp < 50 else _WEATHER_LAYER_16_1_MILD
+                prompt = prompt.replace("User said:", _tier.format(temp=_temp) + "\n\n" + "User said:", 1)
+                try:  # instrument fire rate — matches this file's [PIPELINE] idiom
+                    import logging as _logging
+
+                    _logging.getLogger(__name__).info(
+                        "[WEATHER_16_1] fired tier=%s temp=%d", "cold" if _temp < 50 else "mild", _temp
+                    )
+                except Exception:
+                    pass  # instrumentation must never break prompt assembly
         # 2026-05-27: Fix 1 — append within-session conversation history so the
         # coaching LLM can reference earlier turns (e.g. not re-ask the vibe the
         # user already gave). Done here in the CALLER, not in build_coaching_prompt
