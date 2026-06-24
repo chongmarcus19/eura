@@ -207,6 +207,21 @@ def test_5c1_selector_helper_branches():
     assert ep._accessory_check_5c1("classic", "49°F", None) == cold
 
 
+def test_5c1_logs_inputs_and_selected_tier(caplog):
+    # Pass 17.2 diagnostic (board id=2): the [ACCESSORY_5C1] log is the tool that
+    # resolved the harness "default every time" bug. Pin its format so a silent
+    # regression (removed log, wrong tier label, broken format string) is caught.
+    import logging
+
+    with caplog.at_level(logging.INFO, logger="controller.eura_persona"):
+        ep._accessory_check_5c1("classic", "42°F, cold and clear", "drinks at a dive bar")
+    recs = [r for r in caplog.records if "[ACCESSORY_5C1]" in r.getMessage()]
+    assert len(recs) == 1
+    msg = recs[0].getMessage()
+    assert "tier=cold" in msg and "temp=42" in msg and "cold=True" in msg and "formal=False" in msg
+    assert "42°F, cold and clear" in msg and "dive bar" in msg  # inputs echoed for diagnosis
+
+
 def test_always_on_accessory_line_leads_with_non_jewelry():
     # Pass 11.2 follow-up (board #9): the always-on "ACCESSORIES ARE THE FASTEST
     # ELEVATION" line feeds organic asks (before the 3-turn gate fires). Non-jewelry
