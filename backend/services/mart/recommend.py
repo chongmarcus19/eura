@@ -38,7 +38,11 @@ def _get_search_fn() -> Any:
 
 
 def _card(p: Any) -> dict[str, Any]:
-    """Trim a normalized engine Product to the fields a coaching card needs."""
+    """Trim a normalized engine Product to the fields a coaching card needs.
+
+    `immersive_token` rides along so the retailer-link enrichment can resolve the
+    real store URL; it's popped from the card before it's returned to the handler.
+    """
     return {
         "title": p.title,
         "brand": p.brand,
@@ -46,6 +50,8 @@ def _card(p: Any) -> dict[str, Any]:
         "source": p.source,
         "image_url": p.image_url,
         "product_url": p.product_url,
+        "category": getattr(p, "category", "") or "",
+        "immersive_token": getattr(p, "immersive_token", "") or "",
     }
 
 
@@ -58,6 +64,8 @@ async def recommend_products(
     currency: str = "USD",
     category: str = "",
     top_n: int = 5,
+    resolve_links: bool = True,
+    link_resolver: Any = None,
 ) -> list[dict[str, Any]]:
     """Find on-taste, in-budget, gender-correct products for a conversational ask.
 
@@ -70,6 +78,13 @@ async def recommend_products(
 
     The engine's search call is synchronous (requests/SerpAPI); it's offloaded to
     a thread so the coaching event loop stays free — mirrors runner.run_spec.
+
+    `resolve_links` (board #133, default ON) repoints each surfaced item's URL from
+    Google's intermediate page to the real retailer via the Immersive Product API,
+    and swaps in a side-profile thumbnail for footwear. It is token-gated and
+    graceful: items without a token (mock/test data) or on any failure keep the
+    existing Google link, so it's a safe no-op offline. Pass `link_resolver` to
+    inject a fake in tests.
     """
     from services.mart.harness.engine import run_spec_through_engine
     from services.mart.harness.specs import ProductSpec
@@ -95,4 +110,15 @@ async def recommend_products(
     )
 
     products = await asyncio.to_thread(run_spec_through_engine, spec, _SHIP_CONFIG, _get_search_fn())
-    return [_card(p) for p in products[: max(1, top_n)]]
+    cards = [_card(p) for p in products[: max(1, top_n)]]
+    # Items carry the spec category for the footwear thumbnail heuristic.
+    for c in cards:
+        if not c.get("category"):
+            c["category"] = category
+    if resolve_links:
+        from services.mart.retailer_links import default_link_resolver, resolve_retailer_links
+
+        await resolve_retailer_links(cards, resolver=link_resolver or default_link_resolver())
+    for c in cards:
+        c.pop("immersive_token", None)
+    return cards

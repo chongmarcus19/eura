@@ -176,6 +176,48 @@ class SearchService:
                 return []
         return []  # unreachable; satisfies the type checker
 
+    def resolve_immersive(self, token: str) -> dict[str, Any] | None:
+        """Resolve an immersive_product_page_token to the real retailer link + thumbnails.
+
+        Calls SerpAPI's Immersive Product API (board #133). Returns a normalized
+        ``{"link": <best store URL>, "thumbnails": [<image URLs>], "stores": [...]}``
+        or ``None`` when there's no key/token or the call fails. `link` is the first
+        store that has one (SerpAPI orders stores with "Best price" first). This is the
+        one-call-per-surfaced-item enrichment used by services/mart/retailer_links.py.
+        """
+        if not self.api_key or not token:
+            return None
+
+        params = {
+            "engine": "google_immersive_product",
+            "page_token": token,
+            "api_key": self.api_key,
+        }
+        for attempt in range(self.max_retries + 1):
+            try:
+                response = requests.get(self.base_url, params=params, timeout=self.timeout)
+                response.raise_for_status()
+                data = response.json()
+                pr = data.get("product_results") or {}
+                stores = pr.get("stores") or []
+                link = ""
+                for store in stores:
+                    candidate = (store.get("link") or "").strip()
+                    if candidate:
+                        link = candidate
+                        break
+                thumbnails = [t for t in (pr.get("thumbnails") or []) if isinstance(t, str) and t]
+                if not link and not thumbnails:
+                    return None
+                return {"link": link, "thumbnails": thumbnails, "stores": stores}
+            except requests.exceptions.RequestException as e:
+                if attempt < self.max_retries:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                logger.warning(f"Immersive Product API failed (timeout={self.timeout}s): {e}")
+                return None
+        return None  # unreachable; satisfies the type checker
+
     def _parse_product(self, result: dict) -> dict[str, Any] | None:
         """Parse a single SerpAPI shopping result"""
         try:
@@ -200,6 +242,11 @@ class SearchService:
                 "source": source,
                 "rating": result.get("rating"),
                 "reviews": result.get("reviews"),
+                # Token for the Immersive Product API (board #133): resolves the real
+                # retailer URL (stores[].link) + alternate thumbnails. Captured here so a
+                # gated post-select pass can enrich the final items; absent on the mock
+                # path (no token -> enrichment is a no-op). See services/mart/retailer_links.py.
+                "immersive_token": result.get("immersive_product_page_token", ""),
             }
         except Exception as e:
             logger.error(f"Error parsing product: {e}")

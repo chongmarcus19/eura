@@ -253,6 +253,17 @@ def _diag_need_line(pn: dict[str, Any]) -> str:
     return " · ".join(parts)
 
 
+def _host_of(url: Any) -> str:
+    """Bare hostname for the retailer-link badge (board #133), e.g. 'nordstromrack.com'."""
+    from urllib.parse import urlparse
+
+    try:
+        host = urlparse(str(url or "")).netloc.lower()
+        return host[4:] if host.startswith("www.") else host
+    except Exception:
+        return ""
+
+
 def _feed_board(result: dict[str, Any]) -> list:
     """Render an assembled feed as a VISUAL board (header w/ scores + captions + images)
     so a human can evaluate the look, not just titles."""
@@ -415,6 +426,12 @@ def _feed_report_html(results: list[dict[str, Any]]) -> str:
             origin = it.get("origin") or "affinity"
             img = it.get("image_b64") or ""
             url = _html.escape(str(it.get("url") or "#"))
+            # Board #133 verification: show whether the link resolved to a real retailer.
+            link_badge = (
+                f" · 🔗 {_html.escape(_host_of(it.get('retailer_url')))}"
+                if it.get("retailer_url")
+                else " · 🔗 google (unresolved)"
+            )
             parts.append(
                 "<div class='card'>"
                 + (f"<img src='{img}' alt=''>" if img else "<div style='height:230px;background:#f4f2ef'></div>")
@@ -422,7 +439,7 @@ def _feed_report_html(results: list[dict[str, Any]]) -> str:
                 + f"<span class='origin {origin}'>{origin}</span>"
                 + f"<div class='title'><a href='{url}' target='_blank'>{_html.escape(str(it.get('title') or ''))}</a></div>"
                 + f"<div class='meta'>{_html.escape(str(it.get('brand') or '?'))} · {_html.escape(str(it.get('price') or '?'))} "
-                f"· {_html.escape(str(it.get('source') or '?'))} · score {it.get('score')}</div>"
+                f"· {_html.escape(str(it.get('source') or '?'))} · score {it.get('score')}{link_badge}</div>"
                 + (
                     f"<div class='rat'>{_html.escape(str(it.get('rationale') or ''))}</div>"
                     if it.get("rationale")
@@ -806,6 +823,10 @@ def _shop_html(stash: dict[str, Any]) -> str:
     for it in stash.get("products", []):
         img = it.get("image_b64") or ""
         img_tag = f"<img src='{img}' alt=''>" if img else "<div style='height:230px;background:#f4f2ef'></div>"
+        # Board #133 verification: fold the resolved-retailer badge into the source slot
+        # (no template change needed). retailer_url present => link resolved.
+        src = str(it.get("source") or "?")
+        badge = f" · 🔗 {_host_of(it.get('retailer_url'))}" if it.get("retailer_url") else " · 🔗 google (unresolved)"
         cards.append(
             card_t.substitute(
                 img=img_tag,
@@ -813,7 +834,7 @@ def _shop_html(stash: dict[str, Any]) -> str:
                 title=_html.escape(str(it.get("title") or "")),
                 brand=_html.escape(str(it.get("brand") or "?")),
                 price=_html.escape(str(it.get("price") or "?")),
-                source=_html.escape(str(it.get("source") or "?")),
+                source=_html.escape(src + badge),
             )
         )
     return doc_t.substitute(

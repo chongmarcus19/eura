@@ -53,6 +53,10 @@ class Product:
     domain: str  # parsed host of product_url (may be the Google Shopping host)
     rating: float | None = None
     reviews: int | None = None
+    # Immersive Product API token (board #133) — carried through so the post-select
+    # retailer-link enrichment can resolve the real store URL. Empty on mock/fixture
+    # data, which is exactly what makes enrichment a no-op offline.
+    immersive_token: str = ""
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> Product:
@@ -72,6 +76,7 @@ class Product:
             domain=domain_of(product_url),
             rating=raw.get("rating"),
             reviews=raw.get("reviews"),
+            immersive_token=raw.get("immersive_token", "") or "",
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -88,6 +93,7 @@ class Product:
             "domain": self.domain,
             "rating": self.rating,
             "reviews": self.reviews,
+            "immersive_token": self.immersive_token,
         }
 
 
