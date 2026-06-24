@@ -28,7 +28,16 @@ from controller.coaching_keywords import (
 from controller.response_rewriter import defuse_premature_closure
 
 
-def _ctx(turns=3, accessories=False, outfit=True, camera=False, count=2, anchor="classic clean tailored"):
+def _ctx(
+    turns=3,
+    accessories=False,
+    outfit=True,
+    camera=False,
+    count=2,
+    anchor="classic clean tailored",
+    weather=None,
+    occasion=None,
+):
     """Seed a coaching_context with `turns` Eura lines. The last line carries the
     outfit (or, if outfit=False, a vague non-outfit line); accessories=True adds a
     watch so the 5C.1 gate suppresses."""
@@ -51,6 +60,8 @@ def _ctx(turns=3, accessories=False, outfit=True, camera=False, count=2, anchor=
         "taste_identity": {"confidence": 0.85, "synthesized_anchor": anchor},
         "_primary_intent": "fashion_question",
         "_prior_substantive_turn": True,
+        "weather": weather,
+        "occasion": occasion,
     }
 
 
@@ -129,6 +140,54 @@ def test_accessory_beat_leads_with_non_jewelry_before_jewelry():
         assert first_jewelry is None or first_non_jewelry < first_jewelry, (
             f"{lane}: jewelry leads non-jewelry — position-bias regression"
         )
+
+
+# --------------------------------------------------------------------------- #
+# Pass 17.1 — context-aware 5C.1 tiers (cold / formal / blend / lane default)
+# --------------------------------------------------------------------------- #
+def test_5c1_cold_tier_leads_with_warmth():
+    p = _prompt(weather="42°F, clear")
+    assert "ACCESSORY BEAT" in p and "untouched, and it's cold out" in p
+    assert "scarf" in p and "warmth comes first" in p
+    assert "Read the occasion in SESSION CONTEXT" not in p  # not the lane default
+
+
+def test_5c1_formal_tier_leads_with_occasion_accessories():
+    p = _prompt(occasion="wedding")
+    assert "ACCESSORY BEAT" in p and "untouched, and this is a dressed-up" in p
+    assert "belt matched to the shoes" in p and "pocket square" in p
+    assert "Read the occasion in SESSION CONTEXT" not in p
+
+
+def test_5c1_blend_tier_when_cold_and_formal():
+    p = _prompt(weather="40°F", occasion="client dinner")
+    assert "ACCESSORY BEAT" in p and "it's cold and the occasion's" in p
+    assert "Warmth first" in p and "watch" in p
+
+
+def test_5c1_casual_falls_through_to_lane_default():
+    # Warm + no occasion → neither cold nor formal tier; lane-matched default fires.
+    p = _prompt(weather="72°F, sunny")
+    assert "Read the occasion in SESSION CONTEXT" in p
+    # Anchor on the injection-unique sentence stems (bare "it's cold out" / "dressed-up"
+    # also appear in the always-on prompt body, so match the full beat opener).
+    assert "untouched, and it's cold out" not in p
+    assert "untouched, and this is a dressed-up" not in p
+
+
+def test_5c1_selector_helper_branches():
+    cold = ep._ACCESSORY_CHECK_5C1_COLD
+    formal = ep._ACCESSORY_CHECK_5C1_FORMAL
+    blend = ep._ACCESSORY_CHECK_5C1_COLD_FORMAL
+    default = ep._ACCESSORY_CHECK_5C1["_default"]
+    assert ep._accessory_check_5c1("classic", "42°F", "wedding") == blend
+    assert ep._accessory_check_5c1("classic", "42°F", None) == cold
+    assert ep._accessory_check_5c1("classic", "72°F", "wedding") == formal
+    assert ep._accessory_check_5c1("classic", "72°F", "grocery run") == ep._ACCESSORY_CHECK_5C1["classic"]
+    assert ep._accessory_check_5c1(None, None, None) == default
+    # 50°F is the boundary — below 50 only, so exactly 50 is NOT cold.
+    assert ep._accessory_check_5c1("classic", "50°F", None) == ep._ACCESSORY_CHECK_5C1["classic"]
+    assert ep._accessory_check_5c1("classic", "49°F", None) == cold
 
 
 def test_always_on_accessory_line_leads_with_non_jewelry():
