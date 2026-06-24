@@ -36,6 +36,9 @@ def _flat(p: dict[str, Any]) -> dict[str, Any]:
         "source": p.get("source"),
         "url": p.get("product_url") or p.get("url"),
         "image_url": p.get("image_url"),
+        # Present only when the retailer link was resolved (board #133) — lets the
+        # report show resolved-vs-fallback. None when enrichment was off or fell back.
+        "retailer_url": p.get("retailer_url"),
     }
 
 
@@ -49,10 +52,19 @@ async def build_feed(
     per_need: int = 1,
     max_per_category: int = 2,
     max_size: int = FEED_MAX,
+    resolve_links: bool = True,
+    link_resolver: Any = None,
 ) -> dict[str, Any]:
     """Run each Need through `config`, take its top `per_need` pick(s), then assemble:
     dedup identical products, cap per category, cut to `max_size` — keeping the
-    highest-scoring Need's pick when something has to drop."""
+    highest-scoring Need's pick when something has to drop.
+
+    `resolve_links` (board #133, default ON) repoints the final items' URLs from
+    Google's intermediate page to the real retailer (Immersive Product API) and swaps
+    a side-profile thumbnail for footwear. It runs ONLY on the assembled items, is
+    token-gated + graceful (no token / failure -> keep the Google link), and never
+    affects selection or scoring — so the frozen gate measurement is untouched. Pass
+    `link_resolver` to inject a fake in tests."""
     per_need_rows: list[dict[str, Any]] = []
     candidates: list[dict[str, Any]] = []
     all_queries: list[dict[str, Any]] = []  # the actual searches Eura fired (cost + tuning)
@@ -122,6 +134,24 @@ async def build_feed(
         per_cat[c["category"]] = per_cat.get(c["category"], 0) + 1
         feed.append(c)
 
+    # Board #133: resolve real retailer links (+ footwear thumbnails) on ONLY the
+    # final assembled items. Post-select decoration — selection/scoring already done
+    # above, so this never touches the gate measurement. Token-gated + graceful.
+    link_calls = 0
+    if resolve_links and feed:
+        from services.mart.retailer_links import default_link_resolver, resolve_retailer_links
+
+        final_products = []
+        for c in feed:
+            prod = c["product"]
+            prod.setdefault("category", c["category"])  # for the footwear heuristic
+            final_products.append(prod)
+        resolver = link_resolver or default_link_resolver()
+        if resolver:
+            # one Immersive Product API call per tokened final item — the added cost.
+            link_calls = sum(1 for p in final_products if (p.get("immersive_token") or "").strip())
+            await resolve_retailer_links(final_products, resolver=resolver)
+
     scores = [c["score"] for c in feed if c["score"] is not None]
     return {
         "size": len(feed),
@@ -130,7 +160,8 @@ async def build_feed(
         "mean_item_score": round(sum(scores) / len(scores), 4) if scores else None,
         "needs_total": len(needs),
         "needs_covered": sum(1 for r in per_need_rows if r["covered"]),
-        "serp_calls": serp_calls,  # SerpAPI calls this feed cost (track over time)
+        "serp_calls": serp_calls,  # SerpAPI search calls this feed cost (track over time)
+        "link_calls": link_calls,  # board #133: extra Immersive API calls (retailer-link enrichment)
         "queries": all_queries,  # the actual searches Eura fired
         "origins": {
             o: sum(1 for c in feed if c.get("origin") == o)
