@@ -148,8 +148,10 @@ def test_accessory_beat_leads_with_non_jewelry_before_jewelry():
 def test_5c1_cold_tier_leads_with_warmth():
     p = _prompt(weather="42°F, clear")
     assert "ACCESSORY BEAT" in p and "untouched, and it's cold out" in p
-    assert "scarf" in p and "warmth comes first" in p
+    assert "Lead with warmth — scarf, gloves, or a beanie" in p
     assert "Read the occasion in SESSION CONTEXT" not in p  # not the lane default
+    # Pass 17.3 tightening: cold tier drops the watch clause (model latched onto it).
+    assert "watch" not in ep._ACCESSORY_CHECK_5C1_COLD
 
 
 def test_5c1_formal_tier_leads_with_occasion_accessories():
@@ -164,7 +166,9 @@ def test_5c1_formal_tier_leads_with_occasion_accessories():
 def test_5c1_blend_tier_when_cold_and_formal():
     p = _prompt(weather="40°F", occasion="client dinner")
     assert "ACCESSORY BEAT" in p and "it's cold and the occasion's" in p
-    assert "Warmth first" in p and "watch" in p
+    assert "a scarf or gloves" in p and "finishing piece for the occasion" in p
+    # Pass 17.3 tightening: formal finish stays vague — no named jewelry in the blend.
+    assert "watch" not in ep._ACCESSORY_CHECK_5C1_COLD_FORMAL
 
 
 def test_5c1_casual_falls_through_to_lane_default():

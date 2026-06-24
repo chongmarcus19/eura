@@ -617,20 +617,20 @@ _FORMAL_OCCASION_TOKENS = ("wedding", "interview", "client", "dinner date", "dat
 # Multi-word/low-collision tokens, same conservative approach as 1A.2's _is_work check.
 # Bare "dinner" deliberately excluded (a casual dinner isn't formal).
 
-_ACCESSORY_CHECK_5C1_COLD = (  # below 50°F — warmth leads (Pass 17.1; gloves added in 17.2)
+_ACCESSORY_CHECK_5C1_COLD = (  # below 50°F — warmth leads (Pass 17.1; gloves 17.2; watch clause dropped 17.3)
     "ACCESSORY BEAT: the fit's there but accessories are untouched, and it's cold out. "
-    "Lead with warmth — a scarf, gloves, or a beanie — before any jewelry; a watch can finish it "
-    "but warmth comes first. ONE ask, one or two categories, then move on. If they pass, close."
+    "Lead with warmth — scarf, gloves, or a beanie. "
+    "ONE ask, one or two categories, then move on. If they pass, close."
 )
 _ACCESSORY_CHECK_5C1_FORMAL = (  # formal occasion (Pass 17.1)
     "ACCESSORY BEAT: the fit's there but accessories are untouched, and this is a dressed-up "
     "occasion. Reach for occasion-appropriate pieces — a watch, a belt matched to the shoes, "
     "a pocket square if they've got one. ONE ask, one or two categories, then move on. If they pass, close."
 )
-_ACCESSORY_CHECK_5C1_COLD_FORMAL = (  # cold AND formal — blend, warmth first (Pass 17.1; gloves in 17.2)
+_ACCESSORY_CHECK_5C1_COLD_FORMAL = (  # cold AND formal — blend, warmth first (Pass 17.1; gloves 17.2; finish vagued 17.3)
     "ACCESSORY BEAT: the fit's there but accessories are untouched — it's cold and the occasion's "
-    "dressed up. Lead with warmth that still reads sharp — a scarf or gloves — then one formal finish "
-    "like a watch. Warmth first. ONE ask, one or two categories, then move on. If they pass, close."
+    "dressed up. Lead with warmth that still reads sharp — a scarf or gloves — then ask if they've "
+    "got a finishing piece for the occasion. ONE ask, one or two categories, then move on. If they pass, close."
 )
 
 
