@@ -432,6 +432,15 @@ class TestGenuinelyScrub:
         assert "intentional" not in out.lower() and "genuinely" not in out.lower(), out
         assert "put-together" in out.lower() and "really solid" in out, out
 
+    def test_preserves_capital_at_mid_response_sentence_start(self):
+        # A capitalized "Genuinely" opening an interior sentence must swap to a
+        # capitalized "Really" — _phrase_cleanup only fixes the response's first char.
+        assert scrub_phrase_tics("Nice fit. Genuinely strong.") == "Nice fit. Really strong."
+        # Same guarantee for the existing intentional swap.
+        assert scrub_phrase_tics("Cool. Intentional choice.") == "Cool. Put-together choice."
+        # Lowercase mid-sentence "genuinely" stays lowercase (no spurious capitalization).
+        assert scrub_phrase_tics("That is genuinely strong.") == "That is really strong."
+
 
 class TestWrapUpScrub:
     """Pass 15.1 — staccato adjective wrap-ups and "Done."/"Next." closers. AI summary

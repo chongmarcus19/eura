@@ -301,6 +301,12 @@ def scrub_phrase_tics(response: str) -> str:
             last_end = end
 
         for start, end, repl in reversed(kept):
+            # Case-preserve a SWAP: if the replaced span was capitalized (e.g. a
+            # sentence-opening "Genuinely"/"Intentional") and the lowercase replacement
+            # would land mid-response, carry the capital over. _phrase_cleanup only fixes
+            # the response's first char, not interior sentence starts.
+            if repl and response[start : start + 1].isupper() and repl[:1].islower():
+                repl = repl[0].upper() + repl[1:]
             response = response[:start] + repl + response[end:]
         return _phrase_cleanup(response)
     except Exception:
