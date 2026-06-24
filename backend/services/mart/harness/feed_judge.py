@@ -16,11 +16,21 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from services.fashion.brand_graph_research import parse_json_object
-from services.mart.harness.need_generator import _default_completer
 
 logger = logging.getLogger(__name__)
 
 Completer = Callable[[str], Awaitable[str]]
+
+_JUDGE_TASK = "feed_judge"  # claude-sonnet-4-6 via model_router (board #138/#140 — mini/haiku
+# rate every feed an 8; only sonnet discriminates, the calibration bar). Own route, NOT
+# need_generator's, so the two steps are tuned/reverted independently.
+
+
+async def _default_completer(prompt: str) -> str:
+    # temperature 0 — the judge is an evaluation, deterministic is better than creative.
+    from services.llm.task_completer import complete
+
+    return await complete(_JUDGE_TASK, prompt, max_tokens=600, temperature=0.0)
 
 
 def build_judge_prompt(feed_result: dict[str, Any], profile: dict[str, Any]) -> str:

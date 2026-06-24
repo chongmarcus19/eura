@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 Completer = Callable[[str], Awaitable[str]]
 
-_GEN_TASK = "research_extraction"  # gpt-4o-mini via model_router (same as brand research)
+_GEN_TASK = "need_generation"  # claude-sonnet-4-6 via model_router (board #138/#140 sweep)
 _ORIGINS = ("gap", "affinity", "enhancement")
 
 # Undertone -> a SOFT tone family the generator leans toward (board #96): warm skin reads
@@ -71,17 +71,12 @@ def _color_guidance(palette: dict[str, Any] | None) -> str:
 
 
 async def _default_completer(prompt: str) -> str:
-    from services.llm.model_router import get_client, get_model_for_task
+    # Routes through task_completer so the need_generation task can point at an Anthropic
+    # model (sonnet) — the OpenAI-only get_client path can't. Provider-agnostic; the
+    # injectable `completer` seam (used in tests) sits in front of this.
+    from services.llm.task_completer import complete
 
-    client = get_client(_GEN_TASK)
-    model = get_model_for_task(_GEN_TASK)
-    resp = await client.chat.completions.create(
-        model=model,
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.5,
-        max_tokens=2000,
-    )
-    return resp.choices[0].message.content or ""
+    return await complete(_GEN_TASK, prompt, max_tokens=2000, temperature=0.5)
 
 
 def _safe_graph() -> Any:

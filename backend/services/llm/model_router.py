@@ -105,9 +105,19 @@ MODEL_ROUTES: dict[str, dict[str, str]] = {
     # Brand intake (propose/enrich/judge). FRONTIER tier — same reasoning as
     # knowledge_rule_sourcing: vetting a brand for the curated moat is structured
     # stylist judgment, above the gpt-4o-mini ceiling. SEPARATE route from
-    # research_extraction so upgrading brand intake does NOT silently move the mart
-    # need_generator, which still shares research_extraction.
+    # research_extraction so each upgrades independently.
     "brand_intake_research": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
+    # Mart FEED generation + holistic judging — FRONTIER tier (board #138/#140). The
+    # per-step model sweep (mini / haiku / sonnet x 3 steps x 3 personas, scored on real
+    # feeds) showed: need-gen on sonnet beats mini ~+2 consistently (richer, more on-taste
+    # queries → better feeds; corroborated by the model-agnostic item-score), and the
+    # holistic feed judge MUST be sonnet — mini/haiku rate every feed an 8 (no
+    # discrimination) while sonnet separates good from mediocre (the calibration bar).
+    # SEPARATE routes (env: MODEL_ROUTE_NEED_GENERATION / MODEL_ROUTE_FEED_JUDGE) so each
+    # is tuned/reverted independently. The per-ITEM grader (batch_scoring) STAYS on mini —
+    # the sweep showed swapping it is a no-op on output, and it's the highest-volume call.
+    "need_generation": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
+    "feed_judge": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
     # Memory tasks — structured JSON, OpenAI is reliable, no reason to switch.
     "memory_extraction": {"provider": "openai", "model": "gpt-4o-mini"},  # conversational entries
     "memory_distillation": {"provider": "openai", "model": "gpt-4o-mini"},  # post-session summary
