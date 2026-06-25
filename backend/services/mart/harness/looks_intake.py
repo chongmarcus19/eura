@@ -126,9 +126,20 @@ def review_candidate(candidate: dict[str, Any], existing_ids: set[str]) -> dict[
 
 def review_batch(candidates: list[dict[str, Any]], set_id: str = DEFAULT_SET) -> dict[str, Any]:
     """Validate + dedup a whole candidate batch against an existing set. Returns a
-    summary + per-candidate rows. Acceptable candidates are status NEW (no errors)."""
-    existing = _existing_look_ids(set_id)
-    rows = [review_candidate(c, existing) for c in candidates if isinstance(c, dict)]
+    summary + per-candidate rows. Acceptable candidates are status NEW (no errors).
+
+    Dedup is against the existing set AND earlier candidates in THIS batch — so two
+    drafts sharing a look_id in one batch don't both get written (the first is NEW,
+    the rest DUP)."""
+    seen = set(_existing_look_ids(set_id))
+    rows: list[dict[str, Any]] = []
+    for c in candidates:
+        if not isinstance(c, dict):
+            continue
+        row = review_candidate(c, seen)
+        if row["status"] == "NEW" and row.get("look_id"):
+            seen.add(row["look_id"])  # a later identical id in the same batch now reads DUP
+        rows.append(row)
     summary = {
         "total": len(rows),
         "new": sum(1 for r in rows if r["status"] == "NEW"),

@@ -264,6 +264,16 @@ def test_review_batch_new_dup_invalid(tmp_path, monkeypatch):
     assert res["summary"] == {"total": 3, "new": 1, "dup": 1, "invalid": 1}
 
 
+def test_review_dedups_within_batch():
+    # Two candidates with the SAME new look_id in one batch: first NEW, second DUP.
+    a = _candidate(look_id="same_id", name="A")
+    b = _candidate(look_id="same_id", name="B")
+    res = review_batch([a, b], set_id="eura_mart_looks")
+    statuses = [r["status"] for r in res["rows"]]
+    assert statuses == ["NEW", "DUP"]
+    assert res["summary"]["new"] == 1 and res["summary"]["dup"] == 1
+
+
 def test_review_fills_look_id_from_name():
     c = _candidate()
     del c["look_id"]
