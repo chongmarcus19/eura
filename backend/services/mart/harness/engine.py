@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from services.mart.harness.domains import (
@@ -53,6 +53,10 @@ class Product:
     domain: str  # parsed host of product_url (may be the Google Shopping host)
     rating: float | None = None
     reviews: int | None = None
+    # Structured attribute chips from Google Shopping (e.g. ["Black", "Cotton"]) — board
+    # #163. Color frequently lives here when the title omits it; the look resolver scores
+    # palette on these + the title. Empty on mock/fixture data.
+    extensions: list[str] = field(default_factory=list)
     # Immersive Product API token (board #133) — carried through so the post-select
     # retailer-link enrichment can resolve the real store URL. Empty on mock/fixture
     # data, which is exactly what makes enrichment a no-op offline.
@@ -76,6 +80,7 @@ class Product:
             domain=domain_of(product_url),
             rating=raw.get("rating"),
             reviews=raw.get("reviews"),
+            extensions=list(raw.get("extensions") or []),
             immersive_token=raw.get("immersive_token", "") or "",
         )
 
@@ -93,6 +98,7 @@ class Product:
             "domain": self.domain,
             "rating": self.rating,
             "reviews": self.reviews,
+            "extensions": self.extensions,
             "immersive_token": self.immersive_token,
         }
 

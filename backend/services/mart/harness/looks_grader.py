@@ -10,11 +10,12 @@ wrong (off-palette role, budget floor backfilled, missing role), not just a numb
 Two layers:
   DETERMINISTIC sub-axes (cheap, run-everywhere, the learning signal):
     role_coverage   — are the required roles filled?
-    palette_cohesion— did each color-constrained role resolve to an on-palette product,
-                      or did the floor backfill an off-palette one (the exotic-color
-                      caveat flagged on board #154)?
-    budget_fit      — did any role's in-budget set come back too thin so the constraint
-                      floor kept the cheapest violation (the tier/budget mismatch signal)?
+    palette_cohesion— did each color-targeted role resolve to an ON-palette product?
+                      Uses the resolver's color_match (structured extensions + title +
+                      color family), board #163 — not the fragile title-substring that
+                      failed rounds 1-2.
+    budget_fit      — is each role's product AT/UNDER its resolved per-category ceiling
+                      (real price vs ceiling, board #163)?
   HOLISTIC judge (extends feed_judge, but graded vs the look's INTENT): one 1-10 LLM
     verdict on whether the resolved products read as the intended lane/palette/silhouette.
     Injectable completer (fake in tests), same pattern as feed_judge / the need-generator.
@@ -27,7 +28,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from services.fashion.brand_graph_research import parse_json_object
-from services.mart.harness.domains import normalize_tokens
+from services.mart.harness.looks_resolver import color_match
 
 logger = logging.getLogger(__name__)
 
@@ -67,23 +68,34 @@ def grade_deterministic(resolved: dict[str, Any]) -> dict[str, Any]:
     for slot in missing:
         flags.append(f"missing required role: {slot}")
 
-    # palette_cohesion — did each color-constrained role resolve ON-palette?
-    constrained = [r for r in roles if r.get("color_constraint") and r.get("product")]
+    # palette_cohesion — did each color-targeted role resolve to an ON-palette product?
+    # Same color_match the resolver re-ranks on (extensions + title + family), board #163.
+    targeted = [r for r in roles if r.get("color_target") and r.get("product")]
     off_palette: list[dict[str, Any]] = []
-    for r in constrained:
-        color = r["color_constraint"]
-        title = (r["product"] or {}).get("title") or ""
-        if normalize_tokens(color) not in normalize_tokens(title):
+    for r in targeted:
+        color = r["color_target"]
+        if not color_match(r["product"], color):
+            title = (r["product"] or {}).get("title") or ""
             off_palette.append({"slot": r["slot"], "color": color, "title": title[:60]})
-            flags.append(f"off-palette: {r['slot']} wanted '{color}', got \"{title[:48]}\"")
-    palette_score = ((len(constrained) - len(off_palette)) / len(constrained)) if constrained else None
+            flags.append(f'off-palette: {r["slot"]} wanted "{color}", got "{title[:48]}"')
+    palette_score = ((len(targeted) - len(off_palette)) / len(targeted)) if targeted else None
 
-    # budget_fit — roles where the constraint floor backfilled (in-budget set too thin).
-    covered = [r for r in roles if r.get("covered")]
-    backfilled = [r for r in covered if (r.get("floor_backfilled") or 0) > 0]
-    budget_score = ((len(covered) - len(backfilled)) / len(covered)) if covered else None
-    for r in backfilled:
-        flags.append(f"budget/tier floor backfilled: {r['slot']} (kept cheapest off-constraint pick)")
+    # budget_fit — is each covered role's product AT/UNDER the role's resolved ceiling?
+    # (board #163: re-based on real price vs ceiling, not "did the floor fire" — the old
+    # signal was dominated by the color cascade.) Roles with no price or no ceiling abstain.
+    priced = [
+        r
+        for r in roles
+        if r.get("covered")
+        and (r.get("product") or {}).get("price_amount") is not None
+        and r.get("ceiling") is not None
+    ]
+    over = [r for r in priced if r["product"]["price_amount"] > r["ceiling"]]
+    budget_score = ((len(priced) - len(over)) / len(priced)) if priced else None
+    for r in over:
+        flags.append(
+            f"over-ceiling: {r['slot']} ${r['product']['price_amount']:g} > ${r['ceiling']:g} {r['category']} ceiling"
+        )
 
     return {
         "role_coverage": {
@@ -94,12 +106,13 @@ def grade_deterministic(resolved: dict[str, Any]) -> dict[str, Any]:
         },
         "palette_cohesion": {
             "score": round(palette_score, 4) if palette_score is not None else None,
-            "constrained": len(constrained),
+            "targeted": len(targeted),
             "off_palette": off_palette,
         },
         "budget_fit": {
             "score": round(budget_score, 4) if budget_score is not None else None,
-            "backfilled": [r["slot"] for r in backfilled],
+            "priced": len(priced),
+            "over_ceiling": [r["slot"] for r in over],
         },
         "set_coherence": _mean([coverage_score, palette_score, budget_score]),
         "flags": flags,

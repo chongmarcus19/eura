@@ -1095,7 +1095,7 @@ def _look_board(res: dict[str, Any], grade: dict[str, Any] | None = None) -> lis
         p = r["product"]
         cap = (
             f"[{r['slot']}/{r['category']}] {r['descriptor']}"
-            + (f" — color:{r['color_constraint']}" if r["color_constraint"] else "")
+            + (f" — color:{r['color_target']}{'✓' if r.get('on_color') else '✗'}" if r.get("color_target") else "")
             + (f"  score {_fmt_score(r['score'])}" if r["score"] is not None else "")
             + "\n   "
             + (

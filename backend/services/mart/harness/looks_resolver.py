@@ -8,20 +8,20 @@ need:
 
     role.descriptor          -> the search query ("heavy flannel overshirt")
     role.canonical_category  -> the brand-gate category key
-    palette -> per-role color -> constraints['color'] (the existing constraint_filter
-                                  enforces it; CD #153 decision B)
     persona taste + tier     -> user_context (vouched intent, shared tier ceiling)
 
 Every role resolves through the SAME engine IN PARALLEL (no cross-role dependencies in
 v1 — CD #149), and the picks are ASSEMBLED into a SET (one product per role) for the
-set-coherence grader (piece 3) to score. Silhouette is graded-only in v1; cross-role
-constraints wait for the grader to say which ones matter (don't pre-build — CD #149).
+set-coherence grader (piece 3) to score. Silhouette is graded-only in v1.
 
-v1 palette mapping is deliberately simple: a single title-matchable color token per
-role (the constraint grader does a substring match, so a descriptive phrase like
-"rust / faded olive" can't be the constraint). Exotic tokens (ecru, amber) may not
-match real titles and will floor-backfill — that's a SIGNAL the grader surfaces, not a
-bug to pre-solve (the refine loop adds color normalization in v2 if it matters).
+COLOR (board #163, after grading rounds 1-2): color is NOT a hard constraint. Title
+substring matching failed because most Google-Shopping titles carry no color word at
+all, so every candidate "failed" color and the floor backfilled the cheapest item. So:
+the (normalized) color is added to the SEARCH QUERY to bias the pool, and then a
+POST-HOC re-rank prefers candidates whose color matches — checked over the structured
+`extensions` chips (where color usually lives) + the title + a wider color FAMILY vocab.
+If nothing matches, we keep the engine's top pick and the grader flags it off-palette.
+This keeps the shared engine constraint_filter untouched (feed/shop unaffected).
 """
 
 from __future__ import annotations
@@ -115,15 +115,51 @@ def primary_color(*texts: str) -> str | None:
 
 
 def engine_color(role: Any, look: Look) -> str | None:
-    """The color token to constrain the SEARCH on for this role (board #160, Fix 1).
-    An explicit per-role search_color wins; otherwise derive a color from the role's
-    palette_hint (then the look's palette band) and normalize it to a title-friendly
-    token. None when no recognizable color is present (no color constraint applied)."""
+    """The target color for this role (board #160 Fix 1 / #163). An explicit per-role
+    search_color wins; otherwise derive a color from the role's palette_hint (then the
+    look's palette band) and normalize it to a common token. None when no recognizable
+    color is present. Used for the query bias + the post-hoc re-rank, NOT a hard filter."""
     override = (getattr(role, "search_color", "") or "").strip().lower()
     if override:
         return override
     tok = primary_color(role.palette_hint, look.palette)
     return COLOR_NORMALIZATION.get(tok, tok) if tok else None
+
+
+# Wider color vocabulary for the POST-HOC match (board #163): a target color counts as
+# present if ANY word in its family appears in the product's extensions/title. Lets a
+# "brown" target match a "tan"/"rust"/"cognac" boot, a "cream" target match "ecru"/
+# "oatmeal", etc. — the recall the strict single-token substring lacked. Targets not
+# listed match only themselves. Extend from the grading loop.
+COLOR_FAMILY: dict[str, list[str]] = {
+    "brown": ["brown", "tan", "rust", "amber", "camel", "chocolate", "cognac", "walnut", "taupe", "mocha", "chestnut"],
+    "cream": ["cream", "ecru", "ivory", "off-white", "off white", "oatmeal", "natural", "bone", "beige", "oat"],
+    "tan": ["tan", "beige", "sand", "khaki", "camel", "stone", "taupe"],
+    "beige": ["beige", "tan", "sand", "khaki", "stone", "oatmeal", "cream"],
+    "grey": ["grey", "gray", "charcoal", "heather", "slate", "stone", "ash", "graphite"],
+    "charcoal": ["charcoal", "grey", "gray", "graphite", "slate"],
+    "navy": ["navy", "blue", "indigo", "midnight"],
+    "blue": ["blue", "navy", "indigo", "denim"],
+    "indigo": ["indigo", "blue", "denim", "navy"],
+    "black": ["black", "onyx", "jet"],
+    "white": ["white", "optic", "ivory"],
+    "olive": ["olive", "green", "khaki", "fatigue", "sage", "army"],
+    "green": ["green", "olive", "forest", "sage", "khaki"],
+    "burgundy": ["burgundy", "maroon", "wine", "oxblood", "port"],
+}
+
+
+def color_match(product: dict[str, Any], target_color: str | None) -> bool:
+    """Does this product read as the target color? Checks the structured `extensions`
+    chips (where Google Shopping usually records color) AND the title against the target's
+    color FAMILY. True when no color was asked for. The shared signal the resolver re-ranks
+    on and the grader scores palette on, so they always agree."""
+    if not target_color:
+        return True
+    target = target_color.strip().lower()
+    terms = COLOR_FAMILY.get(target, [target])
+    hay = " ".join(product.get("extensions") or []).lower() + " " + (product.get("title") or "").lower()
+    return any(t in hay for t in terms)
 
 
 def role_to_spec(
@@ -134,23 +170,22 @@ def role_to_spec(
     tier: str,
     gender: str = "men",
     currency: str = "USD",
+    color: str | None = None,
 ) -> ProductSpec:
     """Turn one Look role into a vouched ProductSpec the existing engine resolves.
 
     Vouched intent so the brand gate applies (taste -> her brands). No flat budget_max:
-    the gate resolves a PER-CATEGORY ceiling from the tier (boots != tee), which is the
-    correct reading of the shared "tier ceiling" co-constraint. Palette becomes a single
-    title-friendly color constraint (normalized; board #160 Fix 1) the filter enforces."""
-    color = engine_color(role, look)
-    constraints: dict[str, Any] = {"currency": currency}
-    if color:
-        constraints["color"] = color
+    the gate resolves a PER-CATEGORY ceiling from the tier (boots != tee). `color` (board
+    #163) is folded into the QUERY to bias the pool — NOT into constraints, so the shared
+    constraint_filter never hard-drops on color (which cascaded to floor-backfill); color
+    is enforced by the resolver's post-hoc re-rank instead."""
+    query = f"{color} {role.descriptor}" if color else role.descriptor
     return ProductSpec(
         spec_id=f"{look.look_id}__{role.slot}_{role.canonical_category}",
-        query=role.descriptor,
+        query=query,
         intent="vouched",
         category=role.canonical_category,
-        constraints=constraints,
+        constraints={"currency": currency},
         user_context={"taste_identity": taste_identity, "budget_tier": tier, "gender": gender},
         note=f"look {look.look_id} role {role.slot}",
         rationale=role.eura_pov,
@@ -158,7 +193,7 @@ def role_to_spec(
 
 
 def _summary(p: dict[str, Any]) -> dict[str, Any]:
-    """Compact product view for the resolved set (mirrors feed._flat)."""
+    """Compact product view for the resolved set (mirrors feed._flat + extensions)."""
     return {
         "title": p.get("title"),
         "brand": p.get("brand"),
@@ -168,6 +203,7 @@ def _summary(p: dict[str, Any]) -> dict[str, Any]:
         "url": p.get("product_url") or p.get("url"),
         "image_url": p.get("image_url"),
         "retailer_url": p.get("retailer_url"),
+        "extensions": p.get("extensions") or [],  # structured color/material chips (#163)
     }
 
 
@@ -188,9 +224,10 @@ async def resolve_look(
     SET. Returns per-role resolution (pick + score + coverage + the color it constrained
     on) plus a set-level summary (role coverage, completeness, mean role score) — the
     structure the set-coherence grader (piece 3) and a visual board consume."""
+    target_colors = [engine_color(role, look) for role in look.roles]
     specs = [
-        role_to_spec(look, role, taste_identity=taste_identity, tier=tier, gender=gender, currency=currency)
-        for role in look.roles
+        role_to_spec(look, role, taste_identity=taste_identity, tier=tier, gender=gender, currency=currency, color=tc)
+        for role, tc in zip(look.roles, target_colors)
     ]
     # Roles resolve concurrently — no cross-role deps in v1 (CD #149).
     results = await asyncio.gather(
@@ -198,16 +235,24 @@ async def resolve_look(
     )
 
     roles_out: list[dict[str, Any]] = []
-    for role, spec, res in zip(look.roles, specs, results):
-        picks = res["products"][: max(1, per_role)]
+    for role, res, target_color in zip(look.roles, results, target_colors):
+        products = res["products"]
+        # POST-HOC color re-rank (board #163): prefer candidates whose color matches
+        # (over extensions+title+family), preserving the engine's taste/brand order within
+        # the matches; if NONE match, keep the engine's top pick and let the grader flag it
+        # off-palette. Color is no longer a hard filter, so it can't cascade to floor-backfill.
+        if target_color and products:
+            matched = [p for p in products if color_match(p, target_color)]
+            pool = matched or products
+        else:
+            pool = products
+        picks = pool[: max(1, per_role)]
+        pick = picks[0] if picks else None
+        on_color = bool(target_color and pick and color_match(pick, target_color))
         # Engine diagnostics for this role (same trace build_feed surfaces): the budget
-        # ceiling the gate resolved, and how many items the constraint floor backfilled.
-        # floor_backfilled > 0 means the in-budget/on-color set was too thin and the
-        # cheapest violations were kept — the deterministic tier/budget mismatch signal
-        # the grader reads.
+        # ceiling the gate resolved (the grader checks the pick's price against it).
         counters = res.get("counters") or {}
         gate = counters.get("brand_gate") or {}
-        floor = counters.get("constraint_filter") or {}
         roles_out.append(
             {
                 "slot": role.slot,
@@ -215,16 +260,16 @@ async def resolve_look(
                 "descriptor": role.descriptor,
                 "required": role.required,
                 "palette_hint": role.palette_hint,
-                "color_constraint": spec.constraints.get("color"),
+                "color_target": target_color,  # the color we biased + re-ranked toward (#163)
+                "on_color": on_color,  # did the chosen pick match it (extensions/title/family)?
                 "eura_pov": role.eura_pov,
-                "covered": bool(picks),
+                "covered": bool(pick),
                 "score": res["aggregate"]["overall"],
                 "n_results": res["n_results"],
-                "product": _summary(picks[0]) if picks else None,
+                "product": _summary(pick) if pick else None,
                 "alternatives": [_summary(p) for p in picks[1:]],
                 "ceiling": gate.get("budget_ceiling"),
                 "ceiling_source": gate.get("ceiling_source"),
-                "floor_backfilled": floor.get("dropped", 0),
                 "result_id": res["result_id"],
             }
         )

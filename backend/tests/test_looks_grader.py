@@ -23,27 +23,44 @@ from services.mart.harness.looks_grader import (
 )
 
 
-def _role(slot, category="tees", color=None, title="black tee", covered=True, required=True, floor=0):
+def _role(
+    slot,
+    category="tees",
+    color=None,
+    title="black tee",
+    covered=True,
+    required=True,
+    price=40.0,
+    ceiling=100,
+    extensions=None,
+):
     return {
         "slot": slot,
         "category": category,
         "descriptor": f"{slot} item",
         "required": required,
         "palette_hint": color or "",
-        "color_constraint": color,
+        "color_target": color,
+        "on_color": True,
         "eura_pov": "pov",
         "covered": covered,
         "score": 0.8,
         "n_results": 5,
         "product": (
-            {"title": title, "brand": "Acme", "price": "$40", "price_amount": 40.0, "source": "nordstrom.com"}
+            {
+                "title": title,
+                "brand": "Acme",
+                "price": f"${price:g}",
+                "price_amount": price,
+                "source": "nordstrom.com",
+                "extensions": extensions or [],
+            }
             if covered
             else None
         ),
         "alternatives": [],
-        "ceiling": 100,
+        "ceiling": ceiling,
         "ceiling_source": "band",
-        "floor_backfilled": floor,
         "result_id": "r",
     }
 
@@ -104,11 +121,21 @@ def test_missing_required_role_flagged():
 
 
 def test_off_palette_role_flagged():
-    roles = [_role("feet", category="boots", color="amber", title="black leather boots")]  # amber not in title
+    # target "brown" (family: brown/tan/rust/...), title is "black ... boots" -> no match
+    roles = [_role("feet", category="boots", color="brown", title="black leather boots")]
     g = grade_deterministic(_resolved(roles))
     assert g["palette_cohesion"]["score"] == 0.0
     assert g["palette_cohesion"]["off_palette"][0]["slot"] == "feet"
     assert any("off-palette" in f and "feet" in f for f in g["flags"])
+
+
+def test_palette_matches_via_extensions_when_title_lacks_color():
+    # the #163 unlock: title has NO color word, but the structured extensions chip does
+    roles = [
+        _role("mid", category="knitwear", color="brown", title="AE Laidback Luxe Sweater", extensions=["Tan", "Cotton"])
+    ]
+    g = grade_deterministic(_resolved(roles))
+    assert g["palette_cohesion"]["score"] == 1.0  # "tan" is in the brown family, matched off extensions
 
 
 def test_on_palette_role_passes():
@@ -118,15 +145,28 @@ def test_on_palette_role_passes():
     assert g["palette_cohesion"]["off_palette"] == []
 
 
-def test_budget_floor_backfill_flagged():
-    roles = [_role("outer", category="outerwear", color="rust", title="rust jacket", floor=2)]
+def test_over_ceiling_flagged():
+    # price above the role's ceiling -> budget_fit penalized + flagged (board #163: real price vs ceiling)
+    roles = [_role("feet", category="boots", color="brown", title="brown boots", price=350.0, ceiling=280)]
     g = grade_deterministic(_resolved(roles))
     assert g["budget_fit"]["score"] == 0.0
-    assert "outer" in g["budget_fit"]["backfilled"]
-    assert any("floor backfilled" in f for f in g["flags"])
+    assert "feet" in g["budget_fit"]["over_ceiling"]
+    assert any("over-ceiling" in f for f in g["flags"])
 
 
-def test_palette_axis_none_when_no_color_constraints():
+def test_in_budget_passes():
+    roles = [_role("feet", category="boots", color="brown", title="brown boots", price=200.0, ceiling=280)]
+    g = grade_deterministic(_resolved(roles))
+    assert g["budget_fit"]["score"] == 1.0
+
+
+def test_budget_abstains_without_ceiling():
+    roles = [_role("base", color="navy", title="navy tee", price=40.0, ceiling=None)]
+    g = grade_deterministic(_resolved(roles))
+    assert g["budget_fit"]["score"] is None  # no ceiling -> can't grade budget
+
+
+def test_palette_axis_none_when_no_color_target():
     g = grade_deterministic(_resolved([_role("base", color=None, title="a plain tee")]))
     assert g["palette_cohesion"]["score"] is None
     # set_coherence still computes from the axes that DO apply

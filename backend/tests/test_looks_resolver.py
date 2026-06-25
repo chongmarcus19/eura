@@ -26,6 +26,7 @@ from services.mart.harness.looks_intake import to_look_record
 from services.mart.harness.looks_resolver import (
     COLOR_TERMS,
     SHIP_CONFIG,
+    color_match,
     engine_color,
     primary_color,
     resolve_look,
@@ -34,7 +35,7 @@ from services.mart.harness.looks_resolver import (
 )
 
 
-def _raw(title, brand="Acme", price="$50", source="nordstrom.com"):
+def _raw(title, brand="Acme", price="$50", source="nordstrom.com", extensions=None):
     return {
         "product_id": "p",
         "title": title,
@@ -44,6 +45,7 @@ def _raw(title, brand="Acme", price="$50", source="nordstrom.com"):
         "source": source,
         "product_url": f"https://{source}/p",
         "image_url": "",
+        "extensions": extensions or [],
     }
 
 
@@ -134,37 +136,26 @@ def test_color_terms_are_lowercase_single_tokens():
 # === role_to_spec ===============================================================
 
 
-def test_role_to_spec_shape():
+def test_role_to_spec_folds_color_into_query_not_constraints():
     lk = _look()
-    spec = role_to_spec(lk, lk.roles[0], taste_identity="rugged-casual", tier="accessible")
+    spec = role_to_spec(lk, lk.roles[0], taste_identity="rugged-casual", tier="accessible", color="brown")
     assert spec.intent == "vouched"
     assert spec.category == "outerwear"
-    assert spec.query == "flannel overshirt"
-    assert spec.constraints["color"] == "brown"  # palette "rust" normalized to a title-friendly token (Fix 1)
-    assert "budget_max" not in spec.constraints  # per-category ceiling from tier, not a flat cap
+    assert spec.query == "brown flannel overshirt"  # color biases the query (#163)
+    assert "color" not in spec.constraints  # NOT a hard constraint anymore — post-hoc re-rank handles it
+    assert "budget_max" not in spec.constraints
     assert spec.user_context == {"taste_identity": "rugged-casual", "budget_tier": "accessible", "gender": "men"}
     assert spec.rationale == "heavy"
 
 
-def test_role_to_spec_no_color_when_palette_unrecognized():
-    lk = _look(
-        roles=[
-            {
-                "slot": "base",
-                "canonical_category": "tees",
-                "descriptor": "tee",
-                "palette_hint": "zzz",
-                "required": True,
-                "eura_pov": "x",
-            }
-        ],
-        palette="no color words here",
-    )
-    spec = role_to_spec(lk, lk.roles[0], taste_identity="x", tier="accessible")
+def test_role_to_spec_no_color_leaves_query_plain():
+    lk = _look()
+    spec = role_to_spec(lk, lk.roles[0], taste_identity="x", tier="accessible", color=None)
+    assert spec.query == "flannel overshirt"
     assert "color" not in spec.constraints
 
 
-def test_role_to_spec_palette_band_fallback():
+def test_engine_color_palette_band_fallback():
     # role has no recognizable color, but the look's palette band does -> use it
     lk = _look(
         roles=[
@@ -179,8 +170,7 @@ def test_role_to_spec_palette_band_fallback():
         ],
         palette="muted navy and cream",
     )
-    spec = role_to_spec(lk, lk.roles[0], taste_identity="x", tier="accessible")
-    assert spec.constraints["color"] == "navy"
+    assert engine_color(lk.roles[0], lk) == "navy"
 
 
 # === engine_color normalization + override (Fix 1) ==============================
@@ -248,8 +238,32 @@ def test_search_color_override_wins():
     )
     # explicit override beats the derived+normalized token
     assert engine_color(lk.roles[0], lk) == "burnt orange"
-    spec = role_to_spec(lk, lk.roles[0], taste_identity="x", tier="accessible")
-    assert spec.constraints["color"] == "burnt orange"
+    spec = role_to_spec(lk, lk.roles[0], taste_identity="x", tier="accessible", color="burnt orange")
+    assert spec.query.startswith("burnt orange ")
+    assert "color" not in spec.constraints
+
+
+# === color_match (post-hoc, #163) ===============================================
+
+
+def test_color_match_via_extensions_when_title_has_no_color():
+    assert color_match({"title": "AE Laidback Luxe Hoodie", "extensions": ["Black"]}, "black") is True
+
+
+def test_color_match_via_title():
+    assert color_match({"title": "navy merino crew", "extensions": []}, "navy") is True
+
+
+def test_color_match_family_widens_recall():
+    assert color_match({"title": "tan suede chukka", "extensions": []}, "brown") is True  # tan in the brown family
+
+
+def test_color_match_miss():
+    assert color_match({"title": "black combat boots", "extensions": []}, "brown") is False
+
+
+def test_color_match_no_target_is_true():
+    assert color_match({"title": "anything"}, None) is True
 
 
 # === ship config has the budget cap (Fix 3) =====================================
@@ -288,8 +302,55 @@ def test_resolve_look_assembles_full_set():
     assert res["set"]["mean_role_score"] is not None
     outer = next(r for r in res["roles"] if r["slot"] == "outer")
     assert outer["product"]["title"] == "an item"
-    assert outer["color_constraint"] == "brown"  # normalized from "rust"
+    assert outer["color_target"] == "brown"  # normalized from "rust"; biased the query + re-rank
+    assert outer["on_color"] is False  # "an item" has no brown signal -> flagged downstream
     assert outer["eura_pov"] == "heavy"
+
+
+def test_resolve_look_reranks_to_color_match_over_engine_first():
+    # feet wants amber -> normalized brown. Engine returns a BLACK boot first, a TAN boot
+    # second; the post-hoc re-rank should pick the TAN (brown family), not the engine-first black.
+    lk = _look(
+        roles=[
+            {
+                "slot": "feet",
+                "canonical_category": "boots",
+                "descriptor": "boots",
+                "palette_hint": "amber",
+                "required": True,
+                "eura_pov": "x",
+            }
+        ]
+    )
+    fake = _fake_search([_raw("black combat boots"), _raw("tan leather boots")])
+    res = asyncio.run(
+        resolve_look(lk, taste_identity="x", tier="accessible", config="raw_serpapi", search_fn=fake, with_taste=False)
+    )
+    feet = res["roles"][0]
+    assert feet["color_target"] == "brown"
+    assert feet["on_color"] is True
+    assert "tan" in feet["product"]["title"]  # matched pick, not the engine-first black
+
+
+def test_resolve_look_color_match_via_extensions():
+    # title has NO color, but the extensions chip does -> still matches (the #163 unlock)
+    lk = _look(
+        roles=[
+            {
+                "slot": "base",
+                "canonical_category": "tees",
+                "descriptor": "tee",
+                "palette_hint": "navy",
+                "required": True,
+                "eura_pov": "x",
+            }
+        ]
+    )
+    fake = _fake_search([_raw("AE Heavyweight Tee", extensions=["Navy", "Cotton"])])
+    res = asyncio.run(
+        resolve_look(lk, taste_identity="x", tier="accessible", config="raw_serpapi", search_fn=fake, with_taste=False)
+    )
+    assert res["roles"][0]["on_color"] is True
 
 
 def test_resolve_look_uncovered_required_role_marks_incomplete():
