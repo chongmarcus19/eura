@@ -68,6 +68,7 @@ _ROLE_FIELD_ORDER: tuple[str, ...] = (
     "silhouette_hint",
     "required",
     "eura_pov",
+    "search_color",
 )
 
 

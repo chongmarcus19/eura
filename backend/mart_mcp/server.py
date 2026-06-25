@@ -1120,7 +1120,7 @@ async def resolve_look(
     tier: str = "accessible",
     gender: str = "men",
     set_id: str = "eura_mart_looks",
-    config: str = "brand_gate_filtered",
+    config: str = "brand_gate_filtered_budget",
     with_taste: bool = True,
     grade: bool = True,
     visual: bool = True,
@@ -1128,10 +1128,11 @@ async def resolve_look(
     """Resolve a stored LOOK to a real product per role across tiers and GRADE the set
     (board #149 pieces 2+3). Each role becomes a need — its garment category + a per-role
     color from the look's palette + the persona's taste + the tier ceiling — resolved IN
-    PARALLEL through the shipping engine (`config`, default brand_gate_filtered), assembled
-    as a SET, then scored for set-coherence (deterministic coverage/palette/budget sub-axes
-    + flags, plus a holistic LLM judge vs the look's intent). A/B with config='raw_serpapi'
-    vs 'brand_gate_filtered'.
+    PARALLEL through the shipping engine (`config`, default brand_gate_filtered_budget =
+    the ship engine + source-side budget cap), assembled as a SET, then scored for
+    set-coherence (deterministic coverage/palette/budget sub-axes + flags, plus a holistic
+    LLM judge vs the look's intent). A/B with config='raw_serpapi', 'brand_gate_filtered'
+    (no cap), or 'brand_gate_filtered_budget' (cap on).
 
     Set the persona by `taste_identity` (+ `tier` value/accessible/elevated, + `gender`).
     `grade`=True attaches the set-coherence grade (the judge needs an LLM key; the

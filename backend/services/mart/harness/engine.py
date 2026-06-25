@@ -171,6 +171,21 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
     "brand_gate_budget": EngineConfig(
         name="brand_gate_budget", brand_gate=True, constraint_filter=True, budget_cap=True
     ),
+    # Look-resolution ship config (board #160, Fix 3): the full ship engine
+    # (brand_gate_filtered = gate + constraint_filter + knowledge_rules +
+    # budget_substitution) PLUS budget_cap, so a look role's price ceiling is enforced at
+    # the SOURCE. Distinct from brand_gate_budget, which would DROP knowledge_rules and
+    # budget_substitution — and substitution is exactly the over-budget-on-taste -> value
+    # counterpart routing the taste!=budget look case needs. So looks keep all ship
+    # behavior and add the cap.
+    "brand_gate_filtered_budget": EngineConfig(
+        name="brand_gate_filtered_budget",
+        brand_gate=True,
+        constraint_filter=True,
+        knowledge_rules=True,
+        budget_substitution=True,
+        budget_cap=True,
+    ),
     # Rollback / regression baseline for substitution (board #121): the PRE-substitution
     # ship config (gate + filter + knowledge_rules, NO budget_substitution). The old
     # `brand_gate_filtered` — point here to roll substitution back, or to re-measure the

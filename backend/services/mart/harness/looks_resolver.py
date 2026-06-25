@@ -35,7 +35,7 @@ from services.mart.harness.engine import SearchFn
 from services.mart.harness.looks import Look, get_look
 from services.mart.harness.specs import ProductSpec
 
-SHIP_CONFIG = "brand_gate_filtered"  # the locked shipping engine the resolver reuses
+SHIP_CONFIG = "brand_gate_filtered_budget"  # ship engine + budget_cap (board #160, Fix 3)
 
 # Single, title-matchable color tokens. The constraint grader matches the color token
 # as a substring of the product title, so the per-role color has to be ONE word that
@@ -84,6 +84,25 @@ COLOR_TERMS: frozenset[str] = frozenset(
 )
 
 
+# Aesthetic palette token -> a title-friendly color the constraint grader can match
+# (board #160, Fix 1). Eura's palette words read like a moodboard ("rust", "ecru",
+# "amber") but rarely appear verbatim in Google-Shopping titles, so the color constraint
+# failed on every result and the floor backfilled the cheapest item. We translate the
+# exotic words to the common color most likely IN a title. Tokens not listed pass through
+# unchanged (black/white/navy/olive/charcoal/brown/tan/cream/grey/indigo already match
+# titles fine). Extend this map from the grading loop, same way CATEGORY_ALIASES grew.
+COLOR_NORMALIZATION: dict[str, str] = {
+    "rust": "brown",
+    "ecru": "cream",
+    "amber": "brown",
+    "oatmeal": "cream",
+    "snuff": "brown",
+    "tobacco": "brown",
+    "sand": "tan",
+    "stone": "grey",
+}
+
+
 def primary_color(*texts: str) -> str | None:
     """Pick the first title-matchable color token from the given palette text(s)
     (role palette_hint first, then the look's palette band as fallback). None if no
@@ -93,6 +112,18 @@ def primary_color(*texts: str) -> str | None:
             if tok in COLOR_TERMS:
                 return tok
     return None
+
+
+def engine_color(role: Any, look: Look) -> str | None:
+    """The color token to constrain the SEARCH on for this role (board #160, Fix 1).
+    An explicit per-role search_color wins; otherwise derive a color from the role's
+    palette_hint (then the look's palette band) and normalize it to a title-friendly
+    token. None when no recognizable color is present (no color constraint applied)."""
+    override = (getattr(role, "search_color", "") or "").strip().lower()
+    if override:
+        return override
+    tok = primary_color(role.palette_hint, look.palette)
+    return COLOR_NORMALIZATION.get(tok, tok) if tok else None
 
 
 def role_to_spec(
@@ -109,8 +140,8 @@ def role_to_spec(
     Vouched intent so the brand gate applies (taste -> her brands). No flat budget_max:
     the gate resolves a PER-CATEGORY ceiling from the tier (boots != tee), which is the
     correct reading of the shared "tier ceiling" co-constraint. Palette becomes a single
-    color constraint the constraint_filter enforces."""
-    color = primary_color(role.palette_hint, look.palette)
+    title-friendly color constraint (normalized; board #160 Fix 1) the filter enforces."""
+    color = engine_color(role, look)
     constraints: dict[str, Any] = {"currency": currency}
     if color:
         constraints["color"] = color

@@ -20,10 +20,13 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pytest
 
 from services.mart.harness import looks as looks_mod
+from services.mart.harness.engine import resolve_config
 from services.mart.harness.looks import Look, append_look_records
 from services.mart.harness.looks_intake import to_look_record
 from services.mart.harness.looks_resolver import (
     COLOR_TERMS,
+    SHIP_CONFIG,
+    engine_color,
     primary_color,
     resolve_look,
     resolve_look_by_id,
@@ -137,7 +140,7 @@ def test_role_to_spec_shape():
     assert spec.intent == "vouched"
     assert spec.category == "outerwear"
     assert spec.query == "flannel overshirt"
-    assert spec.constraints["color"] == "rust"
+    assert spec.constraints["color"] == "brown"  # palette "rust" normalized to a title-friendly token (Fix 1)
     assert "budget_max" not in spec.constraints  # per-category ceiling from tier, not a flat cap
     assert spec.user_context == {"taste_identity": "rugged-casual", "budget_tier": "accessible", "gender": "men"}
     assert spec.rationale == "heavy"
@@ -180,6 +183,88 @@ def test_role_to_spec_palette_band_fallback():
     assert spec.constraints["color"] == "navy"
 
 
+# === engine_color normalization + override (Fix 1) ==============================
+
+
+def test_engine_color_normalizes_exotic_tokens():
+    # rust/ecru/amber rarely appear in titles -> normalized to a common color.
+    lk = _look(
+        roles=[
+            {
+                "slot": "outer",
+                "canonical_category": "outerwear",
+                "descriptor": "x",
+                "palette_hint": "rust",
+                "required": True,
+                "eura_pov": "p",
+            }
+        ]
+    )
+    assert engine_color(lk.roles[0], lk) == "brown"
+    lk2 = _look(
+        roles=[
+            {
+                "slot": "base",
+                "canonical_category": "tees",
+                "descriptor": "x",
+                "palette_hint": "ecru",
+                "required": True,
+                "eura_pov": "p",
+            }
+        ]
+    )
+    assert engine_color(lk2.roles[0], lk2) == "cream"
+
+
+def test_engine_color_passes_common_tokens_through():
+    lk = _look(
+        roles=[
+            {
+                "slot": "base",
+                "canonical_category": "tees",
+                "descriptor": "x",
+                "palette_hint": "navy",
+                "required": True,
+                "eura_pov": "p",
+            }
+        ]
+    )
+    assert engine_color(lk.roles[0], lk) == "navy"  # already title-friendly, unchanged
+
+
+def test_search_color_override_wins():
+    lk = _look(
+        roles=[
+            {
+                "slot": "outer",
+                "canonical_category": "outerwear",
+                "descriptor": "x",
+                "palette_hint": "rust",
+                "required": True,
+                "eura_pov": "p",
+                "search_color": "burnt orange",
+            }
+        ]
+    )
+    # explicit override beats the derived+normalized token
+    assert engine_color(lk.roles[0], lk) == "burnt orange"
+    spec = role_to_spec(lk, lk.roles[0], taste_identity="x", tier="accessible")
+    assert spec.constraints["color"] == "burnt orange"
+
+
+# === ship config has the budget cap (Fix 3) =====================================
+
+
+def test_ship_config_is_filtered_plus_budget_cap():
+    assert SHIP_CONFIG == "brand_gate_filtered_budget"
+    cfg = resolve_config(SHIP_CONFIG)
+    # keeps ALL ship behavior (substitution is the taste!=budget routing looks need) AND adds the cap
+    assert cfg.budget_cap is True
+    assert cfg.budget_substitution is True
+    assert cfg.knowledge_rules is True
+    assert cfg.brand_gate is True and cfg.constraint_filter is True
+
+
 # === resolve_look (offline) =====================================================
 
 
@@ -203,7 +288,7 @@ def test_resolve_look_assembles_full_set():
     assert res["set"]["mean_role_score"] is not None
     outer = next(r for r in res["roles"] if r["slot"] == "outer")
     assert outer["product"]["title"] == "an item"
-    assert outer["color_constraint"] == "rust"
+    assert outer["color_constraint"] == "brown"  # normalized from "rust"
     assert outer["eura_pov"] == "heavy"
 
 
