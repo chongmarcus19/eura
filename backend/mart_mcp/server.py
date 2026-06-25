@@ -1058,10 +1058,11 @@ def open_look_pr() -> dict[str, Any]:
             return {"error": str(e)}
 
 
-def _look_board(res: dict[str, Any]) -> list:
+def _look_board(res: dict[str, Any], grade: dict[str, Any] | None = None) -> list:
     """Render a resolved look as a visual board (header + per-role caption + image) so a
-    human can eyeball the SET, not just titles. Reuses preview.fetch_image_bytes + Image,
-    same as preview_mart / _feed_board."""
+    human can eyeball the SET, not just titles. When a grade is passed, the set-coherence
+    score, the holistic judge verdict, and the flags lead the header — so the founder sees
+    GRADED boards (CD #155). Reuses preview.fetch_image_bytes + Image, like preview_mart."""
     from services.mart.harness.preview import fetch_image_bytes
 
     s = res["set"]
@@ -1076,6 +1077,19 @@ def _look_board(res: dict[str, Any]) -> list:
         f"mean role score {_fmt_score(s['mean_role_score'])}\n"
         f"eura: {res['eura_pov']}"
     )
+    if grade:
+        j = grade.get("judge") or {}
+        det = grade.get("deterministic", {})
+        head += (
+            f"\n\nGRADE — set-coherence {_fmt_score(grade.get('set_coherence'))}"
+            + (f" · judge {_fmt_score(j.get('score_10'))}/10" if j.get("applicable") else "")
+            + f"\n  coverage {_fmt_score(det.get('role_coverage', {}).get('score'))}"
+            f" · palette {_fmt_score(det.get('palette_cohesion', {}).get('score'))}"
+            f" · budget_fit {_fmt_score(det.get('budget_fit', {}).get('score'))}"
+            + (f"\n  judge: {j.get('reasoning')}" if j.get("applicable") and j.get("reasoning") else "")
+        )
+        flags = grade.get("flags") or []
+        head += "\n  FLAGS: " + ("; ".join(flags) if flags else "none — coherent set")
     board: list = [head]
     for r in res["roles"]:
         p = r["product"]
@@ -1108,18 +1122,23 @@ async def resolve_look(
     set_id: str = "eura_mart_looks",
     config: str = "brand_gate_filtered",
     with_taste: bool = True,
+    grade: bool = True,
     visual: bool = True,
 ) -> Any:
-    """Resolve a stored LOOK to a real product per role across tiers (set-aware resolver,
-    board #149 piece 2). Each role becomes a need — its garment category + a per-role color
-    from the look's palette + the persona's taste + the tier ceiling — resolved IN PARALLEL
-    through the shipping engine (`config`, default brand_gate_filtered), then assembled as a
-    SET. A/B by calling with config='raw_serpapi' vs 'brand_gate_filtered'.
+    """Resolve a stored LOOK to a real product per role across tiers and GRADE the set
+    (board #149 pieces 2+3). Each role becomes a need — its garment category + a per-role
+    color from the look's palette + the persona's taste + the tier ceiling — resolved IN
+    PARALLEL through the shipping engine (`config`, default brand_gate_filtered), assembled
+    as a SET, then scored for set-coherence (deterministic coverage/palette/budget sub-axes
+    + flags, plus a holistic LLM judge vs the look's intent). A/B with config='raw_serpapi'
+    vs 'brand_gate_filtered'.
 
     Set the persona by `taste_identity` (+ `tier` value/accessible/elevated, + `gender`).
-    `visual`=True returns a picture board (per-role caption + image) to eyeball the set;
-    visual=False returns the structured resolved set (per-role coverage, scores, products).
-    Needs SERPAPI_KEY for real products (mock data without it) and an LLM key for with_taste."""
+    `grade`=True attaches the set-coherence grade (the judge needs an LLM key; the
+    deterministic axes + flags run regardless). `visual`=True returns a GRADED picture board
+    (grade + flags in the header, per-role caption + image); visual=False returns the
+    structured {resolved, grade}. Needs SERPAPI_KEY for real products (mock data without it)."""
+    from services.mart.harness.looks_grader import grade_look_set
     from services.mart.harness.looks_resolver import resolve_look_by_id
 
     with contextlib.redirect_stdout(sys.stderr):
@@ -1135,7 +1154,10 @@ async def resolve_look(
             )
         except ValueError as e:
             return {"error": str(e)}
-        return _look_board(res) if visual else res
+        grade_result = await grade_look_set(res, with_judge=with_taste) if grade else None
+        if visual:
+            return _look_board(res, grade_result)
+        return {"resolved": res, "grade": grade_result} if grade_result else res
 
 
 def main() -> None:

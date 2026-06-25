@@ -1,0 +1,177 @@
+"""Unit tests for the set-coherence grader (piece 3, board #149).
+
+Offline: the deterministic sub-axes are pure functions over a resolved-look dict, and
+the holistic judge takes an injectable completer (faked here — no LLM). We build resolved
+dicts directly rather than running the resolver, so the grader is tested in isolation.
+
+Run:  cd backend && pytest tests/test_looks_grader.py -q
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from services.mart.harness.looks_grader import (
+    build_set_judge_prompt,
+    grade_deterministic,
+    grade_look_set,
+    judge_set,
+)
+
+
+def _role(slot, category="tees", color=None, title="black tee", covered=True, required=True, floor=0):
+    return {
+        "slot": slot,
+        "category": category,
+        "descriptor": f"{slot} item",
+        "required": required,
+        "palette_hint": color or "",
+        "color_constraint": color,
+        "eura_pov": "pov",
+        "covered": covered,
+        "score": 0.8,
+        "n_results": 5,
+        "product": (
+            {"title": title, "brand": "Acme", "price": "$40", "price_amount": 40.0, "source": "nordstrom.com"}
+            if covered
+            else None
+        ),
+        "alternatives": [],
+        "ceiling": 100,
+        "ceiling_source": "band",
+        "floor_backfilled": floor,
+        "result_id": "r",
+    }
+
+
+def _resolved(roles):
+    required = [r for r in roles if r["required"]]
+    req_cov = [r for r in required if r["covered"]]
+    scores = [r["score"] for r in roles if r["score"] is not None]
+    return {
+        "look_id": "L",
+        "name": "Look",
+        "taste_lane": "rugged-casual fall",
+        "palette": "earthy warm",
+        "silhouette": "boxy top",
+        "eura_pov": "the whole idea",
+        "persona": {"taste_identity": "rugged", "tier": "accessible", "gender": "men"},
+        "engine_config": "brand_gate_filtered",
+        "roles": roles,
+        "set": {
+            "role_total": len(roles),
+            "covered": sum(1 for r in roles if r["covered"]),
+            "required_total": len(required),
+            "required_covered": len(req_cov),
+            "complete": len(req_cov) == len(required),
+            "mean_role_score": (sum(scores) / len(scores)) if scores else None,
+        },
+    }
+
+
+def _completer(text):
+    async def fn(prompt):
+        return text
+
+    return fn
+
+
+# === deterministic axes =========================================================
+
+
+def test_clean_set_scores_one_no_flags():
+    roles = [
+        _role("base", color="black", title="black tee"),
+        _role("bottom", category="denim", color="navy", title="navy jeans"),
+    ]
+    g = grade_deterministic(_resolved(roles))
+    assert g["role_coverage"]["score"] == 1.0
+    assert g["palette_cohesion"]["score"] == 1.0
+    assert g["budget_fit"]["score"] == 1.0
+    assert g["set_coherence"] == 1.0
+    assert g["flags"] == []
+
+
+def test_missing_required_role_flagged():
+    roles = [_role("base", color="black", title="black tee"), _role("feet", category="boots", covered=False)]
+    g = grade_deterministic(_resolved(roles))
+    assert g["role_coverage"]["score"] == 0.5
+    assert "missing required role: feet" in g["flags"]
+
+
+def test_off_palette_role_flagged():
+    roles = [_role("feet", category="boots", color="amber", title="black leather boots")]  # amber not in title
+    g = grade_deterministic(_resolved(roles))
+    assert g["palette_cohesion"]["score"] == 0.0
+    assert g["palette_cohesion"]["off_palette"][0]["slot"] == "feet"
+    assert any("off-palette" in f and "feet" in f for f in g["flags"])
+
+
+def test_on_palette_role_passes():
+    roles = [_role("base", color="navy", title="navy merino crew")]
+    g = grade_deterministic(_resolved(roles))
+    assert g["palette_cohesion"]["score"] == 1.0
+    assert g["palette_cohesion"]["off_palette"] == []
+
+
+def test_budget_floor_backfill_flagged():
+    roles = [_role("outer", category="outerwear", color="rust", title="rust jacket", floor=2)]
+    g = grade_deterministic(_resolved(roles))
+    assert g["budget_fit"]["score"] == 0.0
+    assert "outer" in g["budget_fit"]["backfilled"]
+    assert any("floor backfilled" in f for f in g["flags"])
+
+
+def test_palette_axis_none_when_no_color_constraints():
+    g = grade_deterministic(_resolved([_role("base", color=None, title="a plain tee")]))
+    assert g["palette_cohesion"]["score"] is None
+    # set_coherence still computes from the axes that DO apply
+    assert g["set_coherence"] is not None
+
+
+# === holistic judge =============================================================
+
+
+def test_judge_parses_score():
+    res = _resolved([_role("base", color="black", title="black tee")])
+    out = asyncio.run(
+        judge_set(res, completer=_completer('{"score": 8, "reasoning": "coheres well", "issues": ["minor"]}'))
+    )
+    assert out["applicable"] is True
+    assert out["score_10"] == 8.0 and out["score"] == 0.8
+    assert out["issues"] == ["minor"]
+
+
+def test_judge_bad_output_not_applicable():
+    res = _resolved([_role("base")])
+    out = asyncio.run(judge_set(res, completer=_completer("the model rambled, no json")))
+    assert out["applicable"] is False
+
+
+def test_judge_prompt_carries_intent():
+    res = _resolved([_role("base", color="black", title="black tee")])
+    p = build_set_judge_prompt(res)
+    assert "rugged-casual fall" in p and "earthy warm" in p and "the whole idea" in p
+    assert "black tee" in p  # the resolved product is in the prompt
+
+
+# === top-level grade_look_set ===================================================
+
+
+def test_grade_look_set_with_judge():
+    res = _resolved([_role("base", color="black", title="black tee")])
+    g = asyncio.run(grade_look_set(res, completer=_completer('{"score": 7, "reasoning": "ok", "issues": []}')))
+    assert g["set_coherence"] is not None
+    assert g["judge"]["score_10"] == 7.0
+    assert "role_coverage" in g["deterministic"] and "flags" in g
+
+
+def test_grade_look_set_without_judge():
+    res = _resolved([_role("base", color="black", title="black tee")])
+    g = asyncio.run(grade_look_set(res, with_judge=False))
+    assert g["judge"] is None
+    assert g["set_coherence"] is not None

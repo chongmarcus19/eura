@@ -169,6 +169,14 @@ async def resolve_look(
     roles_out: list[dict[str, Any]] = []
     for role, spec, res in zip(look.roles, specs, results):
         picks = res["products"][: max(1, per_role)]
+        # Engine diagnostics for this role (same trace build_feed surfaces): the budget
+        # ceiling the gate resolved, and how many items the constraint floor backfilled.
+        # floor_backfilled > 0 means the in-budget/on-color set was too thin and the
+        # cheapest violations were kept — the deterministic tier/budget mismatch signal
+        # the grader reads.
+        counters = res.get("counters") or {}
+        gate = counters.get("brand_gate") or {}
+        floor = counters.get("constraint_filter") or {}
         roles_out.append(
             {
                 "slot": role.slot,
@@ -183,6 +191,9 @@ async def resolve_look(
                 "n_results": res["n_results"],
                 "product": _summary(picks[0]) if picks else None,
                 "alternatives": [_summary(p) for p in picks[1:]],
+                "ceiling": gate.get("budget_ceiling"),
+                "ceiling_source": gate.get("ceiling_source"),
+                "floor_backfilled": floor.get("dropped", 0),
                 "result_id": res["result_id"],
             }
         )

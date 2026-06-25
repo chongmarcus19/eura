@@ -1,0 +1,186 @@
+"""Set-coherence grader — piece 3 of the look-resolution prototype (board #149).
+
+This grades the RESOLVED SET (the products the resolver picked), not each item — does
+this specific outfit, at these specific price points, cohere as the look Eura intended?
+It is ALSO the learning tool (CD #149/#153): run it on 20-30 resolved looks, read what
+it FLAGS incoherent, and that diagnostic decides which v2 cross-role constraints are
+worth building. So the deterministic sub-axes below are the point — they name *what's*
+wrong (off-palette role, budget floor backfilled, missing role), not just a number.
+
+Two layers:
+  DETERMINISTIC sub-axes (cheap, run-everywhere, the learning signal):
+    role_coverage   — are the required roles filled?
+    palette_cohesion— did each color-constrained role resolve to an on-palette product,
+                      or did the floor backfill an off-palette one (the exotic-color
+                      caveat flagged on board #154)?
+    budget_fit      — did any role's in-budget set come back too thin so the constraint
+                      floor kept the cheapest violation (the tier/budget mismatch signal)?
+  HOLISTIC judge (extends feed_judge, but graded vs the look's INTENT): one 1-10 LLM
+    verdict on whether the resolved products read as the intended lane/palette/silhouette.
+    Injectable completer (fake in tests), same pattern as feed_judge / the need-generator.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from services.fashion.brand_graph_research import parse_json_object
+from services.mart.harness.domains import normalize_tokens
+
+logger = logging.getLogger(__name__)
+
+Completer = Callable[[str], Awaitable[str]]
+
+# Reuse the feed_judge route (claude-sonnet-4-6) — a set-coherence verdict is the same
+# kind of holistic SET judgment, and only sonnet discriminates (board #140).
+_JUDGE_TASK = "feed_judge"
+
+
+async def _default_completer(prompt: str) -> str:
+    from services.llm.task_completer import complete
+
+    return await complete(_JUDGE_TASK, prompt, max_tokens=600, temperature=0.0)
+
+
+def _mean(values: list[float]) -> float | None:
+    vals = [v for v in values if v is not None]
+    return round(sum(vals) / len(vals), 4) if vals else None
+
+
+# --- Deterministic sub-axes -----------------------------------------------------
+
+
+def grade_deterministic(resolved: dict[str, Any]) -> dict[str, Any]:
+    """Score the resolved set on the three cheap, deterministic axes and collect the
+    human-readable flags. None score = axis not applicable (e.g. no color constraints)."""
+    roles = resolved.get("roles", []) or []
+    s = resolved.get("set", {}) or {}
+    flags: list[str] = []
+
+    # role_coverage — required roles filled.
+    req_total = s.get("required_total", 0)
+    req_cov = s.get("required_covered", 0)
+    coverage_score = (req_cov / req_total) if req_total else 1.0
+    missing = [r["slot"] for r in roles if r.get("required") and not r.get("covered")]
+    for slot in missing:
+        flags.append(f"missing required role: {slot}")
+
+    # palette_cohesion — did each color-constrained role resolve ON-palette?
+    constrained = [r for r in roles if r.get("color_constraint") and r.get("product")]
+    off_palette: list[dict[str, Any]] = []
+    for r in constrained:
+        color = r["color_constraint"]
+        title = (r["product"] or {}).get("title") or ""
+        if normalize_tokens(color) not in normalize_tokens(title):
+            off_palette.append({"slot": r["slot"], "color": color, "title": title[:60]})
+            flags.append(f"off-palette: {r['slot']} wanted '{color}', got \"{title[:48]}\"")
+    palette_score = ((len(constrained) - len(off_palette)) / len(constrained)) if constrained else None
+
+    # budget_fit — roles where the constraint floor backfilled (in-budget set too thin).
+    covered = [r for r in roles if r.get("covered")]
+    backfilled = [r for r in covered if (r.get("floor_backfilled") or 0) > 0]
+    budget_score = ((len(covered) - len(backfilled)) / len(covered)) if covered else None
+    for r in backfilled:
+        flags.append(f"budget/tier floor backfilled: {r['slot']} (kept cheapest off-constraint pick)")
+
+    return {
+        "role_coverage": {
+            "score": round(coverage_score, 4),
+            "required_covered": req_cov,
+            "required_total": req_total,
+            "missing": missing,
+        },
+        "palette_cohesion": {
+            "score": round(palette_score, 4) if palette_score is not None else None,
+            "constrained": len(constrained),
+            "off_palette": off_palette,
+        },
+        "budget_fit": {
+            "score": round(budget_score, 4) if budget_score is not None else None,
+            "backfilled": [r["slot"] for r in backfilled],
+        },
+        "set_coherence": _mean([coverage_score, palette_score, budget_score]),
+        "flags": flags,
+    }
+
+
+# --- Holistic LLM judge (vs INTENT) ---------------------------------------------
+
+
+def build_set_judge_prompt(resolved: dict[str, Any]) -> str:
+    """Pure + deterministic given the resolved look — doubles as a cache key. Grades the
+    products vs the look's INTENT (lane / palette / silhouette / Eura's POV), not just
+    'would I send this'."""
+    roles = resolved.get("roles", []) or []
+    lines = []
+    for r in roles:
+        p = r.get("product") or {}
+        got = (
+            f"{p.get('title') or '— nothing resolved —'} ({p.get('brand') or '?'}, {p.get('price') or '?'})"
+            if r.get("product")
+            else "— nothing resolved —"
+        )
+        lines.append(f"- {r['slot']}/{r['category']} (wants: {r['descriptor']}): {got}")
+    persona = resolved.get("persona", {}) or {}
+    return (
+        "You are a sharp personal stylist reviewing an outfit you assembled for a client. "
+        "It was built from a LOOK — a vetted intent — and each role was filled from a shop. "
+        "Judge how well the RESOLVED PRODUCTS realize that intended look as a SET.\n\n"
+        f"INTENDED LOOK: {resolved.get('name')} — lane '{resolved.get('taste_lane')}'.\n"
+        f"  palette: {resolved.get('palette')}\n"
+        f"  silhouette: {resolved.get('silhouette')}\n"
+        f"  the idea: {resolved.get('eura_pov')}\n"
+        f"CLIENT: {persona.get('gender', 'men')}, taste {persona.get('taste_identity', '?')}, tier {persona.get('tier', '?')}.\n\n"
+        "RESOLVED PRODUCTS (role: what was wanted -> what was found):\n" + "\n".join(lines) + "\n\n"
+        "Rate 1-10 how well these specific products, at these prices, COHERE as the intended look. "
+        "Judge the SET: do the colors sit in the intended palette together; is it a consistent tier "
+        "(not one luxury piece among budget ones); does it read as the lane and silhouette; are any "
+        "roles off-taste, wrong-garment, or missing. An on-intent, on-palette set scores high; a "
+        "pile of individually-fine but incoherent pieces scores low.\n\n"
+        'Respond ONLY with JSON: {"score": <1-10>, "reasoning": "2-3 sentences", "issues": ["short phrase", ...]}'
+    )
+
+
+async def judge_set(resolved: dict[str, Any], *, completer: Completer | None = None) -> dict[str, Any]:
+    """Holistic 1-10 verdict on the resolved set vs intent. {applicable: False} on a
+    bad/empty model response rather than raising."""
+    fn = completer or _default_completer
+    raw = await fn(build_set_judge_prompt(resolved))
+    obj = parse_json_object(raw)
+    try:
+        score10 = max(1.0, min(10.0, float(obj.get("score"))))
+    except (TypeError, ValueError):
+        logger.warning("looks_grader: model returned no usable score")
+        return {"applicable": False, "reason": "judge returned no score"}
+    return {
+        "applicable": True,
+        "score_10": round(score10, 1),
+        "score": round(score10 / 10.0, 3),
+        "reasoning": (obj.get("reasoning") or "").strip(),
+        "issues": [str(x) for x in (obj.get("issues") or [])][:5],
+    }
+
+
+# --- Top-level -------------------------------------------------------------------
+
+
+async def grade_look_set(
+    resolved: dict[str, Any], *, completer: Completer | None = None, with_judge: bool = True
+) -> dict[str, Any]:
+    """Grade a resolved look: the deterministic sub-axes + flags (always) and, when
+    with_judge, the holistic LLM verdict vs intent. Returns the full grade — the
+    diagnostic the refine loop reads to decide v2 constraints."""
+    det = grade_deterministic(resolved)
+    grade: dict[str, Any] = {
+        "look_id": resolved.get("look_id"),
+        "name": resolved.get("name"),
+        "deterministic": {k: det[k] for k in ("role_coverage", "palette_cohesion", "budget_fit")},
+        "set_coherence": det["set_coherence"],
+        "flags": det["flags"],
+        "judge": None,
+    }
+    if with_judge:
+        grade["judge"] = await judge_set(resolved, completer=completer)
+    return grade
