@@ -968,6 +968,96 @@ def list_specs(set_id: str | None = None) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Looks — the SET-level layer (board #149). Piece 1: author + dispose looks the
+# same propose/dispose way as the brand graph. Eura drafts via look_authoring_prompt,
+# review_looks grades the batch, accept_looks lands the NEW ones in eura_mart_looks.json,
+# open_look_pr gates them behind a human-merged PR. (resolve_look = piece 4, later.)
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def look_authoring_prompt(taste_lane: str, count: int = 1, set_id: str = "eura_mart_looks") -> dict[str, Any]:
+    """Build the prompt that makes EURA draft exact-schema LOOK candidate(s) for a
+    taste lane (e.g. 'rugged-casual fall'): a complete role set (slot + canonical
+    category + descriptor + palette/silhouette hints), HER OWN POV per piece and for
+    the look, with the slot + category vocab inline and existing look_ids to avoid.
+    Hand the returned prompt to a model (Eura), get back a JSON array of looks, then
+    review_looks -> accept_looks -> open_look_pr. FREE: builds a string, no LLM/search."""
+    from services.mart.harness.looks_intake import build_look_generation_prompt
+
+    return {"taste_lane": taste_lane, "prompt": build_look_generation_prompt(taste_lane, count=count, set_id=set_id)}
+
+
+@mcp.tool()
+def review_looks(candidates: list[dict[str, Any]], set_id: str = "eura_mart_looks") -> dict[str, Any]:
+    """Validate + dedup a batch of Eura-drafted look candidates against the named set.
+    Returns a summary (NEW/DUP/INVALID counts) + per-candidate rows with errors,
+    warnings (e.g. a role missing its eura_pov), and any unmapped categories. The
+    disposal sheet — nothing is written. FREE: schema check only, no LLM/search."""
+    from services.mart.harness.looks_intake import review_batch
+
+    return review_batch(candidates, set_id=set_id)
+
+
+@mcp.tool()
+def accept_looks(candidates: list[dict[str, Any]], set_id: str = "eura_mart_looks") -> dict[str, Any]:
+    """Review a batch and APPEND the NEW, valid looks to the set's data/eura_mart_looks.json
+    (each round-trips through the Look schema before landing, so a bad record can't
+    reach disk). Returns the review summary + what was written. This writes to the
+    LOCAL working tree only — call open_look_pr() to gate it behind founder + Marcus
+    review before it reaches main."""
+    from services.mart.harness.looks_intake import accept_batch
+
+    return accept_batch(candidates, set_id=set_id)
+
+
+@mcp.tool()
+def list_looks(set_id: str | None = None) -> dict[str, Any]:
+    """List available look sets, or the looks (id, name, taste lane, roles) in one set."""
+    from services.mart.harness.looks import get_look_set, list_look_sets
+
+    if set_id is None:
+        return {"look_sets": list_look_sets()}
+    try:
+        looks = get_look_set(set_id)
+    except ValueError as e:
+        return {"error": str(e)}
+    return {
+        "set_id": set_id,
+        "count": len(looks),
+        "looks": [
+            {
+                "look_id": lk.look_id,
+                "name": lk.name,
+                "taste_lane": lk.taste_lane,
+                "palette": lk.palette,
+                "status": lk.status,
+                "roles": [
+                    {"slot": r.slot, "category": r.canonical_category, "descriptor": r.descriptor} for r in lk.roles
+                ],
+            }
+            for lk in looks
+        ],
+    }
+
+
+@mcp.tool()
+def open_look_pr() -> dict[str, Any]:
+    """Open (or update) the review PR for the looks set — the same human-merged gate
+    the brand graph uses. Commits the current data/eura_mart_looks.json onto a
+    `looks-update-*` branch and opens ONE PR; if such a PR is already open, it pushes
+    onto the same branch so the one PR just updates. Nothing reaches main until
+    founder + Marcus merge it. Working-tree-safe (throwaway worktree). HUMAN-TRIGGERED."""
+    from services.mart.harness.looks_pr import open_look_pr as _open
+
+    with contextlib.redirect_stdout(sys.stderr):
+        try:
+            return _open()
+        except (RuntimeError, OSError) as e:
+            return {"error": str(e)}
+
+
 def main() -> None:
     mcp.run()
 
