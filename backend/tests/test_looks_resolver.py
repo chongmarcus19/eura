@@ -1,0 +1,279 @@
+"""Unit tests for the set-aware look resolver (piece 2, board #149).
+
+Offline + deterministic: a fake search_fn is injected and the resolver runs through
+`raw_serpapi` with with_taste=False, so there's no SerpAPI, no LLM, no brand graph.
+That's the right boundary — the engine itself is covered by test_mart_harness; here we
+test the RESOLVER's own logic: role -> spec mapping, palette -> color, parallel resolve,
+and SET assembly. (Real runs use brand_gate_filtered; that's the live eyeball step.)
+
+Run:  cd backend && pytest tests/test_looks_resolver.py -q
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import pytest
+
+from services.mart.harness import looks as looks_mod
+from services.mart.harness.looks import Look, append_look_records
+from services.mart.harness.looks_intake import to_look_record
+from services.mart.harness.looks_resolver import (
+    COLOR_TERMS,
+    primary_color,
+    resolve_look,
+    resolve_look_by_id,
+    role_to_spec,
+)
+
+
+def _raw(title, brand="Acme", price="$50", source="nordstrom.com"):
+    return {
+        "product_id": "p",
+        "title": title,
+        "brand": brand,
+        "price": price,
+        "currency": "USD",
+        "source": source,
+        "product_url": f"https://{source}/p",
+        "image_url": "",
+    }
+
+
+def _fake_search(results):
+    def _fn(query, brands, max_results, start, max_price=None):
+        return results[:max_results]
+
+    return _fn
+
+
+def _query_aware_empty(marker):
+    """Returns a product per call EXCEPT when `marker` is in the query (-> empty)."""
+
+    def _fn(query, brands, max_results, start, max_price=None):
+        if marker in query.lower():
+            return []
+        return [_raw(f"{query} item")]
+
+    return _fn
+
+
+def _look(roles=None, palette="earthy warm rust olive"):
+    return Look.from_dict(
+        {
+            "look_id": "test_look",
+            "name": "Test",
+            "taste_lane": "rugged-casual",
+            "palette": palette,
+            "roles": roles
+            or [
+                {
+                    "slot": "outer",
+                    "canonical_category": "outerwear",
+                    "descriptor": "flannel overshirt",
+                    "palette_hint": "rust olive",
+                    "required": True,
+                    "eura_pov": "heavy",
+                },
+                {
+                    "slot": "base",
+                    "canonical_category": "tees",
+                    "descriptor": "heavyweight tee",
+                    "palette_hint": "ecru",
+                    "required": True,
+                    "eura_pov": "plain",
+                },
+                {
+                    "slot": "feet",
+                    "canonical_category": "boots",
+                    "descriptor": "moc-toe boots",
+                    "palette_hint": "amber leather",
+                    "required": True,
+                    "eura_pov": "amber",
+                },
+                {
+                    "slot": "accent",
+                    "canonical_category": "accessories",
+                    "descriptor": "leather belt",
+                    "palette_hint": "brown",
+                    "required": False,
+                    "eura_pov": "match boot",
+                },
+            ],
+            "eura_pov": "the look",
+        }
+    )
+
+
+# === primary_color ==============================================================
+
+
+def test_primary_color_first_match():
+    assert primary_color("rust / faded olive plaid") == "rust"
+
+
+def test_primary_color_fallback_to_second_text():
+    assert primary_color("", "earthy warm navy") == "navy"
+
+
+def test_primary_color_none_when_no_color_word():
+    assert primary_color("nothing recognizable here") is None
+
+
+def test_color_terms_are_lowercase_single_tokens():
+    assert all(c == c.lower() and " " not in c for c in COLOR_TERMS)
+
+
+# === role_to_spec ===============================================================
+
+
+def test_role_to_spec_shape():
+    lk = _look()
+    spec = role_to_spec(lk, lk.roles[0], taste_identity="rugged-casual", tier="accessible")
+    assert spec.intent == "vouched"
+    assert spec.category == "outerwear"
+    assert spec.query == "flannel overshirt"
+    assert spec.constraints["color"] == "rust"
+    assert "budget_max" not in spec.constraints  # per-category ceiling from tier, not a flat cap
+    assert spec.user_context == {"taste_identity": "rugged-casual", "budget_tier": "accessible", "gender": "men"}
+    assert spec.rationale == "heavy"
+
+
+def test_role_to_spec_no_color_when_palette_unrecognized():
+    lk = _look(
+        roles=[
+            {
+                "slot": "base",
+                "canonical_category": "tees",
+                "descriptor": "tee",
+                "palette_hint": "zzz",
+                "required": True,
+                "eura_pov": "x",
+            }
+        ],
+        palette="no color words here",
+    )
+    spec = role_to_spec(lk, lk.roles[0], taste_identity="x", tier="accessible")
+    assert "color" not in spec.constraints
+
+
+def test_role_to_spec_palette_band_fallback():
+    # role has no recognizable color, but the look's palette band does -> use it
+    lk = _look(
+        roles=[
+            {
+                "slot": "base",
+                "canonical_category": "tees",
+                "descriptor": "tee",
+                "palette_hint": "soft",
+                "required": True,
+                "eura_pov": "x",
+            }
+        ],
+        palette="muted navy and cream",
+    )
+    spec = role_to_spec(lk, lk.roles[0], taste_identity="x", tier="accessible")
+    assert spec.constraints["color"] == "navy"
+
+
+# === resolve_look (offline) =====================================================
+
+
+def test_resolve_look_assembles_full_set():
+    lk = _look()
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="rugged-casual",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=_fake_search([_raw("an item")]),
+            with_taste=False,
+        )
+    )
+    assert [r["slot"] for r in res["roles"]] == ["outer", "base", "feet", "accent"]  # parallel, all present
+    assert all(r["covered"] for r in res["roles"])
+    assert res["set"]["role_total"] == 4 and res["set"]["covered"] == 4
+    assert res["set"]["required_total"] == 3 and res["set"]["required_covered"] == 3
+    assert res["set"]["complete"] is True
+    assert res["set"]["mean_role_score"] is not None
+    outer = next(r for r in res["roles"] if r["slot"] == "outer")
+    assert outer["product"]["title"] == "an item"
+    assert outer["color_constraint"] == "rust"
+    assert outer["eura_pov"] == "heavy"
+
+
+def test_resolve_look_uncovered_required_role_marks_incomplete():
+    lk = _look()
+    lk.roles[2].descriptor = "zzz nothing"  # feet (required) -> forced empty
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=_query_aware_empty("zzz"),
+            with_taste=False,
+        )
+    )
+    feet = next(r for r in res["roles"] if r["slot"] == "feet")
+    assert feet["covered"] is False and feet["product"] is None
+    assert res["set"]["complete"] is False
+    assert res["set"]["required_covered"] == 2 and res["set"]["required_total"] == 3
+
+
+def test_resolve_look_optional_role_uncovered_still_complete():
+    lk = _look()
+    lk.roles[3].descriptor = "zzz belt"  # accent is OPTIONAL -> empty shouldn't break completeness
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=_query_aware_empty("zzz"),
+            with_taste=False,
+        )
+    )
+    accent = next(r for r in res["roles"] if r["slot"] == "accent")
+    assert accent["covered"] is False
+    assert res["set"]["complete"] is True  # all REQUIRED roles still filled
+
+
+# === resolve_look_by_id =========================================================
+
+
+def test_resolve_by_id_unknown_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(looks_mod, "_LOOKS_DIR", tmp_path)
+    with pytest.raises(ValueError, match="unknown look_id"):
+        asyncio.run(
+            resolve_look_by_id(
+                "nope",
+                taste_identity="x",
+                tier="accessible",
+                config="raw_serpapi",
+                search_fn=_fake_search([]),
+                with_taste=False,
+            )
+        )
+
+
+def test_resolve_by_id_loads_and_resolves(tmp_path, monkeypatch):
+    monkeypatch.setattr(looks_mod, "_LOOKS_DIR", tmp_path)
+    append_look_records([to_look_record(_look().to_dict())], set_id="eura_mart_looks")
+    res = asyncio.run(
+        resolve_look_by_id(
+            "test_look",
+            taste_identity="rugged-casual",
+            tier="accessible",
+            set_id="eura_mart_looks",
+            config="raw_serpapi",
+            search_fn=_fake_search([_raw("y")]),
+            with_taste=False,
+        )
+    )
+    assert res["look_id"] == "test_look" and res["set"]["role_total"] == 4

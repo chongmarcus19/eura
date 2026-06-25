@@ -1058,6 +1058,86 @@ def open_look_pr() -> dict[str, Any]:
             return {"error": str(e)}
 
 
+def _look_board(res: dict[str, Any]) -> list:
+    """Render a resolved look as a visual board (header + per-role caption + image) so a
+    human can eyeball the SET, not just titles. Reuses preview.fetch_image_bytes + Image,
+    same as preview_mart / _feed_board."""
+    from services.mart.harness.preview import fetch_image_bytes
+
+    s = res["set"]
+    who = res["persona"]
+    head = (
+        f"RESOLVED LOOK — {res['name']} ({res['look_id']}) · {res['taste_lane']}\n"
+        f"persona: {who.get('taste_identity') or 'none'} · tier {who.get('tier')} · {who.get('gender')} · "
+        f"engine {res['engine_config']}\n"
+        f"palette: {res['palette']}\n"
+        f"set: {s['required_covered']}/{s['required_total']} required roles filled"
+        f"{' (COMPLETE)' if s['complete'] else ' (INCOMPLETE)'} · {s['covered']}/{s['role_total']} total · "
+        f"mean role score {_fmt_score(s['mean_role_score'])}\n"
+        f"eura: {res['eura_pov']}"
+    )
+    board: list = [head]
+    for r in res["roles"]:
+        p = r["product"]
+        cap = (
+            f"[{r['slot']}/{r['category']}] {r['descriptor']}"
+            + (f" — color:{r['color_constraint']}" if r["color_constraint"] else "")
+            + (f"  score {_fmt_score(r['score'])}" if r["score"] is not None else "")
+            + "\n   "
+            + (
+                f"{(p['title'] or '')[:64]} | {p['brand'] or '?'} | {p['price'] or '?'} | {p['source'] or '?'}"
+                if p
+                else "— no product resolved —"
+            )
+            + (f"\n   why: {r['eura_pov']}" if r.get("eura_pov") else "")
+        )
+        board.append(cap)
+        if p:
+            fetched = fetch_image_bytes(p.get("image_url") or "")
+            if fetched:
+                board.append(Image(data=fetched[0], format=fetched[1]))
+    return board
+
+
+@mcp.tool()
+async def resolve_look(
+    look_id: str,
+    taste_identity: str = "",
+    tier: str = "accessible",
+    gender: str = "men",
+    set_id: str = "eura_mart_looks",
+    config: str = "brand_gate_filtered",
+    with_taste: bool = True,
+    visual: bool = True,
+) -> Any:
+    """Resolve a stored LOOK to a real product per role across tiers (set-aware resolver,
+    board #149 piece 2). Each role becomes a need — its garment category + a per-role color
+    from the look's palette + the persona's taste + the tier ceiling — resolved IN PARALLEL
+    through the shipping engine (`config`, default brand_gate_filtered), then assembled as a
+    SET. A/B by calling with config='raw_serpapi' vs 'brand_gate_filtered'.
+
+    Set the persona by `taste_identity` (+ `tier` value/accessible/elevated, + `gender`).
+    `visual`=True returns a picture board (per-role caption + image) to eyeball the set;
+    visual=False returns the structured resolved set (per-role coverage, scores, products).
+    Needs SERPAPI_KEY for real products (mock data without it) and an LLM key for with_taste."""
+    from services.mart.harness.looks_resolver import resolve_look_by_id
+
+    with contextlib.redirect_stdout(sys.stderr):
+        try:
+            res = await resolve_look_by_id(
+                look_id,
+                taste_identity=taste_identity or "",
+                tier=tier,
+                gender=gender,
+                set_id=set_id,
+                config=config,
+                with_taste=with_taste,
+            )
+        except ValueError as e:
+            return {"error": str(e)}
+        return _look_board(res) if visual else res
+
+
 def main() -> None:
     mcp.run()
 
