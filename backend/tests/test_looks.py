@@ -31,6 +31,7 @@ from services.mart.harness.looks import (
     validate_look,
 )
 from services.mart.harness.looks_intake import (
+    accept_batch,
     build_look_generation_prompt,
     review_batch,
     to_look_record,
@@ -280,6 +281,29 @@ def test_review_fills_look_id_from_name():
     c["name"] = "Smart Casual Spring"
     res = review_batch([c], set_id="eura_mart_looks")
     assert res["rows"][0]["look_id"] == "smart_casual_spring"
+
+
+def test_accept_batch_writes_only_new_and_accumulates(tmp_path, monkeypatch):
+    # The MCP-exposed write path (accept_looks). The "Eura keeps adding to the one
+    # official file" flow: a re-run with a dup writes nothing for it, only the new look.
+    monkeypatch.setattr(looks_mod, "_LOOKS_DIR", tmp_path)
+    r1 = accept_batch([_candidate(look_id="a", name="A"), _candidate(look_id="b", name="B")], set_id="eura_mart_looks")
+    assert r1["written"] == 2 and set(r1["accepted_ids"]) == {"a", "b"}
+    # Eura re-runs: one dup (a) + one new (c) -> only c is written, no duplicate 'a'.
+    r2 = accept_batch([_candidate(look_id="a", name="A2"), _candidate(look_id="c", name="C")], set_id="eura_mart_looks")
+    assert r2["written"] == 1 and r2["accepted_ids"] == ["c"]
+    assert r2["summary"] == {"total": 2, "new": 1, "dup": 1, "invalid": 0}
+    assert {lk.look_id for lk in get_look_set("eura_mart_looks")} == {"a", "b", "c"}
+
+
+def test_accept_batch_skips_invalid(tmp_path, monkeypatch):
+    # An invalid candidate (bad slot/category) never reaches disk; the good one does.
+    monkeypatch.setattr(looks_mod, "_LOOKS_DIR", tmp_path)
+    good = _candidate(look_id="ok")
+    bad = _candidate(look_id="bad", roles=[{"slot": "hat", "canonical_category": "nope", "descriptor": "x"}])
+    res = accept_batch([good, bad], set_id="eura_mart_looks")
+    assert res["written"] == 1 and res["accepted_ids"] == ["ok"]
+    assert {lk.look_id for lk in get_look_set("eura_mart_looks")} == {"ok"}
 
 
 def test_to_look_record_keeps_pov_and_canonicalizes():
