@@ -23,6 +23,8 @@ from controller.coaching_keywords import (
     has_accessory_term,
     has_camera_invite,
     has_full_outfit,
+    has_pushback_pattern,
+    has_suggestion_language,
     has_vague_camera_suggest,
     has_warmth_accessory_term,
 )
@@ -679,3 +681,93 @@ def test_pass18_disagreement_fewshots_are_scrub_safe():
     for line in lines:
         assert defuse_premature_closure(line, []) == line, f"closure rewriter alters few-shot: {line!r}"
         assert scrub_phrase_tics(line) == line, f"phrase-tic scrub alters few-shot: {line!r}"
+
+
+# --------------------------------------------------------------------------- #
+# Pass 22 — opinion maintenance after pushback
+# --------------------------------------------------------------------------- #
+
+
+def _ctx22(last_eura, transcript, *, prior_user="what should I wear?"):
+    """Coaching context for the Pass 22 gate. The last Eura turn is `last_eura`
+    (the suggestion being declined or not), and `transcript` is the CURRENT user
+    message (the pushback or not). prior_user="" with last_eura="" => first turn,
+    no prior Eura line at all."""
+    if last_eura:
+        recent = f"User: {prior_user}\nEura: {last_eura}"
+    else:
+        recent = ""
+    return {
+        "camera_active": False,
+        "session_turn_count": 2,
+        "recent_conversation": recent,
+        "transcript": transcript,
+        "taste_identity": {"confidence": 0.85, "synthesized_anchor": "classic clean tailored"},
+        "_primary_intent": "fashion_question",
+        "_prior_substantive_turn": True,
+    }
+
+
+def _prompt22(**kw):
+    return ep.get_system_prompt("fashion_question", modality="voice", coaching_context=_ctx22(**kw))
+
+
+def test_pass22_pushback_detector():
+    # Soft rejections fire; questions / counter-proposals / agreements do not.
+    assert has_pushback_pattern("nah, sneakers")
+    assert has_pushback_pattern("I'll stick with the hoodie")
+    assert has_pushback_pattern("I'd rather keep it simple")
+    assert has_pushback_pattern("I'm going with the boots")
+    assert not has_pushback_pattern("what about the blue one instead?")
+    assert not has_pushback_pattern("how about boots?")
+    assert not has_pushback_pattern("yeah that works")
+    assert not has_pushback_pattern("")
+
+
+def test_pass22_suggestion_detector_incl_contraction():
+    # Recommendation language fires; questions / confirmations do not.
+    assert has_suggestion_language("I'd go with the boots, more weight")
+    assert has_suggestion_language("try the loafers instead of sneakers")
+    assert has_suggestion_language("the overshirt would land better")
+    assert has_suggestion_language("the boots is the call")
+    # Pass 22.2 — contraction form is how Eura usually phrases it.
+    assert has_suggestion_language("bomber's the call")
+    assert has_suggestion_language("the knit's the pick")
+    assert has_suggestion_language("that's the right move")
+    # No apostrophe → no false-match on a bare "...s the call".
+    assert not has_suggestion_language("boots the call")
+    assert not has_suggestion_language("what's the occasion?")
+    assert not has_suggestion_language("that looks great")
+    assert not has_suggestion_language("")
+
+
+def test_pass22_opinion_hold_fires_on_pushback_after_suggestion():
+    p = _prompt22(last_eura="I'd go with the boots, they'd give it more weight.", transcript="nah, sneakers")
+    assert "OPINION HOLD:" in p
+    # Injected before the user marker (highest recency) when the marker is present.
+    if "User said:" in p:
+        assert p.index("OPINION HOLD:") < p.index("User said:")
+
+
+def test_pass22_opinion_hold_fires_on_contraction_suggestion():
+    # The poke-test phrasing: contraction suggestion + pushback.
+    p = _prompt22(last_eura="the bomber's the call here.", transcript="I'll stick with the denim jacket")
+    assert "OPINION HOLD:" in p
+
+
+def test_pass22_opinion_hold_suppressed_when_no_prior_suggestion():
+    # Prior Eura turn is a question, not a suggestion → safety net keeps gate closed.
+    p = _prompt22(last_eura="what's the occasion?", transcript="nah, sneakers")
+    assert "OPINION HOLD:" not in p
+
+
+def test_pass22_opinion_hold_suppressed_on_agreement():
+    # User agrees rather than pushes back → no opinion to hold.
+    p = _prompt22(last_eura="I'd go with the boots.", transcript="yeah that works")
+    assert "OPINION HOLD:" not in p
+
+
+def test_pass22_opinion_hold_suppressed_on_first_turn():
+    # No prior Eura turn at all → gate closed even on a pushback.
+    p = _prompt22(last_eura="", transcript="nah, sneakers", prior_user="")
+    assert "OPINION HOLD:" not in p

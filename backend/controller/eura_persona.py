@@ -16,6 +16,8 @@ from controller.coaching_keywords import (
     has_accessory_term,
     has_camera_invite,
     has_full_outfit,
+    has_pushback_pattern,
+    has_suggestion_language,
     has_vague_camera_suggest,
     has_warmth_accessory_term,
 )
@@ -716,6 +718,17 @@ _WEATHER_LAYER_16_1_COLD = (  # below 50°F
     "as part of the outfit. This is not optional at this temperature."
 )
 
+# Pass 22 — opinion maintenance after pushback. Position-adjacent escalation of the
+# Pass 18 disagreement_register directive (read-only eura_coaching_system.py), which
+# under-fires (~30%). Fires only when the user declines a suggestion; accept, hold the
+# opinion in ONE clause, then pivot — never re-push the declined item.
+_OPINION_HOLD_22 = (
+    "OPINION HOLD: They just declined your suggestion. Accept their choice and do NOT "
+    "re-push. But in ONE clause, state why your original pick was stronger before moving "
+    'on. "Your call — [your pick] would\'ve been [reason], but [their pick] works." '
+    "Then pivot to the next thing."
+)
+
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -849,6 +862,26 @@ def get_system_prompt(
                     )
                 except Exception:
                     pass  # instrumentation must never break prompt assembly
+        # Pass 22 — opinion maintenance after pushback. Escalation of the Pass 18
+        # disagreement_register directive (read-only eura_coaching_system.py), which
+        # under-fires (~30%). Event-triggered, so OUTSIDE the depth cap (that cap guards
+        # PROACTIVE beats from nagging; this fires only when the user actually declined,
+        # which can happen at any depth). Both detectors must pass: a soft rejection THIS
+        # turn (transcript — current message, not yet in recent_conversation) AND
+        # suggestion language in Eura's PRIOR turn (the safety net — no declined
+        # suggestion → no injection). A non-empty _eura_prior also means "not the first
+        # turn." Injected last → closest to "User said:" = highest recency, correct for a
+        # turn-specific directive.
+        _eura_prior = _eura_turns(_recent)
+        _user_msg_22 = (coaching_context or {}).get("transcript") or ""
+        if _eura_prior and has_pushback_pattern(_user_msg_22) and has_suggestion_language(_eura_prior[-1]):
+            prompt = prompt.replace("User said:", _OPINION_HOLD_22 + "\n\n" + "User said:", 1)
+            try:  # instrument fire rate — matches the [WEATHER_16_1] idiom above
+                import logging as _logging
+
+                _logging.getLogger(__name__).info("[OPINION_HOLD_22] fired")
+            except Exception:
+                pass  # instrumentation must never break prompt assembly
         # 2026-05-27: Fix 1 — append within-session conversation history so the
         # coaching LLM can reference earlier turns (e.g. not re-ask the vibe the
         # user already gave). Done here in the CALLER, not in build_coaching_prompt
