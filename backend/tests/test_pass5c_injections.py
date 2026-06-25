@@ -683,6 +683,26 @@ def test_pass18_disagreement_fewshots_are_scrub_safe():
         assert scrub_phrase_tics(line) == line, f"phrase-tic scrub alters few-shot: {line!r}"
 
 
+def _styling_knowledge_eura_lines():
+    # Pass 24 added "Eura:" few-shots to styling_knowledge (the missing-item bridge).
+    # Same extraction as the disagreement_register helper so the same scrub-safe
+    # invariant can be asserted on them.
+    section = _PROMPT_SECTIONS["styling_knowledge"]
+    return [line[len("Eura:") :].strip() for line in section.splitlines() if line.strip().startswith("Eura:")]
+
+
+def test_pass24_styling_knowledge_fewshots_are_scrub_safe():
+    # Pass 24 regression: the missing-item bridge few-shots in styling_knowledge must
+    # survive the deterministic rewriters unchanged — same contract as the Pass 18
+    # disagreement few-shots. Caught the "that's the move" tic (Pass 10.1 cut) that the
+    # original draft modeled but scrub_phrase_tics strips at runtime.
+    lines = _styling_knowledge_eura_lines()
+    assert lines, "expected Eura: few-shot lines in styling_knowledge"
+    for line in lines:
+        assert defuse_premature_closure(line, []) == line, f"closure rewriter alters few-shot: {line!r}"
+        assert scrub_phrase_tics(line) == line, f"phrase-tic scrub alters few-shot: {line!r}"
+
+
 # --------------------------------------------------------------------------- #
 # Pass 22 — opinion maintenance after pushback
 # --------------------------------------------------------------------------- #
