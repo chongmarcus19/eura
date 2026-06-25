@@ -23,6 +23,16 @@ _ACCESSORY_RE = re.compile(
     re.I,
 )
 
+# Pass 21 — WARMTH accessories only (scarf/gloves/beanie/etc.). A SEPARATE vocabulary
+# from _ACCESSORY_RE above, used to gate the cold/blend 5C.1 tiers: a style accessory
+# (tie, watch) raised in a 38°F scene must NOT suppress the scarf/gloves ask. `hat`/
+# `beanie` overlap with _ACCESSORY_RE by design — the two regexes are independent.
+_WARMTH_ACCESSORY_RE = re.compile(
+    r"\b(scarf|scarves|gloves?|beanie|beanies|hat|hats"
+    r"|earmuffs?|mittens?|ear ?warmers?)\b",
+    re.I,
+)
+
 # Garment categories for "a full outfit has been proposed" = top AND bottom AND
 # shoe all present. "oxford" lives in TOP (oxford shirt); shoe set omits it to
 # avoid a double-count.
@@ -94,9 +104,76 @@ _SPECIFICITY_RE = re.compile(
 _TEMP_RE = re.compile(r"(-?\d+)\s*(?:°\s*F|degrees?|fahrenheit|F)\b", re.I)
 
 
+# Pass 22 — soft-rejection ("pushback") in the CURRENT user message. Deliberately
+# narrow: false negatives are cheaper than false positives here. Must NOT match
+# questions ("what about X instead?"), counter-proposals ("how about the blue one?"),
+# or agreements ("yeah that works"). `'?` after I/I'm/I'll absorbs the apostrophe
+# variants ("Ill" / "I'll" / "Im"). "nah" alone is the highest false-positive risk;
+# the prior-turn suggestion check (has_suggestion_language) is the safety net.
+_PUSHBACK_RE = re.compile(
+    r"\b("
+    r"nah"
+    r"|no,?\s+I'?ll"
+    r"|I'?ll stick with"
+    r"|I'?m going with"
+    r"|I'?ll keep"
+    r"|I'?m gonna go with"
+    r"|not feeling"
+    r"|I'?d rather"
+    r"|I think I'?ll just"
+    r"|I'?ll just go with"
+    r"|gonna stick with"
+    r"|I'?ll pass on"
+    r")\b",
+    re.I,
+)
+
+# Pass 22 — recommendation language in EURA's prior turn. The safety net: the
+# opinion-hold injection fires only when a pushback THIS turn declines an actual
+# suggestion LAST turn. If Eura's prior turn was a question or confirmation (no
+# suggestion language), the gate stays closed even on "nah."
+_SUGGESTION_RE = re.compile(
+    r"("
+    r"\bI'?d go with\b"
+    r"|\bI'?d swap\b"
+    r"|\bI'?d do\b"
+    r"|\btry the\b"
+    r"|\btry a\b"
+    r"|\binstead of\b"
+    r"|\bswitch to\b"
+    r"|\bswap the\b"
+    r"|\bswap to\b"
+    r"|\bwould be better\b"
+    r"|\bwould be stronger\b"
+    r"|\bwould work better\b"
+    r"|\bgo with the\b"
+    r"|\bwould give\b"
+    r"|\bwould land\b"
+    r"|\bI'?d reach for\b"
+    # Pass 22.1 — additional recommendation phrasings. Pass 22.2 — also match the
+    # contraction form ("bomber's the call"), how Eura phrases it most often. The
+    # apostrophe is literal so a bare "...s the call" can't false-match.
+    r"|(?:\bis|'s) the call\b"
+    r"|(?:\bis|'s) the pick\b"
+    r"|(?:\bis|'s) the right\b"
+    r"|\bwould be sharper\b"
+    r"|\bwould be cleaner\b"
+    r"|\bmight be (?:sharper|better|stronger|cleaner)\b"
+    r")",
+    re.I,
+)
+
+
 def has_accessory_term(text: str) -> bool:
     """True if any accessory is mentioned in `text`."""
     return bool(text) and bool(_ACCESSORY_RE.search(text))
+
+
+def has_warmth_accessory_term(text: str) -> bool:
+    """True if a warmth accessory (scarf/gloves/beanie/hat/etc.) is mentioned in `text`.
+    Pass 21 — separate from has_accessory_term so the cold/blend 5C.1 tiers gate on
+    warmth coverage only, not on a style accessory like a tie."""
+    return bool(text) and bool(_WARMTH_ACCESSORY_RE.search(text))
 
 
 def has_camera_invite(text: str) -> bool:
@@ -146,3 +223,16 @@ def count_vague_garment_mentions(text: str) -> int:
                 continue  # fit/texture/silhouette/brand nearby → specific, not vague
             count += 1
     return count
+
+
+def has_pushback_pattern(text: str) -> bool:
+    """True if `text` (the current user message) is a soft rejection of a suggestion
+    (Pass 22). Narrow by design — see _PUSHBACK_RE. Pair with has_suggestion_language
+    on Eura's prior turn before acting; alone it over-fires on "nah."""
+    return bool(text) and bool(_PUSHBACK_RE.search(text))
+
+
+def has_suggestion_language(text: str) -> bool:
+    """True if `text` (Eura's prior turn) contained recommendation language (Pass 22).
+    The safety net for the opinion-hold gate: no prior suggestion → no opinion to hold."""
+    return bool(text) and bool(_SUGGESTION_RE.search(text))

@@ -23,7 +23,10 @@ from controller.coaching_keywords import (
     has_accessory_term,
     has_camera_invite,
     has_full_outfit,
+    has_pushback_pattern,
+    has_suggestion_language,
     has_vague_camera_suggest,
+    has_warmth_accessory_term,
 )
 from controller.response_rewriter import defuse_premature_closure, scrub_phrase_tics
 from prompts.eura_coaching_system import _PROMPT_SECTIONS
@@ -32,6 +35,7 @@ from prompts.eura_coaching_system import _PROMPT_SECTIONS
 def _ctx(
     turns=3,
     accessories=False,
+    warmth_accessory=False,
     outfit=True,
     camera=False,
     count=2,
@@ -41,7 +45,8 @@ def _ctx(
 ):
     """Seed a coaching_context with `turns` Eura lines. The last line carries the
     outfit (or, if outfit=False, a vague non-outfit line); accessories=True adds a
-    watch so the 5C.1 gate suppresses."""
+    watch (style accessory) and warmth_accessory=True adds a scarf so the 5C.1 gate
+    suppresses (Pass 21 — warmth gates the cold/blend tiers)."""
     eura = [
         "Eura: what is the occasion?",
         "Eura: nice, what do you have?",
@@ -49,6 +54,8 @@ def _ctx(
     ]
     if accessories:
         eura[-1] = "Eura: chinos, an oxford, boots, and a watch on the wrist."
+    if warmth_accessory:
+        eura[-1] = "Eura: chinos, an oxford, boots, and a wool scarf."
     if not outfit:
         eura[-1] = "Eura: what kind of vibe are you going for?"
     eura = eura[:turns]
@@ -79,6 +86,9 @@ def test_keyword_scanners():
     assert not has_full_outfit("oxford shirt and chinos")  # no shoe
     assert has_camera_invite("want to show me how it is sitting?")
     assert not has_camera_invite("that looks clean on you")
+    # Pass 21 — warmth scanner: warmth accessories match, style accessories don't.
+    assert has_warmth_accessory_term("grab a wool scarf") and has_warmth_accessory_term("leather gloves")
+    assert not has_warmth_accessory_term("a leather watch") and not has_warmth_accessory_term("silk tie")
 
 
 def test_detect_lane():
@@ -241,6 +251,43 @@ def test_depth_cap_stops_injection_at_six_turns():
 
 def test_accessory_gate_suppressed_when_already_covered():
     assert "ACCESSORY BEAT" not in _prompt(accessories=True)
+
+
+# --------------------------------------------------------------------------- #
+# Pass 21 — cold/blend tiers gate on WARMTH coverage, not all accessories
+# --------------------------------------------------------------------------- #
+def test_5c1_cold_still_fires_when_only_style_accessory_mentioned():
+    # 38°F + a watch (style accessory) raised, but no warmth piece → the cold tier
+    # must STILL ask about scarf/gloves (the bug Pass 21 fixes).
+    p = _prompt(accessories=True, weather="38°F, clear")
+    assert "ACCESSORY BEAT" in p
+
+
+def test_5c1_cold_suppressed_when_warmth_accessory_mentioned():
+    # 38°F + a scarf raised → warmth is covered, so the cold tier suppresses.
+    assert "ACCESSORY BEAT" not in _prompt(warmth_accessory=True, weather="38°F, clear")
+
+
+def test_5c1_camera_offer_stays_mutually_exclusive_in_cold():
+    # 38°F + watch (style) → cold 5C.1 fires; the 5C.2 camera offer must be skipped
+    # this turn (the `not _fire_5c1` guard preserves single-turn mutual exclusion).
+    p = _prompt(accessories=True, weather="38°F, clear")
+    assert "ACCESSORY BEAT" in p and "CAMERA OFFER" not in p
+
+
+def test_5c1_blend_still_fires_when_only_style_accessory_mentioned():
+    # cold + formal + a watch (style) but no warmth piece → the blend tier gates on
+    # warmth too, so the beat must STILL fire (parity with the cold tier).
+    p = _prompt(accessories=True, weather="40°F", occasion="client dinner")
+    assert "ACCESSORY BEAT" in p and "it's cold and the occasion's" in p
+
+
+def test_5c1_formal_tier_still_gates_on_general_accessory():
+    # NON-cold formal + a watch (style) → formal tier is UNCHANGED by Pass 21: it
+    # still suppresses on the general check. Pins that formal did not flip to warmth.
+    assert "ACCESSORY BEAT" not in _prompt(accessories=True, occasion="wedding")
+    # ...and with no accessory raised, the formal beat still fires.
+    assert "ACCESSORY BEAT" in _prompt(occasion="wedding")
 
 
 def test_camera_gate_suppressed_when_camera_active():
@@ -634,3 +681,93 @@ def test_pass18_disagreement_fewshots_are_scrub_safe():
     for line in lines:
         assert defuse_premature_closure(line, []) == line, f"closure rewriter alters few-shot: {line!r}"
         assert scrub_phrase_tics(line) == line, f"phrase-tic scrub alters few-shot: {line!r}"
+
+
+# --------------------------------------------------------------------------- #
+# Pass 22 — opinion maintenance after pushback
+# --------------------------------------------------------------------------- #
+
+
+def _ctx22(last_eura, transcript, *, prior_user="what should I wear?"):
+    """Coaching context for the Pass 22 gate. The last Eura turn is `last_eura`
+    (the suggestion being declined or not), and `transcript` is the CURRENT user
+    message (the pushback or not). prior_user="" with last_eura="" => first turn,
+    no prior Eura line at all."""
+    if last_eura:
+        recent = f"User: {prior_user}\nEura: {last_eura}"
+    else:
+        recent = ""
+    return {
+        "camera_active": False,
+        "session_turn_count": 2,
+        "recent_conversation": recent,
+        "transcript": transcript,
+        "taste_identity": {"confidence": 0.85, "synthesized_anchor": "classic clean tailored"},
+        "_primary_intent": "fashion_question",
+        "_prior_substantive_turn": True,
+    }
+
+
+def _prompt22(**kw):
+    return ep.get_system_prompt("fashion_question", modality="voice", coaching_context=_ctx22(**kw))
+
+
+def test_pass22_pushback_detector():
+    # Soft rejections fire; questions / counter-proposals / agreements do not.
+    assert has_pushback_pattern("nah, sneakers")
+    assert has_pushback_pattern("I'll stick with the hoodie")
+    assert has_pushback_pattern("I'd rather keep it simple")
+    assert has_pushback_pattern("I'm going with the boots")
+    assert not has_pushback_pattern("what about the blue one instead?")
+    assert not has_pushback_pattern("how about boots?")
+    assert not has_pushback_pattern("yeah that works")
+    assert not has_pushback_pattern("")
+
+
+def test_pass22_suggestion_detector_incl_contraction():
+    # Recommendation language fires; questions / confirmations do not.
+    assert has_suggestion_language("I'd go with the boots, more weight")
+    assert has_suggestion_language("try the loafers instead of sneakers")
+    assert has_suggestion_language("the overshirt would land better")
+    assert has_suggestion_language("the boots is the call")
+    # Pass 22.2 — contraction form is how Eura usually phrases it.
+    assert has_suggestion_language("bomber's the call")
+    assert has_suggestion_language("the knit's the pick")
+    assert has_suggestion_language("that's the right move")
+    # No apostrophe → no false-match on a bare "...s the call".
+    assert not has_suggestion_language("boots the call")
+    assert not has_suggestion_language("what's the occasion?")
+    assert not has_suggestion_language("that looks great")
+    assert not has_suggestion_language("")
+
+
+def test_pass22_opinion_hold_fires_on_pushback_after_suggestion():
+    p = _prompt22(last_eura="I'd go with the boots, they'd give it more weight.", transcript="nah, sneakers")
+    assert "OPINION HOLD:" in p
+    # Injected before the user marker (highest recency) when the marker is present.
+    if "User said:" in p:
+        assert p.index("OPINION HOLD:") < p.index("User said:")
+
+
+def test_pass22_opinion_hold_fires_on_contraction_suggestion():
+    # The poke-test phrasing: contraction suggestion + pushback.
+    p = _prompt22(last_eura="the bomber's the call here.", transcript="I'll stick with the denim jacket")
+    assert "OPINION HOLD:" in p
+
+
+def test_pass22_opinion_hold_suppressed_when_no_prior_suggestion():
+    # Prior Eura turn is a question, not a suggestion → safety net keeps gate closed.
+    p = _prompt22(last_eura="what's the occasion?", transcript="nah, sneakers")
+    assert "OPINION HOLD:" not in p
+
+
+def test_pass22_opinion_hold_suppressed_on_agreement():
+    # User agrees rather than pushes back → no opinion to hold.
+    p = _prompt22(last_eura="I'd go with the boots.", transcript="yeah that works")
+    assert "OPINION HOLD:" not in p
+
+
+def test_pass22_opinion_hold_suppressed_on_first_turn():
+    # No prior Eura turn at all → gate closed even on a pushback.
+    p = _prompt22(last_eura="", transcript="nah, sneakers", prior_user="")
+    assert "OPINION HOLD:" not in p
