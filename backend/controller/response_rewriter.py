@@ -340,7 +340,7 @@ def reduce_em_dash_density(response: str) -> str:
 # AND no camera covered, this turn or prior). Reuses scrub's de-overlap + cleanup.  #
 # --------------------------------------------------------------------------- #
 _CLOSURE_SWAP_PATTERNS = [
-    (re.compile(r"\byou'?re\s+(?:all\s+)?(?:done|set|good)\b", re.I), "that's the base"),
+    (re.compile(r"\byou'?re\s+(?:all\s+)?(?:done|set|good|there)\b", re.I), "that's the base"),
     (re.compile(r"\bthat'?s\s+(?:you\s+)?(?:all\s+)?(?:done|set|sorted)\b", re.I), "that's the base"),
     # Pass 15.1 — "That's your outfit" / "that's your fit" is the same premature-close
     # claim, routed here (NOT scrub_phrase_tics) because the cut is accessory-gated:
