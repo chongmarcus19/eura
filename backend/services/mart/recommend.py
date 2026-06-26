@@ -32,8 +32,12 @@ def _get_search_fn() -> Any:
     global _search_fn
     if _search_fn is None:
         from services.mart.harness.engine import default_search_fn
+        from utils.config import EURA_SHOP_SERPAPI_MAX_RETRIES, EURA_SHOP_SERPAPI_TIMEOUT
 
-        _search_fn = default_search_fn()
+        # Voice-scoped budget: fail fast (5s/1 by default) so a slow SerpAPI call
+        # can't blow the spoken-response cap. The feed/fixture paths build their own
+        # SearchService at the global 15s/2 default — untouched.
+        _search_fn = default_search_fn(timeout=EURA_SHOP_SERPAPI_TIMEOUT, max_retries=EURA_SHOP_SERPAPI_MAX_RETRIES)
     return _search_fn
 
 
@@ -109,7 +113,18 @@ async def recommend_products(
         category=category,
     )
 
-    products = await asyncio.to_thread(run_spec_through_engine, spec, _SHIP_CONFIG, _get_search_fn())
+    # v1: skip the open-web requery fallback on the voice path (a 2nd sequential
+    # SerpAPI call); gated by EURA_SHOP_REQUERY_ENABLED (default OFF). The engine
+    # default stays True, so feed/eval/frozen fixtures are unaffected.
+    from utils.config import EURA_SHOP_REQUERY_ENABLED
+
+    products = await asyncio.to_thread(
+        run_spec_through_engine,
+        spec,
+        _SHIP_CONFIG,
+        _get_search_fn(),
+        allow_requery=EURA_SHOP_REQUERY_ENABLED,
+    )
     cards = [_card(p) for p in products[: max(1, top_n)]]
     # Items carry the spec category for the footwear thumbnail heuristic.
     for c in cards:

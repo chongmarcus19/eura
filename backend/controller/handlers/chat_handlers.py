@@ -7,6 +7,7 @@ import base64
 import logging
 import random
 import re
+import time
 
 from controller.intent_classifier import classify_chat_type
 from controller.response_formatter import (
@@ -933,12 +934,23 @@ Hard-to-pair items: {orphan_desc}.
             logger.warning(f"shop_for_item: taste_identity load failed (non-critical): {e}")
 
         try:
+            _t0 = time.monotonic()
             products = await recommend_products(
                 query,
                 taste_identity=taste_identity,
                 gender="men",
                 budget_max=budget_max,
                 top_n=5,
+                # Voice path: skip retailer-link/thumbnail resolution (only the card
+                # surface needs it, not built yet). Narration uses brand/title/price.
+                # Re-add as async/fire-and-forget when the sidecar card surface lands.
+                resolve_links=False,
+            )
+            logger.info(
+                "shop_for_item: recommend_products %dms, %d results for %r",
+                round((time.monotonic() - _t0) * 1000),
+                len(products),
+                query,
             )
         except Exception as e:
             logger.error(f"shop_for_item search failed for {query!r}: {e}")

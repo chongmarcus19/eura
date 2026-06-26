@@ -209,3 +209,23 @@ EURA_SHOP_ENABLED = os.getenv("EURA_SHOP_ENABLED", "").strip().lower() in (
     "yes",
     "on",
 )
+
+# Voice-path SerpAPI budget for the conversational shop (NOT the global SERPAPI_*
+# defaults, which stay at 15s/2 for the off-voice Mart REST feed + fixture recorder).
+# The voice path fails fast: a shop turn must stay inside the 2-5s spoken-response
+# budget, so it trades the feed's slow-but-complete posture for a tight cap. Read by
+# services/mart/recommend.py and threaded into a voice-scoped SearchService.
+EURA_SHOP_SERPAPI_TIMEOUT = float(os.getenv("EURA_SHOP_SERPAPI_TIMEOUT", "5"))
+EURA_SHOP_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_SHOP_SERPAPI_MAX_RETRIES", "1"))
+
+# EURA_SHOP_REQUERY_ENABLED gates the engine's open-web requery fallback (empty-gate
+# + brand-match-floor) on the VOICE path only. DEFAULT OFF for v1: a second sequential
+# SerpAPI call blows the latency budget, and zero results is handled conversationally.
+# The engine default stays allow_requery=True so the feed/eval/frozen-fixture paths are
+# untouched; only recommend.py opts out via this flag.
+EURA_SHOP_REQUERY_ENABLED = os.getenv("EURA_SHOP_REQUERY_ENABLED", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
