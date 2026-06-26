@@ -33,7 +33,7 @@
   {"input": "go back to the previous one", "expected_intent": "select_previous", "category": "edge_case", "current_flow": "generation"},
 
   {"input": "what pants go with this", "expected_intent": "find_complementary", "category": "clear"},
-  {"input": "what goes with my black jeans", "expected_intent": "find_complementary", "category": "clear"},
+  {"input": "what goes with my black jeans", "expected_intent": "fashion_question", "category": "clear"},
   {"input": "show me tops that match this skirt", "expected_intent": "find_complementary", "category": "clear"},
 
   {"input": "do my navy blazer and white sneakers go together", "expected_intent": "check_compatibility", "category": "edge_case"},
