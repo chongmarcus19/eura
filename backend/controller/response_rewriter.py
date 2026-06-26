@@ -245,7 +245,7 @@ _PHRASE_SWAP_PATTERNS = [
 # DETECT-ONLY: predicate tics — log, never mutate (cutting mangles grammar).
 _PHRASE_DETECT_PATTERNS = [
     re.compile(r"\b(?:keeps it grounded|grounds?\s+it|grounds?\s+the\s+(?:outfit|look))\b", re.I),
-    re.compile(r"\b(?:does|do|doing)\s+the\s+(?:heavy lifting|work)\b", re.I),
+    re.compile(r"\b(?:does|do|doing)\s+(?:the\s+)?(?:heavy lifting|(?:real\s+)?work)\b", re.I),
     # Pass 10.1 — noun-subject "X is the move" ("the henley is the move"). The
     # pronoun forms are CUT above; this logs the noun-subject variant for
     # visibility without mutating (cutting the predicate would orphan the subject).
