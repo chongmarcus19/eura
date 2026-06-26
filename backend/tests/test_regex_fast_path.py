@@ -326,3 +326,44 @@ class TestRegexFastPathClosingSignals:
             f"{text!r} routed to {intents[0]['intent']!r} via the real entry point, "
             f"expected general_chat (closing signal must not reach analyze_outfit)"
         )
+
+
+# --------------------------------------------------------------------------- #
+# Pass 26.3 — styling-pairing phrases skip the LLM classifier → fashion_question #
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize(
+    "text",
+    [
+        "What do I build around it?",
+        "what goes with this?",
+        "what pairs with these?",
+        "how do I style this with my boots?",
+        "what should I pair with the blazer?",
+        "what matches the navy blazer?",
+        "what works with cargos?",
+    ],
+)
+def test_pass26_3_styling_pairing_routes_to_fashion_question(text):
+    # Unanchored, and fashion_question precedes find_complementary + shop_for_item in
+    # dict order, so these win the fast-path and never reach the LLM classifier.
+    result = _try_regex_fast_path(text)
+    assert result is not None, f"{text!r} did not match fast-path"
+    assert result[0]["intent"] == "fashion_question", (
+        f"{text!r} matched as {result[0]['intent']!r}, expected fashion_question (Pass 26.3)"
+    )
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("buy me a new jacket", "shop_for_item"),
+        ("where can I get chelsea boots", "shop_for_item"),
+        ("show me tops that match this skirt", "find_complementary"),
+    ],
+)
+def test_pass26_3_does_not_oversteal_shop_or_find(text, expected):
+    # The 26.3 regex must only grab bare "what goes/pairs/works with" styling questions —
+    # explicit shop intents and find/show-me-complementary phrasing keep their intents.
+    result = _try_regex_fast_path(text)
+    got = result[0]["intent"] if result else None
+    assert got == expected, f"{text!r} → {got!r}, expected {expected!r} (26.3 over-steal guard)"

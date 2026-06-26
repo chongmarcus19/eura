@@ -295,7 +295,7 @@ def test_regex_routes_shop(text):
 @pytest.mark.parametrize(
     "text,not_intent",
     [
-        ("what goes with my black jeans", "shop_for_item"),  # find_complementary
+        ("what goes with my black jeans", "shop_for_item"),  # 26.3: fashion_question, not shop
         ("what colors go with navy", "shop_for_item"),  # advice -> LLM
         ("get me hyped for tonight", "shop_for_item"),  # no garment -> LLM
         ("i need help", "shop_for_item"),  # no garment -> LLM

@@ -509,7 +509,7 @@ Do (if they wave the extras off): "All good — have fun tonight.\""""
 # Pass 5A.2-tail — phrase-tic suppression (always-on)
 _PHRASE_SUPPRESSION_TAIL = """PHRASE SUPPRESSION (STRICT):
 Never say: "that's the move", "without trying", "intentional", "grounds it", "does the work/heavy lifting."
-Never say "you're done/set/good" before accessories are covered — say "that's the base" instead.
+Never say "you're done/set/good/there" before accessories are covered — say "that's the base" instead.
 Say what you mean in concrete terms. Decisiveness IS the personality — no catchphrases."""
 # Pass 5A.3-tail — default-outfit diversity (always-on)
 _DEFAULT_DIVERSITY_TAIL = """DEFAULT-OUTFIT DIVERSITY (STRICT):
@@ -713,9 +713,18 @@ _WEATHER_LAYER_16_1_MILD = (  # 50-64°F
     "WEATHER NOTE: It is {temp}°F. Include a layer — jacket, overshirt, or blazer "
     "matched to the taste lane and occasion — as part of the outfit, not as a separate suggestion."
 )
-_WEATHER_LAYER_16_1_COLD = (  # below 50°F
+_WEATHER_LAYER_16_1_COLD = (  # 45-49°F
     "WEATHER NOTE: It is {temp}°F. Include a heavier layer — overcoat, puffer, or parka — "
     "as part of the outfit. This is not optional at this temperature."
+)
+# Pass 26.4 — warmth accessories went 0/4 across Round 6 cold scenes: outerwear
+# always surfaced via 16.1, but the 5C.1 warmth gate needs >=3 Eura turns and the
+# 3-turn cold scenarios barely reached it. Fold scarf/gloves/beanie into the 16.1
+# opening injection below 45°F (separate tier so the 45-49°F COLD band is unchanged).
+_WEATHER_LAYER_16_1_DEEP_COLD = (  # below 45°F
+    "WEATHER NOTE: It is {temp}°F. Include a heavier layer — overcoat, puffer, or parka — "
+    "as part of the outfit. This is not optional at this temperature. Also mention a "
+    "scarf, gloves, or beanie — one they own, or as a quick suggestion if they don't."
 )
 
 # Pass 22 — opinion maintenance after pushback. Position-adjacent escalation of the
@@ -852,14 +861,17 @@ def get_system_prompt(
         if not (coaching_context or {}).get("_prior_substantive_turn"):
             _temp = extract_temperature_f((coaching_context or {}).get("weather"))
             if _temp is not None and _temp < 65:
-                _tier = _WEATHER_LAYER_16_1_COLD if _temp < 50 else _WEATHER_LAYER_16_1_MILD
+                if _temp < 45:
+                    _tier, _tier_label = _WEATHER_LAYER_16_1_DEEP_COLD, "deep_cold"
+                elif _temp < 50:
+                    _tier, _tier_label = _WEATHER_LAYER_16_1_COLD, "cold"
+                else:
+                    _tier, _tier_label = _WEATHER_LAYER_16_1_MILD, "mild"
                 prompt = prompt.replace("User said:", _tier.format(temp=_temp) + "\n\n" + "User said:", 1)
                 try:  # instrument fire rate — matches this file's [PIPELINE] idiom
                     import logging as _logging
 
-                    _logging.getLogger(__name__).info(
-                        "[WEATHER_16_1] fired tier=%s temp=%d", "cold" if _temp < 50 else "mild", _temp
-                    )
+                    _logging.getLogger(__name__).info("[WEATHER_16_1] fired tier=%s temp=%d", _tier_label, _temp)
                 except Exception:
                     pass  # instrumentation must never break prompt assembly
         # Pass 22 — opinion maintenance after pushback. Escalation of the Pass 18

@@ -100,6 +100,16 @@ _REGEX_INTENTS = {
                 r"\w[\w\s.\-]*?\s+look(?:s|ing)?(?:\s+like)?\s*[?.!]?\s*$",
                 re.I,
             ),
+            # Pass 26.3 — styling-pairing phrases ("what do I build around it?",
+            # "what goes with this?") were misclassifying as shop_for_item. These
+            # are styling questions, so intercept on the phrase (not anchored) and
+            # route to fashion_question, which sits BEFORE shop_for_item in dict
+            # order so this match wins and skips the LLM classifier.
+            re.compile(
+                r"\b(?:build\s+around|(?:pair|style)s?\s+(?:(?:it|them|this|these|that)\s+)?with|"
+                r"what\s+goes\s+with|what\s+matches|what\s+works\s+with)\b",
+                re.I,
+            ),
         ],
     },
     "analyze_outfit": {

@@ -245,7 +245,7 @@ _PHRASE_SWAP_PATTERNS = [
 # DETECT-ONLY: predicate tics — log, never mutate (cutting mangles grammar).
 _PHRASE_DETECT_PATTERNS = [
     re.compile(r"\b(?:keeps it grounded|grounds?\s+it|grounds?\s+the\s+(?:outfit|look))\b", re.I),
-    re.compile(r"\b(?:does|do|doing)\s+the\s+(?:heavy lifting|work)\b", re.I),
+    re.compile(r"\b(?:does|do|doing)\s+(?:the\s+)?(?:heavy lifting|(?:real\s+)?work)\b", re.I),
     # Pass 10.1 — noun-subject "X is the move" ("the henley is the move"). The
     # pronoun forms are CUT above; this logs the noun-subject variant for
     # visibility without mutating (cutting the predicate would orphan the subject).
@@ -340,7 +340,7 @@ def reduce_em_dash_density(response: str) -> str:
 # AND no camera covered, this turn or prior). Reuses scrub's de-overlap + cleanup.  #
 # --------------------------------------------------------------------------- #
 _CLOSURE_SWAP_PATTERNS = [
-    (re.compile(r"\byou'?re\s+(?:all\s+)?(?:done|set|good)\b", re.I), "that's the base"),
+    (re.compile(r"\byou'?re\s+(?:all\s+)?(?:done|set|good|there)\b", re.I), "that's the base"),
     (re.compile(r"\bthat'?s\s+(?:you\s+)?(?:all\s+)?(?:done|set|sorted)\b", re.I), "that's the base"),
     # Pass 15.1 — "That's your outfit" / "that's your fit" is the same premature-close
     # claim, routed here (NOT scrub_phrase_tics) because the cut is accessory-gated:

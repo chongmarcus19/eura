@@ -791,3 +791,51 @@ def test_pass22_opinion_hold_suppressed_on_first_turn():
     # No prior Eura turn at all → gate closed even on a pushback.
     p = _prompt22(last_eura="", transcript="nah, sneakers", prior_user="")
     assert "OPINION HOLD:" not in p
+
+
+# --------------------------------------------------------------------------- #
+# Pass 26.1 — "you're there" joins the premature-closure SWAP family            #
+# --------------------------------------------------------------------------- #
+def test_closure_defuses_youre_there():
+    # Same premature-closer family as done/set/good; swaps to "that's the base".
+    assert "that's the base" in defuse_premature_closure("Gold hoops and you're there.", []).lower()
+    # capitalized when it opens a new sentence after a period
+    assert "boots. That's the base" in defuse_premature_closure("Top, bottom, boots. You're there.", [])
+
+
+def test_closure_youre_there_left_alone_when_accessory_present():
+    # Gated like the rest of the family: an accessory already on the table → no swap.
+    out = defuse_premature_closure("Throw the watch on, you're there.", [])
+    assert out == "Throw the watch on, you're there."
+
+
+# --------------------------------------------------------------------------- #
+# Pass 26.4 — below 45°F folds warmth accessories into the 16.1 opening injection #
+# --------------------------------------------------------------------------- #
+_DEEP_COLD_MARKER = "scarf, gloves, or beanie"  # unique to the deep_cold tier text
+
+
+def test_16_1_deep_cold_adds_warmth_accessories_below_45():
+    p = _wprompt(weather="40°F")
+    assert _WEATHER_SENTINEL in p
+    assert "heavier layer" in p and "not optional" in p  # cold-layer guarantee retained
+    assert _DEEP_COLD_MARKER in p  # deep_cold warmth accessories folded in
+
+
+def test_16_1_deep_cold_boundary_at_45():
+    # 44 → deep_cold (warmth accessories); exactly 45 → cold (none). Pins the off-by-one,
+    # and confirms the 45-49°F COLD band is unchanged.
+    assert _DEEP_COLD_MARKER in _wprompt(weather="44°F")
+    assert _DEEP_COLD_MARKER not in _wprompt(weather="45°F")
+    assert "heavier layer" in _wprompt(weather="45°F")  # still the cold tier, just no accessories
+
+
+# --------------------------------------------------------------------------- #
+# Pass 26.5 — MISSING-ITEM BRIDGE (STRICT) renders inside the assembled prompt   #
+# --------------------------------------------------------------------------- #
+def test_missing_item_bridge_strict_renders_in_prompt():
+    # Guards against section-key drift: the directive lives in the styling_knowledge
+    # _PROMPT_SECTIONS value and MUST appear in the prompt the model actually receives.
+    p = ep.get_system_prompt("fashion_question", modality="voice", coaching_context=_ctx_16_1(weather="58°F"))
+    assert "MISSING-ITEM BRIDGE (STRICT)" in p
+    assert "include ALL THREE parts in ONE response" in p
