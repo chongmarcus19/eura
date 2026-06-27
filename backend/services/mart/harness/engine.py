@@ -432,6 +432,7 @@ def run_spec_through_engine(
     search_fn: SearchFn,
     *,
     counters: dict[str, Any] | None = None,
+    allow_requery: bool = True,
 ) -> list[Product]:
     """Run one spec through one engine config; return normalized Products.
 
@@ -439,6 +440,12 @@ def run_spec_through_engine(
     `counters` (optional) accumulates engine-call counts for the cache-rate
     measurement the commerce plan wants before building SerpAPI caching, plus the
     brand_gate selection trace.
+
+    `allow_requery` (default True = today's behavior) gates the open-web requery
+    fallbacks (empty-gate + brand-match-floor), each of which fires a SECOND
+    sequential SerpAPI call. The conversational shop path passes False to stay inside
+    its latency budget (zero results handled conversationally); the feed/eval/frozen-
+    fixture paths keep the default so they stay byte-identical.
     """
     cfg = resolve_config(config)
     _guard_unimplemented(cfg)
@@ -502,7 +509,7 @@ def run_spec_through_engine(
     # ONLY on an empty gated result, so it can only ADD results and leaves any non-empty
     # result (incl. the locked frozen fixtures, where an empty call simply misses) byte-
     # identical. The brand_match config has its own attribution-driven requery -> skip.
-    if brands and not cfg.brand_match and not products:
+    if brands and not cfg.brand_match and not products and allow_requery:
         q_fb = _gender_query(spec.query, gender)
         raw2 = search_fn(q_fb, None, cfg.max_results, 0, max_price=cap) or []
         if counters is not None:
@@ -526,7 +533,7 @@ def run_spec_through_engine(
                 "total": len(products),
                 "floor_fallback": floored,
             }
-        if floored:
+        if floored and allow_requery:
             q_bm = _gender_query(spec.query, gender)
             raw2 = search_fn(q_bm, None, cfg.max_results, 0, max_price=cap) or []
             if counters is not None:
@@ -572,12 +579,17 @@ def run_spec_through_engine(
     return products
 
 
-def default_search_fn() -> SearchFn:
+def default_search_fn(timeout: float | None = None, max_retries: int | None = None) -> SearchFn:
     """The real engine: SearchService.search_products. Imported lazily so the
-    harness core stays import-clean (and unit tests need no SerpAPI)."""
+    harness core stays import-clean (and unit tests need no SerpAPI).
+
+    `timeout`/`max_retries` default to None -> SearchService's own 15s/2 (the feed +
+    fixture-recorder budget). The conversational shop path passes a shorter voice-scoped
+    budget so a slow SerpAPI call fails fast instead of blowing the spoken-response cap.
+    """
     from services.mart.search_service import SearchService
 
-    service = SearchService()
+    service = SearchService(timeout=timeout, max_retries=max_retries)
 
     def _search(
         query: str, brands: list[str] | None, max_results: int, start: int, max_price: float | None = None

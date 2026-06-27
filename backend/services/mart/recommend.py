@@ -19,9 +19,35 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from services.mart.garment_vocab import detected_color, first_garment_noun
+
 # The shipping config — the string the feed/preview paths also lock to (see
 # harness/engine.py ENGINE_CONFIGS). brand gate + constraint filter + fit rules.
 _SHIP_CONFIG = "brand_gate_filtered"
+
+# Major multi-brand retailers — used only as a dedup tie-break (prefer a trusted
+# retailer over a marketplace listing of the same product). Not exhaustive; a miss
+# just falls through to the lowest-price tie-break.
+_MAJOR_RETAILERS: tuple[str, ...] = (
+    "nordstrom",
+    "ssense",
+    "end.",
+    "endclothing",
+    "mr porter",
+    "mrporter",
+    "mytheresa",
+    "matchesfashion",
+    "zappos",
+    "huckberry",
+    "backcountry",
+    "rei",
+    "todd snyder",
+    "j.crew",
+    "jcrew",
+    "uniqlo",
+    "everlane",
+    "bloomingdale",
+)
 
 # Lazily-built real search function (SerpAPI-backed SearchService). Cached so a
 # coaching turn doesn't reconstruct the service every call.
@@ -32,8 +58,12 @@ def _get_search_fn() -> Any:
     global _search_fn
     if _search_fn is None:
         from services.mart.harness.engine import default_search_fn
+        from utils.config import EURA_SHOP_SERPAPI_MAX_RETRIES, EURA_SHOP_SERPAPI_TIMEOUT
 
-        _search_fn = default_search_fn()
+        # Voice-scoped budget: fail fast (5s/1 by default) so a slow SerpAPI call
+        # can't blow the spoken-response cap. The feed/fixture paths build their own
+        # SearchService at the global 15s/2 default — untouched.
+        _search_fn = default_search_fn(timeout=EURA_SHOP_SERPAPI_TIMEOUT, max_retries=EURA_SHOP_SERPAPI_MAX_RETRIES)
     return _search_fn
 
 
@@ -53,6 +83,69 @@ def _card(p: Any) -> dict[str, Any]:
         "category": getattr(p, "category", "") or "",
         "immersive_token": getattr(p, "immersive_token", "") or "",
     }
+
+
+def _resolve_brand(p: Any) -> str:
+    """Replace the retailer-as-brand with the real brand.
+
+    (a) brand-graph match on the title -> canonical full_name; (b) else the raw source
+    (retailer) — at least a real entity name. The title-prefix heuristic was dropped
+    (board #19): it produced garbage on non-graph brands ("The Journeyman", "Heavyweight
+    Cotton") that's worse than the source. Revisit later with NER / a larger vocab.
+    """
+    title = (getattr(p, "title", "") or "").strip()
+    if title:
+        try:
+            from services.fashion.brand_graph import get_brand_graph
+
+            hits = get_brand_graph().detect_brands_in_text(title, max_brands=1)
+            if hits:
+                name = str(hits[0].get("full_name") or hits[0].get("brand") or "").strip()
+                if name:
+                    return name
+        except Exception:
+            pass  # brand graph is best-effort enrichment, never fatal
+    return (getattr(p, "source", "") or "").strip()
+
+
+def _is_major(p: Any) -> bool:
+    blob = f"{getattr(p, 'source', '') or ''} {getattr(p, 'domain', '') or ''}".lower()
+    return any(r in blob for r in _MAJOR_RETAILERS)
+
+
+def _pick_winner(a: Any, b: Any) -> Any:
+    """Dedup tie-break: a trusted major retailer beats a marketplace; else lower price."""
+    a_major, b_major = _is_major(a), _is_major(b)
+    if a_major != b_major:
+        return a if a_major else b
+    pa = a.price_amount if a.price_amount is not None else float("inf")
+    pb = b.price_amount if b.price_amount is not None else float("inf")
+    return a if pa <= pb else b
+
+
+def _dedup(products: list[Any]) -> list[Any]:
+    """Collapse the same product surfaced by multiple retailers.
+
+    Groups by (resolved_brand, detected_color, first_garment_noun) — looser than full-
+    title matching (which is too brittle across retailer title formats), but color keeps
+    distinct colorways apart. Two same-color/same-category models of one brand may merge;
+    over-dedup beats showing the same boot 3x. First-seen order is preserved.
+    """
+    winners: dict[tuple[str, str, str], int] = {}
+    result: list[Any] = []
+    for p in products:
+        title = getattr(p, "title", "") or ""
+        key = (str(getattr(p, "brand", "") or "").lower(), detected_color(title), first_garment_noun(title))
+        if not any(key):  # no signal to group on — keep as-is
+            result.append(p)
+            continue
+        if key in winners:
+            idx = winners[key]
+            result[idx] = _pick_winner(result[idx], p)
+        else:
+            winners[key] = len(result)
+            result.append(p)
+    return result
 
 
 async def recommend_products(
@@ -109,7 +202,24 @@ async def recommend_products(
         category=category,
     )
 
-    products = await asyncio.to_thread(run_spec_through_engine, spec, _SHIP_CONFIG, _get_search_fn())
+    # v1: skip the open-web requery fallback on the voice path (a 2nd sequential
+    # SerpAPI call); gated by EURA_SHOP_REQUERY_ENABLED (default OFF). The engine
+    # default stays True, so feed/eval/frozen fixtures are unaffected.
+    from utils.config import EURA_SHOP_REQUERY_ENABLED
+
+    products = await asyncio.to_thread(
+        run_spec_through_engine,
+        spec,
+        _SHIP_CONFIG,
+        _get_search_fn(),
+        allow_requery=EURA_SHOP_REQUERY_ENABLED,
+    )
+    # Problem 2/3: fix retailer-as-brand, then collapse cross-retailer duplicates —
+    # BOTH before the top_n slice so we don't slice a list full of dups. Product is a
+    # non-frozen dataclass, so brand is enriched in place.
+    for p in products:
+        p.brand = _resolve_brand(p)
+    products = _dedup(products)
     cards = [_card(p) for p in products[: max(1, top_n)]]
     # Items carry the spec category for the footwear thumbnail heuristic.
     for c in cards:

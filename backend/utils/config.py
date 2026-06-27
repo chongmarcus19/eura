@@ -209,3 +209,44 @@ EURA_SHOP_ENABLED = os.getenv("EURA_SHOP_ENABLED", "").strip().lower() in (
     "yes",
     "on",
 )
+
+# Voice-path SerpAPI budget for the conversational shop (NOT the global SERPAPI_*
+# defaults, which stay at 15s/2 for the off-voice Mart REST feed + fixture recorder).
+# The voice path fails fast: a shop turn must stay inside the 2-5s spoken-response
+# budget, so it trades the feed's slow-but-complete posture for a tight cap. Read by
+# services/mart/recommend.py and threaded into a voice-scoped SearchService.
+EURA_SHOP_SERPAPI_TIMEOUT = float(os.getenv("EURA_SHOP_SERPAPI_TIMEOUT", "5"))
+EURA_SHOP_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_SHOP_SERPAPI_MAX_RETRIES", "1"))
+
+# EURA_SHOP_REQUERY_ENABLED gates the engine's open-web requery fallback (empty-gate
+# + brand-match-floor) on the VOICE path only. DEFAULT OFF for v1: a second sequential
+# SerpAPI call blows the latency budget, and zero results is handled conversationally.
+# The engine default stays allow_requery=True so the feed/eval/frozen-fixture paths are
+# untouched; only recommend.py opts out via this flag.
+EURA_SHOP_REQUERY_ENABLED = os.getenv("EURA_SHOP_REQUERY_ENABLED", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+# EURA_SHOP_ASYNC decouples shop_for_item from the voice turn (board #20): Phase 1
+# returns a fast canned "give me a sec" bridge and fires the SerpAPI search as a
+# background task; Phase 2 narrates the products on a later, narration-compatible turn.
+# DEFAULT ON. OFF = the synchronous handler (the voice turn blocks on SerpAPI) — instant
+# rollback. Call-time read so the build-loop MCP can monkeypatch it per run.
+EURA_SHOP_ASYNC = os.getenv("EURA_SHOP_ASYNC", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+# Background shop results older than this (seconds) are dropped rather than narrated —
+# prices/listings go stale. Read in MiraController._narrate_pending_shop.
+EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))
+
+# Hard ceiling on the background shop search itself, so the fire-and-forget task can
+# NEVER hang unbounded (defense in depth over the SerpAPI per-request timeout). Read in
+# MiraController._fire_shop_search.
+EURA_SHOP_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_SEARCH_TIMEOUT", "25"))

@@ -7,12 +7,14 @@ import base64
 import logging
 import random
 import re
+import time
 
 from controller.intent_classifier import classify_chat_type
 from controller.response_formatter import (
     format_general_chat_response,
 )
 from methods.retrieval import get_closet_items
+from services.mart.garment_vocab import has_garment_noun
 
 logger = logging.getLogger(__name__)
 
@@ -22,8 +24,8 @@ logger = logging.getLogger(__name__)
 # engine gendered-prepends + query-shapes from here, so keep it to the item.
 _SHOP_LEAD_INS = re.compile(
     r"^(?:can you |could you |please |hey )?"
-    r"(?:find|get|show|recommend|suggest|look for|search for|help me find|"
-    r"i need|i want|i'?m looking for|where can i (?:get|buy|find)|point me to)"
+    r"(?:find|get|show|recommend|suggest|look for|search for|shop for|buy|purchase|cop|pick up|"
+    r"help me find|i need|i want|i'?m looking for|where can i (?:get|buy|find)|point me to)"
     r"\b(?:\s+me)?(?:\s+a|\s+an|\s+some|\s+the)?\s*",
     re.IGNORECASE,
 )
@@ -35,6 +37,19 @@ _SHOP_BUDGET = re.compile(
 )
 # Bare price ("$200", "200 dollars") — fallback when there's no "under/around" cue.
 _SHOP_PRICE_PLAIN = re.compile(r"\$\s*(\d[\d,]*)|\b(\d[\d,]*)\s*(?:dollars?|bucks?|usd)\b", re.IGNORECASE)
+# Garment-phrase word cap. _gender_query prepends "mens"/"womens" downstream, so the
+# effective user-word budget is this minus one. Tunable — raise if real queries clip
+# legit stacked modifiers ("dark olive heavyweight cotton twill chore jacket").
+_SHOP_QUERY_MAX_WORDS = 8
+
+# Canned bridge lines for the async shop path (board #20). A deterministic string, NOT
+# an LLM call: keeps Phase 1 at zero hot-path latency and side-steps the (FSM-gated) A6
+# commerce ban entirely. Rotated by conversation length so repeats don't sound robotic.
+_SHOP_BRIDGE_LINES = (
+    "Let me pull a few options — one sec.",
+    "On it — give me a moment to look.",
+    "Hunting a couple down now, hang tight.",
+)
 
 
 def _parse_shop_budget(text: str) -> float | None:
@@ -54,13 +69,40 @@ def _parse_shop_budget(text: str) -> float | None:
 
 
 def _clean_shop_query(text: str) -> str:
-    """Reduce the utterance to the garment phrase: strip the budget clause and the
-    lead-in verb so the search is 'navy field jacket', not the whole sentence."""
-    q = _SHOP_BUDGET.sub("", text)
-    q = _SHOP_PRICE_PLAIN.sub("", q)
-    q = _SHOP_LEAD_INS.sub("", q.strip())
-    q = re.sub(r"\b(for me|please|thanks|thank you)\b", "", q, flags=re.IGNORECASE)
-    return re.sub(r"\s+", " ", q).strip(" .,!?")
+    """Reduce the utterance to the garment phrase: strip budget/lead-in/filler, clip
+    the trailing conversational elaboration, and cap the length.
+
+    "find me a heavyweight overshirt, something I can wear as a light layer over a tee"
+    -> "heavyweight overshirt". Modifiers (color/material/weight) precede the noun, so
+    the clipped head keeps them.
+
+    Fallback ladder — never return empty or noun-less garbage (which would become a
+    bare "mens" query downstream): clip only when a garment noun survives in the head;
+    otherwise keep the stripped-but-unclipped text; if even that is empty, return the
+    original utterance. The handler's empty-query deflect is the final backstop.
+    """
+    # Lowercase first so lead-in stripping is consistent and the SerpAPI query is clean
+    # ("Shop for a Heavyweight Overshirt" -> "heavyweight overshirt"); Google Shopping is
+    # case-insensitive, and brand detection runs on result titles, not on the query.
+    stripped = _SHOP_BUDGET.sub("", text.lower())
+    stripped = _SHOP_PRICE_PLAIN.sub("", stripped)
+    stripped = _SHOP_LEAD_INS.sub("", stripped.strip())
+    stripped = re.sub(r"\b(for me|for myself|please|thanks|thank you)\b", "", stripped, flags=re.IGNORECASE)
+    stripped = re.sub(r"\s+", " ", stripped).strip(" .,!?")
+
+    # Clip to the first clause IFF a garment noun survives there (drops "..., something
+    # I can wear over a tee"). No noun in the head -> keep the full stripped string.
+    head = re.split(r"[,;.!?]", stripped, maxsplit=1)[0].strip()
+    candidate = head if (head and has_garment_noun(head)) else stripped
+
+    words = candidate.split()
+    if len(words) > _SHOP_QUERY_MAX_WORDS:
+        candidate = " ".join(words[:_SHOP_QUERY_MAX_WORDS])
+
+    # Fallback: a noun-less but contentful utterance ("something nice") still searches;
+    # a pure lead-in ("find me") strips to "" and the handler's empty-query deflect
+    # fires BEFORE any search — so empty is safe and never becomes a bare "mens" query.
+    return candidate or stripped
 
 
 class ChatHandlersMixin:
@@ -894,7 +936,7 @@ Hard-to-pair items: {orphan_desc}.
         CLM streams `response` — Eura's narration IS spoken — and ignores `data` (no card
         surface yet). The eura_mcp harness reads `data.products` to render on demand.
         """
-        from utils.config import EURA_SHOP_ENABLED  # call-time read (build-loop monkeypatchable)
+        from utils.config import EURA_SHOP_ASYNC, EURA_SHOP_ENABLED  # call-time read (build-loop monkeypatchable)
 
         if not EURA_SHOP_ENABLED:
             # Flag off: no live search, no product narration. Deflect cleanly — stay in
@@ -907,13 +949,10 @@ Hard-to-pair items: {orphan_desc}.
                 "data": None,
             }
 
-        from controller.eura_persona import get_system_prompt
-        from services.mart.recommend import recommend_products
-
-        # Query: prefer a classifier-extracted item, else reduce the utterance.
-        query = str((params or {}).get("item") or (params or {}).get("query") or "").strip()
-        if not query:
-            query = _clean_shop_query(user_input)
+        # Query: prefer a classifier-extracted item, else the utterance — but clean
+        # BOTH (the gpt-4o-mini `item` is often the whole elaboration, not the phrase).
+        raw_query = str((params or {}).get("item") or (params or {}).get("query") or "").strip()
+        query = _clean_shop_query(raw_query or user_input)
         if not query:
             return {
                 "response": "What are you hunting for? Name the piece and I'll pull some options.",
@@ -932,13 +971,35 @@ Hard-to-pair items: {orphan_desc}.
         except Exception as e:
             logger.warning(f"shop_for_item: taste_identity load failed (non-critical): {e}")
 
+        if EURA_SHOP_ASYNC:
+            # Phase 1 (board #20): fire the search in the background and return a fast
+            # canned bridge immediately. Products narrate on a later, narration-compatible
+            # turn via MiraController._narrate_pending_shop (or the eura_mcp option-a await).
+            self._fire_shop_search(query, budget_max, taste_identity)
+            idx = len(getattr(self.state, "conversation_history", []) or []) % len(_SHOP_BRIDGE_LINES)
+            return {"response": _SHOP_BRIDGE_LINES[idx], "data": {"shop_pending": True, "query": query}}
+
+        # Synchronous path (EURA_SHOP_ASYNC=0): block on the search and narrate now.
+        from services.mart.recommend import recommend_products
+
         try:
+            _t0 = time.monotonic()
             products = await recommend_products(
                 query,
                 taste_identity=taste_identity,
                 gender="men",
                 budget_max=budget_max,
                 top_n=5,
+                # Voice path: skip retailer-link/thumbnail resolution (only the card
+                # surface needs it, not built yet). Narration uses brand/title/price.
+                # Re-add as async/fire-and-forget when the sidecar card surface lands.
+                resolve_links=False,
+            )
+            logger.info(
+                "shop_for_item: recommend_products %dms, %d results for %r",
+                round((time.monotonic() - _t0) * 1000),
+                len(products),
+                query,
             )
         except Exception as e:
             logger.error(f"shop_for_item search failed for {query!r}: {e}")
@@ -954,6 +1015,15 @@ Hard-to-pair items: {orphan_desc}.
                 ),
                 "data": None,
             }
+
+        return await self._narrate_shop_products(query, budget_max, products, user_input)
+
+    async def _narrate_shop_products(
+        self, query: str, budget_max: float | None, products: list, user_input: str
+    ) -> dict:
+        """Narrate 2-3 found products in Eura's voice. Shared by the synchronous shop
+        path and the async Phase-2 narration (board #20)."""
+        from controller.eura_persona import get_system_prompt
 
         # Compact summary for narration — brand + short title + price, no URLs.
         lines = []

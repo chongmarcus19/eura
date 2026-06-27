@@ -46,6 +46,9 @@ class ControllerPool:
         """
         keys = [k for k in self._pool if k[0] == user_id]
         for k in keys:
+            drop = getattr(self._pool[k], "_drop_pending_shop", None)
+            if callable(drop):
+                drop()  # board #20 — cancel an in-flight background shop search before evicting
             del self._pool[k]
         return len(keys)
 
