@@ -245,3 +245,8 @@ EURA_SHOP_ASYNC = os.getenv("EURA_SHOP_ASYNC", "on").strip().lower() in (
 # Background shop results older than this (seconds) are dropped rather than narrated —
 # prices/listings go stale. Read in MiraController._narrate_pending_shop.
 EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))
+
+# Hard ceiling on the background shop search itself, so the fire-and-forget task can
+# NEVER hang unbounded (defense in depth over the SerpAPI per-request timeout). Read in
+# MiraController._fire_shop_search.
+EURA_SHOP_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_SEARCH_TIMEOUT", "25"))

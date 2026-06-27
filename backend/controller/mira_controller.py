@@ -1383,6 +1383,7 @@ class MiraController(
         turn can narrate the results without the voice turn blocking on SerpAPI. Latest
         request wins: a prior in-flight search is cancelled and replaced."""
         from services.mart.recommend import recommend_products
+        from utils.config import EURA_SHOP_SEARCH_TIMEOUT
 
         self._drop_pending_shop()  # cancel/replace any prior in-flight search
 
@@ -1398,21 +1399,28 @@ class MiraController(
         }
 
         async def _run() -> list:
-            return await recommend_products(
-                query,
-                taste_identity=taste_identity,
-                gender="men",
-                budget_max=budget_max,
-                top_n=5,
-                resolve_links=False,
+            # Hard ceiling so the background task can never hang unbounded, regardless of
+            # SerpAPI / executor behavior. wait_for cancels the inner coroutine on timeout.
+            return await asyncio.wait_for(
+                recommend_products(
+                    query,
+                    taste_identity=taste_identity,
+                    gender="men",
+                    budget_max=budget_max,
+                    top_n=5,
+                    resolve_links=False,
+                ),
+                timeout=EURA_SHOP_SEARCH_TIMEOUT,
             )
 
         task = asyncio.create_task(_run())
         pending["task"] = task
         self._pending_shop = pending
+        logger.info("shop_async: fired background search for %r (task scheduled)", query)
 
         def _done(t: "asyncio.Task") -> None:
             # Stash results (or mark error) so a later turn reads them without awaiting.
+            logger.info("shop_async: done-callback fired for %r (cancelled=%s)", query, t.cancelled())
             if pending is not self._pending_shop:
                 return  # superseded by a newer search — ignore
             try:
@@ -1437,16 +1445,38 @@ class MiraController(
         pending = self._pending_shop
         self._pending_shop = None
         if not pending:
+            logger.info("shop_async: await_pending_shop — no pending search")
             return []
-        if pending.get("products") is not None:
+        ready = pending.get("products") is not None
+        logger.info("shop_async: await_pending_shop entered (products_ready=%s)", ready)
+        if ready:
             return [] if pending.get("error") else pending["products"]
         task = pending.get("task")
         if task is None:
             return []
         try:
-            return (await asyncio.wait_for(task, timeout=timeout)) or []
-        except Exception:
+            products = (await asyncio.wait_for(task, timeout=timeout)) or []
+            logger.info("shop_async: await_pending_shop awaited -> %d products", len(products))
+            return products
+        except Exception as e:
+            logger.warning("shop_async: await_pending_shop failed/timed out: %r", e)
             return []
+
+    async def resolve_pending_shop_for_harness(self, user_input: str, timeout: float = 20.0) -> dict:
+        """Harness immediate-mode (board #20/#23): await the background search AND narrate
+        the products, so the harness `response` is the product narration (not the canned
+        bridge) — keeping the pre-async grading contract. Consumes the pending slot.
+        Returns {"products": [...], "response": narration|None}."""
+        pending = self._pending_shop
+        if not pending:
+            return {"products": [], "response": None}
+        query = pending.get("query", "")
+        budget_max = pending.get("budget_max")
+        products = await self.await_pending_shop(timeout=timeout)  # consumes the slot
+        if not products:
+            return {"products": [], "response": None}
+        narrated = await self._narrate_shop_products(query, budget_max, products, user_input)
+        return {"products": products, "response": narrated.get("response")}
 
     def _drop_pending_shop(self) -> None:
         """Cancel an in-flight background shop search (reset / eviction / session end).

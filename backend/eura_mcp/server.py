@@ -373,15 +373,18 @@ async def send_message(
                 result = await controller.process_user_request(text, return_full_result=True)
             knowledge_fired = cap.fired
         latency_ms = round((time.monotonic() - t0) * 1000)
-        # Board #20 — async shop. With EURA_SHOP_ASYNC on, a shop turn returns a fast
-        # bridge with data.shop_pending; the search runs in the background. In "immediate"
-        # mode (default) await it HERE — AFTER latency_ms is recorded, so the number
-        # reflects only the fast voice turn — and fold the products into result.data so
-        # grading sees them this call. "deferred" leaves them for the next-turn Phase-2
-        # narration, exercising the real two-turn production UX.
+        # Board #20/#23 — async shop. With EURA_SHOP_ASYNC on, a shop turn returns a fast
+        # canned bridge with data.shop_pending; the search runs in the background. In
+        # "immediate" mode (default) resolve it HERE — AFTER latency_ms is recorded, so the
+        # number reflects only the fast voice turn — awaiting the search AND narrating the
+        # products so `response` is the product narration (not the bridge), keeping the
+        # pre-async grading contract. "deferred" leaves both for the next-turn Phase-2 path.
         _res_data = result.get("data") if isinstance(result, dict) else None
         if shop_async != "deferred" and isinstance(_res_data, dict) and _res_data.get("shop_pending"):
-            _res_data["products"] = await controller.await_pending_shop(timeout=20.0)
+            _resolved = await controller.resolve_pending_shop_for_harness(text, timeout=20.0)
+            _res_data["products"] = _resolved.get("products") or []
+            if _resolved.get("response") and isinstance(result, dict):
+                result["response"] = _resolved["response"]  # narration replaces the bridge for grading
         if _cam_sim:
             from eura_mcp import camera_sim
 

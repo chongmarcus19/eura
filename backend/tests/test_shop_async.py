@@ -139,6 +139,34 @@ async def test_narrate_renders_products_when_ready(monkeypatch):
     assert c._pending_shop is None
 
 
+async def test_resolve_for_harness_awaits_and_narrates(monkeypatch):
+    # Immediate-mode (board #23): await the background search AND narrate, so the harness
+    # response is the product narration, not the bridge.
+    monkeypatch.setattr(
+        rec_mod, "recommend_products", _fake_reco([{"brand": "Uniqlo", "title": "Overshirt", "price": "$60"}])
+    )
+    c = _bare_controller()
+
+    async def _narrate_stub(query, budget_max, products, user_input):
+        return {"response": f"{products[0]['brand']} is the move.", "data": {"products": products, "query": query}}
+
+    c._narrate_shop_products = _narrate_stub
+    c._fire_shop_search("overshirt", None, "")
+    resolved = await c.resolve_pending_shop_for_harness("overshirt", timeout=5)
+    assert resolved["products"][0]["brand"] == "Uniqlo"
+    assert resolved["response"] == "Uniqlo is the move."
+    assert c._pending_shop is None  # consumed
+
+
+async def test_resolve_for_harness_empty_returns_no_response(monkeypatch):
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([]))  # zero results
+    c = _bare_controller()
+    c._fire_shop_search("nothing", None, "")
+    resolved = await c.resolve_pending_shop_for_harness("nothing", timeout=5)
+    assert resolved["products"] == []
+    assert resolved["response"] is None  # no narration → harness keeps the bridge
+
+
 # --- Phase 1 handler bridge ----------------------------------------------------------
 
 
