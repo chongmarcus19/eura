@@ -14,6 +14,7 @@ from controller.response_formatter import (
     format_general_chat_response,
 )
 from methods.retrieval import get_closet_items
+from services.mart.garment_vocab import has_garment_noun
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,10 @@ _SHOP_BUDGET = re.compile(
 )
 # Bare price ("$200", "200 dollars") — fallback when there's no "under/around" cue.
 _SHOP_PRICE_PLAIN = re.compile(r"\$\s*(\d[\d,]*)|\b(\d[\d,]*)\s*(?:dollars?|bucks?|usd)\b", re.IGNORECASE)
+# Garment-phrase word cap. _gender_query prepends "mens"/"womens" downstream, so the
+# effective user-word budget is this minus one. Tunable — raise if real queries clip
+# legit stacked modifiers ("dark olive heavyweight cotton twill chore jacket").
+_SHOP_QUERY_MAX_WORDS = 8
 
 
 def _parse_shop_budget(text: str) -> float | None:
@@ -55,13 +60,37 @@ def _parse_shop_budget(text: str) -> float | None:
 
 
 def _clean_shop_query(text: str) -> str:
-    """Reduce the utterance to the garment phrase: strip the budget clause and the
-    lead-in verb so the search is 'navy field jacket', not the whole sentence."""
-    q = _SHOP_BUDGET.sub("", text)
-    q = _SHOP_PRICE_PLAIN.sub("", q)
-    q = _SHOP_LEAD_INS.sub("", q.strip())
-    q = re.sub(r"\b(for me|please|thanks|thank you)\b", "", q, flags=re.IGNORECASE)
-    return re.sub(r"\s+", " ", q).strip(" .,!?")
+    """Reduce the utterance to the garment phrase: strip budget/lead-in/filler, clip
+    the trailing conversational elaboration, and cap the length.
+
+    "find me a heavyweight overshirt, something I can wear as a light layer over a tee"
+    -> "heavyweight overshirt". Modifiers (color/material/weight) precede the noun, so
+    the clipped head keeps them.
+
+    Fallback ladder — never return empty or noun-less garbage (which would become a
+    bare "mens" query downstream): clip only when a garment noun survives in the head;
+    otherwise keep the stripped-but-unclipped text; if even that is empty, return the
+    original utterance. The handler's empty-query deflect is the final backstop.
+    """
+    stripped = _SHOP_BUDGET.sub("", text)
+    stripped = _SHOP_PRICE_PLAIN.sub("", stripped)
+    stripped = _SHOP_LEAD_INS.sub("", stripped.strip())
+    stripped = re.sub(r"\b(for me|please|thanks|thank you)\b", "", stripped, flags=re.IGNORECASE)
+    stripped = re.sub(r"\s+", " ", stripped).strip(" .,!?")
+
+    # Clip to the first clause IFF a garment noun survives there (drops "..., something
+    # I can wear over a tee"). No noun in the head -> keep the full stripped string.
+    head = re.split(r"[,;.!?]", stripped, maxsplit=1)[0].strip()
+    candidate = head if (head and has_garment_noun(head)) else stripped
+
+    words = candidate.split()
+    if len(words) > _SHOP_QUERY_MAX_WORDS:
+        candidate = " ".join(words[:_SHOP_QUERY_MAX_WORDS])
+
+    # Fallback: a noun-less but contentful utterance ("something nice") still searches;
+    # a pure lead-in ("find me") strips to "" and the handler's empty-query deflect
+    # fires BEFORE any search — so empty is safe and never becomes a bare "mens" query.
+    return candidate or stripped
 
 
 class ChatHandlersMixin:
@@ -911,10 +940,10 @@ Hard-to-pair items: {orphan_desc}.
         from controller.eura_persona import get_system_prompt
         from services.mart.recommend import recommend_products
 
-        # Query: prefer a classifier-extracted item, else reduce the utterance.
-        query = str((params or {}).get("item") or (params or {}).get("query") or "").strip()
-        if not query:
-            query = _clean_shop_query(user_input)
+        # Query: prefer a classifier-extracted item, else the utterance — but clean
+        # BOTH (the gpt-4o-mini `item` is often the whole elaboration, not the phrase).
+        raw_query = str((params or {}).get("item") or (params or {}).get("query") or "").strip()
+        query = _clean_shop_query(raw_query or user_input)
         if not query:
             return {
                 "response": "What are you hunting for? Name the piece and I'll pull some options.",

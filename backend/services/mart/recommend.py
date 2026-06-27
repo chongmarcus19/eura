@@ -17,11 +17,41 @@ module is the clean seam between coaching and that engine; the simulation
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
+
+from services.mart.garment_vocab import GARMENT_NOUNS, detected_color, first_garment_noun
 
 # The shipping config — the string the feed/preview paths also lock to (see
 # harness/engine.py ENGINE_CONFIGS). brand gate + constraint filter + fit rules.
 _SHIP_CONFIG = "brand_gate_filtered"
+
+# Major multi-brand retailers — used only as a dedup tie-break (prefer a trusted
+# retailer over a marketplace listing of the same product). Not exhaustive; a miss
+# just falls through to the lowest-price tie-break.
+_MAJOR_RETAILERS: tuple[str, ...] = (
+    "nordstrom",
+    "ssense",
+    "end.",
+    "endclothing",
+    "mr porter",
+    "mrporter",
+    "mytheresa",
+    "matchesfashion",
+    "zappos",
+    "huckberry",
+    "backcountry",
+    "rei",
+    "todd snyder",
+    "j.crew",
+    "jcrew",
+    "uniqlo",
+    "everlane",
+    "bloomingdale",
+)
+
+# Title tokens that mark the end of a leading brand phrase (gender/section words).
+_PRODUCT_BOUNDARY = re.compile(r"^(?:men'?s|women'?s|mens|womens|unisex|kids?)$", re.IGNORECASE)
 
 # Lazily-built real search function (SerpAPI-backed SearchService). Cached so a
 # coaching turn doesn't reconstruct the service every call.
@@ -57,6 +87,87 @@ def _card(p: Any) -> dict[str, Any]:
         "category": getattr(p, "category", "") or "",
         "immersive_token": getattr(p, "immersive_token", "") or "",
     }
+
+
+def _brand_prefix(title: str) -> str:
+    """Last-resort brand guess: the 1-2 leading title tokens before a gender/section
+    word or a garment noun. "Timberland Men's Premium 6 Boot" -> "Timberland"."""
+    out: list[str] = []
+    for tok in title.split():
+        low = tok.lower().strip(".,'\"")
+        if _PRODUCT_BOUNDARY.match(low):
+            break
+        base = low[:-1] if low.endswith("s") else low
+        if low in GARMENT_NOUNS or base in GARMENT_NOUNS:
+            break
+        out.append(tok)
+        if len(out) >= 2:
+            break
+    return " ".join(out).strip(" -|").strip()
+
+
+def _resolve_brand(p: Any) -> str:
+    """Replace the retailer-as-brand with the real brand.
+
+    (a) brand-graph match on the title -> canonical full_name; (b) else a leading-token
+    prefix heuristic; (c) else the raw source (retailer) as a last resort.
+    """
+    title = (getattr(p, "title", "") or "").strip()
+    if title:
+        try:
+            from services.fashion.brand_graph import get_brand_graph
+
+            hits = get_brand_graph().detect_brands_in_text(title, max_brands=1)
+            if hits:
+                name = str(hits[0].get("full_name") or hits[0].get("brand") or "").strip()
+                if name:
+                    return name
+        except Exception:
+            pass  # brand graph is best-effort enrichment, never fatal
+        prefix = _brand_prefix(title)
+        if prefix:
+            return prefix
+    return (getattr(p, "source", "") or "").strip()
+
+
+def _is_major(p: Any) -> bool:
+    blob = f"{getattr(p, 'source', '') or ''} {getattr(p, 'domain', '') or ''}".lower()
+    return any(r in blob for r in _MAJOR_RETAILERS)
+
+
+def _pick_winner(a: Any, b: Any) -> Any:
+    """Dedup tie-break: a trusted major retailer beats a marketplace; else lower price."""
+    a_major, b_major = _is_major(a), _is_major(b)
+    if a_major != b_major:
+        return a if a_major else b
+    pa = a.price_amount if a.price_amount is not None else float("inf")
+    pb = b.price_amount if b.price_amount is not None else float("inf")
+    return a if pa <= pb else b
+
+
+def _dedup(products: list[Any]) -> list[Any]:
+    """Collapse the same product surfaced by multiple retailers.
+
+    Groups by (resolved_brand, detected_color, first_garment_noun) — looser than full-
+    title matching (which is too brittle across retailer title formats), but color keeps
+    distinct colorways apart. Two same-color/same-category models of one brand may merge;
+    over-dedup beats showing the same boot 3x. First-seen order is preserved.
+    """
+    winners: dict[tuple[str, str, str], int] = {}
+    result: list[Any] = []
+    for p in products:
+        title = getattr(p, "title", "") or ""
+        key = (str(getattr(p, "brand", "") or "").lower(), detected_color(title), first_garment_noun(title))
+        if not any(key):  # no signal to group on — keep as-is
+            result.append(p)
+            continue
+        if key in winners:
+            idx = winners[key]
+            result[idx] = _pick_winner(result[idx], p)
+        else:
+            winners[key] = len(result)
+            result.append(p)
+    return result
 
 
 async def recommend_products(
@@ -125,6 +236,12 @@ async def recommend_products(
         _get_search_fn(),
         allow_requery=EURA_SHOP_REQUERY_ENABLED,
     )
+    # Problem 2/3: fix retailer-as-brand, then collapse cross-retailer duplicates —
+    # BOTH before the top_n slice so we don't slice a list full of dups. Product is a
+    # non-frozen dataclass, so brand is enriched in place.
+    for p in products:
+        p.brand = _resolve_brand(p)
+    products = _dedup(products)
     cards = [_card(p) for p in products[: max(1, top_n)]]
     # Items carry the spec category for the footwear thumbnail heuristic.
     for c in cards:
