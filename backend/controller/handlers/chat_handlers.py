@@ -42,6 +42,15 @@ _SHOP_PRICE_PLAIN = re.compile(r"\$\s*(\d[\d,]*)|\b(\d[\d,]*)\s*(?:dollars?|buck
 # legit stacked modifiers ("dark olive heavyweight cotton twill chore jacket").
 _SHOP_QUERY_MAX_WORDS = 8
 
+# Canned bridge lines for the async shop path (board #20). A deterministic string, NOT
+# an LLM call: keeps Phase 1 at zero hot-path latency and side-steps the (FSM-gated) A6
+# commerce ban entirely. Rotated by conversation length so repeats don't sound robotic.
+_SHOP_BRIDGE_LINES = (
+    "Let me pull a few options — one sec.",
+    "On it — give me a moment to look.",
+    "Hunting a couple down now, hang tight.",
+)
+
 
 def _parse_shop_budget(text: str) -> float | None:
     """Pull a budget ceiling from the utterance. None when no price is stated."""
@@ -927,7 +936,7 @@ Hard-to-pair items: {orphan_desc}.
         CLM streams `response` — Eura's narration IS spoken — and ignores `data` (no card
         surface yet). The eura_mcp harness reads `data.products` to render on demand.
         """
-        from utils.config import EURA_SHOP_ENABLED  # call-time read (build-loop monkeypatchable)
+        from utils.config import EURA_SHOP_ASYNC, EURA_SHOP_ENABLED  # call-time read (build-loop monkeypatchable)
 
         if not EURA_SHOP_ENABLED:
             # Flag off: no live search, no product narration. Deflect cleanly — stay in
@@ -939,9 +948,6 @@ Hard-to-pair items: {orphan_desc}.
                 ),
                 "data": None,
             }
-
-        from controller.eura_persona import get_system_prompt
-        from services.mart.recommend import recommend_products
 
         # Query: prefer a classifier-extracted item, else the utterance — but clean
         # BOTH (the gpt-4o-mini `item` is often the whole elaboration, not the phrase).
@@ -964,6 +970,17 @@ Hard-to-pair items: {orphan_desc}.
                 taste_identity = str(ti.get("synthesized_anchor") or "").strip()
         except Exception as e:
             logger.warning(f"shop_for_item: taste_identity load failed (non-critical): {e}")
+
+        if EURA_SHOP_ASYNC:
+            # Phase 1 (board #20): fire the search in the background and return a fast
+            # canned bridge immediately. Products narrate on a later, narration-compatible
+            # turn via MiraController._narrate_pending_shop (or the eura_mcp option-a await).
+            self._fire_shop_search(query, budget_max, taste_identity)
+            idx = len(getattr(self.state, "conversation_history", []) or []) % len(_SHOP_BRIDGE_LINES)
+            return {"response": _SHOP_BRIDGE_LINES[idx], "data": {"shop_pending": True, "query": query}}
+
+        # Synchronous path (EURA_SHOP_ASYNC=0): block on the search and narrate now.
+        from services.mart.recommend import recommend_products
 
         try:
             _t0 = time.monotonic()
@@ -998,6 +1015,15 @@ Hard-to-pair items: {orphan_desc}.
                 ),
                 "data": None,
             }
+
+        return await self._narrate_shop_products(query, budget_max, products, user_input)
+
+    async def _narrate_shop_products(
+        self, query: str, budget_max: float | None, products: list, user_input: str
+    ) -> dict:
+        """Narrate 2-3 found products in Eura's voice. Shared by the synchronous shop
+        path and the async Phase-2 narration (board #20)."""
+        from controller.eura_persona import get_system_prompt
 
         # Compact summary for narration — brand + short title + price, no URLs.
         lines = []

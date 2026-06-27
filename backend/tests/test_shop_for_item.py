@@ -159,6 +159,9 @@ def _fake_self():
 
     s._build_coaching_context = _bcc
     s._get_taste_context_block = lambda: ""
+    # Bind the real shared narration helper (sync path delegates to it) onto the stub,
+    # so it runs against the stubbed persona_llm / coaching-context above.
+    s._narrate_shop_products = ChatHandlersMixin._narrate_shop_products.__get__(s)
     return s
 
 
@@ -166,6 +169,9 @@ def _patch_common(monkeypatch, reco):
     monkeypatch.setattr(rec_mod, "recommend_products", reco)
     monkeypatch.setattr(eura_persona, "get_system_prompt", lambda *a, **k: "SYS")
     monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)  # gate ON for the post-gate behavior tests
+    # These tests exercise the SYNCHRONOUS narration path (products in data this turn).
+    # Pin EURA_SHOP_ASYNC off; the async bridge/background path is covered in test_shop_async.py.
+    monkeypatch.setattr(cfg, "EURA_SHOP_ASYNC", False)
 
 
 async def test_handler_happy_path(monkeypatch):

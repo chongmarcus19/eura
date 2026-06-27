@@ -250,6 +250,7 @@ async def send_message(
     modality: str = "voice",
     disable_knowledge: str = "off",
     shop: str = "default",
+    shop_async: str = "immediate",
     camera_result: str | list | dict | None = None,
 ) -> dict:
     """Send a turn through the real MiraController and return response + diagnostics.
@@ -372,6 +373,15 @@ async def send_message(
                 result = await controller.process_user_request(text, return_full_result=True)
             knowledge_fired = cap.fired
         latency_ms = round((time.monotonic() - t0) * 1000)
+        # Board #20 — async shop. With EURA_SHOP_ASYNC on, a shop turn returns a fast
+        # bridge with data.shop_pending; the search runs in the background. In "immediate"
+        # mode (default) await it HERE — AFTER latency_ms is recorded, so the number
+        # reflects only the fast voice turn — and fold the products into result.data so
+        # grading sees them this call. "deferred" leaves them for the next-turn Phase-2
+        # narration, exercising the real two-turn production UX.
+        _res_data = result.get("data") if isinstance(result, dict) else None
+        if shop_async != "deferred" and isinstance(_res_data, dict) and _res_data.get("shop_pending"):
+            _res_data["products"] = await controller.await_pending_shop(timeout=20.0)
         if _cam_sim:
             from eura_mcp import camera_sim
 

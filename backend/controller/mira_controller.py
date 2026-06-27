@@ -307,6 +307,13 @@ class MiraController(
         # yet, so their signals (preferences, items, rejections) never reach
         # the distilled summary.
         self._pending_bg_tasks: list = []
+        # Board #20 — async-decoupled shop. Holds one in-flight (or completed) product
+        # search fired by _handle_shop_for_item so a LATER turn can narrate the results
+        # without the voice turn blocking on SerpAPI. Shape:
+        # {"query","budget_max","taste_identity","task": asyncio.Task,
+        #  "products": list|None, "error": bool, "fired_at": monotonic}. Survives across
+        # turns (the controller is cached per user) and is cleared on narration / reset.
+        self._pending_shop: dict | None = None
 
         session_preview = self.state.session_id[:8] if self.state.session_id else "unknown"
         logger.info(f"Initialized MiraController for user {user_id[:8]}... session {session_preview}...")
@@ -414,6 +421,7 @@ class MiraController(
 
         Safe to call even if FSM was never initialized. Idempotent.
         """
+        self._drop_pending_shop()  # board #20 — don't orphan an in-flight search
         if self.fsm and self.fsm.state != EuraState.ENDED:
             self._trigger_distillation()
             self.fsm.transition(EuraState.ENDED)
@@ -427,6 +435,7 @@ class MiraController(
         """
         if not self.fsm or self.fsm.state == EuraState.ENDED:
             return
+        self._drop_pending_shop()  # board #20 — don't orphan an in-flight search
         # Drain pending bg tasks — log writes must complete before
         # distillation reads raw_session_logs.
         if self._pending_bg_tasks:
@@ -820,13 +829,23 @@ class MiraController(
                     logger.warning(f"Tier 2 retrieval dropped: {e}")
                     self._tier2_recalls = []
 
+                # Board #20 Phase 2: if a backgrounded shop search is ready AND this turn's
+                # intent is narration-compatible, narrate the products instead of running
+                # the normal handler (the user is awaiting what they asked for). Returns
+                # None to fall through to the normal handler (in-flight / deferred intent /
+                # stale). Runs AFTER classification, so intent/latency stay populated.
+                _primary_intent = intents[0]["intent"] if intents else None
+                _shop_narration = await self._narrate_pending_shop(user_input, _primary_intent)
+                if _shop_narration is not None:
+                    responses.append(_shop_narration)
+
                 # 2026-05-27: Fix 2 — single-handler routing. Multi-intent
                 # combiner is dead (3 LLM calls / 7-8s for zero quality gain).
                 # `intents` is already reordered above with the fashion-priority
                 # primary at index 0; iterate `intents[:1]` so only the primary
                 # runs. FSM transition + flow recovery already use intents[0]
                 # and stay correct without changes.
-                for intent_data in intents[:1]:
+                for intent_data in intents[:1] if _shop_narration is None else []:
                     try:
                         with PerfTimer("handler_execution", user_id=self.user_id, intent=intent_data["intent"]):
                             result = await self._execute_handler(
@@ -1340,6 +1359,138 @@ class MiraController(
         self._enrichment_task = None
         self._enrichment_type = None
         self._sourced_context = None
+
+    # Board #20 — async-decoupled shop. Intents that get their OWN answer this turn:
+    # the pending products wait for a narration-compatible (neutral/chatty) turn rather
+    # than hijack a weather/rating/etc. answer. shop_for_item supersedes (it fires a new
+    # search). Every other live intent narrates ready products.
+    _NARRATION_DEFER_INTENTS = frozenset(
+        {
+            "weather_check",
+            "celebrity_style",
+            "venue_dress_code",
+            "rate_outfit",
+            "analyze_outfit",
+            "suggest_improvements",
+            "find_complementary",
+            "check_compatibility",
+            "shop_for_item",
+        }
+    )
+
+    def _fire_shop_search(self, query: str, budget_max: float | None, taste_identity: str) -> None:
+        """Fire a background product search and store it on self._pending_shop so a later
+        turn can narrate the results without the voice turn blocking on SerpAPI. Latest
+        request wins: a prior in-flight search is cancelled and replaced."""
+        from services.mart.recommend import recommend_products
+
+        self._drop_pending_shop()  # cancel/replace any prior in-flight search
+
+        fired_at = time.monotonic()
+        pending: dict = {
+            "query": query,
+            "budget_max": budget_max,
+            "taste_identity": taste_identity,
+            "products": None,
+            "error": False,
+            "fired_at": fired_at,
+            "task": None,
+        }
+
+        async def _run() -> list:
+            return await recommend_products(
+                query,
+                taste_identity=taste_identity,
+                gender="men",
+                budget_max=budget_max,
+                top_n=5,
+                resolve_links=False,
+            )
+
+        task = asyncio.create_task(_run())
+        pending["task"] = task
+        self._pending_shop = pending
+
+        def _done(t: "asyncio.Task") -> None:
+            # Stash results (or mark error) so a later turn reads them without awaiting.
+            if pending is not self._pending_shop:
+                return  # superseded by a newer search — ignore
+            try:
+                pending["products"] = t.result() or []
+            except asyncio.CancelledError:
+                return
+            except Exception as e:
+                pending["error"] = True
+                pending["products"] = []
+                logger.warning(f"shop_async: background search failed for {query!r}: {e}")
+            n = len(pending["products"]) if pending["products"] is not None else 0
+            logger.info(
+                "shop_async_search_ms=%d for %r (%d results)", round((time.monotonic() - fired_at) * 1000), query, n
+            )
+
+        task.add_done_callback(_done)
+
+    async def await_pending_shop(self, timeout: float = 20.0) -> list:
+        """Harness option-a: await the in-flight shop search, return its products, and
+        CONSUME the pending slot (so the next turn won't re-narrate). Returns [] on
+        timeout / error / none."""
+        pending = self._pending_shop
+        self._pending_shop = None
+        if not pending:
+            return []
+        if pending.get("products") is not None:
+            return [] if pending.get("error") else pending["products"]
+        task = pending.get("task")
+        if task is None:
+            return []
+        try:
+            return (await asyncio.wait_for(task, timeout=timeout)) or []
+        except Exception:
+            return []
+
+    def _drop_pending_shop(self) -> None:
+        """Cancel an in-flight background shop search (reset / eviction / session end).
+        No-op if absent or already done."""
+        pending = getattr(self, "_pending_shop", None)
+        if pending is not None:
+            task = pending.get("task")
+            if task is not None and not task.done():
+                task.cancel()
+        self._pending_shop = None
+
+    async def _narrate_pending_shop(self, user_input: str, intent: str | None) -> dict | None:
+        """Board #20 Phase 2. If a background shop search is READY and this turn's intent
+        is narration-compatible, narrate the products and consume the pending slot. Returns
+        a handler-style dict, or None to let the normal turn proceed."""
+        pending = self._pending_shop
+        if not pending:
+            return None
+        if intent in self._NARRATION_DEFER_INTENTS:
+            return None  # this intent gets its own answer; products wait a turn
+        task = pending.get("task")
+        if pending.get("products") is None and (task is None or not task.done()):
+            return None  # still in flight — narrate on a later turn
+
+        from utils.config import EURA_SHOP_PENDING_TTL_SEC
+
+        if time.monotonic() - pending.get("fired_at", 0.0) > EURA_SHOP_PENDING_TTL_SEC:
+            self._pending_shop = None  # stale prices/listings — drop silently
+            return None
+
+        query = pending.get("query", "")
+        budget_max = pending.get("budget_max")
+        products = pending.get("products") or []
+        self._pending_shop = None  # consume
+
+        if pending.get("error") or not products:
+            return {
+                "response": f"Couldn't pull anything clean for {query} — want to tweak it, different budget or style?",
+                "data": {"shop_narrated": True, "query": query},
+            }
+        narrated = await self._narrate_shop_products(query, budget_max, products, user_input)
+        if isinstance(narrated.get("data"), dict):
+            narrated["data"]["shop_narrated"] = True
+        return narrated
 
     # Recent within-session turns to surface to the coaching LLM. conversation_history
     # holds the last 5 exchanges (10 messages); long Eura replies are truncated since

@@ -229,3 +229,19 @@ EURA_SHOP_REQUERY_ENABLED = os.getenv("EURA_SHOP_REQUERY_ENABLED", "").strip().l
     "yes",
     "on",
 )
+
+# EURA_SHOP_ASYNC decouples shop_for_item from the voice turn (board #20): Phase 1
+# returns a fast canned "give me a sec" bridge and fires the SerpAPI search as a
+# background task; Phase 2 narrates the products on a later, narration-compatible turn.
+# DEFAULT ON. OFF = the synchronous handler (the voice turn blocks on SerpAPI) — instant
+# rollback. Call-time read so the build-loop MCP can monkeypatch it per run.
+EURA_SHOP_ASYNC = os.getenv("EURA_SHOP_ASYNC", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+# Background shop results older than this (seconds) are dropped rather than narrated —
+# prices/listings go stale. Read in MiraController._narrate_pending_shop.
+EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))

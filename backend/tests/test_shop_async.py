@@ -1,0 +1,173 @@
+"""Unit tests for the async-decoupled shop path (board #20).
+
+Fully offline (no SerpAPI, no LLM, no DB). Covers:
+  - MiraController._fire_shop_search / await_pending_shop (fire, consume, latest-wins)
+  - _narrate_pending_shop gating (in-flight, deferred intent, staleness, error, narrate)
+  - _handle_shop_for_item Phase-1 async branch (canned bridge + fire, no inline search)
+
+Run:  cd backend && pytest tests/test_shop_async.py -q
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import types
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import services.mart.recommend as rec_mod
+import utils.config as cfg
+from controller.handlers.chat_handlers import ChatHandlersMixin
+from controller.mira_controller import MiraController
+
+
+def _bare_controller() -> MiraController:
+    """A MiraController with just the state the shop-async methods touch (no DB/FSM)."""
+    c = MiraController.__new__(MiraController)
+    c._pending_shop = None
+    c.user_id = "u"
+    c.modality = "voice"
+    return c
+
+
+def _fake_reco(products, *, delay=0.0, raises=False):
+    async def reco(query, **kw):
+        if delay:
+            await asyncio.sleep(delay)
+        if raises:
+            raise RuntimeError("serpapi boom")
+        return list(products)
+
+    return reco
+
+
+# --- _fire_shop_search / await_pending_shop -----------------------------------------
+
+
+async def test_fire_then_await_returns_products_and_consumes(monkeypatch):
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([{"brand": "Uniqlo", "title": "Tee"}]))
+    c = _bare_controller()
+    c._fire_shop_search("navy tee", None, "minimalist")
+    assert c._pending_shop is not None and c._pending_shop["task"] is not None
+    products = await c.await_pending_shop(timeout=5)
+    assert products and products[0]["brand"] == "Uniqlo"
+    assert c._pending_shop is None  # consumed
+
+
+async def test_latest_request_cancels_prior(monkeypatch):
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([{"brand": "X"}], delay=0.2))
+    c = _bare_controller()
+    c._fire_shop_search("first", None, "")
+    first = c._pending_shop["task"]
+    c._fire_shop_search("second", None, "")
+    await asyncio.sleep(0.05)
+    assert first.cancelled() or first.done()
+    assert c._pending_shop["query"] == "second"
+
+
+async def test_await_returns_empty_on_error(monkeypatch):
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([], raises=True))
+    c = _bare_controller()
+    c._fire_shop_search("boom", None, "")
+    products = await c.await_pending_shop(timeout=5)
+    assert products == []
+    assert c._pending_shop is None
+
+
+# --- _narrate_pending_shop gating ----------------------------------------------------
+
+
+async def test_narrate_none_while_in_flight(monkeypatch):
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([{"brand": "X"}], delay=0.5))
+    c = _bare_controller()
+    c._fire_shop_search("q", None, "")
+    out = await c._narrate_pending_shop("anything", "general_chat")
+    assert out is None  # task not done yet
+    assert c._pending_shop is not None
+
+
+async def test_narrate_defers_on_specific_intent(monkeypatch):
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([{"brand": "X", "title": "T"}]))
+    c = _bare_controller()
+    c._fire_shop_search("q", None, "")
+    await asyncio.sleep(0.05)  # let the search complete
+    out = await c._narrate_pending_shop("what's the weather", "weather_check")
+    assert out is None  # specific-answer intent runs its own handler
+    assert c._pending_shop is not None  # products kept for a later neutral turn
+
+
+async def test_narrate_drops_stale_results(monkeypatch):
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([{"brand": "X", "title": "T"}]))
+    monkeypatch.setattr(cfg, "EURA_SHOP_PENDING_TTL_SEC", 0.0)  # everything is instantly stale
+    c = _bare_controller()
+    c._fire_shop_search("q", None, "")
+    await asyncio.sleep(0.05)
+    out = await c._narrate_pending_shop("cool", "general_chat")
+    assert out is None
+    assert c._pending_shop is None  # dropped silently
+
+
+async def test_narrate_deflects_on_empty(monkeypatch):
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([]))  # zero results
+    c = _bare_controller()
+    c._fire_shop_search("nothing", None, "")
+    await asyncio.sleep(0.05)
+    out = await c._narrate_pending_shop("ok", "general_chat")
+    assert out is not None and out["data"]["shop_narrated"] is True
+    assert "couldn't" in out["response"].lower()
+    assert c._pending_shop is None
+
+
+async def test_narrate_renders_products_when_ready(monkeypatch):
+    monkeypatch.setattr(
+        rec_mod, "recommend_products", _fake_reco([{"brand": "Uniqlo", "title": "Overshirt", "price": "$60"}])
+    )
+    c = _bare_controller()
+
+    async def _narrate_stub(query, budget_max, products, user_input):
+        return {"response": "Uniqlo's the move.", "data": {"products": products, "query": query}}
+
+    c._narrate_shop_products = _narrate_stub  # avoid LLM/coaching-context
+    c._fire_shop_search("overshirt", None, "")
+    await asyncio.sleep(0.05)
+    out = await c._narrate_pending_shop("what else", "general_chat")
+    assert out["response"] == "Uniqlo's the move."
+    assert out["data"]["shop_narrated"] is True
+    assert out["data"]["products"][0]["brand"] == "Uniqlo"
+    assert c._pending_shop is None
+
+
+# --- Phase 1 handler bridge ----------------------------------------------------------
+
+
+def _async_self():
+    s = types.SimpleNamespace()
+    s.user_id = "u"
+    s.modality = "voice"
+    s.db = types.SimpleNamespace(get_taste_identity=lambda uid: {"synthesized_anchor": "rugged"})
+    s.state = types.SimpleNamespace(conversation_history=[])
+    fired = {}
+    s._fire_shop_search = lambda q, b, t: fired.update(query=q, budget=b, taste=t)
+    s._fired = fired
+    return s
+
+
+async def test_handler_async_branch_returns_bridge_and_fires(monkeypatch):
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    monkeypatch.setattr(cfg, "EURA_SHOP_ASYNC", True)
+
+    async def reco(*a, **k):  # must NOT be called on the async branch
+        raise AssertionError("recommend_products should not run inline in async mode")
+
+    monkeypatch.setattr(rec_mod, "recommend_products", reco)
+    s = _async_self()
+    out = await ChatHandlersMixin._handle_shop_for_item(
+        s, {"item": "field jacket"}, "find me a field jacket under $300", {}
+    )
+    assert out["data"] == {"shop_pending": True, "query": "field jacket"}
+    assert out["response"]  # a canned bridge line
+    assert s._fired["query"] == "field jacket"
+    assert s._fired["budget"] == 300.0
+    assert s._fired["taste"] == "rugged"
