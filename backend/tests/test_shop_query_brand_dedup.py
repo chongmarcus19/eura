@@ -44,6 +44,12 @@ def test_noun_less_request_never_empty_or_bare_gender():
     assert q != "mens"
 
 
+def test_strips_shop_for_a_lead_in():
+    # board #19: "shop for a" was surviving -> q="mens Shop for a heavyweight overshirt".
+    assert _clean_shop_query("Shop for a heavyweight overshirt") == "heavyweight overshirt"
+    assert _clean_shop_query("buy me a navy field jacket") == "navy field jacket"
+
+
 # --- Part B: brand extraction --------------------------------------------------------
 
 
@@ -62,13 +68,13 @@ def test_resolve_brand_from_graph():
     assert rc._resolve_brand(p) == "Uniqlo"
 
 
-def test_resolve_brand_prefix_when_graph_misses():
-    # Unknown brand -> leading-token prefix, not the retailer.
-    p = FakeProduct(title="Flint and Tinder Men's Waxed Trucker Jacket", source="Huckberry")
-    assert rc._resolve_brand(p).lower().startswith("flint")
+def test_resolve_brand_falls_back_to_source_on_graph_miss():
+    # Non-graph brand -> source (board #19 dropped the garbage-prone title-prefix guess).
+    p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Huckberry")
+    assert rc._resolve_brand(p) == "Huckberry"
 
 
-def test_resolve_brand_falls_back_to_source():
+def test_resolve_brand_falls_back_to_source_when_no_title():
     p = FakeProduct(title="", source="Journeys")
     assert rc._resolve_brand(p) == "Journeys"
 
@@ -80,13 +86,18 @@ def _p(title, source, price, domain=""):
     return FakeProduct(title=title, source=source, domain=domain, price_amount=price)
 
 
+# NOTE: dedup groups by resolved brand. After board #19 (drop the title-prefix guess),
+# a non-graph brand resolves to its RETAILER, so the same product from two retailers gets
+# two keys and does NOT collapse. Cross-retailer dedup therefore works for IN-GRAPH brands
+# (e.g. Uniqlo) — which is what these tests use.
+
+
 def test_dedup_collapses_same_category_across_retailers():
-    # Same brand + (no color) + same garment noun -> one group, tolerant of title-format
-    # differences across retailers. The major retailer (Nordstrom) wins over Walmart.
-    # By the accepted v1 tradeoff, distinct colorless models of one brand merge too.
+    # Same (in-graph) brand + no color + same garment noun -> one group, tolerant of
+    # title-format differences. The major retailer (Nordstrom) wins over Walmart.
     prods = [
-        _p("Timberland Men's 6\" Premium Waterproof Boots", "Walmart", 230),
-        _p("Timberland Men's Premium 6 Boot", "Nordstrom", 210),
+        _p("Uniqlo Men's Leather Boots", "Walmart", 90),
+        _p("Uniqlo Leather Boot", "Nordstrom", 85),
     ]
     for p in prods:
         p.brand = rc._resolve_brand(p)
@@ -96,10 +107,10 @@ def test_dedup_collapses_same_category_across_retailers():
 
 
 def test_dedup_color_distinguishes_models():
-    # A colored variant has a different key, so it is NOT collapsed into the colorless one.
+    # A colored variant has a different key, so it is NOT collapsed into the other color.
     prods = [
-        _p("Timberland Men's Premium 6 Boot", "Nordstrom", 210),
-        _p("Timberland Men's Olive Premium Boot", "Zappos", 200),
+        _p("Uniqlo Brown Leather Boots", "Nordstrom", 90),
+        _p("Uniqlo Black Leather Boots", "Zappos", 85),
     ]
     for p in prods:
         p.brand = rc._resolve_brand(p)
@@ -107,21 +118,10 @@ def test_dedup_color_distinguishes_models():
     assert len(out) == 2
 
 
-def test_dedup_keeps_colorways_separate():
-    prods = [
-        _p("Astorflex Brown Suede Chelsea Boot", "SSENSE", 220),
-        _p("Astorflex Black Suede Chelsea Boot", "SSENSE", 220),
-    ]
-    for p in prods:
-        p.brand = rc._resolve_brand(p)
-    out = rc._dedup(prods)
-    assert len(out) == 2  # brown and black are different products
-
-
 def test_dedup_lowest_price_when_no_major_retailer():
     prods = [
-        _p("Acme Wool Overcoat", "SomeShop", 400),
-        _p("Acme Wool Overcoat", "OtherShop", 350),
+        _p("Uniqlo Wool Overcoat", "SomeShop", 400),
+        _p("Uniqlo Wool Overcoat", "OtherShop", 350),
     ]
     for p in prods:
         p.brand = rc._resolve_brand(p)

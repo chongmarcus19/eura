@@ -24,8 +24,8 @@ logger = logging.getLogger(__name__)
 # engine gendered-prepends + query-shapes from here, so keep it to the item.
 _SHOP_LEAD_INS = re.compile(
     r"^(?:can you |could you |please |hey )?"
-    r"(?:find|get|show|recommend|suggest|look for|search for|help me find|"
-    r"i need|i want|i'?m looking for|where can i (?:get|buy|find)|point me to)"
+    r"(?:find|get|show|recommend|suggest|look for|search for|shop for|buy|purchase|cop|pick up|"
+    r"help me find|i need|i want|i'?m looking for|where can i (?:get|buy|find)|point me to)"
     r"\b(?:\s+me)?(?:\s+a|\s+an|\s+some|\s+the)?\s*",
     re.IGNORECASE,
 )
@@ -72,10 +72,13 @@ def _clean_shop_query(text: str) -> str:
     otherwise keep the stripped-but-unclipped text; if even that is empty, return the
     original utterance. The handler's empty-query deflect is the final backstop.
     """
-    stripped = _SHOP_BUDGET.sub("", text)
+    # Lowercase first so lead-in stripping is consistent and the SerpAPI query is clean
+    # ("Shop for a Heavyweight Overshirt" -> "heavyweight overshirt"); Google Shopping is
+    # case-insensitive, and brand detection runs on result titles, not on the query.
+    stripped = _SHOP_BUDGET.sub("", text.lower())
     stripped = _SHOP_PRICE_PLAIN.sub("", stripped)
     stripped = _SHOP_LEAD_INS.sub("", stripped.strip())
-    stripped = re.sub(r"\b(for me|please|thanks|thank you)\b", "", stripped, flags=re.IGNORECASE)
+    stripped = re.sub(r"\b(for me|for myself|please|thanks|thank you)\b", "", stripped, flags=re.IGNORECASE)
     stripped = re.sub(r"\s+", " ", stripped).strip(" .,!?")
 
     # Clip to the first clause IFF a garment noun survives there (drops "..., something

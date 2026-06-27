@@ -17,10 +17,9 @@ module is the clean seam between coaching and that engine; the simulation
 from __future__ import annotations
 
 import asyncio
-import re
 from typing import Any
 
-from services.mart.garment_vocab import GARMENT_NOUNS, detected_color, first_garment_noun
+from services.mart.garment_vocab import detected_color, first_garment_noun
 
 # The shipping config — the string the feed/preview paths also lock to (see
 # harness/engine.py ENGINE_CONFIGS). brand gate + constraint filter + fit rules.
@@ -49,9 +48,6 @@ _MAJOR_RETAILERS: tuple[str, ...] = (
     "everlane",
     "bloomingdale",
 )
-
-# Title tokens that mark the end of a leading brand phrase (gender/section words).
-_PRODUCT_BOUNDARY = re.compile(r"^(?:men'?s|women'?s|mens|womens|unisex|kids?)$", re.IGNORECASE)
 
 # Lazily-built real search function (SerpAPI-backed SearchService). Cached so a
 # coaching turn doesn't reconstruct the service every call.
@@ -89,28 +85,13 @@ def _card(p: Any) -> dict[str, Any]:
     }
 
 
-def _brand_prefix(title: str) -> str:
-    """Last-resort brand guess: the 1-2 leading title tokens before a gender/section
-    word or a garment noun. "Timberland Men's Premium 6 Boot" -> "Timberland"."""
-    out: list[str] = []
-    for tok in title.split():
-        low = tok.lower().strip(".,'\"")
-        if _PRODUCT_BOUNDARY.match(low):
-            break
-        base = low[:-1] if low.endswith("s") else low
-        if low in GARMENT_NOUNS or base in GARMENT_NOUNS:
-            break
-        out.append(tok)
-        if len(out) >= 2:
-            break
-    return " ".join(out).strip(" -|").strip()
-
-
 def _resolve_brand(p: Any) -> str:
     """Replace the retailer-as-brand with the real brand.
 
-    (a) brand-graph match on the title -> canonical full_name; (b) else a leading-token
-    prefix heuristic; (c) else the raw source (retailer) as a last resort.
+    (a) brand-graph match on the title -> canonical full_name; (b) else the raw source
+    (retailer) — at least a real entity name. The title-prefix heuristic was dropped
+    (board #19): it produced garbage on non-graph brands ("The Journeyman", "Heavyweight
+    Cotton") that's worse than the source. Revisit later with NER / a larger vocab.
     """
     title = (getattr(p, "title", "") or "").strip()
     if title:
@@ -124,9 +105,6 @@ def _resolve_brand(p: Any) -> str:
                     return name
         except Exception:
             pass  # brand graph is best-effort enrichment, never fatal
-        prefix = _brand_prefix(title)
-        if prefix:
-            return prefix
     return (getattr(p, "source", "") or "").strip()
 
 
