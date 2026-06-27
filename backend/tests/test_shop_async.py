@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -165,6 +166,68 @@ async def test_resolve_for_harness_empty_returns_no_response(monkeypatch):
     resolved = await c.resolve_pending_shop_for_harness("nothing", timeout=5)
     assert resolved["products"] == []
     assert resolved["response"] is None  # no narration → harness keeps the bridge
+
+
+async def test_prehook_gate_skips_handler_when_narration_ready(monkeypatch):
+    # Pins the process_user_request pre-hook contract (mira_controller.py L837-848):
+    #   _shop_narration = await self._narrate_pending_shop(...)
+    #   if _shop_narration is not None: responses.append(_shop_narration)
+    #   for intent_data in (intents[:1] if _shop_narration is None else []): <run handler>
+    # When a narration is ready, the handler loop MUST be skipped (no double response).
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([{"brand": "Uniqlo", "title": "Tee"}]))
+    c = _bare_controller()
+
+    async def _narrate_stub(query, budget_max, products, user_input):
+        return {"response": "narrated", "data": {"products": products}}
+
+    c._narrate_shop_products = _narrate_stub
+    c._fire_shop_search("tee", None, "")
+    await asyncio.sleep(0.05)  # let the search complete
+
+    intents = [{"intent": "general_chat"}]
+    narration = await c._narrate_pending_shop("hi", intents[0]["intent"])
+    handler_intents = list(intents[:1] if narration is None else [])  # the exact gate
+    assert narration is not None
+    assert handler_intents == []  # handler skipped — narration is the turn's response
+
+
+async def test_prehook_gate_runs_handler_when_no_pending():
+    # Mirror of the gate when there's nothing pending: handler runs as normal.
+    c = _bare_controller()  # _pending_shop is None
+    intents = [{"intent": "general_chat"}]
+    narration = await c._narrate_pending_shop("hi", intents[0]["intent"])
+    handler_intents = list(intents[:1] if narration is None else [])
+    assert narration is None
+    assert handler_intents == intents[:1]  # handler runs normally
+
+
+async def test_narrate_reads_task_result_if_callback_not_fired_yet():
+    # Race guard: task is DONE but the done-callback hasn't populated pending["products"]
+    # yet. _narrate_pending_shop must read the result directly, not mis-deflect as empty.
+    async def _r():
+        return [{"brand": "Uniqlo", "title": "Tee", "price": "$20"}]
+
+    task = asyncio.ensure_future(_r())
+    await task  # completed, but we leave pending["products"] = None (no callback wired)
+
+    c = _bare_controller()
+    c._pending_shop = {
+        "query": "tee",
+        "budget_max": None,
+        "products": None,  # callback hasn't run
+        "error": False,
+        "fired_at": time.monotonic(),
+        "task": task,
+    }
+
+    async def _narrate_stub(query, budget_max, products, user_input):
+        return {"response": f"{products[0]['brand']} works.", "data": {"products": products}}
+
+    c._narrate_shop_products = _narrate_stub
+    out = await c._narrate_pending_shop("anything", "general_chat")
+    assert out is not None
+    assert "couldn't" not in out["response"].lower()  # NOT mis-deflected
+    assert out["response"] == "Uniqlo works."
 
 
 # --- Phase 1 handler bridge ----------------------------------------------------------

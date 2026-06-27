@@ -1509,7 +1509,17 @@ class MiraController(
 
         query = pending.get("query", "")
         budget_max = pending.get("budget_max")
-        products = pending.get("products") or []
+        # Prefer the callback-stashed list, but if the task finished THIS tick before its
+        # done-callback ran (task.done() True, products still None), read the result
+        # directly so a successful search isn't mis-deflected as empty.
+        products = pending.get("products")
+        if products is None and task is not None and task.done() and not task.cancelled():
+            try:
+                products = task.result() or []
+            except Exception:
+                products = []
+                pending["error"] = True
+        products = products or []
         self._pending_shop = None  # consume
 
         if pending.get("error") or not products:
