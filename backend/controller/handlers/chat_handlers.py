@@ -68,6 +68,24 @@ def _parse_shop_budget(text: str) -> float | None:
         return None
 
 
+def _coerce_budget(val: object) -> float | None:
+    """Coerce a profile budget value to a positive float ceiling, or None.
+
+    Accepts a number (150) or a string ("$150" / "150"). A non-positive or
+    unparseable value (incl. a range like "$50-150") yields None — only a clean
+    single ceiling drives the hard cap; anything else leaves the budget open.
+    """
+    if isinstance(val, bool):  # bool is an int subclass — never a budget
+        return None
+    if isinstance(val, (int, float)):
+        return float(val) if val > 0 else None
+    try:
+        amt = float(str(val).replace("$", "").replace(",", "").strip())
+    except (TypeError, ValueError):
+        return None
+    return amt if amt > 0 else None
+
+
 def _clean_shop_query(text: str) -> str:
     """Reduce the utterance to the garment phrase: strip budget/lead-in/filler, clip
     the trailing conversational elaboration, and cap the length.
@@ -959,23 +977,42 @@ Hard-to-pair items: {orphan_desc}.
                 "data": None,
             }
 
+        # Budget ceiling (board #25 Fix A): an explicit price in the utterance wins
+        # ("boots under $200"); otherwise fall back to the user's standing budget from
+        # the taste profile so "shop for boots" (no stated price) still respects their
+        # ceiling — a stylist knows your budget. None => open budget (no cap).
         budget_max = _parse_shop_budget(user_input)
 
         # Taste identity (synthesized_anchor) from the live model; gender defaults to
-        # men for the men-first launch (no gender column yet).
+        # men for the men-first launch (no gender column yet). The same row carries the
+        # profile budget read above.
         taste_identity = ""
         try:
             ti = self.db.get_taste_identity(self.user_id)
             if isinstance(ti, dict):
                 taste_identity = str(ti.get("synthesized_anchor") or "").strip()
+                if budget_max is None:
+                    budget_max = _coerce_budget(ti.get("budget_max"))
         except Exception as e:
             logger.warning(f"shop_for_item: taste_identity load failed (non-critical): {e}")
+
+        # Dislikes (board #25 Fix D): stated attributes/items to avoid, negative-matched
+        # against product titles in recommend_products. Loaded here so BOTH the sync and
+        # async (production) paths get them. Best-effort — any failure leaves it empty.
+        dislikes: list[str] = []
+        try:
+            dna = self.db.get_user_style_preferences(self.user_id)
+            dc = dna.get("dislikes_constraints") if isinstance(dna, dict) else None
+            if isinstance(dc, dict):
+                dislikes = [str(x) for x in (dc.get("attributes") or [])] + [str(x) for x in (dc.get("items") or [])]
+        except Exception as e:
+            logger.warning(f"shop_for_item: dislikes load failed (non-critical): {e}")
 
         if EURA_SHOP_ASYNC:
             # Phase 1 (board #20): fire the search in the background and return a fast
             # canned bridge immediately. Products narrate on a later, narration-compatible
             # turn via MiraController._narrate_pending_shop (or the eura_mcp option-a await).
-            self._fire_shop_search(query, budget_max, taste_identity)
+            self._fire_shop_search(query, budget_max, taste_identity, dislikes)
             idx = len(getattr(self.state, "conversation_history", []) or []) % len(_SHOP_BRIDGE_LINES)
             return {"response": _SHOP_BRIDGE_LINES[idx], "data": {"shop_pending": True, "query": query}}
 
@@ -989,6 +1026,7 @@ Hard-to-pair items: {orphan_desc}.
                 taste_identity=taste_identity,
                 gender="men",
                 budget_max=budget_max,
+                dislikes=dislikes,
                 top_n=5,
                 # Voice path: skip retailer-link/thumbnail resolution (only the card
                 # surface needs it, not built yet). Narration uses brand/title/price.

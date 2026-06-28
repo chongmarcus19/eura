@@ -17,6 +17,7 @@ module is the clean seam between coaching and that engine; the simulation
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 from services.mart.garment_vocab import detected_color, first_garment_noun
@@ -148,6 +149,142 @@ def _dedup(products: list[Any]) -> list[Any]:
     return result
 
 
+# --- Fix C (board #25): category inference to re-enable the brand gate ----------
+# The voice path never sets `category`, so the gate (which maps category -> graph
+# brands) is bypassed -> open-web, off-taste, off-budget. We infer the cell from the
+# query and ADOPT it only when the gate has enough coverage to steer.
+MIN_STEER_BRANDS = 3
+
+# Garment HEAD noun -> spec-category cell (a brand_gate _CATEGORY_TO_GRAPH key).
+# `first_garment_noun` returns the head noun ("navy field jacket" -> "jacket",
+# "chelsea boots" -> "chelsea"), so this maps the noun, not the full phrase.
+# Ambiguous tokens are intentionally ABSENT -> stay unmapped -> open-web (no
+# regression): `oxford` (shirt vs shoe), and any noun not in GARMENT_NOUNS (`chukka`).
+_NOUN_TO_CATEGORY: dict[str, str] = {
+    "jacket": "outerwear",
+    "coat": "outerwear",
+    "parka": "outerwear",
+    "trench": "outerwear",
+    "blazer": "outerwear",
+    "vest": "outerwear",
+    "boot": "boots",
+    "chelsea": "boots",
+    "derby": "boots",
+    "loafer": "boots",
+    "shoe": "boots",  # graph 'boots' cell covers boots_dress_shoes
+    "sneaker": "sneakers",
+    "trainer": "sneakers",
+    "sweater": "knitwear",
+    "knit": "knitwear",
+    "cardigan": "knitwear",
+    "sweatshirt": "sweatshirts",
+    "hoodie": "sweatshirts",
+    "crewneck": "sweatshirts",
+    "shirt": "shirts",
+    "overshirt": "shirts",
+    "polo": "shirts",
+    "henley": "shirts",
+    "tee": "tees",
+    "t-shirt": "tees",
+    "tshirt": "tees",
+    "jeans": "denim",
+    "trousers": "trousers",
+    "pant": "trousers",
+    "chinos": "chinos",
+    "shorts": "shorts",
+    "suit": "suits",
+    "belt": "accessories",
+    "watch": "accessories",
+    "bag": "accessories",
+    "scarf": "accessories",
+    "hat": "accessories",
+    "cap": "accessories",
+    "beanie": "accessories",
+}
+
+# Cached set of spec-category cells we can confidently steer on (computed once).
+_steerable_cells_cache: set[str] | None = None
+
+
+def infer_spec_category(query: str) -> str:
+    """Infer a spec-category cell from a shop query via the garment HEAD noun, or ''
+    when the noun is ambiguous/unknown. '' leaves the caller's category unset -> the
+    gate stays in open-web mode (today's behavior, no regression)."""
+    return _NOUN_TO_CATEGORY.get(first_garment_noun(query or ""), "")
+
+
+def _steerable_cells() -> set[str]:
+    """Spec-category cells whose graph category has >= MIN_STEER_BRANDS brands listing
+    it in best_categories — i.e. where the gate returns a usable allowlist instead of a
+    1-brand near-empty steer. Steering a thin cell is WORSE than open-web on the voice
+    path, where the engine's empty/thin requery fallback is OFF (allow_requery=False).
+    Computed once from the graph (read-only; brand-graph content untouched)."""
+    global _steerable_cells_cache
+    if _steerable_cells_cache is not None:
+        return _steerable_cells_cache
+    cells: set[str] = set()
+    try:
+        from services.fashion.brand_graph import get_brand_graph
+        from services.fashion.brand_graph_schema import canonical_categories
+        from services.mart.harness.brand_gate import _CATEGORY_TO_GRAPH
+
+        counts: dict[str, int] = {}
+        for rec in get_brand_graph().brands.values():
+            for gcat in canonical_categories(rec.get("best_categories")):
+                counts[gcat] = counts.get(gcat, 0) + 1
+        cells = {cell for cell, gcat in _CATEGORY_TO_GRAPH.items() if counts.get(gcat, 0) >= MIN_STEER_BRANDS}
+    except Exception:
+        cells = set()  # graph unavailable -> steer nothing (safe: today's open-web behavior)
+    _steerable_cells_cache = cells
+    return cells
+
+
+# --- Fix D (board #25): drop products that hit a user's stated dislikes ----------
+def _matches_dislike(title: str, dislikes: list[str]) -> bool:
+    """True if any disliked attribute/item appears as a whole token-run in the title.
+    Normalizes _/-/space like the taste extractor (anchor.py); whole-token matching
+    (not raw substring) keeps it conservative — 'tan' won't nuke 'mountain'."""
+    padded = " " + re.sub(r"[\s_-]+", " ", title.lower()).strip() + " "
+    for d in dislikes:
+        dn = re.sub(r"[\s_-]+", " ", str(d).lower()).strip()
+        if dn and f" {dn} " in padded:
+            return True
+    return False
+
+
+# --- Fix A (board #25): hard budget cap, no backfill -----------------------------
+def _within_budget(p: Any, budget_max: float) -> bool:
+    """Drop over-budget items with NO backfill (unlike the engine's min-3 floor). An
+    unparseable price (price_amount is None) is KEPT — we don't fail a pick on a missing
+    price (matches the grader's convention). Assumes the spec currency (USD default)."""
+    amt = getattr(p, "price_amount", None)
+    return amt is None or amt <= budget_max
+
+
+# --- Fix B (board #25): demote brands not in the curated graph --------------------
+def _in_brand_graph(p: Any) -> bool:
+    """True if the title matches a curated graph brand (same detection _resolve_brand
+    uses). Backs the membership partition — not a filter."""
+    title = (getattr(p, "title", "") or "").strip()
+    if not title:
+        return False
+    try:
+        from services.fashion.brand_graph import get_brand_graph
+
+        return bool(get_brand_graph().detect_brands_in_text(title, max_brands=1))
+    except Exception:
+        return False
+
+
+def _partition_by_graph(products: list[Any]) -> list[Any]:
+    """Stable binary partition: curated graph brands first, everything else after,
+    search order preserved WITHIN each group. Not weighted scoring (the gate already
+    taste-ranks steered brands) — a backstop that demotes off-graph junk on open-web /
+    thin-coverage results. Drops nothing."""
+    tagged = [(p, _in_brand_graph(p)) for p in products]
+    return [p for p, ok in tagged if ok] + [p for p, ok in tagged if not ok]
+
+
 async def recommend_products(
     query: str,
     *,
@@ -156,6 +293,7 @@ async def recommend_products(
     budget_max: float | None = None,
     currency: str = "USD",
     category: str = "",
+    dislikes: list[str] | None = None,
     top_n: int = 5,
     resolve_links: bool = True,
     link_resolver: Any = None,
@@ -193,6 +331,16 @@ async def recommend_products(
         constraints["budget_max"] = budget_max
         constraints["currency"] = currency
 
+    # Fix C (board #25): re-enable the brand gate, which is bypassed when category is
+    # unset (the voice path never set it). Infer the cell from the query and adopt it
+    # ONLY when the gate can steer (>= MIN_STEER_BRANDS graph brands); thin cells
+    # (boots, suits) stay open-web rather than trade 5 off-taste picks for a 1-brand
+    # near-empty steer. A category the caller passed explicitly is respected as-is.
+    if not category:
+        inferred = infer_spec_category(query)
+        if inferred and inferred in _steerable_cells():
+            category = inferred
+
     spec = ProductSpec(
         spec_id="conversational",
         query=query,
@@ -220,6 +368,13 @@ async def recommend_products(
     for p in products:
         p.brand = _resolve_brand(p)
     products = _dedup(products)
+    # Fix D: drop stated dislikes. Fix A: hard budget cap (no backfill). Fix B: demote
+    # off-graph brands. All BEFORE the top_n slice so we slice the cleaned, ranked list.
+    if dislikes:
+        products = [p for p in products if not _matches_dislike(getattr(p, "title", "") or "", dislikes)]
+    if budget_max:
+        products = [p for p in products if _within_budget(p, budget_max)]
+    products = _partition_by_graph(products)
     cards = [_card(p) for p in products[: max(1, top_n)]]
     # Items carry the spec category for the footwear thumbnail heuristic.
     for c in cards:
