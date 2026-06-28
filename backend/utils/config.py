@@ -212,11 +212,16 @@ EURA_SHOP_ENABLED = os.getenv("EURA_SHOP_ENABLED", "").strip().lower() in (
 
 # Voice-path SerpAPI budget for the conversational shop (NOT the global SERPAPI_*
 # defaults, which stay at 15s/2 for the off-voice Mart REST feed + fixture recorder).
-# The voice path fails fast: a shop turn must stay inside the 2-5s spoken-response
-# budget, so it trades the feed's slow-but-complete posture for a tight cap. Read by
-# services/mart/recommend.py and threaded into a voice-scoped SearchService.
-EURA_SHOP_SERPAPI_TIMEOUT = float(os.getenv("EURA_SHOP_SERPAPI_TIMEOUT", "5"))
-EURA_SHOP_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_SHOP_SERPAPI_MAX_RETRIES", "1"))
+# Read by services/mart/recommend.py and threaded into a voice-scoped SearchService.
+# Board #27: the original 5s/1 cap was too tight for SerpAPI google_shopping latency,
+# which is highly variable (measured sub-100ms when SerpAPI has the query cached, up to
+# >10s on a cold query). Cold queries blew the 5s budget on both attempts and the search
+# returned [] silently -> no products on the shop turn. Raised to 12s/2. This no longer
+# needs to fit the 2-5s spoken-response budget because EURA_SHOP_ASYNC (default ON) runs
+# the search as a BACKGROUND task after the canned bridge is already spoken; the 25s
+# EURA_SHOP_SEARCH_TIMEOUT outer ceiling still bounds the fire-and-forget task.
+EURA_SHOP_SERPAPI_TIMEOUT = float(os.getenv("EURA_SHOP_SERPAPI_TIMEOUT", "12"))
+EURA_SHOP_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_SHOP_SERPAPI_MAX_RETRIES", "2"))
 
 # EURA_SHOP_REQUERY_ENABLED gates the engine's open-web requery fallback (empty-gate
 # + brand-match-floor) on the VOICE path only. DEFAULT OFF for v1: a second sequential

@@ -161,7 +161,14 @@ class SearchService:
                     if product:
                         products.append(product)
 
-                logger.info(f"Found {len(products)} products for query: {query}")
+                # Telemetry (board #27): tag a genuine-empty feed distinctly from the
+                # timeout/error-empty path below, so a "0 products" shop turn is
+                # attributable downstream (Railway-greppable marker `shop_search_empty`).
+                # Both return [], so without this they look identical to every caller.
+                if products:
+                    logger.info(f"Found {len(products)} products for query: {query}")
+                else:
+                    logger.warning(f"shop_search_empty reason=no_results query={query!r}")
                 return products
 
             except requests.exceptions.RequestException as e:
@@ -172,7 +179,14 @@ class SearchService:
                 if attempt < self.max_retries:
                     time.sleep(0.6 * (attempt + 1))  # 0.6s, 1.2s, ...
                     continue
-                logger.error(f"Search API error after {attempt + 1} attempts (timeout={self.timeout}s): {e}")
+                # Telemetry (board #27): the timeout/error-empty path. Same marker as the
+                # genuine-empty case above but reason=request_error, so a timed-out feed is
+                # distinguishable from a no-results feed in the logs without changing the
+                # [] return contract the engine/recommend.py depend on.
+                logger.error(
+                    f"shop_search_empty reason=request_error query={query!r} "
+                    f"attempts={attempt + 1} timeout={self.timeout}s error={type(e).__name__}: {e}"
+                )
                 return []
         return []  # unreachable; satisfies the type checker
 
