@@ -1010,16 +1010,12 @@ Hard-to-pair items: {orphan_desc}.
                 "data": None,
             }
 
-        # Budget ceiling (board #25 Fix A / board #4 Fix B): priority is (1) a price in
-        # THIS utterance ("boots under $200", "100 to 150 max"), (2) a budget stated earlier
-        # this session and carried over, (3) the standing profile budget. First non-None
-        # wins; None => open budget (no cap). Session-scoped carryover only — never durable.
-        budget_max = _parse_shop_budget(user_input)
-        if budget_max is not None:
-            # Freshest signal — remember it for later turns ("find me some" with no price).
-            self.state.shop_budget_max = budget_max
-        elif getattr(self.state, "shop_budget_max", None) is not None:
-            budget_max = self.state.shop_budget_max
+        # Budget ceiling (board #25 Fix A / board #4 Fix B / board #8): upstream
+        # (process_user_request) parses EVERY turn and persists any stated budget to
+        # self.state.shop_budget_max, so read it here — that covers both a price in THIS
+        # utterance and one stated on an earlier (incl. coaching) turn. Profile budget is
+        # the final fallback below. First non-None wins; None => open budget (no cap).
+        budget_max = getattr(self.state, "shop_budget_max", None)
 
         # Taste identity (synthesized_anchor) from the live model; gender defaults to
         # men for the men-first launch (no gender column yet). The same row carries the

@@ -247,8 +247,10 @@ async def test_handler_happy_path(monkeypatch):
         ]
 
     _patch_common(monkeypatch, reco)
+    me = _fake_self()
+    me.state.shop_budget_max = 300.0  # board #8: upstream owns the parse; seed the session budget
     out = await ChatHandlersMixin._handle_shop_for_item(
-        _fake_self(), {"item": "field jacket"}, "find me a field jacket under $300", {}
+        me, {"item": "field jacket"}, "find me a field jacket under $300", {}
     )
     assert out["data"]["products"][0]["brand"] == "Filson"
     assert out["data"]["query"] == "field jacket"
@@ -433,31 +435,14 @@ async def test_no_budget_anywhere_leaves_open(monkeypatch):
     assert prices  # $300 survives — there's no budget to enforce
 
 
-# --- board #4 Fix B: session-scoped budget carryover ----------------------------
+# --- board #8: handler resolves the upstream-persisted session budget ------------
+# (Cross-turn carryover + utterance>session priority now live upstream of routing and are
+# covered by the process_user_request integration test in test_multi_intent_priority.py.)
 
 
-async def test_session_budget_carries_to_later_turn(monkeypatch):
-    """A budget stated on turn 1 ('150 max') persists and applies to a budgetless turn 2
-    ('find me some'). Profile has no budget, so turn 2 relies purely on carryover."""
-    captured = {}
-
-    async def reco(query, **kw):
-        captured["budget_max"] = kw.get("budget_max")
-        return [{"title": "X", "brand": "B", "price": "$120", "source": "s", "image_url": "i", "product_url": "u"}]
-
-    _patch_common(monkeypatch, reco)
-    me = _fake_self()  # profile carries no budget_max
-    # Turn 1: utterance states the budget -> parsed, threaded, and persisted to session.
-    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "boots"}, "find me boots, 150 max", {})
-    assert me.state.shop_budget_max == 150.0  # persist-on-parse
-    assert captured["budget_max"] == 150.0
-    # Turn 2: no price in the utterance, no profile budget -> carried-over 150 applies.
-    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "jacket"}, "find me some options", {})
-    assert captured["budget_max"] == 150.0
-
-
-async def test_budget_priority_utterance_over_session_over_profile(monkeypatch):
-    """Priority chain: current utterance > session-carried > profile. First non-None wins."""
+async def test_handler_resolves_session_over_profile(monkeypatch):
+    """The handler no longer parses the utterance — it reads the upstream-persisted session
+    budget, falling back to the profile budget only when the session value is unset."""
     captured = {}
 
     async def reco(query, **kw):
@@ -465,15 +450,82 @@ async def test_budget_priority_utterance_over_session_over_profile(monkeypatch):
         return [{"title": "X", "brand": "B", "price": "$50", "source": "s", "image_url": "i", "product_url": "u"}]
 
     _patch_common(monkeypatch, reco)
-    me = _self_with_profile_budget(300)  # profile budget = 300
-    me.state.shop_budget_max = 150.0  # an earlier turn carried 150
-    # Utterance budget (100) wins over both session (150) and profile (300), and refreshes session.
-    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "boots"}, "boots under 100", {})
-    assert captured["budget_max"] == 100.0
-    assert me.state.shop_budget_max == 100.0
-    # No utterance price -> session (now 100) wins over profile (300).
-    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "jacket"}, "find me some", {})
-    assert captured["budget_max"] == 100.0
+    # Session budget (120) wins over the profile budget (300).
+    me = _self_with_profile_budget(300)
+    me.state.shop_budget_max = 120.0
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "boots"}, "find me some", {})
+    assert captured["budget_max"] == 120.0
+    # No session budget -> profile fallback (300).
+    me2 = _self_with_profile_budget(300)
+    await ChatHandlersMixin._handle_shop_for_item(me2, {"item": "boots"}, "find me some", {})
+    assert captured["budget_max"] == 300.0
+
+
+# --- board #8 integration: budget parsed upstream carries across an intent switch ---
+
+
+async def test_budget_from_coaching_turn_carries_to_shop_turn(monkeypatch):
+    """A budget stated on a fashion_question turn is parsed + persisted UPSTREAM of intent
+    routing (process_user_request), so it is already on session state when a later
+    shop_for_item turn dispatches — proving carryover across the intent switch (board #8)."""
+    from unittest.mock import MagicMock, patch
+
+    from controller.mira_controller import MiraController
+
+    mock_db = MagicMock()
+    mock_db.get_taste_identity.return_value = {"synthesized_anchor": "rugged heritage"}  # no profile budget
+    with (
+        patch("controller.mira_controller.ClosetDatabase", return_value=mock_db),
+        patch("controller.mira_controller.OpenAIClient"),
+        patch("controller.mira_controller.UserMemoryModel"),
+    ):
+        c = MiraController(user_id="board8_user", modality="voice")
+    c.db = mock_db
+    c._tier1_memory = None  # post-processing reads it; the (mocked) real handler would set it
+
+    async def _noop_async(*a, **k):
+        return None
+
+    async def _empty_recall(*a, **k):
+        return []
+
+    # Strip first-session consultation + peripheral async work so routing runs cleanly.
+    monkeypatch.setattr(c, "_maybe_offer_consultation", _noop_async)
+    monkeypatch.setattr(c, "_capture_consultation_response_if_pending", lambda *a, **k: None)
+    monkeypatch.setattr(c, "_retrieve_tier2_if_triggered", _empty_recall)
+    monkeypatch.setattr(c, "_extract_signals_and_memories", _noop_async)
+    monkeypatch.setattr("controller.mira_controller.fire_web_enrichment", _noop_async)
+
+    # Route turn 1 -> fashion_question (coaching), turn 2 -> shop_for_item.
+    turns = iter(
+        [
+            [{"intent": "fashion_question", "params": {}}],
+            [{"intent": "shop_for_item", "params": {"item": "jacket"}}],
+        ]
+    )
+
+    async def _fake_classify(**kwargs):
+        return next(turns)
+
+    monkeypatch.setattr("controller.mira_controller.classify_intents", _fake_classify)
+
+    # Capture the budget visible on session state when routing dispatches to a handler.
+    seen = {}
+
+    async def _fake_exec(intent, params, user_input, context):
+        seen[intent] = getattr(c.state, "shop_budget_max", None)
+        return {"response": "ok", "data": None}
+
+    monkeypatch.setattr(c, "_execute_handler", _fake_exec)
+
+    # Turn 1 — budget stated on a COACHING turn, no shop intent.
+    await c.process_user_request("I can probably spend like 100 to 150. What kind of jacket would work?")
+    assert c.state.shop_budget_max == 150.0  # parsed + persisted upstream of routing
+    assert seen["fashion_question"] == 150.0  # already on state when the coaching handler dispatched
+
+    # Turn 2 — no budget in the utterance; the carried 150 is on state for the shop handler.
+    await c.process_user_request("yeah can you find me some options?")
+    assert seen["shop_for_item"] == 150.0
 
 
 # silence unused-import lint when chat_handlers is only used via the mixin

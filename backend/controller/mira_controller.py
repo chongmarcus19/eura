@@ -22,7 +22,7 @@ sys.path.insert(0, str(backend_path))
 # Import memory model
 from api.models import UserMemoryModel
 from controller.clarification import ClarificationMixin
-from controller.handlers.chat_handlers import ChatHandlersMixin
+from controller.handlers.chat_handlers import ChatHandlersMixin, _parse_shop_budget
 from controller.handlers.closet_handlers import ClosetHandlersMixin
 from controller.handlers.generation_handlers import GenerationHandlersMixin
 from controller.handlers.rating_handlers import RatingHandlersMixin
@@ -623,6 +623,16 @@ class MiraController(
 
         # Update activity timestamp
         self.state.touch()
+
+        # Budget capture (board #8): parse a stated budget from EVERY turn — not just shop
+        # turns — and persist it session-scoped, so a budget mentioned on a coaching turn
+        # ("I can spend 100 to 150, what jacket?") still caps a later "find me some". The
+        # shop handler reads self.state.shop_budget_max; the WRITE lives here. None on a
+        # non-budget utterance leaves any earlier value intact. One regex, no I/O. Placed
+        # after the expiry-clear above so it isn't wiped, and before intent routing.
+        _parsed_budget = _parse_shop_budget(user_input)
+        if _parsed_budget is not None:
+            self.state.shop_budget_max = _parsed_budget
 
         # Check for outcome signal BEFORE flow timeout
         # (flow timeout resets current_flow to IDLE, which would lose context)
