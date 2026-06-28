@@ -240,7 +240,8 @@ def _async_self():
     s.db = types.SimpleNamespace(get_taste_identity=lambda uid: {"synthesized_anchor": "rugged"})
     s.state = types.SimpleNamespace(conversation_history=[])
     fired = {}
-    s._fire_shop_search = lambda q, b, t: fired.update(query=q, budget=b, taste=t)
+    # 4th arg (dislikes, board #25 Fix D) is optional/additive — default keeps old callers working.
+    s._fire_shop_search = lambda q, b, t, d=None: fired.update(query=q, budget=b, taste=t, dislikes=d)
     s._fired = fired
     return s
 
@@ -262,3 +263,5 @@ async def test_handler_async_branch_returns_bridge_and_fires(monkeypatch):
     assert s._fired["query"] == "field jacket"
     assert s._fired["budget"] == 300.0
     assert s._fired["taste"] == "rugged"
+    # dislikes threaded to the async path (empty here: fake db has no style-prefs accessor).
+    assert s._fired["dislikes"] == []

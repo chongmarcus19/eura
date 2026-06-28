@@ -1378,10 +1378,15 @@ class MiraController(
         }
     )
 
-    def _fire_shop_search(self, query: str, budget_max: float | None, taste_identity: str) -> None:
+    def _fire_shop_search(
+        self, query: str, budget_max: float | None, taste_identity: str, dislikes: list[str] | None = None
+    ) -> None:
         """Fire a background product search and store it on self._pending_shop so a later
         turn can narrate the results without the voice turn blocking on SerpAPI. Latest
-        request wins: a prior in-flight search is cancelled and replaced."""
+        request wins: a prior in-flight search is cancelled and replaced.
+
+        `dislikes` (board #25 Fix D) is the user's stated avoid-list, negative-matched in
+        recommend_products. Optional/additive — existing callers default to None (no-op)."""
         from services.mart.recommend import recommend_products
         from utils.config import EURA_SHOP_SEARCH_TIMEOUT
 
@@ -1392,6 +1397,7 @@ class MiraController(
             "query": query,
             "budget_max": budget_max,
             "taste_identity": taste_identity,
+            "dislikes": dislikes,
             "products": None,
             "error": False,
             "fired_at": fired_at,
@@ -1407,6 +1413,7 @@ class MiraController(
                     taste_identity=taste_identity,
                     gender="men",
                     budget_max=budget_max,
+                    dislikes=dislikes,
                     top_n=5,
                     resolve_links=False,
                 ),

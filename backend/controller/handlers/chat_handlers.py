@@ -971,11 +971,23 @@ Hard-to-pair items: {orphan_desc}.
         except Exception as e:
             logger.warning(f"shop_for_item: taste_identity load failed (non-critical): {e}")
 
+        # Dislikes (board #25 Fix D): stated attributes/items to avoid, negative-matched
+        # against product titles in recommend_products. Loaded here so BOTH the sync and
+        # async (production) paths get them. Best-effort — any failure leaves it empty.
+        dislikes: list[str] = []
+        try:
+            dna = self.db.get_user_style_preferences(self.user_id)
+            dc = dna.get("dislikes_constraints") if isinstance(dna, dict) else None
+            if isinstance(dc, dict):
+                dislikes = [str(x) for x in (dc.get("attributes") or [])] + [str(x) for x in (dc.get("items") or [])]
+        except Exception as e:
+            logger.warning(f"shop_for_item: dislikes load failed (non-critical): {e}")
+
         if EURA_SHOP_ASYNC:
             # Phase 1 (board #20): fire the search in the background and return a fast
             # canned bridge immediately. Products narrate on a later, narration-compatible
             # turn via MiraController._narrate_pending_shop (or the eura_mcp option-a await).
-            self._fire_shop_search(query, budget_max, taste_identity)
+            self._fire_shop_search(query, budget_max, taste_identity, dislikes)
             idx = len(getattr(self.state, "conversation_history", []) or []) % len(_SHOP_BRIDGE_LINES)
             return {"response": _SHOP_BRIDGE_LINES[idx], "data": {"shop_pending": True, "query": query}}
 
@@ -989,6 +1001,7 @@ Hard-to-pair items: {orphan_desc}.
                 taste_identity=taste_identity,
                 gender="men",
                 budget_max=budget_max,
+                dislikes=dislikes,
                 top_n=5,
                 # Voice path: skip retailer-link/thumbnail resolution (only the card
                 # surface needs it, not built yet). Narration uses brand/title/price.

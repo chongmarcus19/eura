@@ -128,3 +128,82 @@ def test_dedup_lowest_price_when_no_major_retailer():
     out = rc._dedup(prods)
     assert len(out) == 1
     assert out[0].price_amount == 350
+
+
+# --- Part C: category inference + coverage guard (board #25 Fix C) --------------------
+
+
+def test_infer_category_head_noun():
+    # first_garment_noun returns the HEAD noun, so compound garments resolve correctly.
+    assert rc.infer_spec_category("navy field jacket") == "outerwear"
+    assert rc.infer_spec_category("chore coat") == "outerwear"
+    assert rc.infer_spec_category("chelsea boots") == "boots"
+    assert rc.infer_spec_category("merino sweater") == "knitwear"
+    assert rc.infer_spec_category("white sneakers") == "sneakers"
+
+
+def test_infer_category_ambiguous_and_unknown_stay_unmapped():
+    # oxford = shirt vs shoe -> intentionally unmapped; bare 'chukkas' not in vocab;
+    # noun-less request -> "". All fall back to open-web (no regression).
+    assert rc.infer_spec_category("oxford shirt") == ""
+    assert rc.infer_spec_category("chukkas") == ""
+    assert rc.infer_spec_category("find me something nice") == ""
+
+
+def test_coverage_guard_excludes_thin_cells():
+    # Thin graph cells (boots: only our_legacy; suits) must NOT be steerable, or a
+    # 1-brand steer starves the voice path (engine requery off). Well-covered cells steer.
+    steer = rc._steerable_cells()
+    assert "boots" not in steer
+    assert "suits" not in steer
+    assert {"knitwear", "shirts", "outerwear", "sneakers"} <= steer
+
+
+# --- Part D: hard budget cap, no backfill (board #25 Fix A) ---------------------------
+
+
+def test_within_budget_drops_over_and_keeps_unpriced():
+    assert rc._within_budget(_p("X Boot", "S", 150), 150) is True  # at the cap -> kept
+    assert rc._within_budget(_p("X Boot", "S", 250), 150) is False  # over -> dropped
+    assert rc._within_budget(_p("X Boot", "S", None), 150) is True  # unpriced -> kept
+
+
+def test_budget_cap_has_no_backfill():
+    # The engine backfills cheapest violators to min-3; recommend.py's cap does NOT —
+    # an all-over-budget set yields an empty list (handler then deflects gracefully).
+    prods = [_p("A Boot", "S", 250), _p("B Boot", "S", 300), _p("C Boot", "S", 400)]
+    kept = [p for p in prods if rc._within_budget(p, 150)]
+    assert kept == []
+
+
+# --- Part E: dislikes negative-match (board #25 Fix D) --------------------------------
+
+
+def test_matches_dislike_whole_token_conservative():
+    assert rc._matches_dislike("Slim Fit Stretch Chinos", ["slim"]) is True
+    assert rc._matches_dislike("Relaxed Tapered Chinos", ["slim"]) is False
+    # whole-token matching: 'tan' must NOT match inside 'mountain'
+    assert rc._matches_dislike("Mountain Hardwear Jacket", ["tan"]) is False
+    # normalizes hyphen/underscore like the taste extractor
+    assert rc._matches_dislike("Low Cut Linen Vest", ["low-cut"]) is True
+
+
+def test_matches_dislike_empty_is_noop():
+    assert rc._matches_dislike("Anything At All", []) is False
+
+
+# --- Part F: brand-graph membership partition (board #25 Fix B) -----------------------
+
+
+def test_partition_demotes_off_graph_stable():
+    # A graph brand (Uniqlo) sorts above an unknown; order preserved WITHIN each group.
+    a = _p("Uniqlo Wool Coat", "Nordstrom", 120)  # in graph
+    b = _p("Acme Nobody Field Jacket", "RandomShop", 90)  # off graph
+    c = _p("Uniqlo Down Parka", "Zappos", 110)  # in graph
+    out = rc._partition_by_graph([b, a, c])
+    assert out == [a, c, b]  # graph brands first (a before c), off-graph last
+
+
+def test_partition_drops_nothing():
+    prods = [_p("Acme One", "S1", 10), _p("Acme Two", "S2", 20)]
+    assert len(rc._partition_by_graph(prods)) == 2
