@@ -402,3 +402,20 @@ def test_blend_report_carries_the_marcus_looks_flag():
     assert "FOR MARCUS" in html
     # absent when looks ARE loaded.
     assert "FOR MARCUS" not in _blend_report_html([_report_result(looks_note=None)])
+
+
+def test_blend_report_standalone_only_renders_with_flag():
+    # The on-main default until the looks PR #270 merges: no looks loaded -> standalone-only
+    # blend with the Marcus flag. The report must render (no look folders), carry the flag,
+    # and still parse the standalone cards.
+    from mart_mcp.server import _LOOKS_EMPTY_NOTE, _blend_report_html, _parse_report
+
+    r = _report_result(looks_note=_LOOKS_EMPTY_NOTE)
+    r["looks"] = []
+    r["looks_included"] = 0
+    r["origins"] = {"looks": 0, "gap": 1}
+    html = _blend_report_html([r])
+    assert "<div class='lookgroup'>" not in html  # no rendered look folders (the CSS rule still exists)
+    assert "FOR MARCUS" in html  # the flag
+    parsed = _parse_report(html)
+    assert [c["title"] for c in parsed[0]["items"]] == ["Leather Belt"]
