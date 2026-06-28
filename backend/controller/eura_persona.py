@@ -508,7 +508,7 @@ Do (if they wave the extras off): "All good — have fun tonight.\""""
 # get_system_prompt after the 1C group, before _brevity. Each reverts independently.
 # Pass 5A.2-tail — phrase-tic suppression (always-on)
 _PHRASE_SUPPRESSION_TAIL = """PHRASE SUPPRESSION (STRICT):
-Never say: "that's the move", "without trying", "intentional", "grounds it", "does the work/heavy lifting."
+Never say: "that's the move", "is the move", "without trying", "intentional", "grounds it", "does the work/heavy lifting."
 Never say "you're done/set/good/there" before accessories are covered — say "that's the base" instead.
 Say what you mean in concrete terms. Decisiveness IS the personality — no catchphrases."""
 # Pass 5A.3-tail — default-outfit diversity (always-on)
