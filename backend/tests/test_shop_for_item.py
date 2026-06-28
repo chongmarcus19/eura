@@ -461,6 +461,17 @@ async def test_handler_resolves_session_over_profile(monkeypatch):
     assert captured["budget_max"] == 300.0
 
 
+def test_clear_temporary_state_resets_shop_budget():
+    """board #4: a 15-min-expired session must not carry a stale budget into the next one.
+    clear_temporary_state() runs on expiry, so it must reset shop_budget_max."""
+    from controller.session_state import SessionState
+
+    s = SessionState(user_id="u")
+    s.shop_budget_max = 150.0
+    s.clear_temporary_state()
+    assert s.shop_budget_max is None
+
+
 # --- board #8 integration: budget parsed upstream carries across an intent switch ---
 
 
@@ -501,6 +512,7 @@ async def test_budget_from_coaching_turn_carries_to_shop_turn(monkeypatch):
         [
             [{"intent": "fashion_question", "params": {}}],
             [{"intent": "shop_for_item", "params": {"item": "jacket"}}],
+            [{"intent": "shop_for_item", "params": {"item": "jacket"}}],
         ]
     )
 
@@ -509,23 +521,28 @@ async def test_budget_from_coaching_turn_carries_to_shop_turn(monkeypatch):
 
     monkeypatch.setattr("controller.mira_controller.classify_intents", _fake_classify)
 
-    # Capture the budget visible on session state when routing dispatches to a handler.
-    seen = {}
+    # Record (intent, budget-on-state) each time routing dispatches to a handler.
+    seen = []
 
     async def _fake_exec(intent, params, user_input, context):
-        seen[intent] = getattr(c.state, "shop_budget_max", None)
+        seen.append((intent, getattr(c.state, "shop_budget_max", None)))
         return {"response": "ok", "data": None}
 
     monkeypatch.setattr(c, "_execute_handler", _fake_exec)
 
-    # Turn 1 — budget stated on a COACHING turn, no shop intent.
+    # Turn 1 — budget stated on a COACHING turn, no shop intent: parsed + persisted upstream.
     await c.process_user_request("I can probably spend like 100 to 150. What kind of jacket would work?")
-    assert c.state.shop_budget_max == 150.0  # parsed + persisted upstream of routing
-    assert seen["fashion_question"] == 150.0  # already on state when the coaching handler dispatched
+    assert c.state.shop_budget_max == 150.0
+    assert seen[-1] == ("fashion_question", 150.0)  # already on state when the coaching handler dispatched
 
-    # Turn 2 — no budget in the utterance; the carried 150 is on state for the shop handler.
+    # Turn 2 — no budget in the utterance: the carried 150 is PRESERVED for the shop handler.
     await c.process_user_request("yeah can you find me some options?")
-    assert seen["shop_for_item"] == 150.0
+    assert seen[-1] == ("shop_for_item", 150.0)
+
+    # Turn 3 — a fresh budget on a later turn OVERWRITES the carried one (freshest wins).
+    await c.process_user_request("actually keep it under 80")
+    assert c.state.shop_budget_max == 80.0
+    assert seen[-1] == ("shop_for_item", 80.0)
 
 
 # silence unused-import lint when chat_handlers is only used via the mixin
