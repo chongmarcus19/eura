@@ -187,6 +187,76 @@ async def judge_set(resolved: dict[str, Any], *, completer: Completer | None = N
     }
 
 
+# --- Deterministic-vs-judge divergence (board #168) -----------------------------
+
+# Surface (don't auto-resolve) when the cheap token-palette axis and the holistic judge
+# disagree by more than this on the 0-1 scale. The divergence is itself signal — it's what
+# caught the bright-white-tee in round 3 (deterministic palette 0.80 vs judge 0.40): the
+# token matcher counts white=white as on-palette but the judge kills the washed/tonal-intent
+# violation the tokens can't see.
+_DIVERGENCE_THRESHOLD = 0.3
+
+
+def _vision_grounding(resolved: dict[str, Any]) -> list[dict[str, Any]]:
+    """The wash/finish + logo-loudness reads vision captured per role (#166) — the grounded
+    signals BOTH the deterministic palette axis AND the text-only judge are blind to. We
+    surface them on a divergence to help a human see WHICH side is right (e.g. 'washed black'
+    or a 'loud' logo explains a low judge against a high token-palette)."""
+    out: list[dict[str, Any]] = []
+    for r in resolved.get("roles", []) or []:
+        v = r.get("vision")
+        if not v:
+            continue
+        wash = str(v.get("wash") or "").strip().lower()
+        logo = str(v.get("logo_loudness") or "").strip().lower()
+        notable_wash = wash not in ("", "n/a", "none")
+        notable_logo = logo in ("subtle", "loud")
+        if notable_wash or notable_logo:
+            out.append(
+                {
+                    "slot": r["slot"],
+                    "vision_color": v.get("vision_color"),
+                    "wash": wash if notable_wash else None,
+                    "logo_loudness": logo if notable_logo else None,
+                }
+            )
+    return out
+
+
+def grade_divergence(resolved: dict[str, Any], det: dict[str, Any], judge: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Compare the deterministic PALETTE axis to the HOLISTIC judge (both 0-1). Returns a
+    divergence block (or None when either side is unavailable) — and, when they diverge
+    >threshold, the vision wash/logo grounding so the gap can be adjudicated, NOT auto-
+    deferred to either side. The judge is holistic (lane/tier/silhouette too), so a low
+    judge isn't necessarily a palette miss — that's exactly why we surface, not defer."""
+    det_palette = (det.get("palette_cohesion") or {}).get("score")
+    if det_palette is None or not judge or not judge.get("applicable") or judge.get("score") is None:
+        return None
+    judge_score = judge["score"]
+    delta = round(abs(det_palette - judge_score), 3)
+    diverged = delta > _DIVERGENCE_THRESHOLD
+    block: dict[str, Any] = {
+        "diverged": diverged,
+        "delta": delta,
+        "threshold": _DIVERGENCE_THRESHOLD,
+        "palette_deterministic": det_palette,
+        "judge": judge_score,
+        "vision_grounding": _vision_grounding(resolved) if diverged else [],
+    }
+    if diverged:
+        if det_palette > judge_score:
+            block["note"] = (
+                "tokens read on-palette but the judge is unhappy — likely wash/finish, logo-loudness, "
+                "tier, or lane the palette axis can't see; check vision_grounding."
+            )
+        else:
+            block["note"] = (
+                "judge happier than the token palette — the off-palette flags may be false negatives "
+                "(bare-title roles vision didn't reach); check vision_grounding."
+            )
+    return block
+
+
 # --- Top-level -------------------------------------------------------------------
 
 
@@ -195,7 +265,9 @@ async def grade_look_set(
 ) -> dict[str, Any]:
     """Grade a resolved look: the deterministic sub-axes + flags (always) and, when
     with_judge, the holistic LLM verdict vs intent. Returns the full grade — the
-    diagnostic the refine loop reads to decide v2 constraints."""
+    diagnostic the refine loop reads to decide v2 constraints. When both the deterministic
+    palette axis and the judge are available, a `divergence` block (#168) reports the gap
+    between them (surfaced, never auto-deferred), grounded by vision's wash/logo reads."""
     det = grade_deterministic(resolved)
     grade: dict[str, Any] = {
         "look_id": resolved.get("look_id"),
@@ -204,7 +276,16 @@ async def grade_look_set(
         "set_coherence": det["set_coherence"],
         "flags": det["flags"],
         "judge": None,
+        "divergence": None,
     }
     if with_judge:
         grade["judge"] = await judge_set(resolved, completer=completer)
+        grade["divergence"] = grade_divergence(resolved, det, grade["judge"])
+        if grade["divergence"] and grade["divergence"]["diverged"]:
+            d = grade["divergence"]
+            higher = "deterministic palette" if d["palette_deterministic"] > d["judge"] else "judge"
+            grade["flags"].append(
+                f"divergence: deterministic palette {d['palette_deterministic']:.2f} vs judge "
+                f"{d['judge']:.2f} (Δ{d['delta']:.2f} > {d['threshold']}) — {higher} higher; surfaced, not auto-resolved"
+            )
     return grade

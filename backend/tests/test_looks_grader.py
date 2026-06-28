@@ -261,3 +261,65 @@ def test_grade_look_set_without_judge():
     g = asyncio.run(grade_look_set(res, with_judge=False))
     assert g["judge"] is None
     assert g["set_coherence"] is not None
+    assert g["divergence"] is None  # #168: no judge -> no divergence
+
+
+# === deterministic-vs-judge divergence (board #168) =============================
+
+
+def test_divergence_flagged_when_palette_high_but_judge_low():
+    # palette 1.0 (on-color), judge 4/10 -> 0.4; |1.0-0.4|=0.6 > 0.3 -> diverged.
+    res = _resolved([_role("base", color="black", title="black tee")])
+    g = asyncio.run(grade_look_set(res, completer=_completer('{"score": 4, "reasoning": "off", "issues": []}')))
+    d = g["divergence"]
+    assert d is not None and d["diverged"] is True
+    assert d["delta"] == 0.6 and d["palette_deterministic"] == 1.0 and d["judge"] == 0.4
+    assert "tokens read on-palette" in d["note"]  # det-higher-than-judge note
+    assert any("divergence:" in f and "deterministic palette" in f for f in g["flags"])
+
+
+def test_no_divergence_when_palette_and_judge_aligned():
+    # palette 1.0, judge 9/10 -> 0.9; |1.0-0.9|=0.1 < 0.3 -> not diverged, no flag.
+    res = _resolved([_role("base", color="black", title="black tee")])
+    g = asyncio.run(grade_look_set(res, completer=_completer('{"score": 9, "reasoning": "great", "issues": []}')))
+    d = g["divergence"]
+    assert d is not None and d["diverged"] is False
+    assert d["delta"] == 0.1 and d["vision_grounding"] == []
+    assert not any("divergence:" in f for f in g["flags"])
+
+
+def test_divergence_surfaces_vision_wash_and_logo_grounding():
+    # on-palette by tokens (palette 1.0) but vision saw a washed finish + loud logo; judge low.
+    r = _role("base", color="black", title="black tee")
+    r["vision"] = {"vision_color": "black", "wash": "washed/faded", "logo_loudness": "loud", "confidence": 0.9}
+    res = _resolved([r])
+    g = asyncio.run(grade_look_set(res, completer=_completer('{"score": 3, "reasoning": "clashes", "issues": []}')))
+    d = g["divergence"]
+    assert d["diverged"] is True
+    ground = d["vision_grounding"]
+    assert len(ground) == 1 and ground[0]["slot"] == "base"
+    assert ground[0]["wash"] == "washed/faded" and ground[0]["logo_loudness"] == "loud"
+
+
+def test_divergence_ignores_unremarkable_vision_reads():
+    # vision ran but wash=n/a + logo=none -> nothing notable to surface as grounding.
+    r = _role("base", color="black", title="black tee")
+    r["vision"] = {"vision_color": "black", "wash": "n/a", "logo_loudness": "none", "confidence": 0.9}
+    res = _resolved([r])
+    g = asyncio.run(grade_look_set(res, completer=_completer('{"score": 4, "reasoning": "off", "issues": []}')))
+    assert g["divergence"]["diverged"] is True
+    assert g["divergence"]["vision_grounding"] == []
+
+
+def test_divergence_none_when_no_palette_axis():
+    # no color targets -> palette axis None -> divergence not computable even with a judge.
+    res = _resolved([_role("base", color=None, title="a plain tee")])
+    g = asyncio.run(grade_look_set(res, completer=_completer('{"score": 4, "reasoning": "x", "issues": []}')))
+    assert g["divergence"] is None
+
+
+def test_divergence_none_when_judge_not_applicable():
+    res = _resolved([_role("base", color="black", title="black tee")])
+    g = asyncio.run(grade_look_set(res, completer=_completer("no json here")))
+    assert g["judge"]["applicable"] is False
+    assert g["divergence"] is None
