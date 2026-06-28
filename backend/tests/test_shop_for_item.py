@@ -46,13 +46,21 @@ from eura_mcp import build_loop
         ("max 150", 150.0),
         ("recommend me jeans", None),
         ("where can i get loafers", None),
-        # board #4 Fix A — ranges (take upper bound)
-        ("100 to 150 max", 150.0),
-        ("like 100 to 150", 150.0),
-        ("$100-150", 150.0),
-        ("100 to 200 dollars", 200.0),
-        ("between 100 and 150", 150.0),
-        # board #4 Fix A — post-positioned cues
+        # board #4 Fix A ranges — board #12 gates them on a money signal (so a bare range
+        # with no money word no longer counts as a budget).
+        ("100 to 150 max", 150.0),  # money: "max"
+        ("$100-150", 150.0),  # money: "$"
+        ("100 to 200 dollars", 200.0),  # money: "dollars"
+        ("spend like 100 to 150", 150.0),  # money: "spend"
+        ("I can do 100 to 150", 150.0),  # money: "can do" cue -> range upper bound, not pre-cue 100
+        ("I spent 300 to 400 on my last jacket", 400.0),  # money: "spent"
+        # board #12 — bare ranges WITHOUT a money signal are no longer a budget
+        ("like 100 to 150", None),
+        ("between 100 and 150", None),
+        ("it's gonna be 90 to 100 degrees today", None),
+        ("there will be like 100 to 150 people at the wedding", None),
+        ("I can probably do 100 to 150", None),  # "probably" breaks "can do" adjacency (documented outlier)
+        # board #4 Fix A — post-positioned cues (not gated — carry their own cue)
         ("150 max", 150.0),
         ("150 tops", 150.0),
         ("150 ceiling", 150.0),

@@ -50,6 +50,16 @@ _SHOP_PRICE_PLAIN = re.compile(r"\$\s*(\d[\d,]*)|\b(\d[\d,]*)\s*(?:dollars?|buck
 # No clothing budget is realistically under ~$25, so a low "X to Y" range is far more likely
 # sizing ("I'm a 10 to 12") than a budget — the range parse ignores it below this. (board #4)
 _MIN_PLAUSIBLE_BUDGET = 25.0
+# Money signal (board #12) — a BARE numeric range only counts as a budget when the utterance
+# also carries one of these, so non-money ranges ("90 to 100 degrees", "100 to 150 people")
+# parsed on every turn don't become a budget. Includes the board #4 "can do"/"could do" cue
+# family so "I can do 100 to 150" still resolves to the range's upper bound (150), not the
+# pre-cue's lower bound (100). Inflections "spent"/"paid"/singular "dollar" included.
+_MONEY_SIGNAL = re.compile(
+    r"\$|\b(?:dollars?|spend|spent|budget|under|max(?:imum)?|afford\w*|price[sd]?|cost[s]?"
+    r"|pay|paid|can do|could do)\b",
+    re.IGNORECASE,
+)
 # Garment-phrase word cap. _gender_query prepends "mens"/"womens" downstream, so the
 # effective user-word budget is this minus one. Tunable — raise if real queries clip
 # legit stacked modifiers ("dark olive heavyweight cotton twill chore jacket").
@@ -80,9 +90,12 @@ def _parse_shop_budget(text: str) -> float | None:
     bound), a post-positioned cue ("150 max"), a pre-positioned cue ("under 150"),
     then a bare price ("$200" / "200 dollars").
     """
-    # Range — take the upper bound; ignore implausibly-low ranges (sizing, not budget).
+    # Range — take the upper bound, but ONLY when the utterance carries a money signal
+    # (board #12): a bare range like "90 to 100 degrees" / "100 to 150 people" must not be
+    # read as a budget now that this runs on every turn. Also ignore implausibly-low ranges
+    # (sizing, not budget).
     mr = _SHOP_BUDGET_RANGE.search(text)
-    if mr:
+    if mr and _MONEY_SIGNAL.search(text):
         a, b = _to_float(mr.group(1)), _to_float(mr.group(2))
         if a is not None and b is not None and max(a, b) >= _MIN_PLAUSIBLE_BUDGET:
             return max(a, b)
