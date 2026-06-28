@@ -313,5 +313,70 @@ def test_regex_does_not_overmatch_shop(text, not_intent):
     assert got != not_intent
 
 
+# --- board #25 Fix A / #34: profile budget enforced on a budget-LESS query ----------
+
+
+def test_coerce_budget():
+    from controller.handlers.chat_handlers import _coerce_budget
+
+    assert _coerce_budget(150) == 150.0
+    assert _coerce_budget("$150") == 150.0
+    assert _coerce_budget("$50-150") is None  # a range is not a clean ceiling -> open
+    assert _coerce_budget(0) is None
+    assert _coerce_budget(None) is None
+    assert _coerce_budget(True) is None  # bool is not a budget
+
+
+def _self_with_profile_budget(budget):
+    s = _fake_self()
+    # Profile budget lives INSIDE taste_identity (board #34): the handler reads it from
+    # the same row it already loads for synthesized_anchor.
+    s.db = types.SimpleNamespace(
+        get_taste_identity=lambda uid: {"synthesized_anchor": "elevated workwear", "budget_max": budget}
+    )
+    return s
+
+
+async def test_profile_budget_caps_a_budgetless_query(monkeypatch):
+    """'shop for boots' states no price, but the profile carries budget_max=150 ->
+    over-budget items are dropped. This is the gap: budget was utterance-only before."""
+    from services.mart.harness.engine import parse_price
+
+    def fake_search(query, brands, max_results, start, max_price=None):
+        return [
+            _raw("1", "Mens Steve Madden Troopa Boot", "Steve Madden", "$179.95", "zappos.com"),
+            _raw("2", "Mens Ariat Groundbreaker Boot", "Ariat", "$164.95", "buckle.com"),
+            _raw("3", "Mens Nike Manoa Leather Boot", "Nike", "$129.99", "footlocker.com"),
+        ]
+
+    monkeypatch.setattr(rec_mod, "_search_fn", fake_search)
+    monkeypatch.setattr(eura_persona, "get_system_prompt", lambda *a, **k: "SYS")
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    monkeypatch.setattr(cfg, "EURA_SHOP_ASYNC", False)
+
+    out = await ChatHandlersMixin._handle_shop_for_item(
+        _self_with_profile_budget(150), {"item": "boots"}, "shop for boots", {}
+    )
+    prices = [p["price"] for p in (out.get("data") or {}).get("products", [])]
+    assert prices, "expected at least one product"
+    assert all((parse_price(p)[0] or 0) <= 150 for p in prices), f"over-budget leaked: {prices}"
+
+
+async def test_no_budget_anywhere_leaves_open(monkeypatch):
+    """No utterance price AND no profile budget -> no cap (open budget), not an error."""
+
+    def fake_search(query, brands, max_results, start, max_price=None):
+        return [_raw("1", "Mens Some Boot", "X", "$300", "shop.com")]
+
+    monkeypatch.setattr(rec_mod, "_search_fn", fake_search)
+    monkeypatch.setattr(eura_persona, "get_system_prompt", lambda *a, **k: "SYS")
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    monkeypatch.setattr(cfg, "EURA_SHOP_ASYNC", False)
+
+    out = await ChatHandlersMixin._handle_shop_for_item(_fake_self(), {"item": "boots"}, "shop for boots", {})
+    prices = [p["price"] for p in (out.get("data") or {}).get("products", [])]
+    assert prices  # $300 survives — there's no budget to enforce
+
+
 # silence unused-import lint when chat_handlers is only used via the mixin
 _ = chat_handlers
