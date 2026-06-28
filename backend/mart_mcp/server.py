@@ -297,6 +297,48 @@ def _feed_board(result: dict[str, Any]) -> list:
     return board
 
 
+def _blend_board(result: dict[str, Any]) -> list:
+    """Render a BLENDED feed (CD #188/#189) as a visual board: each look as a CONTAINER
+    (header + its role pieces), then the standalone pieces — so a human sees the blend
+    the way the feed surfaces it (outfits first, loose pieces after)."""
+    from services.mart.harness.preview import fetch_image_bytes
+
+    who = result.get("who") or {}
+    label = who.get("name") or who.get("persona_id") or "inline profile"
+    head = (
+        f"BLENDED FEED — {label} ({result.get('profile', {}).get('taste_identity', '')})\n"
+        f"ratio {result.get('ratio')} (looks {result.get('looks_included')}/{result.get('looks_requested')} · "
+        f"items {result.get('standalone_included')}) | size {result.get('size')} thin={result.get('thin')} | "
+        f"origins {result.get('origins')}"
+    )
+    board: list = [head]
+    for le in result.get("looks", []):
+        sc = (le.get("grade") or {}).get("set_coherence")
+        board.append(
+            f"\n=== LOOK: {le.get('name')} [{le.get('taste_lane')}] — palette {le.get('palette')} | "
+            f"set-coherence {_fmt_score(sc)} | {le.get('covered')}/{le.get('role_total')} roles ==="
+        )
+        for it in le.get("items", []):
+            board.append(
+                f"  · {it.get('slot')}/{it.get('category')}: {(it.get('title') or '')[:56]} | "
+                f"{it.get('brand') or '?'} | {it.get('price') or '?'}"
+            )
+            fetched = fetch_image_bytes(it.get("image_url") or "")
+            if fetched:
+                board.append(Image(data=fetched[0], format=fetched[1]))
+    if result.get("items"):
+        board.append("\n=== STANDALONE PIECES ===")
+    for it in result.get("items", []):
+        board.append(
+            f"[{it.get('origin') or '?'}] {(it.get('title') or '')[:60]} | {it.get('brand') or '?'} | "
+            f"{it.get('price') or '?'}  — {(it.get('rationale') or '')[:64]}"
+        )
+        fetched = fetch_image_bytes(it.get("image_url") or "")
+        if fetched:
+            board.append(Image(data=fetched[0], format=fetched[1]))
+    return board
+
+
 REPORT_IMG_PX = 200  # compact thumbnail size for report base64 (emittable as an artifact)
 
 
@@ -572,6 +614,84 @@ async def feed(
             return _feed_board(result)
         if embed_images:  # structured: embed AFTER the (lean) log was written
             _embed_images(result["feed"])
+        return result
+
+
+@mcp.tool()
+async def blended_feed(
+    persona_id: str = "",
+    profile: dict[str, Any] | None = None,
+    tier: str = "cold",
+    look_ids: list[str] | None = None,
+    looks_count: int = 2,
+    standalone_count: int = 7,
+    budget_tier: str = "accessible",
+    config: str = "brand_gate_filtered",
+    with_taste: bool = True,
+    grade_looks: bool = True,
+    set_id: str = "eura_mart_looks",
+    visual: bool = True,
+    embed_images: bool = True,
+) -> Any:
+    """Build a BLENDED feed — the proactive feed as a BLEND of origins (founder #182,
+    CD #188/#189), NEVER all-looks. Default ~2 look CONTAINERS + ~7 standalone pieces =
+    8-10 cards:
+      - LOOKS (origin 3): each chosen Look is resolved across tiers + graded and kept
+        WHOLE as a container (one entity wrapping its role products; CD #188 = container,
+        not flattened). `look_ids` chooses which to consider (default: all in `set_id`);
+        the ratio trims to `looks_count` (best set-coherence first). The official looks
+        file is empty on main (lands via the review PR) -> a standalone-only blend is the
+        honest v1 default until looks merge.
+      - STANDALONE PIECES (origin 2): need_generator -> build_feed gap/affinity/
+        enhancement, capped at `standalone_count` (best score first), deduped against
+        products already inside a look. (Origin 1, explicit user-stated needs, is
+        Marcus's lane and joins as more pieces once that read lands.)
+
+    The blend RATIO (`looks_count`/`standalone_count`) is configurable so the cadence
+    simulator can sweep it — defaults are CD #189's locked 2/7. Set the user by
+    `profile` (inline coaching struct) or `persona_id` (+ closet `tier` cold/warm);
+    `budget_tier` is the per-category ceiling tier for look resolution. `visual`=True
+    returns a picture board (looks as containers, then loose pieces); visual=False
+    returns the structured blend. Needs SERPAPI_KEY for real products."""
+    with contextlib.redirect_stdout(sys.stderr):
+        from services.mart.harness.feed_blend import build_blended_feed
+        from services.mart.harness.looks import get_look, get_look_set
+        from services.mart.harness.personas import get_persona, list_personas
+
+        if profile:
+            prof, who = profile, {"source": "inline"}
+        elif persona_id:
+            persona = get_persona(persona_id)
+            if persona is None:
+                return {
+                    "error": f"unknown persona {persona_id!r}",
+                    "personas": [p["persona_id"] for p in list_personas()],
+                }
+            prof, who = persona.profile(tier), {"persona_id": persona.persona_id, "name": persona.name, "tier": tier}
+        else:
+            return {"personas": list_personas(), "hint": "pass persona_id or profile; look_ids picks looks"}
+
+        if look_ids:
+            looks = [lk for lid in look_ids if (lk := get_look(lid, set_id=set_id))]
+        else:
+            looks = get_look_set(set_id)
+
+        result = await build_blended_feed(
+            prof,
+            looks,
+            looks_count=looks_count,
+            standalone_count=standalone_count,
+            budget_tier=budget_tier,
+            config=config,
+            with_taste=with_taste,
+            grade_looks=grade_looks,
+        )
+        result["who"] = who
+        if visual:
+            return _blend_board(result)
+        if embed_images:
+            _embed_images([it for le in result["looks"] for it in le.get("items", [])])
+            _embed_images(result["items"])
         return result
 
 
