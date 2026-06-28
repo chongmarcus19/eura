@@ -104,6 +104,40 @@ async def test_recommend_products_maps_cards_and_filters(monkeypatch):
     assert out and all({"title", "brand", "price", "source", "image_url", "product_url"} <= set(c) for c in out)
 
 
+async def test_recommend_products_drops_disliked_attribute(monkeypatch):
+    """Fix D integration: dislikes flow through recommend_products and a matching title
+    is dropped (the async test only asserts threading; _matches_dislike is isolated)."""
+
+    def fake_search(query, brands, max_results, start, max_price=None):
+        return [
+            _raw("1", "Mens Western Rancher Boot", "Generic", "$120", "shop.com"),
+            _raw("2", "Mens Chelsea Boot Brown", "Thursday", "$140", "shop.com"),
+        ]
+
+    monkeypatch.setattr(rec_mod, "_search_fn", fake_search)
+    out = await rec_mod.recommend_products("boots", gender="men", dislikes=["western"], top_n=5)
+    titles = " ".join(c["title"].lower() for c in out)
+    assert "western" not in titles  # disliked attribute dropped
+    assert any("chelsea" in c["title"].lower() for c in out)  # non-matching kept
+
+
+async def test_recommend_products_ranks_graph_brand_first(monkeypatch):
+    """Fix B integration: an in-graph brand (Nike) sorts above an off-graph one through
+    recommend_products. Uses 'boots' (a thin cell -> open-web, no brand-gate enforcement)
+    so both survivors reach the partition."""
+
+    def fake_search(query, brands, max_results, start, max_price=None):
+        return [
+            _raw("1", "Mens Generic Trail Boot", "Nobody", "$90", "shop.com"),  # off-graph (input first)
+            _raw("2", "Mens Nike Manoa Boot", "Nike", "$80", "footlocker.com"),  # in-graph
+        ]
+
+    monkeypatch.setattr(rec_mod, "_search_fn", fake_search)
+    out = await rec_mod.recommend_products("boots", gender="men", top_n=5)
+    assert len(out) == 2  # nothing dropped (no budget, no dislikes)
+    assert "nike" in (out[0]["brand"] or "").lower()  # graph brand promoted to #1
+
+
 # --- build_loop.grade_shop ------------------------------------------------------
 
 
