@@ -1,0 +1,421 @@
+"""Unit tests for the feed-from-Looks blend assembler (CD #188/#189).
+
+Two layers, both offline + deterministic:
+  - the PURE blend (`look_to_feed_entry` transform + `assemble_blend` ratio/dedup/order),
+    tested with hand-built entries — no engine, no LLM, no SerpAPI.
+  - the ORCHESTRATOR (`build_blended_feed`) end to end with a fake search_fn + fake need
+    completer + with_taste off, through `raw_serpapi` (no brand gate / graph judge).
+
+Run:  cd backend && pytest tests/test_feed_blend.py -q
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from services.mart.harness.feed_blend import (
+    ITEM_ENTRY,
+    LOOK_ENTRY,
+    assemble_blend,
+    build_blended_feed,
+    look_to_feed_entry,
+)
+from services.mart.harness.looks import Look
+
+# --- transform: resolver output -> a look CONTAINER entry ------------------------
+
+
+def _resolved(covered=2, uncovered=0):
+    roles = []
+    for i in range(covered):
+        roles.append(
+            {
+                "slot": ["outer", "base", "feet"][i % 3],
+                "category": "outerwear",
+                "descriptor": f"piece {i}",
+                "eura_pov": "because",
+                "score": 0.8,
+                "on_color": True,
+                "required": True,
+                "covered": True,
+                "product": {
+                    "title": f"Product {i}",
+                    "brand": "Acme",
+                    "price": "$80",
+                    "source": "acme.com",
+                    "url": "https://acme.com/p",
+                    "retailer_url": "https://retailer.com/p",
+                    "image_url": "https://img/p.jpg",
+                },
+            }
+        )
+    for j in range(uncovered):
+        roles.append(
+            {
+                "slot": "accent",
+                "category": "accessories",
+                "descriptor": f"missing {j}",
+                "required": True,
+                "covered": False,
+                "product": None,
+            }
+        )
+    return {
+        "look_id": "lk1",
+        "name": "Rugged Fall",
+        "taste_lane": "rugged-casual",
+        "palette": "earthy",
+        "silhouette": "relaxed",
+        "eura_pov": "the idea",
+        "roles": roles,
+        "set": {
+            "role_total": covered + uncovered,
+            "covered": covered,
+            "complete": uncovered == 0,
+            "mean_role_score": 0.8,
+        },
+    }
+
+
+def test_look_to_feed_entry_builds_container():
+    entry = look_to_feed_entry(_resolved(covered=2), grade={"set_coherence": 0.9, "judge": None, "flags": []})
+    assert entry["type"] == LOOK_ENTRY
+    assert entry["look_id"] == "lk1"
+    assert entry["item_count"] == 2
+    assert len(entry["items"]) == 2
+    # retailer_url wins over url when present (#167 enrichment).
+    assert entry["items"][0]["url"] == "https://retailer.com/p"
+    assert entry["set_coherence"] == 0.9
+    assert entry["grade"]["set_coherence"] == 0.9
+
+
+def test_look_to_feed_entry_omits_uncovered_but_counts_them():
+    entry = look_to_feed_entry(_resolved(covered=2, uncovered=1))
+    assert entry["item_count"] == 2  # only resolved products become cards
+    assert entry["role_total"] == 3  # but coverage stays honest
+    assert entry["covered"] == 2
+    assert entry["complete"] is False
+    assert entry["set_coherence"] is None  # no grade passed
+
+
+# --- assemble: the pure blend ---------------------------------------------------
+
+
+def _look_entry(look_id, coherence, item_titles):
+    return {
+        "type": LOOK_ENTRY,
+        "look_id": look_id,
+        "name": look_id,
+        "set_coherence": coherence,
+        "set_score": coherence,
+        "covered": len(item_titles),
+        "role_total": len(item_titles),
+        "items": [{"title": t, "source": "x.com"} for t in item_titles],
+    }
+
+
+def _item_entry(title, score, origin="gap", source="y.com"):
+    return {"type": ITEM_ENTRY, "title": title, "source": source, "score": score, "origin": origin}
+
+
+def test_assemble_blend_trims_to_ratio_and_orders():
+    looks = [_look_entry("a", 0.5, ["A1"]), _look_entry("b", 0.9, ["B1"]), _look_entry("c", 0.7, ["C1"])]
+    items = [_item_entry("i1", 0.7), _item_entry("i2", 0.9), _item_entry("i3", 0.5)]
+    blend = assemble_blend(looks, items, looks_count=2, standalone_count=2)
+
+    assert blend["looks_included"] == 2
+    assert blend["standalone_included"] == 2
+    assert blend["ratio"] == "2:2"
+    assert blend["size"] == 4
+    # looks LEAD, best set-coherence first; then items, best score first.
+    assert [e["look_id"] for e in blend["looks"]] == ["b", "c"]
+    assert [e["title"] for e in blend["items"]] == ["i2", "i1"]
+    # feed = looks then items.
+    assert blend["feed"][0]["type"] == LOOK_ENTRY
+    assert blend["feed"][-1]["type"] == ITEM_ENTRY
+
+
+def test_assemble_blend_dedups_standalone_against_looks():
+    looks = [_look_entry("a", 0.9, ["Shared Jacket"])]
+    # "Shared Jacket"/x.com is inside the look -> must NOT also appear as a loose piece,
+    # even though its score is highest.
+    items = [
+        _item_entry("Shared Jacket", 0.99, source="x.com"),
+        _item_entry("Belt", 0.8),
+        _item_entry("Tee", 0.7),
+    ]
+    blend = assemble_blend(looks, items, looks_count=1, standalone_count=2)
+    titles = [e["title"] for e in blend["items"]]
+    assert "Shared Jacket" not in titles
+    assert titles == ["Belt", "Tee"]
+
+
+def test_assemble_blend_dedup_can_be_disabled():
+    looks = [_look_entry("a", 0.9, ["Shared Jacket"])]
+    items = [_item_entry("Shared Jacket", 0.99, source="x.com"), _item_entry("Belt", 0.8)]
+    blend = assemble_blend(looks, items, looks_count=1, standalone_count=2, dedup=False)
+    assert "Shared Jacket" in [e["title"] for e in blend["items"]]
+
+
+def test_assemble_blend_standalone_only():
+    items = [_item_entry("i1", 0.7), _item_entry("i2", 0.9)]
+    blend = assemble_blend([], items, looks_count=2, standalone_count=5)
+    assert blend["looks_included"] == 0
+    assert blend["standalone_included"] == 2
+    assert blend["ratio"] == "0:2"
+
+
+def test_assemble_blend_ratio_sweep_endpoints():
+    # The cadence sim sweeps the ratio; 0 of either side is a valid endpoint — it must
+    # not crash, must include none of that side, and (for 0 looks) must NOT dedup a
+    # standalone against an UNSELECTED look (dedup is scoped to the chosen looks only).
+    looks = [_look_entry("a", 0.9, ["Shared Jacket"])]
+    items = [_item_entry("Shared Jacket", 0.99, source="x.com"), _item_entry("Belt", 0.8)]
+
+    no_looks = assemble_blend(looks, items, looks_count=0, standalone_count=2)
+    assert no_looks["looks_included"] == 0
+    assert all(e["type"] == ITEM_ENTRY for e in no_looks["feed"])
+    assert "Shared Jacket" in [e["title"] for e in no_looks["items"]]
+
+    no_items = assemble_blend(looks, items, looks_count=1, standalone_count=0)
+    assert no_items["standalone_included"] == 0
+    assert [e["type"] for e in no_items["feed"]] == [LOOK_ENTRY]
+
+
+def test_assemble_blend_thin_when_short_of_target():
+    blend = assemble_blend([_look_entry("a", 0.9, ["A1"])], [_item_entry("i1", 0.7)], looks_count=2, standalone_count=3)
+    assert blend["target_size"] == 5
+    assert blend["size"] == 2
+    assert blend["thin"] is True
+
+
+# --- orchestrator: end to end offline -------------------------------------------
+
+
+def _raw(title, source="brand.com", price="$80.00"):
+    return {
+        "product_id": title,
+        "title": title,
+        "brand": title.split()[0],
+        "price": price,
+        "currency": "USD",
+        "image_url": "",
+        "product_url": f"https://{source}/{title}",
+        "source": source,
+        "extensions": [],
+    }
+
+
+def _query_search(query, brands, max_results, start, max_price=None):
+    """A product per query — distinct titles so dedup/assembly are exercised."""
+    return [_raw(f"{query} item")][:max_results]
+
+
+def _fake_completer(content):
+    async def _fn(prompt):
+        return content
+
+    return _fn
+
+
+def _look(look_id, lane="rugged-casual"):
+    return Look.from_dict(
+        {
+            "look_id": look_id,
+            "name": look_id,
+            "taste_lane": lane,
+            "palette": "earthy warm",
+            "roles": [
+                {
+                    "slot": "outer",
+                    "canonical_category": "outerwear",
+                    "descriptor": "flannel overshirt",
+                    "required": True,
+                },
+                {"slot": "feet", "canonical_category": "boots", "descriptor": "moc-toe boots", "required": True},
+            ],
+        }
+    )
+
+
+_PROFILE = {
+    "gender": "men",
+    "taste_identity": "rugged-casual menswear",
+    "preferences": ["earthy tones"],
+    "rejections": ["flashy"],
+    "owns": ["denim jacket"],
+}
+
+_NEEDS_PAYLOAD = json.dumps(
+    [
+        {"category": "outerwear", "query": "field jacket", "intent": "open", "origin": "gap", "rationale": "no jacket"},
+        {
+            "category": "accessories",
+            "query": "leather belt",
+            "intent": "open",
+            "origin": "affinity",
+            "rationale": "ties it",
+        },
+        {
+            "category": "knitwear",
+            "query": "wool sweater",
+            "intent": "open",
+            "origin": "enhancement",
+            "rationale": "warmth",
+        },
+    ]
+)
+
+
+def test_build_blended_feed_offline_end_to_end():
+    blend = asyncio.run(
+        build_blended_feed(
+            _PROFILE,
+            [_look("lk_a"), _look("lk_b"), _look("lk_c")],
+            looks_count=2,
+            standalone_count=2,
+            config="raw_serpapi",
+            look_config="raw_serpapi",
+            with_taste=False,  # no taste LLM and (tied) no look judge
+            grade_looks=True,  # deterministic axes only when with_taste=False
+            resolve_links=False,
+            use_vision=False,
+            search_fn=_query_search,
+            need_completer=_fake_completer(_NEEDS_PAYLOAD),
+        )
+    )
+    # 2 of 3 candidate looks (ratio), each a container with its resolved roles.
+    assert blend["looks_included"] == 2
+    assert blend["looks_available"] == 3
+    assert all(e["type"] == LOOK_ENTRY for e in blend["looks"])
+    assert all(e["item_count"] >= 1 for e in blend["looks"])
+    assert blend["looks"][0]["grade"]["set_coherence"] is not None  # graded deterministically
+    # standalone pieces, capped, tagged with origin.
+    assert blend["standalone_included"] == 2
+    assert all(e["type"] == ITEM_ENTRY for e in blend["items"])
+    assert blend["size"] == 4
+    # feed = looks then loose pieces.
+    assert blend["feed"][0]["type"] == LOOK_ENTRY
+    assert blend["feed"][-1]["type"] == ITEM_ENTRY
+    # origins metadata (what the report/calibration reads): looks count + a per-origin
+    # standalone breakdown that sums to the standalone count — robust to which origins survive.
+    assert blend["origins"]["looks"] == blend["looks_included"]
+    assert sum(v for k, v in blend["origins"].items() if k != "looks") == blend["standalone_included"]
+
+
+def test_build_blended_feed_empty_looks_is_standalone_only():
+    blend = asyncio.run(
+        build_blended_feed(
+            _PROFILE,
+            [],  # no looks on disk (main reads eura_mart_looks.json as [])
+            looks_count=2,
+            standalone_count=3,
+            config="raw_serpapi",
+            with_taste=False,
+            grade_looks=True,
+            resolve_links=False,
+            use_vision=False,
+            search_fn=_query_search,
+            need_completer=_fake_completer(_NEEDS_PAYLOAD),
+        )
+    )
+    assert blend["looks_included"] == 0
+    assert blend["standalone_included"] == 3
+    assert blend["origins"]["looks"] == 0
+    assert blend["feed"][0]["type"] == ITEM_ENTRY
+
+
+# --- blended-feed HTML report (harness view) ------------------------------------
+
+
+def _report_result(looks_note=None):
+    return {
+        "who": {"name": "Marcus", "tier": "cold"},
+        "profile": {"taste_identity": "rugged-casual", "owns": ["denim jacket"]},
+        "ratio": "1:1",
+        "looks_included": 1,
+        "looks_requested": 2,
+        "standalone_included": 1,
+        "size": 2,
+        "thin": True,
+        "origins": {"looks": 1, "gap": 1},
+        "looks_note": looks_note,
+        "looks": [
+            {
+                "name": "Rugged Fall",
+                "look_id": "lk1",
+                "taste_lane": "rugged-casual",
+                "palette": "earthy",
+                "covered": 1,
+                "role_total": 2,
+                "grade": {"set_coherence": 0.9, "judge": {"score_10": 8}, "flags": ["off-palette: feet"]},
+                "items": [
+                    {
+                        "slot": "outer",
+                        "title": "Flannel Overshirt",
+                        "brand": "Acme",
+                        "price": "$80",
+                        "url": "https://a.com/p",
+                        "source": "a.com",
+                        "retailer_url": "https://a.com/p",
+                    }
+                ],
+            }
+        ],
+        "items": [
+            {
+                "origin": "gap",
+                "title": "Leather Belt",
+                "brand": "Tan",
+                "price": "$40",
+                "url": "https://b.com/p",
+                "source": "b.com",
+            }
+        ],
+    }
+
+
+def test_blend_report_round_trips_through_the_view_parser():
+    # The blended report must be readable by the SAME parser view_report/open_report use,
+    # so a look item AND a standalone piece both come back as parseable cards.
+    from mart_mcp.server import _blend_report_html, _parse_report
+
+    parsed = _parse_report(_blend_report_html([_report_result()]))
+    assert len(parsed) == 1
+    titles = [c["title"] for c in parsed[0]["items"]]
+    assert "Flannel Overshirt" in titles  # look-container item
+    assert "Leather Belt" in titles  # standalone piece
+    origins = {c["origin"] for c in parsed[0]["items"]}
+    assert origins == {"look", "gap"}
+
+
+def test_blend_report_carries_the_marcus_looks_flag():
+    from mart_mcp.server import _LOOKS_EMPTY_NOTE, _blend_report_html
+
+    html = _blend_report_html([_report_result(looks_note=_LOOKS_EMPTY_NOTE)])
+    assert "PR #270" in html
+    assert "FOR MARCUS" in html
+    # absent when looks ARE loaded.
+    assert "FOR MARCUS" not in _blend_report_html([_report_result(looks_note=None)])
+
+
+def test_blend_report_standalone_only_renders_with_flag():
+    # The on-main default until the looks PR #270 merges: no looks loaded -> standalone-only
+    # blend with the Marcus flag. The report must render (no look folders), carry the flag,
+    # and still parse the standalone cards.
+    from mart_mcp.server import _LOOKS_EMPTY_NOTE, _blend_report_html, _parse_report
+
+    r = _report_result(looks_note=_LOOKS_EMPTY_NOTE)
+    r["looks"] = []
+    r["looks_included"] = 0
+    r["origins"] = {"looks": 0, "gap": 1}
+    html = _blend_report_html([r])
+    assert "<div class='lookgroup'>" not in html  # no rendered look folders (the CSS rule still exists)
+    assert "FOR MARCUS" in html  # the flag
+    parsed = _parse_report(html)
+    assert [c["title"] for c in parsed[0]["items"]] == ["Leather Belt"]
