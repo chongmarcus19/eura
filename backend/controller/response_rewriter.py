@@ -99,8 +99,8 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
     """
     if not response or not isinstance(response, str):
         return response
-    # A3/A6 detection-only backstop: log (never rewrite) camera-reach and
-    # commerce dead-end framings so the regression pass can measure the leak rate.
+    # A3 detection-only backstop: log (never rewrite) camera-reach framings so
+    # the regression pass can measure the leak rate.
     detect_capability_leaks(response)
     closet_items, convo_items = _wardrobe_source_index(wardrobe)
     # Items that are conversational-only — NOT in the closet. These are the
@@ -418,14 +418,14 @@ def defuse_premature_closure(response: str, prior_eura_turns=None, *, camera_act
 
 
 # --------------------------------------------------------------------------- #
-# A3 / A6 capability-leak detector (detection-only backstop)                   #
+# A3 capability-leak detector (detection-only backstop)                        #
 # --------------------------------------------------------------------------- #
 # Prompt-only bans leak (the "your X" ban above is the precedent), so A3
-# (camera-reach) and A6 (commerce dead-end) get a deterministic detector that
+# (camera-reach) gets a deterministic detector that
 # LOGS — never rewrites. Clause-level rewriting is error-prone (unlike the
 # noun-phrase swap above); enforcement is gated on the measured leak rate. The
-# match objects are the offending phrase only — both bans are the same leak
-# class: offering a capability voice cannot fulfill (camera + Phase-4 commerce).
+# match objects are the offending phrase only — the leak class is offering a
+# capability voice cannot fulfill (reaching for the camera).
 
 _CAMERA_REACH_PATTERNS = [
     # Eura reaching for the camera ("show me what you wore", "take a photo from the side").
@@ -435,31 +435,17 @@ _CAMERA_REACH_PATTERNS = [
     re.compile(r"\b(take|snap|send)\s+(me\s+)?(a|an|another|the)?\s*(photo|pic|picture|selfie|shot)\b", re.I),
 ]
 
-_COMMERCE_DEADEND_PATTERNS = [
-    # Async-fetch PROMISE — offering to retrieve/return items (dead-ends on "yes").
-    re.compile(r"\bi'?ll\s+(find|pull|grab|send|track down|look for)\s+(you\b|some\b|a few\b|a couple\b)", re.I),
-    re.compile(
-        r"\b(let me|i can|i could)\s+(find|pull|grab|track down|look for)\s+(you\b|some\b|a few\b|a couple\b)", re.I
-    ),
-    # Offer-QUESTION whose "yes" needs the unbuilt fetch ("want me to find some?").
-    re.compile(r"\bwant me to\s+(find|pull|look for|grab|track down)\s+(some|you|a few|a couple|it|one)\b", re.I),
-    re.compile(r"\bshould i\s+(find|pull|look for|grab)\s+(some|you|a few|a couple)\b", re.I),
-]
-
 
 def detect_capability_leaks(response: str) -> list[dict]:
-    """Flag camera-reach (A3) and commerce dead-end (A6) framings in Eura's
-    output. Returns a list of {"category", "match"} and logs them so the
-    A-regression pass can measure the leak rate. Detection only — never rewrites.
+    """Flag camera-reach (A3) framings in Eura's output. Returns a list of
+    {"category", "match"} and logs them so the A-regression pass can measure
+    the leak rate. Detection only — never rewrites.
     Pure read; never raises into the caller."""
     if not response or not isinstance(response, str):
         return []
     leaks: list[dict] = []
     try:
-        for category, patterns in (
-            ("camera_reach", _CAMERA_REACH_PATTERNS),
-            ("commerce_deadend", _COMMERCE_DEADEND_PATTERNS),
-        ):
+        for category, patterns in (("camera_reach", _CAMERA_REACH_PATTERNS),):
             for pat in patterns:
                 for m in pat.finditer(response):
                     leaks.append({"category": category, "match": m.group(0)})

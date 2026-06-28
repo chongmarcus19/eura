@@ -184,8 +184,8 @@ class TestHardenedDeterminers:
 
 
 class TestCapabilityLeakDetector:
-    """A3/A6 detection-only backstop — flags camera-reach and commerce
-    dead-end framings; must NOT flag A3/A6-compliant phrasing."""
+    """A3 detection-only backstop — flags camera-reach framings; must NOT flag
+    A3-compliant phrasing."""
 
     def test_show_me_flagged_as_camera_reach(self):
         leaks = detect_capability_leaks("Show me what you wore today.")
@@ -195,21 +195,9 @@ class TestCapabilityLeakDetector:
         leaks = detect_capability_leaks("Take a photo from the side so I can see the drape.")
         assert any(leak["category"] == "camera_reach" for leak in leaks)
 
-    def test_offer_question_flagged_as_commerce_deadend(self):
-        leaks = detect_capability_leaks("That'd look great — want me to find some?")
-        assert any(leak["category"] == "commerce_deadend" for leak in leaks)
-
-    def test_fetch_promise_flagged_as_commerce_deadend(self):
-        leaks = detect_capability_leaks("Love it. I'll find you a few options.")
-        assert any(leak["category"] == "commerce_deadend" for leak in leaks)
-
     def test_compliant_verbal_elicitation_not_flagged(self):
         # A3-compliant: elicits by question, no camera reach.
         assert detect_capability_leaks("What are you working with up top?") == []
-
-    def test_compliant_inline_direction_not_flagged(self):
-        # A6-compliant: names a brand/line inline, no offer to fetch.
-        assert detect_capability_leaks("Uniqlo's Supima line is where I'd look for that tee.") == []
 
     def test_ordinary_coaching_not_flagged(self):
         assert detect_capability_leaks("That navy blazer works — keep the proportions and you're set.") == []
@@ -222,23 +210,14 @@ class TestCapabilityLeakDetector:
     def test_thinking_aloud_let_me_see_not_flagged(self):
         assert detect_capability_leaks("Let me see what works here — dark jeans, clean top.") == []
 
-    def test_let_me_find_you_flagged_as_commerce_deadend(self):
-        leaks = detect_capability_leaks("Let me find you a couple of options.")
-        assert any(leak["category"] == "commerce_deadend" for leak in leaks)
+    def test_commerce_fetch_promise_not_flagged(self):
+        # Post shop-launch (board #1): offering to fetch items is desired behavior,
+        # not a leak — the commerce_deadend category was removed. Pins the new contract.
+        assert detect_capability_leaks("Love it. I'll find you a few options.") == []
 
-    def test_should_i_find_flagged_as_commerce_deadend(self):
-        leaks = detect_capability_leaks("Should I find you a few that fit that?")
-        assert any(leak["category"] == "commerce_deadend" for leak in leaks)
-
-    def test_look_for_fetch_promise_flagged_as_commerce_deadend(self):
-        # "look for" is fetch framing too — it was in the offer-question patterns but
-        # missing from the I'll/let-me promise patterns.
-        leaks = detect_capability_leaks("Love it. I'll look for a few options.")
-        assert any(leak["category"] == "commerce_deadend" for leak in leaks)
-
-    def test_look_for_with_non_item_object_not_flagged(self):
-        # Object-gated so coaching phrasing ("look for the cut") isn't a false positive.
-        assert detect_capability_leaks("I'll look for the cut that flatters you most.") == []
+    def test_commerce_offer_question_not_flagged(self):
+        # Same: an offer-question ("want me to find some?") is now allowed, not a dead-end.
+        assert detect_capability_leaks("That'd look great — want me to find some?") == []
 
 
 class TestDensityOverageDetector:
