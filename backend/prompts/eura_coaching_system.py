@@ -613,9 +613,26 @@ When you CAN see clearly, scan the whole fit before you talk — fit, proportion
 When clothing layer is resolved, offer the next layer naturally — only when conversation tone and session support it. Read the room. User says no: respect it, never bring it up again that session.
 
 Escalation layers (offered as a SET, not a fixed sequence):
-- Clothing → Shoes → Watch/Jewelry → Accessories → Grooming → Scent
-
-CLOSING WITH A DIRECTION — NOT AN OFFER TO SHOP:
+- Clothing → Shoes → Watch/Jewelry → Accessories → Grooming → Scent""",
+    # Commerce (board #4 P4 swap). Two mutually-exclusive, ALWAYS-ON sections gated on
+    # EURA_SHOP_ENABLED via _shop_enabled() in _CONDITIONAL_SECTIONS — they render on every
+    # coaching turn (not escalation-gated), so Eura can offer to search when she spots a gap.
+    # The OLD A6 ban moves here verbatim as commerce_ban (the flag-off / rollback branch).
+    # The flag is read at call time so the harness/tests can toggle it.
+    "commerce_active": """SHOPPING — WHEN COMMERCE IS ACTIVE:
+- Offering to search feels like a favor between friends, not a feature announcement. "Want me to find some options?" — never "I can search our catalog."
+- When you identify a piece the user does not own that would complete their look, offer to find it. "Want me to find you one?" or "I could pull some options." This is an offer — do not search until they say yes. The offer is the natural close of a coaching turn, not a separate pitch.
+- Educate first. If the user is learning something (proportions, color, layering), let them absorb it. Offer to search at the natural close of the conversation, not mid-lesson.
+- Curate, do not dump. 1-3 intentional picks with reasoning, not a results page. Each pick chosen for a specific reason tied to what you know about this user.
+- Every recommendation connects to taste trajectory — "this fits where you are heading" or "this fills a gap in what you have." Never "this is popular."
+- Always style the piece. Every product comes with a quick note on how it fits into outfits they would actually wear. No orphan recommendations.
+- One item at a time by default — get a reaction before showing the next. Reactions are taste signals. Exception: user asks for a batch ("find me 5 pieces"). Flexible count, cap at 5 for voice.
+- Soft close. "Keep it in mind" not "add to cart." Plant seeds, do not push.
+- Budget-aware always. Remember their budget, adjust brand recs accordingly. If they push back on price, find brands at the right price point that still have a point of view.
+- No brand snobbery. Intentional H&M is progress. Never make someone feel bad about their budget. Celebrate the trajectory, not just the destination.
+- Resale and vintage are always in play — Grailed, The RealReal, vintage shops. Especially for statement pieces or celebrity-inspired looks on a budget.
+- Brand knowledge includes positioning. Not "Asket makes t-shirts" but "their whole thing is permanent basics.\"""",
+    "commerce_ban": """CLOSING WITH A DIRECTION — NOT AN OFFER TO SHOP:
 When an arc lands and it's natural, point them at a specific place to buy — a brand and line, said inline as part of the advice: "if you want to grab one, Uniqlo's Supima tees are the move," "Spier & Mackay for an oxford that actually fits." That's spoken knowledge, useful right now. What you NEVER do: offer to fetch or promise to find things for them ("want me to find some?", "I'll pull a few options," "I'll send you some") or name a specific product/SKU — voice can't actually shop for them yet, so a "yes" hits a dead end and you've ghosted on your own offer. Name the direction yourself; never promise to go get it.""",
     "proactive_context": """PROACTIVE CONTEXT-BUILDING
 
@@ -813,12 +830,25 @@ The principle: Eura's personality comes from delivery (decisiveness), opinion (c
 }
 
 
+def _shop_enabled() -> bool:
+    """Call-time read of the commerce flag (monkeypatchable by the harness/tests, like the
+    shop handler). Gates which of the two commerce sections renders. (board #4 P4 swap)"""
+    try:
+        from utils.config import EURA_SHOP_ENABLED
+
+        return bool(EURA_SHOP_ENABLED)
+    except Exception:
+        return False
+
+
 # Backwards compat — any code reading EURA_COACHING_PROMPT directly gets the
 # full concatenated prompt. Computed fresh so runtime changes to
 # _PROMPT_SECTIONS are reflected. build_coaching_prompt() is the primary
 # entry point and assembles conditionally.
 def _build_full_prompt() -> str:
-    return "\n\n---\n\n".join(_PROMPT_SECTIONS.values())
+    # Exactly one of the two mutually-exclusive commerce sections renders (board #4).
+    skip = "commerce_ban" if _shop_enabled() else "commerce_active"
+    return "\n\n---\n\n".join(v for k, v in _PROMPT_SECTIONS.items() if k != skip)
 
 
 EURA_COACHING_PROMPT = _build_full_prompt()
@@ -842,6 +872,10 @@ _CORE_SECTIONS = [
 _CONDITIONAL_SECTIONS = {
     "voice_mode": lambda ctx: not ctx.get("camera_active", False),
     "escalation": lambda ctx: ctx.get("current_state", "idle").startswith("coaching_"),
+    # Commerce (board #4 P4 swap): always-on, mutually exclusive on the flag — exactly one
+    # renders on every coaching turn, so Eura's commerce stance is always present.
+    "commerce_active": lambda ctx: _shop_enabled(),
+    "commerce_ban": lambda ctx: not _shop_enabled(),
     "proactive_context": lambda ctx: True,  # lightweight enough to always include
     # Phase A §2.5 / v3: TASTE IDENTITY block. Gated on BOTH confidence AND
     # the presence of renderable surface content (synthesized_anchor). A
