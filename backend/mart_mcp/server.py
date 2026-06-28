@@ -526,101 +526,124 @@ _LOOKS_EMPTY_NOTE = (
 )
 
 
-def _blend_card_html(it: dict[str, Any], origin: str, label: str = "") -> str:
-    """One product card in a blended report — same structure as the feed report's card
-    (so _parse_report harvests it for view_report), with an optional `label` prefix in the
-    meta line (the look name + slot, for look-container items)."""
-    import html as _html
+# The blended-report FORMAT lives in a template (templates/blend_report.html), NOT in code —
+# same pattern as shop_report.html (board #129). Generating the report is server-side Python
+# (writes a FILE) so this costs ~zero MODEL tokens regardless; the template is for SEPARATION
+# of data vs presentation + APP-UX EXTENSIBILITY: the structured blend dict (look containers +
+# item entries) is the contract the app would consume too, and a card/folder restyle is an HTML
+# edit, not a Python change. Sub-templates are delimited by <!--NAME-->...<!--/NAME--> markers.
+_BLEND_TEMPLATE_PATH = Path(__file__).parent / "templates" / "blend_report.html"
+_blend_template_cache: dict[str, Any] | None = None
 
-    img = it.get("image_b64") or ""
-    url = _html.escape(str(it.get("url") or "#"))
-    link_badge = (
-        f" · 🔗 {_html.escape(_host_of(it.get('retailer_url')))}"
-        if it.get("retailer_url")
-        else " · 🔗 google (unresolved)"
-    )
-    meta_extra = f"{_html.escape(label)} · " if label else ""
-    return (
-        "<div class='card'>"
-        + (f"<img src='{img}' alt=''>" if img else "<div style='height:200px;background:#f4f2ef'></div>")
-        + "<div class='body'>"
-        + f"<span class='origin {_html.escape(origin)}'>{_html.escape(origin)}</span>"
-        + f"<div class='title'><a href='{url}' target='_blank'>{_html.escape(str(it.get('title') or ''))}</a></div>"
-        + f"<div class='meta'>{meta_extra}{_html.escape(str(it.get('brand') or '?'))} · "
-        f"{_html.escape(str(it.get('price') or '?'))}{link_badge}</div>" + "</div></div>"
-    )
+
+def _load_blend_template() -> dict[str, Any]:
+    """Load + cache the blend report template as named string.Templates: DOC (the page, with a
+    $personas slot) + PERSONA / LOOK / STANDALONE / CARD sub-templates. string.Template
+    ($-substitution) leaves the CSS braces untouched; read ONCE (cached) — only the data slots
+    are filled per run, the format isn't rebuilt."""
+    global _blend_template_cache
+    if _blend_template_cache is None:
+        import re
+        import string
+
+        raw = _BLEND_TEMPLATE_PATH.read_text(encoding="utf-8")
+        parts: dict[str, Any] = {}
+        for name in ("PERSONA", "LOOK", "STANDALONE", "CARD"):
+            m = re.search(rf"<!--{name}-->(.*?)<!--/{name}-->", raw, re.DOTALL)
+            parts[name] = string.Template(m.group(1).strip() if m else "")
+            if m:
+                raw = raw.replace(m.group(0), "")
+        parts["DOC"] = string.Template(raw.strip())
+        _blend_template_cache = parts
+    return _blend_template_cache
 
 
 def _blend_report_html(results: list[dict[str, Any]]) -> str:
-    """Render blended feed(s) into ONE self-contained HTML doc (images baked in): each
-    LOOK as a bordered folder-container (header + its product cards), then the standalone
-    pieces. Uses the same card/persona/grid/origin classes the report parser expects."""
+    """Fill the blend report template with the structured blend data: each LOOK as a folder-
+    container (header + its product cards), then the standalone pieces. Card markup matches the
+    persona/grid/card/origin classes _parse_report expects, so the saved report stays viewable
+    through open_report/view_report/get_report. Format/CSS live in templates/blend_report.html —
+    this only injects values into the slots."""
     import html as _html
 
-    css = (
-        "body{font-family:system-ui,-apple-system,sans-serif;margin:24px;background:#faf9f7;color:#222}"
-        "h2{margin:0 0 2px}.persona{margin-bottom:44px;border-bottom:2px solid #eee;padding-bottom:28px}"
-        ".prof{font-size:13px;color:#555;margin:4px 0}"
-        ".judge{background:#f0ede8;padding:10px 14px;border-radius:8px;margin:12px 0;font-size:14px}"
-        ".flag{background:#fff4e5;border:1px solid #e0b070;color:#7a4a10;padding:4px 0 0;margin-top:6px;font-size:13px}"
-        ".lookgroup{border:2px solid #d8cfc2;border-radius:12px;background:#fbf7f1;padding:12px 14px;margin:14px 0}"
-        ".look-head{font-size:15px;font-weight:600;margin:0 0 8px;color:#5a4a36}"
-        ".look-head .sub{font-weight:400;font-size:12px;color:#7a6f5e}"
-        ".look-head .flags{font-weight:400;font-size:12px;color:#a05a2c;margin-top:4px}"
-        ".standalone-head{font-size:14px;font-weight:600;margin:18px 0 4px;color:#444}"
-        ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px;margin-top:8px}"
-        ".card{border:1px solid #e3e0da;border-radius:10px;overflow:hidden;background:#fff}"
-        ".card img{width:100%;height:200px;object-fit:contain;background:#f4f2ef}.card .body{padding:9px}"
-        ".origin{display:inline-block;font-size:11px;padding:2px 8px;border-radius:10px;color:#fff;margin-bottom:6px}"
-        ".gap{background:#c0683f}.affinity{background:#5b8a72}.enhancement{background:#6a7fa6}.look{background:#9a6b3f}"
-        ".title{font-weight:600;font-size:13px;margin:4px 0;line-height:1.3}"
-        ".meta{font-size:12px;color:#666}a{color:#3a6ea5;text-decoration:none}"
-    )
-    parts = ["<!doctype html><meta charset='utf-8'><title>Eura Blended Feed</title><style>", css, "</style>"]
+    t = _load_blend_template()
+
+    def _card(it: dict[str, Any], origin: str, label: str = "") -> str:
+        img = it.get("image_b64") or ""
+        img_tag = f"<img src='{img}' alt=''>" if img else "<div style='height:200px;background:#f4f2ef'></div>"
+        badge = (
+            f" · 🔗 {_html.escape(_host_of(it.get('retailer_url')))}"
+            if it.get("retailer_url")
+            else " · 🔗 google (unresolved)"
+        )
+        meta = (f"{_html.escape(label)} · " if label else "") + (
+            f"{_html.escape(str(it.get('brand') or '?'))} · {_html.escape(str(it.get('price') or '?'))}{badge}"
+        )
+        return t["CARD"].substitute(
+            img=img_tag,
+            origin=_html.escape(origin),
+            url=_html.escape(str(it.get("url") or "#")),
+            title=_html.escape(str(it.get("title") or "")),
+            meta=meta,
+        )
+
+    personas: list[str] = []
     for r in results:
         who, prof = r.get("who", {}) or {}, r.get("profile", {}) or {}
-        label = who.get("name") or who.get("persona_id") or "inline profile"
-        parts.append(
-            f"<div class='persona'><h2>{_html.escape(str(label))} <small>{_html.escape(str(who.get('tier', '')))}</small></h2>"
-        )
-        parts.append(f"<div class='prof'><b>Taste:</b> {_html.escape(prof.get('taste_identity', ''))}</div>")
-        parts.append(f"<div class='prof'><b>Owns:</b> {_html.escape(', '.join(prof.get('owns', []) or []))}</div>")
-        note = (
-            f"<div class='flag'>⚠ <b>FOR MARCUS / HARNESS:</b> {_html.escape(str(r['looks_note']))}</div>"
-            if r.get("looks_note")
-            else ""
-        )
-        parts.append(
-            f"<div class='judge'><b>Blend</b> — ratio {r.get('ratio')} (looks {r.get('looks_included')}/"
-            f"{r.get('looks_requested')} · pieces {r.get('standalone_included')}) · size {r.get('size')} "
-            f"thin={r.get('thin')} · origins {_html.escape(str(r.get('origins')))}{note}</div>"
-        )
-        # LOOK CONTAINERS (folders): each look kept whole, header + its product cards.
+        looks_html: list[str] = []
         for le in r.get("looks", []) or []:
             g = le.get("grade") or {}
             j = g.get("judge") or {}
             flags = g.get("flags") or []
-            parts.append("<div class='lookgroup'>")
-            parts.append(
-                f"<div class='look-head'>📂 {_html.escape(str(le.get('name') or le.get('look_id') or ''))}"
-                f"<span class='sub'> · {_html.escape(str(le.get('taste_lane') or ''))} · palette "
-                f"{_html.escape(str(le.get('palette') or ''))} · set-coherence {g.get('set_coherence')} · "
-                f"judge {j.get('score_10', 'n/a')} · {le.get('covered')}/{le.get('role_total')} roles</span>"
-                + (f"<div class='flags'>flags: {_html.escape('; '.join(str(x) for x in flags))}</div>" if flags else "")
-                + "</div><div class='grid'>"
+            cards = "".join(
+                _card(it, "look", label=f"{le.get('name') or ''} · {it.get('slot') or ''}")
+                for it in (le.get("items", []) or [])
             )
-            for it in le.get("items", []) or []:
-                parts.append(_blend_card_html(it, "look", label=f"{le.get('name') or ''} · {it.get('slot') or ''}"))
-            parts.append("</div></div>")
-        # STANDALONE PIECES.
+            sub = (
+                f"{_html.escape(str(le.get('taste_lane') or ''))} · palette "
+                f"{_html.escape(str(le.get('palette') or ''))} · set-coherence {g.get('set_coherence')} · "
+                f"judge {j.get('score_10', 'n/a')} · {le.get('covered')}/{le.get('role_total')} roles"
+            )
+            flags_html = (
+                f"<div class='flags'>flags: {_html.escape('; '.join(str(x) for x in flags))}</div>" if flags else ""
+            )
+            looks_html.append(
+                t["LOOK"].substitute(
+                    name=_html.escape(str(le.get("name") or le.get("look_id") or "")),
+                    sub=sub,
+                    flags=flags_html,
+                    cards=cards,
+                )
+            )
         items = r.get("items", []) or []
-        if items:
-            parts.append("<div class='standalone-head'>Standalone pieces Eura pulled</div><div class='grid'>")
-            for it in items:
-                parts.append(_blend_card_html(it, it.get("origin") or "affinity"))
-            parts.append("</div>")
-        parts.append("</div>")  # persona
-    return "".join(parts)
+        standalone = (
+            t["STANDALONE"].substitute(cards="".join(_card(it, it.get("origin") or "affinity") for it in items))
+            if items
+            else ""
+        )
+        flag = (
+            f"<div class='flag'>⚠ <b>FOR MARCUS / HARNESS:</b> {_html.escape(str(r['looks_note']))}</div>"
+            if r.get("looks_note")
+            else ""
+        )
+        summary = (
+            f"ratio {r.get('ratio')} (looks {r.get('looks_included')}/{r.get('looks_requested')} · "
+            f"pieces {r.get('standalone_included')}) · size {r.get('size')} thin={r.get('thin')} · "
+            f"origins {_html.escape(str(r.get('origins')))}"
+        )
+        personas.append(
+            t["PERSONA"].substitute(
+                name=_html.escape(str(who.get("name") or who.get("persona_id") or "inline profile")),
+                tier=_html.escape(str(who.get("tier") or "")),
+                taste=_html.escape(prof.get("taste_identity", "")),
+                owns=_html.escape(", ".join(prof.get("owns", []) or [])),
+                summary=summary,
+                flag=flag,
+                looks="".join(looks_html),
+                standalone=standalone,
+            )
+        )
+    return t["DOC"].substitute(personas="".join(personas))
 
 
 def _write_blend_report(results: list[dict[str, Any]], name: str) -> str:
