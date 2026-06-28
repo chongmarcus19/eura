@@ -312,6 +312,8 @@ def _blend_board(result: dict[str, Any]) -> list:
         f"origins {result.get('origins')}"
     )
     board: list = [head]
+    if result.get("looks_note"):
+        board.append(f"⚠ FOR MARCUS / HARNESS: {result['looks_note']}")
     for le in result.get("looks", []):
         sc = (le.get("grade") or {}).get("set_coherence")
         board.append(
@@ -504,6 +506,135 @@ def _write_report(results: list[dict[str, Any]], name: str) -> str:
     return str(path)
 
 
+# ---------------------------------------------------------------------------
+# Blended-feed report (CD #188/#189): looks as FOLDER-like containers + the
+# standalone pieces. Reuses the persona/grid/card template the report-viewing
+# tools (list/get/open/view_report) already parse, so a blended report is viewable
+# through the same family — written as `feed_report_blend_<slug>_*.html`.
+# ---------------------------------------------------------------------------
+
+# THE FLAG FOR MARCUS (founder ask): the looks DATA file (data/eura_mart_looks.json) is
+# owned by the UNMERGED looks PR #270 — on main / a fresh harness checkout it reads as []
+# so the blend is standalone-only. This note is surfaced in the report + the board so when
+# Marcus runs the harness he knows exactly what to merge to light up the looks half.
+_LOOKS_EMPTY_NOTE = (
+    "No looks are loaded in this checkout — data/eura_mart_looks.json is empty/absent (the "
+    "looks data lands via the UNMERGED looks PR #270). This is a STANDALONE-ONLY blend. To "
+    "exercise the LOOKS half in the harness, merge PR #270 (or check out its branch) so the "
+    "looks file is present, then RESTART the MCP server — the look containers will render above "
+    "the standalone pieces."
+)
+
+
+def _blend_card_html(it: dict[str, Any], origin: str, label: str = "") -> str:
+    """One product card in a blended report — same structure as the feed report's card
+    (so _parse_report harvests it for view_report), with an optional `label` prefix in the
+    meta line (the look name + slot, for look-container items)."""
+    import html as _html
+
+    img = it.get("image_b64") or ""
+    url = _html.escape(str(it.get("url") or "#"))
+    link_badge = (
+        f" · 🔗 {_html.escape(_host_of(it.get('retailer_url')))}"
+        if it.get("retailer_url")
+        else " · 🔗 google (unresolved)"
+    )
+    meta_extra = f"{_html.escape(label)} · " if label else ""
+    return (
+        "<div class='card'>"
+        + (f"<img src='{img}' alt=''>" if img else "<div style='height:200px;background:#f4f2ef'></div>")
+        + "<div class='body'>"
+        + f"<span class='origin {_html.escape(origin)}'>{_html.escape(origin)}</span>"
+        + f"<div class='title'><a href='{url}' target='_blank'>{_html.escape(str(it.get('title') or ''))}</a></div>"
+        + f"<div class='meta'>{meta_extra}{_html.escape(str(it.get('brand') or '?'))} · "
+        f"{_html.escape(str(it.get('price') or '?'))}{link_badge}</div>" + "</div></div>"
+    )
+
+
+def _blend_report_html(results: list[dict[str, Any]]) -> str:
+    """Render blended feed(s) into ONE self-contained HTML doc (images baked in): each
+    LOOK as a bordered folder-container (header + its product cards), then the standalone
+    pieces. Uses the same card/persona/grid/origin classes the report parser expects."""
+    import html as _html
+
+    css = (
+        "body{font-family:system-ui,-apple-system,sans-serif;margin:24px;background:#faf9f7;color:#222}"
+        "h2{margin:0 0 2px}.persona{margin-bottom:44px;border-bottom:2px solid #eee;padding-bottom:28px}"
+        ".prof{font-size:13px;color:#555;margin:4px 0}"
+        ".judge{background:#f0ede8;padding:10px 14px;border-radius:8px;margin:12px 0;font-size:14px}"
+        ".flag{background:#fff4e5;border:1px solid #e0b070;color:#7a4a10;padding:4px 0 0;margin-top:6px;font-size:13px}"
+        ".lookgroup{border:2px solid #d8cfc2;border-radius:12px;background:#fbf7f1;padding:12px 14px;margin:14px 0}"
+        ".look-head{font-size:15px;font-weight:600;margin:0 0 8px;color:#5a4a36}"
+        ".look-head .sub{font-weight:400;font-size:12px;color:#7a6f5e}"
+        ".look-head .flags{font-weight:400;font-size:12px;color:#a05a2c;margin-top:4px}"
+        ".standalone-head{font-size:14px;font-weight:600;margin:18px 0 4px;color:#444}"
+        ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px;margin-top:8px}"
+        ".card{border:1px solid #e3e0da;border-radius:10px;overflow:hidden;background:#fff}"
+        ".card img{width:100%;height:200px;object-fit:contain;background:#f4f2ef}.card .body{padding:9px}"
+        ".origin{display:inline-block;font-size:11px;padding:2px 8px;border-radius:10px;color:#fff;margin-bottom:6px}"
+        ".gap{background:#c0683f}.affinity{background:#5b8a72}.enhancement{background:#6a7fa6}.look{background:#9a6b3f}"
+        ".title{font-weight:600;font-size:13px;margin:4px 0;line-height:1.3}"
+        ".meta{font-size:12px;color:#666}a{color:#3a6ea5;text-decoration:none}"
+    )
+    parts = ["<!doctype html><meta charset='utf-8'><title>Eura Blended Feed</title><style>", css, "</style>"]
+    for r in results:
+        who, prof = r.get("who", {}) or {}, r.get("profile", {}) or {}
+        label = who.get("name") or who.get("persona_id") or "inline profile"
+        parts.append(
+            f"<div class='persona'><h2>{_html.escape(str(label))} <small>{_html.escape(str(who.get('tier', '')))}</small></h2>"
+        )
+        parts.append(f"<div class='prof'><b>Taste:</b> {_html.escape(prof.get('taste_identity', ''))}</div>")
+        parts.append(f"<div class='prof'><b>Owns:</b> {_html.escape(', '.join(prof.get('owns', []) or []))}</div>")
+        note = (
+            f"<div class='flag'>⚠ <b>FOR MARCUS / HARNESS:</b> {_html.escape(str(r['looks_note']))}</div>"
+            if r.get("looks_note")
+            else ""
+        )
+        parts.append(
+            f"<div class='judge'><b>Blend</b> — ratio {r.get('ratio')} (looks {r.get('looks_included')}/"
+            f"{r.get('looks_requested')} · pieces {r.get('standalone_included')}) · size {r.get('size')} "
+            f"thin={r.get('thin')} · origins {_html.escape(str(r.get('origins')))}{note}</div>"
+        )
+        # LOOK CONTAINERS (folders): each look kept whole, header + its product cards.
+        for le in r.get("looks", []) or []:
+            g = le.get("grade") or {}
+            j = g.get("judge") or {}
+            flags = g.get("flags") or []
+            parts.append("<div class='lookgroup'>")
+            parts.append(
+                f"<div class='look-head'>📂 {_html.escape(str(le.get('name') or le.get('look_id') or ''))}"
+                f"<span class='sub'> · {_html.escape(str(le.get('taste_lane') or ''))} · palette "
+                f"{_html.escape(str(le.get('palette') or ''))} · set-coherence {g.get('set_coherence')} · "
+                f"judge {j.get('score_10', 'n/a')} · {le.get('covered')}/{le.get('role_total')} roles</span>"
+                + (f"<div class='flags'>flags: {_html.escape('; '.join(str(x) for x in flags))}</div>" if flags else "")
+                + "</div><div class='grid'>"
+            )
+            for it in le.get("items", []) or []:
+                parts.append(_blend_card_html(it, "look", label=f"{le.get('name') or ''} · {it.get('slot') or ''}"))
+            parts.append("</div></div>")
+        # STANDALONE PIECES.
+        items = r.get("items", []) or []
+        if items:
+            parts.append("<div class='standalone-head'>Standalone pieces Eura pulled</div><div class='grid'>")
+            for it in items:
+                parts.append(_blend_card_html(it, it.get("origin") or "affinity"))
+            parts.append("</div>")
+        parts.append("</div>")  # persona
+    return "".join(parts)
+
+
+def _write_blend_report(results: list[dict[str, Any]], name: str) -> str:
+    """Write a blended-feed report to evals/ (matches the feed_report_* glob the viewing
+    tools use) and return the path."""
+    import datetime
+
+    ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = _BACKEND.parent / "evals" / f"feed_report_blend_{name}_{ts}.html"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_blend_report_html(results), encoding="utf-8")
+    return str(path)
+
+
 @mcp.tool()
 async def feed(
     persona_id: str = "",
@@ -632,6 +763,8 @@ async def blended_feed(
     set_id: str = "eura_mart_looks",
     visual: bool = True,
     embed_images: bool = True,
+    report: bool = False,
+    show: bool = False,
 ) -> Any:
     """Build a BLENDED feed — the proactive feed as a BLEND of origins (founder #182,
     CD #188/#189), NEVER all-looks. Default ~2 look CONTAINERS + ~7 standalone pieces =
@@ -652,7 +785,14 @@ async def blended_feed(
     `profile` (inline coaching struct) or `persona_id` (+ closet `tier` cold/warm);
     `budget_tier` is the per-category ceiling tier for look resolution. `visual`=True
     returns a picture board (looks as containers, then loose pieces); visual=False
-    returns the structured blend. Needs SERPAPI_KEY for real products."""
+    returns the structured blend. `report`=True writes a self-contained HTML report
+    (looks rendered as folder-containers, then the pieces) to evals/ and returns its
+    path — viewable via the SAME open_report/view_report/get_report tools (saved as
+    feed_report_blend_*). `show`=True writes the report, opens it in the local browser,
+    AND returns the inline board (the paired-review path). When no looks are loaded
+    (eura_mart_looks.json empty/absent — it lands via the unmerged looks PR #270), the
+    report + board carry a FLAG telling Marcus what to merge to light up the looks half.
+    Needs SERPAPI_KEY for real products."""
     with contextlib.redirect_stdout(sys.stderr):
         from services.mart.harness.feed_blend import build_blended_feed
         from services.mart.harness.looks import get_look, get_look_set
@@ -687,6 +827,28 @@ async def blended_feed(
             grade_looks=grade_looks,
         )
         result["who"] = who
+        # THE FLAG FOR MARCUS: standalone-only until the looks data (PR #270) is in this
+        # checkout. Set once here so the report, the browser view, and the inline board all
+        # carry it (and the structured response surfaces it for any consumer).
+        result["looks_note"] = _LOOKS_EMPTY_NOTE if result.get("looks_available", 0) == 0 else None
+
+        if report or show:
+            _embed_images([it for le in result["looks"] for it in le.get("items", [])])
+            _embed_images(result["items"])
+            path = _write_blend_report([result], who.get("persona_id") or "inline")
+            if show:
+                import webbrowser
+
+                webbrowser.open(Path(path).resolve().as_uri())
+                board = _blend_board(result)
+                board.insert(0, f"Opened the blended-feed report in your browser: {Path(path).name}")
+                return board
+            return {
+                "report_path": path,
+                "looks_included": result["looks_included"],
+                "standalone_included": result["standalone_included"],
+                "looks_note": result["looks_note"],
+            }
         if visual:
             return _blend_board(result)
         if embed_images:

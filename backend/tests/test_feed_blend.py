@@ -328,3 +328,77 @@ def test_build_blended_feed_empty_looks_is_standalone_only():
     assert blend["standalone_included"] == 3
     assert blend["origins"]["looks"] == 0
     assert blend["feed"][0]["type"] == ITEM_ENTRY
+
+
+# --- blended-feed HTML report (harness view) ------------------------------------
+
+
+def _report_result(looks_note=None):
+    return {
+        "who": {"name": "Marcus", "tier": "cold"},
+        "profile": {"taste_identity": "rugged-casual", "owns": ["denim jacket"]},
+        "ratio": "1:1",
+        "looks_included": 1,
+        "looks_requested": 2,
+        "standalone_included": 1,
+        "size": 2,
+        "thin": True,
+        "origins": {"looks": 1, "gap": 1},
+        "looks_note": looks_note,
+        "looks": [
+            {
+                "name": "Rugged Fall",
+                "look_id": "lk1",
+                "taste_lane": "rugged-casual",
+                "palette": "earthy",
+                "covered": 1,
+                "role_total": 2,
+                "grade": {"set_coherence": 0.9, "judge": {"score_10": 8}, "flags": ["off-palette: feet"]},
+                "items": [
+                    {
+                        "slot": "outer",
+                        "title": "Flannel Overshirt",
+                        "brand": "Acme",
+                        "price": "$80",
+                        "url": "https://a.com/p",
+                        "source": "a.com",
+                        "retailer_url": "https://a.com/p",
+                    }
+                ],
+            }
+        ],
+        "items": [
+            {
+                "origin": "gap",
+                "title": "Leather Belt",
+                "brand": "Tan",
+                "price": "$40",
+                "url": "https://b.com/p",
+                "source": "b.com",
+            }
+        ],
+    }
+
+
+def test_blend_report_round_trips_through_the_view_parser():
+    # The blended report must be readable by the SAME parser view_report/open_report use,
+    # so a look item AND a standalone piece both come back as parseable cards.
+    from mart_mcp.server import _blend_report_html, _parse_report
+
+    parsed = _parse_report(_blend_report_html([_report_result()]))
+    assert len(parsed) == 1
+    titles = [c["title"] for c in parsed[0]["items"]]
+    assert "Flannel Overshirt" in titles  # look-container item
+    assert "Leather Belt" in titles  # standalone piece
+    origins = {c["origin"] for c in parsed[0]["items"]}
+    assert origins == {"look", "gap"}
+
+
+def test_blend_report_carries_the_marcus_looks_flag():
+    from mart_mcp.server import _LOOKS_EMPTY_NOTE, _blend_report_html
+
+    html = _blend_report_html([_report_result(looks_note=_LOOKS_EMPTY_NOTE)])
+    assert "PR #270" in html
+    assert "FOR MARCUS" in html
+    # absent when looks ARE loaded.
+    assert "FOR MARCUS" not in _blend_report_html([_report_result(looks_note=None)])
