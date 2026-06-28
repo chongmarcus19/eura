@@ -170,6 +170,23 @@ def test_assemble_blend_standalone_only():
     assert blend["ratio"] == "0:2"
 
 
+def test_assemble_blend_ratio_sweep_endpoints():
+    # The cadence sim sweeps the ratio; 0 of either side is a valid endpoint — it must
+    # not crash, must include none of that side, and (for 0 looks) must NOT dedup a
+    # standalone against an UNSELECTED look (dedup is scoped to the chosen looks only).
+    looks = [_look_entry("a", 0.9, ["Shared Jacket"])]
+    items = [_item_entry("Shared Jacket", 0.99, source="x.com"), _item_entry("Belt", 0.8)]
+
+    no_looks = assemble_blend(looks, items, looks_count=0, standalone_count=2)
+    assert no_looks["looks_included"] == 0
+    assert all(e["type"] == ITEM_ENTRY for e in no_looks["feed"])
+    assert "Shared Jacket" in [e["title"] for e in no_looks["items"]]
+
+    no_items = assemble_blend(looks, items, looks_count=1, standalone_count=0)
+    assert no_items["standalone_included"] == 0
+    assert [e["type"] for e in no_items["feed"]] == [LOOK_ENTRY]
+
+
 def test_assemble_blend_thin_when_short_of_target():
     blend = assemble_blend([_look_entry("a", 0.9, ["A1"])], [_item_entry("i1", 0.7)], looks_count=2, standalone_count=3)
     assert blend["target_size"] == 5
@@ -285,6 +302,10 @@ def test_build_blended_feed_offline_end_to_end():
     # feed = looks then loose pieces.
     assert blend["feed"][0]["type"] == LOOK_ENTRY
     assert blend["feed"][-1]["type"] == ITEM_ENTRY
+    # origins metadata (what the report/calibration reads): looks count + a per-origin
+    # standalone breakdown that sums to the standalone count — robust to which origins survive.
+    assert blend["origins"]["looks"] == blend["looks_included"]
+    assert sum(v for k, v in blend["origins"].items() if k != "looks") == blend["standalone_included"]
 
 
 def test_build_blended_feed_empty_looks_is_standalone_only():
