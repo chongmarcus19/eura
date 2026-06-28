@@ -38,12 +38,31 @@ from eura_mcp import build_loop
 @pytest.mark.parametrize(
     "text,expected",
     [
+        # pre-positioned cue + plain price (regression guards)
         ("find me a navy field jacket under $300", 300.0),
         ("chelsea boots below 250", 250.0),
         ("a crewneck for around $120", 120.0),
         ("i want a 200 dollar watch", 200.0),
+        ("max 150", 150.0),
         ("recommend me jeans", None),
         ("where can i get loafers", None),
+        # board #4 Fix A — ranges (take upper bound)
+        ("100 to 150 max", 150.0),
+        ("like 100 to 150", 150.0),
+        ("$100-150", 150.0),
+        ("100 to 200 dollars", 200.0),
+        ("between 100 and 150", 150.0),
+        # board #4 Fix A — post-positioned cues
+        ("150 max", 150.0),
+        ("150 tops", 150.0),
+        ("150 ceiling", 150.0),
+        # board #4 Q1 — natural voice cues ("up to" already worked; "can do"/"spend" new)
+        ("I can do 200", 200.0),
+        ("I'd spend 200", 200.0),
+        ("I'd go up to 200", 200.0),
+        # board #4 — size-range floor: implausibly-low range is sizing, not budget
+        ("I'm a 10 to 12 in most brands, find me a chore coat", None),
+        ("yeah could you find me some options?", None),
     ],
 )
 def test_parse_shop_budget(text, expected):
@@ -196,6 +215,8 @@ def _fake_self():
     # Bind the real shared narration helper (sync path delegates to it) onto the stub,
     # so it runs against the stubbed persona_llm / coaching-context above.
     s._narrate_shop_products = ChatHandlersMixin._narrate_shop_products.__get__(s)
+    # Session-scoped state the handler reads/writes (board #4 Fix B carryover).
+    s.state = types.SimpleNamespace(shop_budget_max=None, conversation_history=[])
     return s
 
 
@@ -410,6 +431,49 @@ async def test_no_budget_anywhere_leaves_open(monkeypatch):
     out = await ChatHandlersMixin._handle_shop_for_item(_fake_self(), {"item": "boots"}, "shop for boots", {})
     prices = [p["price"] for p in (out.get("data") or {}).get("products", [])]
     assert prices  # $300 survives — there's no budget to enforce
+
+
+# --- board #4 Fix B: session-scoped budget carryover ----------------------------
+
+
+async def test_session_budget_carries_to_later_turn(monkeypatch):
+    """A budget stated on turn 1 ('150 max') persists and applies to a budgetless turn 2
+    ('find me some'). Profile has no budget, so turn 2 relies purely on carryover."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["budget_max"] = kw.get("budget_max")
+        return [{"title": "X", "brand": "B", "price": "$120", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()  # profile carries no budget_max
+    # Turn 1: utterance states the budget -> parsed, threaded, and persisted to session.
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "boots"}, "find me boots, 150 max", {})
+    assert me.state.shop_budget_max == 150.0  # persist-on-parse
+    assert captured["budget_max"] == 150.0
+    # Turn 2: no price in the utterance, no profile budget -> carried-over 150 applies.
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "jacket"}, "find me some options", {})
+    assert captured["budget_max"] == 150.0
+
+
+async def test_budget_priority_utterance_over_session_over_profile(monkeypatch):
+    """Priority chain: current utterance > session-carried > profile. First non-None wins."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["budget_max"] = kw.get("budget_max")
+        return [{"title": "X", "brand": "B", "price": "$50", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _self_with_profile_budget(300)  # profile budget = 300
+    me.state.shop_budget_max = 150.0  # an earlier turn carried 150
+    # Utterance budget (100) wins over both session (150) and profile (300), and refreshes session.
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "boots"}, "boots under 100", {})
+    assert captured["budget_max"] == 100.0
+    assert me.state.shop_budget_max == 100.0
+    # No utterance price -> session (now 100) wins over profile (300).
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "jacket"}, "find me some", {})
+    assert captured["budget_max"] == 100.0
 
 
 # silence unused-import lint when chat_handlers is only used via the mixin

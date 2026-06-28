@@ -51,6 +51,12 @@ class SessionState:
     last_request_hash: str | None = None
     """Hash of last request (for duplicate detection)"""
 
+    shop_budget_max: float | None = None
+    """Session-scoped shopping budget (board #4 Fix B). Set when a user states a budget in
+    a shop utterance ("150 max"); carried to later shop turns ("find me some") so the cap
+    still applies. Session-only — NEVER persisted to known_facts/DB. Reset on session
+    timeout via clear_temporary_state()."""
+
     # ============================================
     # CONVERSATION MEMORY
     # ============================================
@@ -387,6 +393,8 @@ class SessionState:
         self.awaiting_outcome = False
         self.awaiting_outcome_turns = 0
         self.awaiting_outcome_outfit_id = None
+        # Clear session-scoped shopping budget (board #4) so an expired session starts fresh
+        self.shop_budget_max = None
 
     def is_duplicate_request(self, user_input: str, window_seconds: int = 5) -> bool:
         """

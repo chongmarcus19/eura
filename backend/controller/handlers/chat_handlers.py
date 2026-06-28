@@ -29,14 +29,27 @@ _SHOP_LEAD_INS = re.compile(
     r"\b(?:\s+me)?(?:\s+a|\s+an|\s+some|\s+the)?\s*",
     re.IGNORECASE,
 )
-# Budget clause: "under $300", "below 300", "max 250", "around $200", "for under 300".
+# Budget clause: cue word BEFORE the number — "under $300", "below 300", "max 250",
+# "around $200", "for under 300", plus natural voice phrasings "I can do 200" / "I'd
+# spend 200" / "spend up to 200" (board #4 Q1).
 _SHOP_BUDGET = re.compile(
-    r"\b(?:under|below|less than|max(?:imum)?|up to|around|about|for under|no more than|cheaper than)\s*"
+    r"\b(?:under|below|less than|max(?:imum)?|up to|around|about|for under|no more than|cheaper than"
+    r"|can do|could do|spend(?:\s+up\s+to)?)\s*"
     r"\$?\s*(\d[\d,]*)\b",
     re.IGNORECASE,
 )
-# Bare price ("$200", "200 dollars") — fallback when there's no "under/around" cue.
+# Range — "100 to 150", "between 100 and 150", "$100-150", "100 to 200 dollars". Takes the
+# upper bound. (board #4 Fix A)
+_SHOP_BUDGET_RANGE = re.compile(r"\b(\d[\d,]*)\s*(?:to|and|through|-)\s*\$?\s*(\d[\d,]*)\b", re.IGNORECASE)
+# Post-positioned cue — number BEFORE the cue: "150 max", "150 tops", "150 ceiling". (board #4 Fix A)
+_SHOP_BUDGET_POST_CUE = re.compile(
+    r"\b(\d[\d,]*)\s*(?:max|maximum|tops|ceiling|or less|or under|or below)\b", re.IGNORECASE
+)
+# Bare price ("$200", "200 dollars") — fallback when there's no cue.
 _SHOP_PRICE_PLAIN = re.compile(r"\$\s*(\d[\d,]*)|\b(\d[\d,]*)\s*(?:dollars?|bucks?|usd)\b", re.IGNORECASE)
+# No clothing budget is realistically under ~$25, so a low "X to Y" range is far more likely
+# sizing ("I'm a 10 to 12") than a budget — the range parse ignores it below this. (board #4)
+_MIN_PLAUSIBLE_BUDGET = 25.0
 # Garment-phrase word cap. _gender_query prepends "mens"/"womens" downstream, so the
 # effective user-word budget is this minus one. Tunable — raise if real queries clip
 # legit stacked modifiers ("dark olive heavyweight cotton twill chore jacket").
@@ -52,20 +65,40 @@ _SHOP_BRIDGE_LINES = (
 )
 
 
-def _parse_shop_budget(text: str) -> float | None:
-    """Pull a budget ceiling from the utterance. None when no price is stated."""
-    m = _SHOP_BUDGET.search(text)
-    if m:
-        raw = m.group(1)
-    else:
-        m2 = _SHOP_PRICE_PLAIN.search(text)
-        if not m2:
-            return None
-        raw = m2.group(1) or m2.group(2)
+def _to_float(raw: str | None) -> float | None:
+    """Parse a digit string (commas allowed) to a float, or None."""
     try:
-        return float(raw.replace(",", ""))
+        return float(str(raw).replace(",", ""))
     except (TypeError, ValueError):
         return None
+
+
+def _parse_shop_budget(text: str) -> float | None:
+    """Pull a budget ceiling from the utterance. None when no price is stated.
+
+    Tries, in order, first match wins (board #4 Fix A): a numeric range (upper
+    bound), a post-positioned cue ("150 max"), a pre-positioned cue ("under 150"),
+    then a bare price ("$200" / "200 dollars").
+    """
+    # Range — take the upper bound; ignore implausibly-low ranges (sizing, not budget).
+    mr = _SHOP_BUDGET_RANGE.search(text)
+    if mr:
+        a, b = _to_float(mr.group(1)), _to_float(mr.group(2))
+        if a is not None and b is not None and max(a, b) >= _MIN_PLAUSIBLE_BUDGET:
+            return max(a, b)
+    # Post-positioned cue — "150 max".
+    mp = _SHOP_BUDGET_POST_CUE.search(text)
+    if mp:
+        return _to_float(mp.group(1))
+    # Pre-positioned cue — "under 150".
+    m = _SHOP_BUDGET.search(text)
+    if m:
+        return _to_float(m.group(1))
+    # Bare price — "$200" / "200 dollars".
+    m2 = _SHOP_PRICE_PLAIN.search(text)
+    if m2:
+        return _to_float(m2.group(1) or m2.group(2))
+    return None
 
 
 def _coerce_budget(val: object) -> float | None:
@@ -977,15 +1010,20 @@ Hard-to-pair items: {orphan_desc}.
                 "data": None,
             }
 
-        # Budget ceiling (board #25 Fix A): an explicit price in the utterance wins
-        # ("boots under $200"); otherwise fall back to the user's standing budget from
-        # the taste profile so "shop for boots" (no stated price) still respects their
-        # ceiling — a stylist knows your budget. None => open budget (no cap).
+        # Budget ceiling (board #25 Fix A / board #4 Fix B): priority is (1) a price in
+        # THIS utterance ("boots under $200", "100 to 150 max"), (2) a budget stated earlier
+        # this session and carried over, (3) the standing profile budget. First non-None
+        # wins; None => open budget (no cap). Session-scoped carryover only — never durable.
         budget_max = _parse_shop_budget(user_input)
+        if budget_max is not None:
+            # Freshest signal — remember it for later turns ("find me some" with no price).
+            self.state.shop_budget_max = budget_max
+        elif getattr(self.state, "shop_budget_max", None) is not None:
+            budget_max = self.state.shop_budget_max
 
         # Taste identity (synthesized_anchor) from the live model; gender defaults to
         # men for the men-first launch (no gender column yet). The same row carries the
-        # profile budget read above.
+        # profile budget used as the final fallback below.
         taste_identity = ""
         try:
             ti = self.db.get_taste_identity(self.user_id)
