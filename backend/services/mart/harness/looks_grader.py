@@ -74,9 +74,20 @@ def grade_deterministic(resolved: dict[str, Any]) -> dict[str, Any]:
     off_palette: list[dict[str, Any]] = []
     for r in targeted:
         color = r["color_target"]
-        if not color_match(r["product"], color):
+        # Prefer the resolver's on_color (which may have been flipped True by the board
+        # #166 vision deep-check), falling back to a text color_match recompute for older
+        # role dicts that predate on_color. Keeps the score math identical.
+        on = r.get("on_color")
+        if on is None:
+            on = color_match(r["product"], color)
+        if not on:
             title = (r["product"] or {}).get("title") or ""
-            off_palette.append({"slot": r["slot"], "color": color, "title": title[:60]})
+            entry = {"slot": r["slot"], "color": color, "title": title[:60]}
+            # Provenance (#166): show whether vision was even tried, so the learning flags
+            # distinguish "text couldn't confirm + no key" from "vision looked and disagreed".
+            if r.get("color_confirmed_by") is not None:
+                entry["confirmed_by"] = r["color_confirmed_by"]
+            off_palette.append(entry)
             flags.append(f'off-palette: {r["slot"]} wanted "{color}", got "{title[:48]}"')
     palette_score = ((len(targeted) - len(off_palette)) / len(targeted)) if targeted else None
 

@@ -400,6 +400,150 @@ def test_resolve_look_optional_role_uncovered_still_complete():
     assert res["set"]["complete"] is True  # all REQUIRED roles still filled
 
 
+# === vision color deep-check (board #166) =======================================
+
+
+def _raw_img(title, image_url="https://img/p.jpg", extensions=None):
+    """A search result with an image_url and a bare title (no color word) so TEXT
+    color_match fails and the vision deep-check is the only thing that can confirm."""
+    r = _raw(title, extensions=extensions)
+    r["image_url"] = image_url
+    return r
+
+
+def _vision_fn(color, *, wash="n/a", logo="none", confidence=0.9):
+    """Injected fake gpt-4o-mini checker: ignores bytes, reports a fixed garment read."""
+
+    def _fn(image_bytes, target_color):
+        return {"color": color, "wash": wash, "logo_loudness": logo, "confidence": confidence}
+
+    return _fn
+
+
+_ROLE_FEET_BROWN = {
+    "slot": "feet",
+    "canonical_category": "boots",
+    "descriptor": "boots",
+    "palette_hint": "amber",  # -> normalized "brown"
+    "required": True,
+    "eura_pov": "x",
+}
+
+
+def test_resolve_look_vision_flips_on_color_when_text_fails(monkeypatch):
+    # Pick FAILS text color_match (bare title "leather boots", no extensions) but the image
+    # vision-confirms an on-family color (target brown, vision "cognac") -> on_color flips,
+    # provenance is "vision", and the vision metadata block is attached. Selection unchanged.
+    import services.mart.harness.vision_color as vc
+
+    monkeypatch.setattr(vc, "_fetch_image", lambda url, **k: b"IMG")
+    lk = _look(roles=[_ROLE_FEET_BROWN])
+    fake = _fake_search([_raw_img("leather boots")])
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=fake,
+            with_taste=False,
+            resolve_links=False,
+            use_vision=True,
+            vision_fn=_vision_fn("cognac", wash="rich brown", logo="subtle", confidence=0.88),
+        )
+    )
+    feet = res["roles"][0]
+    assert feet["color_target"] == "brown"
+    assert feet["on_color"] is True  # text said no, vision flipped it
+    assert feet["color_confirmed_by"] == "vision"
+    assert feet["vision"] == {
+        "vision_color": "cognac",
+        "wash": "rich brown",
+        "logo_loudness": "subtle",
+        "confidence": 0.88,
+    }
+    assert feet["product"]["title"] == "leather boots"  # SAME pick — vision never re-selects
+
+
+def test_resolve_look_vision_off_family_keeps_off_but_captures_meta(monkeypatch):
+    # Vision runs but sees an off-family color -> on_color stays False, provenance stays
+    # "unconfirmed", but the wash/logo metadata is still captured for the later board item.
+    import services.mart.harness.vision_color as vc
+
+    monkeypatch.setattr(vc, "_fetch_image", lambda url, **k: b"IMG")
+    lk = _look(roles=[_ROLE_FEET_BROWN])
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=_fake_search([_raw_img("leather boots")]),
+            with_taste=False,
+            resolve_links=False,
+            use_vision=True,
+            vision_fn=_vision_fn("black", logo="loud"),
+        )
+    )
+    feet = res["roles"][0]
+    assert feet["on_color"] is False
+    assert feet["color_confirmed_by"] == "unconfirmed"
+    assert feet["vision"]["vision_color"] == "black" and feet["vision"]["logo_loudness"] == "loud"
+
+
+def test_resolve_look_vision_off_is_text_only_no_vision_key():
+    # use_vision=False -> byte-for-byte current behavior: on_color from text only, no
+    # vision key, provenance reflects text (unconfirmed here since text fails).
+    lk = _look(roles=[_ROLE_FEET_BROWN])
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=_fake_search([_raw_img("leather boots")]),
+            with_taste=False,
+            resolve_links=False,
+            use_vision=False,
+        )
+    )
+    feet = res["roles"][0]
+    assert feet["on_color"] is False
+    assert feet["color_confirmed_by"] == "unconfirmed"
+    assert feet["vision"] is None
+
+
+def test_resolve_look_text_match_marks_text_provenance_skips_vision(monkeypatch):
+    # When text already confirms color, vision must NOT fire (no wasted call) and the
+    # provenance is "text". We monkeypatch confirm_color to blow up if called.
+    import services.mart.harness.vision_color as vc
+
+    def _explode(*a, **k):
+        raise AssertionError("vision should not fire when text already confirmed")
+
+    monkeypatch.setattr(vc, "confirm_color", _explode)
+    lk = _look(roles=[_ROLE_FEET_BROWN])
+    # extensions chip carries the color -> text color_match succeeds
+    fake = _fake_search([_raw_img("leather boots", extensions=["Tan"])])
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=fake,
+            with_taste=False,
+            resolve_links=False,
+            use_vision=True,
+            vision_fn=_vision_fn("whatever"),
+        )
+    )
+    feet = res["roles"][0]
+    assert feet["on_color"] is True
+    assert feet["color_confirmed_by"] == "text"
+    assert feet["vision"] is None
+
+
 # === resolve_look_by_id =========================================================
 
 

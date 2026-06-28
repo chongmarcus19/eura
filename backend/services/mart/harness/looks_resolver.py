@@ -222,6 +222,8 @@ async def resolve_look(
     per_role: int = 1,
     resolve_links: bool = True,
     link_resolver: Any = None,
+    use_vision: bool = True,
+    vision_fn: Any = None,
 ) -> dict[str, Any]:
     """Resolve every role of a Look to a real product, IN PARALLEL, and assemble the
     SET. Returns per-role resolution (pick + score + coverage + the color it constrained
@@ -233,7 +235,18 @@ async def resolve_look(
     retailer PDP and sets `retailer_url` — a post-assembly decoration done ONCE on the
     final per-role picks (selection/scoring already happened), so it never touches the
     set measurement. `link_resolver` injects a fake in tests; in keyless envs the default
-    resolver is None and the call is a graceful no-op (Google links kept)."""
+    resolver is None and the call is a graceful no-op (Google links kept).
+
+    `use_vision` (board #166, default ON) gates the IMAGE color deep-check: when text
+    `color_match` could NOT confirm a pick's color (no color word in the title AND no
+    extensions chip), gpt-4o-mini reads the actual product image and the color is re-judged
+    through the identical color FAMILY semantics. Vision NEVER changes selection — it only
+    confirms/flags the already-chosen pick — and is cheap-and-graceful: it fires only on
+    the unconfirmed picks, and in a keyless env the default checker is None so it's a total
+    no-op. Each role gains a `color_confirmed_by` provenance ("text"|"vision"|"unconfirmed")
+    and, when vision ran, a `vision` metadata block (color/wash/logo_loudness/confidence —
+    the wash/logo signals are captured for a later board item). `vision_fn` injects a fake
+    checker in tests; None uses the env-gated default."""
     target_colors = [engine_color(role, look) for role in look.roles]
     specs = [
         role_to_spec(look, role, taste_identity=taste_identity, tier=tier, gender=gender, currency=currency, color=tc)
@@ -259,6 +272,28 @@ async def resolve_look(
         picks = pool[: max(1, per_role)]
         pick = picks[0] if picks else None
         on_color = bool(target_color and pick and color_match(pick, target_color))
+
+        # Vision color deep-check (board #166): vision NEVER changes which product was
+        # picked — it only confirms/flags the already-chosen pick. It fires ONLY when text
+        # couldn't confirm color (no title color word + no extensions chip), and is a total
+        # no-op when use_vision is False or the checker is unavailable (keyless env). Same
+        # cheap-and-graceful discipline as the #167 retailer-link block below.
+        color_confirmed_by = "text" if on_color else "unconfirmed"
+        vision_meta: dict[str, Any] | None = None
+        if use_vision and target_color and pick and not on_color:
+            from services.mart.harness.vision_color import confirm_color
+
+            vres = confirm_color(pick, target_color, checker=vision_fn)
+            if vres is not None:
+                if vres["on_color"]:
+                    on_color = True
+                    color_confirmed_by = "vision"
+                vision_meta = {
+                    "vision_color": vres["vision_color"],
+                    "wash": vres["wash"],
+                    "logo_loudness": vres["logo_loudness"],
+                    "confidence": vres["confidence"],
+                }
         # Engine diagnostics for this role (same trace build_feed surfaces): the budget
         # ceiling the gate resolved (the grader checks the pick's price against it).
         counters = res.get("counters") or {}
@@ -271,7 +306,9 @@ async def resolve_look(
                 "required": role.required,
                 "palette_hint": role.palette_hint,
                 "color_target": target_color,  # the color we biased + re-ranked toward (#163)
-                "on_color": on_color,  # did the chosen pick match it (extensions/title/family)?
+                "on_color": on_color,  # did the chosen pick match it (extensions/title/family/vision)?
+                "color_confirmed_by": color_confirmed_by,  # "text" | "vision" | "unconfirmed" (#166)
+                "vision": vision_meta,  # gpt-4o-mini read (color/wash/logo) when vision ran, else None (#166)
                 "eura_pov": role.eura_pov,
                 "covered": bool(pick),
                 "score": res["aggregate"]["overall"],

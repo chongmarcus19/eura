@@ -21,6 +21,7 @@ from services.mart.harness.looks_grader import (
     grade_look_set,
     judge_set,
 )
+from services.mart.harness.looks_resolver import color_match
 
 
 def _role(
@@ -34,6 +35,22 @@ def _role(
     ceiling=100,
     extensions=None,
 ):
+    # on_color mirrors what the resolver would record from TEXT — i.e. the same color_match
+    # the grader uses — so the deterministic fixtures stay self-consistent. Board #166 vision
+    # tests override on_color directly to simulate a vision flip.
+    product = (
+        {
+            "title": title,
+            "brand": "Acme",
+            "price": f"${price:g}",
+            "price_amount": price,
+            "source": "nordstrom.com",
+            "extensions": extensions or [],
+        }
+        if covered
+        else None
+    )
+    on_color = color_match(product, color) if (product and color) else (color is None)
     return {
         "slot": slot,
         "category": category,
@@ -41,23 +58,14 @@ def _role(
         "required": required,
         "palette_hint": color or "",
         "color_target": color,
-        "on_color": True,
+        "on_color": on_color,
+        "color_confirmed_by": ("text" if on_color else "unconfirmed") if color else "unconfirmed",
+        "vision": None,
         "eura_pov": "pov",
         "covered": covered,
         "score": 0.8,
         "n_results": 5,
-        "product": (
-            {
-                "title": title,
-                "brand": "Acme",
-                "price": f"${price:g}",
-                "price_amount": price,
-                "source": "nordstrom.com",
-                "extensions": extensions or [],
-            }
-            if covered
-            else None
-        ),
+        "product": product,
         "alternatives": [],
         "ceiling": ceiling,
         "ceiling_source": "band",
@@ -136,6 +144,44 @@ def test_palette_matches_via_extensions_when_title_lacks_color():
     ]
     g = grade_deterministic(_resolved(roles))
     assert g["palette_cohesion"]["score"] == 1.0  # "tan" is in the brown family, matched off extensions
+
+
+def test_palette_uses_vision_on_color_over_text_recompute():
+    # board #166: the role is on_color=True (vision-confirmed) but its TEXT color_match
+    # would FAIL (target brown, bare title "leather boots", no extensions). The grader must
+    # trust the resolver's on_color, NOT recompute from text -> counted ON-palette.
+    r = _role("feet", category="boots", color="brown", title="leather boots")
+    r["on_color"] = True
+    r["color_confirmed_by"] = "vision"
+    g = grade_deterministic(_resolved([r]))
+    assert g["palette_cohesion"]["score"] == 1.0  # vision confirmation honored
+    assert g["palette_cohesion"]["off_palette"] == []
+
+
+def test_palette_off_flag_carries_provenance():
+    # an off-palette role surfaces its provenance so the learning flags show whether
+    # vision was even tried.
+    r = _role("feet", category="boots", color="brown", title="black leather boots")
+    r["on_color"] = False
+    r["color_confirmed_by"] = "unconfirmed"
+    g = grade_deterministic(_resolved([r]))
+    assert g["palette_cohesion"]["off_palette"][0]["confirmed_by"] == "unconfirmed"
+
+
+def test_palette_falls_back_to_color_match_when_on_color_absent():
+    # backward compat: a role dict predating on_color (key removed) -> grader recomputes
+    # from text color_match. title is on-family ("navy") so it passes.
+    r = _role("base", color="navy", title="navy merino crew")
+    del r["on_color"]
+    g = grade_deterministic(_resolved([r]))
+    assert g["palette_cohesion"]["score"] == 1.0
+
+
+def test_palette_fallback_color_match_can_fail_without_on_color():
+    r = _role("feet", category="boots", color="brown", title="black combat boots")
+    del r["on_color"]
+    g = grade_deterministic(_resolved([r]))
+    assert g["palette_cohesion"]["score"] == 0.0  # text recompute fails -> off-palette
 
 
 def test_on_palette_role_passes():
