@@ -323,3 +323,23 @@ def test_divergence_none_when_judge_not_applicable():
     g = asyncio.run(grade_look_set(res, completer=_completer("no json here")))
     assert g["judge"]["applicable"] is False
     assert g["divergence"] is None
+
+
+def test_divergence_note_when_judge_higher_than_palette():
+    # The OTHER direction: token palette LOW (off-color role -> 0.0) but judge HIGH (0.9).
+    # delta 0.9 -> diverged, and the note/flag must read "judge higher", not "deterministic".
+    res = _resolved([_role("base", color="black", title="bright red shirt")])  # text color_match fails
+    g = asyncio.run(grade_look_set(res, completer=_completer('{"score": 9, "reasoning": "reads great", "issues": []}')))
+    d = g["divergence"]
+    assert d["diverged"] is True and d["palette_deterministic"] == 0.0 and d["judge"] == 0.9
+    assert "judge happier" in d["note"]  # judge-higher-than-tokens branch
+    assert any("divergence:" in f and "judge higher" in f for f in g["flags"])
+
+
+def test_divergence_boundary_exactly_threshold_not_flagged():
+    # delta == 0.3 must NOT trip (threshold is strict ">"). palette 1.0, judge 7/10 -> 0.7.
+    res = _resolved([_role("base", color="black", title="black tee")])
+    g = asyncio.run(grade_look_set(res, completer=_completer('{"score": 7, "reasoning": "fine", "issues": []}')))
+    d = g["divergence"]
+    assert d["delta"] == 0.3 and d["diverged"] is False
+    assert not any("divergence:" in f for f in g["flags"])
