@@ -544,6 +544,65 @@ def test_resolve_look_text_match_marks_text_provenance_skips_vision(monkeypatch)
     assert feet["vision"] is None
 
 
+def test_resolve_look_vision_and_links_compose_on_same_role(monkeypatch):
+    # #166 vision + #167 retailer-link are BOTH post-assembly passes over the same role.
+    # Run them together: the role must end up with the vision flip (on role dict) AND the
+    # real PDP (on product dict) — neither pass clobbers the other's fields.
+    import services.mart.harness.vision_color as vc
+
+    monkeypatch.setattr(vc, "_fetch_image", lambda url, **k: b"IMG")
+    lk = _look(roles=[_ROLE_FEET_BROWN])
+    fake = _fake_search([_raw_tok("leather boots", "TOK")])  # bare title -> text color fails; has token+image
+    resolver = _link_resolver({"TOK": {"link": "https://realstore.com/pdp", "thumbnails": []}})
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=fake,
+            with_taste=False,
+            use_vision=True,
+            vision_fn=_vision_fn("cognac", wash="rich brown", logo="none", confidence=0.9),
+            link_resolver=resolver,
+        )
+    )
+    role = res["roles"][0]
+    # vision (#166) survives:
+    assert role["on_color"] is True and role["color_confirmed_by"] == "vision"
+    assert role["vision"]["vision_color"] == "cognac"
+    # retailer link (#167) survives on the SAME role's product:
+    assert role["product"]["retailer_url"] == "https://realstore.com/pdp"
+    assert role["product"]["url"] == "https://realstore.com/pdp"
+
+
+def test_resolve_look_vision_noop_when_confirm_returns_none(monkeypatch):
+    # use_vision=True but confirm_color can't help (keyless checker / no usable image) -> it
+    # returns None. on_color stays the text value, provenance "unconfirmed", vision=None, no
+    # crash. The prod-without-OpenAI-key / unfetchable-image degradation path.
+    import services.mart.harness.vision_color as vc
+
+    monkeypatch.setattr(vc, "confirm_color", lambda *a, **k: None)
+    lk = _look(roles=[_ROLE_FEET_BROWN])
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=_fake_search([_raw_img("leather boots")]),
+            with_taste=False,
+            resolve_links=False,
+            use_vision=True,
+            vision_fn=_vision_fn("cognac"),
+        )
+    )
+    feet = res["roles"][0]
+    assert feet["on_color"] is False
+    assert feet["color_confirmed_by"] == "unconfirmed"
+    assert feet["vision"] is None
+
+
 # === resolve_look_by_id =========================================================
 
 
