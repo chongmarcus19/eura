@@ -55,7 +55,7 @@ def build_vision_prompt(target_color: str) -> str:
         "Return STRICT JSON, nothing else:\n"
         "{\n"
         '  "color": "<single dominant garment color word, lowercase>",\n'
-        '  "wash": "<e.g. \'true black\' / \'washed/faded\' / \'raw indigo\' / \'n/a\'>",\n'
+        "  \"wash\": \"<e.g. 'true black' / 'washed/faded' / 'raw indigo' / 'n/a'>\",\n"
         '  "logo_loudness": "<one of: none | subtle | loud>",\n'
         '  "confidence": <number 0..1>\n'
         "}"

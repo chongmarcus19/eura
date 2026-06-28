@@ -223,7 +223,9 @@ def _vision_grounding(resolved: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def grade_divergence(resolved: dict[str, Any], det: dict[str, Any], judge: dict[str, Any] | None) -> dict[str, Any] | None:
+def grade_divergence(
+    resolved: dict[str, Any], det: dict[str, Any], judge: dict[str, Any] | None
+) -> dict[str, Any] | None:
     """Compare the deterministic PALETTE axis to the HOLISTIC judge (both 0-1). Returns a
     divergence block (or None when either side is unavailable) — and, when they diverge
     >threshold, the vision wash/logo grounding so the gap can be adjudicated, NOT auto-
