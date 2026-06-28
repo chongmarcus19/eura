@@ -69,6 +69,11 @@ class Role:
     silhouette_hint: str = ""
     required: bool = True  # core role vs optional accent — drives role-coverage grading
     eura_pov: str = ""
+    # Engine-facing color OVERRIDE (board #160, Fix 1). Blank = the resolver derives a
+    # title-friendly color from palette_hint and normalizes it (rust->brown, ecru->cream).
+    # Set this only to override that for a specific role; palette_hint stays the aesthetic
+    # name for display/grading.
+    search_color: str = ""
 
     def __post_init__(self) -> None:
         slot = (self.slot or "").strip().lower()

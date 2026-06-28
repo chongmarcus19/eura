@@ -256,6 +256,11 @@ class SearchService:
                 "source": source,
                 "rating": result.get("rating"),
                 "reviews": result.get("reviews"),
+                # Structured attribute chips Google Shopping returns (e.g. ["Black",
+                # "Cotton", "Machine wash"]) — board #163. Color often lives HERE when the
+                # title omits it, so the look resolver scores palette on extensions, not
+                # just the (frequently color-less) title. Absent on the mock path.
+                "extensions": result.get("extensions") or [],
                 # Token for the Immersive Product API (board #133): resolves the real
                 # retailer URL (stores[].link) + alternate thumbnails. Captured here so a
                 # gated post-select pass can enrich the final items; absent on the mock
