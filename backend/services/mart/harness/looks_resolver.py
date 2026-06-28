@@ -203,6 +203,7 @@ def _summary(p: dict[str, Any]) -> dict[str, Any]:
         "url": p.get("product_url") or p.get("url"),
         "image_url": p.get("image_url"),
         "retailer_url": p.get("retailer_url"),
+        "immersive_token": p.get("immersive_token") or "",  # rides along for retailer-link enrichment (#167)
         "extensions": p.get("extensions") or [],  # structured color/material chips (#163)
     }
 
@@ -219,11 +220,20 @@ async def resolve_look(
     with_taste: bool = True,
     judge_fn: Any = None,
     per_role: int = 1,
+    resolve_links: bool = True,
+    link_resolver: Any = None,
 ) -> dict[str, Any]:
     """Resolve every role of a Look to a real product, IN PARALLEL, and assemble the
     SET. Returns per-role resolution (pick + score + coverage + the color it constrained
     on) plus a set-level summary (role coverage, completeness, mean role score) — the
-    structure the set-coherence grader (piece 3) and a visual board consume."""
+    structure the set-coherence grader (piece 3) and a visual board consume.
+
+    `resolve_links` (board #167, default ON, mirrors feed.build_feed) repoints each
+    assembled role product's `url` from the Google-Shopping interstitial to the real
+    retailer PDP and sets `retailer_url` — a post-assembly decoration done ONCE on the
+    final per-role picks (selection/scoring already happened), so it never touches the
+    set measurement. `link_resolver` injects a fake in tests; in keyless envs the default
+    resolver is None and the call is a graceful no-op (Google links kept)."""
     target_colors = [engine_color(role, look) for role in look.roles]
     specs = [
         role_to_spec(look, role, taste_identity=taste_identity, tier=tier, gender=gender, currency=currency, color=tc)
@@ -273,6 +283,20 @@ async def resolve_look(
                 "result_id": res["result_id"],
             }
         )
+
+    # Board #167: resolve real retailer links on ONLY the final assembled per-role picks
+    # (mirrors feed.build_feed). Post-assembly decoration — selection/scoring is done, so
+    # this never touches the set measurement. Token-gated + graceful (None resolver = no-op).
+    if resolve_links:
+        from services.mart.retailer_links import default_link_resolver, resolve_retailer_links
+
+        final_products = [r["product"] for r in roles_out if r["product"]]
+        for prod, role in ((r["product"], r) for r in roles_out if r["product"]):
+            prod.setdefault("category", role["category"])  # for the footwear thumb heuristic
+        resolver = link_resolver or default_link_resolver()
+        if resolver and final_products:
+            # one Immersive Product API call per tokened final pick — the added cost.
+            await resolve_retailer_links(final_products, resolver=resolver)
 
     required = [r for r in roles_out if r["required"]]
     required_covered = [r for r in required if r["covered"]]

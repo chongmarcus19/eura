@@ -114,6 +114,16 @@ def _look(roles=None, palette="earthy warm rust olive"):
     )
 
 
+_ROLE_TEE = {
+    "slot": "base",
+    "canonical_category": "tees",
+    "descriptor": "heavyweight tee",
+    "palette_hint": "ecru",
+    "required": True,
+    "eura_pov": "plain",
+}
+
+
 # === primary_color ==============================================================
 
 
@@ -423,3 +433,130 @@ def test_resolve_by_id_loads_and_resolves(tmp_path, monkeypatch):
         )
     )
     assert res["look_id"] == "test_look" and res["set"]["role_total"] == 4
+
+
+# === retailer-link enrichment (board #167) ======================================
+
+
+def _raw_tok(title, token, source="nordstrom.com"):
+    """A search result carrying an immersive_token + a Google-Shopping interstitial url."""
+    return {
+        "product_id": "p",
+        "title": title,
+        "brand": "Acme",
+        "price": "$50",
+        "currency": "USD",
+        "source": source,
+        "product_url": f"https://google.com/search?ibp=oshop&{title.replace(' ', '')}",
+        "image_url": "front.jpg",
+        "extensions": [],
+        "immersive_token": token,
+    }
+
+
+def _link_resolver(mapping):
+    """token -> {'link':..,'thumbnails':[..]} ; missing token -> None (mirrors the SerpAPI resolver)."""
+
+    def _fn(token):
+        return mapping.get(token)
+
+    return _fn
+
+
+def test_summary_carries_immersive_token_for_enrichment():
+    # _summary must surface the token (else enrichment is a silent no-op on every role).
+    lk = _look(roles=[_ROLE_TEE])
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=_fake_search([_raw_tok("Heavyweight Tee", "TOK")]),
+            with_taste=False,
+            resolve_links=False,  # isolate the token-plumbing assertion
+        )
+    )
+    assert res["roles"][0]["product"]["immersive_token"] == "TOK"
+
+
+def test_resolve_look_enriches_role_links_with_real_pdp():
+    # Stub resolver returns real PDPs -> every role's google interstitial is repointed and
+    # retailer_url is populated (no longer null), exactly as retailer_links does for feed.
+    lk = _look()
+    fake = _fake_search([_raw_tok("an item", "TOK")])
+    resolver = _link_resolver({"TOK": {"link": "https://realstore.com/pdp", "thumbnails": []}})
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="rugged-casual",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=fake,
+            with_taste=False,
+            link_resolver=resolver,
+        )
+    )
+    for r in res["roles"]:
+        p = r["product"]
+        assert p["url"] == "https://realstore.com/pdp", f"{r['slot']} url not repointed"
+        assert p["retailer_url"] == "https://realstore.com/pdp", f"{r['slot']} retailer_url still null"
+        assert "google.com/search?ibp=oshop" not in (p["url"] or "")
+
+
+def test_resolve_look_link_resolution_off_keeps_google_interstitial():
+    lk = _look(roles=[_ROLE_TEE])
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=_fake_search([_raw_tok("Tee", "TOK")]),
+            with_taste=False,
+            resolve_links=False,
+        )
+    )
+    p = res["roles"][0]["product"]
+    assert "google.com/search?ibp=oshop" in p["url"]
+    assert p["retailer_url"] is None  # unresolved -> stays null
+
+
+def test_resolve_look_no_resolver_is_graceful_noop():
+    # Default-on enrichment with a None resolver (keyless env) must degrade to current
+    # behavior: Google links kept, retailer_url null, no error.
+    lk = _look(roles=[_ROLE_TEE])
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=_fake_search([_raw_tok("Tee", "TOK")]),
+            with_taste=False,
+            resolve_links=True,
+            link_resolver=None,  # no key -> default_link_resolver() is None -> no-op
+        )
+    )
+    p = res["roles"][0]["product"]
+    assert "google.com/search?ibp=oshop" in p["url"]
+    assert p["retailer_url"] is None
+
+
+def test_resolve_look_untokened_role_is_left_untouched():
+    # A role whose pick has no immersive_token keeps its Google link even when others resolve.
+    lk = _look(roles=[_ROLE_TEE])
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=_fake_search([_raw_tok("Tee", "")]),  # empty token
+            with_taste=False,
+            link_resolver=_link_resolver({"TOK": {"link": "https://realstore.com/pdp"}}),
+        )
+    )
+    p = res["roles"][0]["product"]
+    assert "google.com/search?ibp=oshop" in p["url"]
+    assert p["retailer_url"] is None
