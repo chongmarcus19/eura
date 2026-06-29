@@ -212,8 +212,12 @@ def _raw(title, source="brand.com", price="$80.00"):
 
 
 def _query_search(query, brands, max_results, start, max_price=None):
-    """A product per query — distinct titles so dedup/assembly are exercised."""
-    return [_raw(f"{query} item")][:max_results]
+    """A product per query — distinct titles so dedup/assembly are exercised. A distinct
+    BRAND per query too, so the CD #207 P2-A per-brand cap doesn't collapse the fixture (the
+    engine prepends 'mens ' to every query, which would otherwise make every brand 'mens')."""
+    r = _raw(f"{query} item")
+    r["brand"] = query
+    return [r][:max_results]
 
 
 def _fake_completer(content):
@@ -419,3 +423,53 @@ def test_blend_report_standalone_only_renders_with_flag():
     assert "FOR MARCUS" in html  # the flag
     parsed = _parse_report(html)
     assert [c["title"] for c in parsed[0]["items"]] == ["Leather Belt"]
+
+
+# --- CD #207 P1-A (look rotation on taste) + P2-A (per-brand cap) ---
+
+
+def _branded_item(title, score, brand):
+    return {
+        "type": ITEM_ENTRY,
+        "title": title,
+        "source": f"{brand}.com",
+        "score": score,
+        "origin": "affinity",
+        "brand": brand,
+    }
+
+
+def test_assemble_blend_rotates_looks_toward_signal():
+    # CD #207 P1-A: 'more old-money' boosts old_money_weekend over a higher-coherence look.
+    looks = [_look_entry("rugged_casual_fall", 0.9, ["A1"]), _look_entry("old_money_weekend", 0.5, ["B1"])]
+    base = assemble_blend(looks, [], looks_count=1, standalone_count=0)
+    assert base["looks"][0]["look_id"] == "rugged_casual_fall"  # neutral -> coherence wins
+    out = assemble_blend(looks, [], looks_count=1, standalone_count=0, toward=["old-money"])
+    assert out["looks"][0]["look_id"] == "old_money_weekend"  # toward boosts it in
+
+
+def test_assemble_blend_sinks_away_looks():
+    # CD #207 P1-A: an `away` direction sinks a matching look even at higher coherence.
+    looks = [_look_entry("streetwear_everyday", 0.9, ["A1"]), _look_entry("old_money_weekend", 0.5, ["B1"])]
+    out = assemble_blend(looks, [], looks_count=1, standalone_count=0, away=["streetwear"])
+    assert out["looks"][0]["look_id"] == "old_money_weekend"
+
+
+def test_assemble_blend_caps_per_brand():
+    # CD #207 P2-A: affinity is a nudge, not a floodgate — max 2 of one brand per feed.
+    items = [
+        _branded_item("CS Crew", 0.95, "Colorful Standard"),
+        _branded_item("CS Polo", 0.93, "Colorful Standard"),
+        _branded_item("CS Tee", 0.91, "Colorful Standard"),
+        _branded_item("Filson Jacket", 0.50, "Filson"),
+    ]
+    out = assemble_blend([], items, looks_count=0, standalone_count=4)
+    brands = [it["brand"] for it in out["items"]]
+    assert brands.count("Colorful Standard") == 2  # capped
+    assert "Filson" in brands  # a different brand fills the freed slot
+
+
+def test_assemble_blend_brand_cap_configurable():
+    items = [_branded_item(f"CS {i}", 0.9 - i * 0.01, "Colorful Standard") for i in range(4)]
+    out = assemble_blend([], items, looks_count=0, standalone_count=4, max_per_brand=1)
+    assert len(out["items"]) == 1  # only one per brand allowed

@@ -160,7 +160,14 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
     )
 
 
-def _coerce_need(d: dict[str, Any], gender: str, taste: str, owned_brands: list[str], idx: int) -> ProductSpec | None:
+def _coerce_need(
+    d: dict[str, Any],
+    gender: str,
+    taste: str,
+    owned_brands: list[str],
+    idx: int,
+    mart_signals: dict[str, Any] | None = None,
+) -> ProductSpec | None:
     """Turn one model object into a ProductSpec Need (no budget yet — resolved later)."""
     query = (d.get("query") or "").strip()
     if not query:
@@ -170,13 +177,18 @@ def _coerce_need(d: dict[str, Any], gender: str, taste: str, owned_brands: list[
         category = "shorts"
     intent = d.get("intent") if d.get("intent") in ("open", "vouched") else "vouched"
     origin = d.get("origin") if d.get("origin") in _ORIGINS else "affinity"
+    user_context: dict[str, Any] = {"gender": gender, "taste_identity": taste, "owned_brands": owned_brands}
+    # CD #207 P0-C: carry the mart's reshape signals onto the Need so the engine's
+    # graph_prefer stage can demote `away` / drop rejected / boost `toward` in the RESULTS.
+    if mart_signals:
+        user_context["mart_signals"] = mart_signals
     return ProductSpec(
         spec_id=f"gen_{category}_{idx}",
         query=query,
         intent=intent,
         category=category,
         constraints={"currency": "USD"},
-        user_context={"gender": gender, "taste_identity": taste, "owned_brands": owned_brands},
+        user_context=user_context,
         origin=origin,
         rationale=(d.get("rationale") or "").strip(),
     )
@@ -203,8 +215,9 @@ async def generate_needs(
     gender = profile.get("gender", "men")
     taste = profile.get("taste_identity", "")
     owned_brands = _owned_brands_from_owns(profile.get("owns", []), g)
+    mart_signals = profile.get("mart_signals")  # CD #207 P0-C — set by Mart.effective_profile()
 
-    needs = [s for i, d in enumerate(objs) if (s := _coerce_need(d, gender, taste, owned_brands, i))]
+    needs = [s for i, d in enumerate(objs) if (s := _coerce_need(d, gender, taste, owned_brands, i, mart_signals))]
     for nd in needs:  # per-category budget, infer-first (CD #66) — NOT from the model
         cap = resolve_budget_ceiling(nd, graph=g)
         if cap:

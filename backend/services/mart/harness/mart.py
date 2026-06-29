@@ -293,7 +293,7 @@ class Mart:
         looks_count: int = 2,
         standalone_count: int = 7,
         budget_tier: str = "accessible",
-        config: str = "brand_gate_filtered",
+        config: str = "brand_gate_filtered_sourced",  # CD #207 P0-A: mart feed sources graph-first
         with_taste: bool = True,
         grade_looks: bool = True,
         resolve_links: bool = False,
@@ -378,7 +378,22 @@ class Mart:
 
         prof["preferences"] = _dedup(prefs)
         prof["rejections"] = _dedup(rej)
+        # CD #207 P0-C: structured signals for the SEARCH-side taste rerank (distinct from
+        # the prompt projection above). `away` always DEMOTES (a dial-down, even once
+        # promoted in the prompt — never a hard block here); only explicit rejections DROP;
+        # `toward` (+ accumulated interest) BOOST + prefer the graph. need_generator stamps
+        # these onto each Need's user_context so the engine's graph_prefer stage can read them.
+        prof["mart_signals"] = self.mart_signals()
         return prof
+
+    def mart_signals(self) -> dict[str, list[str]]:
+        """The reshape ledger as the SEARCH-rerank contract (CD #207 P0-A/P0-C):
+        toward = boost/graph-prefer, away = demote, drop = hard reject."""
+        return {
+            "toward": _dedup(list(self.toward) + [t for t, c in self.interest.items() if c >= INTEREST_THRESHOLD]),
+            "away": _dedup(list(self.away)),
+            "drop": _dedup(list(self.hard_rejections)),
+        }
 
     def state_view(self) -> dict[str, Any]:
         """A legible snapshot of the reshape ledger (for the turn report + the delta)."""
@@ -500,10 +515,18 @@ class Mart:
             {"turn": self.turn, "kind": "feedback", "message": message, "reply": reply}, regen_now=regen_now
         )
 
-    async def apply_signal(self, signal_type: str, ref: Any, *, regen_now: bool = True) -> dict[str, Any]:
-        """A gesture signal on a card/look (CD #200). positive -> affinity + saved; negative
-        -> rejection; interest -> weak aggregate (never regens on its own). `ref` is a
-        look_id / item title / brand (or a dict of those), resolved against the feed."""
+    async def apply_signal(self, signal_type: str, ref: Any, *, regen_now: bool = False) -> dict[str, Any]:
+        """A gesture signal on a card/look (CD #200, cadence reworked CD #207 P0-B). positive
+        -> affinity + saved; negative -> rejection; interest -> weak aggregate. `ref` is a
+        look_id / item title / brand (or a dict of those), resolved against the feed.
+
+        CD #207 P0-B: card-level signals ACCUMULATE, they do NOT regen per-tap (default
+        `regen_now=False`). The weekly-drop model is: the feed lands, the user swipes through
+        accumulating signals, and ALL signals shape the NEXT drop — a mid-session regen on
+        every tap makes the feed feel unstable and wastes good picks. State (affinity / saved /
+        rejection) still lands IMMEDIATELY; only the rebuild is deferred to a batch
+        `regenerate()` (the drop). Only TYPED feedback (the deliberate nudge) regens on the
+        spot. Pass `regen_now=True` to force an immediate rebuild (e.g. a per-signal test)."""
         if signal_type not in SIGNALS:
             raise ValueError(f"signal_type must be one of {SIGNALS}, got {signal_type!r}")
         await self.ensure_feed()
@@ -527,16 +550,44 @@ class Mart:
             return await self._commit_turn(
                 {"turn": self.turn, "kind": "negative", "ref": ref_label, "reply": reply}, regen_now=regen_now
             )
-        # interest — passive, accumulate only, NO regen (CD #200: weakest signal)
-        for t in terms:
+        # interest — passive, accumulate only, NO regen (CD #200: weakest signal). CD #207
+        # P1-B: a tap signals the GARMENT CATEGORY (overcoat/outerwear), not the retailer —
+        # the source is the least useful dimension. An item carries its category; a look
+        # reacts as a UNIT (its taste_lane). Fall back to the resolved terms if no category.
+        interest_terms = terms
+        if _kind == "item" and payload and payload.get("category"):
+            interest_terms = [str(payload["category"])]
+        for t in interest_terms:
             self.interest[t] = self.interest.get(t, 0) + 1
         turn = {
             "turn": self.turn,
             "kind": "interest",
-            "ref": ref_label,
+            "ref": _join(interest_terms) or ref_label,
             "reply": "",
             "changed": self.state_view(),
             "regenerated": False,
+        }
+        self.history.append(turn)
+        return turn
+
+    async def commit_drop(self, *, reply: str = "Here's your refreshed feed.") -> dict[str, Any]:
+        """The BATCH regen (CD #207 P0-B): fire ONE rebuild that folds in all the card
+        signals accumulated since the last drop, and return a turn carrying the delta. This
+        is the 'weekly drop' / 'finished shaping' trigger — the separate regen call that
+        replaces the per-tap regen. A no-op-cheap fast path when nothing is dirty (the feed
+        is already current) still returns an honest empty delta against itself."""
+        await self.ensure_feed()  # make sure there's a v0 to diff against
+        self.turn += 1
+        v0 = self.feed
+        await self.regenerate()
+        turn = {
+            "turn": self.turn,
+            "kind": "drop",
+            "reply": reply,
+            "changed": self.state_view(),
+            "delta": feed_delta(v0, self.feed),
+            "feed": self.feed,
+            "regenerated": True,
         }
         self.history.append(turn)
         return turn

@@ -146,3 +146,21 @@ def test_generation_prompt_surfaces_avoids_and_origin_mix():
     assert "AVOID" in prompt
     assert "gap" in prompt and "affinity" in prompt and "enhancement" in prompt
     assert "budget" not in prompt.split("Do NOT include")[0]  # model isn't asked for budget
+
+
+def test_generate_needs_stamps_mart_signals_on_user_context():
+    # CD #207 P0-C: the mart's reshape signals ride onto each Need's user_context so the
+    # engine's graph_prefer stage can demote / drop / boost in the RESULTS.
+    payload = json.dumps([{"category": "outerwear", "query": "field jacket", "intent": "vouched", "origin": "gap"}])
+    profile = {**_PROFILE, "mart_signals": {"toward": ["old-money"], "away": ["streetwear"], "drop": ["Nike"]}}
+    needs = asyncio.run(generate_needs(profile, completer=_fake(payload), graph=_EmptyGraph()))
+    assert needs[0].user_context["mart_signals"]["away"] == ["streetwear"]
+    assert needs[0].user_context["mart_signals"]["drop"] == ["Nike"]
+
+
+def test_generate_needs_without_signals_omits_key():
+    # a plain profile (no mart signals) leaves user_context clean — the eval/feed path is
+    # byte-identical, no empty mart_signals dict leaking onto specs.
+    payload = json.dumps([{"category": "outerwear", "query": "field jacket", "intent": "vouched", "origin": "gap"}])
+    needs = asyncio.run(generate_needs(_PROFILE, completer=_fake(payload), graph=_EmptyGraph()))
+    assert "mart_signals" not in needs[0].user_context

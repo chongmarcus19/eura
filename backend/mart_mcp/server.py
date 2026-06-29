@@ -985,10 +985,11 @@ async def mart_surface(
     looks_count: int = 2,
     standalone_count: int = 7,
     budget_tier: str = "accessible",
-    config: str = "brand_gate_filtered",
+    config: str = "brand_gate_filtered_sourced",  # CD #207 P0-A: mart feed sources graph-first
     with_taste: bool = True,
     grade_looks: bool = True,
     regen_now: bool = True,
+    regen: bool = False,
     reset: bool = False,
     report: bool = False,
     show: bool = False,
@@ -1003,16 +1004,26 @@ async def mart_surface(
         typed dislike ("I don't like that jacket") is an immediate avoid. Feed REGENS + a
         DELTA (kept/new/dropped/moved) is returned.
       - signal="positive" + card=<ref> -> EXPLICIT POSITIVE: strengthen affinity + add the
-        card to the SAVED COLLECTION; feed regens.
-      - signal="negative" + card=<ref> -> EXPLICIT NEGATIVE: taste rejection; feed regens.
+        card to the SAVED COLLECTION. ACCUMULATES (CD #207 P0-B) — does NOT regen per-tap.
+      - signal="negative" + card=<ref> -> EXPLICIT NEGATIVE: taste rejection. ACCUMULATES,
+        does NOT regen per-tap.
       - signal="interest" + card=<ref> -> IMPLICIT INTEREST (a tap): weak aggregate
         positive; accumulates, does NOT regen.
+      - regen=True (no feedback/signal) -> the DROP: ONE rebuild that folds in every card
+        signal accumulated since the last drop, returning the delta. This is the weekly-drop
+        / finished-shaping trigger (CD #207 P0-B replaced the per-tap regen with this).
+
+    Cadence (CD #207 P0-B): card signals ACCUMULATE (state lands immediately — saved /
+    affinity / rejection — but the feed is not rebuilt on every tap, which wasted good
+    picks). Only TYPED FEEDBACK (the deliberate nudge) regens on the spot; gestures shape
+    the NEXT drop. Fire `regen=True` to commit the accumulated signals into a fresh feed.
 
     `card` is a look_id / item title / brand visible in the current feed (a LOOK reacts as
     a UNIT). The session is STATEFUL across calls (keyed by persona/profile + set_id) so
     signals compound — call repeatedly to simulate a user shaping their feed. Build params
-    apply only at session CREATION; `reset=True` rebuilds. `regen_now` mirrors cadence
-    (#182): True = immediate harness regen; False = only mark dirty (prod next-cycle). Set
+    apply only at session CREATION; `reset=True` rebuilds. `regen_now` controls the FEEDBACK
+    path cadence (#182): True = immediate harness regen; False = only mark dirty (prod
+    next-cycle). Set
     the user by `profile` or `persona_id` (+ closet `tier`). With NO feedback/signal,
     builds/returns the current feed + state. `report=True` writes the MART SURFACE report
     (the activity panel ABOVE the feed, same template family as open_report/view_report)
@@ -1070,7 +1081,11 @@ async def mart_surface(
         if feedback:
             turn = await mart.apply_feedback(feedback, regen_now=regen_now)
         elif signal:
-            turn = await mart.apply_signal(signal, card, regen_now=regen_now)
+            # CD #207 P0-B: gestures ACCUMULATE (no per-tap regen). State lands now; the
+            # rebuild waits for the drop (regen=True). Pass regen_now off regardless.
+            turn = await mart.apply_signal(signal, card, regen_now=False)
+        elif regen:
+            turn = await mart.commit_drop()  # the DROP — fold accumulated signals into one regen
         else:
             await mart.ensure_feed()
 
