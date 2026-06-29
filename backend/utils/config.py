@@ -247,6 +247,24 @@ EURA_SHOP_ASYNC = os.getenv("EURA_SHOP_ASYNC", "on").strip().lower() in (
     "on",
 )
 
+# =============================================================================
+# Mart surface (the feedback-only mart — feed + signal intake; CD #200/#202)
+# =============================================================================
+# EURA_MART_SURFACE_ENABLED gates the PROD-FACING mart surface — the future feed
+# route + the signal write-through (typed feedback / explicit positive/negative /
+# implicit interest -> taste ledger + saved collection). DEFAULT OFF, same pattern as
+# EURA_SHOP_ENABLED: the code merges to main but stays dark in prod until validated.
+# The HARNESS MCP tools (mart_mcp `mart_surface`) are the TEST surface and run
+# REGARDLESS of this flag (CD #202) — only a prod-facing codepath consults it. The
+# prod feed route is not built yet; this is the pre-placed gate so it's wired off from
+# day one when it lands. Call-time read so the build-loop MCP can monkeypatch per run.
+EURA_MART_SURFACE_ENABLED = os.getenv("EURA_MART_SURFACE_ENABLED", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 # Background shop results older than this (seconds) are dropped rather than narrated —
 # prices/listings go stale. Read in MiraController._narrate_pending_shop.
 EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))
