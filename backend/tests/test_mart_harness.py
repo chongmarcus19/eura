@@ -1164,3 +1164,38 @@ def test_graph_prefer_end_to_end_reorders_and_counts(monkeypatch):
 
 def _prod_raw(title, brand, source="shop.com"):
     return _raw(title, title, brand, "$120.00", source, f"https://{source}/{title}")
+
+
+# --- CD #210/#212: retailer/source-quality demotion (resale + outlet) ---
+
+
+def test_sourcing_demotes_resale_marketplace():
+    from services.mart.harness.engine import _apply_taste_sourcing
+
+    products = [
+        _prod("Filson Mackinaw", "Filson", source="poshmark.com"),
+        _prod("Filson Mackinaw Cruiser", "Filson", source="filson.com"),
+    ]
+    out = _apply_taste_sourcing(products, _spec_with_signals(), _SOURCING_GRAPH)
+    assert out[0].source == "filson.com"  # brand-direct beats the reseller listing
+
+
+def test_sourcing_demotes_outlet_factory_line():
+    from services.mart.harness.engine import _apply_taste_sourcing
+
+    products = [
+        _prod("Chinos", "BananaRepublic", source="Banana Republic Factory"),
+        _prod("Chinos Slim", "BananaRepublic", source="bananarepublic.com"),
+    ]
+    out = _apply_taste_sourcing(products, _spec_with_signals(), None)
+    assert "factory" not in (out[0].source or "").lower()  # mainline leads, factory line demoted
+
+
+def test_sourcing_taste_outranks_retailer():
+    from services.mart.harness.engine import _apply_taste_sourcing
+
+    # an ON-TASTE item from a reseller still beats an OFF-TASTE item from a clean store:
+    # retailer quality is a tie-break BELOW taste, not above it.
+    products = [_prod("Filson Jacket", "Filson", source="poshmark.com"), _prod("Noah Tee", "Noah", source="noah.com")]
+    out = _apply_taste_sourcing(products, _spec_with_signals(toward=["workwear"], away=["streetwear"]), _SOURCING_GRAPH)
+    assert out[0].brand == "Filson"

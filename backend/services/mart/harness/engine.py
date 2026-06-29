@@ -510,9 +510,27 @@ def _resolve_taste_tags(terms: list[str]) -> tuple[set[str], list[str]]:
     return tags, raw
 
 
+_OUTLET_RE = re.compile(r"\b(factory|outlet)\b", re.I)
+
+
+def _retailer_rank(p: Product) -> int:
+    """CD #210/#212 retailer/source-quality DEMOTION: prefer brand-direct / clean retailers
+    over resale marketplaces and outlet lines. 0 = clean, 1 = value/outlet-factory line,
+    2 = resale marketplace / junk. A demotion (a tie-break BELOW taste), never a drop — a
+    graph brand via a meh retailer still beats an empty slot."""
+    src = p.source or ""
+    if _OUTLET_RE.search(src):  # 'Banana Republic Factory', '... Outlet' — the discount line
+        return 1
+    cls = classify_domain(src)
+    if cls == "ok":
+        cls = classify_domain(p.product_url)
+    return {"ok": 0, "value": 1, "marketplace": 2, "junk": 2}.get(cls, 0)
+
+
 def _apply_taste_sourcing(products: list[Product], spec: Any, graph: Any) -> list[Product]:
-    """Reorder graph-first + on-taste, and drop explicit rejections. Stable otherwise, so
-    a no-signal call with no graph coverage is a no-op (preserves the underlying order)."""
+    """Reorder graph-first, then on-taste, then clean-retailer-first; drop explicit
+    rejections. Stable otherwise (equal items keep their original order), so the underlying
+    engine ranking is preserved where nothing distinguishes two results."""
     signals = (getattr(spec, "user_context", None) or {}).get("mart_signals") or {}
     toward = signals.get("toward") or []
     away = signals.get("away") or []
@@ -531,10 +549,8 @@ def _apply_taste_sourcing(products: list[Product], spec: Any, graph: Any) -> lis
     idx = _graph_brand_index(graph) if graph is not None else []
     toward_tags, toward_raw = _resolve_taste_tags(toward)
     away_tags, away_raw = _resolve_taste_tags(away)
-    if not idx and not toward_tags and not toward_raw and not away_tags and not away_raw:
-        return products  # nothing to prefer/demote on
 
-    def _key(i: int) -> tuple[bool, int, int]:
+    def _key(i: int) -> tuple[bool, int, int, int]:
         p = products[i]
         hay = normalize_tokens(f"{p.brand} {p.title} {p.source}")
         in_graph = False
@@ -548,7 +564,8 @@ def _apply_taste_sourcing(products: list[Product], spec: Any, graph: Any) -> lis
             taste += 1
         if (dirs & away_tags) or any(t in hay for t in away_raw):
             taste -= 1  # DEMOTE (dial-down), not dropped — CD #207 D2
-        return (not in_graph, -taste, i)  # graph-first, then on-taste, then stable
+        # graph-first, then on-taste, then clean-retailer-first (CD #210), then stable.
+        return (not in_graph, -taste, _retailer_rank(p), i)
 
     return [products[i] for i in sorted(range(len(products)), key=_key)]
 

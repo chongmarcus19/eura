@@ -168,6 +168,7 @@ def assemble_blend(
     toward: list[str] | None = None,
     away: list[str] | None = None,
     max_per_brand: int = 2,
+    exclude: set[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Blend already-transformed look containers + standalone items to the configured
     ratio. Looks LEAD, then loose pieces (best score first) — the stylist order from CD #189.
@@ -177,8 +178,13 @@ def assemble_blend(
     'more old-money' surfaces old_money_weekend instead of the same two looks every drop.
     CD #207 P2-A: cap the standalone mix at `max_per_brand` per brand (default 2) so one
     saved brand can't FLOOD the feed (affinity is a nudge, not a floodgate). `dedup` drops a
-    standalone item already inside a selected look. Pure + deterministic; the orchestrator
-    and the simulator both call it."""
+    standalone item already inside a selected look.
+
+    `exclude` (CD #212, the simulator's no-repeat weekly drops): standalone items whose
+    identity is in this set were shown in a PRIOR drop — skip them so each drop is NEW (the
+    saved collection persists separately). Looks aren't excluded here (they rotate on taste).
+    Pure + deterministic; the orchestrator and the simulator both call it."""
+    exclude = exclude or set()
     toward_n = [n for t in (toward or []) if (n := _norm(t))]
     away_n = [n for a in (away or []) if (n := _norm(a))]
     looks = sorted(look_entries, key=lambda le: (_look_taste_bucket(le, toward_n, away_n), *_look_rank(le)))[
@@ -196,6 +202,8 @@ def assemble_blend(
         if len(chosen) >= max(0, standalone_count):
             break
         if dedup and _identity(it) in in_looks:
+            continue
+        if _identity(it) in exclude:  # CD #212 no-repeat: shown in a prior drop
             continue
         brand = (it.get("brand") or "").strip().lower()
         if brand and max_per_brand and per_brand.get(brand, 0) >= max_per_brand:
@@ -239,6 +247,7 @@ async def build_blended_feed(
     with_taste: bool = True,
     dedup: bool = True,
     resolve_links: bool = True,
+    exclude: set[tuple[str, str]] | None = None,  # CD #212 no-repeat: items shown in prior drops
     # injectable seams (offline tests / A-B) ----------------------------------
     search_fn: Any = None,
     need_completer: Any = None,
@@ -346,6 +355,7 @@ async def build_blended_feed(
         looks_count=looks_count,
         standalone_count=standalone_count,
         dedup=dedup,
+        exclude=exclude,
         toward=signals.get("toward"),
         away=signals.get("away"),
     )

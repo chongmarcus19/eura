@@ -724,3 +724,21 @@ def test_interest_on_look_keeps_lane_not_category():
     m.dirty = False
     asyncio.run(m.apply_signal("interest", "lk1"))
     assert "old-money" in m.interest
+
+
+def test_ensure_feed_does_not_rebuild_a_dirty_feed():
+    # CD #210/#212 cadence fix: a stale (dirty) feed is shown AS-IS; gestures only LOAD the
+    # next drop, they don't silently rebuild on the next touch. Only an explicit drop rebuilds.
+    m = _mart()
+
+    async def go():
+        f0 = await m.ensure_feed()
+        await m.apply_signal("negative", "field jacket")  # accumulate -> dirty, no rebuild
+        assert m.dirty is True
+        f1 = await m.ensure_feed()  # must NOT rebuild a dirty-but-present feed
+        f2 = await m.commit_drop()  # the explicit drop DOES rebuild
+        return f0, f1, f2
+
+    f0, f1, f2 = asyncio.run(go())
+    assert f1 is f0  # no silent rebuild between the gesture and the next look
+    assert f2 is not f0 and m.dirty is False  # the drop rebuilt + cleared dirty

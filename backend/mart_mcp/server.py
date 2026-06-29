@@ -1113,6 +1113,135 @@ async def mart_surface(
         return view
 
 
+# ---------------------------------------------------------------------------
+# Mart DELTA SIMULATOR — the mart's build-loop (board #151, CD #210/#211). Drives one
+# Mart through a scripted week-by-week sequence -> v0->v1->v2 deltas + convergence
+# metrics, written to a JSONL log. COST: live=True records a fixture (search + LLM seams
+# wrapped so repeats across weeks are free); live=False REPLAYS that fixture offline for
+# ~0 cost (the ratio sweep, deferred, reuses this). The tool returns a TEXT digest — no
+# images — so it stays cheap in CD's context.
+# ---------------------------------------------------------------------------
+
+# In-process recorded fixture (CD #212 cost model): a live run records distinct
+# search/need/feedback calls here; a replay run (live=False) serves them offline for free.
+_SIM_FIXTURE: dict[str, dict] = {"search": {}, "need": {}, "feedback": {}}
+
+
+def _sim_digest(res: dict[str, Any]) -> dict[str, Any]:
+    """The cheap CD view: one text line per week + a convergence summary. No images."""
+    weeks = []
+    for w in res["weeks"]:
+        m = w["metrics"]
+        weeks.append(
+            f"wk{w['week']}: change={m['change_rate']} kept{m['kept']}/new{m['new']}/drop{m['dropped']} "
+            f"carry={m['carry_over_pct']} coh={m['feed_coherence']} drift={m['taste_drift']}"
+        )
+    s = res["summary"]
+    return {
+        "weeks": weeks,
+        "summary": f"converged={s['converged']} mean_change={s['mean_change_rate']} total_drift={s['total_taste_drift']}",
+        "change_rate_trend": s["change_rate_trend"],
+        "carry_over_trend": s["carry_over_trend"],
+        "coherence_trend": s["coherence_trend"],
+    }
+
+
+@mcp.tool()
+async def mart_sim(
+    persona_id: str = "",
+    profile: dict[str, Any] | None = None,
+    script: list[list[dict[str, Any]]] | None = None,
+    tier: str = "cold",
+    set_id: str = "eura_mart_looks",
+    looks_count: int = 2,
+    standalone_count: int = 7,
+    budget_tier: str = "accessible",
+    config: str = "brand_gate_filtered_sourced",
+    no_repeat: bool = True,
+    live: bool = False,
+) -> Any:
+    """Run the MART DELTA SIMULATOR — feed evolution over weeks (board #151). Drives ONE
+    Mart through a scripted week-by-week interaction sequence (default a taste-pivot script)
+    and returns per-week deltas + convergence metrics + a JSONL log path. The mart's
+    build-loop: does the feed CONVERGE on the user's taste as they shape it, or THRASH?
+
+    `script` is a list of WEEKS; each week is a list of interactions, dropped at week-end:
+      {"feedback": "less streetwear"}                  typed feedback (accumulates)
+      {"signal": "negative"|"positive"|"interest", "card_index": 2}   gesture on a feed slot
+      {"signal": "negative", "card": "Filson"}         gesture on a literal brand/title
+    Omit `script` for the built-in DEFAULT_SCRIPT.
+
+    COST (CD #212): `live=False` (default) REPLAYS a previously-recorded fixture offline —
+    ~0 SerpAPI/LLM. `live=True` runs the real engine and RECORDS the fixture (search + need
+    + feedback seams cached so repeats across weeks are free), so the next replay/sweep is
+    free. Run live=True ONCE per persona+script, then iterate offline. Returns a TEXT digest
+    (no images) so it stays cheap in CD's context; the human browser timeline is a follow-up.
+    """
+    with contextlib.redirect_stdout(sys.stderr):
+        import datetime
+
+        from services.mart.harness import frozen
+        from services.mart.harness.engine import default_search_fn
+        from services.mart.harness.looks import get_look_set
+        from services.mart.harness.mart import _default_completer as _fb_default
+        from services.mart.harness.mart_sim import run_sim, write_sim_log
+        from services.mart.harness.need_generator import _default_completer as _need_default
+        from services.mart.harness.personas import get_persona, list_personas
+
+        if profile:
+            prof, who_name = profile, "inline"
+        elif persona_id:
+            persona = get_persona(persona_id)
+            if persona is None:
+                return {
+                    "error": f"unknown persona {persona_id!r}",
+                    "personas": [p["persona_id"] for p in list_personas()],
+                }
+            prof, who_name = persona.profile(tier), persona.persona_id
+        else:
+            return {"personas": list_personas(), "hint": "pass persona_id (or profile); omit script for the default"}
+
+        if live:  # real engine, recording the fixture so repeats (and later replays) are free
+            search_fn = frozen.recording_search(default_search_fn(), _SIM_FIXTURE["search"])
+            need_completer = frozen.recording_judge(_need_default, _SIM_FIXTURE["need"])
+            feedback_completer = frozen.recording_judge(_fb_default, _SIM_FIXTURE["feedback"])
+        else:  # offline replay from the recorded fixture
+            if not _SIM_FIXTURE["search"]:
+                return {
+                    "note": "no recorded fixture yet — run mart_sim(..., live=True) ONCE to record, "
+                    "then replay offline (live=False) for ~0 cost.",
+                    "personas": [p["persona_id"] for p in list_personas()],
+                }
+            search_fn = frozen.frozen_search(_SIM_FIXTURE["search"])
+            need_completer = frozen.frozen_judge(_SIM_FIXTURE["need"])
+            feedback_completer = frozen.frozen_judge(_SIM_FIXTURE["feedback"])
+
+        res = await run_sim(
+            prof,
+            script,
+            looks=get_look_set(set_id),
+            looks_count=looks_count,
+            standalone_count=standalone_count,
+            budget_tier=budget_tier,
+            config=config,
+            no_repeat=no_repeat,
+            search_fn=search_fn,
+            need_completer=need_completer,
+            feedback_completer=feedback_completer,
+        )
+
+        ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        log_path = write_sim_log(res["records"], _BACKEND.parent / "evals" / f"mart_sim_{who_name}_{ts}.jsonl")
+
+        digest = _sim_digest(res)
+        digest["log_path"] = log_path
+        digest["who"] = who_name
+        digest["live"] = live
+        digest["final_state"] = res["final_state"]
+        digest["saved_count"] = len(res["saved"])
+        return digest
+
+
 @mcp.tool()
 def list_reports() -> dict[str, Any]:
     """List the feed reports already saved in evals/ (newest first). FREE — reads the
