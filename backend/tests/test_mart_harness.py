@@ -1058,3 +1058,109 @@ def test_no_cue_keeps_men_grader_prompt_byte_identical():
     no_gender = build_taste_prompt([], ProductSpec("m", "a warm sweater", user_context={"taste_identity": "x"}))
     assert explicit_men == no_gender
     assert "this is a MEN'S adult shopper" in explicit_men
+
+
+# --- CD #207 P0-A/P0-C: taste-aware sourcing (graph-first reorder + demote + drop) ---
+
+
+class _FakeGraph:
+    def __init__(self, brands):
+        self.brands = brands
+
+
+_SOURCING_GRAPH = _FakeGraph(
+    {
+        "filson": {"brand": "filson", "full_name": "Filson", "taste_directions": ["workwear", "outdoor"]},
+        "noah": {"brand": "noah", "full_name": "Noah", "taste_directions": ["streetwear"]},
+    }
+)
+
+
+def _prod(title, brand, source="shop.com"):
+    return Product.from_raw(_raw(title, title, brand, "$120.00", source, f"https://{source}/{title}"))
+
+
+def _spec_with_signals(**signals):
+    return ProductSpec(
+        spec_id="s", query="q", category="outerwear", user_context={"mart_signals": signals} if signals else {}
+    )
+
+
+def test_sourcing_puts_graph_brands_first():
+    from services.mart.harness.engine import _apply_taste_sourcing
+
+    products = [_prod("Wedding Weaves Jacket", "Wedding Weaves"), _prod("Filson Mackinaw", "Filson")]
+    out = _apply_taste_sourcing(products, _spec_with_signals(), _SOURCING_GRAPH)
+    assert out[0].brand == "Filson"  # graph brand leads; open-web backfills
+
+
+def test_sourcing_demotes_away_taste_not_dropped():
+    from services.mart.harness.engine import _apply_taste_sourcing
+
+    # both in-graph; away=streetwear demotes Noah BELOW Filson but keeps it (a dial-down).
+    products = [_prod("Noah Tee", "Noah"), _prod("Filson Mackinaw", "Filson")]
+    out = _apply_taste_sourcing(products, _spec_with_signals(away=["streetwear"]), _SOURCING_GRAPH)
+    assert [p.brand for p in out] == ["Filson", "Noah"]
+    assert any(p.brand == "Noah" for p in out)  # demoted, NOT removed (CD #207 D2)
+
+
+def test_sourcing_boosts_toward_taste():
+    from services.mart.harness.engine import _apply_taste_sourcing
+
+    products = [_prod("Noah Tee", "Noah"), _prod("Filson Mackinaw", "Filson")]
+    out = _apply_taste_sourcing(products, _spec_with_signals(toward=["workwear"]), _SOURCING_GRAPH)
+    assert out[0].brand == "Filson"  # toward=workwear boosts the workwear brand
+
+
+def test_sourcing_hard_drops_explicit_rejection():
+    from services.mart.harness.engine import _apply_taste_sourcing
+
+    products = [_prod("Noah Tee", "Noah"), _prod("Filson Mackinaw", "Filson")]
+    out = _apply_taste_sourcing(products, _spec_with_signals(drop=["Noah"]), _SOURCING_GRAPH)
+    assert [p.brand for p in out] == ["Filson"]  # rejected brand removed entirely
+
+
+def test_sourcing_title_keyword_fallback_for_non_graph_brand():
+    from services.mart.harness.engine import _apply_taste_sourcing
+
+    # neither brand in graph; away=streetwear demotes the one whose TITLE says streetwear.
+    products = [_prod("Streetwear Hype Hoodie", "RandomCo"), _prod("Waxed Field Jacket", "OtherCo")]
+    out = _apply_taste_sourcing(products, _spec_with_signals(away=["streetwear"]), None)
+    assert out[0].brand == "OtherCo"  # the streetwear-titled item demoted
+
+
+def test_sourcing_drop_never_empties():
+    from services.mart.harness.engine import _apply_taste_sourcing
+
+    products = [_prod("Noah Tee", "Noah")]
+    out = _apply_taste_sourcing(products, _spec_with_signals(drop=["Noah"]), _SOURCING_GRAPH)
+    assert len(out) == 1  # would-be-empty -> keep the original (a thin slot beats nothing)
+
+
+def test_sourced_config_registered_and_describes_flag():
+    cfg = resolve_config("brand_gate_filtered_sourced")
+    assert cfg.graph_prefer is True
+    assert cfg.brand_gate and cfg.constraint_filter and cfg.knowledge_rules and cfg.budget_substitution
+    assert "graph_prefer" in EngineConfig(name="x").describe()
+
+
+def test_graph_prefer_end_to_end_reorders_and_counts(monkeypatch):
+    import services.mart.harness.engine as eng
+
+    monkeypatch.setattr(eng, "_safe_graph", lambda: _SOURCING_GRAPH)
+    spec = ProductSpec(
+        spec_id="e",
+        query="field jacket",
+        intent="open",
+        category="outerwear",
+        user_context={"mart_signals": {"away": ["streetwear"]}},
+    )
+    search = _fake_search([_prod_raw("Noah Tee", "Noah"), _prod_raw("Filson Mackinaw", "Filson")])
+    counters: dict = {}
+    out = run_spec_through_engine(spec, "brand_gate_filtered_sourced", search, counters=counters)
+    assert out[0].brand == "Filson"
+    assert counters["graph_prefer"]["reordered"] is True
+
+
+def _prod_raw(title, brand, source="shop.com"):
+    return _raw(title, title, brand, "$120.00", source, f"https://{source}/{title}")

@@ -34,6 +34,7 @@ Two layers, mirroring the rest of the harness:
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 # CD #189 LOCKED default blend: 2 look containers + ~7 standalone pieces = 8-10 cards.
@@ -135,6 +136,28 @@ def _item_rank(it: dict[str, Any]) -> tuple[bool, float]:
     return (sc is None, -(sc or 0.0))
 
 
+_PUNCT = re.compile(r"[^a-z0-9]+")
+
+
+def _norm(s: Any) -> str:
+    """Squash to bare alnum so 'old-money' / 'old_money_weekend' / 'Old Money' all align."""
+    return _PUNCT.sub("", str(s or "").lower())
+
+
+def _look_taste_bucket(le: dict[str, Any], toward_n: list[str], away_n: list[str]) -> int:
+    """CD #207 P1-A: a look reacts to taste signals AS A UNIT. 0 = matches a `toward`
+    direction (lead), 2 = matches an `away` direction (sink), 1 = neutral. Matched on the
+    look's taste_lane / id / name / palette so 'more old-money' surfaces old_money_weekend."""
+    text = "".join(_norm(le.get(k)) for k in ("taste_lane", "look_id", "name", "palette"))
+    is_toward = any(t and t in text for t in toward_n)
+    is_away = any(a and a in text for a in away_n)
+    if is_toward and not is_away:
+        return 0
+    if is_away and not is_toward:
+        return 2
+    return 1
+
+
 def assemble_blend(
     look_entries: list[dict[str, Any]],
     item_entries: list[dict[str, Any]],
@@ -142,13 +165,25 @@ def assemble_blend(
     looks_count: int = BLEND_LOOKS_DEFAULT,
     standalone_count: int = BLEND_STANDALONE_DEFAULT,
     dedup: bool = True,
+    toward: list[str] | None = None,
+    away: list[str] | None = None,
+    max_per_brand: int = 2,
 ) -> dict[str, Any]:
     """Blend already-transformed look containers + standalone items to the configured
-    ratio. Looks LEAD (best set-coherence first), then loose pieces (best score first) —
-    the stylist order from CD #189. `dedup` drops a standalone item whose product is
-    already inside a selected look (no "same Filson jacket shown twice"). Pure +
-    deterministic; the orchestrator and the simulator both call it."""
-    looks = sorted(look_entries, key=_look_rank)[: max(0, looks_count)]
+    ratio. Looks LEAD, then loose pieces (best score first) — the stylist order from CD #189.
+
+    CD #207 P1-A: looks ROTATE on taste — a `toward` direction boosts a matching look into
+    the feed, an `away` direction sinks it (set-coherence orders within a taste bucket), so
+    'more old-money' surfaces old_money_weekend instead of the same two looks every drop.
+    CD #207 P2-A: cap the standalone mix at `max_per_brand` per brand (default 2) so one
+    saved brand can't FLOOD the feed (affinity is a nudge, not a floodgate). `dedup` drops a
+    standalone item already inside a selected look. Pure + deterministic; the orchestrator
+    and the simulator both call it."""
+    toward_n = [n for t in (toward or []) if (n := _norm(t))]
+    away_n = [n for a in (away or []) if (n := _norm(a))]
+    looks = sorted(look_entries, key=lambda le: (_look_taste_bucket(le, toward_n, away_n), *_look_rank(le)))[
+        : max(0, looks_count)
+    ]
 
     in_looks: set[tuple[str, str]] = set()
     for le in looks:
@@ -156,12 +191,18 @@ def assemble_blend(
             in_looks.add(_identity(it))
 
     chosen: list[dict[str, Any]] = []
+    per_brand: dict[str, int] = {}
     for it in sorted(item_entries, key=_item_rank):
         if len(chosen) >= max(0, standalone_count):
             break
         if dedup and _identity(it) in in_looks:
             continue
+        brand = (it.get("brand") or "").strip().lower()
+        if brand and max_per_brand and per_brand.get(brand, 0) >= max_per_brand:
+            continue  # CD #207 P2-A: brand already at its cap — skip to a different brand
         chosen.append(it)
+        if brand:
+            per_brand[brand] = per_brand.get(brand, 0) + 1
 
     feed = [*looks, *chosen]  # looks lead, then loose pieces (CD #189)
     target = max(0, looks_count) + max(0, standalone_count)
@@ -192,7 +233,7 @@ async def build_blended_feed(
     looks_count: int = BLEND_LOOKS_DEFAULT,
     standalone_count: int = BLEND_STANDALONE_DEFAULT,
     budget_tier: str = "accessible",
-    config: str | Any = "brand_gate_filtered",
+    config: str | Any = "brand_gate_filtered_sourced",  # CD #207 P0-A: standalone feed sources graph-first
     look_config: str | Any | None = None,
     grade_looks: bool = True,
     with_taste: bool = True,
@@ -296,12 +337,17 @@ async def build_blended_feed(
     )
     item_entries = [_item_entry(x) for x in standalone.get("feed", [])]
 
+    # CD #207 P1-A: looks rotate on the mart's taste signals (set by Mart.effective_profile;
+    # absent for a plain profile -> neutral, so a direct build_blended_feed call is unchanged).
+    signals = profile.get("mart_signals") or {}
     blend = assemble_blend(
         look_entries,
         item_entries,
         looks_count=looks_count,
         standalone_count=standalone_count,
         dedup=dedup,
+        toward=signals.get("toward"),
+        away=signals.get("away"),
     )
 
     # Provenance + cost metadata (mirrors build_feed's reporting shape).

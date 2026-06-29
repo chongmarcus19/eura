@@ -278,21 +278,46 @@ def test_regen_now_false_marks_dirty_without_rebuild():
 # --------------------------------------------------------------------------- #
 
 
-def test_positive_adds_affinity_saves_and_regens():
+def test_positive_adds_affinity_saves_and_accumulates():
+    # CD #207 P0-B: a gesture ACCUMULATES — state (affinity + saved) lands immediately, but
+    # the feed does NOT regen per-tap (the drop folds signals in later).
     m = _mart()
     turn = asyncio.run(m.apply_signal("positive", "white sneakers"))
-    assert turn["kind"] == "positive" and turn["regenerated"] is True
+    assert turn["kind"] == "positive" and turn["regenerated"] is False
     assert len(m.saved_collection) == 1
     assert "white sneakers" in m.saved_collection[0]["title"]
     assert m.toward  # affinity strengthened on the card's brand
+    assert m.dirty is True  # marked for the next drop
 
 
-def test_negative_adds_rejection_and_regens():
+def test_negative_adds_rejection_and_accumulates():
+    # CD #207 P0-B: rejection lands immediately, no per-tap regen.
     m = _mart()
     turn = asyncio.run(m.apply_signal("negative", "field jacket"))
-    assert turn["kind"] == "negative" and turn["regenerated"] is True
+    assert turn["kind"] == "negative" and turn["regenerated"] is False
     assert m.hard_rejections  # the card's brand is now a hard avoid
     assert not m.saved_collection
+    assert m.dirty is True
+
+
+def test_commit_drop_folds_accumulated_signals_and_returns_delta():
+    # CD #207 P0-B: the DROP is the batch regen — accumulate gestures, then one rebuild that
+    # folds them in and returns a delta.
+    m = _mart(need_completer=_profile_aware_needs())
+
+    async def go():
+        await m.ensure_feed()
+        # accumulate without regenerating
+        await m.apply_signal("negative", "field jacket")
+        before = m.feed
+        turn = await m.commit_drop()
+        return turn, before
+
+    turn, before = asyncio.run(go())
+    assert turn["kind"] == "drop" and turn["regenerated"] is True
+    assert "delta" in turn
+    assert m.feed is not before  # the drop rebuilt the feed
+    assert m.dirty is False  # regen cleared the dirty flag
 
 
 def test_interest_accumulates_and_does_not_regen():
@@ -308,6 +333,26 @@ def test_interest_accumulates_and_does_not_regen():
     assert turn["kind"] == "interest" and turn["regenerated"] is False
     assert m.feed is before  # implicit interest never regens (CD #200)
     assert m.interest  # but it accumulated
+
+
+def test_interest_tracks_category_not_retailer():
+    # CD #207 P1-B: a tap logs the garment CATEGORY (overcoat/outerwear), not the retailer.
+    m = _mart()
+    m.feed = {
+        "feed": [
+            {
+                "type": "item",
+                "title": "Wool Cashmere Overcoat",
+                "brand": "The Suit Spot",
+                "source": "suitspot.com",
+                "category": "outerwear",
+            }
+        ]
+    }
+    m.dirty = False
+    asyncio.run(m.apply_signal("interest", "Wool Cashmere Overcoat"))
+    assert "outerwear" in m.interest  # the category, not the retailer
+    assert not any("suit spot" in k.lower() for k in m.interest)
 
 
 def test_invalid_signal_raises():
@@ -495,6 +540,23 @@ def test_tool_feedback_then_positive_are_stateful():
     assert out["saved"]  # the positive saved a card
 
 
+def test_tool_signal_accumulates_then_regen_drops(monkeypatch):
+    # CD #207 P0-B via the tool: a gesture accumulates (no regen); regen=True is the drop.
+    import mart_mcp.server as server
+
+    _seed_tool_session(server, "dev", need_completer=_profile_aware_needs())
+
+    async def go():
+        await server.mart_surface(persona_id="dev")  # build v0
+        sig = await server.mart_surface(signal="negative", card="field jacket", persona_id="dev")
+        drop = await server.mart_surface(persona_id="dev", regen=True)
+        return sig, drop
+
+    sig, drop = asyncio.run(go())
+    assert sig["regenerated"] is False  # the gesture did not regen
+    assert drop["regenerated"] is True and "delta" in drop  # the drop did
+
+
 def test_tool_bad_signal_returns_error():
     import mart_mcp.server as server
 
@@ -624,3 +686,41 @@ def test_tool_report_writes_surface_with_activity_panel():
     html = Path(out["report_path"]).read_text(encoding="utf-8")
     assert "Mart activity" in html
     assert "i-feedback" in html and "i-positive" in html
+
+
+def test_mart_signals_contract():
+    # CD #207 P0-C: the search-rerank contract. toward = boost (+interest>=threshold);
+    # away = demote (ALL of it, even once promoted in the prompt — never a hard block here);
+    # drop = the explicit-rejection hard block.
+    m = _mart()
+    m.toward["old-money"] = 1
+    m.away["streetwear"] = PROMOTE_THRESHOLD + 1  # promoted for the prompt, still only demote in search
+    m.hard_rejections.append("Nike")
+    m.interest["loafers"] = INTEREST_THRESHOLD
+    m.interest["belts"] = 1  # below threshold -> not yet a signal
+    sig = m.mart_signals()
+    assert "old-money" in sig["toward"] and "loafers" in sig["toward"]
+    assert "belts" not in sig["toward"]
+    assert sig["away"] == ["streetwear"]  # demote even when promoted
+    assert sig["drop"] == ["Nike"]
+
+
+def test_interest_on_look_keeps_lane_not_category():
+    # CD #207 P1-B: a look reacts as a UNIT — interest on a look leans into its taste_lane,
+    # not a garment category (only ITEM taps map to category).
+    m = _mart()
+    m.feed = {
+        "feed": [
+            {
+                "type": "look",
+                "look_id": "lk1",
+                "name": "Old Money",
+                "taste_lane": "old-money",
+                "palette": "navy",
+                "items": [],
+            }
+        ]
+    }
+    m.dirty = False
+    asyncio.run(m.apply_signal("interest", "lk1"))
+    assert "old-money" in m.interest

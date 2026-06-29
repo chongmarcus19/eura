@@ -118,6 +118,13 @@ class EngineConfig:
     budget_substitution: bool = (
         False  # board #114 — over-budget on-taste brand -> its value counterpart (cut-or-substitute)
     )
+    # CD #207 P0-A/P0-C (board #207) — post-fetch taste-aware sourcing: REORDER the results
+    # graph-brand-FIRST (open web backfills), DEMOTE items on an `away` taste direction, and
+    # hard-DROP explicitly rejected brands. Reads the user's mart signals off
+    # spec.user_context['mart_signals'] (absent -> graph-first reorder only, no taste effect).
+    # The proactive mart feed sources from the curated graph; the gate only BIASED the query,
+    # it never preferred graph brands in the RESULTS — this does.
+    graph_prefer: bool = False
     rerank: bool = False  # Phase 3 / W1.2 — taste-rerank pass
     affiliate_wrap: bool = False  # Phase 3 / W1.3 — Skimlinks/Sovrn wrapping
 
@@ -132,6 +139,7 @@ class EngineConfig:
             "budget_cap": self.budget_cap,
             "knowledge_rules": self.knowledge_rules,
             "budget_substitution": self.budget_substitution,
+            "graph_prefer": self.graph_prefer,
             "rerank": self.rerank,
             "affiliate_wrap": self.affiliate_wrap,
         }
@@ -201,6 +209,20 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
     "brand_gate_filtered_nosub": EngineConfig(
         name="brand_gate_filtered_nosub", brand_gate=True, constraint_filter=True, knowledge_rules=True
     ),
+    # MART-FEED ship config (CD #207 P0-A/P0-C): the full ship engine PLUS graph_prefer —
+    # the proactive feed sources from the curated graph FIRST (open web backfills), demotes
+    # `away` taste directions, and drops explicitly-rejected brands. Distinct from plain
+    # `brand_gate_filtered` so the COACHING conversational-shop path (recommend.py) and the
+    # frozen gate-vs-raw A/B measurement keep their exact behavior — only the mart feed
+    # (build_blended_feed / the Mart object) points here.
+    "brand_gate_filtered_sourced": EngineConfig(
+        name="brand_gate_filtered_sourced",
+        brand_gate=True,
+        constraint_filter=True,
+        knowledge_rules=True,
+        budget_substitution=True,
+        graph_prefer=True,
+    ),
 }
 
 
@@ -224,6 +246,7 @@ def resolve_config(config: str | EngineConfig | dict[str, Any]) -> EngineConfig:
             "budget_cap",
             "knowledge_rules",
             "budget_substitution",
+            "graph_prefer",
             "rerank",
             "affiliate_wrap",
         }
@@ -447,6 +470,89 @@ def _brand_match(products: list[Product], selected: list[str], graph: Any) -> tu
     return matched, len(matched) / len(products)
 
 
+# --- CD #207 P0-A/P0-C: post-fetch taste-aware sourcing -------------------------
+# The proactive mart feed should source from the CURATED GRAPH first (the gate only
+# biased the QUERY; Google still returns whatever it ranks, so raw retailers leaked
+# in). This post-fetch stage REORDERS results graph-brand-first (open web backfills),
+# DEMOTES items on an `away` taste direction (a dial-down, not a block — CD #207 D2),
+# and hard-DROPS explicitly-rejected brands. Signals ride on spec.user_context.
+
+
+def _graph_brand_index(graph: Any) -> list[tuple[list[str], set[str]]]:
+    """(match_strings, taste_directions) for every graph brand — read-only. Used to test
+    whether a result's brand is in the curated graph and, if so, what it leans toward."""
+    out: list[tuple[list[str], set[str]]] = []
+    for slug, rec in getattr(graph, "brands", {}).items():
+        strings = _brand_match_strings(slug, graph)
+        if not strings:
+            continue
+        td = {str(t).strip().lower() for t in (rec.get("taste_directions") or []) if isinstance(t, str)}
+        out.append((strings, td))
+    return out
+
+
+def _resolve_taste_tags(terms: list[str]) -> tuple[set[str], list[str]]:
+    """A free-text taste signal ('streetwear', 'old-money') -> (graph taste tags, raw
+    keyword tokens). Tags match an in-graph brand's taste_directions; the raw tokens are
+    a title/brand keyword fallback for results whose brand isn't in the graph."""
+    from services.mart.harness.brand_gate import _parse_taste
+
+    tags: set[str] = set()
+    raw: list[str] = []
+    for t in terms or []:
+        tl = str(t).strip().lower()
+        if not tl:
+            continue
+        tags |= _parse_taste(tl)
+        kw = normalize_tokens(tl)
+        if len(kw) >= 3:
+            raw.append(kw)
+    return tags, raw
+
+
+def _apply_taste_sourcing(products: list[Product], spec: Any, graph: Any) -> list[Product]:
+    """Reorder graph-first + on-taste, and drop explicit rejections. Stable otherwise, so
+    a no-signal call with no graph coverage is a no-op (preserves the underlying order)."""
+    signals = (getattr(spec, "user_context", None) or {}).get("mart_signals") or {}
+    toward = signals.get("toward") or []
+    away = signals.get("away") or []
+    drop = signals.get("drop") or []
+
+    # Hard-drop explicitly-rejected brands (CD #207 D2 — only the negative-signal list is a
+    # hard block; `away` is a demotion below). Never drop to empty: keep the original list
+    # if a rejection somehow matched everything (a thin slot is better than nothing).
+    if drop:
+        drop_norms = [n for d in drop if (n := normalize_tokens(d))]
+        kept = [
+            p for p in products if not any(n in normalize_tokens(f"{p.brand} {p.title} {p.source}") for n in drop_norms)
+        ]
+        products = kept or products
+
+    idx = _graph_brand_index(graph) if graph is not None else []
+    toward_tags, toward_raw = _resolve_taste_tags(toward)
+    away_tags, away_raw = _resolve_taste_tags(away)
+    if not idx and not toward_tags and not toward_raw and not away_tags and not away_raw:
+        return products  # nothing to prefer/demote on
+
+    def _key(i: int) -> tuple[bool, int, int]:
+        p = products[i]
+        hay = normalize_tokens(f"{p.brand} {p.title} {p.source}")
+        in_graph = False
+        dirs: set[str] = set()
+        for strings, td in idx:
+            if any(s in hay for s in strings):
+                in_graph = True
+                dirs |= td
+        taste = 0
+        if (dirs & toward_tags) or any(t in hay for t in toward_raw):
+            taste += 1
+        if (dirs & away_tags) or any(t in hay for t in away_raw):
+            taste -= 1  # DEMOTE (dial-down), not dropped — CD #207 D2
+        return (not in_graph, -taste, i)  # graph-first, then on-taste, then stable
+
+    return [products[i] for i in sorted(range(len(products)), key=_key)]
+
+
 def run_spec_through_engine(
     spec: Any,
     config: str | EngineConfig | dict[str, Any],
@@ -595,6 +701,17 @@ def run_spec_through_engine(
                 "before": before,
                 "after": len(products),
                 "dropped": before - len(products),
+            }
+    # CD #207 P0-A/P0-C: taste-aware sourcing — graph-brand-first reorder + away-demote +
+    # drop explicit rejections. Last so it reorders the already-floored set; the top pick
+    # build_feed surfaces is then graph-sourced + on-taste. Reads spec.user_context signals.
+    if cfg.graph_prefer:
+        before_order = [p.product_id for p in products]
+        products = _apply_taste_sourcing(products, spec, _safe_graph())
+        if counters is not None:
+            counters["graph_prefer"] = {
+                "reordered": [p.product_id for p in products] != before_order,
+                "count": len(products),
             }
     # Phase 3 post-stages (rerank, affiliate_wrap) slot in here.
     return products
