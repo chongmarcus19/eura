@@ -548,7 +548,7 @@ def _load_blend_template() -> dict[str, Any]:
 
         raw = _BLEND_TEMPLATE_PATH.read_text(encoding="utf-8")
         parts: dict[str, Any] = {}
-        for name in ("PERSONA", "LOOK", "STANDALONE", "CARD"):
+        for name in ("PERSONA", "LOOK", "STANDALONE", "CARD", "CHAT", "CHATTURN"):
             m = re.search(rf"<!--{name}-->(.*?)<!--/{name}-->", raw, re.DOTALL)
             parts[name] = string.Template(m.group(1).strip() if m else "")
             if m:
@@ -637,6 +637,9 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
                 tier=_html.escape(str(who.get("tier") or "")),
                 taste=_html.escape(prof.get("taste_identity", "")),
                 owns=_html.escape(", ".join(prof.get("owns", []) or [])),
+                # Phase 2: the chat panel above the feed (the MART surface = chat + feed).
+                # Empty for the plain blended_feed tool, filled by mart_surface.
+                chat=r.get("chat_html", ""),
                 summary=summary,
                 flag=flag,
                 looks="".join(looks_html),
@@ -644,6 +647,46 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
             )
         )
     return t["DOC"].substitute(personas="".join(personas))
+
+
+def _activity_panel_html(history: list[dict[str, Any]]) -> str:
+    """Render the Mart interaction history into the activity panel (CD #200): each entry =
+    the user action (typed feedback, or a +/-/tap signal on a card) + Eura's utility reply,
+    signal-badged, with a regen's delta inlined. Reuses the CHAT/CHATTURN sub-templates so
+    the format stays in the template, and uses classes the report parser ignores (it only
+    reads .card), so the saved report still round-trips through open_report/view_report."""
+    import html as _html
+
+    if not history:
+        return ""
+    t = _load_blend_template()
+    # what the user "said"/did, per signal kind.
+    glyph = {"positive": "👍 liked", "negative": "👎 not my style", "interest": "👁 opened"}
+    turns: list[str] = []
+    for h in history:
+        kind = str(h.get("kind") or "feedback")
+        action = str(h.get("message") or "") if kind == "feedback" else f"{glyph.get(kind, kind)}: {h.get('ref') or ''}"
+        extra = ""
+        if h.get("delta"):
+            d = h["delta"]
+            # entry key = (type, title|look_id, [source]); k[1] is the human-readable name.
+            new = ", ".join(k[1] for k in d.get("new_items", []) if len(k) > 1) or "—"
+            drop = ", ".join(k[1] for k in d.get("dropped_items", []) if len(k) > 1) or "—"
+            extra = (
+                f"<div class='extra delta'>feed regenerated · kept {d.get('kept')} · "
+                f"<span class='new'>new {d.get('new')}: {_html.escape(new)}</span> · "
+                f"<span class='drop'>dropped {d.get('dropped')}: {_html.escape(drop)}</span> · "
+                f"moved {d.get('moved')}</div>"
+            )
+        turns.append(
+            t["CHATTURN"].substitute(
+                message=_html.escape(action),
+                intent=_html.escape(kind),
+                reply=_html.escape(str(h.get("reply") or "")),
+                extra=extra,
+            )
+        )
+    return t["CHAT"].substitute(turns="".join(turns))
 
 
 def _write_blend_report(results: list[dict[str, Any]], name: str) -> str:
@@ -878,6 +921,181 @@ async def blended_feed(
             _embed_images([it for le in result["looks"] for it in le.get("items", [])])
             _embed_images(result["items"])
         return result
+
+
+# ---------------------------------------------------------------------------
+# Mart SURFACE — the feedback-only mart (CD #200, supersedes #195). ONE stateful
+# Mart per persona kept in-process so signals compound: typed feedback + explicit
+# positive/negative reshape state and regen the feed; implicit interest accumulates.
+# NO ask (that lives in the coaching session). The Mart object IS the app contract.
+# ---------------------------------------------------------------------------
+
+_MART_SESSIONS: dict[str, Any] = {}
+
+
+def _session_key(persona_id: str, profile: dict[str, Any] | None, tier: str, set_id: str) -> str:
+    if profile:
+        import hashlib
+        import json as _json
+
+        h = hashlib.sha1(_json.dumps(profile, sort_keys=True).encode()).hexdigest()[:12]
+        return f"inline:{h}:{set_id}"
+    return f"{persona_id}:{tier}:{set_id}"
+
+
+def _turn_view(mart: Any, turn: dict[str, Any] | None) -> dict[str, Any]:
+    """A signal turn as a compact, text-forward response (CD #200 = utility voice).
+    Carries Eura's reply, what changed, the saved collection, and — on a regen — the
+    delta + a short new-feed digest."""
+    out: dict[str, Any] = {
+        "reply": (turn or {}).get("reply"),
+        "signal": (turn or {}).get("kind"),
+        "regenerated": (turn or {}).get("regenerated", False),
+        "state": mart.state_view(),
+        "saved": [
+            f"{(s.get('title') or s.get('name') or '')[:54]} | {s.get('brand') or '?'} | {s.get('price') or '?'}"
+            for s in mart.saved_collection
+        ],
+    }
+    if turn and turn.get("delta"):
+        out["delta"] = turn["delta"]
+    feed = mart.feed or {}
+    out["feed_digest"] = {
+        "ratio": feed.get("ratio"),
+        "size": feed.get("size"),
+        "looks": feed.get("looks_included"),
+        "standalone": feed.get("standalone_included"),
+        "items": [
+            f"[{e.get('type')}] {(e.get('name') or e.get('title') or '')[:48]}" for e in (feed.get("feed") or [])
+        ],
+    }
+    return out
+
+
+@mcp.tool()
+async def mart_surface(
+    feedback: str = "",
+    signal: str = "",
+    card: str = "",
+    persona_id: str = "",
+    profile: dict[str, Any] | None = None,
+    tier: str = "cold",
+    look_ids: list[str] | None = None,
+    set_id: str = "eura_mart_looks",
+    looks_count: int = 2,
+    standalone_count: int = 7,
+    budget_tier: str = "accessible",
+    config: str = "brand_gate_filtered",
+    with_taste: bool = True,
+    grade_looks: bool = True,
+    regen_now: bool = True,
+    reset: bool = False,
+    report: bool = False,
+    show: bool = False,
+) -> Any:
+    """Drive the MART SURFACE — the feedback-only mart (CD #200, Marcus-directed,
+    supersedes #195). The mart is where Eura BRINGS you a curated feed and you SHAPE it;
+    it is NOT a search surface (asks live in the coaching session). The Mart is ONE
+    stateful object — the same contract the app will render. Four signals:
+
+      - feedback="less streetwear, more old-money" -> TYPED FEEDBACK (the only text input):
+        a CONSERVATIVE taste nudge (one soft signal, repeated = a hard avoid); a SPECIFIC
+        typed dislike ("I don't like that jacket") is an immediate avoid. Feed REGENS + a
+        DELTA (kept/new/dropped/moved) is returned.
+      - signal="positive" + card=<ref> -> EXPLICIT POSITIVE: strengthen affinity + add the
+        card to the SAVED COLLECTION; feed regens.
+      - signal="negative" + card=<ref> -> EXPLICIT NEGATIVE: taste rejection; feed regens.
+      - signal="interest" + card=<ref> -> IMPLICIT INTEREST (a tap): weak aggregate
+        positive; accumulates, does NOT regen.
+
+    `card` is a look_id / item title / brand visible in the current feed (a LOOK reacts as
+    a UNIT). The session is STATEFUL across calls (keyed by persona/profile + set_id) so
+    signals compound — call repeatedly to simulate a user shaping their feed. Build params
+    apply only at session CREATION; `reset=True` rebuilds. `regen_now` mirrors cadence
+    (#182): True = immediate harness regen; False = only mark dirty (prod next-cycle). Set
+    the user by `profile` or `persona_id` (+ closet `tier`). With NO feedback/signal,
+    builds/returns the current feed + state. `report=True` writes the MART SURFACE report
+    (the activity panel ABOVE the feed, same template family as open_report/view_report)
+    and returns its path; `show=True` also opens it in the browser. LOCAL sim state only —
+    Marcus owns the durable write-through (coaching ask -> user_needs; feedback -> taste
+    ledger), a seam, not built here. This HARNESS tool is the TEST surface and runs
+    regardless of EURA_MART_SURFACE_ENABLED (CD #202); that flag gates only the future
+    prod-facing mart route. Needs SERPAPI_KEY for live products; offline it mirrors the
+    rest of the harness."""
+    with contextlib.redirect_stdout(sys.stderr):
+        from services.mart.harness.looks import get_look, get_look_set
+        from services.mart.harness.mart import SIGNALS, Mart
+        from services.mart.harness.personas import get_persona, list_personas
+
+        if profile:
+            prof, who = profile, {"source": "inline"}
+        elif persona_id:
+            persona = get_persona(persona_id)
+            if persona is None:
+                return {
+                    "error": f"unknown persona {persona_id!r}",
+                    "personas": [p["persona_id"] for p in list_personas()],
+                }
+            prof, who = persona.profile(tier), {"persona_id": persona.persona_id, "name": persona.name, "tier": tier}
+        else:
+            return {
+                "personas": list_personas(),
+                "hint": "pass persona_id (or profile) + feedback=<text> OR signal=positive|negative|interest + card=<ref>",
+            }
+        if signal and signal not in SIGNALS:
+            return {"error": f"signal must be one of {SIGNALS}, got {signal!r}"}
+
+        key = _session_key(persona_id, profile, tier, set_id)
+        if reset:
+            _MART_SESSIONS.pop(key, None)
+        mart = _MART_SESSIONS.get(key)
+        if mart is None:
+            if look_ids:
+                looks = [lk for lid in look_ids if (lk := get_look(lid, set_id=set_id))]
+            else:
+                looks = get_look_set(set_id)
+            mart = Mart(
+                prof,
+                looks=looks,
+                looks_count=looks_count,
+                standalone_count=standalone_count,
+                budget_tier=budget_tier,
+                config=config,
+                with_taste=with_taste,
+                grade_looks=grade_looks,
+            )
+            _MART_SESSIONS[key] = mart
+
+        turn = None
+        if feedback:
+            turn = await mart.apply_feedback(feedback, regen_now=regen_now)
+        elif signal:
+            turn = await mart.apply_signal(signal, card, regen_now=regen_now)
+        else:
+            await mart.ensure_feed()
+
+        view = _turn_view(mart, turn)
+        view["who"] = who
+        view["session"] = key
+        view["looks_note"] = _LOOKS_EMPTY_NOTE if (mart.feed or {}).get("looks_available", 0) == 0 else None
+
+        if (show or report) and mart.feed:
+            # Render the MART SURFACE = the activity panel ABOVE the feed (CD #194/#200), in
+            # the same template family so open_report/view_report read it unchanged.
+            feed = dict(mart.feed)
+            feed["who"] = who
+            feed["looks_note"] = view["looks_note"]
+            feed["chat_html"] = _activity_panel_html(mart.history)
+            feed["saved"] = mart.saved_collection
+            _embed_images([it for le in feed.get("looks", []) for it in le.get("items", [])])
+            _embed_images(feed.get("items", []))
+            path = _write_blend_report([feed], who.get("persona_id") or "inline")
+            view["report_path"] = path
+            if show:
+                import webbrowser
+
+                webbrowser.open(Path(path).resolve().as_uri())
+        return view
 
 
 @mcp.tool()

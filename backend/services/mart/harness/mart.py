@@ -1,0 +1,591 @@
+"""The Mart — the app's feed-page surface as ONE object holding user STATE.
+
+Founder structure (MART_SURFACE_SPEC, board #194) + CD #200 (Marcus-directed, CANONICAL,
+supersedes #195): the Mart is one object that owns the user's state and is the SHARED
+CONTRACT both the harness and (later) the app render. The harness drives this object and
+renders `snapshot()`; the frontend is a second client of the SAME object (consume the
+JSON, POST signals back). Object-first so "bring it over to the app" = expose it via a
+REST route + swap the state store, NOT a rewrite.
+
+THE MART IS FEEDBACK-ONLY (CD #200) — it is NOT a search surface. Asks ("find me Doc
+Martens") live in the COACHING session (which already ships shop_for_item), never here.
+The mart is where Eura BRINGS things to you (the curated feed) and you SHAPE what she
+brings. Four signals:
+
+    1. TYPED FEEDBACK   apply_feedback(text)  — the ONLY text input. Broad direction
+                        ("less streetwear, more old-money") AND specific card reactions
+                        ("I don't like that jacket"). Utility voice; feed regens.
+    2. EXPLICIT POSITIVE apply_signal("positive", ref) — like a card/look: strengthen
+                        affinity + add to the SAVED COLLECTION; feed regens.
+    3. EXPLICIT NEGATIVE apply_signal("negative", ref) — not-my-style: taste rejection;
+                        feed regens.
+    4. IMPLICIT INTEREST apply_signal("interest", ref) — a tap/open: weak aggregate
+                        positive; accumulates, does NOT regen on its own.
+
+Saved collection: explicit-positive items persist beyond the weekly feed cycle (latent
+purchase intent). They leave on buy / out-of-stock / manual remove.
+
+Two rules keep the object app-portable (the founder's object-first goal):
+  - TRANSPORT-AGNOSTIC — no HTML/MCP/REST in here. Renderers wrap `snapshot()`.
+  - PERSISTENCE-AGNOSTIC — state hydrates from `state=` and serializes via `snapshot()`,
+    so the harness runs on the local sim dict and prod swaps in Marcus's DB
+    (user_needs / taste ledger) behind the same contract.
+
+The conservative-nudge mechanism (CD #195/#200): a local nudge LEDGER projected onto the
+need_generator profile each regen — one soft signal, repeated signals compound to a hard
+avoid. `need_generator` and the base persona are never mutated. See `effective_profile`.
+
+LANE (CD #200): the mart owns the surface, the signal intake, the regen, and the LOCAL
+sim state. Marcus owns the durable write-through (the coaching session's ask -> user_needs
+lifecycle; feedback -> taste ledger). Those are seams, not built here.
+
+DEFERRED to the cadence simulator (not this phase): no-repeat WEEKLY drops (a drop shows
+new items; saved persist separately) and the weekly/dirty-flag cadence — both are drop-
+level behaviour layered on top of this intake.
+
+Every LLM/search seam is injectable so the whole loop runs fully offline in tests.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+Completer = Callable[[str], Awaitable[str]]
+
+SIGNALS = ("positive", "negative", "interest")
+
+# Conservative nudge: a broad `away` term (typed feedback "less streetwear") must be seen
+# this many times before it promotes from a soft "less X" lean to a hard avoid (CD #195:
+# "one comment is noted, repeated signals shift the approach"). An EXPLICIT negative
+# (gesture) or a typed SPECIFIC dislike ("I don't like that jacket") is the stronger,
+# deliberate signal and skips straight to a hard avoid.
+PROMOTE_THRESHOLD = 2
+# Implicit interest is the weakest signal — it only nudges once it's accumulated.
+INTEREST_THRESHOLD = 2
+
+
+# ---------------------------------------------------------------------------
+# Typed-feedback parse (LLM, injectable completer — offline-testable seam)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Feedback:
+    """A parsed typed-feedback message: taste leans + any specific dislikes."""
+
+    toward: list[str] = field(default_factory=list)  # lean INTO (affinity)
+    away: list[str] = field(default_factory=list)  # broad lean AWAY (soft, compounds)
+    target_negative: list[str] = field(default_factory=list)  # specific dislike ("that jacket"/"not Nike")
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+def _feed_brands(feed: dict[str, Any] | None) -> list[str]:
+    """Brand/source/look names visible in the current feed — context so a typed reaction
+    ('I don't like that jacket') can resolve to a concrete target."""
+    if not feed:
+        return []
+    names: list[str] = []
+    for e in feed.get("feed", []) or []:
+        if e.get("type") == "look":
+            names.append(e.get("name"))
+            for it in e.get("items", []) or []:
+                names += [it.get("brand"), it.get("source")]
+        else:
+            names += [e.get("brand"), e.get("source")]
+    seen: set[str] = set()
+    out: list[str] = []
+    for n in names:
+        n = (n or "").strip()
+        if n and n.lower() not in seen:
+            seen.add(n.lower())
+            out.append(n)
+    return out[:20]
+
+
+def build_feedback_prompt(message: str, *, feed_brands: list[str] | None = None) -> str:
+    """Pure + deterministic given (message, feed_brands) — doubles as a cache key."""
+    ctx = ""
+    if feed_brands:
+        ctx = (
+            "\nBrands/items currently in the feed (resolve 'this'/'that one' to one of these): "
+            f"{', '.join(feed_brands)}\n"
+        )
+    return (
+        "You parse a user's TYPED FEEDBACK in Eura's mart. The mart shows a CURATED feed "
+        "(Eura's proactive picks); the feedback box is how the user shapes it. The message is "
+        "ALWAYS feedback (never a search request — that lives in the coaching session). Extract "
+        "the taste direction.\n"
+        f"{ctx}\n"
+        "Return ONLY a JSON object:\n"
+        '{"toward": [], "away": [], "target_negative": []}\n'
+        '- toward: aesthetics/brands/colors to lean INTO ("more old-money", "love earth tones").\n'
+        '- away: broad directions to lean AWAY from ("less streetwear", "too flashy"). A general '
+        "dial-down, not a specific item.\n"
+        '- target_negative: a SPECIFIC thing rejected ("I don\'t like that jacket", "not Nike", '
+        '"no logos") — the brand/item/attribute named.\n'
+        "'less streetwear, more old-money' -> toward=['old-money'], away=['streetwear']. "
+        "'I don't like that Nike one' -> target_negative=['Nike'].\n\n"
+        f'Message: "{message}"'
+    )
+
+
+async def _default_completer(prompt: str) -> str:
+    from services.llm.task_completer import complete
+
+    return await complete("intent_classification", prompt, max_tokens=250, temperature=0.1)
+
+
+def _as_list(v: Any) -> list[str]:
+    if isinstance(v, list):
+        return [str(x).strip() for x in v if str(x).strip()]
+    if isinstance(v, str) and v.strip():
+        return [v.strip()]
+    return []
+
+
+def _parse_obj(raw: str) -> Any:
+    """Lenient JSON-object parse (handles ```json fences + array-wrapped). Returns the
+    first object, or None."""
+    s = (raw or "").strip()
+    if s.startswith("```"):
+        s = s.split("```", 2)[1] if s.count("```") >= 2 else s.strip("`")
+        if s.lstrip().startswith("json"):
+            s = s.lstrip()[4:]
+    s = s.strip()
+    try:
+        v = json.loads(s)
+    except json.JSONDecodeError:
+        start, end = s.find("{"), s.rfind("}")
+        if start == -1 or end <= start:
+            return None
+        try:
+            v = json.loads(s[start : end + 1])
+        except json.JSONDecodeError:
+            return None
+    if isinstance(v, list):
+        return v[0] if v and isinstance(v[0], dict) else None
+    return v
+
+
+async def classify_feedback(
+    message: str, *, feed: dict[str, Any] | None = None, completer: Completer | None = None
+) -> Feedback:
+    """Parse typed feedback into taste leans. Injectable `completer` (default = the
+    intent_classification model) so tests run offline. Any failure -> an empty Feedback
+    (a no-op), so a bad parse never corrupts state."""
+    fn = completer or _default_completer
+    try:
+        obj = _parse_obj(await fn(build_feedback_prompt(message, feed_brands=_feed_brands(feed))))
+    except Exception as e:
+        logger.warning(f"mart: feedback parse failed ({e}); no-op")
+        return Feedback(raw={"error": str(e)})
+    if not isinstance(obj, dict):
+        return Feedback(raw={"unparsed": str(obj)[:200]})
+    return Feedback(
+        toward=_as_list(obj.get("toward")),
+        away=_as_list(obj.get("away")),
+        target_negative=_as_list(obj.get("target_negative")),
+        raw=obj,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Feed delta (the loop's core; the rendered delta VIEW is a later phase)
+# ---------------------------------------------------------------------------
+
+
+def _entry_key(e: dict[str, Any]) -> tuple[str, ...]:
+    if e.get("type") == "look":
+        return ("look", str(e.get("look_id") or e.get("name") or ""))
+    return ("item", (e.get("title") or "").strip().lower(), (e.get("source") or "").strip().lower())
+
+
+def feed_delta(v0: dict[str, Any] | None, v1: dict[str, Any] | None) -> dict[str, Any]:
+    """Pure v0 -> v1 diff over two blended feeds: kept / new / dropped / moved."""
+    f0 = (v0 or {}).get("feed", []) or []
+    f1 = (v1 or {}).get("feed", []) or []
+    k0 = [_entry_key(e) for e in f0]
+    k1 = [_entry_key(e) for e in f1]
+    s0, s1 = set(k0), set(k1)
+    kept = [k for k in k1 if k in s0]
+    new = [k for k in k1 if k not in s0]
+    dropped = [k for k in k0 if k not in s1]
+    pos0 = {k: i for i, k in enumerate(k0)}
+    pos1 = {k: i for i, k in enumerate(k1)}
+    moved = [k for k in kept if pos0.get(k) != pos1.get(k)]
+    return {
+        "size_before": len(k0),
+        "size_after": len(k1),
+        "kept": len(kept),
+        "new": len(new),
+        "dropped": len(dropped),
+        "moved": len(moved),
+        "change_rate": round((len(new) + len(dropped)) / max(1, len(k0)), 4),
+        "new_items": [list(k) for k in new],
+        "dropped_items": [list(k) for k in dropped],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Utility-voice replies (deterministic templates — TEXT-ONLY, CD #200)
+# ---------------------------------------------------------------------------
+
+
+def _join(terms: list[str]) -> str:
+    terms = [t for t in terms if t]
+    if not terms:
+        return ""
+    if len(terms) == 1:
+        return terms[0]
+    return ", ".join(terms[:-1]) + " and " + terms[-1]
+
+
+def _feedback_reply(toward: list[str], away: list[str]) -> str:
+    bits = []
+    if toward:
+        bits.append(f"leaning more into {_join(toward)}")
+    if away:
+        bits.append(f"dialing back the {_join(away)}")
+    return "Got it" + (f" — {_join(bits)}." if bits else ", noted.")
+
+
+# ---------------------------------------------------------------------------
+# The Mart object — the shared surface contract (harness + app)
+# ---------------------------------------------------------------------------
+
+
+def _dedup(items: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for it in items:
+        key = it.strip().lower()
+        if it.strip() and key not in seen:
+            seen.add(key)
+            out.append(it.strip())
+    return out
+
+
+def _saved_key(payload: dict[str, Any]) -> tuple[str, str]:
+    return (
+        str(payload.get("title") or payload.get("name") or "").strip().lower(),
+        str(payload.get("source") or payload.get("look_id") or "").strip().lower(),
+    )
+
+
+class Mart:
+    """The feed-page surface: one object holding user STATE, exposing `.feed`, the four
+    signal intakes, a saved collection, and `snapshot()` (the JSON contract both the
+    harness report and the future app render). State layers OVER the base persona profile;
+    `effective_profile()` projects it for the feed regen so `need_generator` and the base
+    persona stay untouched."""
+
+    def __init__(
+        self,
+        profile: dict[str, Any],
+        *,
+        looks: list[Any] | None = None,
+        looks_count: int = 2,
+        standalone_count: int = 7,
+        budget_tier: str = "accessible",
+        config: str = "brand_gate_filtered",
+        with_taste: bool = True,
+        grade_looks: bool = True,
+        resolve_links: bool = False,
+        state: dict[str, Any] | None = None,  # hydrate from a prior snapshot (persistence seam)
+        # injectable seams (offline tests / A-B) ----------------------------
+        search_fn: Any = None,
+        need_completer: Completer | None = None,
+        grade_completer: Completer | None = None,
+        feedback_completer: Completer | None = None,
+        judge_fn: Any = None,
+        link_resolver: Any = None,
+        use_vision: bool = True,
+        vision_fn: Any = None,
+    ) -> None:
+        self.profile = dict(profile)
+        self.looks = list(looks or [])
+        self.looks_count = looks_count
+        self.standalone_count = standalone_count
+        self.budget_tier = budget_tier
+        self.config = config
+        self.with_taste = with_taste
+        self.grade_looks = grade_looks
+        self.resolve_links = resolve_links
+
+        # injectable seams
+        self.search_fn = search_fn
+        self.need_completer = need_completer
+        self.grade_completer = grade_completer
+        self.feedback_completer = feedback_completer
+        self.judge_fn = judge_fn
+        self.link_resolver = link_resolver
+        self.use_vision = use_vision
+        self.vision_fn = vision_fn
+
+        # --- local sim STATE the signals reshape (persistence-agnostic) -----
+        self.toward: dict[str, int] = {}  # affinity (positive + feedback toward), weighted
+        self.away: dict[str, int] = {}  # soft de-emphasis (feedback away) -> promotes at threshold
+        self.hard_rejections: list[str] = []  # explicit/typed-specific negatives -> immediate avoid
+        self.interest: dict[str, int] = {}  # implicit taps -> nudges once accumulated
+        self.saved_collection: list[dict[str, Any]] = []  # explicit-positive items, persistent
+        self.history: list[dict[str, Any]] = []  # interaction log (drives the activity panel)
+
+        self.feed: dict[str, Any] | None = None
+        self.dirty: bool = True
+        self.turn: int = 0
+        if state:
+            self.load_state(state)
+
+    # -- persistence seam ---------------------------------------------------
+
+    def load_state(self, state: dict[str, Any]) -> None:
+        """Hydrate the reshape ledger + saved collection from a prior snapshot — the
+        persistence seam (harness: a dict; prod: Marcus's DB read)."""
+        self.toward = dict(state.get("toward") or {})
+        self.away = dict(state.get("away") or {})
+        self.hard_rejections = list(state.get("hard_rejections") or [])
+        self.interest = dict(state.get("interest") or {})
+        self.saved_collection = list(state.get("saved") or [])
+        self.history = list(state.get("history") or [])
+
+    # -- state projection ---------------------------------------------------
+
+    def effective_profile(self) -> dict[str, Any]:
+        """The base persona profile with the nudge ledger PROJECTED on top — the feed
+        regen's input. CONSERVATIVE (CD #195/#200): `toward` -> preference; `away` is a
+        soft "less X" lean until seen PROMOTE_THRESHOLD times, then a hard rejection; a
+        hard rejection (explicit/typed-specific negative) is immediate; implicit interest
+        nudges only once it reaches INTEREST_THRESHOLD. `need_generator` is never touched."""
+        prof = dict(self.profile)
+        prefs = list(prof.get("preferences", []) or [])
+        rej = list(prof.get("rejections", []) or [])
+
+        for term in self.toward:
+            prefs.append(term)
+        for term, weight in self.away.items():
+            rej.append(term) if weight >= PROMOTE_THRESHOLD else prefs.append(f"less {term}")
+        for term in self.hard_rejections:
+            rej.append(term)
+        for term, count in self.interest.items():
+            if count >= INTEREST_THRESHOLD:
+                prefs.append(term)
+
+        prof["preferences"] = _dedup(prefs)
+        prof["rejections"] = _dedup(rej)
+        return prof
+
+    def state_view(self) -> dict[str, Any]:
+        """A legible snapshot of the reshape ledger (for the turn report + the delta)."""
+        return {
+            "toward": dict(self.toward),
+            "away": {t: w for t, w in self.away.items() if w < PROMOTE_THRESHOLD},
+            "rejected": [t for t, w in self.away.items() if w >= PROMOTE_THRESHOLD] + list(self.hard_rejections),
+            "interest": dict(self.interest),
+            "saved_count": len(self.saved_collection),
+        }
+
+    def snapshot(self) -> dict[str, Any]:
+        """The surface as data — the CONTRACT the harness report AND the future app render.
+        `state` round-trips through `load_state` (the persistence seam)."""
+        return {
+            "profile": self.profile,
+            "effective_profile": self.effective_profile(),
+            "state": self.state_view(),
+            "dirty": self.dirty,
+            "feed": self.feed,
+            "saved": list(self.saved_collection),
+            "history": list(self.history),
+            # the serializable ledger (what prod persists / hydrates)
+            "ledger": {
+                "toward": dict(self.toward),
+                "away": dict(self.away),
+                "hard_rejections": list(self.hard_rejections),
+                "interest": dict(self.interest),
+                "saved": list(self.saved_collection),
+                "history": list(self.history),
+            },
+        }
+
+    # -- feed regen ---------------------------------------------------------
+
+    async def regenerate(self) -> dict[str, Any]:
+        """Rebuild `.feed` from the current (effective) state — pure passthrough to the
+        on-main blend assembler with the Mart's seams, so the feed never diverges from
+        `blended_feed`."""
+        from services.mart.harness.feed_blend import build_blended_feed
+
+        self.feed = await build_blended_feed(
+            self.effective_profile(),
+            self.looks,
+            looks_count=self.looks_count,
+            standalone_count=self.standalone_count,
+            budget_tier=self.budget_tier,
+            config=self.config,
+            grade_looks=self.grade_looks,
+            with_taste=self.with_taste,
+            resolve_links=self.resolve_links,
+            search_fn=self.search_fn,
+            need_completer=self.need_completer,
+            grade_completer=self.grade_completer,
+            judge_fn=self.judge_fn,
+            link_resolver=self.link_resolver,
+            use_vision=self.use_vision,
+            vision_fn=self.vision_fn,
+        )
+        self.dirty = False
+        return self.feed
+
+    async def ensure_feed(self) -> dict[str, Any]:
+        if self.feed is None or self.dirty:
+            await self.regenerate()
+        return self.feed  # type: ignore[return-value]
+
+    # -- card resolution (a ref -> taste terms + a saved payload) -----------
+
+    def _resolve_card(self, ref: Any) -> tuple[str, list[str], dict[str, Any] | None]:
+        """Resolve a card/look reference against the current feed. A LOOK reacts as a UNIT
+        (CD #200) -> its taste_lane is the term. An item -> its brand. An unresolved ref is
+        treated as a raw brand/term so signals still work (e.g. 'not Nike')."""
+        feed = (self.feed or {}).get("feed", []) or []
+        key = ""
+        if isinstance(ref, dict):
+            key = str(ref.get("look_id") or ref.get("name") or ref.get("title") or ref.get("brand") or "")
+        else:
+            key = str(ref or "")
+        kl = key.strip().lower()
+        if not kl:
+            return ("term", [], None)
+
+        # exact match first (the frontend passes a precise card id/title), then a
+        # forgiving substring pass (typed "that white sneaker", partial refs).
+        for exact in (True, False):
+            for e in feed:
+                if e.get("type") == "look":
+                    fields = [str(e.get("look_id") or "").lower(), str(e.get("name") or "").lower()]
+                    if (kl in fields) if exact else any(f and (kl in f or f in kl) for f in fields):
+                        terms = [t for t in [e.get("taste_lane"), e.get("palette")] if t]
+                        return ("look", terms or [key], e)
+                else:
+                    fields = [
+                        str(e.get("title") or "").lower(),
+                        str(e.get("brand") or "").lower(),
+                        str(e.get("source") or "").lower(),
+                    ]
+                    if (kl in fields) if exact else any(f and (kl in f or f in kl) for f in fields):
+                        return ("item", [e.get("brand") or key], e)
+        return ("term", [key], None)
+
+    # -- signal intake (the four signals, CD #200) --------------------------
+
+    async def apply_feedback(self, message: str, *, regen_now: bool = True) -> dict[str, Any]:
+        """TYPED FEEDBACK (signal 1) — the only text input. Broad leans compound; a
+        specific typed dislike is a hard avoid (matching the explicit-negative gesture)."""
+        await self.ensure_feed()  # need the feed for brand context + a v0 for the delta
+        self.turn += 1
+        fb = await classify_feedback(message, feed=self.feed, completer=self.feedback_completer)
+        for t in fb.toward:
+            self.toward[t] = self.toward.get(t, 0) + 1
+        for t in fb.away:
+            self.away[t] = self.away.get(t, 0) + 1
+        for t in fb.target_negative:
+            self._add_hard_rejection(t)
+        reply = _feedback_reply(fb.toward, fb.away + fb.target_negative)
+        return await self._commit_turn(
+            {"turn": self.turn, "kind": "feedback", "message": message, "reply": reply}, regen_now=regen_now
+        )
+
+    async def apply_signal(self, signal_type: str, ref: Any, *, regen_now: bool = True) -> dict[str, Any]:
+        """A gesture signal on a card/look (CD #200). positive -> affinity + saved; negative
+        -> rejection; interest -> weak aggregate (never regens on its own). `ref` is a
+        look_id / item title / brand (or a dict of those), resolved against the feed."""
+        if signal_type not in SIGNALS:
+            raise ValueError(f"signal_type must be one of {SIGNALS}, got {signal_type!r}")
+        await self.ensure_feed()
+        self.turn += 1
+        _kind, terms, payload = self._resolve_card(ref)
+        ref_label = _join(terms) or str(ref)
+
+        if signal_type == "positive":
+            for t in terms:
+                self.toward[t] = self.toward.get(t, 0) + 1
+            if payload is not None:
+                self._add_saved(payload)
+            reply = f"Saved — more {ref_label} like this." if terms else "Saved."
+            return await self._commit_turn(
+                {"turn": self.turn, "kind": "positive", "ref": ref_label, "reply": reply}, regen_now=regen_now
+            )
+        if signal_type == "negative":
+            for t in terms:
+                self._add_hard_rejection(t)
+            reply = f"Got it, steering clear of {ref_label}." if terms else "Got it."
+            return await self._commit_turn(
+                {"turn": self.turn, "kind": "negative", "ref": ref_label, "reply": reply}, regen_now=regen_now
+            )
+        # interest — passive, accumulate only, NO regen (CD #200: weakest signal)
+        for t in terms:
+            self.interest[t] = self.interest.get(t, 0) + 1
+        turn = {
+            "turn": self.turn,
+            "kind": "interest",
+            "ref": ref_label,
+            "reply": "",
+            "changed": self.state_view(),
+            "regenerated": False,
+        }
+        self.history.append(turn)
+        return turn
+
+    # -- saved collection ---------------------------------------------------
+
+    def _add_saved(self, payload: dict[str, Any]) -> None:
+        k = _saved_key(payload)
+        if k != ("", "") and all(_saved_key(s) != k for s in self.saved_collection):
+            self.saved_collection.append(payload)
+
+    def remove_saved(self, ref: Any) -> bool:
+        """Manual remove / fulfilled (bought) / delisted — items leave the saved
+        collection (CD #200). Returns True if something was removed."""
+        kl = str(ref.get("title") if isinstance(ref, dict) else ref or "").strip().lower()
+        before = len(self.saved_collection)
+
+        def _hit(s: dict[str, Any]) -> bool:
+            # substring-forgiving, consistent with _resolve_card (a partial ref matches).
+            fields = [
+                str(s.get("title") or "").lower(),
+                str(s.get("name") or "").lower(),
+                str(s.get("brand") or "").lower(),
+            ]
+            return bool(kl) and any(f and (kl in f or f in kl) for f in fields)
+
+        self.saved_collection = [s for s in self.saved_collection if not _hit(s)]
+        return len(self.saved_collection) < before
+
+    # -- internals ----------------------------------------------------------
+
+    def _add_hard_rejection(self, term: str) -> None:
+        if term and term.lower() not in {r.lower() for r in self.hard_rejections}:
+            self.hard_rejections.append(term)
+
+    async def _commit_turn(self, turn: dict[str, Any], *, regen_now: bool) -> dict[str, Any]:
+        """Shared tail for the regen-triggering signals (feedback/positive/negative):
+        record what changed, mark dirty, and (harness) regen immediately with a delta.
+        regen_now=False mirrors prod cadence (#182) — the feed dirties; the next drop
+        rebuilds it."""
+        turn["changed"] = self.state_view()
+        self.dirty = True
+        if regen_now:
+            v0 = self.feed
+            await self.regenerate()
+            turn["delta"] = feed_delta(v0, self.feed)
+            turn["feed"] = self.feed
+            turn["regenerated"] = True
+        else:
+            turn["regenerated"] = False
+        self.history.append(turn)
+        return turn
