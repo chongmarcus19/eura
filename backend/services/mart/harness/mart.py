@@ -429,10 +429,11 @@ class Mart:
 
     # -- feed regen ---------------------------------------------------------
 
-    async def regenerate(self) -> dict[str, Any]:
+    async def regenerate(self, *, exclude: set[tuple[str, str]] | None = None) -> dict[str, Any]:
         """Rebuild `.feed` from the current (effective) state — pure passthrough to the
         on-main blend assembler with the Mart's seams, so the feed never diverges from
-        `blended_feed`."""
+        `blended_feed`. `exclude` (CD #212) drops standalone items shown in prior drops —
+        the simulator's no-repeat weekly-drop behaviour (saved collection persists separately)."""
         from services.mart.harness.feed_blend import build_blended_feed
 
         self.feed = await build_blended_feed(
@@ -445,6 +446,7 @@ class Mart:
             grade_looks=self.grade_looks,
             with_taste=self.with_taste,
             resolve_links=self.resolve_links,
+            exclude=exclude,
             search_fn=self.search_fn,
             need_completer=self.need_completer,
             grade_completer=self.grade_completer,
@@ -457,7 +459,16 @@ class Mart:
         return self.feed
 
     async def ensure_feed(self) -> dict[str, Any]:
-        if self.feed is None or self.dirty:
+        """Return the CURRENT feed, building one only if none exists yet (first load).
+
+        CD #210/#212 cadence fix: `dirty` is a STATUS ("a drop is pending"), NOT a rebuild
+        trigger. A stale-but-present feed is returned AS-IS — it must not silently rebuild
+        on the next tap (that folded accumulated gestures in at a random moment and made the
+        digest mutate while `regenerated` said false). Only an explicit rebuild —
+        `apply_feedback` (the deliberate nudge), `commit_drop` (the weekly/manual drop), or a
+        direct `regenerate()` — rebuilds the feed and clears `dirty`. Gestures only LOAD the
+        next drop; those three FIRE it."""
+        if self.feed is None:
             await self.regenerate()
         return self.feed  # type: ignore[return-value]
 
@@ -570,7 +581,9 @@ class Mart:
         self.history.append(turn)
         return turn
 
-    async def commit_drop(self, *, reply: str = "Here's your refreshed feed.") -> dict[str, Any]:
+    async def commit_drop(
+        self, *, reply: str = "Here's your refreshed feed.", exclude: set[tuple[str, str]] | None = None
+    ) -> dict[str, Any]:
         """The BATCH regen (CD #207 P0-B): fire ONE rebuild that folds in all the card
         signals accumulated since the last drop, and return a turn carrying the delta. This
         is the 'weekly drop' / 'finished shaping' trigger — the separate regen call that
@@ -579,7 +592,7 @@ class Mart:
         await self.ensure_feed()  # make sure there's a v0 to diff against
         self.turn += 1
         v0 = self.feed
-        await self.regenerate()
+        await self.regenerate(exclude=exclude)
         turn = {
             "turn": self.turn,
             "kind": "drop",

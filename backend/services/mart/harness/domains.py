@@ -94,6 +94,14 @@ MARKETPLACE_DOMAINS: frozenset[str] = frozenset(
         "amazon.com",
         "amazon.co.uk",
         "walmart.com",
+        # Peer-to-peer RESALE platforms (CD #210/#212): a graph brand can legitimately
+        # show up here, but it's a stranger's listing, not the brand/clean retailer — the
+        # mart's graph_prefer stage DEMOTES these below brand-direct (never drops).
+        "depop.com",
+        "grailed.com",
+        "vinted.com",
+        "vestiairecollective.com",
+        "thredup.com",
     }
 )
 
