@@ -1491,6 +1491,7 @@ class MiraController(
         budget_max = pending.get("budget_max")
         products = await self.await_pending_shop(timeout=timeout)  # consumes the slot
         if not products:
+            self.state.shop_search_empty = True  # board commerce P2/P3 (harness parity)
             return {"products": [], "response": None}
         narrated = await self._narrate_shop_products(query, budget_max, products, user_input)
         return {"products": products, "response": narrated.get("response")}
@@ -1540,6 +1541,9 @@ class MiraController(
         self._pending_shop = None  # consume
 
         if pending.get("error") or not products:
+            # Async path empty (board commerce P2/P3): the background search resolved to
+            # zero after all attempts. Flag it so a later coaching turn can address it.
+            self.state.shop_search_empty = True
             return {
                 "response": f"Couldn't pull anything clean for {query} — want to tweak it, different budget or style?",
                 "data": {"shop_narrated": True, "query": query},
@@ -1630,6 +1634,10 @@ class MiraController(
             # 5C.1/5C.2 injection depth cap. recent_conversation is windowed to 5
             # exchanges so it can't measure "6+ turns"; this additive key can.
             "session_turn_count": len(getattr(self.state, "conversation_history", []) or []),
+            # Board commerce P2/P3: the most recent shop turn returned zero products after
+            # all search attempts. Surfaced so the narration prompt can address an empty
+            # result instead of going silent. Reset to False at the start of each shop turn.
+            "shop_search_empty": getattr(self.state, "shop_search_empty", False),
             "occasion": self.fsm.occasion if self.fsm else None,
             "weather": self.state.context.get("weather"),
             "current_season": self.state.context.get("season", "unknown"),

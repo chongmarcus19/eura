@@ -350,9 +350,14 @@ async def recommend_products(
         category=category,
     )
 
-    # v1: skip the open-web requery fallback on the voice path (a 2nd sequential
-    # SerpAPI call); gated by EURA_SHOP_REQUERY_ENABLED (default OFF). The engine
-    # default stays True, so feed/eval/frozen fixtures are unaffected.
+    # Open-web requery on a THIN gated result (board commerce P2/P6): when the brand
+    # gate steers to graph brands and Google returns <3 of them, backfill off-graph
+    # rather than narrate 1-2 picks (or none). EURA_SHOP_REQUERY_ENABLED is the on/off
+    # gate (allow_requery); requery_below=3 is the threshold for HOW thin triggers it.
+    # The 2nd SerpAPI call fires ONLY on a thin result, and the shop path is async by
+    # default (EURA_SHOP_ASYNC, 25s background ceiling), so it never blocks the spoken
+    # turn. The engine default (requery_below=1, allow_requery=True) is unchanged, so
+    # feed/eval/frozen fixtures stay byte-identical.
     from utils.config import EURA_SHOP_REQUERY_ENABLED
 
     products = await asyncio.to_thread(
@@ -361,6 +366,7 @@ async def recommend_products(
         _SHIP_CONFIG,
         _get_search_fn(),
         allow_requery=EURA_SHOP_REQUERY_ENABLED,
+        requery_below=3,
     )
     # Problem 2/3: fix retailer-as-brand, then collapse cross-retailer duplicates —
     # BOTH before the top_n slice so we don't slice a list full of dups. Product is a

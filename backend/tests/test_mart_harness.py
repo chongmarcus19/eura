@@ -302,6 +302,60 @@ def test_gate_nonempty_does_not_requery():
     assert "gate_open_fallback" not in counters
 
 
+def _thin_spec():
+    return ProductSpec(
+        spec_id="v_thin_sneak",
+        query="a clean everyday sneaker",
+        intent="vouched",
+        category="streetwear_sneakers",
+        constraints={"budget_max": 150, "currency": "USD"},
+        user_context={"taste_identity": "streetwear, minimalist"},
+    )
+
+
+def _thin_branching_search():
+    """Gated (brand-biased) call returns 2 in-budget items; the open requery returns 3."""
+    branded = [
+        _raw("b1", "White Leather Sneaker", "Nike", "$90.00", "nike.com", "https://nike.com/b1"),
+        _raw("b2", "Minimal Court Sneaker", "Adidas", "$110.00", "adidas.com", "https://adidas.com/b2"),
+    ]
+    open_items = [
+        _raw("o1", "Clean White Sneaker", "Reebok", "$80.00", "reebok.com", "https://reebok.com/o1"),
+        _raw("o2", "Everyday Leather Sneaker", "Vans", "$75.00", "vans.com", "https://vans.com/o2"),
+        _raw("o3", "Court Sneaker Low", "Puma", "$95.00", "puma.com", "https://puma.com/o3"),
+    ]
+
+    def _fn(query, brands, max_results, start, max_price=None):
+        return (branded if brands else open_items)[:max_results]
+
+    return _fn
+
+
+def test_gate_thin_requeries_when_requery_below_3():
+    """board commerce P2/P6: with requery_below=3 (the voice path), a 1-2 item branded
+    result backfills off the open web rather than narrating 2 picks. Reason=thin_result
+    distinguishes it from the empty-only fallback."""
+    counters: dict = {}
+    out = run_spec_through_engine(
+        _thin_spec(), "brand_gate_filtered", _thin_branching_search(), counters=counters, requery_below=3
+    )
+    assert counters["search_calls"] == 2  # gated (2 items, thin) + open-web requery
+    assert counters["gate_open_fallback"]["reason"] == "thin_result"
+    assert counters["gate_open_fallback"]["vouched_count"] == 2
+    assert len(out) == 3  # the open backfill replaced the thin branded result
+
+
+def test_gate_thin_does_not_requery_at_default_threshold():
+    """Frozen-fixture safety: the engine default (requery_below=1) must NOT requery a
+    2-item result — only an empty one. Feed/eval/fixtures pass no requery_below, so a
+    thin-but-nonempty gated result stays a single call, byte-identical to before."""
+    counters: dict = {}
+    out = run_spec_through_engine(_thin_spec(), "brand_gate_filtered", _thin_branching_search(), counters=counters)
+    assert counters["search_calls"] == 1
+    assert "gate_open_fallback" not in counters
+    assert len(out) == 2  # the 2 branded items kept, no open backfill
+
+
 def test_brand_gate_floor_no_bias_but_applies_budget_floor(monkeypatch):
     """floor mode: no allowlist bias (open-web breadth kept), but the budget/color
     floor still runs -- even on the plain brand_gate config. floor is unassigned by

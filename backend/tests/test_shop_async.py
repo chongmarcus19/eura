@@ -30,6 +30,9 @@ def _bare_controller() -> MiraController:
     c._pending_shop = None
     c.user_id = "u"
     c.modality = "voice"
+    # Minimal session state — the empty-search flag (board commerce P2/P3) is written by
+    # _narrate_pending_shop / resolve_pending_shop_for_harness on an empty result.
+    c.state = types.SimpleNamespace(shop_search_empty=False, conversation_history=[])
     return c
 
 
@@ -119,6 +122,7 @@ async def test_narrate_deflects_on_empty(monkeypatch):
     assert out is not None and out["data"]["shop_narrated"] is True
     assert "couldn't" in out["response"].lower()
     assert c._pending_shop is None
+    assert c.state.shop_search_empty is True  # board commerce P2/P3 — async empty flagged
 
 
 async def test_narrate_renders_products_when_ready(monkeypatch):
@@ -166,6 +170,7 @@ async def test_resolve_for_harness_empty_returns_no_response(monkeypatch):
     resolved = await c.resolve_pending_shop_for_harness("nothing", timeout=5)
     assert resolved["products"] == []
     assert resolved["response"] is None  # no narration → harness keeps the bridge
+    assert c.state.shop_search_empty is True  # board commerce P2/P3 — harness empty flagged
 
 
 async def test_prehook_gate_skips_handler_when_narration_ready(monkeypatch):
@@ -265,3 +270,83 @@ async def test_handler_async_branch_returns_bridge_and_fires(monkeypatch):
     assert s._fired["taste"] == "rugged"
     # dislikes threaded to the async path (empty here: fake db has no style-prefs accessor).
     assert s._fired["dislikes"] == []
+
+
+# --- shop_search_empty flag (board commerce P2/P3) -----------------------------------
+
+
+def _sync_self():
+    """Fake handler self for the SYNCHRONOUS shop path (EURA_SHOP_ASYNC=0)."""
+    s = types.SimpleNamespace()
+    s.user_id = "u"
+    s.modality = "voice"
+    s.db = types.SimpleNamespace(
+        get_taste_identity=lambda uid: {"synthesized_anchor": "rugged"},
+        get_user_style_preferences=lambda uid: {},
+    )
+    s.state = types.SimpleNamespace(conversation_history=[], shop_budget_max=None, shop_search_empty=False)
+    return s
+
+
+async def test_sync_empty_sets_shop_search_empty(monkeypatch):
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    monkeypatch.setattr(cfg, "EURA_SHOP_ASYNC", False)
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([]))  # zero results
+    s = _sync_self()
+    out = await ChatHandlersMixin._handle_shop_for_item(s, {"item": "overshirt"}, "find me an overshirt", {})
+    assert out["data"] is None
+    assert s.state.shop_search_empty is True  # empty flagged for the narration prompt
+
+
+async def test_flag_resets_at_entry_on_next_turn(monkeypatch):
+    """Reviewer point: the flag is reset at the START of every shop turn, not just unset on
+    success. An empty turn followed by a non-empty turn must end with the flag False."""
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    monkeypatch.setattr(cfg, "EURA_SHOP_ASYNC", False)
+    s = _sync_self()
+
+    async def _narrate_stub(query, budget_max, products, user_input):
+        return {"response": "got some.", "data": {"products": products, "query": query}}
+
+    s._narrate_shop_products = _narrate_stub
+
+    # Turn 1: empty → flag True
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([]))
+    await ChatHandlersMixin._handle_shop_for_item(s, {"item": "overshirt"}, "find me an overshirt", {})
+    assert s.state.shop_search_empty is True
+
+    # Turn 2: non-empty → entry reset clears the stale True, no empty-set fires
+    monkeypatch.setattr(
+        rec_mod, "recommend_products", _fake_reco([{"brand": "Uniqlo", "title": "Tee", "price": "$20"}])
+    )
+    await ChatHandlersMixin._handle_shop_for_item(s, {"item": "tee"}, "find me a tee", {})
+    assert s.state.shop_search_empty is False  # reset at entry, not inherited from turn 1
+
+
+async def test_build_coaching_context_emits_shop_search_empty():
+    """The flag set on session state must actually reach the coaching context dict that
+    feeds the narration prompt (board commerce P2/P3). Heavy deps (Tier-1 memory, profile,
+    enrichment, FSM) are stubbed so this stays offline."""
+    c = MiraController.__new__(MiraController)
+    c.fsm = None  # camera_active is a property derived from fsm -> False
+    c._tier1_memory = {}
+    c._tier2_recalls = []
+    c._current_cv_context = None
+    c._enrichment_task = None
+    c._sourced_context = None
+    c._pipeline_metrics = {}
+    c.state = types.SimpleNamespace(conversation_history=[], shop_search_empty=True, context={})
+
+    async def _noop_tier1():
+        return None
+
+    c._ensure_tier1_loaded = _noop_tier1
+    c._get_cached_user_profile = lambda: {}
+    c._recent_conversation_block = lambda: ""
+
+    ctx = await c._build_coaching_context("anything")
+    assert ctx["shop_search_empty"] is True
+
+    c.state.shop_search_empty = False
+    ctx2 = await c._build_coaching_context("anything")
+    assert ctx2["shop_search_empty"] is False
