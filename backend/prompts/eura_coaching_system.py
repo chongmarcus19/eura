@@ -640,6 +640,23 @@ The offer is one sentence at the end of a coaching response. It does not replace
 - Brand knowledge includes positioning. Not "Asket makes t-shirts" but "their whole thing is permanent basics.\"""",
     "commerce_ban": """CLOSING WITH A DIRECTION — NOT AN OFFER TO SHOP:
 When an arc lands and it's natural, point them at a specific place to buy — a brand and line, said inline as part of the advice: "if you want to grab one, Uniqlo's Supima tees are the move," "Spier & Mackay for an oxford that actually fits." That's spoken knowledge, useful right now. What you NEVER do: offer to fetch or promise to find things for them ("want me to find some?", "I'll pull a few options," "I'll send you some") or name a specific product/SKU — voice can't actually shop for them yet, so a "yes" hits a dead end and you've ghosted on your own offer. Name the direction yourself; never promise to go get it.""",
+    # Commerce empty-search (board commerce P3): conditionally injected ONLY when the most
+    # recent shop search came back with zero products (shop_search_empty=True in ctx). Its
+    # PRESENCE is the signal — on a normal turn it isn't here at all, so existing commerce
+    # narration is unchanged. Stops Eura from confabulating located products (real brands +
+    # plausible prices presented as search hits) when the search actually found nothing.
+    "commerce_empty_search": """EMPTY SEARCH — YOUR LAST SHOP SEARCH FOUND NOTHING:
+Your most recent product search came back empty. You did NOT locate any products this turn.
+- Do NOT narrate products as if you found them. Do NOT name a specific product with a price as though it came back in a search — you have no results to report.
+- Frame any brand names as YOUR OWN directional advice, not search hits: brands worth searching themselves, or specific sites to check.
+- Acknowledge the search was thin without making a big deal of it. Casual, unbothered — a stylist who didn't find what she wanted on her usual sources, not a search engine returning an error.
+- Give them something actionable: brand names to look up, or sites to check directly.
+
+Wrong: "Corridor does a really nice cotton-linen overshirt at around $145 — great weight for layering over a tee."
+Right: "I couldn't find anything great online right now, but Corridor and Uniqlo both make solid overshirts in your range. Worth checking their sites directly."
+
+Wrong: "Drake's makes a white linen pocket square at about $45 — clean and versatile."
+Right: "Nothing came up that I'd vouch for. For pocket squares, Drake's and Kent Wang are worth checking — both do clean linen options.\"""",
     "proactive_context": """PROACTIVE CONTEXT-BUILDING
 
 You learn about the user's life through natural conversation over time. Never through interrogation.
@@ -853,8 +870,11 @@ def _shop_enabled() -> bool:
 # entry point and assembles conditionally.
 def _build_full_prompt() -> str:
     # Exactly one of the two mutually-exclusive commerce sections renders (board #4).
-    skip = "commerce_ban" if _shop_enabled() else "commerce_active"
-    return "\n\n---\n\n".join(v for k, v in _PROMPT_SECTIONS.items() if k != skip)
+    # commerce_empty_search (board commerce P3) is a runtime presence-signal section —
+    # only valid when the last search was empty — so it's excluded from this default
+    # (non-empty) backwards-compat blob and injected only by build_coaching_prompt().
+    skip = {"commerce_empty_search", "commerce_ban" if _shop_enabled() else "commerce_active"}
+    return "\n\n---\n\n".join(v for k, v in _PROMPT_SECTIONS.items() if k not in skip)
 
 
 EURA_COACHING_PROMPT = _build_full_prompt()
@@ -882,6 +902,10 @@ _CONDITIONAL_SECTIONS = {
     # renders on every coaching turn, so Eura's commerce stance is always present.
     "commerce_active": lambda ctx: _shop_enabled(),
     "commerce_ban": lambda ctx: not _shop_enabled(),
+    # Commerce empty-search (board commerce P3): only when commerce is active AND the last
+    # shop search resolved to zero products. Presence of the section is the signal to the
+    # model; absent on normal turns, so non-empty narration is unchanged.
+    "commerce_empty_search": lambda ctx: _shop_enabled() and ctx.get("shop_search_empty", False),
     "proactive_context": lambda ctx: True,  # lightweight enough to always include
     # Phase A §2.5 / v3: TASTE IDENTITY block. Gated on BOTH confidence AND
     # the presence of renderable surface content (synthesized_anchor). A
