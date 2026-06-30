@@ -57,6 +57,12 @@ class SessionState:
     still applies. Session-only — NEVER persisted to known_facts/DB. Reset on session
     timeout via clear_temporary_state()."""
 
+    shop_search_empty: bool = False
+    """Whether the most recent shop turn ended with zero products after all search attempts
+    (board commerce P2/P3). Reset to False at the START of every shop turn, set True only at
+    the empty determination site (sync handler + async _narrate_pending_shop). The coaching
+    context surfaces it so the narration prompt can address an empty result. Session-only."""
+
     # ============================================
     # CONVERSATION MEMORY
     # ============================================
@@ -395,6 +401,8 @@ class SessionState:
         self.awaiting_outcome_outfit_id = None
         # Clear session-scoped shopping budget (board #4) so an expired session starts fresh
         self.shop_budget_max = None
+        # Clear the empty-search flag (board commerce P2/P3) so a fresh session starts clean
+        self.shop_search_empty = False
 
     def is_duplicate_request(self, user_input: str, window_seconds: int = 5) -> bool:
         """

@@ -223,12 +223,13 @@ EURA_SHOP_ENABLED = os.getenv("EURA_SHOP_ENABLED", "").strip().lower() in (
 EURA_SHOP_SERPAPI_TIMEOUT = float(os.getenv("EURA_SHOP_SERPAPI_TIMEOUT", "12"))
 EURA_SHOP_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_SHOP_SERPAPI_MAX_RETRIES", "2"))
 
-# EURA_SHOP_REQUERY_ENABLED gates the engine's open-web requery fallback (empty-gate
-# + brand-match-floor) on the VOICE path only. DEFAULT OFF for v1: a second sequential
-# SerpAPI call blows the latency budget, and zero results is handled conversationally.
-# The engine default stays allow_requery=True so the feed/eval/frozen-fixture paths are
-# untouched; only recommend.py opts out via this flag.
-EURA_SHOP_REQUERY_ENABLED = os.getenv("EURA_SHOP_REQUERY_ENABLED", "").strip().lower() in (
+# EURA_SHOP_REQUERY_ENABLED gates the engine's open-web requery fallback (empty-gate +
+# brand-match-floor) on the VOICE path. DEFAULT ON (board commerce P2/P6): the requery
+# now fires only on a THIN gated result (recommend.py passes requery_below=3), and the
+# shop path is async by default (EURA_SHOP_ASYNC, 25s background ceiling) so the 2nd
+# SerpAPI call never blocks the spoken turn. Set to 0/false to revert to v1 (no requery).
+# This is the on/off gate; recommend.py's requery_below=3 is the thin-result threshold.
+EURA_SHOP_REQUERY_ENABLED = os.getenv("EURA_SHOP_REQUERY_ENABLED", "on").strip().lower() in (
     "1",
     "true",
     "yes",

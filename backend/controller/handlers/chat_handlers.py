@@ -1013,6 +1013,12 @@ Hard-to-pair items: {orphan_desc}.
                 "data": None,
             }
 
+        # Reset the empty-search flag (board commerce P2/P3) at the START of every shop
+        # turn so each turn gets its own clean state — a non-empty turn following an empty
+        # one must not inherit True. Set True only at the empty determination sites below
+        # (sync `not products` branch) and in the async path (_narrate_pending_shop).
+        self.state.shop_search_empty = False
+
         # Query: prefer a classifier-extracted item, else the utterance — but clean
         # BOTH (the gpt-4o-mini `item` is often the whole elaboration, not the phrase).
         raw_query = str((params or {}).get("item") or (params or {}).get("query") or "").strip()
@@ -1094,6 +1100,9 @@ Hard-to-pair items: {orphan_desc}.
             }
 
         if not products:
+            # Empty after all search attempts (sync path) — flag it so a later coaching
+            # turn can address the empty result (board commerce P2/P3).
+            self.state.shop_search_empty = True
             return {
                 "response": (
                     f"Nothing clean came back for {query}. Want to loosen it up — different budget, or a broader style?"

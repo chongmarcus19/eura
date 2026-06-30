@@ -577,6 +577,7 @@ def run_spec_through_engine(
     *,
     counters: dict[str, Any] | None = None,
     allow_requery: bool = True,
+    requery_below: int = 1,
 ) -> list[Product]:
     """Run one spec through one engine config; return normalized Products.
 
@@ -590,6 +591,13 @@ def run_spec_through_engine(
     sequential SerpAPI call. The conversational shop path passes False to stay inside
     its latency budget (zero results handled conversationally); the feed/eval/frozen-
     fixture paths keep the default so they stay byte-identical.
+
+    `requery_below` (default 1 = empty-only) is the THIN-result threshold for the
+    empty-gate requery: the gate requeries the open web when the vouched result count
+    is BELOW this many. 1 reproduces the old `not products` (len < 1 == empty) behavior,
+    so the frozen fixtures stay byte-identical; the voice path passes 3 so a 1-2 item
+    branded result also backfills off-graph (board commerce P2/P6). `allow_requery` is
+    the on/off gate; `requery_below` only sets HOW thin triggers it.
     """
     cfg = resolve_config(config)
     _guard_unimplemented(cfg)
@@ -646,19 +654,23 @@ def run_spec_through_engine(
             "dropped": _g_before - len(products),
         }
 
-    # Vouched-empty -> open fallback: when the gate STEERED to specific brands but the
-    # (often narrow) query ∩ those brands came back EMPTY, requery the open web with the
-    # user's query rather than starve the slot ("olive cotton field jacket" vouched -> 0,
-    # but open -> a full feed). Mirrors the brand-match floor requery below, but fires
-    # ONLY on an empty gated result, so it can only ADD results and leaves any non-empty
-    # result (incl. the locked frozen fixtures, where an empty call simply misses) byte-
-    # identical. The brand_match config has its own attribution-driven requery -> skip.
-    if brands and not cfg.brand_match and not products and allow_requery:
+    # Vouched-thin -> open fallback: when the gate STEERED to specific brands but the
+    # (often narrow) query ∩ those brands came back THIN (fewer than `requery_below`),
+    # requery the open web with the user's query rather than starve the slot ("olive
+    # cotton field jacket" vouched -> 0/1, but open -> a full feed). Mirrors the brand-
+    # match floor requery below. With requery_below=1 (the default) this fires ONLY on an
+    # empty gated result, so it can only ADD results and leaves any non-empty result
+    # (incl. the locked frozen fixtures, where an empty call simply misses) byte-identical;
+    # the voice path passes requery_below=3 to also backfill 1-2 item results (board P2/P6).
+    # The brand_match config has its own attribution-driven requery -> skip.
+    if brands and not cfg.brand_match and len(products) < requery_below and allow_requery:
+        thin = bool(products)  # distinguish a thin (1-2) backfill from a genuine empty
         q_fb = _gender_query(spec.query, gender)
         raw2 = search_fn(q_fb, None, cfg.max_results, 0, max_price=cap) or []
         if counters is not None:
             counters["search_calls"] = counters.get("search_calls", 0) + 1
-            counters["gate_open_fallback"] = {"reason": "empty_gated_result", "requeried": True}
+            reason = "thin_result" if thin else "empty_gated_result"
+            counters["gate_open_fallback"] = {"reason": reason, "requeried": True, "vouched_count": len(products)}
             counters.setdefault("queries", []).append({"query": q_fb, "brands": None, "fallback": "empty_gate"})
         products = _apply_gender_filter([Product.from_raw(r) for r in raw2 if isinstance(r, dict)], gender)
         apply_floor = True  # open-web fallback still gets the budget + legitimacy floors

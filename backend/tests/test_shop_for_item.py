@@ -491,6 +491,17 @@ def test_clear_temporary_state_resets_shop_budget():
     assert s.shop_budget_max is None
 
 
+def test_clear_temporary_state_resets_shop_search_empty():
+    """board commerce P2/P3: an expired session must not carry a stale empty-search flag
+    into the next one. clear_temporary_state() runs on expiry, so it must reset it."""
+    from controller.session_state import SessionState
+
+    s = SessionState(user_id="u")
+    s.shop_search_empty = True
+    s.clear_temporary_state()
+    assert s.shop_search_empty is False
+
+
 # --- board #8 integration: budget parsed upstream carries across an intent switch ---
 
 
