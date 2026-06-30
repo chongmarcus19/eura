@@ -26,6 +26,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from services.mart.harness.domains import normalize_tokens
+from services.mart.harness.engine import _graph_brand_index, _resolve_taste_tags
 from services.mart.harness.mart import Mart
 
 # An interaction is one of:
@@ -99,6 +101,142 @@ def _feed_coherence(feed: dict[str, Any] | None) -> float | None:
     return round(sum(vals) / len(vals), 4) if vals else None
 
 
+# ---------------------------------------------------------------------------
+# Taste-alignment metric (#2, board #217/#219/#220) — does the feed ROTATE
+# IN-LANE or churn directionlessly? `change_rate` counts HOW MANY cards changed;
+# this measures WHETHER the new cards are in the user's established taste lane, the
+# read change_rate alone can't give (CD #217: convergence = direction stabilizes
+# while items rotate). Reuses the ENGINE's exact taste resolution (_graph_brand_index
+# + _resolve_taste_tags) so the metric speaks the SAME vocabulary the graph_prefer
+# sourcing stage acts on — one definition of "on-taste" across metric + mechanism.
+# ---------------------------------------------------------------------------
+
+GraphIndex = list  # list[tuple[list[str], set[str]]] — (match_strings, taste_directions) per brand
+
+
+def _standalone(feed: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The standalone (loose-piece) entries — the population that CHURNS. Looks rotate
+    deterministically on taste (P1-A, a separate mechanism); excluded so a surfaced look
+    (on-toward by construction) doesn't spuriously inflate alignment."""
+    return [e for e in (feed or {}).get("feed", []) or [] if e.get("type") != "look"]
+
+
+def _item_dirs(entry: dict[str, Any], graph_idx: GraphIndex) -> tuple[bool, set[str]]:
+    """(in_graph, taste_directions) for one standalone item — its brand/title/source
+    resolved against the curated graph, exactly as the engine's sort key does
+    (engine._apply_taste_sourcing)."""
+    hay = normalize_tokens(f"{entry.get('brand', '')} {entry.get('title', '')} {entry.get('source', '')}")
+    in_graph = False
+    dirs: set[str] = set()
+    for strings, td in graph_idx or []:
+        if any(s in hay for s in strings):
+            in_graph = True
+            dirs |= td
+    return in_graph, dirs
+
+
+def _style_terms(terms: list[str]) -> list[str]:
+    """Keep only terms that resolve to a graph STYLE taste tag (CD #223 anchor B): 'old-money'
+    -> {classic, prep} stays; a COLOR term ('earth tones') or an incidental BRAND ('Nike')
+    resolves to no tag and is dropped from the lane gauge (a different axis — #173 orthogonal
+    vocab). The dropped terms are still REPORTED as coverage, never silently hidden."""
+    from services.mart.harness.brand_gate import _parse_taste
+
+    return [t for t in (terms or []) if _parse_taste(str(t))]
+
+
+def _build_graph_index(graph: Any = None) -> GraphIndex:
+    """Build the (match_strings, taste_directions) index once per run. `graph` is injected
+    for offline tests; None lazy-loads the real graph, and degrades to [] offline (the metric
+    then leans on the keyword fallback, with tag_coverage surfacing the low confidence)."""
+    g = graph
+    if g is None:
+        try:
+            from services.fashion.brand_graph import get_brand_graph
+
+            g = get_brand_graph()
+        except Exception:
+            return []
+    try:
+        return _graph_brand_index(g)
+    except Exception:
+        return []
+
+
+def taste_alignment(
+    prev_feed: dict[str, Any] | None,
+    new_feed: dict[str, Any] | None,
+    *,
+    toward: list[str],
+    away: list[str],
+    graph_idx: GraphIndex | None,
+) -> dict[str, Any]:
+    """Per-week taste-alignment over the NEW standalone items (board #219/#220, anchor = A).
+
+    The LANE gauges count only STYLE-resolving toward/away terms (CD #223 anchor B): color
+    ('earth tones') and incidental brand ('Nike') terms are a DIFFERENT axis and don't move
+    the lane — but they're still REPORTED (style_signal_count / nonstyle_toward) so nothing's
+    hidden. Each output is None when not measurable (no new items, or no STYLE direction yet):
+      lane_alignment  (A-anchor, the LEAD gauge): share of NEW items aligned to the established
+                      STYLE direction. Rises as the user shapes a stable lane even while items
+                      rotate -> the convergence signal change_rate can't give.
+      lane_cohesion   (B-anchor, secondary): share of NEW items sharing taste tags with the
+                      KEPT (surviving) items -> internal cohesion of the rotation.
+      away_leak       share of NEW items aligned to an `away` STYLE term (should FALL as the
+                      dial-down works) — the most directly actionable failure (CD #220).
+      tag_coverage    share of NEW items whose brand resolved to ANY graph taste_direction
+                      (vs open-web / keyword-only) — the metric's CONFIDENCE; surfaced, never
+                      hidden, so a low-coverage (noisy) reading is visible [no silent caps].
+      style_signal_count  # of style-resolving toward terms — the threshold counter (CD #223:
+                      narrow at >=2, full at >=3); nonstyle_toward = the color/brand terms dropped.
+    """
+    graph_idx = graph_idx or []
+    prev_ids = {_item_id(e) for e in _standalone(prev_feed)}
+    new_std = _standalone(new_feed)
+    new_items = [e for e in new_std if _item_id(e) not in prev_ids]
+    kept_items = [e for e in new_std if _item_id(e) in prev_ids]
+    n_new = len(new_items)
+
+    style_toward = _style_terms(toward)  # CD #223 anchor B — style-resolving terms only
+    style_away = _style_terms(away)
+    toward_tags, toward_raw = _resolve_taste_tags(style_toward)
+    away_tags, away_raw = _resolve_taste_tags(style_away)
+    kept_ref: set[str] = set()  # B-anchor reference: taste tags carried by the survivors
+    for e in kept_items:
+        _, dirs = _item_dirs(e, graph_idx)
+        kept_ref |= dirs
+
+    on_toward = on_away = on_kept = in_graph_n = 0
+    for e in new_items:
+        ig, dirs = _item_dirs(e, graph_idx)
+        hay = normalize_tokens(f"{e.get('brand', '')} {e.get('title', '')} {e.get('source', '')}")
+        if ig:
+            in_graph_n += 1
+        if (dirs & toward_tags) or any(t in hay for t in toward_raw):
+            on_toward += 1
+        if (dirs & away_tags) or any(t in hay for t in away_raw):
+            on_away += 1
+        if dirs & kept_ref:
+            on_kept += 1
+
+    def _ratio(num: int, measurable: bool) -> float | None:
+        return round(num / n_new, 4) if (n_new and measurable) else None
+
+    return {
+        "n_new": n_new,
+        "n_kept": len(kept_items),
+        "lane_alignment": _ratio(on_toward, bool(toward_tags or toward_raw)),
+        "lane_cohesion": _ratio(on_kept, bool(kept_ref)),
+        "away_leak": _ratio(on_away, bool(away_tags or away_raw)),
+        "tag_coverage": _ratio(in_graph_n, True),
+        # the threshold counter (CD #223): style-resolving DIRECTIONS the user has expressed —
+        # toward AND away both shape the lane ('old-money' + 'less streetwear' = 2, so narrowing
+        # fires at >=2; color/brand terms never advance it). nonstyle_toward = what was dropped.
+        "style_signal_count": len(style_toward) + len(style_away),
+        "nonstyle_toward": [t for t in (toward or []) if t not in style_toward],
+    }
+
+
 def _week_metrics(
     delta: dict[str, Any], ledger_before: int, ledger_after: int, feed: dict[str, Any] | None
 ) -> dict[str, Any]:
@@ -124,12 +262,21 @@ def _summary(weeks: list[dict[str, Any]]) -> dict[str, Any]:
     crs = [w["metrics"]["change_rate"] for w in weeks if w["metrics"]["change_rate"] is not None]
     cos = [w["metrics"]["carry_over_pct"] for w in weeks]
     coh = [w["metrics"]["feed_coherence"] for w in weeks]
+    # Taste-alignment trends (#2). The reframed convergence read (CD #217/#220): the feed
+    # converges if lane_alignment RISES (rotation stays in-lane) while away_leak FALLS — NOT
+    # if change_rate goes to zero (a frozen feed is dead). change_rate alone can't tell the two.
+    las = [w["metrics"].get("lane_alignment") for w in weeks]
+    leaks = [w["metrics"].get("away_leak") for w in weeks]
+    cov = [w["metrics"].get("tag_coverage") for w in weeks]
     converged = len(crs) >= 2 and crs[-1] <= crs[0] and crs[-1] < 0.5
     return {
         "weeks": len(weeks),
         "change_rate_trend": crs,
         "carry_over_trend": cos,
         "coherence_trend": coh,
+        "lane_alignment_trend": las,
+        "away_leak_trend": leaks,
+        "tag_coverage_trend": cov,
         "total_taste_drift": sum(w["metrics"]["taste_drift"] for w in weeks),
         "mean_change_rate": round(sum(crs) / len(crs), 4) if crs else None,
         "converged": converged,
@@ -147,6 +294,7 @@ async def init_sim(
     with_taste: bool = False,  # the sim measures composition/cadence, not the taste judge -> cheaper
     grade_looks: bool = False,
     no_repeat: bool = True,
+    graph: Any = None,  # taste-alignment metric (#2): injected for offline tests; None -> real graph
     # injectable seams (offline tests / frozen replay) ---------------------------
     search_fn: Any = None,
     need_completer: Any = None,
@@ -184,6 +332,7 @@ async def init_sim(
         "mart": mart,
         "no_repeat": no_repeat,
         "shown": shown,
+        "graph_idx": _build_graph_index(graph),  # built once; the taste-alignment metric's substrate
         "weeks": [],
         "records": [
             {
@@ -203,6 +352,7 @@ async def step_week(state: dict[str, Any], week_no: int, actions: list[dict[str,
     (no-repeat-aware), record the delta + metrics. Mutates `state` in place; returns the
     week record. One `step_week` == one MCP-tool-call's worth of work for a live run."""
     mart: Mart = state["mart"]
+    prev_feed = mart.feed  # the week's STARTING feed (accumulated gestures don't rebuild it)
     ledger_before = _ledger_terms(mart)
     for action in actions:
         await _apply_action(mart, action, mart.feed)
@@ -210,6 +360,14 @@ async def step_week(state: dict[str, Any], week_no: int, actions: list[dict[str,
     if state["no_repeat"]:
         state["shown"] |= _shown_ids(mart.feed)
     metrics = _week_metrics(drop["delta"], ledger_before, _ledger_terms(mart), mart.feed)
+    # Taste-alignment (#2): anchor on the direction this drop was generated under — the
+    # ledger AFTER the week's signals (CD #220: A-lead `toward` anchor + away_leak + coverage).
+    signals = mart.mart_signals()
+    metrics.update(
+        taste_alignment(
+            prev_feed, mart.feed, toward=signals["toward"], away=signals["away"], graph_idx=state.get("graph_idx")
+        )
+    )
     rec = {
         "week": week_no,
         "actions": actions,

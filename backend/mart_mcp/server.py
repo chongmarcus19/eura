@@ -1151,9 +1151,13 @@ def _sim_digest(res: dict[str, Any]) -> dict[str, Any]:
         m = w["metrics"]
         new = (w.get("delta") or {}).get("new_items") or []
         new_str = "; ".join(_fmt_new_item(k) for k in new[:4]) if new else "-"
+        # Taste-alignment (#2): lane=style-lane share of NEW, leak=away-leak, cov=tag coverage,
+        # sig=style-resolving directions so far (the narrowing-threshold counter, CD #223).
         weeks.append(
             f"wk{w['week']}: change={m['change_rate']} kept{m['kept']}/new{m['new']}/drop{m['dropped']} "
-            f"carry={m['carry_over_pct']} coh={m['feed_coherence']} drift={m['taste_drift']} :: new[{new_str}]"
+            f"carry={m['carry_over_pct']} coh={m['feed_coherence']} "
+            f"lane={m.get('lane_alignment')} leak={m.get('away_leak')} cov={m.get('tag_coverage')} "
+            f"sig={m.get('style_signal_count')} drift={m['taste_drift']} :: new[{new_str}]"
         )
     s = res["summary"]
     return {
@@ -1162,6 +1166,11 @@ def _sim_digest(res: dict[str, Any]) -> dict[str, Any]:
         "change_rate_trend": s["change_rate_trend"],
         "carry_over_trend": s["carry_over_trend"],
         "coherence_trend": s["coherence_trend"],
+        # the reframed convergence read (CD #217/#220): healthy = lane_alignment RISES while
+        # away_leak FALLS, even if change_rate stays moderate. tag_coverage = the confidence.
+        "lane_alignment_trend": s.get("lane_alignment_trend"),
+        "away_leak_trend": s.get("away_leak_trend"),
+        "tag_coverage_trend": s.get("tag_coverage_trend"),
     }
 
 
