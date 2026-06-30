@@ -57,3 +57,23 @@ def test_full_prompt_constant_excludes_empty_section():
     # The backwards-compat EURA_COACHING_PROMPT blob reflects the default
     # (non-empty) state, so the presence-signal section must not be baked in.
     assert _EMPTY_MARKER not in ecs.EURA_COACHING_PROMPT
+
+
+def test_empty_section_renders_after_commerce_active(monkeypatch):
+    # When both render (shop enabled + empty), the empty rule must come AFTER the
+    # normal commerce_active offer language so its "don't narrate located products"
+    # instruction is the recency-weighted override, not the "want me to find you
+    # one?" offer. Pins ordering against a reshuffle of _CONDITIONAL_SECTIONS.
+    monkeypatch.setattr(ecs, "_shop_enabled", lambda: True)
+    p = build_coaching_prompt({"shop_search_empty": True})
+    assert p.index(_EMPTY_MARKER) > p.index(_ACTIVE_MARKER)
+
+
+def test_empty_section_keeps_its_few_shot_examples(monkeypatch):
+    # The behavioral teeth are the Wrong/Right few-shots, not the header. Guard
+    # against a body truncation that leaves the header (and the marker tests)
+    # passing while the examples — what actually steers narration — are gone.
+    monkeypatch.setattr(ecs, "_shop_enabled", lambda: True)
+    p = build_coaching_prompt({"shop_search_empty": True})
+    assert "Worth checking their sites directly." in p  # a Right example
+    assert "Drake's and Kent Wang are worth checking" in p  # a Right example
