@@ -176,8 +176,10 @@ _REGEX_INTENTS = {
             # (recommend/suggest/i need/i want/i'd like/get) were removed (board #31):
             # implicit interest must reach a coaching turn that offers to search, not
             # auto-fire SerpAPI. "find/pull up/show me options for" are explicit search.
+            # "pull up" needs a product determiner (some/a/the/…) so the possessive-action
+            # reading ("pull up my pants", "pull up your jeans") stays off the search path.
             re.compile(
-                r"^(?:find|pull up|show me options for)\b.*\b"
+                r"^(?:find|show me options for|pull up (?:a|an|some|the|new|those|a few))\b.*\b"
                 r"(jackets?|coats?|shirts?|tees?|t-?shirts?|sweaters?|sweatshirts?|hoodies?|"
                 r"crewnecks?|knits?|jeans|pants|trousers|chinos|shorts|boots?|shoes|sneakers|"
                 r"trainers|loafers|sandals|belts?|watch(?:es)?|bags?|scarf|scarves|hats?|caps?|"

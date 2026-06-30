@@ -377,6 +377,10 @@ def test_regex_routes_shop(text):
         ("i need new selvedge jeans", "shop_for_item"),
         ("i kinda want some different pants", "shop_for_item"),
         ("i need a good overshirt", "shop_for_item"),
+        # board #31: "pull up" requires a product determiner — the possessive-action
+        # reading is a physical act, not a search, and must not fire SerpAPI.
+        ("pull up my pants", "shop_for_item"),
+        ("pull up your jeans", "shop_for_item"),
     ],
 )
 def test_regex_does_not_overmatch_shop(text, not_intent):
