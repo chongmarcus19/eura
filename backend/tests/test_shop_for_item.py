@@ -352,10 +352,11 @@ async def test_handler_gated_off_deflects_without_search(monkeypatch):
     [
         "find me a navy field jacket under $300",
         "where can i get good chelsea boots",
-        "recommend me a crewneck",
-        "i need new selvedge jeans",
         "look for a waxed cotton jacket",
         "shop for some loafers",
+        # board #31: explicit search verbs added to the keep-list
+        "pull up some chelsea boots",
+        "show me options for boots",
     ],
 )
 def test_regex_routes_shop(text):
@@ -370,6 +371,12 @@ def test_regex_routes_shop(text):
         ("what colors go with navy", "shop_for_item"),  # advice -> LLM
         ("get me hyped for tonight", "shop_for_item"),  # no garment -> LLM
         ("i need help", "shop_for_item"),  # no garment -> LLM
+        # board #31 recommend-then-ask: desire/interest must NOT auto-search. These were
+        # shop_for_item before #31; now they fall through to the LLM -> suggest_improvements.
+        ("recommend me a crewneck", "shop_for_item"),
+        ("i need new selvedge jeans", "shop_for_item"),
+        ("i kinda want some different pants", "shop_for_item"),
+        ("i need a good overshirt", "shop_for_item"),
     ],
 )
 def test_regex_does_not_overmatch_shop(text, not_intent):
