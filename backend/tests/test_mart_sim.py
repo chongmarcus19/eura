@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from services.mart.harness.mart_sim import DEFAULT_SCRIPT, run_sim, write_sim_log
+from services.mart.harness.mart_sim import DEFAULT_SCRIPT, init_sim, run_sim, sim_result, step_week, write_sim_log
 
 
 def _const(content: str):
@@ -139,8 +139,77 @@ def test_tool_replay_without_fixture_returns_note():
     import mart_mcp.server as server
 
     server._SIM_FIXTURE = {"search": {}, "need": {}, "feedback": {}}  # ensure empty
-    out = asyncio.run(server.mart_sim(persona_id="dev", live=False))
+    server._SIM_SESSIONS.clear()  # no stale session that would skip the fixture check
+    out = asyncio.run(server.mart_sim(persona_id="dev", live=False, reset=True))
     assert "note" in out  # tells the user to record a fixture live first
+
+
+def test_init_step_result_matches_run_sim():
+    # the stepped API (init_sim -> step_week* -> sim_result) must produce the SAME result as
+    # the whole-script run_sim — that equivalence is what lets the tool chunk a live run.
+    script = [[{"feedback": "x"}], [{"signal": "negative", "card_index": 1}]]
+    whole = _run(script)
+
+    async def stepped():
+        state = await init_sim(
+            dict(_PROFILE),
+            looks=[],
+            standalone_count=3,
+            config="raw_serpapi",
+            with_taste=False,
+            grade_looks=False,
+            no_repeat=True,
+            search_fn=_query_search,
+            need_completer=_const(_FIXED_NEEDS),
+            feedback_completer=_const(json.dumps({})),
+        )
+        for w, actions in enumerate(script, start=1):
+            await step_week(state, w, actions)
+        return sim_result(state)
+
+    assert asyncio.run(stepped())["summary"] == whole["summary"]
+
+
+def test_tool_chunked_live_replay_runs_one_week_per_call_to_done():
+    # CD #214: a live run is chunked — each call advances ONE week (weeks_per_call=1) and
+    # reports done/week_idx; replay reuses the recorded fixture. We seed the fixture by
+    # recording fake seams against the SAME build params the tool uses, then drive the tool.
+    import mart_mcp.server as server
+    from services.mart.harness import frozen
+    from services.mart.harness.looks import get_look_set
+    from services.mart.harness.personas import get_persona
+
+    prof = get_persona("dev").profile("cold")
+    script = [[{"feedback": "x"}], [{"signal": "interest", "card_index": 0}]]
+    s, n, f = {}, {}, {}
+    asyncio.run(
+        run_sim(
+            prof,
+            script,
+            looks=get_look_set("eura_mart_looks"),
+            standalone_count=3,
+            config="raw_serpapi",
+            no_repeat=True,
+            search_fn=frozen.recording_search(_query_search, s),
+            need_completer=frozen.recording_judge(_const(_FIXED_NEEDS), n),
+            feedback_completer=frozen.recording_judge(_const(json.dumps({})), f),
+        )
+    )
+    server._SIM_FIXTURE = {"search": s, "need": n, "feedback": f}
+    server._SIM_SESSIONS.clear()
+
+    async def go():
+        a = await server.mart_sim(
+            persona_id="dev", script=script, standalone_count=3, config="raw_serpapi", live=False, weeks_per_call=1
+        )
+        b = await server.mart_sim(
+            persona_id="dev", script=script, standalone_count=3, config="raw_serpapi", live=False, weeks_per_call=1
+        )
+        return a, b
+
+    a, b = asyncio.run(go())
+    assert a["done"] is False and a["week_idx"] == 1 and "next" in a
+    assert b["done"] is True and b["week_idx"] == 2 and "log_path" in b
 
 
 def test_sim_digest_is_text_only_with_summary():

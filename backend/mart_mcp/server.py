@@ -1126,15 +1126,34 @@ async def mart_surface(
 # search/need/feedback calls here; a replay run (live=False) serves them offline for free.
 _SIM_FIXTURE: dict[str, dict] = {"search": {}, "need": {}, "feedback": {}}
 
+# In-process sim SESSIONS (CD #214): a live multi-week run is CHUNKED across calls — one
+# week per call stays under the MCP's ~4-minute tool-call ceiling, where the old one-shot
+# 4-week call timed out and cascaded into a server wedge. Each call advances the next
+# week(s) of the SAME stateful run (the Mart + recorded fixture persist).
+_SIM_SESSIONS: dict[str, Any] = {}
+
+
+def _fmt_new_item(k: list[Any]) -> str:
+    """A delta `new_items` key -> a compact 'title|source' (or 'LOOK:name'), so the text
+    digest carries enough to eyeball retailer demotion + no-repeat WITHOUT images/JSONL."""
+    if k and k[0] == "look":
+        return f"LOOK:{str(k[1])[:24]}"
+    title = str(k[1])[:26] if len(k) > 1 else "?"
+    source = str(k[2]) if len(k) > 2 else "?"
+    return f"{title}|{source}"
+
 
 def _sim_digest(res: dict[str, Any]) -> dict[str, Any]:
-    """The cheap CD view: one text line per week + a convergence summary. No images."""
+    """The cheap CD view: one text line per week (metrics + the new items' title|source so
+    retailer demotion + no-repeat are eyeball-able) + a convergence summary. No images."""
     weeks = []
     for w in res["weeks"]:
         m = w["metrics"]
+        new = (w.get("delta") or {}).get("new_items") or []
+        new_str = "; ".join(_fmt_new_item(k) for k in new[:4]) if new else "-"
         weeks.append(
             f"wk{w['week']}: change={m['change_rate']} kept{m['kept']}/new{m['new']}/drop{m['dropped']} "
-            f"carry={m['carry_over_pct']} coh={m['feed_coherence']} drift={m['taste_drift']}"
+            f"carry={m['carry_over_pct']} coh={m['feed_coherence']} drift={m['taste_drift']} :: new[{new_str}]"
         )
     s = res["summary"]
     return {
@@ -1159,11 +1178,14 @@ async def mart_sim(
     config: str = "brand_gate_filtered_sourced",
     no_repeat: bool = True,
     live: bool = False,
+    weeks_per_call: int = 0,
+    sim_id: str = "default",
+    reset: bool = False,
 ) -> Any:
     """Run the MART DELTA SIMULATOR — feed evolution over weeks (board #151). Drives ONE
     Mart through a scripted week-by-week interaction sequence (default a taste-pivot script)
-    and returns per-week deltas + convergence metrics + a JSONL log path. The mart's
-    build-loop: does the feed CONVERGE on the user's taste as they shape it, or THRASH?
+    -> per-week deltas + convergence metrics + a JSONL log. The mart's build-loop: does the
+    feed CONVERGE on the user's taste as they shape it, or THRASH?
 
     `script` is a list of WEEKS; each week is a list of interactions, dropped at week-end:
       {"feedback": "less streetwear"}                  typed feedback (accumulates)
@@ -1171,20 +1193,28 @@ async def mart_sim(
       {"signal": "negative", "card": "Filson"}         gesture on a literal brand/title
     Omit `script` for the built-in DEFAULT_SCRIPT.
 
+    CHUNKED EXECUTION (CD #214): the run is STATEFUL across calls. A live 4-week run in one
+    call blew the MCP's ~4-minute ceiling and wedged the server, so each call advances
+    `weeks_per_call` weeks of the SAME run (default: 1 when live, all-remaining on replay) and
+    returns progress with `done`/`week_idx`. CALL REPEATEDLY (same persona_id + sim_id) until
+    `done=true`. `reset=true` starts a fresh run. The session is keyed by persona/profile +
+    set_id + sim_id.
+
     COST (CD #212): `live=False` (default) REPLAYS a previously-recorded fixture offline —
-    ~0 SerpAPI/LLM. `live=True` runs the real engine and RECORDS the fixture (search + need
-    + feedback seams cached so repeats across weeks are free), so the next replay/sweep is
-    free. Run live=True ONCE per persona+script, then iterate offline. Returns a TEXT digest
-    (no images) so it stays cheap in CD's context; the human browser timeline is a follow-up.
-    """
+    ~0 SerpAPI/LLM (and fast, so a full replay runs in ONE call). `live=True` runs the real
+    engine and RECORDS the fixture (search + need + feedback cached so repeats are free).
+    Record once live (chunked), then replay/sweep offline for free. Returns a TEXT digest (no
+    images) so it stays cheap in CD's context; the human browser timeline is a follow-up."""
     with contextlib.redirect_stdout(sys.stderr):
         import datetime
+        import hashlib
+        import json as _json
 
         from services.mart.harness import frozen
         from services.mart.harness.engine import default_search_fn
         from services.mart.harness.looks import get_look_set
         from services.mart.harness.mart import _default_completer as _fb_default
-        from services.mart.harness.mart_sim import run_sim, write_sim_log
+        from services.mart.harness.mart_sim import DEFAULT_SCRIPT, init_sim, sim_result, step_week, write_sim_log
         from services.mart.harness.need_generator import _default_completer as _need_default
         from services.mart.harness.personas import get_persona, list_personas
 
@@ -1201,44 +1231,80 @@ async def mart_sim(
         else:
             return {"personas": list_personas(), "hint": "pass persona_id (or profile); omit script for the default"}
 
-        if live:  # real engine, recording the fixture so repeats (and later replays) are free
-            search_fn = frozen.recording_search(default_search_fn(), _SIM_FIXTURE["search"])
-            need_completer = frozen.recording_judge(_need_default, _SIM_FIXTURE["need"])
-            feedback_completer = frozen.recording_judge(_fb_default, _SIM_FIXTURE["feedback"])
-        else:  # offline replay from the recorded fixture
-            if not _SIM_FIXTURE["search"]:
-                return {
-                    "note": "no recorded fixture yet — run mart_sim(..., live=True) ONCE to record, "
-                    "then replay offline (live=False) for ~0 cost.",
-                    "personas": [p["persona_id"] for p in list_personas()],
-                }
-            search_fn = frozen.frozen_search(_SIM_FIXTURE["search"])
-            need_completer = frozen.frozen_judge(_SIM_FIXTURE["need"])
-            feedback_completer = frozen.frozen_judge(_SIM_FIXTURE["feedback"])
-
-        res = await run_sim(
-            prof,
-            script,
-            looks=get_look_set(set_id),
-            looks_count=looks_count,
-            standalone_count=standalone_count,
-            budget_tier=budget_tier,
-            config=config,
-            no_repeat=no_repeat,
-            search_fn=search_fn,
-            need_completer=need_completer,
-            feedback_completer=feedback_completer,
+        who_key = (
+            who_name
+            if not profile
+            else "inline:" + hashlib.sha1(_json.dumps(profile, sort_keys=True).encode()).hexdigest()[:8]
         )
+        key = f"{who_key}:{set_id}:{sim_id}"
+        if reset:
+            _SIM_SESSIONS.pop(key, None)
 
-        ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        log_path = write_sim_log(res["records"], _BACKEND.parent / "evals" / f"mart_sim_{who_name}_{ts}.jsonl")
+        sess = _SIM_SESSIONS.get(key)
+        if sess is None:  # NEW run — build seams (record live / replay frozen) + the v0 drop
+            if live:  # real engine, recording the fixture so repeats (and later replays) are free
+                search_fn = frozen.recording_search(default_search_fn(), _SIM_FIXTURE["search"])
+                need_completer = frozen.recording_judge(_need_default, _SIM_FIXTURE["need"])
+                feedback_completer = frozen.recording_judge(_fb_default, _SIM_FIXTURE["feedback"])
+            else:  # offline replay from the recorded fixture
+                if not _SIM_FIXTURE["search"]:
+                    return {
+                        "note": "no recorded fixture yet — run mart_sim(..., live=True) (chunked, call until "
+                        "done=true) to record, then replay offline (live=False) for ~0 cost.",
+                        "personas": [p["persona_id"] for p in list_personas()],
+                    }
+                search_fn = frozen.frozen_search(_SIM_FIXTURE["search"])
+                need_completer = frozen.frozen_judge(_SIM_FIXTURE["need"])
+                feedback_completer = frozen.frozen_judge(_SIM_FIXTURE["feedback"])
 
+            state = await init_sim(
+                prof,
+                looks=get_look_set(set_id),
+                looks_count=looks_count,
+                standalone_count=standalone_count,
+                budget_tier=budget_tier,
+                config=config,
+                no_repeat=no_repeat,
+                search_fn=search_fn,
+                need_completer=need_completer,
+                feedback_completer=feedback_completer,
+            )
+            sess = {"state": state, "script": script if script is not None else DEFAULT_SCRIPT, "idx": 0, "live": live}
+            _SIM_SESSIONS[key] = sess
+
+        # advance the next chunk of weeks (default: 1 live / all-remaining on replay)
+        wpc = weeks_per_call if weeks_per_call > 0 else (1 if sess["live"] else len(sess["script"]))
+        ran = 0
+        while ran < wpc and sess["idx"] < len(sess["script"]):
+            await step_week(sess["state"], sess["idx"] + 1, sess["script"][sess["idx"]])
+            sess["idx"] += 1
+            ran += 1
+
+        res = sim_result(sess["state"])
+        done = sess["idx"] >= len(sess["script"])
         digest = _sim_digest(res)
-        digest["log_path"] = log_path
-        digest["who"] = who_name
-        digest["live"] = live
-        digest["final_state"] = res["final_state"]
-        digest["saved_count"] = len(res["saved"])
+        digest.update(
+            {
+                "who": who_name,
+                "live": sess["live"],
+                "week_idx": sess["idx"],
+                "total_weeks": len(sess["script"]),
+                "done": done,
+            }
+        )
+        if done:
+            ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            digest["log_path"] = write_sim_log(
+                res["records"], _BACKEND.parent / "evals" / f"mart_sim_{who_name}_{ts}.jsonl"
+            )
+            digest["final_state"] = res["final_state"]
+            digest["saved_count"] = len(res["saved"])
+            _SIM_SESSIONS.pop(key, None)  # run complete — next call starts fresh
+        else:
+            digest["next"] = (
+                f"week {sess['idx']}/{len(sess['script'])} done — call mart_sim again "
+                f"(same persona_id + sim_id) to run the next week"
+            )
         return digest
 
 
