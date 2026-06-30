@@ -172,9 +172,14 @@ _REGEX_INTENTS = {
             ),
             re.compile(r"^where can i (?:get|buy|find|shop for)\b", re.I),
             re.compile(r"^i'?m looking (?:for|to buy|to cop)\b", re.I),
-            # Ambiguous verbs — require a garment noun to fire.
+            # Explicit search verbs — require a garment noun to fire. Desire verbs
+            # (recommend/suggest/i need/i want/i'd like/get) were removed (board #31):
+            # implicit interest must reach a coaching turn that offers to search, not
+            # auto-fire SerpAPI. "find/pull up/show me options for" are explicit search.
+            # "pull up" needs a product determiner (some/a/the/…) so the possessive-action
+            # reading ("pull up my pants", "pull up your jeans") stays off the search path.
             re.compile(
-                r"^(?:recommend|suggest|find|get|i need|i want|i'?d like)\b.*\b"
+                r"^(?:find|show me options for|pull up (?:a|an|some|the|new|those|a few))\b.*\b"
                 r"(jackets?|coats?|shirts?|tees?|t-?shirts?|sweaters?|sweatshirts?|hoodies?|"
                 r"crewnecks?|knits?|jeans|pants|trousers|chinos|shorts|boots?|shoes|sneakers|"
                 r"trainers|loafers|sandals|belts?|watch(?:es)?|bags?|scarf|scarves|hats?|caps?|"
@@ -463,7 +468,7 @@ async def classify_intents(
 Available intents:
 - analyze_outfit: User wants general feedback/analysis on their outfit (e.g., "how do I look", "what do you think", "does this look good", "thoughts?", "how's this outfit")
 - rate_outfit: User explicitly wants numerical rating/score (e.g., "rate my outfit", "give me a score", "rate this", "score out of 10")
-- suggest_improvements: User wants styling tips or feedback on their OWN outfit from a photo
+- suggest_improvements: User wants styling tips or feedback on their OWN outfit from a photo, OR expresses DESIRE/INTEREST in changing or adding to their wardrobe without explicit search language (e.g., "I kinda want some different pants", "I've been thinking I need better boots", "I need a good overshirt", "recommend me a crewneck", "suggest a jacket"). These are gap-identification turns — diagnose and offer a direction, don't auto-search. (Explicit search language like "find me X" / "look for X" → shop_for_item.)
 - find_complementary: User wants items that match something specific
 - check_compatibility: User asks if specific items go well together BY NAME (e.g., "do my navy blazer and white sneakers go together?", "does my black dress match my red heels?", "how do my jeans and that flannel shirt pair?")
 - general_chat: ONLY greetings (hi, hey, hello), thanks, goodbyes, confirmations (yes, ok, sure) - NO outfit-related statements
@@ -475,7 +480,7 @@ Available intents:
 - scent_question: User asks about fragrance, cologne, perfume, deodorant (e.g., "what cologne for a date?", "any fragrance suggestions?", "what perfume goes with this vibe?")
 - grooming_question: User asks about grooming, hair styling, or small detail finishing touches (e.g., "should I do something with my hair?", "any grooming tips?", "should I roll my sleeves?", "tuck or untuck?")
 - venue_dress_code: User mentions a SPECIFIC venue, club, restaurant, or event and asks about dress code (e.g., "what should I wear to Carbone", "dress code at Zuma Miami", "is Delilah's strict about dress code"). Extract venue_name param. DO NOT use for generic occasions (work, date, brunch) or activities (gym, volleyball, hiking) — those are handled from general knowledge.
-- shop_for_item: User wants to FIND or BUY a specific product to add to their wardrobe (e.g., "find me a navy field jacket", "where can I get good chelsea boots under $300", "recommend me a crewneck", "I need new jeans", "look for a waxed cotton jacket"). Extract the `item` param (the garment phrase, e.g. "navy field jacket", "chelsea boots"). DO NOT use for: styling ADVICE with no product ("what colors go with navy?" → fashion_question); matching something they ALREADY have ("what goes with my black jeans?" → find_complementary).
+- shop_for_item: User uses EXPLICIT SEARCH language to find or buy a product (e.g., "find me a navy field jacket", "can you look for a lightweight jacket", "pull up some chelsea boots", "search for a waxed cotton jacket", "show me options for boots", "where can I get good chelsea boots under $300", "I'm looking for a good overshirt"). Extract the `item` param (the garment phrase, e.g. "navy field jacket", "chelsea boots"). DO NOT use for: styling ADVICE with no product ("what colors go with navy?" → fashion_question); matching something they ALREADY have ("what goes with my black jeans?" → find_complementary); DESIRE or INTEREST without an explicit search verb ("I kinda want some different pants", "I've been thinking I need better boots", "I need a good overshirt", "recommend me a crewneck", "suggest a jacket") → suggest_improvements (diagnose the gap and offer to search, don't auto-search).
 - unclear: Cannot determine what user wants - LAST RESORT only
 
 NOT venue_dress_code (a generic occasion or activity is not a NAMED venue — route these to fashion_question):
