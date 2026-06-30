@@ -136,9 +136,8 @@ def _summary(weeks: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-async def run_sim(
+async def init_sim(
     profile: dict[str, Any],
-    script: list[Week] | None = None,
     *,
     looks: list[Any] | None = None,
     looks_count: int = 2,
@@ -155,11 +154,11 @@ async def run_sim(
     grade_completer: Any = None,
     judge_fn: Any = None,
 ) -> dict[str, Any]:
-    """Drive a Mart through `script` (default DEFAULT_SCRIPT), one DROP per week, and return
-    the per-week deltas + metrics + a convergence summary. Pure of IO — the JSONL log is
-    written by `write_sim_log` on the returned `records`. Fully offline when the seams are
-    injected; otherwise the Mart's real seams fire (cost)."""
-    script = script if script is not None else DEFAULT_SCRIPT
+    """Build the Mart + the initial drop (week 0) and return a SESSION-STATE dict that
+    `step_week` advances ONE week at a time. The split (init / step / result) lets the MCP
+    tool run one week per call — each call finishes well under the MCP timeout while the
+    recorded fixture accumulates — instead of one long multi-week call that blows the
+    4-minute ceiling (CD #214). `run_sim` is the whole-script convenience over the same parts."""
     mart = Mart(
         profile,
         looks=looks,
@@ -177,52 +176,77 @@ async def run_sim(
         grade_completer=grade_completer,
         judge_fn=judge_fn,
     )
-
+    v0 = await mart.ensure_feed()  # week 0 — the initial drop
     shown: set[tuple[str, str]] = set()
-    v_prev = await mart.ensure_feed()  # week 0 — the initial drop
     if no_repeat:
-        shown |= _shown_ids(v_prev)
-
-    records: list[dict[str, Any]] = [
-        {
-            "week": 0,
-            "label": "v0",
-            "actions": [],
-            "metrics": {"feed_coherence": _feed_coherence(v_prev)},
-            "state": mart.state_view(),
-            "feed_size": (v_prev or {}).get("size"),
-        }
-    ]
-    weeks: list[dict[str, Any]] = []
-
-    for w, actions in enumerate(script, start=1):
-        ledger_before = _ledger_terms(mart)
-        for action in actions:
-            await _apply_action(mart, action, mart.feed)
-        drop = await mart.commit_drop(exclude=shown if no_repeat else None)
-        v_now = mart.feed
-        if no_repeat:
-            shown |= _shown_ids(v_now)
-        metrics = _week_metrics(drop["delta"], ledger_before, _ledger_terms(mart), v_now)
-        rec = {
-            "week": w,
-            "actions": actions,
-            "delta": drop["delta"],
-            "metrics": metrics,
-            "state": mart.state_view(),
-            "feed_size": (v_now or {}).get("size"),
-        }
-        records.append(rec)
-        weeks.append(rec)
-
+        shown |= _shown_ids(v0)
     return {
-        "weeks": weeks,
-        "summary": _summary(weeks),
-        "records": records,
+        "mart": mart,
+        "no_repeat": no_repeat,
+        "shown": shown,
+        "weeks": [],
+        "records": [
+            {
+                "week": 0,
+                "label": "v0",
+                "actions": [],
+                "metrics": {"feed_coherence": _feed_coherence(v0)},
+                "state": mart.state_view(),
+                "feed_size": (v0 or {}).get("size"),
+            }
+        ],
+    }
+
+
+async def step_week(state: dict[str, Any], week_no: int, actions: list[dict[str, Any]]) -> dict[str, Any]:
+    """Advance the sim ONE week: ACCUMULATE the week's interactions, fire the weekly DROP
+    (no-repeat-aware), record the delta + metrics. Mutates `state` in place; returns the
+    week record. One `step_week` == one MCP-tool-call's worth of work for a live run."""
+    mart: Mart = state["mart"]
+    ledger_before = _ledger_terms(mart)
+    for action in actions:
+        await _apply_action(mart, action, mart.feed)
+    drop = await mart.commit_drop(exclude=state["shown"] if state["no_repeat"] else None)
+    if state["no_repeat"]:
+        state["shown"] |= _shown_ids(mart.feed)
+    metrics = _week_metrics(drop["delta"], ledger_before, _ledger_terms(mart), mart.feed)
+    rec = {
+        "week": week_no,
+        "actions": actions,
+        "delta": drop["delta"],
+        "metrics": metrics,
+        "state": mart.state_view(),
+        "feed_size": (mart.feed or {}).get("size"),
+    }
+    state["records"].append(rec)
+    state["weeks"].append(rec)
+    return rec
+
+
+def sim_result(state: dict[str, Any]) -> dict[str, Any]:
+    """Assemble the run result from a (possibly PARTIAL) session state — so a stepped run
+    can report progress after each week, not only at the end."""
+    mart: Mart = state["mart"]
+    return {
+        "weeks": state["weeks"],
+        "summary": _summary(state["weeks"]),
+        "records": state["records"],
         "final_state": mart.state_view(),
         "saved": list(mart.saved_collection),
-        "shown_total": len(shown),
+        "shown_total": len(state["shown"]),
     }
+
+
+async def run_sim(profile: dict[str, Any], script: list[Week] | None = None, **kw: Any) -> dict[str, Any]:
+    """Whole-script convenience: init + step every week + result, in one call. The per-week
+    parts (init_sim / step_week / sim_result) exist so the MCP tool can chunk a LIVE run
+    under the MCP timeout; this runs the lot at once (fine for offline/replay). The JSONL log
+    is written by `write_sim_log` on the returned `records`."""
+    script = script if script is not None else DEFAULT_SCRIPT
+    state = await init_sim(profile, **kw)
+    for w, actions in enumerate(script, start=1):
+        await step_week(state, w, actions)
+    return sim_result(state)
 
 
 def write_sim_log(records: list[dict[str, Any]], path: str | Path) -> str:
