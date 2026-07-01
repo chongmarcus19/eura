@@ -63,6 +63,12 @@ class SessionState:
     the empty determination site (sync handler + async _narrate_pending_shop). The coaching
     context surfaces it so the narration prompt can address an empty result. Session-only."""
 
+    shop_product_count: int = 3
+    """How many products the most recent shop turn intends to narrate (board commerce P4).
+    Default 3 (Eura's curated 2-3 range); set to an explicit user-requested count (1-5) when
+    the user asks for a specific number ("find me 5 options"). >5 requests stay at 3 (Eura
+    pushes back rather than dumping a list). Surfaced in the coaching context. Session-only."""
+
     # ============================================
     # CONVERSATION MEMORY
     # ============================================
@@ -403,6 +409,8 @@ class SessionState:
         self.shop_budget_max = None
         # Clear the empty-search flag (board commerce P2/P3) so a fresh session starts clean
         self.shop_search_empty = False
+        # Reset the shop narration count (board commerce P4) to the curated default
+        self.shop_product_count = 3
 
     def is_duplicate_request(self, user_input: str, window_seconds: int = 5) -> bool:
         """

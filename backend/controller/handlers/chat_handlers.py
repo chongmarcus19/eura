@@ -169,6 +169,88 @@ def _clean_shop_query(text: str) -> str:
     return candidate or stripped
 
 
+# Spelled cardinals we honor as a product count (one..ten). Articles "a"/"an" are NOT here —
+# "find me a jacket" is one garment, not a request for one option (board commerce P4 review #2).
+_SHOP_COUNT_WORDS = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+}
+_COUNT_TOKEN = r"(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)"
+# A count must sit next to a count cue so prices/sizes can't be misread as counts (the budget
+# tokens are stripped first regardless). Two shapes: a VERB lead-in ("find me 5", "pull 10",
+# "show me three") or a count NOUN trailing the number ("5 options", "three pieces").
+_SHOP_COUNT_VERB = re.compile(
+    r"\b(?:find|show|give|get|send|pull|grab|pick)\s+(?:me\s+)?" + _COUNT_TOKEN + r"\b",
+    re.IGNORECASE,
+)
+_SHOP_COUNT_NOUN = re.compile(
+    _COUNT_TOKEN + r"\s+(?:\w+\s+){0,2}?(?:options?|pieces?|items?|things?|pairs?|picks?|choices?|results?|looks?)\b",
+    re.IGNORECASE,
+)
+# A BARE verb-lead number ("find me 5") with no count-noun is only a count when it's a plausible
+# one. A large bare number is almost always a model/size/year ("find me 501 jeans" -> Levi's 501,
+# not 501 options), so above this ceiling we ignore it rather than fire a false pushback.
+_SHOP_BARE_COUNT_MAX = 12
+
+
+def _parse_shop_count(text: str) -> tuple[int | None, bool]:
+    """Extract an explicit user-requested product count (board commerce P4).
+
+    Returns (requested_count, over_cap):
+      - (n, False)    user asked for n in 1..5  -> narrate exactly n
+      - (None, True)  user asked for >5         -> Eura pushes back, narrates her default 2-3
+      - (None, False) no explicit honored count -> keep the default 2-3 narration
+
+    Bare articles ("a"/"an") are never a count: "find me a jacket" -> (None, False). Budget /
+    price numbers are stripped first so "boots under $300" / "150 max" never read as a count.
+    The fixed phrases "a couple" -> 2 and "a few"/"several" -> 3 are honored.
+    """
+    t = (text or "").lower()
+    # Strip budget/price tokens up front so a price digit can't be parsed as a count.
+    for rx in (_SHOP_BUDGET, _SHOP_BUDGET_RANGE, _SHOP_BUDGET_POST_CUE, _SHOP_PRICE_PLAIN):
+        t = rx.sub(" ", t)
+
+    n: int | None = None
+    # Fixed quantity phrases (the only place a bare article participates), guarded against
+    # "a couple hundred"-style price phrasing.
+    money_tail = r"(?!\s+(?:hundred|thousand|grand|bucks?|dollars?|k\b))"
+    if re.search(r"\ba couple\b" + money_tail, t):
+        n = 2
+    elif re.search(r"\b(?:a few|several)\b" + money_tail, t):
+        n = 3
+    else:
+
+        def _tok_val(tok: str) -> int | None:
+            return int(tok) if tok.isdigit() else _SHOP_COUNT_WORDS.get(tok)
+
+        # A count next to a count-noun ("50 options") is unambiguous at any magnitude. A bare
+        # verb lead-in ("find me 5") is only honored when it's a plausible count — this is what
+        # keeps "find me 501 jeans" (a model number) from reading as 501 options.
+        m = _SHOP_COUNT_NOUN.search(t)
+        if m:
+            n = _tok_val(m.group(1))
+        else:
+            m = _SHOP_COUNT_VERB.search(t)
+            if m:
+                v = _tok_val(m.group(1))
+                if v is not None and v <= _SHOP_BARE_COUNT_MAX:
+                    n = v
+
+    if n is None or n < 1:
+        return (None, False)
+    if n > 5:
+        return (None, True)  # over_cap: pushback framing, then curate the default 2-3
+    return (n, False)
+
+
 class ChatHandlersMixin:
     """Mixin providing chat/question handler methods for MiraController."""
 
@@ -1019,6 +1101,15 @@ Hard-to-pair items: {orphan_desc}.
         # (sync `not products` branch) and in the async path (_narrate_pending_shop).
         self.state.shop_search_empty = False
 
+        # Requested product count (board commerce P4) — parse from the ORIGINAL utterance so the
+        # async path (which narrates on a LATER turn) still honors the count stated now:
+        #   (n, False)    -> narrate exactly n (1-5)
+        #   (None, True)  -> user asked for >5: Eura pushes back, then narrates her default 2-3
+        #   (None, False) -> no explicit count: keep the default 2-3 narration
+        # Stash on state for the coaching context; thread into the sync/async narration below.
+        requested_count, shop_over_cap = _parse_shop_count(user_input)
+        self.state.shop_product_count = requested_count or 3
+
         # Query: prefer a classifier-extracted item, else the utterance — but clean
         # BOTH (the gpt-4o-mini `item` is often the whole elaboration, not the phrase).
         raw_query = str((params or {}).get("item") or (params or {}).get("query") or "").strip()
@@ -1065,7 +1156,14 @@ Hard-to-pair items: {orphan_desc}.
             # Phase 1 (board #20): fire the search in the background and return a fast
             # canned bridge immediately. Products narrate on a later, narration-compatible
             # turn via MiraController._narrate_pending_shop (or the eura_mcp option-a await).
-            self._fire_shop_search(query, budget_max, taste_identity, dislikes)
+            self._fire_shop_search(
+                query,
+                budget_max,
+                taste_identity,
+                dislikes,
+                narrate_count=requested_count,
+                over_cap=shop_over_cap,
+            )
             idx = len(getattr(self.state, "conversation_history", []) or []) % len(_SHOP_BRIDGE_LINES)
             return {"response": _SHOP_BRIDGE_LINES[idx], "data": {"shop_pending": True, "query": query}}
 
@@ -1110,18 +1208,33 @@ Hard-to-pair items: {orphan_desc}.
                 "data": None,
             }
 
-        return await self._narrate_shop_products(query, budget_max, products, user_input)
+        return await self._narrate_shop_products(
+            query, budget_max, products, user_input, count=requested_count, over_cap=shop_over_cap
+        )
 
     async def _narrate_shop_products(
-        self, query: str, budget_max: float | None, products: list, user_input: str
+        self,
+        query: str,
+        budget_max: float | None,
+        products: list,
+        user_input: str,
+        count: int | None = None,
+        over_cap: bool = False,
     ) -> dict:
-        """Narrate 2-3 found products in Eura's voice. Shared by the synchronous shop
-        path and the async Phase-2 narration (board #20)."""
+        """Narrate found products in Eura's voice. Shared by the synchronous shop path, the
+        async Phase-2 narration (board #20), and the harness.
+
+        `count` (board commerce P4): an explicit user-requested number (1-5) -> narrate exactly
+        that many; None -> the default 2-3. `over_cap`: the user asked for more than 5, so push
+        back in-character and still narrate the curated default 2-3 (never a long dump)."""
         from controller.eura_persona import get_system_prompt
 
-        # Compact summary for narration — brand + short title + price, no URLs.
+        # Compact summary for narration — brand + short title + price, no URLs. Surface at least
+        # the default 4, or up to the requested count when it's higher, so the model has the
+        # picks it needs to name. (over_cap narrates the default, so it keeps the default 4.)
+        summary_n = max(4, count or 0)
         lines = []
-        for p in products[:4]:
+        for p in products[:summary_n]:
             title = (p.get("title") or "").strip()
             price = p.get("price") or ""
             lines.append(f"- {p.get('brand') or '?'}: {title[:60]}" + (f" ({price})" if price else ""))
@@ -1135,21 +1248,53 @@ Hard-to-pair items: {orphan_desc}.
             coaching_context=coaching_ctx,
         )
         budget_note = f" They capped budget at ${budget_max:g}." if budget_max else ""
+        # Count instruction (board commerce P4). over_cap: the user asked for more than you'd
+        # ever dump, so push back and curate the default. Explicit 1-5: honor it exactly.
+        # Otherwise: the natural default 2-3. A larger honored count needs more room to speak.
+        if over_cap:
+            count_instruction = (
+                "The user asked for a lot of options. Push back in your voice — you curate, you "
+                "don't dump a list — then recommend 2-3 of your best picks here. Name the brand "
+                "and why each fits their taste, note price only if it matters, end with ONE short "
+                "question. A few sentences. Do NOT claim the user owns anything. Be specific."
+            )
+            max_tokens = 180
+        elif count and count >= 4:
+            count_instruction = (
+                f"Recommend exactly {count} of these in your own voice — for each, name the brand "
+                "and why it fits their taste, note price only if it matters. End with ONE short "
+                "question (which direction, or want to see more). Do NOT claim the user owns "
+                "anything. Be specific and keep each pick to one tight line."
+            )
+            max_tokens = 320
+        elif count:
+            count_instruction = (
+                f"Recommend exactly {count} of these in your own voice — name the brand and why "
+                "it fits their taste, note price only if it matters, and end with ONE short "
+                "question (which direction, or want to see more). Do NOT list all of them. Do NOT "
+                "claim the user owns anything. Be specific."
+            )
+            max_tokens = 180
+        else:
+            count_instruction = (
+                "Recommend 2-3 of these in your own voice — name the brand and why it fits "
+                "their taste, note price only if it matters, and end with ONE short question "
+                "(which direction, or want to see more). 2-3 sentences. Do NOT list all of "
+                "them. Do NOT claim the user owns anything. Be specific."
+            )
+            max_tokens = 180
         user_msg = (
             f'The user asked you to find: "{query}".{budget_note}\n'
             "You ran a live product search and these came back (brand: item (price)):\n"
             f"{picks_summary}\n\n"
             f'User\'s exact phrasing: "{user_input[:400]}"\n\n'
-            "Recommend 2-3 of these in your own voice — name the brand and why it fits "
-            "their taste, note price only if it matters, and end with ONE short question "
-            "(which direction, or want to see more). 2-3 sentences. Do NOT list all of "
-            "them. Do NOT claim the user owns anything. Be specific."
+            f"{count_instruction}"
         )
 
         try:
             result = await self.persona_llm.analyze_with_text_async(
                 prompt=user_msg,
-                max_tokens=180,
+                max_tokens=max_tokens,
                 temperature=0.7,
                 system_message=system_msg,
             )
