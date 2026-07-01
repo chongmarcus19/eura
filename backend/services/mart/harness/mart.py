@@ -362,22 +362,36 @@ class Mart:
         soft "less X" lean until seen PROMOTE_THRESHOLD times, then a hard rejection; a
         hard rejection (explicit/typed-specific negative) is immediate; implicit interest
         nudges only once it reaches INTEREST_THRESHOLD. `need_generator` is never touched."""
+        from services.mart.harness.brand_gate import _parse_taste
+        from services.mart.harness.looks_resolver import is_color_term
+
         prof = dict(self.profile)
         prefs = list(prof.get("preferences", []) or [])
         rej = list(prof.get("rejections", []) or [])
+        color_prefs: list[str] = []
+
+        # CD #223/#225 Part C: route a COLOR signal ('earth tones') to the color channel, not
+        # the style-preference bucket where it dilutes the style lane (#173 orthogonal axes).
+        # Style takes precedence — a term that resolves to a style tag is the lane, never a color.
+        def _toward(term: str) -> None:
+            (color_prefs if (not _parse_taste(str(term)) and is_color_term(term)) else prefs).append(term)
 
         for term in self.toward:
-            prefs.append(term)
+            _toward(term)
         for term, weight in self.away.items():
             rej.append(term) if weight >= PROMOTE_THRESHOLD else prefs.append(f"less {term}")
         for term in self.hard_rejections:
             rej.append(term)
         for term, count in self.interest.items():
             if count >= INTEREST_THRESHOLD:
-                prefs.append(term)
+                _toward(term)
 
         prof["preferences"] = _dedup(prefs)
         prof["rejections"] = _dedup(rej)
+        if color_prefs:  # surface via the existing _color_guidance soft color line, not the lane
+            palette = dict(prof.get("color_palette") or {})
+            palette["best_colors"] = _dedup(list(palette.get("best_colors") or []) + color_prefs)
+            prof["color_palette"] = palette
         # CD #207 P0-C: structured signals for the SEARCH-side taste rerank (distinct from
         # the prompt projection above). `away` always DEMOTES (a dial-down, even once
         # promoted in the prompt — never a hard block here); only explicit rejections DROP;

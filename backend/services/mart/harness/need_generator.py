@@ -107,6 +107,53 @@ def _owned_brands_from_owns(owns: list[str], graph: Any) -> list[str]:
     return found
 
 
+# L1/L2 narrowing (board #224, CD #223/#225). Once the user has SHAPED a direction, the feed
+# should DEEPEN that lane instead of re-rolling a fresh diverse set each cycle (the thrash the
+# #2 taste-alignment metric quantified: lane collapses + the away leaks back by wk4).
+_NARROW_AT = 2  # >=2 style-resolving signals (toward+away) -> narrow; >=3 -> full
+_FULL_AT = 3
+_EXPLORATORY_MIX = "and you MUST include a MIX, not only gaps:"
+
+
+def _style_directions(mart_signals: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Style-RESOLVING toward / away terms (the lane signal); color + incidental-brand terms
+    don't count (#173 / CD #223). Same `_parse_taste` basis as the taste-alignment metric, so
+    the gauge and the generator agree on what 'a style signal' is."""
+    from services.mart.harness.brand_gate import _parse_taste
+
+    toward = [t for t in (mart_signals.get("toward") or []) if _parse_taste(str(t))]
+    away = [t for t in (mart_signals.get("away") or []) if _parse_taste(str(t))]
+    return toward, away
+
+
+def _focus_directive(profile: dict[str, Any]) -> tuple[str, str]:
+    """Returns (focus_line, mix_lead). Once >=2 style-resolving signals are established, DEEPEN
+    the lane + HOLD the away every cycle (CD #225: re-state the away so it can't get buried as
+    the ledger grows). With no `mart_signals` / <2 signals -> ('', the original mix line) so a
+    cold / persona / eval profile's prompt is BYTE-IDENTICAL — the frozen A/B baseline and every
+    non-Mart caller are untouched."""
+    toward, away = _style_directions(profile.get("mart_signals") or {})
+    if len(toward) + len(away) < _NARROW_AT:
+        return "", _EXPLORATORY_MIX
+    lane = ", ".join(toward) if toward else "his established direction"
+    intensity = "tightly" if len(toward) + len(away) >= _FULL_AT else "noticeably"
+    focus = (
+        f"- FEED FOCUS (he has SHAPED this feed — lean IN, don't reset to a survey): he keeps "
+        f"pulling toward {lane}. {intensity.capitalize()} DEEPEN that lane — propose variations "
+        f"and completions that live INSIDE {lane}, not a fresh diverse spread.\n"
+    )
+    if away:
+        focus += (
+            f"- KEEP DIALING DOWN (he asked for LESS of these — steer away EVERY refresh, never let "
+            f"them creep back as the feed evolves): {', '.join(away)}.\n"
+        )
+    mix = (
+        f"and because he's shaped a clear direction, weight toward AFFINITY + ENHANCEMENT inside "
+        f"{lane} ('more like this'); include a gap ONLY for an obvious missing essential:"
+    )
+    return focus, mix
+
+
 def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_rules: bool = False) -> str:
     """Pure + deterministic given (profile, n, knowledge_rules) — so it doubles as a
     cache key. When knowledge_rules is on, the current fit guidance (board #88 (a)) is
@@ -121,6 +168,7 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
     prefs_str = "; ".join(prefs) if prefs else "none stated"
     avoid_str = "; ".join(rejections) if rejections else "none stated"
     color_line = _color_guidance(profile.get("color_palette"))
+    focus_line, mix_lead = _focus_directive(profile)  # L1/L2: '' + original mix when not narrowing
     fit_line = ""
     if knowledge_rules:
         from services.mart.harness.mart_rules import fit_guidance
@@ -138,10 +186,10 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
         f"- Stated preferences: {prefs_str}\n"
         f"- AVOID (his dislikes — never surface these or anything close): {avoid_str}\n"
         f"- Already owns: {owns_str}\n"
+        f"{focus_line}"
         f"{color_line}"
         f"{fit_line}\n"
-        f"Propose {n} items for his feed. Each item has an ORIGIN — and you MUST include a MIX, "
-        f"not only gaps:\n"
+        f"Propose {n} items for his feed. Each item has an ORIGIN — {mix_lead}\n"
         f"- gap: a missing ESSENTIAL he should own. Be CONSERVATIVE — only an obvious hole, never "
         f"invented from silence (not-mentioned != missing).\n"
         f"- affinity: 'this is so you' — aligned to his aesthetic, fills no gap, the piece he didn't "
