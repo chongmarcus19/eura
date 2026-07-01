@@ -1125,6 +1125,28 @@ async def mart_surface(
 # In-process recorded fixture (CD #212 cost model): a live run records distinct
 # search/need/feedback calls here; a replay run (live=False) serves them offline for free.
 _SIM_FIXTURE: dict[str, dict] = {"search": {}, "need": {}, "feedback": {}}
+# Persist the recorded fixture to disk so a live-recorded run survives a server RESTART — the
+# free replay + N-run averaging then stay free across sessions, not just within one process.
+_SIM_FIXTURE_PATH = _BACKEND.parent / "evals" / "sim_fixtures" / "sim_fixture.json"
+
+
+def _persist_sim_fixture() -> None:
+    from services.mart.harness import frozen
+
+    if _SIM_FIXTURE["search"]:
+        frozen.save_fixture(_SIM_FIXTURE, _SIM_FIXTURE_PATH)
+
+
+def _load_sim_fixture() -> None:
+    """Hydrate the in-process fixture from disk when it's empty (fresh process) — so a replay
+    after a restart doesn't force a re-record."""
+    from services.mart.harness import frozen
+
+    if not _SIM_FIXTURE["search"] and _SIM_FIXTURE_PATH.exists():
+        loaded = frozen.load_fixture(_SIM_FIXTURE_PATH)
+        for k in ("search", "need", "feedback"):
+            _SIM_FIXTURE[k] = loaded.get(k, {}) or {}
+
 
 # In-process sim SESSIONS (CD #214): a live multi-week run is CHUNKED across calls — one
 # week per call stays under the MCP's ~4-minute tool-call ceiling, where the old one-shot
@@ -1190,6 +1212,8 @@ async def mart_sim(
     weeks_per_call: int = 0,
     sim_id: str = "default",
     reset: bool = False,
+    script_id: str = "",
+    average_last: int = 0,
 ) -> Any:
     """Run the MART DELTA SIMULATOR — feed evolution over weeks (board #151). Drives ONE
     Mart through a scripted week-by-week interaction sequence (default a taste-pivot script)
@@ -1212,8 +1236,14 @@ async def mart_sim(
     COST (CD #212): `live=False` (default) REPLAYS a previously-recorded fixture offline —
     ~0 SerpAPI/LLM (and fast, so a full replay runs in ONE call). `live=True` runs the real
     engine and RECORDS the fixture (search + need + feedback cached so repeats are free).
-    Record once live (chunked), then replay/sweep offline for free. Returns a TEXT digest (no
-    images) so it stays cheap in CD's context; the human browser timeline is a follow-up."""
+    Record once live (chunked), then replay/sweep offline for free. The recorded fixture now
+    PERSISTS to disk, so replay stays free even after a server restart. Returns a TEXT digest (no
+    images) so it stays cheap in CD's context; the human browser timeline is a follow-up.
+
+    `script_id="8week"` runs the longer convergence script (pivot wk1-2, steady wk3-4, pure drops
+    wk5-8 — does the tail settle?); omit for the 4-week default; `script=` still overrides both.
+    `average_last=N` averages the last N JSONL logs for this persona into mean+spread per week —
+    the DURABLE read that smooths single-run SerpAPI variance (use N independent LIVE runs)."""
     with contextlib.redirect_stdout(sys.stderr):
         import datetime
         import hashlib
@@ -1223,7 +1253,7 @@ async def mart_sim(
         from services.mart.harness.engine import default_search_fn
         from services.mart.harness.looks import get_look_set
         from services.mart.harness.mart import _default_completer as _fb_default
-        from services.mart.harness.mart_sim import DEFAULT_SCRIPT, init_sim, sim_result, step_week, write_sim_log
+        from services.mart.harness.mart_sim import SCRIPTS, average_logs, init_sim, sim_result, step_week, write_sim_log
         from services.mart.harness.need_generator import _default_completer as _need_default
         from services.mart.harness.personas import get_persona, list_personas
 
@@ -1240,6 +1270,15 @@ async def mart_sim(
         else:
             return {"personas": list_personas(), "hint": "pass persona_id (or profile); omit script for the default"}
 
+        # N-run averaging (durable convergence read): average the last N JSONL logs for this
+        # persona -> mean + spread per week, smoothing the SerpAPI week-level variance a single
+        # run wobbles with. Independent LIVE runs only (replay is deterministic — see average_logs).
+        if average_last and average_last > 0:
+            logs = sorted((_BACKEND.parent / "evals").glob(f"mart_sim_{who_name}_*.jsonl"))[-average_last:]
+            if not logs:
+                return {"note": f"no sim logs for {who_name!r} to average — run live sims first (they each log)."}
+            return {"averaged_over": [p.name for p in logs], **average_logs(logs)}
+
         who_key = (
             who_name
             if not profile
@@ -1255,7 +1294,8 @@ async def mart_sim(
                 search_fn = frozen.recording_search(default_search_fn(), _SIM_FIXTURE["search"])
                 need_completer = frozen.recording_judge(_need_default, _SIM_FIXTURE["need"])
                 feedback_completer = frozen.recording_judge(_fb_default, _SIM_FIXTURE["feedback"])
-            else:  # offline replay from the recorded fixture
+            else:  # offline replay from the recorded fixture (hydrate from disk if this is a fresh process)
+                _load_sim_fixture()
                 if not _SIM_FIXTURE["search"]:
                     return {
                         "note": "no recorded fixture yet — run mart_sim(..., live=True) (chunked, call until "
@@ -1278,7 +1318,8 @@ async def mart_sim(
                 need_completer=need_completer,
                 feedback_completer=feedback_completer,
             )
-            sess = {"state": state, "script": script if script is not None else DEFAULT_SCRIPT, "idx": 0, "live": live}
+            chosen = script if script is not None else SCRIPTS.get(script_id or "default", SCRIPTS["default"])
+            sess = {"state": state, "script": chosen, "idx": 0, "live": live}
             _SIM_SESSIONS[key] = sess
 
         # advance the next chunk of weeks (default: 1 live / all-remaining on replay)
@@ -1308,6 +1349,8 @@ async def mart_sim(
             )
             digest["final_state"] = res["final_state"]
             digest["saved_count"] = len(res["saved"])
+            if sess["live"]:
+                _persist_sim_fixture()  # keep the recorded fixture across restarts (free replay/averaging)
             _SIM_SESSIONS.pop(key, None)  # run complete — next call starts fresh
         else:
             digest["next"] = (

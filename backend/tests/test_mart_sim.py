@@ -15,7 +15,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from services.mart.harness.mart_sim import DEFAULT_SCRIPT, init_sim, run_sim, sim_result, step_week, write_sim_log
+from services.mart.harness.mart_sim import (
+    DEFAULT_SCRIPT,
+    SCRIPTS,
+    average_logs,
+    init_sim,
+    run_sim,
+    sim_result,
+    step_week,
+    write_sim_log,
+)
 
 
 def _const(content: str):
@@ -244,3 +253,58 @@ def test_sim_digest_is_text_only_with_summary():
     d = _sim_digest(res)
     assert d["weeks"] and "converged=" in d["summary"]
     assert "wk1" in d["weeks"][0]
+
+
+# --- durable test rig: 8-week script + N-run averaging + fixture persistence ---
+
+
+def test_8week_script_runs_offline():
+    res = _run(SCRIPTS["8week"], feedback_completer=_const(json.dumps({"toward": ["old-money"]})))
+    assert len(res["weeks"]) == 8  # pivot wk1-2, steady wk3-4, pure drops wk5-8
+    assert SCRIPTS["default"] is DEFAULT_SCRIPT
+
+
+def _write_log(path, per_week):
+    # minimal sim-log shape: week 0 (no metrics) then one line/week with a metrics dict
+    recs = [{"week": 0, "metrics": {}}]
+    recs += [{"week": i + 1, "metrics": m} for i, m in enumerate(per_week)]
+    return write_sim_log(recs, path)
+
+
+def test_average_logs_means_and_spread(tmp_path):
+    a = _write_log(tmp_path / "a.jsonl", [{"lane_alignment": 0.4, "away_leak": 0.6, "change_rate": 2.0}])
+    b = _write_log(tmp_path / "b.jsonl", [{"lane_alignment": 0.8, "away_leak": 0.2, "change_rate": 1.0}])
+    out = average_logs([a, b])
+    assert out["runs"] == 2
+    wk1 = out["weeks"][0]
+    assert wk1["week"] == 1 and wk1["n_runs"] == 2
+    assert wk1["lane_alignment"] == {"mean": 0.6, "min": 0.4, "max": 0.8}
+    assert wk1["away_leak"]["mean"] == 0.4
+
+
+def test_average_logs_aligns_uneven_runs_and_surfaces_n_runs(tmp_path):
+    # a 2-week run + a 1-week run -> week 2 has n_runs=1 (short run contributes fewer weeks, not dropped)
+    a = _write_log(tmp_path / "a.jsonl", [{"lane_alignment": 0.5}, {"lane_alignment": 0.7}])
+    b = _write_log(tmp_path / "b.jsonl", [{"lane_alignment": 0.3}])
+    out = average_logs([a, b])
+    assert out["weeks"][0]["n_runs"] == 2 and out["weeks"][0]["lane_alignment"]["mean"] == 0.4
+    assert out["weeks"][1]["n_runs"] == 1 and out["weeks"][1]["lane_alignment"]["mean"] == 0.7
+
+
+def test_average_logs_empty_is_zero_runs():
+    assert average_logs([])["runs"] == 0
+
+
+def test_sim_fixture_persist_round_trip(tmp_path, monkeypatch):
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_SIM_FIXTURE_PATH", tmp_path / "fx.json")
+    monkeypatch.setattr(
+        server, "_SIM_FIXTURE", {"search": {"q": [{"title": "x"}]}, "need": {"p": "[]"}, "feedback": {}}
+    )
+    server._persist_sim_fixture()
+    # simulate a fresh process: empty fixture, then hydrate from disk
+    monkeypatch.setattr(server, "_SIM_FIXTURE", {"search": {}, "need": {}, "feedback": {}})
+    server._load_sim_fixture()
+    assert server._SIM_FIXTURE["search"] == {"q": [{"title": "x"}]}
+    assert server._SIM_FIXTURE["need"] == {"p": "[]"}

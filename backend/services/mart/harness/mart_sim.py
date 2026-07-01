@@ -46,6 +46,24 @@ DEFAULT_SCRIPT: list[Week] = [
     [{"signal": "interest", "card_index": 3}, {"feedback": "more earth tones"}],
 ]
 
+# 8-week convergence script (board #4, un-deferred): PIVOT in wk1-2 (establish the lane +
+# a color direction), light STEADY-STATE shaping wk3-4, then PURE DROPS wk5-8 (no new signal)
+# to see whether the tail SETTLES — the lane holds + the away stays down with no fresh input.
+# 4 weeks can't show settling; this can.
+DEFAULT_SCRIPT_8W: list[Week] = [
+    [{"feedback": "less streetwear, more old-money"}],  # wk1 — establish the lane
+    [{"feedback": "more earth tones"}],  # wk2 — add a color direction (routes to the color axis)
+    [{"signal": "positive", "card_index": 0}],  # wk3 — steady-state: reinforce
+    [{"signal": "interest", "card_index": 1}],  # wk4 — steady-state: nudge
+    [],  # wk5 — pure drops from here: does the feed settle in-lane with no new input?
+    [],  # wk6
+    [],  # wk7
+    [],  # wk8
+]
+
+# Named scripts the MCP tool can select by id (custom scripts still pass `script=` directly).
+SCRIPTS: dict[str, list[Week]] = {"default": DEFAULT_SCRIPT, "8week": DEFAULT_SCRIPT_8W}
+
 
 def _item_id(e: dict[str, Any]) -> tuple[str, str]:
     return ((e.get("title") or "").strip().lower(), (e.get("source") or "").strip().lower())
@@ -416,3 +434,41 @@ def write_sim_log(records: list[dict[str, Any]], path: str | Path) -> str:
         for rec in records:
             f.write(json.dumps(rec) + "\n")
     return str(p)
+
+
+_AVG_METRICS = ("change_rate", "carry_over_pct", "lane_alignment", "away_leak", "tag_coverage", "feed_coherence")
+
+
+def average_logs(paths: list[str | Path]) -> dict[str, Any]:
+    """Average per-week metrics across N sim JSONL logs — the DURABLE convergence read that
+    smooths the SerpAPI week-level variance a single live run has (lane/away wobble +/-0.2-0.5).
+
+    Each log must be an INDEPENDENT LIVE run: replay is deterministic, so averaging replays of
+    one fixture is a no-op (identical runs). Aligns logs by week index and reports mean + spread
+    (min/max) per metric over the runs that reached that week — so a partial/short run just
+    contributes fewer weeks (surfaced as n_runs), never silently dropped."""
+    runs: list[dict[int, dict[str, Any]]] = []
+    for p in paths:
+        weeks: dict[int, dict[str, Any]] = {}
+        for line in Path(p).read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            if rec.get("week", 0) >= 1 and isinstance(rec.get("metrics"), dict):
+                weeks[int(rec["week"])] = rec["metrics"]
+        if weeks:
+            runs.append(weeks)
+    if not runs:
+        return {"runs": 0, "weeks": []}
+    rows: list[dict[str, Any]] = []
+    for wk in sorted({w for r in runs for w in r}):
+        row: dict[str, Any] = {"week": wk, "n_runs": sum(1 for r in runs if wk in r)}
+        for m in _AVG_METRICS:
+            vals = [v for r in runs if wk in r and isinstance((v := r[wk].get(m)), (int, float))]
+            row[m] = (
+                {"mean": round(sum(vals) / len(vals), 4), "min": round(min(vals), 4), "max": round(max(vals), 4)}
+                if vals
+                else None
+            )
+        rows.append(row)
+    return {"runs": len(runs), "weeks": rows}
