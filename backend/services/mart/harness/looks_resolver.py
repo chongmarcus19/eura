@@ -149,6 +149,48 @@ COLOR_FAMILY: dict[str, list[str]] = {
 }
 
 
+# Tone-family PHRASES the concrete-color COLOR_FAMILY doesn't carry. A color/tone signal is
+# an ORTHOGONAL axis to a style lane (#173) — this small set complements COLOR_FAMILY, it is
+# NOT a parallel color word-list (CD #225: reuse COLOR_FAMILY, don't duplicate it).
+_TONE_FAMILIES: frozenset[str] = frozenset(
+    {
+        "earth tones",
+        "earth tone",
+        "earthy",
+        "earthy tones",
+        "jewel tones",
+        "jewel tone",
+        "pastels",
+        "pastel",
+        "neutrals",
+        "neutral",
+        "muted",
+        "muted tones",
+        "muted neutrals",
+        "warm tones",
+        "cool tones",
+        "monochrome",
+        "tonal",
+    }
+)
+# All concrete color words, flattened from the #173 COLOR_FAMILY (keys + family members).
+_COLOR_WORDS: frozenset[str] = frozenset({w for fam in COLOR_FAMILY.values() for w in fam} | set(COLOR_FAMILY))
+
+
+def is_color_term(term: str) -> bool:
+    """True when a free-text taste term is a COLOR / tone signal — an axis ORTHOGONAL to the
+    style lane (#173), so the Mart routes it to the color channel (`color_palette`) instead of
+    the style-preference bucket where it would dilute the lane. Reuses the #173 COLOR_FAMILY
+    vocab for concrete colors ('navy', 'olive', 'camel'), plus the tone-family phrases above
+    ('earth tones') that COLOR_FAMILY doesn't cover."""
+    t = (term or "").strip().lower()
+    if not t:
+        return False
+    if t in _TONE_FAMILIES:
+        return True
+    return any(tok in _COLOR_WORDS for tok in re.findall(r"[a-z]+", t))
+
+
 def color_match(product: dict[str, Any], target_color: str | None) -> bool:
     """Does this product read as the target color? Checks the structured `extensions`
     chips (where Google Shopping usually records color) AND the title against the target's
