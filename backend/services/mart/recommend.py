@@ -380,7 +380,25 @@ async def recommend_products(
         products = [p for p in products if not _matches_dislike(getattr(p, "title", "") or "", dislikes)]
     if budget_max:
         products = [p for p in products if _within_budget(p, budget_max)]
-    products = _partition_by_graph(products)
+    # Problem 7: taste-order the surviving products, not just graph-first. The brand gate
+    # only ranks WHICH brands to search; an off-taste in-budget product from an on-graph
+    # brand (a dressy Bonobos trouser for a streetwear "pants" ask) can still lead. Port the
+    # feed's _apply_taste_sourcing with toward=[taste_identity] (the same free-text identity
+    # the brand gate parses via _parse_taste): on-taste graph brands score +1, off-taste 0,
+    # so on-taste sorts above (a soft demotion). toward-only => no away/drop => nothing is
+    # removed, so the return never empties. _apply_taste_sourcing is graph-first as its
+    # primary key, so it SUBSUMES _partition_by_graph (Fix B is preserved). Behind its own
+    # flag, independent of the feed's graph_prefer. The spec is function-local and never
+    # returned, so the mart_signals mutation cannot leak to a caller.
+    import utils.config as _cfg
+
+    if _cfg.EURA_SHOP_TASTE_REORDER and taste_identity:
+        from services.mart.harness.engine import _apply_taste_sourcing, _safe_graph
+
+        spec.user_context["mart_signals"] = {"toward": [taste_identity]}
+        products = _apply_taste_sourcing(products, spec, _safe_graph())
+    else:
+        products = _partition_by_graph(products)
     cards = [_card(p) for p in products[: max(1, top_n)]]
     # Items carry the spec category for the footwear thumbnail heuristic.
     for c in cards:

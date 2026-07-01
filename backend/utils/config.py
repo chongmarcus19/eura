@@ -248,6 +248,21 @@ EURA_SHOP_ASYNC = os.getenv("EURA_SHOP_ASYNC", "on").strip().lower() in (
     "on",
 )
 
+# EURA_SHOP_TASTE_REORDER (board P7): apply the mart feed's taste reorder to the
+# conversational shop path too. Without it, taste only ranks which brands enter the
+# search; an off-taste in-budget product from an on-graph brand (e.g. a dressy Bonobos
+# trouser for a streetwear "pants" ask) can still lead. ON => recommend.py runs
+# _apply_taste_sourcing with toward=[taste_identity] post-fetch, so on-taste graph brands
+# sort above off-taste ones (soft demotion, never a drop). Its OWN flag, independent of the
+# feed's graph_prefer, so the frozen gate-vs-raw A/B stays untouched. DEFAULT ON; set to
+# 0/false for an instant revert to the plain graph-first partition.
+EURA_SHOP_TASTE_REORDER = os.getenv("EURA_SHOP_TASTE_REORDER", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 # =============================================================================
 # Mart surface (the feedback-only mart — feed + signal intake; CD #200/#202)
 # =============================================================================
