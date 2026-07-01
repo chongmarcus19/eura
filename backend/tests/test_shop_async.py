@@ -131,7 +131,7 @@ async def test_narrate_renders_products_when_ready(monkeypatch):
     )
     c = _bare_controller()
 
-    async def _narrate_stub(query, budget_max, products, user_input):
+    async def _narrate_stub(query, budget_max, products, user_input, **_kw):
         return {"response": "Uniqlo's the move.", "data": {"products": products, "query": query}}
 
     c._narrate_shop_products = _narrate_stub  # avoid LLM/coaching-context
@@ -144,6 +144,26 @@ async def test_narrate_renders_products_when_ready(monkeypatch):
     assert c._pending_shop is None
 
 
+async def test_count_rides_pending_slot_into_narration(monkeypatch):
+    """Board commerce P4: a count stated on the original shop turn is stashed on the pending
+    slot and threaded into the LATER narration turn (sync parse, async narrate)."""
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([{"brand": "Uniqlo", "title": "Tee"}]))
+    c = _bare_controller()
+    seen = {}
+
+    async def _narrate_stub(query, budget_max, products, user_input, count=None, over_cap=False):
+        seen["count"] = count
+        seen["over_cap"] = over_cap
+        return {"response": "ok", "data": {"products": products, "query": query}}
+
+    c._narrate_shop_products = _narrate_stub
+    c._fire_shop_search("tees", None, "", narrate_count=5, over_cap=False)
+    assert c._pending_shop["narrate_count"] == 5  # stashed at fire time
+    await asyncio.sleep(0.05)
+    await c._narrate_pending_shop("what else", "general_chat")
+    assert seen == {"count": 5, "over_cap": False}  # threaded through to narration
+
+
 async def test_resolve_for_harness_awaits_and_narrates(monkeypatch):
     # Immediate-mode (board #23): await the background search AND narrate, so the harness
     # response is the product narration, not the bridge.
@@ -152,7 +172,7 @@ async def test_resolve_for_harness_awaits_and_narrates(monkeypatch):
     )
     c = _bare_controller()
 
-    async def _narrate_stub(query, budget_max, products, user_input):
+    async def _narrate_stub(query, budget_max, products, user_input, **_kw):
         return {"response": f"{products[0]['brand']} is the move.", "data": {"products": products, "query": query}}
 
     c._narrate_shop_products = _narrate_stub
@@ -182,7 +202,7 @@ async def test_prehook_gate_skips_handler_when_narration_ready(monkeypatch):
     monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([{"brand": "Uniqlo", "title": "Tee"}]))
     c = _bare_controller()
 
-    async def _narrate_stub(query, budget_max, products, user_input):
+    async def _narrate_stub(query, budget_max, products, user_input, **_kw):
         return {"response": "narrated", "data": {"products": products}}
 
     c._narrate_shop_products = _narrate_stub
@@ -225,7 +245,7 @@ async def test_narrate_reads_task_result_if_callback_not_fired_yet():
         "task": task,
     }
 
-    async def _narrate_stub(query, budget_max, products, user_input):
+    async def _narrate_stub(query, budget_max, products, user_input, **_kw):
         return {"response": f"{products[0]['brand']} works.", "data": {"products": products}}
 
     c._narrate_shop_products = _narrate_stub
@@ -243,10 +263,15 @@ def _async_self():
     s.user_id = "u"
     s.modality = "voice"
     s.db = types.SimpleNamespace(get_taste_identity=lambda uid: {"synthesized_anchor": "rugged"})
-    s.state = types.SimpleNamespace(conversation_history=[])
+    # Budget lives on session state (board #8: upstream parses every turn and persists it);
+    # the handler reads state.shop_budget_max, so seed it here as upstream would.
+    s.state = types.SimpleNamespace(conversation_history=[], shop_budget_max=300.0)
     fired = {}
-    # 4th arg (dislikes, board #25 Fix D) is optional/additive — default keeps old callers working.
-    s._fire_shop_search = lambda q, b, t, d=None: fired.update(query=q, budget=b, taste=t, dislikes=d)
+    # dislikes (board #25 Fix D) + narrate_count/over_cap (board commerce P4) are optional/
+    # additive — defaults keep old callers working.
+    s._fire_shop_search = lambda q, b, t, d=None, narrate_count=None, over_cap=False: fired.update(
+        query=q, budget=b, taste=t, dislikes=d, narrate_count=narrate_count, over_cap=over_cap
+    )
     s._fired = fired
     return s
 
@@ -261,7 +286,7 @@ async def test_handler_async_branch_returns_bridge_and_fires(monkeypatch):
     monkeypatch.setattr(rec_mod, "recommend_products", reco)
     s = _async_self()
     out = await ChatHandlersMixin._handle_shop_for_item(
-        s, {"item": "field jacket"}, "find me a field jacket under $300", {}
+        s, {"item": "field jacket"}, "find me 5 field jackets under $300", {}
     )
     assert out["data"] == {"shop_pending": True, "query": "field jacket"}
     assert out["response"]  # a canned bridge line
@@ -270,6 +295,11 @@ async def test_handler_async_branch_returns_bridge_and_fires(monkeypatch):
     assert s._fired["taste"] == "rugged"
     # dislikes threaded to the async path (empty here: fake db has no style-prefs accessor).
     assert s._fired["dislikes"] == []
+    # board commerce P4 — the requested count ("5") rides the fire into the pending slot,
+    # and the count is mirrored on session state for the coaching context.
+    assert s._fired["narrate_count"] == 5
+    assert s._fired["over_cap"] is False
+    assert s.state.shop_product_count == 5
 
 
 # --- shop_search_empty flag (board commerce P2/P3) -----------------------------------
@@ -305,7 +335,7 @@ async def test_flag_resets_at_entry_on_next_turn(monkeypatch):
     monkeypatch.setattr(cfg, "EURA_SHOP_ASYNC", False)
     s = _sync_self()
 
-    async def _narrate_stub(query, budget_max, products, user_input):
+    async def _narrate_stub(query, budget_max, products, user_input, **_kw):
         return {"response": "got some.", "data": {"products": products, "query": query}}
 
     s._narrate_shop_products = _narrate_stub

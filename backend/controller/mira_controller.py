@@ -1389,14 +1389,24 @@ class MiraController(
     )
 
     def _fire_shop_search(
-        self, query: str, budget_max: float | None, taste_identity: str, dislikes: list[str] | None = None
+        self,
+        query: str,
+        budget_max: float | None,
+        taste_identity: str,
+        dislikes: list[str] | None = None,
+        narrate_count: int | None = None,
+        over_cap: bool = False,
     ) -> None:
         """Fire a background product search and store it on self._pending_shop so a later
         turn can narrate the results without the voice turn blocking on SerpAPI. Latest
         request wins: a prior in-flight search is cancelled and replaced.
 
         `dislikes` (board #25 Fix D) is the user's stated avoid-list, negative-matched in
-        recommend_products. Optional/additive — existing callers default to None (no-op)."""
+        recommend_products. Optional/additive — existing callers default to None (no-op).
+
+        `narrate_count`/`over_cap` (board commerce P4): the requested narration count parsed
+        from the original shop utterance. Stashed on the pending slot so the LATER narration
+        turn honors a count stated now. None/False => the default 2-3 narration."""
         from services.mart.recommend import recommend_products
         from utils.config import EURA_SHOP_SEARCH_TIMEOUT
 
@@ -1408,6 +1418,8 @@ class MiraController(
             "budget_max": budget_max,
             "taste_identity": taste_identity,
             "dislikes": dislikes,
+            "narrate_count": narrate_count,
+            "over_cap": over_cap,
             "products": None,
             "error": False,
             "fired_at": fired_at,
@@ -1489,11 +1501,15 @@ class MiraController(
             return {"products": [], "response": None}
         query = pending.get("query", "")
         budget_max = pending.get("budget_max")
+        narrate_count = pending.get("narrate_count")
+        over_cap = bool(pending.get("over_cap"))
         products = await self.await_pending_shop(timeout=timeout)  # consumes the slot
         if not products:
             self.state.shop_search_empty = True  # board commerce P2/P3 (harness parity)
             return {"products": [], "response": None}
-        narrated = await self._narrate_shop_products(query, budget_max, products, user_input)
+        narrated = await self._narrate_shop_products(
+            query, budget_max, products, user_input, count=narrate_count, over_cap=over_cap
+        )
         return {"products": products, "response": narrated.get("response")}
 
     def _drop_pending_shop(self) -> None:
@@ -1527,6 +1543,8 @@ class MiraController(
 
         query = pending.get("query", "")
         budget_max = pending.get("budget_max")
+        narrate_count = pending.get("narrate_count")  # board commerce P4
+        over_cap = bool(pending.get("over_cap"))
         # Prefer the callback-stashed list, but if the task finished THIS tick before its
         # done-callback ran (task.done() True, products still None), read the result
         # directly so a successful search isn't mis-deflected as empty.
@@ -1548,7 +1566,9 @@ class MiraController(
                 "response": f"Couldn't pull anything clean for {query} — want to tweak it, different budget or style?",
                 "data": {"shop_narrated": True, "query": query},
             }
-        narrated = await self._narrate_shop_products(query, budget_max, products, user_input)
+        narrated = await self._narrate_shop_products(
+            query, budget_max, products, user_input, count=narrate_count, over_cap=over_cap
+        )
         if isinstance(narrated.get("data"), dict):
             narrated["data"]["shop_narrated"] = True
         return narrated
@@ -1638,6 +1658,10 @@ class MiraController(
             # all search attempts. Surfaced so the narration prompt can address an empty
             # result instead of going silent. Reset to False at the start of each shop turn.
             "shop_search_empty": getattr(self.state, "shop_search_empty", False),
+            # Board commerce P4 — how many products the current shop turn intends to narrate
+            # (default 3; an explicit user-requested 1-5). Informational for the coaching prompt;
+            # the operative count control is the narration user_msg in _narrate_shop_products.
+            "product_count": getattr(self.state, "shop_product_count", 3),
             "occasion": self.fsm.occasion if self.fsm else None,
             "weather": self.state.context.get("weather"),
             "current_season": self.state.context.get("season", "unknown"),

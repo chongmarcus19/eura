@@ -575,5 +575,205 @@ async def test_budget_from_coaching_turn_carries_to_shop_turn(monkeypatch):
     assert seen[-1] == ("shop_for_item", 80.0)
 
 
+# --- board commerce P4: product count cap + pushback --------------------------------
+
+from controller.handlers.chat_handlers import _parse_shop_count  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        # explicit honored counts (1-5)
+        ("find me 5 options", (5, False)),
+        ("show me 3", (3, False)),
+        ("find me one good jacket", (1, False)),
+        ("i want three pieces", (3, False)),
+        ("show me 5 jackets under $200", (5, False)),
+        ("pull 4 picks", (4, False)),
+        # fixed quantity phrases
+        ("give me a couple", (2, False)),
+        ("a few options", (3, False)),
+        ("show me several looks", (3, False)),
+        # over-cap (>5) -> pushback, no honored count
+        ("find me 10 options", (None, True)),
+        ("pull 10 jackets", (None, True)),
+        ("give me 20 choices", (None, True)),
+        # bare articles are NEVER a count (review #2)
+        ("find me a jacket", (None, False)),
+        ("find me an overshirt", (None, False)),
+        ("find me a heavyweight overshirt", (None, False)),
+        # budget / price numbers must not be misread as counts
+        ("where can i get chelsea boots under $300", (None, False)),
+        ("find me some boots, 150 max", (None, False)),
+        ("i have a couple hundred to spend, find me a coat", (None, False)),
+        ("a crewneck for around $120", (None, False)),
+        # model / size / year numbers next to a garment (no count-noun) are NOT counts:
+        # a bare verb-lead number above the plausible-count ceiling is ignored.
+        ("find me 501 jeans", (None, False)),
+        ("find me some 501s", (None, False)),
+        ("find me 990 new balance", (None, False)),
+        # but a large number WITH a count-noun is still an (over-cap) count request
+        ("find me 50 options", (None, True)),
+        # nothing explicit -> default
+        ("recommend me jeans", (None, False)),
+        ("", (None, False)),
+    ],
+)
+def test_parse_shop_count(text, expected):
+    assert _parse_shop_count(text) == expected
+
+
+def _narration_capture_self(monkeypatch):
+    """A minimal self for _narrate_shop_products that records the persona-LLM call."""
+    captured = {}
+
+    async def _narrate(prompt, max_tokens, temperature, system_message):
+        captured["prompt"] = prompt
+        captured["max_tokens"] = max_tokens
+        return {"response": "ok"}
+
+    s = types.SimpleNamespace()
+    s.modality = "voice"
+    s.persona_llm = types.SimpleNamespace(analyze_with_text_async=_narrate)
+
+    async def _bcc(user_input):
+        return ""
+
+    s._build_coaching_context = _bcc
+    s._get_taste_context_block = lambda: ""
+    monkeypatch.setattr(eura_persona, "get_system_prompt", lambda *a, **k: "SYS")
+    return s, captured
+
+
+def _six_products():
+    return [{"title": f"Item {i}", "brand": f"Brand{i}", "price": f"${100 + i}"} for i in range(6)]
+
+
+async def test_narrate_default_count(monkeypatch):
+    """No explicit count -> the unchanged default 2-3 instruction, 180-token budget."""
+    s, cap = _narration_capture_self(monkeypatch)
+    await ChatHandlersMixin._narrate_shop_products.__get__(s)(
+        "overshirt", None, _six_products(), "find me an overshirt", count=None, over_cap=False
+    )
+    assert "2-3 of these" in cap["prompt"]
+    assert "exactly" not in cap["prompt"]
+    assert cap["max_tokens"] == 180
+
+
+async def test_narrate_explicit_five_count(monkeypatch):
+    """Explicit count of 5 -> 'exactly 5' instruction and a larger token budget."""
+    s, cap = _narration_capture_self(monkeypatch)
+    await ChatHandlersMixin._narrate_shop_products.__get__(s)(
+        "tees", None, _six_products(), "find me 5 options", count=5, over_cap=False
+    )
+    assert "exactly 5 of these" in cap["prompt"]
+    assert cap["max_tokens"] >= 300
+
+
+async def test_narrate_over_cap_pushes_back_and_curates_default(monkeypatch):
+    """over_cap -> pushback framing, NO 'exactly'/'5', and the default 180-token budget
+    (Eura narrates her curated 2-3, never a dump). Board commerce P4 review #1."""
+    s, cap = _narration_capture_self(monkeypatch)
+    await ChatHandlersMixin._narrate_shop_products.__get__(s)(
+        "jackets", None, _six_products(), "find me 10 options", count=None, over_cap=True
+    )
+    prompt = cap["prompt"]
+    assert "Push back" in prompt
+    assert "2-3 of your best picks" in prompt
+    assert "exactly" not in prompt
+    # The explicit-count template ("... of these in your own voice") must NOT appear — that's
+    # how we know the over_cap path curates the default instead of narrating a fixed count.
+    # (Asserting on the instruction template, not a bare "5", which prices/utterances contain.)
+    assert "of these in your own voice" not in prompt
+    assert cap["max_tokens"] == 180
+
+
+@pytest.mark.parametrize(
+    "utterance,expected_count",
+    [
+        ("find me 5 options", 5),  # explicit honored
+        ("find me 10 options", 3),  # over-cap -> default 3
+        ("find me a field jacket", 3),  # no explicit count -> default 3
+    ],
+)
+async def test_handler_sets_shop_product_count(monkeypatch, utterance, expected_count):
+    """_handle_shop_for_item records the narration count on session state for the
+    coaching context (board commerce P4 Part A2)."""
+
+    async def reco(query, **kw):
+        return [{"title": "X", "brand": "B", "price": "$100", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "field jacket"}, utterance, {})
+    assert me.state.shop_product_count == expected_count
+
+
+async def test_narrate_explicit_small_count(monkeypatch):
+    """Explicit count in 1-3 uses the 'exactly N' instruction at the default 180-token budget
+    (the smaller branch, distinct from the 4-5 path)."""
+    s, cap = _narration_capture_self(monkeypatch)
+    await ChatHandlersMixin._narrate_shop_products.__get__(s)(
+        "tees", None, _six_products(), "find me 3 tees", count=3, over_cap=False
+    )
+    assert "exactly 3 of these" in cap["prompt"]
+    assert cap["max_tokens"] == 180
+
+
+async def test_narrate_summary_widens_to_requested_count(monkeypatch):
+    """summary_n = max(4, count): an explicit 5 surfaces 5 picks to the model (Brand0..Brand4),
+    not the default 4. Pins the widened slice so a 5-count request has 5 products to name."""
+    s, cap = _narration_capture_self(monkeypatch)
+    await ChatHandlersMixin._narrate_shop_products.__get__(s)(
+        "tees", None, _six_products(), "find me 5 options", count=5, over_cap=False
+    )
+    assert "Brand4" in cap["prompt"]  # 5th pick present
+    assert "Brand5" not in cap["prompt"]  # capped at 5, not the full 6
+
+
+def _capture_narration_self():
+    """_fake_self variant whose persona_llm records the narration prompt/max_tokens, so the
+    SYNC handler path can be validated end-to-end (utterance -> narration instruction)."""
+    me = _fake_self()
+    cap = {}
+
+    async def _cap_narrate(prompt, max_tokens, temperature, system_message):
+        cap["prompt"] = prompt
+        cap["max_tokens"] = max_tokens
+        return {"response": "ok"}
+
+    me.persona_llm = types.SimpleNamespace(analyze_with_text_async=_cap_narrate)
+    return me, cap
+
+
+async def test_handler_sync_threads_explicit_count_into_narration(monkeypatch):
+    """End-to-end sync path (EURA_SHOP_ASYNC=0): 'find me 5 options' reaches the narration
+    prompt as 'exactly 5' with the larger token budget."""
+
+    async def reco(query, **kw):
+        return [{"title": "T", "brand": "B", "price": "$100", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me, cap = _capture_narration_self()
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "tees"}, "find me 5 options", {})
+    assert "exactly 5 of these" in cap["prompt"]
+    assert cap["max_tokens"] >= 300
+
+
+async def test_handler_sync_over_cap_pushes_back_end_to_end(monkeypatch):
+    """End-to-end sync path: 'find me 10 options' reaches the narration prompt as pushback
+    framing, NOT an explicit-count instruction."""
+
+    async def reco(query, **kw):
+        return [{"title": "T", "brand": "B", "price": "$100", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me, cap = _capture_narration_self()
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "jackets"}, "find me 10 options", {})
+    assert "Push back" in cap["prompt"]
+    assert "of these in your own voice" not in cap["prompt"]
+    assert cap["max_tokens"] == 180
+
+
 # silence unused-import lint when chat_handlers is only used via the mixin
 _ = chat_handlers
