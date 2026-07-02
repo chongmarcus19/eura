@@ -263,6 +263,27 @@ EURA_SHOP_TASTE_REORDER = os.getenv("EURA_SHOP_TASTE_REORDER", "on").strip().low
     "on",
 )
 
+# EURA_SHOP_OPENWEB_PRIMARY (board commerce R2 P1): fix brand-OR-clause dilution. The
+# steered query appends ("BrandA" OR "BrandB" ...), and Google Shopping ranks hard on that
+# disjunction — drowning the user's style terms (a "rugged cargo pants" ask returns any
+# pants from those brands). ON => recommend.py fires the style query open-web WITHOUT the
+# OR-list (num=EURA_SHOP_OPENWEB_NUM), post-filters the results against the same brand
+# allowlist, and only falls back to the steered query when fewer than EURA_SHOP_OPENWEB_MIN
+# distinct on-brand items survive. DEFAULT OFF — ships dark; OFF is byte-identical to the
+# single steered call. Set 1/true to enable.
+EURA_SHOP_OPENWEB_PRIMARY = os.getenv("EURA_SHOP_OPENWEB_PRIMARY", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+# Fetch size for the primary open-web call. SerpAPI bills per call, not per result, so a
+# wider net is free — pull more so the brand post-filter has candidates to keep.
+EURA_SHOP_OPENWEB_NUM = int(os.getenv("EURA_SHOP_OPENWEB_NUM", "15"))
+# Fall back to the brand-steered query when fewer than this many DISTINCT on-brand items
+# survive the post-filter (measured before dislikes/budget, which filter both paths equally).
+EURA_SHOP_OPENWEB_MIN = int(os.getenv("EURA_SHOP_OPENWEB_MIN", "3"))
+
 # =============================================================================
 # Mart surface (the feedback-only mart — feed + signal intake; CD #200/#202)
 # =============================================================================

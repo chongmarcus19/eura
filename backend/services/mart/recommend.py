@@ -17,10 +17,13 @@ module is the clean seam between coaching and that engine; the simulation
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from typing import Any
 
 from services.mart.garment_vocab import detected_color, first_garment_noun
+
+logger = logging.getLogger(__name__)
 
 # The shipping config — the string the feed/preview paths also lock to (see
 # harness/engine.py ENGINE_CONFIGS). brand gate + constraint filter + fit rules.
@@ -285,6 +288,68 @@ def _partition_by_graph(products: list[Any]) -> list[Any]:
     return [p for p, ok in tagged if ok] + [p for p, ok in tagged if not ok]
 
 
+# --- Commerce R2 P1: open-web-primary with brand post-filter ---------------------
+# The steered query appends a brand OR-list ("BrandA" OR "BrandB" ...), and Google Shopping
+# ranks hard on that disjunction — drowning the user's style terms. When EURA_SHOP_OPENWEB_
+# PRIMARY is on, fire the style query open-web (no OR-list) so the adjectives lead, then
+# post-filter the wider result set against the same allowlist. Fall back to the steered
+# query only when the open web can't find enough on-brand items.
+def _openweb_config(num: int) -> Any:
+    """The ship config MINUS the brand gate, PLUS a wider fetch. brand_gate off ->
+    _build_query returns the query untouched (no brand OR-list to dilute the style terms),
+    while gender construction, knowledge-layer fit rules and the post-fetch constraint
+    filter still run. brands is None, so the engine's internal vouched-thin requery can't
+    fire — exactly one SerpAPI call."""
+    from services.mart.harness.engine import EngineConfig
+
+    return EngineConfig(
+        name="shop_openweb",
+        max_results=num,
+        constraint_filter=True,
+        knowledge_rules=True,
+        budget_substitution=True,
+    )
+
+
+def _allowlist(spec: Any) -> list[str] | None:
+    """The brand slugs the steered path would enforce for this spec (the same select_brands
+    output), or None for open/thin categories with no graph coverage. Pure graph lookup —
+    no network call."""
+    from services.mart.harness.brand_gate import plan_brand_gate_query
+
+    try:
+        _, brands, _ = plan_brand_gate_query(spec)
+    except Exception:
+        return None
+    return brands
+
+
+def _filter_to_allowlist(products: list[Any], allow: list[str]) -> list[Any]:
+    """Keep only products whose brand — detected in the title by the curated graph — is in
+    the allowlist. Uses detect_brands_in_text (word-boundary matching, the same detector
+    _resolve_brand/_in_brand_graph use), NOT the engine's substring _brand_match, which
+    false-matches short brand tokens (a 'gap' slug hitting 'Megapixel Camera Bag') on the
+    broad open-web result set. A title with no graph brand is dropped (open-web noise). If
+    the graph is unavailable it returns products unfiltered rather than emptying the feed."""
+    if not allow:
+        return products
+    allowset = {str(s).strip().lower() for s in allow}
+    try:
+        from services.fashion.brand_graph import get_brand_graph
+
+        graph = get_brand_graph()
+    except Exception:
+        return products
+    kept: list[Any] = []
+    for p in products:
+        title = (getattr(p, "title", "") or "").strip()
+        hits = graph.detect_brands_in_text(title, max_brands=1) if title else []
+        slug = str(hits[0].get("brand", "")).strip().lower() if hits else ""
+        if slug and slug in allowset:
+            kept.append(p)
+    return kept
+
+
 async def recommend_products(
     query: str,
     *,
@@ -358,16 +423,49 @@ async def recommend_products(
     # default (EURA_SHOP_ASYNC, 25s background ceiling), so it never blocks the spoken
     # turn. The engine default (requery_below=1, allow_requery=True) is unchanged, so
     # feed/eval/frozen fixtures stay byte-identical.
+    import utils.config as _cfg
     from utils.config import EURA_SHOP_REQUERY_ENABLED
 
-    products = await asyncio.to_thread(
-        run_spec_through_engine,
-        spec,
-        _SHIP_CONFIG,
-        _get_search_fn(),
-        allow_requery=EURA_SHOP_REQUERY_ENABLED,
-        requery_below=3,
-    )
+    async def _steered() -> list[Any]:
+        # Today's brand-steered call (the OR-list path). Kept intact as the fallback.
+        return await asyncio.to_thread(
+            run_spec_through_engine,
+            spec,
+            _SHIP_CONFIG,
+            _get_search_fn(),
+            allow_requery=EURA_SHOP_REQUERY_ENABLED,
+            requery_below=3,
+        )
+
+    # Commerce R2 P1: fire the style query open-web (no brand OR-list) so the adjectives
+    # lead the ranking, post-filter the wider result set against the allowlist, and fall
+    # back to the steered query only when too few DISTINCT on-brand items survive. The
+    # fallback count is measured post-allowlist + dedup, BEFORE dislikes/budget — those
+    # filter both paths equally, so they can't justify a second SerpAPI call; only brand
+    # coverage can. OFF -> the single steered call above, byte-identical to today.
+    _shop_path, _open_raw, _post_filter = "steered", 0, 0
+    if _cfg.EURA_SHOP_OPENWEB_PRIMARY:
+        allow = _allowlist(spec)
+        open_products = await asyncio.to_thread(
+            run_spec_through_engine,
+            spec,
+            _openweb_config(_cfg.EURA_SHOP_OPENWEB_NUM),
+            _get_search_fn(),
+            allow_requery=False,
+        )
+        primary = _filter_to_allowlist(open_products, allow) if allow else open_products
+        for p in primary:
+            p.brand = _resolve_brand(p)
+        primary = _dedup(primary)
+        _open_raw, _post_filter = len(open_products), len(primary)
+        if allow and _post_filter < _cfg.EURA_SHOP_OPENWEB_MIN:
+            products = await _steered()
+            _shop_path = "fallback"
+        else:
+            products = primary
+            _shop_path = "primary"
+    else:
+        products = await _steered()
     # Problem 2/3: fix retailer-as-brand, then collapse cross-retailer duplicates —
     # BOTH before the top_n slice so we don't slice a list full of dups. Product is a
     # non-frozen dataclass, so brand is enriched in place.
@@ -400,6 +498,16 @@ async def recommend_products(
     else:
         products = _partition_by_graph(products)
     cards = [_card(p) for p in products[: max(1, top_n)]]
+    # Observability (board commerce R2 P1): measure the primary/fallback split and how many
+    # on-brand items the open web actually returns, so EURA_SHOP_OPENWEB_NUM can be tuned.
+    logger.info(
+        "[SHOP] path=%s category=%s open_raw=%d post_filter=%d final=%d",
+        _shop_path,
+        category or "-",
+        _open_raw,
+        _post_filter,
+        len(cards),
+    )
     # Items carry the spec category for the footwear thumbnail heuristic.
     for c in cards:
         if not c.get("category"):
