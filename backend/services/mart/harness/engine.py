@@ -522,33 +522,47 @@ def _resolve_taste_tags(terms: list[str]) -> tuple[set[str], list[str]]:
 _OUTLET_RE = re.compile(r"\b(factory|outlet)\b", re.I)
 
 
-def _retailer_rank(p: Product) -> int:
+# The feed/shop paths carry Product dataclasses; the look resolver carries plain dicts
+# (runner.run_spec output). These accessors let the ONE source-quality definition below
+# serve both, so "what counts as resale" lives in exactly one place (domains.RESALE_DOMAINS).
+def _src_of(p: Any) -> str:
+    return (p.get("source") if isinstance(p, dict) else getattr(p, "source", "")) or ""
+
+
+def _url_of(p: Any) -> str:
+    if isinstance(p, dict):
+        return (p.get("product_url") or p.get("url")) or ""
+    return getattr(p, "product_url", "") or ""
+
+
+def _source_class(p: Any) -> str:
+    """resale/junk/value/marketplace/ok for a Product or a result dict — source host
+    first, then the product-URL host (mirrors _is_junk)."""
+    verdict = classify_domain(_src_of(p))
+    if verdict == "ok":
+        verdict = classify_domain(_url_of(p))
+    return verdict
+
+
+def _retailer_rank(p: Any) -> int:
     """CD #210/#212/#233 retailer/source-quality DEMOTION: prefer brand-direct / clean
     retailers over mixed marketplaces, outlet lines, and resale. 0 = clean, 1 = value /
     outlet-factory line, 2 = mixed marketplace (amazon/etsy/...), 3 = resale (Poshmark/
     eBay/...) / junk. A tie-break BELOW taste; resale is ALSO floor-dropped upstream by
     `_apply_source_quality` (CD #233 D1) — this rank orders whatever survives that drop.
     Never itself a drop: a graph brand via a meh retailer still beats an empty slot."""
-    src = p.source or ""
-    if _OUTLET_RE.search(src):  # 'Banana Republic Factory', '... Outlet' — the discount line
+    if _OUTLET_RE.search(_src_of(p)):  # 'Banana Republic Factory', '... Outlet' — discount line
         return 1
-    cls = classify_domain(src)
-    if cls == "ok":
-        cls = classify_domain(p.product_url)
-    return {"ok": 0, "value": 1, "marketplace": 2, "resale": 3, "junk": 3}.get(cls, 0)
+    return {"ok": 0, "value": 1, "marketplace": 2, "resale": 3, "junk": 3}.get(_source_class(p), 0)
 
 
-def _is_resale(p: Product) -> bool:
+def _is_resale(p: Any) -> bool:
     """Peer-to-peer resale listing (Poshmark/eBay/Grailed/...) — real brand, wrong
-    provenance (a stranger's secondhand listing, no affiliate attribution / stock
-    guarantee). Source first, then product-URL host (mirrors _is_junk)."""
-    verdict = classify_domain(p.source)
-    if verdict == "ok":
-        verdict = classify_domain(p.product_url)
-    return verdict == "resale"
+    provenance (a stranger's secondhand listing, no affiliate attribution / stock guarantee)."""
+    return _source_class(p) == "resale"
 
 
-def _apply_source_quality(products: list[Product], *, min_results: int = 3) -> list[Product]:
+def _apply_source_quality(products: list[Any], *, min_results: int = 3) -> list[Any]:
     """CD #233 item 1 — source-quality stage, applied on the feed / shop / look paths.
 
     Two moves, in order:

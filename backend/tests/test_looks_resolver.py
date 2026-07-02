@@ -763,3 +763,95 @@ def test_resolve_look_untokened_role_is_left_untouched():
     p = res["roles"][0]["product"]
     assert "google.com/search?ibp=oshop" in p["url"]
     assert p["retailer_url"] is None
+
+
+# --- CD #233 item 1: look-resolution source quality (floor-backed resale drop) ---
+
+
+def _one_role_look():
+    return _look(
+        roles=[
+            {
+                "slot": "outer",
+                "canonical_category": "outerwear",
+                "descriptor": "flannel overshirt",
+                "palette_hint": "",  # no color target -> isolate the source-quality effect
+                "required": True,
+                "eura_pov": "heavy",
+            }
+        ],
+        palette="",
+    )
+
+
+def test_resolve_look_drops_resale_pick():
+    # A Poshmark reseller listing must not become a role's pick when a clean retailer of the
+    # same product is available (the #216 Todd Snyder/Poshmark case; looks had zero handling).
+    fake = _fake_search(
+        [
+            _raw("Filson Mackinaw", brand="Filson", source="poshmark.com"),
+            _raw("Filson Mackinaw Cruiser", brand="Filson", source="filson.com"),
+        ]
+    )
+    res = asyncio.run(
+        resolve_look(
+            _one_role_look(),
+            taste_identity="workwear",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=fake,
+            with_taste=False,
+            resolve_links=False,
+            use_vision=False,
+        )
+    )
+    pick = res["roles"][0]["product"]
+    assert pick is not None
+    assert pick["source"] == "filson.com"  # resale dropped, clean pick chosen
+
+
+def test_resolve_look_floor_keeps_resale_when_only_source():
+    # Every candidate is resale -> the floor keeps the slot filled rather than empty.
+    fake = _fake_search(
+        [
+            _raw("Kapital Ring Coat", brand="Kapital", source="grailed.com"),
+            _raw("Kapital Boro", brand="Kapital", source="poshmark.com"),
+        ]
+    )
+    res = asyncio.run(
+        resolve_look(
+            _one_role_look(),
+            taste_identity="workwear",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=fake,
+            with_taste=False,
+            resolve_links=False,
+            use_vision=False,
+        )
+    )
+    assert res["roles"][0]["product"] is not None  # never emptied when resale is all there is
+
+
+def test_resolve_look_source_quality_off_keeps_resale():
+    # source_quality=False -> today's behavior: the resale listing can lead.
+    fake = _fake_search(
+        [
+            _raw("Filson Mackinaw", brand="Filson", source="poshmark.com"),
+            _raw("Filson Mackinaw Cruiser", brand="Filson", source="filson.com"),
+        ]
+    )
+    res = asyncio.run(
+        resolve_look(
+            _one_role_look(),
+            taste_identity="workwear",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=fake,
+            with_taste=False,
+            resolve_links=False,
+            use_vision=False,
+            source_quality=False,
+        )
+    )
+    assert res["roles"][0]["product"]["source"] == "poshmark.com"  # engine-first, not dropped
