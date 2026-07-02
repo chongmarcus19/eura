@@ -267,10 +267,11 @@ EURA_SHOP_TASTE_REORDER = os.getenv("EURA_SHOP_TASTE_REORDER", "on").strip().low
 # steered query appends ("BrandA" OR "BrandB" ...), and Google Shopping ranks hard on that
 # disjunction — drowning the user's style terms (a "rugged cargo pants" ask returns any
 # pants from those brands). ON => recommend.py fires the style query open-web WITHOUT the
-# OR-list (num=EURA_SHOP_OPENWEB_NUM), post-filters the results against the same brand
-# allowlist, and only falls back to the steered query when fewer than EURA_SHOP_OPENWEB_MIN
-# distinct on-brand items survive. DEFAULT OFF — ships dark; OFF is byte-identical to the
-# single steered call. Set 1/true to enable.
+# OR-list (num=EURA_SHOP_OPENWEB_NUM) so the adjectives lead, then SOFT-RANKS the results
+# (vouched/graph brands surfaced first by the shared taste reorder) rather than hard-filtering
+# to the allowlist — a hard drop discarded good on-style results on mainstream queries. Falls
+# back to the steered query only when the open web returns fewer than EURA_SHOP_OPENWEB_MIN
+# distinct items. DEFAULT OFF — ships dark; OFF is byte-identical to the single steered call.
 EURA_SHOP_OPENWEB_PRIMARY = os.getenv("EURA_SHOP_OPENWEB_PRIMARY", "").strip().lower() in (
     "1",
     "true",

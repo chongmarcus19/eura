@@ -288,12 +288,14 @@ def _partition_by_graph(products: list[Any]) -> list[Any]:
     return [p for p, ok in tagged if ok] + [p for p, ok in tagged if not ok]
 
 
-# --- Commerce R2 P1: open-web-primary with brand post-filter ---------------------
+# --- Commerce R2 P1: open-web-primary shop path ----------------------------------
 # The steered query appends a brand OR-list ("BrandA" OR "BrandB" ...), and Google Shopping
 # ranks hard on that disjunction — drowning the user's style terms. When EURA_SHOP_OPENWEB_
-# PRIMARY is on, fire the style query open-web (no OR-list) so the adjectives lead, then
-# post-filter the wider result set against the same allowlist. Fall back to the steered
-# query only when the open web can't find enough on-brand items.
+# PRIMARY is on, fire the style query open-web (no OR-list) so the adjectives lead the
+# ranking. The results are SOFT-RANKED by the shared post-processing (vouched/graph brands
+# first), not hard-filtered to the allowlist — a hard drop discarded every good on-style
+# result on mainstream queries (mass-market open-web brands vs a 6-brand taste allowlist).
+# Fall back to the steered query only when the open web comes back essentially empty.
 def _openweb_config(num: int) -> Any:
     """The ship config MINUS the brand gate, PLUS a wider fetch. brand_gate off ->
     _build_query returns the query untouched (no brand OR-list to dilute the style terms),
@@ -325,12 +327,12 @@ def _allowlist(spec: Any) -> list[str] | None:
 
 
 def _filter_to_allowlist(products: list[Any], allow: list[str]) -> list[Any]:
-    """Keep only products whose brand — detected in the title by the curated graph — is in
-    the allowlist. Uses detect_brands_in_text (word-boundary matching, the same detector
-    _resolve_brand/_in_brand_graph use), NOT the engine's substring _brand_match, which
-    false-matches short brand tokens (a 'gap' slug hitting 'Megapixel Camera Bag') on the
-    broad open-web result set. A title with no graph brand is dropped (open-web noise). If
-    the graph is unavailable it returns products unfiltered rather than emptying the feed."""
+    """The subset of products whose brand — detected in the title by the curated graph — is
+    in the allowlist. Used to COUNT how many vouched brands the open web surfaced (the
+    coverage signal logged as `vouched=`), no longer to drop results. Uses detect_brands_in_
+    text (word-boundary matching, the same detector _resolve_brand/_in_brand_graph use), NOT
+    the engine's substring _brand_match, which false-matches short brand tokens (a 'gap' slug
+    hitting 'Megapixel Camera Bag') on the broad open-web result set."""
     if not allow:
         return products
     allowset = {str(s).strip().lower() for s in allow}
@@ -438,14 +440,18 @@ async def recommend_products(
         )
 
     # Commerce R2 P1: fire the style query open-web (no brand OR-list) so the adjectives
-    # lead the ranking, post-filter the wider result set against the allowlist, and fall
-    # back to the steered query only when too few DISTINCT on-brand items survive. The
-    # fallback count is measured post-allowlist + dedup, BEFORE dislikes/budget — those
-    # filter both paths equally, so they can't justify a second SerpAPI call; only brand
-    # coverage can. OFF -> the single steered call above, byte-identical to today.
-    _shop_path, _open_raw, _post_filter = "steered", 0, 0
+    # LEAD the ranking instead of being drowned by the brand disjunction. We SOFT-RANK, not
+    # hard-filter: keep the on-style open-web results and let the shared post-processing
+    # below surface vouched/graph brands first (taste reorder / graph partition). A hard drop
+    # to the vouched allowlist was tried and discarded — on mainstream queries the open web
+    # returns mass-market brands with ~0 overlap with the 6-brand taste allowlist, so it
+    # threw away every good on-style result and reinstated the very brand gate we route
+    # around. We fall back to the steered query ONLY when the open web comes back essentially
+    # empty (fewer than EURA_SHOP_OPENWEB_MIN distinct items). `vouched` is logged (how many
+    # allowlist brands the open web surfaced) as the coverage signal for tuning, not a filter.
+    # OFF -> the single steered call above, byte-identical to today.
+    _shop_path, _open_raw, _vouched = "steered", 0, 0
     if _cfg.EURA_SHOP_OPENWEB_PRIMARY:
-        allow = _allowlist(spec)
         open_products = await asyncio.to_thread(
             run_spec_through_engine,
             spec,
@@ -453,12 +459,14 @@ async def recommend_products(
             _get_search_fn(),
             allow_requery=False,
         )
-        primary = _filter_to_allowlist(open_products, allow) if allow else open_products
+        primary = list(open_products)
         for p in primary:
             p.brand = _resolve_brand(p)
         primary = _dedup(primary)
-        _open_raw, _post_filter = len(open_products), len(primary)
-        if allow and _post_filter < _cfg.EURA_SHOP_OPENWEB_MIN:
+        allow = _allowlist(spec)
+        _open_raw = len(open_products)
+        _vouched = len(_filter_to_allowlist(primary, allow)) if allow else 0
+        if len(primary) < _cfg.EURA_SHOP_OPENWEB_MIN:
             products = await _steered()
             _shop_path = "fallback"
         else:
@@ -501,11 +509,11 @@ async def recommend_products(
     # Observability (board commerce R2 P1): measure the primary/fallback split and how many
     # on-brand items the open web actually returns, so EURA_SHOP_OPENWEB_NUM can be tuned.
     logger.info(
-        "[SHOP] path=%s category=%s open_raw=%d post_filter=%d final=%d",
+        "[SHOP] path=%s category=%s open_raw=%d vouched=%d final=%d",
         _shop_path,
         category or "-",
         _open_raw,
-        _post_filter,
+        _vouched,
         len(cards),
     )
     # Items carry the spec category for the footwear thumbnail heuristic.

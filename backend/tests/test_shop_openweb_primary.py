@@ -108,9 +108,22 @@ def _record_engine(returns_by_gate, calls):
     return _fake
 
 
-async def test_primary_used_when_enough_survive(monkeypatch):
+def _off_brand_products():
+    # Mass-market / tactical brands that are NOT in the curated graph (distinct sources so
+    # _dedup keeps them apart — _resolve_brand falls back to the source for off-graph items).
+    return [
+        _prod("Wrangler ATG Relaxed Cargo Pant", "wrangler", source="wrangler.com"),
+        _prod("Duluth Fire Hose Cargo Pant", "duluth", source="duluthtrading.com"),
+        _prod("5.11 Tactical Ripstop Cargo Pant", "5.11", source="511tactical.com"),
+    ]
+
+
+async def test_primary_keeps_off_allowlist_results(monkeypatch):
+    # The soft-rank change: the open web returns 3 on-style products, NONE in the vouched
+    # allowlist (mass-market brands). They are KEPT and surfaced — the old hard-drop threw
+    # all three away and fell back. No steered call fires.
     calls: list[dict] = []
-    returns = {False: _on_brand_products(), True: _on_brand_products()}
+    returns = {False: _off_brand_products(), True: _on_brand_products()}
     monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", _record_engine(returns, calls))
     monkeypatch.setattr(rec, "_allowlist", lambda spec: list(_ON_BRAND))
     monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", True)
@@ -118,22 +131,39 @@ async def test_primary_used_when_enough_survive(monkeypatch):
 
     cards = await rec.recommend_products("rugged cargo pants", taste_identity="", resolve_links=False)
 
-    assert len(calls) == 1, "only the open-web call should fire"
+    assert len(calls) == 1, "primary only — no steered fallback"
     assert calls[0]["brand_gate"] is False and calls[0]["max_results"] == 15
-    assert cards, "primary result surfaced"
+    assert len(cards) == 3, "off-allowlist on-style results are kept, not dropped"
 
 
-async def test_fallback_when_thin(monkeypatch):
+async def test_vouched_brand_surfaces_first(monkeypatch):
+    # Soft-rank ORDER: a vouched/graph brand mixed into off-graph open-web results is surfaced
+    # FIRST by the shared graph-partition, without dropping the off-graph items.
     calls: list[dict] = []
-    # Open web returns only 1 on-brand item (+2 off-graph, dropped by the post-filter) ->
-    # fewer than MIN survive -> the steered fallback fires and its result is returned.
-    thin_open = [
-        _prod("Carhartt WIP Regular Cargo Pant", "shop.com"),
-        _prod("5.11 Tactical Ripstop Cargo Pant", "amazon.com"),
-        _prod("Rothco Vintage Cargo Pant", "walmart.com"),
+    mixed = [
+        _prod("Wrangler ATG Relaxed Cargo Pant", "wrangler", source="wrangler.com"),
+        _prod("Carhartt WIP Regular Cargo Pant", "carhartt", source="shop.com"),
+        _prod("Duluth Fire Hose Cargo Pant", "duluth", source="duluthtrading.com"),
     ]
-    steered = _on_brand_products()
-    returns = {False: thin_open, True: steered}
+    returns = {False: mixed, True: _on_brand_products()}
+    monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", _record_engine(returns, calls))
+    monkeypatch.setattr(rec, "_allowlist", lambda spec: list(_ON_BRAND))
+    monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", True)
+
+    cards = await rec.recommend_products("rugged cargo pants", taste_identity="", resolve_links=False)
+
+    assert len(calls) == 1, "primary only — no fallback"
+    assert len(cards) == 3, "all on-style results kept"
+    assert "Carhartt WIP" in cards[0]["brand"], "the vouched graph brand is surfaced first"
+
+
+async def test_fallback_only_when_open_web_empty(monkeypatch):
+    # Fallback now triggers on TOTAL open-web count, not on-brand count: the open web returns
+    # fewer than MIN distinct items -> steer. (Under the old on-brand rule this returned 0
+    # on-brand and fell back; now it's the absolute count that matters.)
+    calls: list[dict] = []
+    thin = [_prod("Wrangler ATG Cargo Pant", "wrangler", source="wrangler.com")]  # 1 < MIN
+    returns = {False: thin, True: _on_brand_products()}
     monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", _record_engine(returns, calls))
     monkeypatch.setattr(rec, "_allowlist", lambda spec: list(_ON_BRAND))
     monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", True)
@@ -143,22 +173,8 @@ async def test_fallback_when_thin(monkeypatch):
 
     names = [c["name"] for c in calls]
     assert names[0].startswith("shop_openweb"), "primary open-web call first"
-    assert any(c["name"] == "brand_gate_filtered" for c in calls), "steered fallback must fire"
+    assert any(c["name"] == "brand_gate_filtered" for c in calls), "steered fallback fires on empty open web"
     assert len(cards) == 3, "fallback (steered) result is surfaced"
-
-
-async def test_open_category_no_allowlist_no_fallback(monkeypatch):
-    calls: list[dict] = []
-    # allow is None (open/thin category) -> no post-filter, no fallback even with <MIN items.
-    returns = {False: [_prod("Some Obscure Brand Cargo Pant", "shop.com")], True: _on_brand_products()}
-    monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", _record_engine(returns, calls))
-    monkeypatch.setattr(rec, "_allowlist", lambda spec: None)
-    monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", True)
-
-    cards = await rec.recommend_products("rugged cargo pants", taste_identity="", resolve_links=False)
-
-    assert len(calls) == 1 and calls[0]["brand_gate"] is False, "open-web only, no steered fallback"
-    assert cards, "open-web result surfaced unfiltered"
 
 
 async def test_flag_off_byte_identical(monkeypatch):
