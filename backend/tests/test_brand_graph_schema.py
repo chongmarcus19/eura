@@ -71,6 +71,14 @@ def test_canonical_categories_drops_unmapped():
     assert got == {"knitwear", "denim"}
 
 
+def test_accessory_tokens_resolve_to_accessories():
+    """The whole accessory family collapses to one canonical cell. `caps` in
+    particular must resolve — the R2-P3 category edit added it to 9 brands, and an
+    unmapped token both fails validate_graph_file and is silently inert in the gate."""
+    for token in ("hats", "caps", "belts", "bags", "ties", "scarves", "eyewear"):
+        assert canonical_category(token) == "accessories", token
+
+
 def test_validate_entry_clean_record():
     rec = {
         "brand": "drakes",

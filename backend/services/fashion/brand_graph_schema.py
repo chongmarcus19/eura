@@ -237,6 +237,7 @@ CATEGORY_ALIASES: dict[str, str] = {
     "base_layer": "activewear",
     # accessories
     "hats": "accessories",
+    "caps": "accessories",
     "watch_hats": "accessories",
     "scarves": "accessories",
     "socks": "accessories",

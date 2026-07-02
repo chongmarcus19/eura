@@ -483,6 +483,29 @@ def test_select_brands_budget_filters_by_price_not_taste():
     assert "cheap_meh" in selected  # weak taste but in budget -> survives
 
 
+def test_select_brands_belt_picks_on_taste_over_sock_brands_real_graph():
+    """R2-P3 regression on the REAL graph: before the category edit, a belt ask matched
+    only brands that happened to list `socks`, so an old-money user got Nike/Target
+    Goodfellow. The edit gave on-taste brands (Ralph Lauren, J.Crew) real accessory
+    coverage. Pin the contract so future data drift that strips those tokens fails here,
+    not silently in production."""
+    from services.fashion.brand_graph import get_brand_graph
+
+    spec = ProductSpec(
+        spec_id="belt",
+        query="leather belt",
+        intent="vouched",
+        category="accessories",
+        user_context={"taste_identity": "old money classic prep ivy tailored"},
+    )
+    selected, _dbg = bg.select_brands(spec, get_brand_graph())
+    assert "ralph_lauren" in selected  # on-taste accessory seller now reachable
+    assert "jcrew" in selected
+    # the off-taste value brands that only qualified via `socks` must no longer lead
+    assert "nike" not in selected
+    assert "target_goodfellow" not in selected
+
+
 def _owned_graph():
     import types
 
