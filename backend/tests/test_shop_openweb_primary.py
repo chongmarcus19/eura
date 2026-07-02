@@ -1,16 +1,19 @@
-"""Board Commerce R2 Problem 1 — open-web-primary with brand post-filter.
+"""Board Commerce R2 Problem 1 — open-web-primary shop path (soft-rank).
 
 The steered shop query appends a brand OR-list ("BrandA" OR "BrandB" ...), and Google
 Shopping ranks hard on that disjunction — drowning the user's style terms (a "rugged cargo
 pants" ask returns any pants from those brands). Behind EURA_SHOP_OPENWEB_PRIMARY, the shop
-path now fires the style query open-web (NO OR-list, num=EURA_SHOP_OPENWEB_NUM), post-filters
-the wider result set against the same brand allowlist, and falls back to the steered query
-only when fewer than EURA_SHOP_OPENWEB_MIN distinct on-brand items survive.
+path now fires the style query open-web (NO OR-list, num=EURA_SHOP_OPENWEB_NUM) so the
+adjectives lead, then SOFT-RANKS the results (keeps the on-style open-web items; the shared
+post-processing surfaces vouched/graph brands first) rather than hard-filtering to the
+allowlist, and falls back to the steered query only when the open web returns fewer than
+EURA_SHOP_OPENWEB_MIN distinct items.
 
-These tests pin: (1) the primary call drops the OR-list AND keeps the style adjective;
-(2) the primary result is used when enough on-brand items survive; (3) the steered fallback
-fires when they don't; (4) open/thin categories (no allowlist) never fall back; (5) the flag
-OFF is byte-identical to the single steered call.
+These tests pin: the primary call drops the OR-list and keeps the style adjective; on-style
+results NOT in the allowlist are kept (not dropped); a vouched brand is surfaced first; the
+fallback fires only when the open web is essentially empty; the budget cap still applies on
+the primary path; the fallback count is taken on distinct (deduped) items; and the flag OFF
+is byte-identical to the single steered call.
 """
 
 from __future__ import annotations
@@ -187,3 +190,58 @@ async def test_flag_off_byte_identical(monkeypatch):
 
     assert len(calls) == 1, "flag off -> exactly one engine call"
     assert calls[0]["name"] == "brand_gate_filtered", "flag off -> the steered ship config, unchanged"
+
+
+async def test_budget_enforced_on_primary_path(monkeypatch):
+    # No regression: the shared post-fetch budget cap still drops over-budget items on the
+    # NEW open-web primary path (the fake engine returns them; recommend must cap them). The
+    # over-budget item must not re-trigger the fallback — the count is taken before budget.
+    calls: list[dict] = []
+    over = [
+        _prod("Wrangler ATG Cargo Pant", "wrangler", price="$45.00", source="wrangler.com"),
+        _prod("Duluth Fire Hose Cargo Pant", "duluth", price="$95.00", source="duluthtrading.com"),
+        _prod("Our Legacy Mount Cargo Trouser", "ourlegacy", price="$430.00", source="ssense.com"),
+    ]
+    returns = {False: over, True: _on_brand_products()}
+    monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", _record_engine(returns, calls))
+    monkeypatch.setattr(rec, "_allowlist", lambda spec: list(_ON_BRAND))
+    monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", True)
+
+    cards = await rec.recommend_products("rugged cargo pants", taste_identity="", budget_max=100, resolve_links=False)
+
+    assert len(calls) == 1, "primary only — over-budget item must not force a fallback"
+    prices = [c["price"] for c in cards]
+    assert not any("430" in str(p) for p in prices), "the $430 item must be dropped by the budget cap"
+    assert len(cards) == 2, "the two in-budget items survive"
+
+
+async def test_fallback_counts_distinct_after_dedup(monkeypatch):
+    # The fallback threshold is measured on DISTINCT items (post-dedup), not the raw count:
+    # 4 raw open-web products that collapse to 2 distinct (< MIN=3) must fall back, proving
+    # the count isn't taken off the raw list.
+    calls: list[dict] = []
+    dupes = [
+        _prod("Carhartt WIP Regular Cargo Pant", "carhartt", source="shop.com"),
+        _prod("Carhartt WIP Ripstop Cargo Pant", "carhartt", source="end.com"),
+        _prod("Bonobos Stretch Washed Chino", "bonobos", source="bonobos.com"),
+        _prod("Bonobos Slim Washed Chino", "bonobos", source="nordstrom.com"),
+    ]
+    returns = {False: dupes, True: _on_brand_products()}
+    monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", _record_engine(returns, calls))
+    monkeypatch.setattr(rec, "_allowlist", lambda spec: list(_ON_BRAND))
+    monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", True)
+    monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_MIN", 3)
+
+    await rec.recommend_products("rugged cargo pants", taste_identity="", resolve_links=False)
+
+    assert any(c["name"] == "brand_gate_filtered" for c in calls), "4 raw -> 2 distinct (<MIN) must fall back"
+
+
+def test_filter_to_allowlist_membership():
+    # Pins the review-#1 fix: detect-based membership, not substring. Keeps an allowlist
+    # brand, drops an out-of-graph brand AND a graph brand that isn't in the allowlist.
+    keep = _prod("Carhartt WIP Regular Cargo Pant", "carhartt")
+    off_graph = _prod("5.11 Tactical Ripstop Cargo Pant", "5.11")
+    graph_not_allowed = _prod("Levi's Baggy Field Cargo Pant", "levis")
+    out = rec._filter_to_allowlist([keep, off_graph, graph_not_allowed], ["carhartt_wip"])
+    assert out == [keep], "only the allowlisted graph brand is counted; others rejected"
