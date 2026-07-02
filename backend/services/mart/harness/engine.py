@@ -125,6 +125,12 @@ class EngineConfig:
     # The proactive mart feed sources from the curated graph; the gate only BIASED the query,
     # it never preferred graph brands in the RESULTS — this does.
     graph_prefer: bool = False
+    # CD #233 item 1 — source-quality stage: floor-backed DROP of pure-P2P resale
+    # (Poshmark/eBay/Grailed) + retailer-rank demote of factory/outlet + mixed marketplaces.
+    # Gated like graph_prefer so the frozen A/B configs (brand_gate_filtered, raw_serpapi,
+    # ..._budget) stay byte-identical — only brand_gate_filtered_sourced (the mart feed) sets
+    # it; the shop + look paths invoke `_apply_source_quality` directly, off their own flags.
+    source_quality: bool = False
     rerank: bool = False  # Phase 3 / W1.2 — taste-rerank pass
     affiliate_wrap: bool = False  # Phase 3 / W1.3 — Skimlinks/Sovrn wrapping
 
@@ -140,6 +146,7 @@ class EngineConfig:
             "knowledge_rules": self.knowledge_rules,
             "budget_substitution": self.budget_substitution,
             "graph_prefer": self.graph_prefer,
+            "source_quality": self.source_quality,
             "rerank": self.rerank,
             "affiliate_wrap": self.affiliate_wrap,
         }
@@ -222,6 +229,7 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
         knowledge_rules=True,
         budget_substitution=True,
         graph_prefer=True,
+        source_quality=True,  # CD #233: floor-drop resale before the graph_prefer reorder
     ),
 }
 
@@ -247,6 +255,7 @@ def resolve_config(config: str | EngineConfig | dict[str, Any]) -> EngineConfig:
             "knowledge_rules",
             "budget_substitution",
             "graph_prefer",
+            "source_quality",
             "rerank",
             "affiliate_wrap",
         }
@@ -513,18 +522,71 @@ def _resolve_taste_tags(terms: list[str]) -> tuple[set[str], list[str]]:
 _OUTLET_RE = re.compile(r"\b(factory|outlet)\b", re.I)
 
 
-def _retailer_rank(p: Product) -> int:
-    """CD #210/#212 retailer/source-quality DEMOTION: prefer brand-direct / clean retailers
-    over resale marketplaces and outlet lines. 0 = clean, 1 = value/outlet-factory line,
-    2 = resale marketplace / junk. A demotion (a tie-break BELOW taste), never a drop — a
-    graph brand via a meh retailer still beats an empty slot."""
-    src = p.source or ""
-    if _OUTLET_RE.search(src):  # 'Banana Republic Factory', '... Outlet' — the discount line
+# The feed/shop paths carry Product dataclasses; the look resolver carries plain dicts
+# (runner.run_spec output). These accessors let the ONE source-quality definition below
+# serve both, so "what counts as resale" lives in exactly one place (domains.RESALE_DOMAINS).
+def _src_of(p: Any) -> str:
+    return (p.get("source") if isinstance(p, dict) else getattr(p, "source", "")) or ""
+
+
+def _url_of(p: Any) -> str:
+    if isinstance(p, dict):
+        return (p.get("product_url") or p.get("url")) or ""
+    return getattr(p, "product_url", "") or ""
+
+
+def _source_class(p: Any) -> str:
+    """resale/junk/value/marketplace/ok for a Product or a result dict — source host
+    first, then the product-URL host (mirrors _is_junk)."""
+    verdict = classify_domain(_src_of(p))
+    if verdict == "ok":
+        verdict = classify_domain(_url_of(p))
+    return verdict
+
+
+def _retailer_rank(p: Any) -> int:
+    """CD #210/#212/#233 retailer/source-quality DEMOTION: prefer brand-direct / clean
+    retailers over mixed marketplaces, outlet lines, and resale. 0 = clean, 1 = value /
+    outlet-factory line, 2 = mixed marketplace (amazon/etsy/...), 3 = resale (Poshmark/
+    eBay/...) / junk. A tie-break BELOW taste; resale is ALSO floor-dropped upstream by
+    `_apply_source_quality` (CD #233 D1) — this rank orders whatever survives that drop.
+    Never itself a drop: a graph brand via a meh retailer still beats an empty slot."""
+    if _OUTLET_RE.search(_src_of(p)):  # 'Banana Republic Factory', '... Outlet' — discount line
         return 1
-    cls = classify_domain(src)
-    if cls == "ok":
-        cls = classify_domain(p.product_url)
-    return {"ok": 0, "value": 1, "marketplace": 2, "junk": 2}.get(cls, 0)
+    return {"ok": 0, "value": 1, "marketplace": 2, "resale": 3, "junk": 3}.get(_source_class(p), 0)
+
+
+def _is_resale(p: Any) -> bool:
+    """Peer-to-peer resale listing (Poshmark/eBay/Grailed/...) — real brand, wrong
+    provenance (a stranger's secondhand listing, no affiliate attribution / stock guarantee)."""
+    return _source_class(p) == "resale"
+
+
+def _apply_source_quality(products: list[Any], *, min_results: int = 3) -> list[Any]:
+    """CD #233 item 1 — source-quality stage, applied on the feed / shop / look paths.
+
+    Two moves, in order:
+      1. FLOOR-BACKED DROP of pure-P2P resale (CD #233 D1): drop Poshmark/eBay/Grailed/...
+         listings, but if that leaves fewer than `min_results` (resale was the ONLY source
+         for a role), backfill the cheapest-ranked resale so a slot is never emptied —
+         mirrors `_apply_legitimacy_filter`'s junk floor. Resale then appears only when
+         nothing cleaner exists.
+      2. Stable retailer-rank DEMOTE of what remains (CD #233 D2): clean / brand-direct
+         first, then value + outlet-factory lines, then mixed marketplaces. Same-brand
+         mainline outranks its Factory line (the #216 Gap Factory issue). A demote, never a
+         drop — a budget user can still see (and pick) a meaningfully cheaper factory item;
+         full budget-aware factory handling is a v2 flag (CD #233 D2), not built here.
+
+    Self-contained so paths WITHOUT the taste-sourcing reorder (look-resolution, the shop
+    path when taste-reorder is off) still get the penalty; on the feed, the later
+    graph_prefer reorder re-applies retailer_rank as its own tie-break, so this is stable
+    and consistent, only the resale DROP is net-new there.
+    """
+    clean = [p for p in products if not _is_resale(p)]
+    if len(clean) < min_results:
+        resale = [p for p in products if _is_resale(p)]
+        clean = clean + resale[: max(0, min_results - len(clean))]
+    return sorted(clean, key=_retailer_rank)
 
 
 def _apply_taste_sourcing(products: list[Product], spec: Any, graph: Any) -> list[Product]:
@@ -731,6 +793,15 @@ def run_spec_through_engine(
                 "after": len(products),
                 "dropped": before - len(products),
             }
+    # CD #233 item 1: source-quality — floor-backed DROP of pure-P2P resale (Poshmark/eBay/
+    # Grailed) + retailer-rank demote of factory/outlet + mixed marketplaces. Runs BEFORE
+    # graph_prefer so the graph-first reorder sorts the resale-free set; on non-feed callers
+    # it stands alone (the shop/look paths invoke `_apply_source_quality` directly).
+    if cfg.source_quality:
+        before = len(products)
+        products = _apply_source_quality(products)
+        if counters is not None:
+            counters["source_quality"] = {"before": before, "after": len(products), "dropped": before - len(products)}
     # CD #207 P0-A/P0-C: taste-aware sourcing — graph-brand-first reorder + away-demote +
     # drop explicit rejections. Last so it reorders the already-floored set; the top pick
     # build_feed surfaces is then graph-sourced + on-taste. Reads spec.user_context signals.

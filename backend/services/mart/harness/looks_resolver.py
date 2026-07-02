@@ -266,6 +266,7 @@ async def resolve_look(
     link_resolver: Any = None,
     use_vision: bool = True,
     vision_fn: Any = None,
+    source_quality: bool = True,
 ) -> dict[str, Any]:
     """Resolve every role of a Look to a real product, IN PARALLEL, and assemble the
     SET. Returns per-role resolution (pick + score + coverage + the color it constrained
@@ -302,6 +303,16 @@ async def resolve_look(
     roles_out: list[dict[str, Any]] = []
     for role, res, target_color in zip(look.roles, results, target_colors):
         products = res["products"]
+        # CD #233 item 1: source quality — floor-backed DROP of pure-P2P resale (Poshmark/
+        # eBay/Grailed) + retailer-rank demote, BEFORE the color re-rank / pick so a role's
+        # product isn't a stranger's secondhand listing (the #216 Todd Snyder/Poshmark case;
+        # look-resolution had zero source handling). Runs on the per-role candidate DICTS via
+        # the shared engine helper. min_results scoped to per_role so a small pool isn't over-
+        # dropped — the floor keeps enough that the pick always survives.
+        if source_quality and products:
+            from services.mart.harness.engine import _apply_source_quality
+
+            products = _apply_source_quality(products, min_results=max(1, per_role))
         # POST-HOC color re-rank (board #163): prefer candidates whose color matches
         # (over extensions+title+family), preserving the engine's taste/brand order within
         # the matches; if NONE match, keep the engine's top pick and let the grader flag it
