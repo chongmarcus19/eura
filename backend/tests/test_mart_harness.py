@@ -1341,3 +1341,34 @@ def test_legitimacy_resale_tier_below_marketplace():
     # a graph-worthy brand via a resale source scores the resale tier (provenance overrides).
     res = grade_legitimacy([_prod("Filson Mackinaw", "Filson", source="poshmark.com")])
     assert res.score == _LEGIT_RESALE
+
+
+def test_engine_honors_source_quality_flag_end_to_end():
+    # The wiring itself: run_spec_through_engine drops resale ONLY when the config flag is set.
+    # (Unit-testing _apply_source_quality can't prove the engine actually calls it.)
+    resale = _raw("r", "Todd Snyder Chore Coat", "Todd Snyder", "$180", "poshmark.com", "https://poshmark.com/x")
+    c1 = _raw("c1", "Todd Snyder Chore Coat", "Todd Snyder", "$258", "toddsnyder.com", "https://toddsnyder.com/x")
+    c2 = _raw("c2", "Filson Cruiser", "Filson", "$395", "filson.com", "https://filson.com/x")
+    c3 = _raw("c3", "Noah Core Tee", "Noah", "$65", "noah.com", "https://noah.com/x")
+    spec = ProductSpec(spec_id="s", query="chore coat", category="outerwear")
+    items = [resale, c1, c2, c3]
+    on = run_spec_through_engine(spec, {"name": "sq", "source_quality": True}, _fake_search(items))
+    off = run_spec_through_engine(spec, {"name": "plain"}, _fake_search(items))
+    assert "poshmark.com" not in [p.source for p in on]  # flag on -> resale dropped (3 clean remain)
+    assert "poshmark.com" in [p.source for p in off]  # flag off -> byte-identical to today, kept
+
+
+def test_source_quality_helpers_accept_result_dicts():
+    # The look-resolution pool is result DICTS, not Product objects. The shared helpers must
+    # read source/url off both — a getattr/.get mixup would pass every Product test but break
+    # looks silently.
+    from services.mart.harness.engine import _apply_source_quality, _is_resale, _retailer_rank
+
+    assert _is_resale({"source": "poshmark.com"}) is True
+    assert _is_resale({"source": "", "product_url": "https://grailed.com/x"}) is True  # falls back to url
+    assert _is_resale({"source": "filson.com"}) is False
+    assert _retailer_rank({"source": "Banana Republic Factory"}) == 1  # outlet demote on a dict
+    assert _retailer_rank({"source": "poshmark.com"}) == 3  # resale rank on a dict
+    pool = [{"source": "poshmark.com"}, {"source": "filson.com"}, {"source": "noah.com"}, {"source": "drakes.com"}]
+    kept = _apply_source_quality(pool, min_results=3)
+    assert {"source": "poshmark.com"} not in kept  # floor-drop works on the dict pool too
