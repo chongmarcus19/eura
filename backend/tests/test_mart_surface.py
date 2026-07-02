@@ -60,7 +60,16 @@ def _raw(title, source="brand.com", price="$80.00"):
 
 
 def _query_search(query, brands, max_results, start, max_price=None):
-    return [_raw(f"{query} item")][:max_results]
+    # A few candidates per need so L1 rotation (CD #229) has somewhere to go when the top pick is
+    # in the no-repeat window — real SerpAPI returns many. Each variant keeps the query in its
+    # title (so substring refs still resolve) but has a distinct source -> a distinct product id.
+    cands = [
+        _raw(f"{query} item", source="brand-a.com"),
+        _raw(f"{query} alt", source="brand-b.com"),
+        _raw(f"{query} pick", source="brand-c.com"),
+    ]
+    start = start or 0
+    return cands[start : start + max_results] if max_results else cands[start:]
 
 
 _NEEDS = json.dumps(
@@ -137,9 +146,9 @@ def test_classify_feedback_extracts_leans_and_targets():
         )
         assert (fb.toward, fb.away) == (["old-money"], ["streetwear"])
         sp = await classify_feedback(
-            "I don't like that Nike one", completer=_const(json.dumps({"target_negative": ["Nike"]}))
+            "I don't like that jacket", completer=_const(json.dumps({"target_negative": ["jacket"]}))
         )
-        assert sp.target_negative == ["Nike"]
+        assert sp.target_negative == ["jacket"]
 
     asyncio.run(go())
 
@@ -239,10 +248,19 @@ def test_feedback_reshapes_and_regens_with_delta():
 
 
 def test_feedback_specific_dislike_is_hard_rejection():
-    m = _mart(feedback_completer=_const(json.dumps({"target_negative": ["Nike"]})))
-    asyncio.run(m.apply_feedback("I don't like that Nike one"))
-    assert "Nike" in m.hard_rejections
-    assert "Nike" in m.effective_profile()["rejections"]
+    # A SPECIFIC item/attribute (not a whole brand) stays a terminal hard rejection (CD #229 D3
+    # keeps brand-negatives soft — those route to `away` via the classifier prompt).
+    m = _mart(feedback_completer=_const(json.dumps({"target_negative": ["no logos"]})))
+    asyncio.run(m.apply_feedback("no logos please"))
+    assert "no logos" in m.hard_rejections
+    assert "no logos" in m.effective_profile()["rejections"]
+
+
+def test_feedback_prompt_routes_brand_negative_to_soft_away():
+    # CD #229 D3: explicit brand-negative language is the SOLE brand-demote trigger, and it's
+    # SOFT — the prompt sends it to `away`, not the hard `target_negative` bucket.
+    p = build_feedback_prompt("x")
+    assert "brand-negative" in p and "stop showing me Nike" in p
 
 
 def test_repeated_feedback_compounds_to_hard_avoid():
@@ -290,12 +308,15 @@ def test_positive_adds_affinity_saves_and_accumulates():
     assert m.dirty is True  # marked for the next drop
 
 
-def test_negative_adds_rejection_and_accumulates():
-    # CD #207 P0-B: rejection lands immediately, no per-tap regen.
+def test_negative_hard_excludes_the_item_not_the_brand():
+    # CD #229 D3: a gesture on a card is an ITEM dislike -> hard-exclude the EXACT item
+    # (terminal), and it NEVER touches the brand (no 'said no to one Nike tee, never Nike again').
     m = _mart()
     turn = asyncio.run(m.apply_signal("negative", "field jacket"))
     assert turn["kind"] == "negative" and turn["regenerated"] is False
-    assert m.hard_rejections  # the card's brand is now a hard avoid
+    assert m.disliked_items  # the exact item is now a terminal exclude
+    assert any("field jacket" in x[0] for x in m.disliked_items)
+    assert not m.hard_rejections  # the brand is UNtouched
     assert not m.saved_collection
     assert m.dirty is True
 
@@ -452,7 +473,7 @@ def test_signal_regen_now_false_marks_dirty_without_rebuild():
     turn, before = asyncio.run(go())
     assert turn["regenerated"] is False and m.dirty is True
     assert m.feed is before and "delta" not in turn
-    assert m.hard_rejections  # the rejection still landed
+    assert m.disliked_items  # the item terminal-exclude still landed (CD #229 D3)
 
 
 def test_positive_on_a_look_saves_the_whole_look_and_nudges_lane():
@@ -476,6 +497,29 @@ def test_positive_on_a_look_saves_the_whole_look_and_nudges_lane():
     assert turn["kind"] == "positive"
     assert m.toward.get("rugged-casual") == 1  # the look's lane, not a product brand
     assert any(s.get("name") == "Rugged Fall" for s in m.saved_collection)  # whole look saved
+
+
+def test_negative_on_a_look_soft_demotes_lane_not_hard_reject():
+    # CD #229 D3: a LOOK reacts as a UNIT — a negative gesture SOFT-demotes its lane (away),
+    # NOT a hard rejection and NOT an item exclude (a look isn't one product to pin/exclude).
+    m = _mart()
+    m.feed = {
+        "feed": [
+            {
+                "type": "look",
+                "look_id": "lk1",
+                "name": "Rugged Fall",
+                "taste_lane": "rugged-casual",
+                "palette": "earthy",
+                "items": [{"title": "Flannel", "brand": "Filson", "source": "f.com"}],
+            }
+        ]
+    }
+    m.dirty = False
+    asyncio.run(m.apply_signal("negative", "lk1", regen_now=False))
+    assert m.away.get("rugged-casual") == 1  # soft demote of the look's lane
+    assert not m.hard_rejections  # never a hard brand/lane kill from one gesture
+    assert not m.disliked_items  # not an item exclude (no single product)
 
 
 def test_resolve_card_accepts_dict_ref():

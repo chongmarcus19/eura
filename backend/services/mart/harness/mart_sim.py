@@ -28,7 +28,7 @@ from typing import Any
 
 from services.mart.harness.domains import normalize_tokens
 from services.mart.harness.engine import _graph_brand_index, _resolve_taste_tags
-from services.mart.harness.mart import Mart
+from services.mart.harness.mart import NO_REPEAT_WINDOW, Mart
 
 # An interaction is one of:
 #   {"feedback": "less streetwear, more old-money"}   typed feedback (accumulates)
@@ -67,12 +67,6 @@ SCRIPTS: dict[str, list[Week]] = {"default": DEFAULT_SCRIPT, "8week": DEFAULT_SC
 
 def _item_id(e: dict[str, Any]) -> tuple[str, str]:
     return ((e.get("title") or "").strip().lower(), (e.get("source") or "").strip().lower())
-
-
-def _shown_ids(feed: dict[str, Any] | None) -> set[tuple[str, str]]:
-    """Standalone-item identities in a feed (for the no-repeat `shown` set). Looks rotate
-    on taste and aren't excluded; their internal products would, but v1 tracks loose pieces."""
-    return {_item_id(e) for e in (feed or {}).get("feed", []) or [] if e.get("type") != "look"}
 
 
 def _ref_for_action(feed: dict[str, Any] | None, action: dict[str, Any]) -> Any:
@@ -312,6 +306,8 @@ async def init_sim(
     with_taste: bool = False,  # the sim measures composition/cadence, not the taste judge -> cheaper
     grade_looks: bool = False,
     no_repeat: bool = True,
+    no_repeat_window: int
+    | None = None,  # CD #229 D1: tune N on the rig; None -> NO_REPEAT_WINDOW (or 0 if no_repeat off)
     graph: Any = None,  # taste-alignment metric (#2): injected for offline tests; None -> real graph
     # injectable seams (offline tests / frozen replay) ---------------------------
     search_fn: Any = None,
@@ -325,6 +321,10 @@ async def init_sim(
     tool run one week per call — each call finishes well under the MCP timeout while the
     recorded fixture accumulates — instead of one long multi-week call that blows the
     4-minute ceiling (CD #214). `run_sim` is the whole-script convenience over the same parts."""
+    # CD #229: no-repeat is now a WINDOW the Mart owns (last N drops + terminal liked/disliked),
+    # not a sim-local exclude-forever set. `no_repeat=False` -> window 0 (neutral repeats allowed,
+    # the diagnostic isolation CD ran); an explicit `no_repeat_window` overrides for tuning N.
+    window = no_repeat_window if no_repeat_window is not None else (NO_REPEAT_WINDOW if no_repeat else 0)
     mart = Mart(
         profile,
         looks=looks,
@@ -336,20 +336,17 @@ async def init_sim(
         grade_looks=grade_looks,
         resolve_links=False,
         use_vision=False,
+        no_repeat_window=window,
         search_fn=search_fn,
         need_completer=need_completer,
         feedback_completer=feedback_completer,
         grade_completer=grade_completer,
         judge_fn=judge_fn,
     )
-    v0 = await mart.ensure_feed()  # week 0 — the initial drop
-    shown: set[tuple[str, str]] = set()
-    if no_repeat:
-        shown |= _shown_ids(v0)
+    v0 = await mart.ensure_feed()  # week 0 — the initial drop (records itself into the window)
     return {
         "mart": mart,
         "no_repeat": no_repeat,
-        "shown": shown,
         "graph_idx": _build_graph_index(graph),  # built once; the taste-alignment metric's substrate
         "weeks": [],
         "records": [
@@ -374,9 +371,10 @@ async def step_week(state: dict[str, Any], week_no: int, actions: list[dict[str,
     ledger_before = _ledger_terms(mart)
     for action in actions:
         await _apply_action(mart, action, mart.feed)
-    drop = await mart.commit_drop(exclude=state["shown"] if state["no_repeat"] else None)
-    if state["no_repeat"]:
-        state["shown"] |= _shown_ids(mart.feed)
+    # CD #229: the Mart applies its OWN no-repeat window (exclusion_set) + L1 product rotation on
+    # commit_drop — the sim no longer threads an exclude-forever set, so surface and sim share one
+    # window definition (and it moves to prod cadence #182 with the object).
+    drop = await mart.commit_drop()
     metrics = _week_metrics(drop["delta"], ledger_before, _ledger_terms(mart), mart.feed)
     # Taste-alignment (#2): anchor on the direction this drop was generated under — the
     # ledger AFTER the week's signals (CD #220: A-lead `toward` anchor + away_leak + coverage).
@@ -409,7 +407,7 @@ def sim_result(state: dict[str, Any]) -> dict[str, Any]:
         "records": state["records"],
         "final_state": mart.state_view(),
         "saved": list(mart.saved_collection),
-        "shown_total": len(state["shown"]),
+        "shown_total": mart.shown_total(),
     }
 
 

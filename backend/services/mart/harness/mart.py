@@ -69,6 +69,12 @@ PROMOTE_THRESHOLD = 2
 # Implicit interest is the weakest signal — it only nudges once it's accumulated.
 INTEREST_THRESHOLD = 2
 
+# No-repeat window (CD #229 D1): an exact product shown in the last N drops is excluded from
+# the next drop, then RESURFACES — versus the old exclude-forever set that STARVED the feed
+# (board #227: the 8-week run froze at wk5, change_rate 1.0->0.0, zero new items). N=2 kills the
+# repeat users notice (the same product two drops running) while keeping the catalog un-burned.
+NO_REPEAT_WINDOW = 2
+
 
 # ---------------------------------------------------------------------------
 # Typed-feedback parse (LLM, injectable completer — offline-testable seam)
@@ -125,12 +131,14 @@ def build_feedback_prompt(message: str, *, feed_brands: list[str] | None = None)
         "Return ONLY a JSON object:\n"
         '{"toward": [], "away": [], "target_negative": []}\n'
         '- toward: aesthetics/brands/colors to lean INTO ("more old-money", "love earth tones").\n'
-        '- away: broad directions to lean AWAY from ("less streetwear", "too flashy"). A general '
-        "dial-down, not a specific item.\n"
-        '- target_negative: a SPECIFIC thing rejected ("I don\'t like that jacket", "not Nike", '
-        '"no logos") — the brand/item/attribute named.\n'
+        '- away: broad directions to lean AWAY from ("less streetwear", "too flashy") AND explicit '
+        'brand-negative language ("stop showing me Nike", "not into Patagonia"). A soft dial-down of '
+        "a direction OR a brand — NOT a specific item (a strongly on-taste piece can still surface).\n"
+        '- target_negative: a SPECIFIC item or attribute rejected ("I don\'t like that jacket", '
+        '"no logos") — the item/attribute named, NOT a whole brand.\n'
         "'less streetwear, more old-money' -> toward=['old-money'], away=['streetwear']. "
-        "'I don't like that Nike one' -> target_negative=['Nike'].\n\n"
+        "'stop showing me Nike' -> away=['Nike']. "
+        "'I don't like that jacket' -> target_negative=['jacket'].\n\n"
         f'Message: "{message}"'
     )
 
@@ -278,6 +286,27 @@ def _saved_key(payload: dict[str, Any]) -> tuple[str, str]:
     )
 
 
+def _std_id(d: dict[str, Any]) -> tuple[str, str]:
+    """Standalone item identity (title, source) — the L2 exclusion key (CD #229 D4). Matches
+    feed_blend._identity and the sim's _item_id so the no-repeat window speaks one key across
+    the surface, the blend, and the simulator."""
+    return ((d.get("title") or "").strip().lower(), (d.get("source") or "").strip().lower())
+
+
+def _std_shown_ids(feed: dict[str, Any] | None) -> set[tuple[str, str]]:
+    """Standalone (non-look) item ids in a feed — the ONLY population the no-repeat window
+    governs. Looks rotate on taste and their template may recur (CD #229 D2); they are never
+    windowed. Ids missing a title or source are skipped (they can't be matched reliably)."""
+    out: set[tuple[str, str]] = set()
+    for e in (feed or {}).get("feed", []) or []:
+        if e.get("type") == "look":
+            continue
+        k = _std_id(e)
+        if k[0] and k[1]:
+            out.add(k)
+    return out
+
+
 class Mart:
     """The feed-page surface: one object holding user STATE, exposing `.feed`, the four
     signal intakes, a saved collection, and `snapshot()` (the JSON contract both the
@@ -297,6 +326,7 @@ class Mart:
         with_taste: bool = True,
         grade_looks: bool = True,
         resolve_links: bool = False,
+        no_repeat_window: int = NO_REPEAT_WINDOW,  # CD #229 D1: exclude last N drops, then resurface (0 = off)
         state: dict[str, Any] | None = None,  # hydrate from a prior snapshot (persistence seam)
         # injectable seams (offline tests / A-B) ----------------------------
         search_fn: Any = None,
@@ -317,6 +347,7 @@ class Mart:
         self.with_taste = with_taste
         self.grade_looks = grade_looks
         self.resolve_links = resolve_links
+        self.no_repeat_window = no_repeat_window
 
         # injectable seams
         self.search_fn = search_fn
@@ -335,6 +366,11 @@ class Mart:
         self.interest: dict[str, int] = {}  # implicit taps -> nudges once accumulated
         self.saved_collection: list[dict[str, Any]] = []  # explicit-positive items, persistent
         self.history: list[dict[str, Any]] = []  # interaction log (drives the activity panel)
+        # no-repeat windowing (CD #229): per-drop standalone ids (the L2 window substrate) +
+        # gesture-disliked item ids (TERMINAL excludes). Stored as [title, source] lists so they
+        # round-trip through snapshot()/load_state as JSON. Liked terminals derive from saved.
+        self.drops_shown: list[list[list[str]]] = []
+        self.disliked_items: list[list[str]] = []
 
         self.feed: dict[str, Any] | None = None
         self.dirty: bool = True
@@ -353,6 +389,8 @@ class Mart:
         self.interest = dict(state.get("interest") or {})
         self.saved_collection = list(state.get("saved") or [])
         self.history = list(state.get("history") or [])
+        self.drops_shown = [[list(k) for k in d] for d in (state.get("drops_shown") or [])]
+        self.disliked_items = [list(x) for x in (state.get("disliked_items") or [])]
 
     # -- state projection ---------------------------------------------------
 
@@ -438,18 +476,83 @@ class Mart:
                 "interest": dict(self.interest),
                 "saved": list(self.saved_collection),
                 "history": list(self.history),
+                "drops_shown": [[list(k) for k in d] for d in self.drops_shown],
+                "disliked_items": [list(x) for x in self.disliked_items],
             },
         }
+
+    # -- no-repeat windowing (CD #229) --------------------------------------
+
+    def _terminal_excludes(self) -> set[tuple[str, str]]:
+        """Liked (-> saved shelf) + disliked (gesture) items — TERMINAL, never re-shown in the
+        feed (CD #229 cross-cut 2 + D3). They BYPASS the N-week window: a like leaves the churn
+        for the shelf (and boosts the lane), a dislike is a 'no' we never re-surface for freshness."""
+        out: set[tuple[str, str]] = set()
+        for s in self.saved_collection:
+            k = _std_id(s)
+            if k[0] and k[1]:
+                out.add(k)
+        for x in self.disliked_items:
+            if len(x) == 2 and x[0] and x[1]:
+                out.add((x[0], x[1]))
+        return out
+
+    def exclusion_set(self) -> set[tuple[str, str]]:
+        """Standalone items to keep OUT of the next drop: TERMINAL (liked/disliked, forever) +
+        the last `no_repeat_window` drops' items (NEUTRAL, resurface after the window). CD #229
+        D4: the L2 key is the exact product id (title, source); nothing coarser is windowed.
+        `no_repeat_window=0` disables only the NEUTRAL window — terminal excludes always apply."""
+        excl = self._terminal_excludes()
+        n = self.no_repeat_window
+        if n and self.drops_shown:
+            for drop in self.drops_shown[-n:]:
+                excl |= {(x[0], x[1]) for x in drop if len(x) == 2}
+        return excl
+
+    def _prior_drop_brands(self) -> set[str]:
+        """Brands filling the CURRENT (about-to-be-replaced) drop's standalone slots — the soft
+        brand-diversity nudge (CD #229 D4): don't fill the same need from the same brand two
+        drops running when an on-taste alternative exists. Soft (a candidate reorder), never an
+        exclusion — an alternative wins only if one exists."""
+        out: set[str] = set()
+        for e in (self.feed or {}).get("feed", []) or []:
+            if e.get("type") == "look":
+                continue
+            b = (e.get("brand") or "").strip().lower()
+            if b:
+                out.add(b)
+        return out
+
+    def shown_total(self) -> int:
+        """Distinct standalone items shown across ALL drops (the sim's coverage read)."""
+        seen: set[tuple[str, str]] = set()
+        for drop in self.drops_shown:
+            seen |= {(x[0], x[1]) for x in drop if len(x) == 2}
+        return len(seen)
+
+    def _record_drop(self) -> None:
+        """Log the just-built feed's standalone ids as one drop (the window substrate)."""
+        self.drops_shown.append([list(k) for k in _std_shown_ids(self.feed)])
 
     # -- feed regen ---------------------------------------------------------
 
     async def regenerate(self, *, exclude: set[tuple[str, str]] | None = None) -> dict[str, Any]:
-        """Rebuild `.feed` from the current (effective) state — pure passthrough to the
-        on-main blend assembler with the Mart's seams, so the feed never diverges from
-        `blended_feed`. `exclude` (CD #212) drops standalone items shown in prior drops —
-        the simulator's no-repeat weekly-drop behaviour (saved collection persists separately)."""
+        """Rebuild `.feed` from the current (effective) state — pure passthrough to the on-main
+        blend assembler with the Mart's seams, so the feed never diverges from `blended_feed`.
+
+        No-repeat windowing (CD #229): the exclusion is computed from Mart STATE
+        (`exclusion_set`) — the last N drops (neutral) plus terminal liked/disliked items — so
+        the surface and the sim share ONE window definition and it moves to prod cadence (#182)
+        with the object. L1 rotation (need persists, product rotates) happens down in
+        `build_feed`, which skips excluded exact products and soft-demotes the prior drop's
+        brands. `exclude=` is still accepted (merged in) for a caller that wants extra ids.
+        Each rebuild RECORDS its shown ids as the next drop."""
         from services.mart.harness.feed_blend import build_blended_feed
 
+        excl = self.exclusion_set()
+        if exclude:
+            excl |= {(x[0], x[1]) for x in exclude}
+        soft_demote_brands = self._prior_drop_brands()
         self.feed = await build_blended_feed(
             self.effective_profile(),
             self.looks,
@@ -460,7 +563,8 @@ class Mart:
             grade_looks=self.grade_looks,
             with_taste=self.with_taste,
             resolve_links=self.resolve_links,
-            exclude=exclude,
+            exclude=excl,
+            soft_demote_brands=soft_demote_brands,
             search_fn=self.search_fn,
             need_completer=self.need_completer,
             grade_completer=self.grade_completer,
@@ -470,6 +574,7 @@ class Mart:
             vision_fn=self.vision_fn,
         )
         self.dirty = False
+        self._record_drop()
         return self.feed
 
     async def ensure_feed(self) -> dict[str, Any]:
@@ -560,6 +665,10 @@ class Mart:
         ref_label = _join(terms) or str(ref)
 
         if signal_type == "positive":
+            # CD #229 cross-cut (2): a like ships BOTH halves — the BOOST (toward, so the feed
+            # makes more-like-it) AND the REMOVAL (the item goes to the saved shelf and, via
+            # `_terminal_excludes` reading `saved_collection`, leaves the feed churn so it isn't
+            # re-suggested). Removal without the boost would just quiet the feed — backwards.
             for t in terms:
                 self.toward[t] = self.toward.get(t, 0) + 1
             if payload is not None:
@@ -569,9 +678,18 @@ class Mart:
                 {"turn": self.turn, "kind": "positive", "ref": ref_label, "reply": reply}, regen_now=regen_now
             )
         if signal_type == "negative":
-            for t in terms:
-                self._add_hard_rejection(t)
-            reply = f"Got it, steering clear of {ref_label}." if terms else "Got it."
+            # CD #229 D3: a gesture on a card is an ITEM dislike -> hard-exclude the EXACT item
+            # (terminal, bypasses the window), and it NEVER touches the brand — killing a brand
+            # off one tap is the 'said no to one Nike tee, never shown Nike again' failure. A look
+            # reacts as a UNIT -> soft-demote its lane; an unresolved ref -> soft-demote the term.
+            # Brand-level negatives come ONLY from explicit typed language (routed to `away`).
+            if _kind == "item" and payload is not None:
+                self._add_disliked(payload)
+                reply = "Got it — I won't show that one again."
+            else:
+                for t in terms:
+                    self.away[t] = self.away.get(t, 0) + 1
+                reply = f"Got it, easing off {ref_label}." if terms else "Got it."
             return await self._commit_turn(
                 {"turn": self.turn, "kind": "negative", "ref": ref_label, "reply": reply}, regen_now=regen_now
             )
@@ -649,6 +767,13 @@ class Mart:
     def _add_hard_rejection(self, term: str) -> None:
         if term and term.lower() not in {r.lower() for r in self.hard_rejections}:
             self.hard_rejections.append(term)
+
+    def _add_disliked(self, payload: dict[str, Any]) -> None:
+        """Record a gesture-disliked item as a TERMINAL exclude (CD #229 D3) — the exact
+        (title, source), never the brand. No-op if the ref can't be pinned to a concrete item."""
+        k = _std_id(payload)
+        if k[0] and k[1] and [k[0], k[1]] not in self.disliked_items:
+            self.disliked_items.append([k[0], k[1]])
 
     async def _commit_turn(self, turn: dict[str, Any], *, regen_now: bool) -> dict[str, Any]:
         """Shared tail for the regen-triggering signals (feedback/positive/negative):
