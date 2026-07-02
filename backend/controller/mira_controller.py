@@ -1533,12 +1533,31 @@ class MiraController(
             return None  # this intent gets its own answer; products wait a turn
         task = pending.get("task")
         if pending.get("products") is None and (task is None or not task.done()):
+            # Board commerce R2 P4 Fix B: the hallucination-window precondition — a
+            # narration-compatible turn arrived while the search is still in flight, so
+            # the normal coaching handler runs without products (guarded prompt-side by
+            # commerce_search_pending). Logged with a stable token so the real-world race
+            # frequency is measurable before tuning any bounded-await mitigation.
+            logger.info(
+                "shop_async: shop_pending_inflight_ms=%d intent=%s query=%r — coaching turn proceeds without products",
+                round((time.monotonic() - pending.get("fired_at", 0.0)) * 1000),
+                intent,
+                pending.get("query", ""),
+            )
             return None  # still in flight — narrate on a later turn
 
         from utils.config import EURA_SHOP_PENDING_TTL_SEC
 
-        if time.monotonic() - pending.get("fired_at", 0.0) > EURA_SHOP_PENDING_TTL_SEC:
-            self._pending_shop = None  # stale prices/listings — drop silently
+        _age_sec = time.monotonic() - pending.get("fired_at", 0.0)
+        if _age_sec > EURA_SHOP_PENDING_TTL_SEC:
+            # Board commerce R2 P4 Fix B: the TTL drop was silent — log it so lost
+            # results are visible (candidate for a shop_search_lost flag, Fix D).
+            logger.info(
+                "shop_async: shop_pending_ttl_dropped age_s=%d query=%r — results never narrated",
+                round(_age_sec),
+                pending.get("query", ""),
+            )
+            self._pending_shop = None  # stale prices/listings — drop without narrating
             return None
 
         query = pending.get("query", "")
@@ -1658,6 +1677,11 @@ class MiraController(
             # all search attempts. Surfaced so the narration prompt can address an empty
             # result instead of going silent. Reset to False at the start of each shop turn.
             "shop_search_empty": getattr(self.state, "shop_search_empty", False),
+            # Board commerce R2 P4 Fix A: a fired product search hasn't been narrated yet
+            # (still in flight, or ready but this turn's intent deferred it). True here means
+            # _narrate_pending_shop declined this turn — the coaching prompt must not present
+            # products as found. Consumed/cleared slots read as False.
+            "shop_search_pending": getattr(self, "_pending_shop", None) is not None,
             # Board commerce P4 — how many products the current shop turn intends to narrate
             # (default 3; an explicit user-requested 1-5). Informational for the coaching prompt;
             # the operative count control is the narration user_msg in _narrate_shop_products.

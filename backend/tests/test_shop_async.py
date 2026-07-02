@@ -374,9 +374,123 @@ async def test_build_coaching_context_emits_shop_search_empty():
     c._get_cached_user_profile = lambda: {}
     c._recent_conversation_block = lambda: ""
 
+    c._pending_shop = None  # Fix A: no in-flight search on this path
     ctx = await c._build_coaching_context("anything")
     assert ctx["shop_search_empty"] is True
 
     c.state.shop_search_empty = False
     ctx2 = await c._build_coaching_context("anything")
     assert ctx2["shop_search_empty"] is False
+
+
+async def test_build_coaching_context_emits_shop_search_pending():
+    """Board commerce R2 P4 Fix A: an un-narrated in-flight search must surface as
+    shop_search_pending=True in the coaching context so the guardrail section renders on
+    the follow-up turn. A consumed/absent slot reads as False."""
+    c = MiraController.__new__(MiraController)
+    c.fsm = None
+    c._tier1_memory = {}
+    c._tier2_recalls = []
+    c._current_cv_context = None
+    c._enrichment_task = None
+    c._sourced_context = None
+    c._pipeline_metrics = {}
+    c.state = types.SimpleNamespace(conversation_history=[], shop_search_empty=False, context={})
+
+    async def _noop_tier1():
+        return None
+
+    c._ensure_tier1_loaded = _noop_tier1
+    c._get_cached_user_profile = lambda: {}
+    c._recent_conversation_block = lambda: ""
+
+    # A pending slot present (search fired, not yet narrated) → True.
+    c._pending_shop = {"query": "overshirt", "products": None, "task": None, "fired_at": 0.0}
+    ctx = await c._build_coaching_context("what did you find?")
+    assert ctx["shop_search_pending"] is True
+
+    # Consumed/absent slot → False.
+    c._pending_shop = None
+    ctx2 = await c._build_coaching_context("what did you find?")
+    assert ctx2["shop_search_pending"] is False
+
+
+async def test_narrate_pending_logs_inflight_precondition(monkeypatch, caplog):
+    """Board commerce R2 P4 Fix B: a narration-compatible turn arriving while the search is
+    still in flight is the hallucination-window precondition. It must be logged (stable token)
+    so the real-world race frequency is measurable, and _narrate_pending_shop must return None
+    (fall through to the guarded coaching turn) without consuming the slot."""
+    import logging
+
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([{"brand": "X"}], delay=5.0))
+    c = _bare_controller()
+    c._fire_shop_search("chore coat", None, "")
+    assert c._pending_shop is not None and c._pending_shop.get("products") is None
+
+    with caplog.at_level(logging.INFO):
+        out = await c._narrate_pending_shop("what did you find?", "general_chat")
+
+    assert out is None  # fell through to the normal (guarded) coaching turn
+    assert c._pending_shop is not None  # slot NOT consumed — narrates on a later turn
+    assert "shop_pending_inflight_ms" in caplog.text
+    c._drop_pending_shop()  # clean up the background task
+
+
+async def test_narrate_ttl_drop_logs(monkeypatch, caplog):
+    """Board commerce R2 P4 Fix B: the 120s TTL drop was previously silent. It must now log a
+    stable token (shop_pending_ttl_dropped) so lost results are visible — the signal Fix D
+    would turn into a shop_search_lost flag. Behavior (drop + return None) stays unchanged."""
+    import logging
+
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([{"brand": "X", "title": "T"}]))
+    monkeypatch.setattr(cfg, "EURA_SHOP_PENDING_TTL_SEC", 0.0)  # everything is instantly stale
+    c = _bare_controller()
+    c._fire_shop_search("chore coat", None, "")
+    await asyncio.sleep(0.05)  # let the search complete so it's ready-but-stale (not in-flight)
+
+    with caplog.at_level(logging.INFO):
+        out = await c._narrate_pending_shop("cool", "general_chat")
+
+    assert out is None
+    assert c._pending_shop is None  # dropped
+    assert "shop_pending_ttl_dropped" in caplog.text
+    # Must NOT have taken the in-flight branch — the search had completed, it's a staleness drop.
+    assert "shop_pending_inflight_ms" not in caplog.text
+
+
+async def test_deferred_intent_keeps_pending_flag_true(monkeypatch):
+    """Board commerce R2 P4 Fix A, safe-direction contract: when products are READY but this
+    turn's intent defers narration (weather_check etc.), _narrate_pending_shop keeps the slot,
+    so _build_coaching_context on that same turn must report shop_search_pending=True and the
+    guardrail renders. Pins the intended behavior (don't confabulate; narrate next turn) so a
+    future refactor can't silently flip the flag off while the slot is still live."""
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([{"brand": "Uniqlo", "title": "Tee"}]))
+    c = MiraController.__new__(MiraController)
+    c.fsm = None
+    c._tier1_memory = {}
+    c._tier2_recalls = []
+    c._current_cv_context = None
+    c._enrichment_task = None
+    c._sourced_context = None
+    c._pipeline_metrics = {}
+    c._pending_shop = None
+    c.user_id = "u"
+    c.modality = "voice"
+    c.state = types.SimpleNamespace(conversation_history=[], shop_search_empty=False, context={})
+
+    async def _noop_tier1():
+        return None
+
+    c._ensure_tier1_loaded = _noop_tier1
+    c._get_cached_user_profile = lambda: {}
+    c._recent_conversation_block = lambda: ""
+
+    c._fire_shop_search("tee", None, "")
+    await asyncio.sleep(0.05)  # search completes — products READY
+    # Deferred intent: narration held back, slot kept.
+    out = await c._narrate_pending_shop("what's the weather", "weather_check")
+    assert out is None
+    assert c._pending_shop is not None  # ready but not narrated this turn
+    # Same-turn coaching context must flag pending so the guardrail renders.
+    ctx = await c._build_coaching_context("what's the weather")
+    assert ctx["shop_search_pending"] is True

@@ -664,6 +664,21 @@ Right: "I couldn't find anything great online right now, but Corridor and Uniqlo
 
 Wrong: "Drake's makes a white linen pocket square at about $45 — clean and versatile."
 Right: "Nothing came up that I'd vouch for. For pocket squares, Drake's and Kent Wang are worth checking — both do clean linen options.\"""",
+    # Commerce search-pending (board commerce R2 P4 Fix A): conditionally injected ONLY when
+    # a background product search is still in flight or its results haven't been narrated yet
+    # (shop_search_pending=True in ctx). Its PRESENCE is the signal — on a normal turn it
+    # isn't here at all. Stops Eura from confabulating search results (real brands + plausible
+    # prices presented as hits) on the follow-up turn after the bridge line, when the search
+    # hasn't actually returned anything yet.
+    "commerce_search_pending": """SEARCH STILL RUNNING — YOUR PRODUCT SEARCH HASN'T COME BACK YET:
+You kicked off a product search and told the user you'd pull options, but the results are NOT in yet. You have found nothing so far this turn.
+- Do NOT narrate products as if you found them. Do NOT name a specific product with a price as though it came back in a search — there are no results to report yet.
+- If they ask what you found, say you're still pulling them — casual, one short line, then answer their question or keep coaching. The real picks land on a later turn.
+- Frame any brand names as YOUR OWN directional advice, not search hits.
+
+Wrong: "Found a few — the Carhartt WIP Sid Pant at $120 is the standout."
+Right: "Still pulling those — give me a beat. Meanwhile, on the fit question: ..."
+Right: "Almost there, one more sec on the options. What's the occasion, so I can narrow them?\"""",
     "proactive_context": """PROACTIVE CONTEXT-BUILDING
 
 You learn about the user's life through natural conversation over time. Never through interrogation.
@@ -877,10 +892,15 @@ def _shop_enabled() -> bool:
 # entry point and assembles conditionally.
 def _build_full_prompt() -> str:
     # Exactly one of the two mutually-exclusive commerce sections renders (board #4).
-    # commerce_empty_search (board commerce P3) is a runtime presence-signal section —
-    # only valid when the last search was empty — so it's excluded from this default
-    # (non-empty) backwards-compat blob and injected only by build_coaching_prompt().
-    skip = {"commerce_empty_search", "commerce_ban" if _shop_enabled() else "commerce_active"}
+    # commerce_empty_search (board commerce P3) and commerce_search_pending (board commerce
+    # R2 P4) are runtime presence-signal sections — only valid when the last search was
+    # empty / a search is still pending — so they're excluded from this default
+    # backwards-compat blob and injected only by build_coaching_prompt().
+    skip = {
+        "commerce_empty_search",
+        "commerce_search_pending",
+        "commerce_ban" if _shop_enabled() else "commerce_active",
+    }
     return "\n\n---\n\n".join(v for k, v in _PROMPT_SECTIONS.items() if k not in skip)
 
 
@@ -913,6 +933,11 @@ _CONDITIONAL_SECTIONS = {
     # shop search resolved to zero products. Presence of the section is the signal to the
     # model; absent on normal turns, so non-empty narration is unchanged.
     "commerce_empty_search": lambda ctx: _shop_enabled() and ctx.get("shop_search_empty", False),
+    # Commerce search-pending (board commerce R2 P4 Fix A): only when commerce is active AND
+    # a fired product search hasn't been narrated yet (in flight, or ready but deferred to a
+    # narration-compatible turn). Ordered after commerce_active so the don't-narrate override
+    # is recency-weighted against the narration instructions, like commerce_empty_search.
+    "commerce_search_pending": lambda ctx: _shop_enabled() and ctx.get("shop_search_pending", False),
     "proactive_context": lambda ctx: True,  # lightweight enough to always include
     # Phase A §2.5 / v3: TASTE IDENTITY block. Gated on BOTH confidence AND
     # the presence of renderable surface content (synthesized_anchor). A
