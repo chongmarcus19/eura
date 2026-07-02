@@ -208,6 +208,7 @@ def grade_junk(products: list[Product]) -> AxisResult:
         detail={
             "junk_count": junk,
             "marketplace_count": marketplace,
+            "resale_count": classes.count("resale"),
             "ok_count": classes.count("ok"),
             "total": total,
             "junk_rate": junk / total,
@@ -267,8 +268,9 @@ def grade_allowlist(products: list[Product]) -> AxisResult:
 #   1.00  on the curated brand graph        — Eura's actual vouch
 #   0.80  own-domain retailer, off-graph    — brand sells on its own site (Filson)
 #   0.50  unrecognized retailer             — neutral, neither flagged nor vouched
-#   0.45  mixed-provenance marketplace      — amazon/ebay/etsy, uncertain seller
+#   0.45  mixed-provenance marketplace      — amazon/etsy/walmart, uncertain seller
 #   0.40  value / fast-fashion (caveated)   — SHEIN etc.: real cheap goods, not junk
+#   0.35  peer-to-peer resale               — Poshmark/eBay/Grailed: real brand, wrong provenance
 #   0.10  junk marketplace                  — aliexpress/temu/... (scam-seller risk)
 #   0.00  authored known-scam blocklist     — Pomuyoo/Cicinia/Suits Outlets/...
 #
@@ -283,6 +285,7 @@ _LEGIT_OWN_DOMAIN = 0.8
 _LEGIT_NEUTRAL = 0.5
 _LEGIT_MARKETPLACE = 0.45
 _LEGIT_VALUE = 0.4
+_LEGIT_RESALE = 0.35  # CD #233 D4 — P2P resale, below mixed marketplace (0.45)
 _LEGIT_JUNK = 0.1
 _LEGIT_DROPSHIP = 0.0
 
@@ -310,6 +313,13 @@ def _legitimacy_for(p: Product, graph: Any) -> tuple[float, str]:
     # 2b. Cheap-but-real value / fast-fashion — real goods, recommendable w/ caveat.
     if verdict == "value" or is_value_brand(p.source, p.brand, host, p.title):
         return _LEGIT_VALUE, "value / fast-fashion (real but cheap — caveat)"
+    # 2c. P2P resale (CD #233 D4) — checked BEFORE the graph vouch: a stranger's secondhand
+    # listing is a compromised SOURCE even for a graph brand (Todd Snyder via Poshmark), so
+    # provenance overrides the brand here. This keeps the source-quality DROP visible in the
+    # eval (a resale slot scores 0.35; dropping it to a clean retailer lifts the axis).
+    # Distinct from mixed marketplace (0.45, checked after graph) which can be brand-direct.
+    if verdict == "resale":
+        return _LEGIT_RESALE, "peer-to-peer resale (wrong provenance)"
     # 3. On the curated brand graph — Eura's vouch (strongest positive).
     if graph is not None:
         rec = graph.get_brand(p.brand) if p.brand else None

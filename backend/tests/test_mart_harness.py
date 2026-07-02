@@ -126,7 +126,13 @@ def test_parse_price_symbols_and_commas():
 def test_classify_domain():
     assert classify_domain("aliexpress.com") == "junk"
     assert classify_domain("https://sub.aliexpress.com/x") == "junk"
-    assert classify_domain("ebay.co.uk") == "marketplace"
+    # CD #233 D1: pure-P2P resale split out of 'marketplace' into 'resale'.
+    assert classify_domain("ebay.co.uk") == "resale"
+    assert classify_domain("poshmark.com") == "resale"
+    assert classify_domain("https://www.grailed.com/listings/x") == "resale"
+    # amazon/etsy/walmart stay 'marketplace' (mixed, often brand-direct — not dropped).
+    assert classify_domain("amazon.com") == "marketplace"
+    assert classify_domain("etsy.com") == "marketplace"
     assert classify_domain("drmartens.com") == "ok"
     assert classify_domain("") == "ok"
 
@@ -1276,3 +1282,62 @@ def test_sourcing_taste_outranks_retailer():
     products = [_prod("Filson Jacket", "Filson", source="poshmark.com"), _prod("Noah Tee", "Noah", source="noah.com")]
     out = _apply_taste_sourcing(products, _spec_with_signals(toward=["workwear"], away=["streetwear"]), _SOURCING_GRAPH)
     assert out[0].brand == "Filson"
+
+
+# --- CD #233 item 1: source-quality stage (floor-backed resale DROP + retailer demote) ---
+
+
+def test_source_quality_drops_resale_when_cleaner_exists():
+    from services.mart.harness.engine import _apply_source_quality
+
+    products = [
+        _prod("Todd Snyder Chore Coat", "Todd Snyder", source="poshmark.com"),  # resale — dropped
+        _prod("Todd Snyder Chore Coat", "Todd Snyder", source="toddsnyder.com"),
+        _prod("Filson Cruiser", "Filson", source="filson.com"),
+        _prod("Noah Tee", "Noah", source="noah.com"),
+    ]
+    out = _apply_source_quality(products, min_results=3)
+    sources = [p.source for p in out]
+    assert "poshmark.com" not in sources  # resale dropped: 3 clean items remain
+    assert len(out) == 3
+
+
+def test_source_quality_floor_backfills_when_resale_is_only_source():
+    from services.mart.harness.engine import _apply_source_quality
+
+    # every result is resale -> the floor keeps enough so the slot is never emptied.
+    products = [
+        _prod("Kapital Ring Coat", "Kapital", source="grailed.com"),
+        _prod("Kapital Boro", "Kapital", source="poshmark.com"),
+    ]
+    out = _apply_source_quality(products, min_results=3)
+    assert len(out) == 2  # nothing cleaner exists -> both kept rather than an empty feed
+
+
+def test_source_quality_demotes_factory_below_mainline():
+    from services.mart.harness.engine import _apply_source_quality
+
+    products = [
+        _prod("Chinos", "BananaRepublic", source="Banana Republic Factory"),
+        _prod("Chinos Slim", "BananaRepublic", source="bananarepublic.com"),
+    ]
+    out = _apply_source_quality(products, min_results=1)
+    assert "factory" not in (out[0].source or "").lower()  # mainline leads, factory demoted
+
+
+def test_source_quality_flag_only_on_sourced_config():
+    # Frozen A/B configs stay source_quality=False (byte-identical); only the mart feed opts in.
+    from services.mart.harness.engine import ENGINE_CONFIGS
+
+    assert ENGINE_CONFIGS["brand_gate_filtered_sourced"].source_quality is True
+    for name in ("raw_serpapi", "brand_gate_filtered", "brand_gate_filtered_budget"):
+        assert ENGINE_CONFIGS[name].source_quality is False
+
+
+def test_legitimacy_resale_tier_below_marketplace():
+    from services.mart.harness.grader import _LEGIT_MARKETPLACE, _LEGIT_RESALE, grade_legitimacy
+
+    assert _LEGIT_RESALE < _LEGIT_MARKETPLACE
+    # a graph-worthy brand via a resale source scores the resale tier (provenance overrides).
+    res = grade_legitimacy([_prod("Filson Mackinaw", "Filson", source="poshmark.com")])
+    assert res.score == _LEGIT_RESALE

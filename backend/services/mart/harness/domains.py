@@ -81,27 +81,38 @@ VALUE_DOMAINS: frozenset[str] = frozenset(
     }
 )
 
-# Marketplaces that are not junk per se but mix first- and third-party sellers,
-# so a hit there is "uncertain provenance" rather than clean. Tracked separately
-# so we can decide later whether to gate them.
-MARKETPLACE_DOMAINS: frozenset[str] = frozenset(
+# Peer-to-peer RESALE platforms (CD #233 D1): a stranger's used/secondhand listing, not
+# the brand or a clean retailer. A graph brand legitimately shows up here (Todd Snyder via
+# Poshmark), but it's the wrong PROVENANCE — no affiliate attribution, no size/stock
+# guarantee, condition unknown. Split out of MARKETPLACE_DOMAINS so the source-quality
+# stage can FLOOR-BACKED DROP these (surface only when resale is the sole source), a step
+# stronger than the demote MARKETPLACE_DOMAINS gets. eBay lives here (predominantly P2P
+# resale) per CD's #233 list; amazon/walmart/etsy stay in MARKETPLACE (mixed, often the
+# brand-direct or a fine retailer — must NOT be dropped).
+RESALE_DOMAINS: frozenset[str] = frozenset(
     {
         "ebay.com",
         "ebay.co.uk",
-        "etsy.com",
         "poshmark.com",
         "mercari.com",
-        "amazon.com",
-        "amazon.co.uk",
-        "walmart.com",
-        # Peer-to-peer RESALE platforms (CD #210/#212): a graph brand can legitimately
-        # show up here, but it's a stranger's listing, not the brand/clean retailer — the
-        # mart's graph_prefer stage DEMOTES these below brand-direct (never drops).
         "depop.com",
         "grailed.com",
         "vinted.com",
         "vestiairecollective.com",
         "thredup.com",
+    }
+)
+
+# Marketplaces that are not junk per se but mix first- and third-party sellers, so a hit
+# there is "uncertain provenance" rather than clean — DEMOTED, not dropped. Pure P2P resale
+# moved to RESALE_DOMAINS above (a harder floor-backed drop, CD #233 D1); what remains is
+# mixed 1st/3rd-party where the brand-direct or a legit retailer is common.
+MARKETPLACE_DOMAINS: frozenset[str] = frozenset(
+    {
+        "etsy.com",
+        "amazon.com",
+        "amazon.co.uk",
+        "walmart.com",
     }
 )
 
@@ -149,11 +160,13 @@ def domain_of(url: str) -> str:
 
 
 def classify_domain(domain_or_url: str) -> str:
-    """Classify a result's source as 'junk', 'value', 'marketplace', or 'ok'.
+    """Classify a result's source as 'junk', 'value', 'resale', 'marketplace', or 'ok'.
 
     'value' = cheap-but-real fast-fashion (SHEIN etc.): real goods, low quality —
-    knowable + recommendable with a caveat, NOT junk. 'ok' means "not on a
-    known-bad/mixed list" — NOT "vetted retailer."
+    knowable + recommendable with a caveat, NOT junk. 'resale' = peer-to-peer secondhand
+    (Poshmark/eBay/Grailed): real brand, wrong provenance (a stranger's listing) — floor-
+    dropped by the source-quality stage. 'ok' means "not on a known-bad/mixed list" — NOT
+    "vetted retailer."
     """
     host = domain_of(domain_or_url) or (domain_or_url or "").lower().strip()
     if not host:
@@ -166,6 +179,8 @@ def classify_domain(domain_or_url: str) -> str:
             return "junk"
         if candidate in VALUE_DOMAINS:
             return "value"
+        if candidate in RESALE_DOMAINS:
+            return "resale"
         if candidate in MARKETPLACE_DOMAINS:
             return "marketplace"
     return "ok"
