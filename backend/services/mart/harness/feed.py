@@ -28,6 +28,28 @@ def _identity(p: dict[str, Any]) -> tuple[str, str]:
     return ((p.get("title") or "").strip().lower(), (p.get("source") or "").strip().lower())
 
 
+def _rotate_picks(
+    products: list[dict[str, Any]],
+    per_need: int,
+    exclude: set[tuple[str, str]],
+    soft_demote_brands: set[str],
+) -> list[dict[str, Any]]:
+    """L1 rotation (CD #229): from a need's RANKED candidates pick the top `per_need` NOT in
+    `exclude` — the need slot persists, its product rotates. `soft_demote_brands` (prior drop's
+    brands) sinks below fresh-brand candidates of equal rank (stable, soft). If EVERY candidate is
+    excluded the need yields nothing this drop (the slot stays empty rather than force a windowed
+    repeat) — with a real candidate pool + an N-week window that's rare; the window resurfaces the
+    product a drop or two later. Both empty -> byte-identical to `products[:per_need]`."""
+    if not products:
+        return []
+    ranked = products
+    if soft_demote_brands:
+        ranked = sorted(products, key=lambda p: (p.get("brand") or "").strip().lower() in soft_demote_brands)
+    if exclude:
+        ranked = [p for p in ranked if _identity(p) not in exclude]
+    return ranked[:per_need]
+
+
 def _flat(p: dict[str, Any]) -> dict[str, Any]:
     return {
         "title": p.get("title"),
@@ -54,10 +76,21 @@ async def build_feed(
     max_size: int = FEED_MAX,
     resolve_links: bool = True,
     link_resolver: Any = None,
+    exclude: set[tuple[str, str]] | None = None,
+    soft_demote_brands: set[str] | None = None,
 ) -> dict[str, Any]:
     """Run each Need through `config`, take its top `per_need` pick(s), then assemble:
     dedup identical products, cap per category, cut to `max_size` — keeping the
     highest-scoring Need's pick when something has to drop.
+
+    L1 rotation (CD #229): `exclude` is the set of exact product ids `(title, source)` shown in
+    the no-repeat WINDOW (+ terminal liked/disliked). The need SLOT persists but its PRODUCT
+    rotates — each need takes its top-ranked candidate NOT in `exclude` instead of the absolute
+    top pick, so the feed stays fresh without dropping the slot (the anti-starvation fix). Both
+    default `None` -> every existing caller is byte-identical. `soft_demote_brands` (the prior
+    drop's brands) is a SOFT reorder: a need prefers a different brand two drops running when an
+    on-taste alternative exists — not an exclusion, so the same brand still wins if it's the only
+    on-taste option.
 
     `resolve_links` (board #133, default ON) repoints the final items' URLs from
     Google's intermediate page to the real retailer (Immersive Product API) and swaps
@@ -69,9 +102,11 @@ async def build_feed(
     candidates: list[dict[str, Any]] = []
     all_queries: list[dict[str, Any]] = []  # the actual searches Eura fired (cost + tuning)
     serp_calls = 0
+    exclude = exclude or set()
+    soft_demote_brands = soft_demote_brands or set()
     for need in needs:
         res = await runner.run_spec(need, config, search_fn=search_fn, with_taste=with_taste, judge_fn=judge_fn)
-        picks = res["products"][:per_need]
+        picks = _rotate_picks(res["products"], per_need, exclude, soft_demote_brands)
         counters = res.get("counters") or {}
         fired = counters.get("queries") or []
         serp_calls += counters.get("search_calls", 0)

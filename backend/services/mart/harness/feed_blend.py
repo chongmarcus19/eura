@@ -247,7 +247,8 @@ async def build_blended_feed(
     with_taste: bool = True,
     dedup: bool = True,
     resolve_links: bool = True,
-    exclude: set[tuple[str, str]] | None = None,  # CD #212 no-repeat: items shown in prior drops
+    exclude: set[tuple[str, str]] | None = None,  # CD #212/#229 no-repeat window: exact ids to keep out
+    soft_demote_brands: set[str] | None = None,  # CD #229 D4: prior drop's brands, soft-demoted in rotation
     # injectable seams (offline tests / A-B) ----------------------------------
     search_fn: Any = None,
     need_completer: Any = None,
@@ -343,6 +344,12 @@ async def build_blended_feed(
         max_size=standalone_count,
         resolve_links=resolve_links,
         link_resolver=link_resolver,
+        # CD #229 L1 rotation: rotate each need's PRODUCT at the source (skip windowed/terminal
+        # ids, soft-demote the prior drop's brands) so a need keeps its slot with a fresh product
+        # instead of the blend dropping it to an empty slot. assemble_blend's `exclude` stays as a
+        # final guard below.
+        exclude=exclude,
+        soft_demote_brands=soft_demote_brands,
     )
     item_entries = [_item_entry(x) for x in standalone.get("feed", [])]
 
