@@ -83,6 +83,134 @@ def _to_float(raw: str | None) -> float | None:
         return None
 
 
+# --- Spoken-number normalization (board #12 Problem 2) ---------------------------
+# Voice transcripts render numbers as WORDS ("a hundred bucks"), but every budget
+# regex below requires a digit group, so a spoken budget silently parses to None and
+# no cap is applied. We normalize spoken numerals to digits FIRST, then run the
+# existing four regexes unchanged. The normalizer only rewrites numbers; it never
+# decides what is a budget — the regexes + _MONEY_SIGNAL + _MIN_PLAUSIBLE_BUDGET do
+# (so "size ten" -> "size 10" still fails the gate and yields None).
+_NUM_UNITS = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
+}
+_NUM_TENS = {
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
+}
+# "couple" is a deterministic quantifier = 2 ("a couple hundred" -> 200). "few" is
+# deliberately absent: "a few hundred" is too vague for a hard cap, so it stays
+# unmapped and falls through to None (board #12 review #1/#4).
+_NUM_QUANT = {"couple": 2}
+_NUM_SCALES = {"hundred": 100, "thousand": 1000, "grand": 1000}
+# All tokens that can appear inside a spoken-number run (incl. the article "a"/"an",
+# which only carries a value of 1 in front of a scale, and the connector "and").
+_NUM_TOKENS = set(_NUM_UNITS) | set(_NUM_TENS) | set(_NUM_QUANT) | set(_NUM_SCALES) | {"a", "an", "and"}
+_NUM_RUN = re.compile(
+    r"\b(?:"
+    + "|".join(sorted(_NUM_TOKENS, key=len, reverse=True))
+    + r")(?:[\s-]+(?:"
+    + "|".join(sorted(_NUM_TOKENS, key=len, reverse=True))
+    + r"))*\b",
+    re.IGNORECASE,
+)
+
+
+def _words_to_number(tokens: list[str]) -> int | None:
+    """Convert a run of spoken-number tokens to an int, or None if the run carries
+    no concrete numeric value (a bare article "a", or a bare scale "hundred" with no
+    multiplier — the latter guards "a few hundred" from becoming 100)."""
+    pending_a = False  # "a"/"an" grants a multiplier of 1, but ONLY before a scale
+    and_seen = False  # an "and" since the last scale — flags a spoken RANGE, not a number
+    current = 0
+    total = 0
+    saw_number = False
+
+    def _add(value: int) -> None:
+        # Colloquial price shorthand: a lone single digit (1-9) followed by a sub-100
+        # word means digit*100 + word ("two fifty" -> 250, "one twenty" -> 120,
+        # "three ninety" -> 390). Standard forms are unaffected because they lead with
+        # the tens word ("seventy five": current=70, not <10, so -> 75).
+        nonlocal current
+        if 0 < current < 10 and value < 100:
+            current = current * 100 + value
+        else:
+            current += value
+
+    for w in tokens:
+        if w in ("a", "an"):
+            pending_a = True
+            continue
+        if w == "and":
+            and_seen = True
+            continue
+        if w in _NUM_UNITS:
+            _add(_NUM_UNITS[w])
+        elif w in _NUM_TENS:
+            _add(_NUM_TENS[w])
+        elif w in _NUM_QUANT:
+            _add(_NUM_QUANT[w])
+        elif w in _NUM_SCALES:
+            # A scale after an "and" that would multiply a running value is never valid
+            # number-speak ("hundred and fifty" puts the scale BEFORE the "and"); it's a
+            # spoken range like "fifty and a hundred". Bail so the run stays as words and
+            # 50*100=5000 never happens — the RANGE/plain regexes handle it downstream.
+            if and_seen and current > 0:
+                return None
+            mult = current if current > 0 else (1 if pending_a else 0)
+            if mult == 0:
+                return None  # bare scale, no multiplier -> not a spoken number
+            scale = _NUM_SCALES[w]
+            if scale >= 1000:
+                total += mult * scale
+                current = 0
+            else:
+                current = mult * scale
+            and_seen = False
+        else:
+            continue
+        saw_number = True
+        pending_a = False
+    result = total + current
+    return result if saw_number and result > 0 else None
+
+
+def _normalize_spoken_numbers(text: str) -> str:
+    """Rewrite spoken-number runs ("a hundred", "seventy five", "a couple hundred")
+    to their digit form so the budget regexes can match. Runs that carry no numeric
+    value are left untouched."""
+
+    def _repl(m: re.Match) -> str:
+        tokens = re.split(r"[\s-]+", m.group(0).lower())
+        val = _words_to_number(tokens)
+        return str(val) if val is not None else m.group(0)
+
+    return _NUM_RUN.sub(_repl, text)
+
+
 def _parse_shop_budget(text: str) -> float | None:
     """Pull a budget ceiling from the utterance. None when no price is stated.
 
@@ -90,6 +218,9 @@ def _parse_shop_budget(text: str) -> float | None:
     bound), a post-positioned cue ("150 max"), a pre-positioned cue ("under 150"),
     then a bare price ("$200" / "200 dollars").
     """
+    # Normalize spoken numbers to digits first (board #12 Problem 2) so voice
+    # transcripts like "under a hundred bucks" reach the digit-based regexes below.
+    text = _normalize_spoken_numbers(text)
     # Range — take the upper bound, but ONLY when the utterance carries a money signal
     # (board #12): a bare range like "90 to 100 degrees" / "100 to 150 people" must not be
     # read as a budget now that this runs on every turn. Also ignore implausibly-low ranges
