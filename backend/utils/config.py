@@ -263,6 +263,19 @@ EURA_SHOP_TASTE_REORDER = os.getenv("EURA_SHOP_TASTE_REORDER", "on").strip().low
     "on",
 )
 
+# EURA_SHOP_SOURCE_QUALITY (CD #233 item 1): apply the mart source-quality stage to the
+# conversational shop path — floor-backed DROP of pure-P2P resale (Poshmark/eBay/Grailed)
+# + retailer-rank demote of factory/outlet + mixed marketplaces. INDEPENDENT of the taste-
+# reorder flag on purpose (build req 2): source quality is a legitimacy/attribution concern,
+# not a taste one, so it must hold even with taste-reorder off. Runs post-fetch before the
+# taste reorder / graph partition. DEFAULT ON; 0/false reverts to today's behavior.
+EURA_SHOP_SOURCE_QUALITY = os.getenv("EURA_SHOP_SOURCE_QUALITY", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 # EURA_SHOP_OPENWEB_PRIMARY (board commerce R2 P1): fix brand-OR-clause dilution. The
 # steered query appends ("BrandA" OR "BrandB" ...), and Google Shopping ranks hard on that
 # disjunction — drowning the user's style terms (a "rugged cargo pants" ask returns any
