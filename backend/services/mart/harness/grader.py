@@ -32,11 +32,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from services.mart.harness.domains import (
-    classify_domain,
+    classify_source,
     domain_of,
     is_affiliate_link,
     is_known_dropship,
-    is_value_brand,
     normalize_tokens,
 )
 from services.mart.harness.engine import Product, resolve_query_gender
@@ -192,23 +191,20 @@ def grade_junk(products: list[Product]) -> AxisResult:
     classes: list[str] = []
     histogram: Counter[str] = Counter()
     for p in products:
-        # Classify on the merchant source first, then the product URL host.
-        verdict = classify_domain(p.source)
-        if verdict == "ok":
-            verdict = classify_domain(p.product_url)
-        classes.append(verdict)
+        # Classify on DOMAIN + merchant-NAME (CD #240), so display-name sources are caught.
+        classes.append(classify_source(p.source, p.product_url, p.brand, p.title))
         histogram[(p.source or p.domain or "unknown")] += 1
     total = len(products)
-    junk = classes.count("junk")
-    marketplace = classes.count("marketplace")
+    junk = classes.count("junk")  # scam marketplaces only (aliexpress/temu) — the junk_rate score
     return AxisResult(
         "junk_rate",
         applicable=True,
         score=1.0 - junk / total,  # higher score = less junk
         detail={
             "junk_count": junk,
-            "marketplace_count": marketplace,
-            "resale_count": classes.count("resale"),
+            "marketplace_count": classes.count("marketplace"),
+            "junk_resale_count": classes.count("junk_resale"),
+            "curated_resale_count": classes.count("curated_resale"),
             "ok_count": classes.count("ok"),
             "total": total,
             "junk_rate": junk / total,
@@ -267,25 +263,31 @@ def grade_allowlist(products: list[Product]) -> AxisResult:
 # Per-product score, highest-confidence signal wins:
 #   1.00  on the curated brand graph        — Eura's actual vouch
 #   0.80  own-domain retailer, off-graph    — brand sells on its own site (Filson)
+#   0.55  curated resale (authenticated)    — Grailed/The RealReal: checked AFTER graph
 #   0.50  unrecognized retailer             — neutral, neither flagged nor vouched
 #   0.45  mixed-provenance marketplace      — amazon/etsy/walmart, uncertain seller
 #   0.40  value / fast-fashion (caveated)   — SHEIN etc.: real cheap goods, not junk
-#   0.35  peer-to-peer resale               — Poshmark/eBay/Grailed: real brand, wrong provenance
+#   0.35  junk resale                       — eBay/Poshmark/Mercari: checked BEFORE graph
 #   0.10  junk marketplace                  — aliexpress/temu/... (scam-seller risk)
 #   0.00  authored known-scam blocklist     — Pomuyoo/Cicinia/Suits Outlets/...
 #
-# scam (0.00) vs value (0.40) is the key split: a scam ships garbage not-as-pictured;
-# value ships the real (cheap) item, so it's recommendable WITH a caveat, never
-# blocked. The "returns/policy page present" heuristic from the design is omitted
-# here (needs a fetch; deterministic axes stay offline). It can ride link_validity.
+# The two resale tiers (CD #240) sit on OPPOSITE sides of the graph vouch. JUNK resale
+# (unauthenticated P2P) is checked BEFORE the graph — a stranger's eBay listing of a graph
+# brand could be counterfeit, so provenance OVERRIDES the vouch (0.35). CURATED resale
+# (authenticated: Grailed/The RealReal) is checked AFTER the graph — a graph brand there
+# keeps 1.0, a non-graph brand scores 0.55 (a real, recommendable source). Source class is
+# resolved by `classify_source` (domain AND merchant-name), so SerpAPI display-name sources
+# are caught, not just literal domains (#237). scam (0.00) vs value (0.40) is the other key
+# split: a scam ships garbage; value ships the real (cheap) item, recommendable w/ caveat.
 # ---------------------------------------------------------------------------
 
 _LEGIT_GRAPH_BRAND = 1.0
 _LEGIT_OWN_DOMAIN = 0.8
+_LEGIT_CURATED_RESALE = 0.55  # CD #240 — authenticated resale, above neutral, below own-domain
 _LEGIT_NEUTRAL = 0.5
 _LEGIT_MARKETPLACE = 0.45
 _LEGIT_VALUE = 0.4
-_LEGIT_RESALE = 0.35  # CD #233 D4 — P2P resale, below mixed marketplace (0.45)
+_LEGIT_RESALE = 0.35  # CD #233 D4 / #240 — JUNK (unauthenticated) P2P resale
 _LEGIT_JUNK = 0.1
 _LEGIT_DROPSHIP = 0.0
 
@@ -304,22 +306,20 @@ def _legitimacy_for(p: Product, graph: Any) -> tuple[float, str]:
     # 1. Authored known-SCAM blocklist — strongest negative, LLM-independent.
     if is_known_dropship(p.source, p.brand, host, p.title):
         return _LEGIT_DROPSHIP, "known scam storefront (authored blocklist)"
-    # 2. Junk marketplace (source first, then product URL host).
-    verdict = classify_domain(p.source)
-    if verdict == "ok":
-        verdict = classify_domain(p.product_url)
+    # Source class from DOMAIN and merchant-NAME (CD #240) — catches SerpAPI display-name
+    # sources ("eBay - discount-gifts") that a domain-only check misses (#237).
+    verdict = classify_source(p.source, p.product_url, p.brand, p.title)
+    # 2. Junk marketplace (aliexpress/temu) — scam-seller risk.
     if verdict == "junk":
         return _LEGIT_JUNK, "junk marketplace (scam-seller risk)"
     # 2b. Cheap-but-real value / fast-fashion — real goods, recommendable w/ caveat.
-    if verdict == "value" or is_value_brand(p.source, p.brand, host, p.title):
+    if verdict == "value":
         return _LEGIT_VALUE, "value / fast-fashion (real but cheap — caveat)"
-    # 2c. P2P resale (CD #233 D4) — checked BEFORE the graph vouch: a stranger's secondhand
-    # listing is a compromised SOURCE even for a graph brand (Todd Snyder via Poshmark), so
-    # provenance overrides the brand here. This keeps the source-quality DROP visible in the
-    # eval (a resale slot scores 0.35; dropping it to a clean retailer lifts the axis).
-    # Distinct from mixed marketplace (0.45, checked after graph) which can be brand-direct.
-    if verdict == "resale":
-        return _LEGIT_RESALE, "peer-to-peer resale (wrong provenance)"
+    # 2c. JUNK resale (CD #240) — checked BEFORE the graph vouch: an unauthenticated P2P
+    # listing (eBay/Poshmark) of a graph brand could be counterfeit, so provenance OVERRIDES
+    # the brand (0.35). This also keeps the source-quality DROP visible in the eval.
+    if verdict == "junk_resale":
+        return _LEGIT_RESALE, "junk resale (unauthenticated P2P, wrong provenance)"
     # 3. On the curated brand graph — Eura's vouch (strongest positive).
     if graph is not None:
         rec = graph.get_brand(p.brand) if p.brand else None
@@ -328,6 +328,11 @@ def _legitimacy_for(p: Product, graph: Any) -> tuple[float, str]:
             rec = hits[0] if hits else None
         if rec is not None:
             return _LEGIT_GRAPH_BRAND, f"brand graph: {rec.get('brand', '')}"
+    # 3b. CURATED resale (CD #240) — checked AFTER the graph: authenticated marketplaces
+    # (Grailed/The RealReal) are a real source Eura recommends. A graph brand there already
+    # returned 1.0 above; a non-graph brand scores 0.55 (above neutral/marketplace).
+    if verdict == "curated_resale":
+        return _LEGIT_CURATED_RESALE, "curated resale (authenticated marketplace)"
     # 4. Mixed-provenance marketplace — uncertain seller, not vouched.
     if verdict == "marketplace":
         return _LEGIT_MARKETPLACE, "mixed-provenance marketplace"
