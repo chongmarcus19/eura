@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from services.mart.harness.looks_resolver import is_color_term
+from services.fashion.color_vocab import is_color_term
 from services.mart.harness.mart import Mart
 from services.mart.harness.need_generator import build_generation_prompt
 
@@ -112,3 +112,20 @@ def test_effective_profile_no_color_leaves_palette_untouched():
     m.toward["old-money"] = 1
     ep = m.effective_profile()
     assert "color_palette" not in ep or not (ep.get("color_palette") or {}).get("best_colors")
+
+
+def test_verbose_color_phrase_routes_to_color_not_style():
+    # Regression for the #232 leak (#233 item 2a): a VERBOSE descriptive color phrase — color
+    # words embedded mid-sentence, not a short tone-family token — must route to the color axis,
+    # not dilute the style bucket. Exercises is_color_term's re.findall token-scan branch (now in
+    # color_vocab) end-to-end through the Mart routing; existing tests only cover single words +
+    # short tone phrases, so this specific path was unpinned.
+    phrase = "muted neutrals: oatmeal, cream, stone, with a navy anchor"
+    assert is_color_term(phrase)  # the classifier, from its new home
+    m = Mart({"gender": "men", "taste_identity": "old-money", "preferences": [], "rejections": [], "owns": []})
+    m.toward["old-money"] = 1  # style stays the lane
+    m.toward[phrase] = 1  # the verbose color phrase
+    ep = m.effective_profile()
+    assert phrase not in ep["preferences"]  # did NOT leak into the style bucket
+    assert phrase in (ep.get("color_palette") or {}).get("best_colors", [])  # routed to color
+    assert "old-money" in ep["preferences"]  # style lane intact

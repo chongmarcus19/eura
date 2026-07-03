@@ -30,6 +30,7 @@ import asyncio
 import re
 from typing import Any
 
+from services.fashion.color_vocab import COLOR_FAMILY
 from services.mart.harness import runner
 from services.mart.harness.engine import SearchFn
 from services.mart.harness.looks import Look, get_look
@@ -126,69 +127,9 @@ def engine_color(role: Any, look: Look) -> str | None:
     return COLOR_NORMALIZATION.get(tok, tok) if tok else None
 
 
-# Wider color vocabulary for the POST-HOC match (board #163): a target color counts as
-# present if ANY word in its family appears in the product's extensions/title. Lets a
-# "brown" target match a "tan"/"rust"/"cognac" boot, a "cream" target match "ecru"/
-# "oatmeal", etc. — the recall the strict single-token substring lacked. Targets not
-# listed match only themselves. Extend from the grading loop.
-COLOR_FAMILY: dict[str, list[str]] = {
-    "brown": ["brown", "tan", "rust", "amber", "camel", "chocolate", "cognac", "walnut", "taupe", "mocha", "chestnut"],
-    "cream": ["cream", "ecru", "ivory", "off-white", "off white", "oatmeal", "natural", "bone", "beige", "oat"],
-    "tan": ["tan", "beige", "sand", "khaki", "camel", "stone", "taupe"],
-    "beige": ["beige", "tan", "sand", "khaki", "stone", "oatmeal", "cream"],
-    "grey": ["grey", "gray", "charcoal", "heather", "slate", "stone", "ash", "graphite"],
-    "charcoal": ["charcoal", "grey", "gray", "graphite", "slate"],
-    "navy": ["navy", "blue", "indigo", "midnight"],
-    "blue": ["blue", "navy", "indigo", "denim"],
-    "indigo": ["indigo", "blue", "denim", "navy"],
-    "black": ["black", "onyx", "jet"],
-    "white": ["white", "optic", "ivory"],
-    "olive": ["olive", "green", "khaki", "fatigue", "sage", "army"],
-    "green": ["green", "olive", "forest", "sage", "khaki"],
-    "burgundy": ["burgundy", "maroon", "wine", "oxblood", "port"],
-}
-
-
-# Tone-family PHRASES the concrete-color COLOR_FAMILY doesn't carry. A color/tone signal is
-# an ORTHOGONAL axis to a style lane (#173) — this small set complements COLOR_FAMILY, it is
-# NOT a parallel color word-list (CD #225: reuse COLOR_FAMILY, don't duplicate it).
-_TONE_FAMILIES: frozenset[str] = frozenset(
-    {
-        "earth tones",
-        "earth tone",
-        "earthy",
-        "earthy tones",
-        "jewel tones",
-        "jewel tone",
-        "pastels",
-        "pastel",
-        "neutrals",
-        "neutral",
-        "muted",
-        "muted tones",
-        "muted neutrals",
-        "warm tones",
-        "cool tones",
-        "monochrome",
-        "tonal",
-    }
-)
-# All concrete color words, flattened from the #173 COLOR_FAMILY (keys + family members).
-_COLOR_WORDS: frozenset[str] = frozenset({w for fam in COLOR_FAMILY.values() for w in fam} | set(COLOR_FAMILY))
-
-
-def is_color_term(term: str) -> bool:
-    """True when a free-text taste term is a COLOR / tone signal — an axis ORTHOGONAL to the
-    style lane (#173), so the Mart routes it to the color channel (`color_palette`) instead of
-    the style-preference bucket where it would dilute the lane. Reuses the #173 COLOR_FAMILY
-    vocab for concrete colors ('navy', 'olive', 'camel'), plus the tone-family phrases above
-    ('earth tones') that COLOR_FAMILY doesn't cover."""
-    t = (term or "").strip().lower()
-    if not t:
-        return False
-    if t in _TONE_FAMILIES:
-        return True
-    return any(tok in _COLOR_WORDS for tok in re.findall(r"[a-z]+", t))
+# COLOR_FAMILY, the tone-family phrases, and is_color_term now live in the shared
+# services/fashion/color_vocab.py (extracted CD #233 item 2b). COLOR_FAMILY is re-imported at
+# the top of this module for color_match below; the Mart imports is_color_term from there.
 
 
 def color_match(product: dict[str, Any], target_color: str | None) -> bool:

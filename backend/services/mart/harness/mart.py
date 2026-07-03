@@ -400,8 +400,8 @@ class Mart:
         soft "less X" lean until seen PROMOTE_THRESHOLD times, then a hard rejection; a
         hard rejection (explicit/typed-specific negative) is immediate; implicit interest
         nudges only once it reaches INTEREST_THRESHOLD. `need_generator` is never touched."""
+        from services.fashion.color_vocab import is_color_term
         from services.mart.harness.brand_gate import _parse_taste
-        from services.mart.harness.looks_resolver import is_color_term
 
         prof = dict(self.profile)
         prefs = list(prof.get("preferences", []) or [])
