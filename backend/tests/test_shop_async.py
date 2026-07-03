@@ -613,3 +613,14 @@ async def test_classify_intents_threads_shop_pending_end_to_end():
     )
     assert intents[0]["intent"] == "general_chat"
     assert intents[0]["params"].get("bridge_followup") is True
+
+
+async def test_classify_intents_bridge_survives_multi_intent_bail():
+    """The bridge check runs BEFORE the multi-intent bail, so a compound follow-up with
+    " and " ("cool and did you find anything?") — which would otherwise bail out of the
+    regex fast-path to the LLM (risking a shop_for_item label + live-search cancel) — is
+    still caught and routed to general_chat while a search is pending. Offline (no LLM)."""
+    for phrase in ["cool and did you find anything?", "thanks, and what came up?"]:
+        intents = await classify_intents(phrase, in_session_state={"shop_search_pending": True})
+        assert intents[0]["intent"] == "general_chat", phrase
+        assert intents[0]["params"].get("bridge_followup") is True, phrase
