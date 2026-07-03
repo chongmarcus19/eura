@@ -81,32 +81,31 @@ VALUE_DOMAINS: frozenset[str] = frozenset(
     }
 )
 
-# Peer-to-peer RESALE platforms (CD #233 D1): a stranger's used/secondhand listing, not
-# the brand or a clean retailer. A graph brand legitimately shows up here (Todd Snyder via
-# Poshmark), but it's the wrong PROVENANCE — no affiliate attribution, no size/stock
-# guarantee, condition unknown. Split out of MARKETPLACE_DOMAINS so the source-quality
-# stage can FLOOR-BACKED DROP these (surface only when resale is the sole source), a step
-# stronger than the demote MARKETPLACE_DOMAINS gets. eBay lives here (predominantly P2P
-# resale) per CD's #233 list; amazon/walmart/etsy stay in MARKETPLACE (mixed, often the
-# brand-direct or a fine retailer — must NOT be dropped).
-RESALE_DOMAINS: frozenset[str] = frozenset(
-    {
-        "ebay.com",
-        "ebay.co.uk",
-        "poshmark.com",
-        "mercari.com",
-        "depop.com",
-        "grailed.com",
-        "vinted.com",
-        "vestiairecollective.com",
-        "thredup.com",
-    }
+# RESALE splits into two tiers (CD #240). JUNK resale = random-reseller P2P: no
+# authentication, variable quality, no affiliate path — floor-backed DROPPED (the #216/#237
+# junk, e.g. Todd Snyder via eBay). CURATED resale = authenticated / quality-controlled
+# marketplaces — DEMOTED below authorized retailers but KEPT: this is where Eura's target
+# user actually shops (Grailed, The RealReal); blanket-dropping conflicts with taste≠budget
+# (schema rule #18). Each tier has a DOMAIN set (host match) AND a NAME set (merchant display
+# name), because live SerpAPI gives `source` as a display name ("eBay - discount-gifts") and
+# `product_url` as a Google-Shopping redirect — the real host is never visible, so a
+# domain-only check misses everything (the #237 looks bug). Name-matching mirrors the
+# is_value_brand / is_known_dropship machinery.
+JUNK_RESALE_DOMAINS: frozenset[str] = frozenset(
+    {"ebay.com", "ebay.co.uk", "poshmark.com", "mercari.com", "depop.com", "vinted.com"}
 )
+JUNK_RESALE_NAMES: frozenset[str] = frozenset({"ebay", "poshmark", "mercari", "depop", "vinted"})
+
+CURATED_RESALE_DOMAINS: frozenset[str] = frozenset(
+    {"grailed.com", "therealreal.com", "vestiairecollective.com", "thredup.com"}
+)
+CURATED_RESALE_NAMES: frozenset[str] = frozenset({"grailed", "realreal", "vestiaire", "thredup"})
 
 # Marketplaces that are not junk per se but mix first- and third-party sellers, so a hit
 # there is "uncertain provenance" rather than clean — DEMOTED, not dropped. Pure P2P resale
-# moved to RESALE_DOMAINS above (a harder floor-backed drop, CD #233 D1); what remains is
-# mixed 1st/3rd-party where the brand-direct or a legit retailer is common.
+# lives in the JUNK/CURATED_RESALE sets above; what remains is mixed 1st/3rd-party where the
+# brand-direct or a legit retailer is common. NAME set added (CD #240 Q2) for the same
+# display-name blind spot.
 MARKETPLACE_DOMAINS: frozenset[str] = frozenset(
     {
         "etsy.com",
@@ -115,6 +114,7 @@ MARKETPLACE_DOMAINS: frozenset[str] = frozenset(
         "walmart.com",
     }
 )
+MARKETPLACE_NAMES: frozenset[str] = frozenset({"amazon", "walmart", "etsy"})
 
 # Substrings that signal an affiliate-wrapped / tracked link. Used by the link
 # axis to check whether monetization is in place. Phase 1 (pre-wrapper) expects
@@ -160,13 +160,14 @@ def domain_of(url: str) -> str:
 
 
 def classify_domain(domain_or_url: str) -> str:
-    """Classify a result's source as 'junk', 'value', 'resale', 'marketplace', or 'ok'.
+    """Classify a result's source by DOMAIN as 'junk', 'value', 'junk_resale',
+    'curated_resale', 'marketplace', or 'ok'.
 
     'value' = cheap-but-real fast-fashion (SHEIN etc.): real goods, low quality —
-    knowable + recommendable with a caveat, NOT junk. 'resale' = peer-to-peer secondhand
-    (Poshmark/eBay/Grailed): real brand, wrong provenance (a stranger's listing) — floor-
-    dropped by the source-quality stage. 'ok' means "not on a known-bad/mixed list" — NOT
-    "vetted retailer."
+    recommendable with a caveat, NOT junk. 'junk_resale' = random-reseller P2P
+    (eBay/Poshmark): floor-dropped. 'curated_resale' = authenticated marketplace
+    (Grailed/The RealReal): demoted, kept. 'ok' means "not on a known-bad/mixed list" —
+    NOT "vetted retailer." Domain-only; use `classify_source` to also catch display names.
     """
     host = domain_of(domain_or_url) or (domain_or_url or "").lower().strip()
     if not host:
@@ -179,10 +180,40 @@ def classify_domain(domain_or_url: str) -> str:
             return "junk"
         if candidate in VALUE_DOMAINS:
             return "value"
-        if candidate in RESALE_DOMAINS:
-            return "resale"
+        if candidate in JUNK_RESALE_DOMAINS:
+            return "junk_resale"
+        if candidate in CURATED_RESALE_DOMAINS:
+            return "curated_resale"
         if candidate in MARKETPLACE_DOMAINS:
             return "marketplace"
+    return "ok"
+
+
+def classify_source(source: str = "", product_url: str = "", brand: str = "", title: str = "") -> str:
+    """The authoritative source tier, combining DOMAIN and merchant-NAME signals (CD #240).
+
+    Live SerpAPI gives `source` as a merchant display name and `product_url` as a Google
+    redirect, so a domain-only check misses resale/marketplace entirely (#237). This checks
+    the source host, then the URL host, then falls back to display-name matching over
+    (source, brand, title) — the same `_matches_name_set` machinery `is_value_brand` uses.
+    Returns one of: 'junk', 'junk_resale', 'curated_resale', 'value', 'marketplace', 'ok'.
+    Known-scam storefronts stay a separate hard override (`is_known_dropship`), not here.
+    """
+    verdict = classify_domain(source)
+    if verdict == "ok":
+        verdict = classify_domain(product_url)
+    if verdict != "ok":
+        return verdict
+    # Domain gave nothing (display-name source + redirect URL) — match the merchant name.
+    fields = (source, brand, title)
+    if _matches_name_set(fields, JUNK_RESALE_NAMES):
+        return "junk_resale"
+    if _matches_name_set(fields, CURATED_RESALE_NAMES):
+        return "curated_resale"
+    if is_value_brand(*fields):
+        return "value"
+    if _matches_name_set(fields, MARKETPLACE_NAMES):
+        return "marketplace"
     return "ok"
 
 

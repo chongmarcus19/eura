@@ -24,6 +24,7 @@ from typing import Any
 
 from services.mart.harness.domains import (
     classify_domain,
+    classify_source,
     domain_of,
     is_known_dropship,
     normalize_tokens,
@@ -524,7 +525,7 @@ _OUTLET_RE = re.compile(r"\b(factory|outlet)\b", re.I)
 
 # The feed/shop paths carry Product dataclasses; the look resolver carries plain dicts
 # (runner.run_spec output). These accessors let the ONE source-quality definition below
-# serve both, so "what counts as resale" lives in exactly one place (domains.RESALE_DOMAINS).
+# serve both, so "what counts as resale" lives in exactly one place (domains.classify_source).
 def _src_of(p: Any) -> str:
     return (p.get("source") if isinstance(p, dict) else getattr(p, "source", "")) or ""
 
@@ -535,44 +536,53 @@ def _url_of(p: Any) -> str:
     return getattr(p, "product_url", "") or ""
 
 
+def _brand_of(p: Any) -> str:
+    return (p.get("brand") if isinstance(p, dict) else getattr(p, "brand", "")) or ""
+
+
+def _title_of(p: Any) -> str:
+    return (p.get("title") if isinstance(p, dict) else getattr(p, "title", "")) or ""
+
+
 def _source_class(p: Any) -> str:
-    """resale/junk/value/marketplace/ok for a Product or a result dict — source host
-    first, then the product-URL host (mirrors _is_junk)."""
-    verdict = classify_domain(_src_of(p))
-    if verdict == "ok":
-        verdict = classify_domain(_url_of(p))
-    return verdict
+    """junk/junk_resale/curated_resale/value/marketplace/ok for a Product or a result dict.
+    Combines DOMAIN and merchant-NAME signals (CD #240) — SerpAPI gives display-name sources
+    + Google-redirect URLs, so a domain-only check misses resale entirely (#237)."""
+    return classify_source(_src_of(p), _url_of(p), _brand_of(p), _title_of(p))
 
 
 def _retailer_rank(p: Any) -> int:
-    """CD #210/#212/#233 retailer/source-quality DEMOTION: prefer brand-direct / clean
-    retailers over mixed marketplaces, outlet lines, and resale. 0 = clean, 1 = value /
-    outlet-factory line, 2 = mixed marketplace (amazon/etsy/...), 3 = resale (Poshmark/
-    eBay/...) / junk. A tie-break BELOW taste; resale is ALSO floor-dropped upstream by
-    `_apply_source_quality` (CD #233 D1) — this rank orders whatever survives that drop.
-    Never itself a drop: a graph brand via a meh retailer still beats an empty slot."""
+    """CD #210/#212/#233/#240 retailer/source-quality DEMOTION: prefer brand-direct / clean
+    retailers, then value/outlet lines, then curated resale, then mixed marketplaces. 0 =
+    clean, 1 = value / outlet-factory line, 2 = curated resale (Grailed/The RealReal —
+    authenticated, ranks ABOVE mixed marketplace per CD #240), 3 = mixed marketplace
+    (amazon/etsy/...), 4 = junk resale / junk (floor-backfill only; junk resale is dropped
+    upstream by `_apply_source_quality`). A tie-break BELOW taste; never itself a drop."""
     if _OUTLET_RE.search(_src_of(p)):  # 'Banana Republic Factory', '... Outlet' — discount line
         return 1
-    return {"ok": 0, "value": 1, "marketplace": 2, "resale": 3, "junk": 3}.get(_source_class(p), 0)
+    return {"ok": 0, "value": 1, "curated_resale": 2, "marketplace": 3, "junk_resale": 4, "junk": 4}.get(
+        _source_class(p), 0
+    )
 
 
-def _is_resale(p: Any) -> bool:
-    """Peer-to-peer resale listing (Poshmark/eBay/Grailed/...) — real brand, wrong
-    provenance (a stranger's secondhand listing, no affiliate attribution / stock guarantee)."""
-    return _source_class(p) == "resale"
+def _is_junk_resale(p: Any) -> bool:
+    """Random-reseller P2P listing (eBay/Poshmark/Mercari/Depop/Vinted) — no authentication,
+    variable quality, no affiliate path. Floor-backed DROPPED (CD #240). Curated resale
+    (Grailed/The RealReal) is NOT junk — it's demoted via _retailer_rank, kept."""
+    return _source_class(p) == "junk_resale"
 
 
 def _apply_source_quality(products: list[Any], *, min_results: int = 3) -> list[Any]:
-    """CD #233 item 1 — source-quality stage, applied on the feed / shop / look paths.
+    """CD #233 item 1 / #240 — source-quality stage, applied on the feed / shop / look paths.
 
     Two moves, in order:
-      1. FLOOR-BACKED DROP of pure-P2P resale (CD #233 D1): drop Poshmark/eBay/Grailed/...
-         listings, but if that leaves fewer than `min_results` (resale was the ONLY source
-         for a role), backfill the cheapest-ranked resale so a slot is never emptied —
-         mirrors `_apply_legitimacy_filter`'s junk floor. Resale then appears only when
-         nothing cleaner exists.
-      2. Stable retailer-rank DEMOTE of what remains (CD #233 D2): clean / brand-direct
-         first, then value + outlet-factory lines, then mixed marketplaces. Same-brand
+      1. FLOOR-BACKED DROP of JUNK resale (CD #240): drop random-reseller P2P listings
+         (eBay/Poshmark/Mercari/Depop/Vinted), but if that leaves fewer than `min_results`
+         (junk resale was the ONLY source for a role), backfill the lowest-ranked so a slot
+         is never emptied — mirrors `_apply_legitimacy_filter`'s junk floor. CURATED resale
+         (Grailed/The RealReal — authenticated) is NOT dropped; it's demoted below.
+      2. Stable retailer-rank DEMOTE of what remains: clean / brand-direct first, then value
+         + outlet-factory lines, then curated resale, then mixed marketplaces. Same-brand
          mainline outranks its Factory line (the #216 Gap Factory issue). A demote, never a
          drop — a budget user can still see (and pick) a meaningfully cheaper factory item;
          full budget-aware factory handling is a v2 flag (CD #233 D2), not built here.
@@ -580,12 +590,12 @@ def _apply_source_quality(products: list[Any], *, min_results: int = 3) -> list[
     Self-contained so paths WITHOUT the taste-sourcing reorder (look-resolution, the shop
     path when taste-reorder is off) still get the penalty; on the feed, the later
     graph_prefer reorder re-applies retailer_rank as its own tie-break, so this is stable
-    and consistent, only the resale DROP is net-new there.
+    and consistent, only the junk-resale DROP is net-new there.
     """
-    clean = [p for p in products if not _is_resale(p)]
+    clean = [p for p in products if not _is_junk_resale(p)]
     if len(clean) < min_results:
-        resale = [p for p in products if _is_resale(p)]
-        clean = clean + resale[: max(0, min_results - len(clean))]
+        dropped = [p for p in products if _is_junk_resale(p)]
+        clean = clean + dropped[: max(0, min_results - len(clean))]
     return sorted(clean, key=_retailer_rank)
 
 

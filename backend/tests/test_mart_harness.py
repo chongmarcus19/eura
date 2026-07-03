@@ -126,15 +126,32 @@ def test_parse_price_symbols_and_commas():
 def test_classify_domain():
     assert classify_domain("aliexpress.com") == "junk"
     assert classify_domain("https://sub.aliexpress.com/x") == "junk"
-    # CD #233 D1: pure-P2P resale split out of 'marketplace' into 'resale'.
-    assert classify_domain("ebay.co.uk") == "resale"
-    assert classify_domain("poshmark.com") == "resale"
-    assert classify_domain("https://www.grailed.com/listings/x") == "resale"
+    # CD #240: resale split into two tiers by domain.
+    assert classify_domain("ebay.co.uk") == "junk_resale"
+    assert classify_domain("poshmark.com") == "junk_resale"
+    assert classify_domain("https://www.grailed.com/listings/x") == "curated_resale"
+    assert classify_domain("therealreal.com") == "curated_resale"
     # amazon/etsy/walmart stay 'marketplace' (mixed, often brand-direct — not dropped).
     assert classify_domain("amazon.com") == "marketplace"
     assert classify_domain("etsy.com") == "marketplace"
     assert classify_domain("drmartens.com") == "ok"
     assert classify_domain("") == "ok"
+
+
+def test_classify_source_matches_display_names():
+    # The #237 bug: SerpAPI gives a merchant DISPLAY NAME + a Google-redirect URL, so a
+    # domain-only check misses everything. classify_source matches the name too (CD #240).
+    from services.mart.harness.domains import classify_source
+
+    redirect = "https://www.google.com/search?ibp=oshop&q=x"
+    assert classify_source("eBay - discount-gifts", redirect) == "junk_resale"
+    assert classify_source("Poshmark", redirect) == "junk_resale"
+    assert classify_source("Grailed", redirect) == "curated_resale"
+    assert classify_source("The RealReal", redirect) == "curated_resale"
+    assert classify_source("Amazon.com - Seller", redirect) == "marketplace"
+    assert classify_source("Nordstrom", redirect) == "ok"
+    # a real host in source still classifies via the domain path.
+    assert classify_source("poshmark.com", "") == "junk_resale"
 
 
 def test_is_affiliate_link():
@@ -1284,31 +1301,65 @@ def test_sourcing_taste_outranks_retailer():
     assert out[0].brand == "Filson"
 
 
-# --- CD #233 item 1: source-quality stage (floor-backed resale DROP + retailer demote) ---
+# --- CD #240: two-tier source-quality (junk-resale DROP, curated-resale DEMOTE) ---
 
 
-def test_source_quality_drops_resale_when_cleaner_exists():
+def test_source_quality_drops_junk_resale_when_cleaner_exists():
     from services.mart.harness.engine import _apply_source_quality
 
     products = [
-        _prod("Todd Snyder Chore Coat", "Todd Snyder", source="poshmark.com"),  # resale — dropped
+        _prod("Todd Snyder Chore Coat", "Todd Snyder", source="poshmark.com"),  # junk resale — dropped
         _prod("Todd Snyder Chore Coat", "Todd Snyder", source="toddsnyder.com"),
         _prod("Filson Cruiser", "Filson", source="filson.com"),
         _prod("Noah Tee", "Noah", source="noah.com"),
     ]
     out = _apply_source_quality(products, min_results=3)
     sources = [p.source for p in out]
-    assert "poshmark.com" not in sources  # resale dropped: 3 clean items remain
+    assert "poshmark.com" not in sources  # junk resale dropped: 3 clean items remain
     assert len(out) == 3
 
 
-def test_source_quality_floor_backfills_when_resale_is_only_source():
+def test_source_quality_keeps_curated_resale_but_demotes_it():
+    # CD #240: Grailed / The RealReal are authenticated — KEPT (never dropped), just ranked
+    # below a clean authorized retailer of the same item. The taste!=budget case (#18).
     from services.mart.harness.engine import _apply_source_quality
 
-    # every result is resale -> the floor keeps enough so the slot is never emptied.
     products = [
-        _prod("Kapital Ring Coat", "Kapital", source="grailed.com"),
-        _prod("Kapital Boro", "Kapital", source="poshmark.com"),
+        _prod("Aime Leon Dore Rugby", "ALD", source="grailed.com"),  # curated — kept, demoted
+        _prod("Aime Leon Dore Rugby", "ALD", source="aimeleondore.com"),  # clean — leads
+        _prod("Drake's Oxford", "Drake's", source="drakes.com"),
+    ]
+    out = _apply_source_quality(products, min_results=3)
+    sources = [p.source for p in out]
+    assert "grailed.com" in sources  # curated resale NOT dropped
+    assert sources[-1] == "grailed.com"  # but ranked below the clean retailers
+    assert len(out) == 3
+
+
+def test_source_quality_drops_display_name_junk_resale():
+    # The #237 bug: SerpAPI source is a display name ("eBay - discount-gifts") and the URL is
+    # a Google redirect, so domain-only detection missed it. Name-matching catches it now.
+    from services.mart.harness.engine import _apply_source_quality
+
+    redirect = "https://www.google.com/search?ibp=oshop&q=x"
+    pool = [
+        {"source": "eBay - discount-gifts", "product_url": redirect, "title": "Timberland Watch"},
+        {"source": "Fossil", "product_url": redirect, "title": "Fossil Bennett Watch"},
+        {"source": "Timex", "product_url": redirect, "title": "Timex Easy Reader"},
+        {"source": "Macy's", "product_url": redirect, "title": "Timex Southview"},
+    ]
+    out = _apply_source_quality(pool, min_results=3)
+    assert not any("ebay" in (p["source"] or "").lower() for p in out)  # display-name eBay dropped
+    assert len(out) == 3
+
+
+def test_source_quality_floor_backfills_when_junk_resale_is_only_source():
+    from services.mart.harness.engine import _apply_source_quality
+
+    # every result is junk resale -> the floor keeps enough so the slot is never emptied.
+    products = [
+        _prod("Kapital Ring Coat", "Kapital", source="poshmark.com"),
+        _prod("Kapital Boro", "Kapital", source="mercari.com"),
     ]
     out = _apply_source_quality(products, min_results=3)
     assert len(out) == 2  # nothing cleaner exists -> both kept rather than an empty feed
@@ -1334,17 +1385,33 @@ def test_source_quality_flag_only_on_sourced_config():
         assert ENGINE_CONFIGS[name].source_quality is False
 
 
-def test_legitimacy_resale_tier_below_marketplace():
+def test_legitimacy_junk_resale_below_marketplace_and_overrides_graph():
     from services.mart.harness.grader import _LEGIT_MARKETPLACE, _LEGIT_RESALE, grade_legitimacy
 
     assert _LEGIT_RESALE < _LEGIT_MARKETPLACE
-    # a graph-worthy brand via a resale source scores the resale tier (provenance overrides).
+    # a graph-worthy brand via a JUNK resale source scores the junk tier: provenance overrides
+    # the vouch (an unauthenticated eBay listing could be counterfeit — CD #240 precedence C).
     res = grade_legitimacy([_prod("Filson Mackinaw", "Filson", source="poshmark.com")])
     assert res.score == _LEGIT_RESALE
 
 
+def test_legitimacy_curated_resale_tier():
+    from services.mart.harness.grader import (
+        _LEGIT_CURATED_RESALE,
+        _LEGIT_MARKETPLACE,
+        _LEGIT_NEUTRAL,
+        grade_legitimacy,
+    )
+
+    # curated resale sits above neutral(0.5) and marketplace(0.45) — authenticated (CD #240 B).
+    assert _LEGIT_MARKETPLACE < _LEGIT_NEUTRAL < _LEGIT_CURATED_RESALE
+    # a NON-graph brand via a curated source scores the curated tier (checked AFTER graph).
+    res = grade_legitimacy([_prod("Some Obscure Label Tee", "Obscure Label", source="grailed.com")])
+    assert res.score == _LEGIT_CURATED_RESALE
+
+
 def test_engine_honors_source_quality_flag_end_to_end():
-    # The wiring itself: run_spec_through_engine drops resale ONLY when the config flag is set.
+    # The wiring itself: run_spec_through_engine drops junk resale ONLY when the flag is set.
     # (Unit-testing _apply_source_quality can't prove the engine actually calls it.)
     resale = _raw("r", "Todd Snyder Chore Coat", "Todd Snyder", "$180", "poshmark.com", "https://poshmark.com/x")
     c1 = _raw("c1", "Todd Snyder Chore Coat", "Todd Snyder", "$258", "toddsnyder.com", "https://toddsnyder.com/x")
@@ -1354,7 +1421,7 @@ def test_engine_honors_source_quality_flag_end_to_end():
     items = [resale, c1, c2, c3]
     on = run_spec_through_engine(spec, {"name": "sq", "source_quality": True}, _fake_search(items))
     off = run_spec_through_engine(spec, {"name": "plain"}, _fake_search(items))
-    assert "poshmark.com" not in [p.source for p in on]  # flag on -> resale dropped (3 clean remain)
+    assert "poshmark.com" not in [p.source for p in on]  # flag on -> junk resale dropped (3 clean remain)
     assert "poshmark.com" in [p.source for p in off]  # flag off -> byte-identical to today, kept
 
 
@@ -1362,13 +1429,17 @@ def test_source_quality_helpers_accept_result_dicts():
     # The look-resolution pool is result DICTS, not Product objects. The shared helpers must
     # read source/url off both — a getattr/.get mixup would pass every Product test but break
     # looks silently.
-    from services.mart.harness.engine import _apply_source_quality, _is_resale, _retailer_rank
+    from services.mart.harness.engine import _apply_source_quality, _is_junk_resale, _retailer_rank
 
-    assert _is_resale({"source": "poshmark.com"}) is True
-    assert _is_resale({"source": "", "product_url": "https://grailed.com/x"}) is True  # falls back to url
-    assert _is_resale({"source": "filson.com"}) is False
-    assert _retailer_rank({"source": "Banana Republic Factory"}) == 1  # outlet demote on a dict
-    assert _retailer_rank({"source": "poshmark.com"}) == 3  # resale rank on a dict
+    assert _is_junk_resale({"source": "poshmark.com"}) is True
+    assert _is_junk_resale({"source": "", "product_url": "https://ebay.com/itm/x"}) is True  # url fallback
+    assert _is_junk_resale({"source": "Grailed", "product_url": ""}) is False  # curated is NOT junk
+    assert _is_junk_resale({"source": "filson.com"}) is False
+    # retailer_rank on dicts (CD #240 order): clean 0, outlet 1, curated 2, marketplace 3, junk resale 4.
+    assert _retailer_rank({"source": "Banana Republic Factory"}) == 1
+    assert _retailer_rank({"source": "Grailed"}) == 2
+    assert _retailer_rank({"source": "amazon.com"}) == 3
+    assert _retailer_rank({"source": "poshmark.com"}) == 4
     pool = [{"source": "poshmark.com"}, {"source": "filson.com"}, {"source": "noah.com"}, {"source": "drakes.com"}]
     kept = _apply_source_quality(pool, min_results=3)
-    assert {"source": "poshmark.com"} not in kept  # floor-drop works on the dict pool too
+    assert {"source": "poshmark.com"} not in kept  # junk-resale floor-drop works on the dict pool too
