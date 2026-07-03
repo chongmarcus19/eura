@@ -70,6 +70,27 @@ def _close_intent_client():
 # Regex fast path — skip LLM for clearly-expressed intents
 # ---------------------------------------------------------------------------
 
+# Board commerce R2 P4 (bridge-aware follow-up). When an async product search is
+# still pending (the bridge line fired, products not yet narrated), terse "did you
+# find anything?" follow-ups must NOT reach the LLM: it can label them shop_for_item,
+# which fires a NEW search and cancels the in-flight one (latest-wins), re-bridging on
+# junk. This only fires when shop_search_pending is set, so matching broadly is safe —
+# it always routes to general_chat (narration-compatible), letting _narrate_pending_shop
+# deliver the real products when they land.
+_BRIDGE_FOLLOWUP_RE = re.compile(
+    r"\b("
+    r"what(?:'?d| did| ?ve| have)? ?(?:you |ya |u )?(?:find|found|got|get|come up with)"
+    r"|(?:did |do |you |ya |u )+find anything"
+    r"|find anything"
+    r"|what came up|anything come up|anything come back|come up with anything"
+    r"|anything (?:good|come of it|turn up)"
+    r"|got anything|you got anything|whatcha got|what you got"
+    r"|show me (?:them|those|it|what you)"
+    r"|any (?:luck|options|picks)"
+    r")\b",
+    re.IGNORECASE,
+)
+
 # Each intent has: patterns (list of compiled regex), flow_aware (bool).
 # flow_aware=True: fires even during active flows (unambiguous iteration phrases)
 # flow_aware=False: only fires when current_flow is idle/None (original behavior)
@@ -270,6 +291,7 @@ def _try_regex_fast_path(
     current_flow: str | None = None,
     fsm_state: str | None = None,
     camera_active: bool = False,
+    shop_pending: bool = False,
 ) -> list[dict] | None:
     """Match clearly-expressed intents via regex, skipping the LLM call.
 
@@ -285,6 +307,13 @@ def _try_regex_fast_path(
     classifier has the right rules to handle it.
     """
     text = user_input.strip()
+
+    # Board commerce R2 P4 (bridge-aware follow-up): checked FIRST, before the
+    # multi-intent bail, so even a compound "cool, and what did you find?" is
+    # protected while a search is pending. Routes to general_chat — never to the
+    # LLM, which could pick shop_for_item and cancel the live search.
+    if shop_pending and _BRIDGE_FOLLOWUP_RE.search(text):
+        return [{"intent": "general_chat", "params": {"bridge_followup": True}, "priority": 1}]
 
     # Bail out on likely multi-intent inputs — let the LLM decompose them
     lower = text.lower()
@@ -397,7 +426,12 @@ async def classify_intents(
 
     # Regex fast path for high-confidence intents — skips LLM call (~20-30% of requests)
     # Runs AFTER flow context check so confirmations in active flows aren't intercepted.
-    regex_result = _try_regex_fast_path(user_input, current_flow, fsm_state=fsm_state, camera_active=camera_active)
+    # Board commerce R2 P4: pass the pending-shop flag so a bridge follow-up is caught
+    # here instead of reaching the LLM (which could route it to shop_for_item).
+    shop_pending = bool(in_session_state.get("shop_search_pending")) if isinstance(in_session_state, dict) else False
+    regex_result = _try_regex_fast_path(
+        user_input, current_flow, fsm_state=fsm_state, camera_active=camera_active, shop_pending=shop_pending
+    )
     if regex_result is not None:
         # 2026-05-26: [PIPELINE] Stage 3 — method=regex_fast_path (no LLM call).
         logger.info(
