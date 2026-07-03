@@ -711,6 +711,16 @@ class MiraController(
                         if self.fsm.occasion:
                             iss_snapshot["session_occasion"] = self.fsm.occasion
 
+                    # Board commerce R2 P4 (bridge-aware classifier): expose the
+                    # pending-shop state so the regex fast-path can route a bridge
+                    # follow-up ("what did you find?") to a narration-compatible
+                    # intent instead of letting the LLM pick shop_for_item, which
+                    # would fire a NEW search and cancel the live one (latest-wins).
+                    if getattr(self, "_pending_shop", None) is not None:
+                        if iss_snapshot is None:
+                            iss_snapshot = {}
+                        iss_snapshot["shop_search_pending"] = True
+
                     intents = await classify_intents(
                         user_input=user_input,
                         conversation_history=self.state.conversation_history,
@@ -1551,13 +1561,23 @@ class MiraController(
         _age_sec = time.monotonic() - pending.get("fired_at", 0.0)
         if _age_sec > EURA_SHOP_PENDING_TTL_SEC:
             # Board commerce R2 P4 Fix B: the TTL drop was silent — log it so lost
-            # results are visible (candidate for a shop_search_lost flag, Fix D).
+            # results are visible.
             logger.info(
                 "shop_async: shop_pending_ttl_dropped age_s=%d query=%r — results never narrated",
                 round(_age_sec),
                 pending.get("query", ""),
             )
             self._pending_shop = None  # stale prices/listings — drop without narrating
+            # Board commerce R2 P4 (loss-path guardrail): once the slot is dropped,
+            # shop_search_pending reads False and the anti-confab guardrail turns off
+            # — a later "what did you find?" would be free to confabulate. Reuse the
+            # existing empty-search flag (identical coaching behavior: "no results to
+            # report; frame brands as your own directional advice") so the guardrail
+            # persists past the drop. Mirrors the async-empty branch below (:1583).
+            # The shop_pending_ttl_dropped log token keeps the empty-vs-lost telemetry
+            # split. This fires same-turn: _narrate returns None -> the coaching handler
+            # runs next and _build_coaching_context reads the flag.
+            self.state.shop_search_empty = True
             return None
 
         query = pending.get("query", "")
