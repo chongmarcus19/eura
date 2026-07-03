@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import services.mart.recommend as rec_mod
 import utils.config as cfg
 from controller.handlers.chat_handlers import ChatHandlersMixin
+from controller.intent_classifier import _try_regex_fast_path, classify_intents
 from controller.mira_controller import MiraController
 
 
@@ -110,7 +111,11 @@ async def test_narrate_drops_stale_results(monkeypatch):
     await asyncio.sleep(0.05)
     out = await c._narrate_pending_shop("cool", "general_chat")
     assert out is None
-    assert c._pending_shop is None  # dropped silently
+    assert c._pending_shop is None  # dropped
+    # Board commerce R2 P4 (loss-path guardrail): the drop nulls the slot, so
+    # shop_search_pending would read False and stop guarding. Reuse the empty-search
+    # flag so the anti-confab guardrail persists on the same/next coaching turn.
+    assert c.state.shop_search_empty is True
 
 
 async def test_narrate_deflects_on_empty(monkeypatch):
@@ -494,3 +499,117 @@ async def test_deferred_intent_keeps_pending_flag_true(monkeypatch):
     # Same-turn coaching context must flag pending so the guardrail renders.
     ctx = await c._build_coaching_context("what's the weather")
     assert ctx["shop_search_pending"] is True
+
+
+# --- Board commerce R2 P4: loss-path guardrail (fix 1) --------------------------------
+
+
+def _context_controller(monkeypatch, products, *, delay=0.0):
+    """Richer controller wired for _build_coaching_context (mirrors the deferred-intent test)."""
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco(products, delay=delay))
+    c = MiraController.__new__(MiraController)
+    c.fsm = None
+    c._tier1_memory = {}
+    c._tier2_recalls = []
+    c._current_cv_context = None
+    c._enrichment_task = None
+    c._sourced_context = None
+    c._pipeline_metrics = {}
+    c._pending_shop = None
+    c.user_id = "u"
+    c.modality = "voice"
+    c.state = types.SimpleNamespace(conversation_history=[], shop_search_empty=False, context={})
+
+    async def _noop_tier1():
+        return None
+
+    c._ensure_tier1_loaded = _noop_tier1
+    c._get_cached_user_profile = lambda: {}
+    c._recent_conversation_block = lambda: ""
+    return c
+
+
+async def test_ttl_drop_persists_guardrail_into_context(monkeypatch):
+    """Deferred-mode reproduction: a search completes but is TTL-dropped before narration.
+    Once the slot is gone, shop_search_pending reads False — so the anti-confab guardrail
+    would vanish and a "what did you find?" turn could confabulate. Fix 1 flips the existing
+    shop_search_empty flag on the drop, so the SAME coaching turn still renders a guardrail."""
+    monkeypatch.setattr(cfg, "EURA_SHOP_PENDING_TTL_SEC", 0.0)  # instantly stale
+    c = _context_controller(monkeypatch, [{"brand": "X", "title": "T"}])
+    c._fire_shop_search("chore coat", None, "")
+    await asyncio.sleep(0.05)  # ready-but-stale
+
+    out = await c._narrate_pending_shop("cool", "general_chat")
+    assert out is None
+    assert c._pending_shop is None  # dropped
+
+    ctx = await c._build_coaching_context("cool")
+    # Slot is gone (no pending guardrail) but the loss-path flag keeps a guardrail present.
+    assert ctx["shop_search_pending"] is False
+    assert ctx["shop_search_empty"] is True
+
+
+async def test_async_error_sets_empty_guardrail(monkeypatch):
+    """Sibling loss path: the background search raised. _narrate consumes the errored slot,
+    deflects, and flags shop_search_empty so the guardrail is present next turn."""
+    c = _bare_controller()
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([], raises=True))
+    c._fire_shop_search("boom", None, "")
+    await asyncio.sleep(0.05)  # error resolves via the done-callback
+    out = await c._narrate_pending_shop("ok", "general_chat")
+    assert out is not None and "couldn't" in out["response"].lower()
+    assert c._pending_shop is None
+    assert c.state.shop_search_empty is True
+
+
+# --- Board commerce R2 P4: bridge-aware classifier fast-path (fix 2) ------------------
+
+_BRIDGE_FOLLOWUPS = [
+    "what did you find?",
+    "yeah what came up?",
+    "anything good?",
+    "did you find anything",
+    "you find anything?",
+    "got anything?",
+    "show me them",
+    "any luck?",
+    "cool, and what did you find?",  # compound — must still route
+]
+
+
+def test_bridge_followup_routes_to_general_chat_when_pending():
+    """The dangerous case the LLM creates: a bridge follow-up labeled shop_for_item fires a
+    NEW search and cancels the live one (latest-wins). When a search is pending, these route
+    to general_chat (narration-compatible) via regex — never reaching the LLM."""
+    for phrase in _BRIDGE_FOLLOWUPS:
+        out = _try_regex_fast_path(phrase, shop_pending=True)
+        assert out is not None, phrase
+        assert out[0]["intent"] == "general_chat", phrase
+        assert out[0]["params"].get("bridge_followup") is True, phrase
+
+
+def test_bridge_followup_ignored_when_not_pending():
+    """No pending search → the guard is inert; these fall through to the normal path (LLM),
+    so a genuine standalone question isn't hijacked into narration."""
+    for phrase in _BRIDGE_FOLLOWUPS:
+        out = _try_regex_fast_path(phrase, shop_pending=False)
+        assert not (out and out[0]["params"].get("bridge_followup")), phrase
+
+
+def test_genuine_shop_request_not_hijacked_by_bridge():
+    """A real new shop request while a search is pending must still be a shop request (which
+    supersedes the prior search) — the bridge guard only catches did-you-find follow-ups."""
+    for phrase in ["find me a navy jacket under $200", "i need new chelsea boots", "recommend a crewneck"]:
+        out = _try_regex_fast_path(phrase, shop_pending=True)
+        assert not (out and out[0]["params"].get("bridge_followup")), phrase
+
+
+async def test_classify_intents_threads_shop_pending_end_to_end():
+    """End-to-end through classify_intents: the pending flag arrives via in_session_state and
+    the bridge follow-up resolves to general_chat WITHOUT an LLM call (regex fast-path)."""
+    intents = await classify_intents(
+        "what did you find",
+        in_session_state={"shop_search_pending": True},
+    )
+    assert intents[0]["intent"] == "general_chat"
+    assert intents[0]["params"].get("bridge_followup") is True
