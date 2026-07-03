@@ -14,7 +14,7 @@ from controller.response_formatter import (
     format_general_chat_response,
 )
 from methods.retrieval import get_closet_items
-from services.mart.garment_vocab import has_garment_noun
+from services.mart.garment_vocab import first_garment_noun, has_garment_noun, split_shop_requests
 
 logger = logging.getLogger(__name__)
 
@@ -387,6 +387,20 @@ class ChatHandlersMixin:
 
     async def _handle_general_chat(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: Greetings, thanks, casual conversation"""
+
+        # Second-item confirmation (board Problem 5): after Eura offers "want me to find
+        # <pending> too?", a BARE "yeah"/"sure" lands here (a garment-bearing "yeah find me
+        # pants too" routes to shop_for_item directly). One-turn TTL: consume/clear the pending
+        # item now regardless — if it's a confirmation, fire the stashed search; otherwise the
+        # user moved on and we fall through to normal chat. The <=5-word guard keeps this to
+        # short affirmatives (belt-and-suspenders over classify_chat_type's exact-string match).
+        _state = getattr(self, "state", None)
+        if _state is not None and _state.shop_pending_item and _state.shop_pending_offered:
+            pending = _state.shop_pending_item
+            _state.shop_pending_item = None
+            _state.shop_pending_offered = False
+            if len(user_input.split()) <= 5 and classify_chat_type(user_input) == "confirmation":
+                return await self._handle_shop_for_item({"item": pending}, pending, context)
 
         chat_type = classify_chat_type(user_input)
 
@@ -1244,7 +1258,20 @@ Hard-to-pair items: {orphan_desc}.
         # Query: prefer a classifier-extracted item, else the utterance — but clean
         # BOTH (the gpt-4o-mini `item` is often the whole elaboration, not the phrase).
         raw_query = str((params or {}).get("item") or (params or {}).get("query") or "").strip()
-        query = _clean_shop_query(raw_query or user_input)
+
+        # Multi-item request (board Problem 5): "find me a shirt and some pants" splits into
+        # two garment segments. Search ONLY the first now; stash the second (FULL phrase, so
+        # its style adjectives survive) to offer after narration. A new explicit search always
+        # supersedes a stale pending offer, so clear it first. Detection runs on the raw
+        # utterance (the classifier `item` is often already collapsed to one garment).
+        self.state.shop_pending_item = None
+        self.state.shop_pending_offered = False
+        segments = split_shop_requests(user_input)
+        if len(segments) >= 2:
+            query = _clean_shop_query(segments[0])
+            self.state.shop_pending_item = segments[1]  # e.g. "some slim chinos"
+        else:
+            query = _clean_shop_query(raw_query or user_input)
         if not query:
             return {
                 "response": "What are you hunting for? Name the piece and I'll pull some options.",
@@ -1421,6 +1448,20 @@ Hard-to-pair items: {orphan_desc}.
             f'User\'s exact phrasing: "{user_input[:400]}"\n\n'
             f"{count_instruction}"
         )
+
+        # Second-item offer (board Problem 5): the user named a second garment in the same
+        # breath ("...and some chinos"). Thread an instruction so Eura offers to find it next,
+        # keeping the one-item-per-search flow. Derive the noun for the offer (do NOT append
+        # "s" — that breaks already-plural nouns like "shorts"); let the model pluralize.
+        if self.state.shop_pending_item:
+            pending_noun = first_garment_noun(self.state.shop_pending_item) or self.state.shop_pending_item
+            user_msg += (
+                f"\n\nThe user also asked for {pending_noun} in the same breath. After your picks, "
+                f"add ONE short line offering to find {pending_noun} next (e.g. \"that's the {query} "
+                f'sorted — want me to pull some {pending_noun} too?"). Keep it to one clause; '
+                "pluralize naturally."
+            )
+            self.state.shop_pending_offered = True
 
         try:
             result = await self.persona_llm.analyze_with_text_async(

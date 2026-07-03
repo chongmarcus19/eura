@@ -122,6 +122,26 @@ def has_garment_noun(text: str) -> bool:
     return first_garment_noun(text) != ""
 
 
+# Conjunctions/commas that separate distinct shop items. Adjacent nouns with NO separator
+# between them ("chelsea boots", "trench coat") stay in one segment — only a conjunction or
+# comma splits items, so a compound single garment never false-splits.
+_CONJ_SPLIT_RE = re.compile(r"\b(?:and|plus|also|then|as well as)\b|[,&/]")
+
+
+def split_shop_requests(text: str) -> list[str]:
+    """Conjunction/comma-separated segments of `text` that each contain a garment noun, in
+    order. One (or zero) segment => a normal single-item query; two or more => a multi-item
+    request ("find me a shirt and some pants" -> ["find me a shirt", "some pants"]).
+
+    Conservative by design: a segment only counts if it holds a garment noun, so a color
+    conjunction with a single garment ("black and navy overshirt") yields one segment, and
+    adjacent style nouns in one segment ("chelsea boots", "trench coat") never split. No LLM.
+    """
+    if not text:
+        return []
+    return [seg.strip() for seg in _CONJ_SPLIT_RE.split(text) if seg.strip() and has_garment_noun(seg)]
+
+
 def detected_color(text: str) -> str:
     """First apparel color word in `text`, or '' if none."""
     if not text:
