@@ -69,6 +69,17 @@ class SessionState:
     the user asks for a specific number ("find me 5 options"). >5 requests stay at 3 (Eura
     pushes back rather than dumping a list). Surfaced in the coaching context. Session-only."""
 
+    shop_pending_item: str | None = None
+    """Second garment from a multi-item shop request (board Problem 5), held as the FULL
+    segment phrase ("some slim chinos", not "chino") so its style adjectives survive to the
+    second search. Set when _handle_shop_for_item detects two garments in one utterance;
+    consumed/cleared on the next user turn after the offer is spoken. Session-only."""
+
+    shop_pending_offered: bool = False
+    """Whether the "want me to find <pending> too?" offer has been narrated (board Problem 5).
+    Gates the one-turn TTL across the async narration gap — the pending item is only fired or
+    dropped on the first user turn AFTER the offer is actually spoken. Session-only."""
+
     # ============================================
     # CONVERSATION MEMORY
     # ============================================
@@ -411,6 +422,9 @@ class SessionState:
         self.shop_search_empty = False
         # Reset the shop narration count (board commerce P4) to the curated default
         self.shop_product_count = 3
+        # Clear any pending second-item offer (board Problem 5) so a fresh session starts clean
+        self.shop_pending_item = None
+        self.shop_pending_offered = False
 
     def is_duplicate_request(self, user_input: str, window_seconds: int = 5) -> bool:
         """

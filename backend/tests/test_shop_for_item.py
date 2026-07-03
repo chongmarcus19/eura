@@ -641,6 +641,9 @@ def _narration_capture_self(monkeypatch):
 
     s._build_coaching_context = _bcc
     s._get_taste_context_block = lambda: ""
+    # Narration reads self.state for the board-P5 second-item offer; the real caller is always
+    # a MiraController with state, so the stub must provide it (default: no pending offer).
+    s.state = types.SimpleNamespace(shop_pending_item=None, shop_pending_offered=False)
     monkeypatch.setattr(eura_persona, "get_system_prompt", lambda *a, **k: "SYS")
     return s, captured
 
@@ -773,6 +776,174 @@ async def test_handler_sync_over_cap_pushes_back_end_to_end(monkeypatch):
     assert "Push back" in cap["prompt"]
     assert "of these in your own voice" not in cap["prompt"]
     assert cap["max_tokens"] == 180
+
+
+# --- board Problem 5: multi-item request handling (sequential narration) ------------
+
+
+async def test_multi_item_searches_first_stashes_second(monkeypatch):
+    """'find me a shirt and some slim chinos' -> first search is the clean first item
+    ('shirt', NOT the blended 'shirt and some slim chinos'), and the second item is stashed
+    as the FULL phrase on session state so its style adjectives survive."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["query"] = query
+        return [{"title": "T", "brand": "B", "price": "$100", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "shirt"}, "find me a shirt and some slim chinos", {})
+    assert captured["query"] == "shirt"  # first item only, not blended
+    assert me.state.shop_pending_item == "some slim chinos"  # full phrase (review #2)
+
+
+async def test_multi_item_offer_threaded_into_narration(monkeypatch):
+    """After narrating the first item, the offer to find the second is threaded into the
+    narration prompt with the derived noun and NO stray 's' (review #3)."""
+
+    async def reco(query, **kw):
+        return [{"title": "T", "brand": "B", "price": "$100", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me, cap = _capture_narration_self()
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "shirt"}, "find me a shirt and some chinos", {})
+    assert me.state.shop_pending_offered is True
+    assert "chino" in cap["prompt"]  # offer names the second garment
+    assert "chinoss" not in cap["prompt"]  # no naive +'s' pluralization
+
+
+async def test_multi_item_offer_survives_plural_only_noun(monkeypatch):
+    """A plural-only pending noun ('some shorts') must not become 'shortss' in the offer."""
+
+    async def reco(query, **kw):
+        return [{"title": "T", "brand": "B", "price": "$100", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me, cap = _capture_narration_self()
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "tee"}, "find me a tee and some shorts", {})
+    assert "shortss" not in cap["prompt"]
+    assert "short" in cap["prompt"]
+
+
+async def test_single_item_leaves_no_pending(monkeypatch):
+    """A normal single-item request never sets a pending offer (no regression)."""
+
+    async def reco(query, **kw):
+        return [{"title": "T", "brand": "B", "price": "$100", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "field jacket"}, "find me a field jacket", {})
+    assert getattr(me.state, "shop_pending_item", None) is None
+    assert getattr(me.state, "shop_pending_offered", False) is False
+
+
+def _general_chat_self(monkeypatch, reco):
+    """A _fake_self wired for _handle_general_chat + the pending-shop resume path."""
+    me = _fake_self()
+    _patch_common(monkeypatch, reco)
+    # Bind the real handlers so the bare-confirm intercept can delegate to the shop handler.
+    me._handle_shop_for_item = ChatHandlersMixin._handle_shop_for_item.__get__(me)
+    me._handle_general_chat = ChatHandlersMixin._handle_general_chat.__get__(me)
+    me.state.shop_pending_item = "some slim chinos"
+    me.state.shop_pending_offered = True
+    return me
+
+
+async def test_bare_confirm_fires_pending_search(monkeypatch):
+    """After the offer, a bare 'yeah' fires the stashed second search WITH its adjectives
+    ('slim chinos', not a bare 'chino') and clears the pending state."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["query"] = query
+        return [{"title": "T", "brand": "B", "price": "$100", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    me = _general_chat_self(monkeypatch, reco)
+    out = await me._handle_general_chat({}, "yeah", {})
+    assert "chinos" in captured["query"]  # second search ran with style context preserved
+    assert "slim" in captured["query"]
+    assert out["data"] and out["data"]["products"]
+    assert me.state.shop_pending_item is None  # consumed
+    assert me.state.shop_pending_offered is False
+
+
+async def test_long_non_confirmation_does_not_fire(monkeypatch):
+    """A long 'yeah but actually...' is neither <=5 words nor an exact confirmation, so the
+    pending search does NOT fire — but the one-turn TTL still clears the stale pending."""
+    called = {"reco": False}
+
+    async def reco(query, **kw):
+        called["reco"] = True
+        return []
+
+    me = _general_chat_self(monkeypatch, reco)
+    await me._handle_general_chat({}, "yeah but actually what about some jackets instead", {})
+    assert called["reco"] is False  # no pending search fired
+    assert me.state.shop_pending_item is None  # cleared (user moved on)
+
+
+async def test_unrelated_turn_clears_pending_without_search(monkeypatch):
+    """An unrelated statement after the offer clears the pending item and does not search."""
+    called = {"reco": False}
+
+    async def reco(query, **kw):
+        called["reco"] = True
+        return []
+
+    me = _general_chat_self(monkeypatch, reco)
+    await me._handle_general_chat({}, "tell me about layering", {})
+    assert called["reco"] is False
+    assert me.state.shop_pending_item is None
+
+
+async def test_bare_confirm_requires_offered_flag(monkeypatch):
+    """The async-gap guard: a 'yeah' while the offer has NOT yet been spoken
+    (shop_pending_offered False — e.g. the first item's search is still narrating) must
+    NOT fire the second search, and must PRESERVE the pending item for when the offer lands."""
+    called = {"reco": False}
+
+    async def reco(query, **kw):
+        called["reco"] = True
+        return []
+
+    me = _general_chat_self(monkeypatch, reco)
+    me.state.shop_pending_offered = False  # offer not spoken yet
+    await me._handle_general_chat({}, "yeah", {})
+    assert called["reco"] is False  # second search did NOT fire
+    assert me.state.shop_pending_item == "some slim chinos"  # preserved, not consumed
+
+
+async def test_new_search_supersedes_stale_pending(monkeypatch):
+    """A fresh explicit shop search clears a leftover pending offer at the top of the handler,
+    so a stale second-item offer never leaks into an unrelated new search."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["query"] = query
+        return [{"title": "T", "brand": "B", "price": "$100", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+    me.state.shop_pending_item = "some pants"  # leftover from a prior multi-item turn
+    me.state.shop_pending_offered = True
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "hat"}, "find me a hat", {})
+    assert captured["query"] == "hat"
+    assert me.state.shop_pending_item is None  # stale pending superseded
+    assert me.state.shop_pending_offered is False
+
+
+def test_clear_temporary_state_resets_pending_offer():
+    """board Problem 5: an expired session must not carry a stale pending offer."""
+    from controller.session_state import SessionState
+
+    s = SessionState(user_id="u")
+    s.shop_pending_item = "some chinos"
+    s.shop_pending_offered = True
+    s.clear_temporary_state()
+    assert s.shop_pending_item is None
+    assert s.shop_pending_offered is False
 
 
 # silence unused-import lint when chat_handlers is only used via the mixin
