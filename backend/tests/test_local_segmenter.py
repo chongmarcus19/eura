@@ -26,6 +26,22 @@ def _analysis(image_type, *base_types):
     return {"image_type": image_type, "items_detected": [{"base_type": b} for b in base_types]}
 
 
+def test_ensure_rgb_decodes_bytes_and_passes_through_arrays():
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 5), (10, 20, 30)).save(buf, format="JPEG")
+    decoded = LocalSegmenter._ensure_rgb(buf.getvalue())
+    assert isinstance(decoded, np.ndarray)
+    assert decoded.shape == (5, 8, 3)  # (H, W, RGB)
+
+    # Idempotent: an already-decoded array is returned untouched (no double-decode).
+    assert LocalSegmenter._ensure_rgb(decoded) is decoded
+
+
 def test_worn_orchestration_sets_route_and_meta(monkeypatch):
     seg = LocalSegmenter(classify_fn=lambda f: _analysis("worn", "hoodie"), nonworn_model=None)
     monkeypatch.setattr(seg, "_run_segmentation", lambda frame, route, analysis: ([_Ext("top")], {"shot": "s"}))

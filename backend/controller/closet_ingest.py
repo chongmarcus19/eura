@@ -21,6 +21,7 @@ import logging
 import os
 
 from services.closet import (
+    SeenItem,
     extract_seen_items,
     persist_seen_item,
     to_add_seen_item_kwargs,
@@ -31,6 +32,10 @@ logger = logging.getLogger(__name__)
 # Strong refs to in-flight ingest tasks so the GC can't cancel a bare create_task() result
 # (mirrors hume.py's _session_end_tasks pattern).
 _ingest_tasks: set = set()
+
+# Process-cached heavy handles (built once on the first frame, reused after).
+_segmenter = None
+_fashionclip = None  # (model, processor)
 
 
 def ingest_frame(
@@ -98,38 +103,85 @@ async def _run_ingest(user_id: str, frame_bytes: bytes) -> None:
         logger.exception("closet ingest failed for user=%s (frame dropped)", user_id)
 
 
-def _build_ingest_deps(user_id: str) -> dict:
-    """FOUNDER-WIRE: construct the real segmenter / embed / fetch / insert seams.
+def _get_segmenter():
+    """Process-cached LocalSegmenter with the GPT-4V classify wired (the same call
+    image_processing._analyze_frame_batched makes). Built lazily on the first frame."""
+    global _segmenter
+    if _segmenter is None:
+        from controller.local_segmenter import LocalSegmenter
+        from services.llm.openai_client import OpenAIClient
 
-    Needs live models + DB, so it's validated on the founder side. `insert_fn` is already wired
-    (closet_db.add_seen_item is merged); `segmenter`, `embed_fn`, and `existing_fetch` are the
-    remaining founder work — see the NotImplementedErrors below.
+        client = OpenAIClient()
+
+        def classify_fn(frame_bytes):
+            # Runs inside the ingest worker thread (asyncio.to_thread), so a fresh event loop is fine.
+            return asyncio.run(
+                client.analyze_frame_comprehensive_async(image_data=frame_bytes, include_clipseg_prompt=True)
+            )
+
+        _segmenter = LocalSegmenter(classify_fn=classify_fn)
+    return _segmenter
+
+
+def _embed_fn(cutout):
+    """FashionCLIP-embed one RGBA cutout, flattened onto white. Mirrors image_processing.py:654-674.
+    The FashionCLIP model is process-cached (load_fashionclip_model is itself a singleton)."""
+    global _fashionclip
+    from PIL import Image
+
+    from services.computer_vision.fashion_clip import generate_image_embedding, load_fashionclip_model
+
+    if _fashionclip is None:
+        _fashionclip = load_fashionclip_model()
+    model, processor = _fashionclip
+    rgba = Image.fromarray(cutout, mode="RGBA")
+    rgb = Image.new("RGB", rgba.size, (255, 255, 255))
+    rgb.paste(rgba, mask=rgba.split()[3])
+    return generate_image_embedding(model, processor, rgb)
+
+
+def _row_to_seen_item(row: dict) -> SeenItem:
+    """Map a closet_items row (from get_user_items) to a SeenItem for image dedup."""
+    emb = row.get("image_embedding")
+    if isinstance(emb, str):  # pgvector may return a "[..]" string depending on registration
+        emb = [float(x) for x in emb.strip("[]").split(",") if x.strip()]
+    return SeenItem(
+        item_id=str(row["item_id"]) if row.get("item_id") else None,
+        user_id=str(row["user_id"]) if row.get("user_id") else None,
+        name=row.get("name"),
+        category=row.get("category"),
+        subcategory=row.get("subcategory"),
+        color=row.get("color"),
+        brand=row.get("brand"),
+        layer_position=row.get("layer_position"),
+        source=row.get("source"),
+        confidence=row.get("confidence"),
+        image_embedding=emb,
+        lifecycle_state=row.get("lifecycle_state") or "ACTIVE",
+    )
+
+
+def _build_ingest_deps(user_id: str) -> dict:
+    """Assemble the real segmenter / embed / fetch / insert seams for the fire-and-forget ingest.
+
+    Heavy handles (LocalSegmenter + FashionCLIP) are process-cached; the DB seams are per-call.
+    Validated end-to-end via scripts/simulate_closet_ingest (dry-run). NOTE: LocalSegmenter only
+    wires the FASHN branch today — jewelry (CLIPSeg) and non-worn rembg still raise
+    NotImplementedError, so those frames fail-safe (logged + dropped) until they're ported.
     """
     from services.storage.closet_db import ClosetDatabase
 
     db = ClosetDatabase()
 
-    # FOUNDER: process-cached LocalSegmenter with classify_fn wired (GPT-4V). See local_segmenter.py.
-    def _make_segmenter():
-        raise NotImplementedError("wire LocalSegmenter(classify_fn=...) — see controller/local_segmenter.py")
-
-    # FOUNDER: embed_fn(cutout) -> 512-vec. image_processing calls
-    # generate_image_embedding(fashionclip_model, fashionclip_processor, pil_rgb) — supply the
-    # loaded model/processor and PIL-convert the cutout here (see image_processing.py:674).
-    def embed_fn(cutout):
-        raise NotImplementedError("wire FashionCLIP embed_fn — see image_processing.py:674")
-
-    # FOUNDER: load the user's closet items WITH image_embedding as SeenItems for dedup, e.g.
-    # db.get_user_items(uid, include_embeddings=True) mapped to SeenItem.
     def existing_fetch(uid):
-        raise NotImplementedError("wire existing_fetch -> list[SeenItem] (db.get_user_items)")
+        return [_row_to_seen_item(r) for r in db.get_user_items(uid, include_embeddings=True)]
 
     def insert_fn(item):
         return db.add_seen_item(**to_add_seen_item_kwargs(item))
 
     return {
-        "segmenter": _make_segmenter(),
-        "embed_fn": embed_fn,
+        "segmenter": _get_segmenter(),
+        "embed_fn": _embed_fn,
         "existing_fetch": existing_fetch,
         "insert_fn": insert_fn,
     }

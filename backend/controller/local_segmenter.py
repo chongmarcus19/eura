@@ -93,12 +93,25 @@ class LocalSegmenter:
             "or construct LocalSegmenter(classify_fn=...)."
         )
 
-    def _run_segmentation(self, frame: Any, route: str, analysis: dict) -> tuple[list[Any], dict]:
-        """Instantiate the segmentor(s) for `route` and run segment_with_fallback.
+    @staticmethod
+    def _ensure_rgb(frame: Any):
+        """Decode a raw image (bytes) to the RGB array segment_with_fallback expects. Idempotent:
+        an already-decoded array / PIL image passes straight through, so a caller that decoded
+        upstream isn't double-decoded. Validated on real photos via the dry-run sim."""
+        if isinstance(frame, (bytes, bytearray)):
+            import io
 
-        FOUNDER-VALIDATE: needs live weights. `frame` decode (bytes -> RGB) must match
-        image_processing._decode_frame. The FASHN branch mirrors _process_worn_items_batched's
-        setup (FASHN primary + SegFormerB2 fallback); CLIPSeg/rembg are not yet ported.
+            import numpy as np
+            from PIL import Image
+
+            return np.array(Image.open(io.BytesIO(frame)).convert("RGB"))
+        return frame
+
+    def _run_segmentation(self, frame: Any, route: str, analysis: dict) -> tuple[list[Any], dict]:
+        """Decode the frame, instantiate the segmentor(s) for `route`, run segment_with_fallback.
+
+        The FASHN branch mirrors _process_worn_items_batched's setup (FASHN primary + SegFormerB2
+        fallback); CLIPSeg/rembg are not yet ported (see the NotImplementedError below).
         """
         if route in (ROUTE_FASHN_WORN, ROUTE_FASHN_HANDHELD):
             from services.computer_vision import (
@@ -110,10 +123,8 @@ class LocalSegmenter:
             if self._fashn is None:
                 self._fashn = FashnSegmentor()
                 self._segformer = SegFormerB2Segmentor()
-            # FOUNDER: decode `frame` (raw bytes) to the RGB array segment_with_fallback expects,
-            # mirroring image_processing._decode_frame + cv2.cvtColor(BGR2RGB).
             return segment_with_fallback(
-                frame,
+                self._ensure_rgb(frame),
                 primary_segmentor=self._fashn,
                 fallback_segmentor=self._segformer,
                 validation_config=None,

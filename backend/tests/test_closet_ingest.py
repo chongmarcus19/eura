@@ -11,8 +11,37 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.closet_ingest import ingest_frame, spawn_closet_ingest
+from controller.closet_ingest import _row_to_seen_item, ingest_frame, spawn_closet_ingest
 from services.closet.seen_item import SeenItem
+
+
+def test_row_to_seen_item_maps_columns_and_parses_string_embedding():
+    row = {
+        "item_id": "abc",
+        "user_id": "u1",
+        "category": "top",
+        "subcategory": "hoodie",
+        "color": "navy",
+        "source": "seen",
+        "confidence": 0.85,
+        "image_embedding": "[0.1, 0.2, 0.3]",  # pgvector may hand back a string
+    }
+    item = _row_to_seen_item(row)
+    assert isinstance(item, SeenItem)
+    assert item.item_id == "abc"
+    assert item.category == "top"
+    assert item.subcategory == "hoodie"
+    assert item.color == "navy"
+    assert item.source == "seen"
+    assert item.confidence == 0.85
+    assert item.image_embedding == [0.1, 0.2, 0.3]  # parsed from the string form
+
+
+def test_row_to_seen_item_handles_list_embedding_and_missing_fields():
+    item = _row_to_seen_item({"item_id": "x", "image_embedding": [1.0, 2.0]})
+    assert item.image_embedding == [1.0, 2.0]
+    assert item.category is None
+    assert item.lifecycle_state == "ACTIVE"  # default when absent
 
 
 class _FakeExt:
