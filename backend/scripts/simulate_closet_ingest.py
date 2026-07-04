@@ -21,10 +21,11 @@ FOUNDER-RUN. Needs, on your machine:
 This wires the exact seams closet_ingest._build_ingest_deps needs — once it validates here,
 port classify_fn / embed_fn / existing_fetch straight into _build_ingest_deps.
 
-SCOPE: only worn / laid-flat NON-jewelry garments are wired today (LocalSegmenter's FASHN
-branch). Jewelry (CLIPSeg) and rembg are not yet ported, so pick a shirt/jacket/pants shot.
-Writes to the DB under a throwaway user id (default: "sim-test-user") — point DATABASE_URL at
-a dev DB, or use --user to isolate.
+SCOPE: all three routes are wired — worn/handheld (FASHN), non-worn (rembg u2net, gated on
+CV_NONWORN_MODEL), and jewelry_only (CLIPSeg). rembg is validated end-to-end via the dry-run;
+CLIPSeg still wants a real jewelry frame to confirm against live weights. Writes to the DB
+under a throwaway user id (default: "sim-test-user") — point DATABASE_URL at a dev DB, or
+use --user to isolate.
 
 Usage:
     cd backend
@@ -116,9 +117,10 @@ def load_photo(args) -> tuple[bytes, str]:
 # Real dependency seams (this is the founder wiring, in one inspectable place)
 # --------------------------------------------------------------------------- #
 class SimLocalSegmenter(LocalSegmenter):
-    """LocalSegmenter whose _run_segmentation decodes raw bytes -> RGB first. This is exactly
-    the decode step image_processing._decode_frame does; porting it into LocalSegmenter itself
-    is the remaining founder work flagged in local_segmenter.py."""
+    """LocalSegmenter that decodes raw bytes -> RGB before segmenting. The base LocalSegmenter
+    now decodes bytes itself via _ensure_rgb (idempotent — an array passes straight through), so
+    this override is redundant belt-and-suspenders kept only to make the decode explicit in the
+    one place the founder inspects the seams."""
 
     def _run_segmentation(self, frame, route, analysis):
         rgb = np.array(Image.open(io.BytesIO(frame)).convert("RGB"))
@@ -215,8 +217,10 @@ def main() -> None:
         segmenter = SimLocalSegmenter(classify_fn=build_classify_fn())
         embed_fn = build_embed_fn()
         items, meta = extract_seen_items(frame, segmenter=segmenter, embed_fn=embed_fn, user_id=args.user)
-        print(f"\n  route={meta.get('route')} image_type={meta.get('image_type')} "
-              f"is_jewelry_only={meta.get('is_jewelry_only')}")
+        print(
+            f"\n  route={meta.get('route')} image_type={meta.get('image_type')} "
+            f"is_jewelry_only={meta.get('is_jewelry_only')}"
+        )
         print(f"  extracted {len(items)} SeenItem(s):")
         for it in items:
             emb = it.image_embedding or []
@@ -226,7 +230,7 @@ def main() -> None:
                 f"name={(it.name or '')[:40]!r} embedding_dim={len(emb)}"
             )
         if not items:
-            print("  (no items extracted — check the route above; jewelry/rembg branches are not wired)")
+            print("  (no items extracted — check the route above; the segmentor found nothing)")
         return
 
     from services.storage.closet_db import ClosetDatabase
