@@ -168,8 +168,16 @@ async def handle_binary(session: Session, data: bytes) -> None:
 
     if msg_type == BINARY_CAMERA_FRAME:
         logger.info(f"[{session.session_id}] Camera frame: {len(payload)} bytes")
+        # Fire-and-forget seen-item ingest — no-op unless CLOSET_INGEST_ENABLED (ship-safe).
+        # Lazy import matches the MiraController pattern above (keep hume's import chain light).
+        from controller.closet_ingest import spawn_closet_ingest
+
+        spawn_closet_ingest(session, payload)
     elif msg_type == BINARY_ADD_TO_CLOSET:
         logger.info(f"[{session.session_id}] Add to closet: {len(payload)} bytes")
+        from controller.closet_ingest import spawn_closet_ingest
+
+        spawn_closet_ingest(session, payload)
     elif msg_type == BINARY_ADD_TO_CONTEXT:
         logger.info(f"[{session.session_id}] Add to context: {len(payload)} bytes")
     else:
