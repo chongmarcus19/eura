@@ -56,9 +56,30 @@ class LocalSegmenter:
         route = route_segmentation(image_type, jewelry_only=jewelry_only, nonworn_model=self._nonworn_model)
 
         items, seg_meta = self._run_segmentation(frame, route, analysis)
+        self._attach_semantics(items, analysis.get("items_detected") or [])
         meta = dict(seg_meta or {})
         meta.update({"image_type": image_type, "route": route, "is_jewelry_only": jewelry_only})
         return items, meta
+
+    @staticmethod
+    def _attach_semantics(items, detected: list) -> None:
+        """Thread the GPT-4V classify's per-item semantics (color / base_type / description) onto
+        the segmented items so extract_seen_items can populate color / subcategory / name. The
+        classify already computed these — reuse them instead of re-calling vision.
+
+        Index-aligned and best-effort: classify and segmentation can disagree on item count, so
+        `zip` pairs what it can and unmatched items keep whatever semantics they had. The segmenter
+        owns `.category`; classify owns descriptive attributes, so they compose rather than clash.
+        """
+        for item, det in zip(items, detected):
+            if not isinstance(det, dict):
+                continue
+            merged = dict(getattr(item, "semantics", None) or {})
+            merged.update(det)
+            # extract_seen_items reads `subcategory`; classify names it `base_type`.
+            if det.get("base_type") and not merged.get("subcategory"):
+                merged["subcategory"] = det["base_type"]
+            item.semantics = merged
 
     # -- MODEL-BOUND (FOUNDER-VALIDATE against live CV) -----------------------
 

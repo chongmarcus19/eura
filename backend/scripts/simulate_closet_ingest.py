@@ -49,6 +49,7 @@ from PIL import Image
 
 from controller.closet_ingest import ingest_frame
 from controller.local_segmenter import LocalSegmenter
+from services.closet.extract import extract_seen_items
 from services.closet.persist import to_add_seen_item_kwargs
 from services.closet.seen_item import SeenItem
 
@@ -196,15 +197,39 @@ def main() -> None:
     src.add_argument("--path", help="local image file")
     src.add_argument("--mart", action="store_true", help="use a cached mart feed product image")
     ap.add_argument("--user", default="sim-test-user", help="throwaway user id to write under")
+    ap.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="extract + PRINT the SeenItem(s) only — no DB read/write, no dedup (safe against prod)",
+    )
     args = ap.parse_args()
     if not (args.url or args.path or args.mart):
         args.mart = True  # default source
 
-    from services.storage.closet_db import ClosetDatabase
-
     print("Loading photo...")
     frame, origin = load_photo(args)
     print(f"  got {len(frame)} bytes from {origin[:80]}")
+
+    if args.dry_run:
+        print("Wiring vision pipeline (GPT-4V classify + FASHN segment + FashionCLIP embed) [DRY-RUN, no DB]...")
+        segmenter = SimLocalSegmenter(classify_fn=build_classify_fn())
+        embed_fn = build_embed_fn()
+        items, meta = extract_seen_items(frame, segmenter=segmenter, embed_fn=embed_fn, user_id=args.user)
+        print(f"\n  route={meta.get('route')} image_type={meta.get('image_type')} "
+              f"is_jewelry_only={meta.get('is_jewelry_only')}")
+        print(f"  extracted {len(items)} SeenItem(s):")
+        for it in items:
+            emb = it.image_embedding or []
+            print(
+                f"    - category={it.category!r} subcategory={it.subcategory!r} color={it.color!r} "
+                f"layer={it.layer_position!r} source={it.source!r} confidence={it.confidence} "
+                f"name={(it.name or '')[:40]!r} embedding_dim={len(emb)}"
+            )
+        if not items:
+            print("  (no items extracted — check the route above; jewelry/rembg branches are not wired)")
+        return
+
+    from services.storage.closet_db import ClosetDatabase
 
     print("Wiring live pipeline (GPT-4V classify + FASHN segment + FashionCLIP embed + DB)...")
     db = ClosetDatabase()

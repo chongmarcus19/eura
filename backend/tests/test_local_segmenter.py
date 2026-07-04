@@ -37,6 +37,33 @@ def test_worn_orchestration_sets_route_and_meta(monkeypatch):
     assert items[0].category == "top"
 
 
+def test_classify_semantics_are_attached_to_items(monkeypatch):
+    analysis = {
+        "image_type": "worn",
+        "items_detected": [{"base_type": "hoodie", "color": "navy", "description": "navy pullover hoodie"}],
+    }
+    seg = LocalSegmenter(classify_fn=lambda f: analysis, nonworn_model=None)
+    monkeypatch.setattr(seg, "_run_segmentation", lambda frame, route, a: ([_Ext("top")], {}))
+    items, _meta = seg.segment("frame")
+    sem = items[0].semantics
+    assert sem["color"] == "navy"
+    assert sem["subcategory"] == "hoodie"  # mapped from classify's base_type
+    assert sem["description"] == "navy pullover hoodie"
+
+
+def test_semantics_attach_is_best_effort_on_count_mismatch(monkeypatch):
+    # classify sees 2 items, segmentation yields 1 — zip pairs the first, no crash.
+    analysis = {
+        "image_type": "worn",
+        "items_detected": [{"base_type": "hoodie", "color": "navy"}, {"base_type": "jeans", "color": "blue"}],
+    }
+    seg = LocalSegmenter(classify_fn=lambda f: analysis, nonworn_model=None)
+    monkeypatch.setattr(seg, "_run_segmentation", lambda frame, route, a: ([_Ext("top")], {}))
+    items, _meta = seg.segment("frame")
+    assert len(items) == 1
+    assert items[0].semantics["subcategory"] == "hoodie"
+
+
 def test_jewelry_routes_to_clipseg(monkeypatch):
     seg = LocalSegmenter(classify_fn=lambda f: _analysis("worn", "watch"), jewelry_types={"watch"})
     captured = {}
