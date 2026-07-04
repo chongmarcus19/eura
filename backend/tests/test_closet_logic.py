@@ -60,10 +60,21 @@ def test_seg_class_to_role_normalizes_and_maps():
     assert seg_class_to_role("pants") == ("pants", "bottom", "bottom")
 
 
-def test_seg_class_to_role_unknown_category_falls_back_to_base():
-    cat, layer, role = seg_class_to_role("mystery_garment")
-    assert cat == "mystery_garment"
-    assert layer == "base" and role == "base"
+def test_seg_class_to_role_base_type_classifies_up_to_category():
+    # A base type (what GPT-4V returns: 'sneakers'/'watch') is NOT a canonical category, so it is
+    # classified UP via the taxonomy to (category, layer) — never passed through as a bogus
+    # category. This is the footwear/accessory reconciliation.
+    assert seg_class_to_role("sneakers") == ("shoes", "feet", "feet")
+    assert seg_class_to_role("watch") == ("accessories", "accent", "accent")
+    assert seg_class_to_role("chelsea_boots") == ("shoes", "feet", "feet")
+
+
+def test_seg_class_to_role_is_never_none_category():
+    # closet_items.category is NOT NULL. An unrecognized token / None / '' must yield the taxonomy
+    # default ('top'), not None and not a passthrough of the bogus string.
+    assert seg_class_to_role("mystery_garment")[0] == "top"
+    assert seg_class_to_role(None)[0] == "top"
+    assert seg_class_to_role("")[0] == "top"
 
 
 # --- confidence + decay ---------------------------------------------------------
@@ -198,7 +209,7 @@ def test_extract_counts_embed_error_as_failure():
 
 def test_extract_isolates_bad_item_as_one_failure_not_photo_loss():
     good = _FakeExt("top", [1.0, 0.0], semantics={"subcategory": "t-shirt"})
-    bad = _FakeExt(None, [1.0, 0.0])  # None category -> mapping raises -> isolated item failure
+    bad = _FakeExt("top", None)  # missing cutout -> per-item failure, isolated (not whole-photo loss)
     seg = _FakeSegmenter([good, bad])
     items, meta = extract_seen_items("frame", segmenter=seg, embed_fn=_embed_from_sentinel)
     assert len(items) == 1  # the good item still survives

@@ -94,6 +94,18 @@ def test_owned_mention_writes_heard_closet_row():
     assert row["semantic_data"]["normalized_text"] == "navy blazer"
 
 
+def test_missing_item_type_still_writes_non_null_category():
+    # The LLM sometimes omits item_type; category must still be derived (from the text) so the
+    # NOT-NULL insert doesn't crash and lose the whole turn's items (audit #5).
+    db, _ = _run(
+        "I basically live in my navy blazer",
+        [{"text": "navy blazer", "confidence": 0.9}],  # no item_type
+    )
+    assert len(db.added) == 1
+    assert db.added[0]["category"]  # non-null, classified from the text
+    assert db.added[0]["source"] == "heard"
+
+
 def test_low_extraction_confidence_is_dropped():
     db, llm = _run(
         "I think I have a peacoat somewhere",

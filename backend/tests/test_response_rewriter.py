@@ -119,6 +119,38 @@ class TestClosetItemsLeftAlone:
         assert out == text  # unchanged
 
 
+class TestInternalClosetSourceTags:
+    """The internal closet emits seen/bought/heard (session_memory._shape_wardrobe), not the
+    legacy closet/conversational. heard = hedge; seen/bought = confirmed (assertive OK)."""
+
+    def test_heard_item_is_hedged(self):
+        text = "Pair your navy blazer with chinos."
+        out = rewrite_assertive_conversational(text, _wardrobe([("navy blazer", "heard")]))
+        assert out == "Pair that navy blazer you mentioned with chinos."
+
+    def test_seen_item_left_assertive(self):
+        text = "Throw on your navy blazer."
+        out = rewrite_assertive_conversational(text, _wardrobe([("navy blazer", "seen")]))
+        assert out == text  # camera-confirmed — assertive is correct
+
+    def test_bought_item_left_assertive(self):
+        text = "Throw on your Taylor Stitch blazer."
+        out = rewrite_assertive_conversational(text, _wardrobe([("taylor stitch blazer", "bought")]))
+        assert out == text  # purchase-confirmed — assertive is correct
+
+    def test_seen_confirmation_beats_heard_hedge(self):
+        # Same item both seen (camera) and heard (mention) → confirmed wins, stays assertive.
+        text = "Your navy blazer works here."
+        out = rewrite_assertive_conversational(text, _wardrobe([("navy blazer", "seen"), ("navy blazer", "heard")]))
+        assert out == text
+
+    def test_mixed_seen_and_heard(self):
+        text = "Pair your navy blazer with your white sneakers."
+        out = rewrite_assertive_conversational(text, _wardrobe([("navy blazer", "seen"), ("white sneakers", "heard")]))
+        assert "your navy blazer" in out  # seen — unchanged
+        assert "that white sneakers you mentioned" in out  # heard — hedged
+
+
 class TestAlreadyHedgedSkip:
     def test_i_think_you_mentioned_nearby_skips_rewrite(self):
         text = "I think you mentioned a navy blazer — pair your navy blazer with chinos."

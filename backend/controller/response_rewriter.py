@@ -52,13 +52,17 @@ _HEDGE_NEAR_PATTERNS = [
 
 
 def _wardrobe_source_index(wardrobe) -> tuple[set[str], set[str]]:
-    """Split wardrobe entries into (closet_items, conversational_items) as
-    lowercase-normalized sets. Tolerates legacy list[str] (treats as unknown,
-    which is neither closet nor conversational — returns empty sets)."""
-    closet: set[str] = set()
-    convo: set[str] = set()
+    """Split wardrobe entries into (confirmed_items, hedge_items) as lowercase-normalized sets.
+
+    CONFIRMED = `seen` (camera) / `bought` (purchase) — assertive phrasing ("your X") is correct.
+    HEDGE = `heard` (conversation only) — assertive references get rewritten to "that X you
+    mentioned". The internal-closet source tags are seen/bought/heard (session_memory._shape_wardrobe);
+    the legacy `closet`/`conversational` tags are still honored so any mixed/old data is safe.
+    Tolerates legacy list[str] (unknown → neither set)."""
+    confirmed: set[str] = set()
+    hedge: set[str] = set()
     if not wardrobe or not isinstance(wardrobe, list):
-        return closet, convo
+        return confirmed, hedge
     for entry in wardrobe:
         if not isinstance(entry, dict):
             continue
@@ -66,11 +70,11 @@ def _wardrobe_source_index(wardrobe) -> tuple[set[str], set[str]]:
         source = entry.get("source") or ""
         if not text:
             continue
-        if source == "closet":
-            closet.add(text)
-        elif source == "conversational":
-            convo.add(text)
-    return closet, convo
+        if source in ("seen", "bought", "closet"):
+            confirmed.add(text)
+        elif source in ("heard", "conversational"):
+            hedge.add(text)
+    return confirmed, hedge
 
 
 def _nearby_hedge(response: str, match_start: int, match_end: int) -> bool:
@@ -102,10 +106,10 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
     # A3 detection-only backstop: log (never rewrite) camera-reach framings so
     # the regression pass can measure the leak rate.
     detect_capability_leaks(response)
-    closet_items, convo_items = _wardrobe_source_index(wardrobe)
-    # Items that are conversational-only — NOT in the closet. These are the
-    # ones that need hedging when spoken assertively.
-    convo_only = convo_items - closet_items
+    confirmed_items, hedge_items = _wardrobe_source_index(wardrobe)
+    # Items known ONLY by hearsay (heard) and NOT confirmed by camera/purchase — these are
+    # the ones that need hedging when spoken assertively.
+    convo_only = hedge_items - confirmed_items
     if not convo_only:
         return response
 

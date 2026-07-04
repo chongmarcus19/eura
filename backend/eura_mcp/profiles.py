@@ -23,6 +23,7 @@ from pathlib import Path
 
 from psycopg2.extras import Json
 
+from services.clothing_taxonomy import classify_clothing_item
 from services.memory.session_memory import load_tier1_memory
 
 from .diagnostics import jsonable
@@ -198,15 +199,21 @@ def _write_owned(cursor, user_uuid: str, owns: list[str] | None) -> None:
     for text in owns or []:
         if not text:
             continue
+        # closet_items.category is NOT NULL — classify the declared item up to its canonical
+        # category/subcategory (never None) rather than omitting it (which would crash the seed txn).
+        category, subcategory = classify_clothing_item(str(text))
         cursor.execute(
             """
             INSERT INTO closet_items
-                (user_id, name, source, confidence, lifecycle_state, last_referenced_at, semantic_data)
-            VALUES (%s, %s, 'heard', 0.6, 'ACTIVE', NOW(), %s)
+                (user_id, name, category, subcategory, source, confidence,
+                 lifecycle_state, last_referenced_at, semantic_data)
+            VALUES (%s, %s, %s, %s, 'heard', 0.6, 'ACTIVE', NOW(), %s)
             """,
             (
                 user_uuid,
                 str(text),
+                category,
+                subcategory,
                 Json({"heard": True, "item_type": "seeded_owned", "normalized_text": str(text).lower().strip()}),
             ),
         )

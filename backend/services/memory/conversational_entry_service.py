@@ -99,13 +99,13 @@ async def extract_and_save_entries(
                 if _touch_existing_heard(db, user_id, normalized, now):
                     continue
 
-                # Map the free-text item_type to the canonical taxonomy for category/layer, so a
-                # heard "navy blazer" occupies the same category/layer slot a seen blazer would.
-                category, subcategory = (None, None)
-                if item_type:
-                    category, subcategory = classify_clothing_item(item_type)
-                category = category or item_type
-                layer_position = derive_layer_position(category, subcategory) if category else None
+                # Classify the mention up to a canonical category/layer so a heard "navy blazer"
+                # occupies the same slot a seen blazer would. Use the LLM's item_type when present,
+                # else the raw text (always non-empty). classify_clothing_item NEVER returns None
+                # (unknown → ('top','tees')), so category is always set — closet_items.category is
+                # NOT NULL, and a missing item_type must not crash the whole turn's extraction.
+                category, subcategory = classify_clothing_item(item_type or text)
+                layer_position = derive_layer_position(category, subcategory)
 
                 # Heard confidence is provenance-based (the heard anchor), NOT the extraction
                 # confidence — "how sure we are they said it" is a different axis than the phrasing
