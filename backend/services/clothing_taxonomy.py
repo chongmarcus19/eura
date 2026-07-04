@@ -131,7 +131,18 @@ CLOTHING_TAXONOMY = {
     },
     "shoes": {
         "athletic": ["sneakers", "running_shoes", "athletic_shoes", "trainers", "basketball_shoes", "tennis_shoes"],
-        "casual": ["loafers", "slip_ons", "boat_shoes", "espadrilles", "sandals", "flip_flops", "slides"],
+        "casual": [
+            "loafers",
+            "slip_ons",
+            "boat_shoes",
+            "espadrilles",
+            "sandals",
+            "flip_flops",
+            "slides",
+            "slippers",
+            "mules",
+            "clogs",
+        ],
         "boots": [
             "ankle_boots",
             "knee_high_boots",
@@ -145,8 +156,8 @@ CLOTHING_TAXONOMY = {
     },
     "accessories": {
         "head": ["hat", "cap", "beanie", "fedora", "baseball_cap"],
-        "neck": ["scarf", "tie", "bow_tie", "necklace"],
-        "hands": ["gloves", "mittens", "rings", "bracelet", "watch"],
+        "neck": ["scarf", "tie", "bow_tie", "necklace", "chain", "pendant"],
+        "hands": ["gloves", "mittens", "rings", "bracelet", "watch", "cufflinks"],
         "waist": ["belt", "suspenders"],
         "other": ["sunglasses", "jewelry", "earrings"],
     },

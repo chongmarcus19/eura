@@ -69,6 +69,23 @@ def test_seg_class_to_role_base_type_classifies_up_to_category():
     assert seg_class_to_role("chelsea_boots") == ("shoes", "feet", "feet")
 
 
+def test_seg_class_to_role_footwear_accessory_vocab_gaps():
+    # Base types GPT-4V returns that were absent from CLOTHING_TAXONOMY and so defaulted to
+    # ('top','base') before this fix. Footwear -> shoes/feet, jewelry/accessories -> accent.
+    for base_type in ("slippers", "mules", "clogs"):
+        assert seg_class_to_role(base_type) == ("shoes", "feet", "feet"), base_type
+    for base_type in ("chain", "pendant", "cufflinks"):
+        assert seg_class_to_role(base_type) == ("accessories", "accent", "accent"), base_type
+
+
+def test_seg_class_to_role_vocab_gaps_fuzzy_with_modifiers():
+    # GPT-4V often prefixes a material/color ('gold chain', 'leather slippers'); the taxonomy's
+    # fuzzy match must still resolve these to the right category+layer.
+    assert seg_class_to_role("leather slippers") == ("shoes", "feet", "feet")
+    assert seg_class_to_role("gold chain") == ("accessories", "accent", "accent")
+    assert seg_class_to_role("silver cufflinks") == ("accessories", "accent", "accent")
+
+
 def test_seg_class_to_role_is_never_none_category():
     # closet_items.category is NOT NULL. An unrecognized token / None / '' must yield the taxonomy
     # default ('top'), not None and not a passthrough of the bogus string.
