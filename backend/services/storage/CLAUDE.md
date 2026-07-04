@@ -3,7 +3,7 @@
 
 The single source of truth for everything Eura persists: users, conversational entries, raw session logs, distilled sessions, taste ledger, outcome logs, product library. Every other module reads/writes via this layer.
 
-**Phase 0 (May 2026)** severed routing into the closet-management pipeline. The `closet_items` table remains in the schema and historical rows are still readable, but no live handler writes new rows. Treat the table as legacy and don't extend it.
+**Phase 0 (May 2026)** severed routing into the *user-facing* closet-management pipeline. The `closet_items` table remains in the schema and historical rows are still readable. Per the internal-closet ratification (#264 D1, 2026-07-02), `closet_items` is the **extended unified store** for the silent two-track wardrobe model (seen / heard / bought), reached via **add-only `ALTER TABLE` migrations** (e.g. `source`, `confidence`, `last_referenced_at`, url columns) — not a fresh table. It is no longer treated as frozen legacy; extend it only through additive migrations (never edit `schema.sql` in place).
 
 ## Layout
 ```
@@ -20,7 +20,7 @@ Migrations live in `backend/migrations/*.sql` and run on startup via `api/main.p
 | Table | Purpose | Notes |
 |---|---|---|
 | `users` | accounts, gender_preference, style_dna JSONB | UUID PK |
-| `closet_items` | LEGACY — camera-confirmed items from the dormant closet pipeline | `image_embedding vector(512)` (FashionCLIP), `semantic_data JSONB`, `lifecycle_state`. Do not extend; reads still work for historical data |
+| `closet_items` | Unified internal-closet store (seen / heard / bought) per #264 D1 — camera-confirmed items today, extended via add-only ALTERs | `image_embedding vector(512)` (FashionCLIP), `semantic_data JSONB`, `lifecycle_state`. Extend only via additive migrations; historical reads unaffected |
 | `conversational_entries` | wardrobe knowledge from conversation ("I have a navy blazer") | append-only, no photo |
 | `raw_session_logs` | every turn of every session | future training data, never queried at runtime |
 | `distilled_sessions` | Haiku summaries | feeds Tier 1/Tier 2 memory |
@@ -65,7 +65,7 @@ Railway kills idle connections at 120-300s, so keepalive params are set in the p
 - [ ] Vector indexes use `lists = 100` — fine up to ~100K items; tune later.
 
 ## Eura context
-- **Wardrobe knowledge** lives in `conversational_entries` and `known_facts` (in the distilled-session pipeline). `closet_items` is legacy — Eura no longer treats it as a confirmed-evidence tier in the coaching prompt (Phase 0). New wardrobe knowledge enters via conversation, not upload.
+- **Wardrobe knowledge** lives in `conversational_entries` and `known_facts` (in the distilled-session pipeline). Per #264 D1, `closet_items` is being revived as the unified seen/heard/bought internal-closet store (extended via add-only ALTERs), not a frozen legacy table — still silent/internal, never a user-facing upload surface.
 - **Outcome logging is the highest-signal taste data.** Treat `outfit_outcomes` like sacred — never delete, never silently overwrite.
 - The `style_dna` JSONB on `users` is editable by user during onboarding only. Post-onboarding, drift detection updates it via session distillation.
 

@@ -3,10 +3,8 @@ Computer Vision Services for Mira
 Provides clothing segmentation, person detection, and embedding generation
 """
 
-# Clothing segmentation (SegFormer B2 - Legacy)
 # Alternative segmentation (CLIPSeg)
 from .clipseg_segmentor import CLIPSegClothingSegmentor
-from .clothing_segmentor import ClothingSegmentor as LegacyClothingSegmentor
 
 # New FASHN segmentation system
 from .clothing_segmentor_fashn import (
@@ -39,7 +37,6 @@ from .fashion_clip_async import AsyncFashionCLIP, get_async_fashionclip
 
 __all__ = [
     # Segmentation
-    "ClothingSegmentor",
     "CLIPSegClothingSegmentor",
     "PersonSegmentor",
     # Embeddings

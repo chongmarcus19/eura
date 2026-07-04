@@ -1,6 +1,9 @@
 """
 CV Gate — Transport layer entry point for camera-on processing.
 
+DEPRECATED: superseded by the pure `extract_seen_items` in `services/closet/extract.py`.
+Slated for deletion once the founder-lane closet wiring lands; do not extend.
+
 Called by the transport layer (Hume CLM or LiveKit agent) when camera_active=True.
 NOT called by MiraController directly — MiraController receives the result
 via cv_context parameter on process_user_request.
