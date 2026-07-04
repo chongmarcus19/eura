@@ -5,7 +5,7 @@ coaching prompt render) — see EURA_MCP_IMPLEMENTATION_PLAN.md §2 Gap D:
 
   spec field      -> storage                              -> renders as
   identity.*      -> users.known_facts (flat)             -> "Known facts"
-  preferences[]   -> conversational_entries.text          -> wardrobe_knowledge (hedged)
+  preferences[]   -> conversational_entries.text          -> taste identity (taste_context)
   life_context[]  -> distilled_sessions.life_facts        -> "Life context mentioned"
   rejections[]    -> user_style_dna.dislikes_constraints  -> "Explicit dislikes/avoids" (non-negotiable)
   taste_identity  -> users.taste_identity (clean write)   -> TASTE IDENTITY block
@@ -190,20 +190,25 @@ def _write_preferences(cursor, user_uuid: str, preferences: list[str] | None) ->
 
 
 def _write_owned(cursor, user_uuid: str, owns: list[str] | None) -> None:
-    """spec owns[] -> conversational_entries.text (one row each). The loader reads
-    these as wardrobe_knowledge with source='conversational', so declared items
-    render in the KNOWN/mentioned bucket (with confidence) — not hedged-unknown —
-    which is what makes the build-loop substitute path reproducible ("owns a tee,
-    does NOT own a henley"). item_type tags them as test-seeded."""
+    """spec owns[] -> closet_items `source='heard'` rows (one each). Owned items are the
+    "heard" wardrobe track now (single wardrobe table), so declared items render in the
+    heard/mentioned bucket with confidence — not hedged-unknown — which is what makes the
+    build-loop substitute path reproducible ("owns a tee, does NOT own a henley"). Seeded at
+    the heard anchor with a fresh last_referenced_at so they read as recent (surfaced, hedged)."""
     for text in owns or []:
         if not text:
             continue
         cursor.execute(
             """
-            INSERT INTO conversational_entries (user_id, text, item_type, confidence)
-            VALUES (%s, %s, 'seeded_owned', 1.0)
+            INSERT INTO closet_items
+                (user_id, name, source, confidence, lifecycle_state, last_referenced_at, semantic_data)
+            VALUES (%s, %s, 'heard', 0.6, 'ACTIVE', NOW(), %s)
             """,
-            (user_uuid, str(text)),
+            (
+                user_uuid,
+                str(text),
+                Json({"heard": True, "item_type": "seeded_owned", "normalized_text": str(text).lower().strip()}),
+            ),
         )
 
 
@@ -310,7 +315,7 @@ def seed_profile(
     routed per the verified Gap D destination table.
 
     Build-loop fixture fields (all optional, TEST-only — see build-loop spec A.0):
-      owns:     declared wardrobe -> conversational_entries (renders as KNOWN items),
+      owns:     declared wardrobe -> closet_items source='heard' (renders in the heard bucket),
                 so the propose->gap->substitute path is reproducible.
       in_play:  the item being built around this session (stored; carried in-turn).
       occasion: where they're going -> applied to the live FSM at send_message time.

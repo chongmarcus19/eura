@@ -1,17 +1,24 @@
 """
-Conversational Entry Extraction.
+Heard-item extraction (the "heard" track of the two-track internal closet).
 
-Extracts clothing items the user mentions owning from conversation.
-Runs async after Eura starts speaking. Never blocks voice path.
+Extracts clothing items the user mentions owning from conversation and writes them
+into `closet_items` as `source='heard'` rows — the same wardrobe table the seen/bought
+tracks use, so the coaching prompt tiers all three by a single `source` + `confidence`
+read (root CLAUDE.md phrasing discipline). Heard rows carry NO image embedding (they are
+text-only) and start at the heard confidence anchor, decayed by recency at read time.
 
-Regex pre-filter avoids wasting LLM calls on turns that mention
-no wardrobe items ("yeah", "okay", "what about shoes?").
+Runs async after Eura starts speaking. Never blocks the voice path. A regex pre-filter
+avoids wasting LLM calls on turns that mention no wardrobe items ("yeah", "okay",
+"what about shoes?").
 """
 
 import asyncio
 import logging
 import re
+from datetime import datetime, timezone
 
+from services.closet.confidence import assign_confidence
+from services.clothing_taxonomy import classify_clothing_item, derive_layer_position
 from services.llm.model_router import get_model_for_task
 
 logger = logging.getLogger(__name__)
@@ -74,48 +81,79 @@ async def extract_and_save_entries(
             return
 
         def _sync_save():
-            with db.get_connection() as conn:
-                cursor = conn.cursor()
-                for item in items:
-                    if not isinstance(item, dict):
-                        continue
-                    text = item.get("text")
-                    confidence = item.get("confidence", 0)
-                    if not text or not isinstance(text, str) or confidence < CONFIDENCE_THRESHOLD:
-                        continue
+            now = datetime.now(timezone.utc)
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                text = item.get("text")
+                extract_conf = item.get("confidence", 0)
+                if not text or not isinstance(text, str) or extract_conf < CONFIDENCE_THRESHOLD:
+                    continue
 
-                    normalized = text.lower().strip()
+                normalized = text.lower().strip()
+                item_type = item.get("item_type")
 
-                    # Dedup: same session + same normalized text
-                    cursor.execute(
-                        """
-                        SELECT id FROM conversational_entries
-                        WHERE user_id = %s AND session_id = %s
-                        AND normalized_text ILIKE %s
-                        """,
-                        (user_id, session_id, f"%{normalized}%"),
-                    )
+                # Cross-session dedup: skip if the user already has an ACTIVE heard row for the
+                # same item (normalized name). A repeat mention shouldn't inflate the wardrobe;
+                # it refreshes recency instead (bump last_referenced_at so decay resets).
+                if _touch_existing_heard(db, user_id, normalized, now):
+                    continue
 
-                    if cursor.fetchone():
-                        continue
+                # Map the free-text item_type to the canonical taxonomy for category/layer, so a
+                # heard "navy blazer" occupies the same category/layer slot a seen blazer would.
+                category, subcategory = (None, None)
+                if item_type:
+                    category, subcategory = classify_clothing_item(item_type)
+                category = category or item_type
+                layer_position = derive_layer_position(category, subcategory) if category else None
 
-                    cursor.execute(
-                        """
-                        INSERT INTO conversational_entries
-                        (user_id, session_id, text, normalized_text, item_type, confidence)
-                        VALUES (%s, %s, %s, %s, %s, %s)
-                        """,
-                        (
-                            user_id,
-                            session_id,
-                            text,
-                            normalized,
-                            item.get("item_type"),
-                            confidence,
-                        ),
-                    )
+                # Heard confidence is provenance-based (the heard anchor), NOT the extraction
+                # confidence — "how sure we are they said it" is a different axis than the phrasing
+                # tier. Recency decay is applied at read time from last_referenced_at.
+                db.add_seen_item(
+                    user_id=user_id,
+                    name=text,
+                    category=category,
+                    subcategory=subcategory,
+                    layer_position=layer_position,
+                    source="heard",
+                    confidence=assign_confidence(source="heard"),
+                    last_referenced_at=now,
+                    semantic_data={
+                        "heard": True,
+                        "item_type": item_type,
+                        "session_id": session_id,
+                        "normalized_text": normalized,
+                        "extraction_confidence": extract_conf,
+                    },
+                )
 
         await asyncio.to_thread(_sync_save)
 
     except Exception as e:
-        logger.error(f"Conversational entry extraction failed: {e}")
+        logger.error(f"Heard-item extraction failed: {e}")
+
+
+def _touch_existing_heard(db, user_id: str, normalized_text: str, now) -> bool:
+    """Return True (and refresh recency) if the user already has an ACTIVE heard row whose
+    normalized name matches. Matching is on the normalized_text stashed in semantic_data, so a
+    re-mention bumps last_referenced_at (recency reset) rather than inserting a duplicate."""
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT item_id FROM closet_items
+            WHERE user_id = %s AND source = 'heard' AND lifecycle_state = 'ACTIVE'
+            AND lower(semantic_data->>'normalized_text') = %s
+            LIMIT 1
+            """,
+            (user_id, normalized_text),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return False
+        cursor.execute(
+            "UPDATE closet_items SET last_referenced_at = %s WHERE item_id = %s",
+            (now, row["item_id"]),
+        )
+        return True

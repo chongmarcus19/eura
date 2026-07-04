@@ -975,45 +975,61 @@ def _safe_confidence(identity) -> float:
         return 0.0
 
 
+# A heard item whose recency-decayed confidence has fallen below this is stale - kept for
+# matching but NOT surfaced proactively (root CLAUDE.md: heard-stale 0.3-0.5 = "not proactively
+# referenced, but available for matching"). Seen/bought are always surfaced.
+_HEARD_PROACTIVE_MIN = 0.5
+
+
 def _format_wardrobe_for_prompt(wardrobe) -> str:
-    """Group wardrobe_knowledge by source so Eura can pitch confidence to match
-    how she knows about an item (conversational = mentioned in past voice
-    sessions, hedge; unknown = legacy shape or no tag, suggest).
+    """Group wardrobe items by how confidently Eura knows them, so her phrasing matches
+    (root CLAUDE.md "Phrasing discipline by confidence tier"):
+      - bought (~0.95)      -> full confidence   ("your Taylor Stitch blazer")
+      - seen  (>=0.85)      -> natural reference  ("that navy blazer you showed me")
+      - heard, recent       -> hedged             ("I think you have a navy blazer")
+      - heard, stale (<0.5) -> not surfaced here (kept for matching, never referenced proactively)
 
-    Phase 0: legacy `source == "closet"` entries get bucketed into `unknown`.
-    Closet uploads aren't a feature; the prompt no longer treats `closet` as a
-    confirmed-evidence tier. A future migration can rewrite the storage tags.
-
-    Tolerates the legacy list[str] shape (bare strings → source='unknown') so
-    upstream callers that pre-date the source-tag preservation don't crash.
-    Caps: 10 conversational + 10 unknown, to keep prompt budget headroom.
+    Rows are {text, source, confidence}; `confidence` is already recency-decayed by the read
+    layer (session_memory). Tolerates the legacy list[str] / tagless-dict shapes (treated as the
+    assertive `seen` default) so callers predating the source tag don't crash. Each bucket caps
+    at 10 to keep prompt-budget headroom.
     """
     if not wardrobe:
         return "No wardrobe knowledge yet — first session"
-    convo, unknown = [], []
+    bought, seen, heard = [], [], []
     for entry in wardrobe:
         if isinstance(entry, str):
-            unknown.append(entry)
+            seen.append(entry)  # legacy bare string → assertive default
             continue
         if not isinstance(entry, dict):
             continue
         text = entry.get("text") or ""
         if not text:
             continue
-        src = entry.get("source") or "unknown"
-        if src == "conversational":
-            convo.append(text)
-        else:
-            unknown.append(text)
+        source = entry.get("source") or "seen"
+        conf = entry.get("confidence")
+        if source == "bought":
+            bought.append(text)
+        elif source == "heard":
+            # None confidence = legacy/untiered heard → surface it; a real decayed value below
+            # the floor is stale and intentionally dropped from the proactive list.
+            if conf is None or conf >= _HEARD_PROACTIVE_MIN:
+                heard.append(text)
+        else:  # seen / unknown → assertive
+            seen.append(text)
+
+    def _line(label, items):
+        shown = items[:10]
+        extra = f" (and {len(items) - 10} more)" if len(items) > 10 else ""
+        return f"  {label}: {', '.join(shown)}{extra}"
+
     lines = []
-    if convo:
-        shown = convo[:10]
-        extra = f" (and {len(convo) - 10} more)" if len(convo) > 10 else ""
-        lines.append(f"  Conversational (mentioned in past sessions): {', '.join(shown)}{extra}")
-    if unknown:
-        shown = unknown[:10]
-        extra = f" (and {len(unknown) - 10} more)" if len(unknown) > 10 else ""
-        lines.append(f"  Uncategorized: {', '.join(shown)}{extra}")
+    if bought:
+        lines.append(_line("Owns, purchased (reference with full confidence)", bought))
+    if seen:
+        lines.append(_line("Seen on camera (reference naturally)", seen))
+    if heard:
+        lines.append(_line("Mentioned in conversation (hedge - 'I think you have...')", heard))
     if not lines:
         return "No wardrobe knowledge yet — first session"
     # Each bucket on its own line, all indented uniformly. The outer f-string

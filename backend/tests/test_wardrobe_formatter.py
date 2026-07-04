@@ -1,21 +1,25 @@
 """Unit tests for _format_wardrobe_for_prompt.
 
-Phase 0 collapsed the three-tier wardrobe model (closet/conversational/unknown)
-into two tiers (conversational/uncategorized) and changed the empty-state string
-to "No wardrobe knowledge yet — first session". Legacy `source: "closet"`
-entries are silently downgraded to the Uncategorized bucket — confirmed-evidence
-phrasing in the coaching prompt no longer applies post-Phase-0.
+Step 6 replaced the Phase-0 two-tier model (conversational/uncategorized) with the four
+confidence tiers driven by the internal closet's `source` + recency-decayed `confidence`
+(root CLAUDE.md "Phrasing discipline by confidence tier"):
+  - source='bought'          -> "Owns, purchased"  (full confidence)
+  - source='seen' (or legacy) -> "Seen on camera"   (natural reference)
+  - source='heard', recent    -> "Mentioned in conversation" (hedged)
+  - source='heard', stale (<0.5 decayed confidence) -> dropped (matching-only, not surfaced)
 """
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from prompts.eura_coaching_system import _format_wardrobe_for_prompt
-
+from prompts.eura_coaching_system import _HEARD_PROACTIVE_MIN, _format_wardrobe_for_prompt
 
 _EMPTY_MSG = "No wardrobe knowledge yet — first session"
+_BOUGHT = "Owns, purchased"
+_SEEN = "Seen on camera"
+_HEARD = "Mentioned in conversation"
 
 
 class TestEmptyInputs:
@@ -26,151 +30,126 @@ class TestEmptyInputs:
         assert _format_wardrobe_for_prompt([]) == _EMPTY_MSG
 
     def test_all_empty_text_returns_empty_message(self):
-        # Entries with empty text strings are filtered out — equivalent to
-        # an empty input list.
-        result = _format_wardrobe_for_prompt([{"text": "", "source": "conversational"}])
-        assert result == _EMPTY_MSG
+        assert _format_wardrobe_for_prompt([{"text": "", "source": "seen"}]) == _EMPTY_MSG
+
+    def test_only_stale_heard_returns_empty_message(self):
+        # A wardrobe of nothing-but-stale-heard has no proactively-surfaceable items.
+        wardrobe = [{"text": "old tee", "source": "heard", "confidence": 0.35}]
+        assert _format_wardrobe_for_prompt(wardrobe) == _EMPTY_MSG
 
 
 class TestLegacyListOfStrings:
     """Guards against silent regression if a caller still passes list[str]."""
 
-    def test_bare_strings_bucketed_as_uncategorized(self):
+    def test_bare_strings_bucketed_as_seen(self):
         result = _format_wardrobe_for_prompt(["navy blazer", "chinos"])
-        assert "Uncategorized: navy blazer, chinos" in result
-        assert "Conversational" not in result
-        # Phase 0: no Closet bucket exists anymore.
-        assert "Closet" not in result
-
-    def test_single_bare_string(self):
-        result = _format_wardrobe_for_prompt(["navy blazer"])
-        assert "Uncategorized: navy blazer" in result
+        assert f"{_SEEN}" in result and "navy blazer, chinos" in result
+        assert _HEARD not in result and _BOUGHT not in result
 
 
-class TestTwoTierContract:
-    """The canonical Phase 0 shape: source-tagged dicts, two buckets."""
+class TestFourTierContract:
+    def test_bought_bucket(self):
+        wardrobe = [{"text": "Taylor Stitch blazer", "source": "bought", "confidence": 0.95}]
+        result = _format_wardrobe_for_prompt(wardrobe)
+        assert f"{_BOUGHT}" in result and "Taylor Stitch blazer" in result
+        assert _SEEN not in result and _HEARD not in result
 
-    def test_conversational_only(self):
+    def test_seen_bucket(self):
+        wardrobe = [{"text": "navy overshirt", "source": "seen", "confidence": 0.85}]
+        result = _format_wardrobe_for_prompt(wardrobe)
+        assert f"{_SEEN}" in result and "navy overshirt" in result
+
+    def test_heard_recent_is_surfaced(self):
+        wardrobe = [{"text": "grey hoodie", "source": "heard", "confidence": 0.6}]
+        result = _format_wardrobe_for_prompt(wardrobe)
+        assert f"{_HEARD}" in result and "grey hoodie" in result
+
+    def test_heard_at_threshold_is_surfaced(self):
+        # Exactly at the floor counts as recent (>= is inclusive).
+        wardrobe = [{"text": "boundary tee", "source": "heard", "confidence": _HEARD_PROACTIVE_MIN}]
+        assert "boundary tee" in _format_wardrobe_for_prompt(wardrobe)
+
+    def test_heard_stale_is_dropped(self):
         wardrobe = [
-            {"text": "cream sneakers", "source": "conversational"},
-            {"text": "navy blazer", "source": "conversational"},
+            {"text": "fresh chinos", "source": "heard", "confidence": 0.6},
+            {"text": "ancient parka", "source": "heard", "confidence": 0.32},
         ]
         result = _format_wardrobe_for_prompt(wardrobe)
-        assert (
-            "Conversational (mentioned in past sessions): cream sneakers, navy blazer"
-            in result
-        )
-        assert "Uncategorized" not in result
-        assert "Closet" not in result
+        assert "fresh chinos" in result
+        assert "ancient parka" not in result  # stale -> matching-only, never surfaced
 
-    def test_unknown_source_bucketed_as_uncategorized(self):
+    def test_heard_missing_confidence_is_surfaced(self):
+        # Legacy/untiered heard (no confidence) defaults to surfaced, not dropped.
+        wardrobe = [{"text": "mystery scarf", "source": "heard"}]
+        assert "mystery scarf" in _format_wardrobe_for_prompt(wardrobe)
+
+    def test_none_and_unknown_source_default_to_seen(self):
         wardrobe = [
-            {"text": "vintage tee", "source": "weird_source"},
-            {"text": "some item", "source": None},
+            {"text": "tagless item", "source": None},
+            {"text": "weird item", "source": "some_future_source"},
         ]
         result = _format_wardrobe_for_prompt(wardrobe)
-        assert "Uncategorized: vintage tee, some item" in result
-        assert "Conversational" not in result
+        assert f"{_SEEN}" in result
+        assert "tagless item" in result and "weird item" in result
 
-    def test_legacy_closet_source_downgrades_to_uncategorized(self):
-        """Phase 0 explicit behavior: any pre-existing data tagged source=closet
-        is downgraded into the Uncategorized bucket — closet upload is no longer
-        a confirmed-evidence tier in the coaching prompt."""
+    def test_all_three_buckets_render_together(self):
         wardrobe = [
-            {"text": "white button-down", "source": "closet"},
-            {"text": "black Chelsea boots", "source": "closet"},
+            {"text": "purchased boots", "source": "bought", "confidence": 0.95},
+            {"text": "seen jacket", "source": "seen", "confidence": 0.88},
+            {"text": "mentioned belt", "source": "heard", "confidence": 0.6},
         ]
         result = _format_wardrobe_for_prompt(wardrobe)
-        assert "Uncategorized: white button-down, black Chelsea boots" in result
-        # Critical: the Phase 0 prompt MUST NOT render any "Closet (confirmed)"
-        # header — that would re-introduce the assertive-phrasing tier we
-        # explicitly removed.
-        assert "Closet (confirmed)" not in result
-        assert "Conversational" not in result
-
-    def test_mixed_conversational_and_uncategorized(self):
-        wardrobe = [
-            {"text": "cream sneakers", "source": "conversational"},
-            {"text": "vintage tee", "source": "unknown"},
-            {"text": "navy chinos", "source": "closet"},  # legacy → Uncategorized
-        ]
-        result = _format_wardrobe_for_prompt(wardrobe)
-        assert (
-            "Conversational (mentioned in past sessions): cream sneakers" in result
-        )
-        assert "Uncategorized: vintage tee, navy chinos" in result
+        assert "purchased boots" in result
+        assert "seen jacket" in result
+        assert "mentioned belt" in result
 
 
 class TestTruncation:
-    def test_conversational_truncates_at_10(self):
-        wardrobe = [
-            {"text": f"mention{i}", "source": "conversational"} for i in range(15)
-        ]
-        result = _format_wardrobe_for_prompt(wardrobe)
-        assert "mention0" in result and "mention9" in result
-        assert "mention10" not in result
-        assert "(and 5 more)" in result
-
-    def test_uncategorized_truncates_at_10(self):
-        wardrobe = [
-            {"text": f"item{i}", "source": "unknown"} for i in range(15)
-        ]
+    def test_seen_truncates_at_10(self):
+        wardrobe = [{"text": f"item{i}", "source": "seen", "confidence": 0.85} for i in range(15)]
         result = _format_wardrobe_for_prompt(wardrobe)
         assert "item0" in result and "item9" in result
         assert "item10" not in result
         assert "(and 5 more)" in result
 
-    def test_legacy_closet_source_uses_uncategorized_cap(self):
-        # Closet entries flow into the Uncategorized bucket and respect the
-        # 10-cap (not the old 20-cap).
-        wardrobe = [
-            {"text": f"item{i}", "source": "closet"} for i in range(15)
-        ]
+    def test_heard_truncates_at_10(self):
+        wardrobe = [{"text": f"m{i}", "source": "heard", "confidence": 0.6} for i in range(15)]
         result = _format_wardrobe_for_prompt(wardrobe)
-        assert "item9" in result
-        assert "item10" not in result
+        assert "m0" in result and "m9" in result
+        assert "m10" not in result
         assert "(and 5 more)" in result
 
     def test_no_truncation_when_under_cap(self):
-        wardrobe = [
-            {"text": f"item{i}", "source": "conversational"} for i in range(5)
-        ]
-        result = _format_wardrobe_for_prompt(wardrobe)
-        assert "(and" not in result
+        wardrobe = [{"text": f"item{i}", "source": "seen", "confidence": 0.85} for i in range(5)]
+        assert "(and" not in _format_wardrobe_for_prompt(wardrobe)
 
 
 class TestMalformedInput:
     def test_non_dict_non_string_skipped(self):
         wardrobe = [
-            {"text": "good item", "source": "conversational"},
-            42,  # junk
-            None,  # junk
-            {"text": "other item", "source": "unknown"},
+            {"text": "good item", "source": "seen", "confidence": 0.85},
+            42,
+            None,
+            {"text": "other item", "source": "heard", "confidence": 0.6},
         ]
         result = _format_wardrobe_for_prompt(wardrobe)
-        assert "good item" in result
-        assert "other item" in result
-        # Junk is silently dropped, not rendered
-        assert "42" not in result
-        assert "None" not in result
+        assert "good item" in result and "other item" in result
+        assert "42" not in result and "None" not in result
 
     def test_dict_missing_text_skipped(self):
         wardrobe = [
-            {"source": "conversational"},  # no text
-            {"text": "real item", "source": "conversational"},
+            {"source": "seen"},
+            {"text": "real item", "source": "seen", "confidence": 0.85},
         ]
         result = _format_wardrobe_for_prompt(wardrobe)
         assert "real item" in result
-        # Only one entry rendered → no comma separator inside the bucket
         assert "real item, " not in result
 
     def test_empty_text_strings_filtered(self):
         wardrobe = [
-            {"text": "", "source": "conversational"},
-            {"text": "real item", "source": "conversational"},
+            {"text": "", "source": "seen"},
+            {"text": "real item", "source": "seen", "confidence": 0.85},
         ]
         result = _format_wardrobe_for_prompt(wardrobe)
         assert "real item" in result
-        # Empty string entry should be filtered out before rendering
-        # (prevents ", , real item" or similar artifacts)
         assert ", , " not in result

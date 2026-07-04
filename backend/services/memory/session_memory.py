@@ -13,10 +13,35 @@ Tier 2: pgvector retrieval on specific triggers only.
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 
+from services.closet.confidence import assign_confidence, decay
 from services.llm.model_router import get_model_for_task
 
 logger = logging.getLogger(__name__)
+
+
+def _shape_wardrobe(rows) -> list[dict]:
+    """Rows from the closet_items wardrobe query → [{text, source, confidence}] for the coaching
+    prompt. NULL source (legacy pre-D1 row) → the assertive `seen` default; NULL confidence →
+    the source's anchor (assign_confidence); confidence is then recency-decayed at read time."""
+    if not rows:
+        return []
+    now = datetime.now(timezone.utc)
+    shaped = []
+    for row in rows:
+        source = row.get("source") or "seen"
+        conf = row.get("confidence")
+        if conf is None:
+            conf = assign_confidence(source=source)
+        shaped.append(
+            {
+                "text": row["text"],
+                "source": source,
+                "confidence": decay(conf, row.get("last_referenced_at"), now),
+            }
+        )
+    return shaped
 
 
 def _sync_load_tier1(user_id: str, db) -> dict:
@@ -48,42 +73,32 @@ def _sync_load_tier1(user_id: str, db) -> dict:
             pass
         last_session = recent_sessions[0] if recent_sessions else None
 
-        # Wardrobe knowledge: conversational entries + closet items
+        # Wardrobe knowledge: the single source of truth is now closet_items, source-tagged
+        # (seen / bought / heard — all three tracks live in one table). The coaching prompt tiers
+        # phrasing confidence off (source, confidence); confidence is decayed by recency at read
+        # time below (no background job), so a long-unmentioned heard item goes stale.
         wardrobe = []
         try:
             cursor.execute(
                 """
-                SELECT text, 'conversational' as source FROM conversational_entries
-                WHERE user_id = %s
-                UNION ALL
-                SELECT COALESCE(
-                    category || ' ' || COALESCE(color, '') || ' ' || COALESCE(style, ''),
-                    'unknown item'
-                ), 'closet' as source
-                FROM closet_items WHERE user_id = %s AND lifecycle_state = 'ACTIVE'
-                ORDER BY source
+                SELECT
+                    COALESCE(
+                        NULLIF(TRIM(name), ''),
+                        NULLIF(TRIM(category || ' ' || COALESCE(color, '')), ''),
+                        'unknown item'
+                    ) AS text,
+                    source, confidence, last_referenced_at
+                FROM closet_items
+                WHERE user_id = %s AND lifecycle_state = 'ACTIVE'
+                ORDER BY source, last_referenced_at DESC NULLS LAST
                 LIMIT 200
                 """,
-                (user_id, user_id),
+                (user_id,),
             )
             wardrobe = cursor.fetchall()
         except Exception:
-            # conversational_entries table may not exist yet
-            try:
-                cursor.execute(
-                    """
-                    SELECT COALESCE(
-                        category || ' ' || COALESCE(color, '') || ' ' || COALESCE(style, ''),
-                        'unknown item'
-                    ) as text, 'closet' as source
-                    FROM closet_items WHERE user_id = %s AND lifecycle_state = 'ACTIVE'
-                    LIMIT 200
-                    """,
-                    (user_id,),
-                )
-                wardrobe = cursor.fetchall()
-            except Exception:
-                pass
+            # closet_items may lack the D1 source/confidence columns on an unmigrated DB.
+            pass
 
     # Tolerant to pre-migration schema: users rows may lack style_dna/
     # gender_preference columns until migration 030 runs. Use .get() for
@@ -92,14 +107,11 @@ def _sync_load_tier1(user_id: str, db) -> dict:
     # taste/aesthetic data in production today.
     return {
         "taste_ledger": user.get("preferences") or user.get("taste_preferences") or {},
-        # Phase A §1.2: preserve source tag so the prompt can tier confidence
-        # (closet = assertive, conversational = hedged, else = uncategorized).
-        # The coaching prompt's _format_wardrobe_for_prompt consumes this shape;
-        # legacy list[str] callers are tolerated but should migrate.
-        "wardrobe_knowledge": (
-            [{"text": row["text"], "source": row.get("source") or "unknown"} for row in wardrobe]
-            if wardrobe else []
-        ),
+        # Wardrobe rows carry {text, source, confidence} so _format_wardrobe_for_prompt can
+        # tier phrasing (bought/seen/heard, by recency). Confidence is decayed here at read time
+        # from last_referenced_at; a NULL source (legacy pre-D1 row) reads as the assertive
+        # `seen` default, a NULL confidence falls back to the source's anchor.
+        "wardrobe_knowledge": _shape_wardrobe(wardrobe),
         "color_palette": user.get("color_palette") or {},
         "aesthetic_fingerprint": user.get("style_dna") or user.get("style_dials") or {},
         "last_session_summary": dict(last_session) if last_session else None,

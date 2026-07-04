@@ -90,7 +90,9 @@ async def run(check_coaching: bool) -> bool:
     passed &= _check("user does not exist after reset", snap["exists"] is False)
 
     print("set_profile -> inspect (expect fields match input):")
-    profiles.seed_profile(db, pool, SLUG, TASTE_IDENTITY, KNOWN_FACTS, SESSIONS, "acquiring")
+    # owns[] seeds the heard wardrobe track (closet_items source='heard'); preferences[] now
+    # flow to taste identity (conversational_entries), not the wardrobe block.
+    profiles.seed_profile(db, pool, SLUG, TASTE_IDENTITY, KNOWN_FACTS, SESSIONS, "acquiring", owns=["oxford shirt"])
     snap = await profiles.inspect_profile_async(db, pool, SLUG)
     passed &= _check("user exists", snap["exists"] is True)
     passed &= _check(
@@ -101,7 +103,7 @@ async def run(check_coaching: bool) -> bool:
     attrs = (snap.get("dislikes_constraints") or {}).get("attributes") or []
     passed &= _check("rejection in dislikes_constraints.attributes", "won't wear streetwear" in attrs)
     wk = " ".join(w.get("text", "") for w in (snap.get("wardrobe_knowledge") or [])).lower()
-    passed &= _check("preference surfaced in wardrobe_knowledge", "oxford" in wk)
+    passed &= _check("owned item surfaced in wardrobe_knowledge (heard track)", "oxford" in wk)
     life = " ".join(" ".join(s.get("life_facts") or []) for s in (snap.get("recent_sessions") or [])).lower()
     passed &= _check("life_context surfaced in recent_sessions.life_facts", "nyc" in life or "new job" in life)
     passed &= _check(
