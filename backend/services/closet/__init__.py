@@ -11,6 +11,11 @@ from services.closet.confidence import assign_confidence, decay
 from services.closet.dedup import Ambiguous, DedupResult, Merge, New, dedup
 from services.closet.extract import Segmenter, extract_seen_items
 from services.closet.mapping import seg_class_to_role
+from services.closet.persist import (
+    PersistResult,
+    persist_seen_item,
+    to_add_seen_item_kwargs,
+)
 from services.closet.seen_item import (
     D1_ADDED_COLUMNS,
     EMBED_DIM,
@@ -28,11 +33,14 @@ __all__ = [
     "DedupResult",
     "Merge",
     "New",
+    "PersistResult",
     "SeenItem",
     "Segmenter",
     "assign_confidence",
     "decay",
     "dedup",
     "extract_seen_items",
+    "persist_seen_item",
     "seg_class_to_role",
+    "to_add_seen_item_kwargs",
 ]

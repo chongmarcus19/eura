@@ -1009,6 +1009,72 @@ class ClosetDatabase:
             )
             return str(cursor.fetchone()["item_id"])
 
+    def add_seen_item(
+        self,
+        user_id: str,
+        *,
+        item_id: str = None,
+        name: str = None,
+        category: str = None,
+        subcategory: str = None,
+        color: str = None,
+        brand: str = None,
+        layer_position: str = None,
+        source: str = "seen",
+        confidence: float = None,
+        image_embedding: list = None,
+        text_embedding: list = None,
+        image_url: str = None,
+        display_image_url: str = None,
+        lifecycle_state: str = "ACTIVE",
+        last_referenced_at=None,
+        semantic_data: dict = None,
+    ) -> str:
+        """Insert an internal-closet item in one atomic statement, including the D1 columns
+        add_item predates (source / confidence / last_referenced_at). This is the write seam for
+        the internal-closet persistence adapter (services/closet/persist.py); add_item remains the
+        legacy image-upload path. Keyword args map 1:1 to SeenItem fields (see persist.ROW_FIELDS).
+
+        Embeddings pass through as lists (pgvector adapts them, same as add_item); heard rows leave
+        image_embedding None. Returns the new item_id.
+        """
+        import uuid as _uuid
+
+        item_id = item_id or str(_uuid.uuid4())
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO closet_items
+                (item_id, user_id, name, category, subcategory, color, brand,
+                 layer_position, source, confidence,
+                 image_embedding, text_embedding, image_url, display_image_url,
+                 lifecycle_state, last_referenced_at, semantic_data)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING item_id
+            """,
+                (
+                    item_id,
+                    user_id,
+                    name,
+                    category,
+                    subcategory,
+                    color,
+                    brand,
+                    layer_position,
+                    source,
+                    confidence,
+                    image_embedding if image_embedding else None,
+                    text_embedding if text_embedding else None,
+                    image_url,
+                    display_image_url,
+                    lifecycle_state,
+                    last_referenced_at,
+                    Json(semantic_data or {}),
+                ),
+            )
+            return str(cursor.fetchone()["item_id"])
+
     # Lightweight column set: excludes heavy BYTEA (images) and vector (embeddings) columns.
     # Use SELECT * only when you explicitly need image_data/display_image_data/embeddings.
     _LIGHT_COLS = (
