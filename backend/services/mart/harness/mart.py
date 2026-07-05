@@ -381,8 +381,15 @@ class Mart:
     # -- persistence seam ---------------------------------------------------
 
     def load_state(self, state: dict[str, Any]) -> None:
-        """Hydrate the reshape ledger + saved collection from a prior snapshot — the
-        persistence seam (harness: a dict; prod: Marcus's DB read)."""
+        """Hydrate the reshape ledger + saved collection + the cadence state (feed/turn/dirty)
+        from a prior snapshot — the persistence seam (harness: a dict; prod: Marcus's DB read).
+
+        ONE consistent load key (CD #294 fix a): pass EITHER the serialized `ledger` sub-dict OR
+        a full `snapshot()` — a full snapshot is unwrapped to its `ledger` here, so a caller never
+        has to remember which shape hydrates. (The old lossy trap was hydrating from the `state`
+        view, whose `away` is filtered below the promote threshold.)"""
+        if isinstance(state.get("ledger"), dict):  # a full snapshot() was handed in — use its ledger
+            state = state["ledger"]
         self.toward = dict(state.get("toward") or {})
         self.away = dict(state.get("away") or {})
         self.hard_rejections = list(state.get("hard_rejections") or [])
@@ -391,6 +398,18 @@ class Mart:
         self.history = list(state.get("history") or [])
         self.drops_shown = [[list(k) for k in d] for d in (state.get("drops_shown") or [])]
         self.disliked_items = [list(x) for x in (state.get("disliked_items") or [])]
+        # CD #294 fix (a) — LOAD-BEARING: restore the feed + turn + dirty so REOPENING a persisted
+        # user returns the EXACT drop they left on. Without this, `feed` hydrates to None and the
+        # first `ensure_feed()` REGENERATES — which burns SerpAPI/LLM AND advances the no-repeat
+        # window before the user has acted, silently corrupting every multi-session run. Absent keys
+        # (a legacy ledger) fall back to the constructor defaults (feed=None, turn=0, dirty=True), so
+        # this stays backward-compatible with pre-#294 snapshots.
+        if "feed" in state:
+            self.feed = state.get("feed")
+        if "turn" in state:
+            self.turn = int(state.get("turn") or 0)
+        if "dirty" in state:
+            self.dirty = bool(state.get("dirty"))
 
     # -- state projection ---------------------------------------------------
 
@@ -468,7 +487,10 @@ class Mart:
             "feed": self.feed,
             "saved": list(self.saved_collection),
             "history": list(self.history),
-            # the serializable ledger (what prod persists / hydrates)
+            # the serializable ledger (what prod persists / hydrates) — the ONE load key
+            # `load_state` consumes. CD #294 fix (a): the feed + cadence state (turn/dirty)
+            # travel WITH the ledger so a reopened session restores the exact drop the user
+            # left on (no silent regen). `feed` is already plain JSON (blend entries are dicts).
             "ledger": {
                 "toward": dict(self.toward),
                 "away": dict(self.away),
@@ -478,6 +500,9 @@ class Mart:
                 "history": list(self.history),
                 "drops_shown": [[list(k) for k in d] for d in self.drops_shown],
                 "disliked_items": [list(x) for x in self.disliked_items],
+                "feed": self.feed,
+                "turn": self.turn,
+                "dirty": self.dirty,
             },
         }
 

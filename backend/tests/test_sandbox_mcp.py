@@ -1,0 +1,208 @@
+"""Sandbox MCP — exhaustive tool coverage (CD #294), fully offline.
+
+The nine tools are thin wrappers over the `Sandbox` driver; here we drive the WHOLE persistent
+loop THROUGH the MCP tool functions against an injected offline sandbox (real Sandbox + fakes), so
+the wrapper layer — arg shaping, error handling, folder sourcing, frozen flush, and the end-to-end
+create -> show -> coach -> feed -> react -> feed -> delta -> snapshot -> reset lifecycle — is all
+exercised without torch, a DB, or network.
+
+Run:  cd backend && pytest tests/test_sandbox_mcp.py -q
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from sim_fakes import make_offline_sandbox, photo_bytes
+
+from sandbox_mcp import server as s
+
+
+@pytest.fixture
+def sandbox(tmp_path):
+    """Inject a real offline Sandbox as the server's active instance (tests never build live)."""
+    sb, closet, reader, store = make_offline_sandbox(tmp_path / "state")
+    prev = s._sandbox_instance
+    s._sandbox_instance = sb
+    try:
+        yield sb, closet, reader, store, tmp_path
+    finally:
+        s._sandbox_instance = prev
+
+
+def _photo_folder(tmp_path, name="white_sneakers.jpg"):
+    folder = tmp_path / "frames"
+    folder.mkdir(exist_ok=True)
+    (folder / name).write_bytes(
+        photo_bytes(
+            [
+                {
+                    "category": "footwear",
+                    "color": "white",
+                    "subcategory": "sneakers",
+                    "description": "white leather sneakers",
+                    "embedding": [0.1] * 8,
+                }
+            ]
+        )
+    )
+    return str(folder)
+
+
+# --------------------------------------------------------------------------- #
+# registration + individual tools                                             #
+# --------------------------------------------------------------------------- #
+def test_all_tools_registered():
+    names = {t.name for t in asyncio.run(s.mcp.list_tools())}
+    assert names >= {
+        "sandbox_create",
+        "sandbox_show",
+        "sandbox_coach",
+        "sandbox_feed",
+        "sandbox_react",
+        "sandbox_delta",
+        "sandbox_snapshot",
+        "sandbox_reset",
+        "sandbox_list",
+    }
+
+
+def test_create_tool_raw_and_persona(sandbox):
+    out = s.sandbox_create("test_sim_demo", taste_identity={"synthesized_anchor": "rugged"}, owns=["denim jacket"])
+    assert out["status"] == "created"
+    # persona preset — the caller's user_id wins over the roster slug
+    out2 = s.sandbox_create("test_sim_marcus_run", persona_id="marcus")
+    assert out2["status"] == "created" and out2["slug"] == "test_sim_marcus_run"
+
+
+def test_show_tool_sources_folder_and_captures(sandbox):
+    _sb, _c, _r, _store, tmp_path = sandbox
+    s.sandbox_create("test_sim_demo")
+    folder = _photo_folder(tmp_path)
+    out = s.sandbox_show("test_sim_demo", folder)
+    assert out["captured"] == 1 and out["summary"]["inserted"] == 1
+
+
+def test_show_tool_empty_folder_warns(sandbox):
+    _sb, _c, _r, _store, tmp_path = sandbox
+    s.sandbox_create("test_sim_demo")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    out = s.sandbox_show("test_sim_demo", str(empty))
+    assert out["captured"] == 0 and "warning" in out
+
+
+def test_coach_tool(sandbox):
+    s.sandbox_create("test_sim_demo")
+    out = asyncio.run(s.sandbox_coach("test_sim_demo", "heading to dinner, what works?"))
+    assert out.get("intent") == "coaching"
+
+
+def test_feed_tool_first_build(sandbox):
+    s.sandbox_create("test_sim_demo")
+    out = asyncio.run(s.sandbox_feed("test_sim_demo"))
+    assert out["first"] is True and out["regenerated"] is True and out["size"] is not None
+
+
+def test_react_tool_feedback_and_gesture(sandbox):
+    _sb, _c, _r, store, _tp = sandbox
+    s.sandbox_create("test_sim_demo")
+
+    async def go():
+        await s.sandbox_feed("test_sim_demo")
+        await s.sandbox_react("test_sim_demo", feedback="less streetwear, more old-money")
+        await s.sandbox_react("test_sim_demo", signal="positive", ref="field jacket item")
+
+    asyncio.run(go())
+    ledger = store.load("test_sim_demo")["ledger"]
+    assert ledger["toward"].get("old-money") == 1 and ledger["away"].get("streetwear") == 1
+
+
+def test_delta_and_snapshot_tools(sandbox):
+    s.sandbox_create("test_sim_demo")
+
+    async def go():
+        await s.sandbox_feed("test_sim_demo")
+        await s.sandbox_react("test_sim_demo", feedback="less streetwear, more old-money")
+        await s.sandbox_feed("test_sim_demo")
+
+    asyncio.run(go())
+    assert s.sandbox_delta("test_sim_demo")["delta"] is not None
+    snap = s.sandbox_snapshot("test_sim_demo")
+    assert snap["state"]["toward"].get("old-money") == 1 and snap["feed_size"] is not None
+
+
+def test_list_and_reset_tools(sandbox):
+    s.sandbox_create("test_sim_demo")
+    assert "test_sim_demo" in s.sandbox_list()["users"]
+    out = s.sandbox_reset("test_sim_demo")
+    assert out["status"] == "reset" and out["local_store_removed"] is True
+    assert s.sandbox_list()["users"] == []
+
+
+# --------------------------------------------------------------------------- #
+# error handling                                                              #
+# --------------------------------------------------------------------------- #
+def test_bad_slug_returns_error_not_crash(sandbox):
+    out = s.sandbox_create("real_user")  # not test_-prefixed -> StateStore guard rejects
+    assert "error" in out and "real_user" in out["error"]
+
+
+def test_react_without_signal_or_feedback_returns_error(sandbox):
+    s.sandbox_create("test_sim_demo")
+    out = asyncio.run(s.sandbox_react("test_sim_demo"))
+    assert "error" in out
+
+
+# --------------------------------------------------------------------------- #
+# frozen flush + the whole loop through the tools                             #
+# --------------------------------------------------------------------------- #
+def test_feed_and_react_flush_frozen(sandbox):
+    sb, *_ = sandbox
+
+    class _Frozen:
+        def __init__(self):
+            self.flushes = 0
+
+        def flush(self):
+            self.flushes += 1
+
+    sb._frozen = _Frozen()
+    s.sandbox_create("test_sim_demo")
+
+    async def go():
+        await s.sandbox_feed("test_sim_demo")
+        await s.sandbox_react("test_sim_demo", feedback="less streetwear")
+
+    asyncio.run(go())
+    assert sb._frozen.flushes == 2  # both drop-capable verbs flushed the record store
+
+
+def test_full_persistent_lifecycle_through_mcp(sandbox):
+    _sb, _c, _r, _store, tmp_path = sandbox
+    folder = _photo_folder(tmp_path)
+
+    async def go():
+        assert s.sandbox_create("test_sim_life", persona_id="marcus")["status"] == "created"
+        assert s.sandbox_show("test_sim_life", folder)["captured"] == 1
+        assert (await s.sandbox_coach("test_sim_life", "what should I wear to dinner?")).get("intent") == "coaching"
+        f1 = await s.sandbox_feed("test_sim_life")
+        assert f1["first"] is True
+        await s.sandbox_react("test_sim_life", signal="negative", ref="wool sweater item")
+        f2 = await s.sandbox_feed("test_sim_life")
+        assert f2["regenerated"] is True and f2["first"] is False
+        assert s.sandbox_delta("test_sim_life")["delta"] is not None
+        assert s.sandbox_snapshot("test_sim_life")["turn"] >= 1
+        # come back "later": reopen without a rebuild
+        f3 = await s.sandbox_feed("test_sim_life", regen=False)
+        assert f3["regenerated"] is False and f3["feed"] == f2["feed"]
+        assert s.sandbox_reset("test_sim_life")["local_store_removed"] is True
+        assert s.sandbox_list()["users"] == []
+
+    asyncio.run(go())

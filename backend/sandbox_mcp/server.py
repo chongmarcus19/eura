@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Eura Persistent Sandbox MCP — local stdio server (CD #294).
+
+The persistent all-in-one Eura loop as MCP tools: show clothes -> coach -> feed -> react ->
+leave -> come back, evolved. A thin wrapper over `services.sim.harness.sandbox.Sandbox` (the
+graded `Episode`'s persistent cousin), which drives the SAME shared verbs the harness uses.
+
+Tools:
+  sandbox_create    seed (or re-seed) a durable test_sim_* user (persona preset or raw + kwargs)
+  sandbox_show      capture a folder of garment photos into the user's closet (real ingest)
+  sandbox_coach     one coaching turn (real MiraController via eura_mcp)
+  sandbox_feed      rebuild the profile from the DB + fire a drop -> feed + delta
+  sandbox_react     gesture / typed feedback -> writes the toward/away ledger (no regen)
+  sandbox_delta     the last drop's feed diff
+  sandbox_snapshot  a legible read of the persisted state
+  sandbox_reset     tear the user down (DB + local store, in lockstep)
+  sandbox_list      every persisted sandbox user
+
+Persistence: closet + taste in the REAL DB; the Mart ledger + feed in LOCAL JSON behind
+StateStore (CD #294). Frozen replay is wired so repeated drops don't re-pay SerpAPI/LLM.
+
+Run from backend/:
+    cd backend && python -m sandbox_mcp.server
+Requires the backend's own env (.env: DB_*, ANTHROPIC_API_KEY, OPENAI_API_KEY, SERPAPI_KEY).
+The CV + feed legs are live; the test_sim_* guardrail keeps the DB clean (prod-is-dev, CD #289).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import sys
+from pathlib import Path
+from typing import Any
+
+from mcp.server.fastmcp import FastMCP
+
+_BACKEND = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_BACKEND))
+
+with contextlib.suppress(Exception):  # optional in headless/test contexts
+    from dotenv import load_dotenv
+
+    load_dotenv(_BACKEND / ".env")
+
+mcp = FastMCP("eura-sandbox")
+
+# The live Sandbox is built lazily on first use (it pulls torch + a DB connection). Tests inject a
+# fake by setting `_sandbox_instance` directly, so the tool bodies stay exercisable offline.
+_sandbox_instance: Any = None
+
+# Frozen replay mode for the lazily-built live sandbox (env override; default record).
+_REPLAY = False
+
+
+def _sandbox() -> Any:
+    """The active Sandbox — the injected instance if set (tests), else a lazily-built live one."""
+    global _sandbox_instance
+    if _sandbox_instance is None:
+        with contextlib.redirect_stdout(sys.stderr):  # keep model/DB chatter off the JSON-RPC stream
+            from services.sim.harness.live import build_live_sandbox
+
+            _sandbox_instance = build_live_sandbox(replay=_REPLAY)
+    return _sandbox_instance
+
+
+def _flush() -> None:
+    """Persist the frozen record stores after a drop so identical queries replay for free."""
+    sb = _sandbox_instance
+    frozen = getattr(sb, "_frozen", None)
+    if frozen is not None:
+        with contextlib.suppress(Exception):
+            frozen.flush()
+
+
+def _err(e: Exception) -> dict[str, Any]:
+    return {"error": f"{type(e).__name__}: {e}"}
+
+
+# --------------------------------------------------------------------------- #
+# Tools                                                                       #
+# --------------------------------------------------------------------------- #
+@mcp.tool()
+def sandbox_create(
+    user_id: str,
+    persona_id: str | None = None,
+    blank: bool = False,
+    taste_identity: dict | None = None,
+    known_facts: dict | None = None,
+    owns: list[str] | None = None,
+    occasion: str | None = None,
+) -> dict:
+    """Create (or restart) a durable sandbox user. `user_id` MUST start with 'test_sim_'.
+
+    Two ways to seed:
+      - persona_id: one of the roster (marcus/dev/theo/cole) — seeds that persona's taste + heard
+        wardrobe (its slug is IGNORED in favor of `user_id`). `blank=True` seeds NOTHING (bare
+        user row) for the cold-start / elicitation axis.
+      - raw: pass taste_identity / known_facts / owns / occasion directly (all-None = blank base).
+
+    Resets the DB user AND the local store first (in lockstep), so create is idempotent.
+    """
+    try:
+        sb = _sandbox()
+        if persona_id:
+            from services.sim.harness.personas import build_sim_persona
+
+            persona = build_sim_persona(persona_id, blank=blank)
+            persona.slug = user_id  # drive the user_id the caller chose, not the roster default
+            return sb.create(persona)
+        return sb.create(user_id, taste_identity=taste_identity, known_facts=known_facts, owns=owns, occasion=occasion)
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+def sandbox_show(user_id: str, folder: str, limit: int = 0) -> dict:
+    """SHOW clothes: capture every image in `folder` into the user's closet through the REAL ingest
+    pipeline (segment -> FashionCLIP -> closet_items source='seen'). Tags come from a sidecar
+    manifest.json or the filename convention. `limit` caps images (0 = all). The next feed reflects
+    the new wardrobe."""
+    try:
+        from services.sim.harness.sourcer import source_local_folder
+
+        images = source_local_folder(folder, persona_id=user_id)
+        if limit:
+            images = images[:limit]
+        if not images:
+            return {"slug": user_id, "captured": 0, "warning": f"no images found in {folder}"}
+        return _sandbox().show(user_id, images)
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+async def sandbox_coach(
+    user_id: str, text: str, shop: str = "default", camera_result: str | dict | None = None
+) -> dict:
+    """One coaching turn through the real MiraController (eura_mcp send_message). Writes heard items
+    + session memory to the DB; the next feed picks them up. `shop`/`camera_result` pass through to
+    the build-loop gates (see eura_mcp.send_message)."""
+    try:
+        return await _sandbox().coach(user_id, text, shop=shop, camera_result=camera_result)
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+async def sandbox_feed(user_id: str, regen: bool = True) -> dict:
+    """Build (or return) the user's feed. Rebuilds the profile from the DB first (so clothes shown +
+    taste learned this session move the drop), then fires a DROP (regen=True) returning the v0->v1
+    delta, or returns the persisted drop as-is (regen=False, no silent regen — mart.py fix a)."""
+    try:
+        out = await _sandbox().feed(user_id, regen=regen)
+        _flush()
+        return out
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+async def sandbox_react(
+    user_id: str, signal: str | None = None, ref: str | None = None, feedback: str | None = None
+) -> dict:
+    """React to the feed. Either a GESTURE (signal = positive/negative/interest on a card `ref` —
+    a look_id / item title / brand) or typed `feedback` ('less streetwear, more old-money'). Writes
+    the toward/away ledger DIRECTLY (no mart_events); the drop is DEFERRED to the next feed."""
+    try:
+        out = await _sandbox().react(user_id, signal=signal, ref=ref, feedback=feedback)
+        _flush()
+        return out
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+def sandbox_delta(user_id: str) -> dict:
+    """The last drop's feed diff (kept/new/dropped/moved + change_rate) — what changed the last time
+    a drop fired. None until the user has had a drop-over-drop transition."""
+    try:
+        return _sandbox().delta(user_id)
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+def sandbox_snapshot(user_id: str) -> dict:
+    """A legible read of the user's persisted state: the reshape ledger, saved shelf, feed summary,
+    dirty status, and the recent interaction history."""
+    try:
+        return _sandbox().snapshot(user_id)
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+def sandbox_reset(user_id: str) -> dict:
+    """Tear the user down COMPLETELY — DB cascade + local store, in lockstep (CD #294 fix b)."""
+    try:
+        return _sandbox().reset(user_id)
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+def sandbox_list() -> dict:
+    """Every persisted sandbox user (the roster + the sweep list for teardown)."""
+    try:
+        return {"users": _sandbox().list_users()}
+    except Exception as e:
+        return _err(e)
+
+
+def main() -> None:
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()

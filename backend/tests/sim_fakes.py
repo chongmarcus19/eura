@@ -260,6 +260,77 @@ def make_lifecycle(closet: FakeCloset, reader: FakeReader):
     return reset_fn, seed_fn
 
 
+def _const(content: str):
+    """A completer that returns a fixed string — the offline LLM seam (mart_sim pattern)."""
+
+    async def fn(prompt: str) -> str:
+        return content
+
+    return fn
+
+
+def _one_product_search(query, brands, max_results, start, max_price=None):
+    """A search_fn that returns exactly one on-query product — deterministic, offline. Mirrors
+    test_mart_sim._query_search so the sandbox drives the REAL build_blended_feed with no network."""
+    return [
+        {
+            "product_id": f"{query} item",
+            "title": f"{query} item",
+            "brand": query.split()[0] if query else "brand",
+            "price": "$80.00",
+            "currency": "USD",
+            "image_url": "",
+            "product_url": f"https://b.com/{query}",
+            "source": "b.com",
+            "extensions": [],
+        }
+    ][:max_results]
+
+
+_SANDBOX_NEEDS = json.dumps(
+    [
+        {"category": "outerwear", "query": "field jacket", "intent": "open", "origin": "gap", "rationale": "x"},
+        {"category": "knitwear", "query": "wool sweater", "intent": "open", "origin": "affinity", "rationale": "x"},
+        {"category": "boots", "query": "leather boots", "intent": "open", "origin": "affinity", "rationale": "x"},
+    ]
+)
+
+
+def make_offline_sandbox(
+    tmp_dir, *, search_fn=None, need_completer=None, feedback_completer=None, send_fn=None, looks=None
+):
+    """Build a fully-offline `Sandbox` wired to the fakes (FakeCloset/FakeReader + a deterministic
+    search_fn + fixed need/feedback completers), so the persistent loop runs keyless. Returns
+    (sandbox, closet, reader, store) so a test can inspect the DB-surrogate + persisted ledger.
+
+    resolve_uuid stays the REAL slug_to_uuid so the lifecycle fakes, the reader, and the sandbox
+    all key on the same uuid (the guardrail + isolation are exercised, not bypassed)."""
+    from services.sim.harness.sandbox import Sandbox
+    from services.sim.harness.state_store import JsonStateStore
+
+    closet = FakeCloset()
+    reader = FakeReader(closet)
+    reset_fn, seed_fn = make_lifecycle(closet, reader)
+
+    async def _default_send(slug, text, **kw):
+        return {"response": "ok", "intent": "coaching", "build_loop": {}}
+
+    store = JsonStateStore(tmp_dir)
+    sandbox = Sandbox(
+        state_store=store,
+        reset_fn=reset_fn,
+        seed_fn=seed_fn,
+        send_fn=send_fn or _default_send,
+        capture_deps=closet.capture_deps(),
+        profile_reader=reader,
+        looks=looks,
+        search_fn=search_fn or _one_product_search,
+        need_completer=need_completer or _const(_SANDBOX_NEEDS),
+        feedback_completer=feedback_completer or _const(json.dumps({"toward": ["old-money"], "away": ["streetwear"]})),
+    )
+    return sandbox, closet, reader, store
+
+
 async def fake_build_feed(profile, looks, **kw):
     """A tiny stand-in for build_blended_feed: one gap need + one affinity, no looks."""
     owns = profile.get("owns", [])
