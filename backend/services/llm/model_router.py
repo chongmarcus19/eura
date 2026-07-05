@@ -118,6 +118,14 @@ MODEL_ROUTES: dict[str, dict[str, str]] = {
     # the sweep showed swapping it is a no-op on output, and it's the highest-volume call.
     "need_generation": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
     "feed_judge": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
+    # Sim harness (board #283 / SIM_HARNESS_PLAN §2.4 Stage 4). sim_user_roleplay = the programmatic
+    # user PLAYING the persona per turn (utterances, not judgment) — mini is plenty for in-character
+    # user lines. sim_coaching_judge = the coaching-quality judge — sonnet on purpose (board #140:
+    # only sonnet discriminates; mini/haiku rate everything the same). A same-family judge is
+    # DIRECTIONAL not ground truth (plan D4) — the report prints that caveat. SEPARATE routes so
+    # each swaps independently (env: MODEL_ROUTE_SIM_USER_ROLEPLAY / MODEL_ROUTE_SIM_COACHING_JUDGE).
+    "sim_user_roleplay": {"provider": "openai", "model": "gpt-4o-mini"},
+    "sim_coaching_judge": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
     # Memory tasks — structured JSON, OpenAI is reliable, no reason to switch.
     "memory_extraction": {"provider": "openai", "model": "gpt-4o-mini"},  # conversational entries
     "memory_distillation": {"provider": "openai", "model": "gpt-4o-mini"},  # post-session summary
