@@ -124,3 +124,33 @@ def test_duplicate_mention_touches_existing_instead_of_inserting():
     assert db.added == []  # no duplicate insert
     # An UPDATE ... last_referenced_at ran to refresh recency.
     assert any("UPDATE closet_items" in sql for sql, _ in db.cursor.executed)
+
+
+# ---------------------------------------------------------------------------
+# #11 — heard dedup key is normalized so article/determiner variants don't duplicate.
+# ---------------------------------------------------------------------------
+def test_normalize_heard_name_strips_articles_and_collapses_space():
+    assert ces._normalize_heard_name("A Navy Blazer") == "navy blazer"
+    assert ces._normalize_heard_name("the navy blazer") == "navy blazer"
+    assert ces._normalize_heard_name("my  navy   blazer") == "navy blazer"
+    assert ces._normalize_heard_name("those Jordans") == "jordans"
+    assert ces._normalize_heard_name("a pair of loafers") == "loafers"
+    assert ces._normalize_heard_name("navy blazer") == "navy blazer"  # already canonical
+
+
+def test_normalize_heard_name_does_not_over_merge_distinct_items():
+    # Different garments must stay distinct after normalization.
+    assert ces._normalize_heard_name("a navy blazer") != ces._normalize_heard_name("a grey blazer")
+
+
+def test_article_variant_dedups_against_stored_canonical_key():
+    # Existing row was stored as "navy blazer"; a re-mention "a navy blazer" must produce the same
+    # dedup key so it TOUCHES rather than inserting a second row.
+    db, _ = _run(
+        "I picked up a navy blazer",
+        [{"text": "a navy blazer", "item_type": "blazer", "confidence": 0.9}],
+        existing_row={"item_id": "existing-123"},
+    )
+    assert db.added == []  # deduped despite the leading "a"
+    select_params = [params for sql, params in db.cursor.executed if "SELECT" in sql]
+    assert select_params and select_params[0][-1] == "navy blazer"  # normalized key, article stripped

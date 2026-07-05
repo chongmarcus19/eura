@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from datetime import datetime, timezone
 
 from services.closet import (
     SeenItem,
@@ -28,6 +29,16 @@ from services.closet import (
 )
 
 logger = logging.getLogger(__name__)
+
+# CLOSET_INGEST_ENABLED is a real on/off switch, not a mere presence check: a value of
+# "0"/"false"/"no"/"off" (or empty) means DISABLED. Otherwise the obvious `CLOSET_INGEST_ENABLED=0`
+# would still turn ingest ON, which is a foot-gun for the founder flipping this in prod.
+_DISABLED_FLAG_VALUES = frozenset({"", "0", "false", "no", "off"})
+
+
+def _ingest_enabled() -> bool:
+    return os.getenv("CLOSET_INGEST_ENABLED", "").strip().lower() not in _DISABLED_FLAG_VALUES
+
 
 # Strong refs to in-flight ingest tasks so the GC can't cancel a bare create_task() result
 # (mirrors hume.py's _session_end_tasks pattern).
@@ -56,17 +67,23 @@ def ingest_frame(
     Seams (all injected so this stays offline/testable):
         existing_fetch(user_id) -> list[SeenItem] : the user's closet (with image_embedding).
         insert_fn(item) -> item_id                : persist a new row (closet_db.add_seen_item).
-        touch_fn(target, now) -> None             : bump recency on a merge (optional).
+        touch_fn(target, now) -> None             : bump recency (and resurrect ARCHIVED) on a
+                                                    merge (optional).
 
     Returns a summary dict. A segmenter that raises propagates to the caller (spawn_closet_ingest
     catches it); per-item extract/persist failures are absorbed by extract_seen_items.
     """
+    now = now or datetime.now(timezone.utc)
     items, meta = extract_seen_items(
         frame, segmenter=segmenter, embed_fn=embed_fn, vision_fn=vision_fn, user_id=user_id, max_items=max_items
     )
     existing = list(existing_fetch(user_id) or [])
     inserted = merged = 0
     for item in items:
+        # These were just seen right now — stamp recency so the row isn't written with
+        # last_referenced_at NULL (which would make decay / recency-ordering inert for it).
+        if item.last_referenced_at is None:
+            item.last_referenced_at = now
         result = persist_seen_item(item, existing, insert_fn=insert_fn, touch_fn=touch_fn, now=now)
         if result.inserted:
             inserted += 1
@@ -80,9 +97,9 @@ def ingest_frame(
 
 def spawn_closet_ingest(session, frame_bytes: bytes) -> None:
     """Fire-and-forget: schedule ingest of one camera frame. Never blocks the voice path and
-    never raises into the caller. No-op unless CLOSET_INGEST_ENABLED is set (ship-safe) and a
+    never raises into the caller. No-op unless CLOSET_INGEST_ENABLED is enabled (ship-safe) and a
     user_id is resolved on the session."""
-    if not os.getenv("CLOSET_INGEST_ENABLED"):
+    if not _ingest_enabled():
         return
     user_id = getattr(session, "user_id", None)
     if not user_id:
@@ -109,15 +126,26 @@ def _get_segmenter():
     global _segmenter
     if _segmenter is None:
         from controller.local_segmenter import LocalSegmenter
-        from services.llm.openai_client import OpenAIClient
-
-        client = OpenAIClient()
 
         def classify_fn(frame_bytes):
-            # Runs inside the ingest worker thread (asyncio.to_thread), so a fresh event loop is fine.
-            return asyncio.run(
-                client.analyze_frame_comprehensive_async(image_data=frame_bytes, include_clipseg_prompt=True)
-            )
+            # Runs inside the ingest worker thread (asyncio.to_thread), so asyncio.run() spins up a
+            # FRESH event loop per frame. The AsyncOpenAI httpx pool binds to the loop it's created
+            # on, so it MUST be built and used inside this same asyncio.run() call — a client cached
+            # across calls would bind to the first (now-closed) loop and every frame after the first
+            # would fail (silently, since analyze_frame_comprehensive_async returns a safe fallback),
+            # degrading every subsequent garment to a generic "clothing item".
+            from services.llm.openai_client import OpenAIClient
+
+            async def _classify():
+                client = OpenAIClient()
+                try:
+                    return await client.analyze_frame_comprehensive_async(
+                        image_data=frame_bytes, include_clipseg_prompt=True
+                    )
+                finally:
+                    await client.close()
+
+            return asyncio.run(_classify())
 
         _segmenter = LocalSegmenter(classify_fn=classify_fn)
     return _segmenter
@@ -158,30 +186,45 @@ def _row_to_seen_item(row: dict) -> SeenItem:
         confidence=row.get("confidence"),
         image_embedding=emb,
         lifecycle_state=row.get("lifecycle_state") or "ACTIVE",
+        last_referenced_at=row.get("last_referenced_at"),
     )
 
 
 def _build_ingest_deps(user_id: str) -> dict:
-    """Assemble the real segmenter / embed / fetch / insert seams for the fire-and-forget ingest.
+    """Assemble the real segmenter / embed / fetch / insert / touch seams for the ingest.
 
     Heavy handles (LocalSegmenter + FashionCLIP) are process-cached; the DB seams are per-call.
-    Validated end-to-end via scripts/simulate_closet_ingest (dry-run). NOTE: LocalSegmenter only
-    wires the FASHN branch today — jewelry (CLIPSeg) and non-worn rembg still raise
-    NotImplementedError, so those frames fail-safe (logged + dropped) until they're ported.
+    Validated end-to-end via scripts/simulate_closet_ingest (dry-run). LocalSegmenter wires all
+    three routes — worn/FASHN, non-worn rembg, and jewelry CLIPSeg (ported in #307).
     """
     from services.storage.closet_db import ClosetDatabase
 
     db = ClosetDatabase()
 
     def existing_fetch(uid):
-        return [_row_to_seen_item(r) for r in db.get_user_items(uid, include_embeddings=True)]
+        # Dedup only against items the user still has: ACTIVE (in rotation) or ARCHIVED (benched
+        # but still owned). Exclude OFFBOARDING/REMOVED — those are mid-deletion / terminal and a
+        # fresh sighting must not merge into (nor resurrect) a row being thrown out.
+        rows = db.get_user_items(uid, lifecycle_states=["ACTIVE", "ARCHIVED"], include_embeddings=True)
+        return [_row_to_seen_item(r) for r in rows]
 
     def insert_fn(item):
         return db.add_seen_item(**to_add_seen_item_kwargs(item))
+
+    def touch_fn(target, now):
+        # A re-sighting refreshes recency. If the matched row was benched (ARCHIVED), seeing the
+        # item on camera is evidence it's back in rotation, so resurrect it to ACTIVE first
+        # (ARCHIVED -> ACTIVE is a valid lifecycle transition).
+        if not target.item_id:
+            return
+        if (target.lifecycle_state or "ACTIVE") == "ARCHIVED":
+            db.update_lifecycle_state(target.item_id, "ACTIVE")
+        db.update_item(target.item_id, user_id=target.user_id, last_referenced_at=now)
 
     return {
         "segmenter": _get_segmenter(),
         "embed_fn": _embed_fn,
         "existing_fetch": existing_fetch,
         "insert_fn": insert_fn,
+        "touch_fn": touch_fn,
     }

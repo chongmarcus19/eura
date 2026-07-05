@@ -25,6 +25,30 @@ logger = logging.getLogger(__name__)
 
 CONFIDENCE_THRESHOLD = 0.75
 
+# Leading determiners/articles that don't change an item's identity. Stripped before the
+# cross-session dedup key so "a navy blazer", "the navy blazer", and "navy blazer" collapse to
+# one heard row instead of duplicating on every re-mention. Kept deliberately small/conservative
+# — only tokens that never distinguish two different garments — so distinct items never merge.
+_HEARD_LEADING_STOPWORDS = ("a ", "an ", "the ", "my ", "some ", "this ", "that ", "these ", "those ")
+
+
+def _normalize_heard_name(text: str) -> str:
+    """Canonicalize a heard mention for dedup: lowercase, collapse internal whitespace, and strip
+    a leading article/determiner (and a leading "pair of", e.g. "a pair of loafers" -> "loafers")."""
+    normalized = " ".join(text.lower().split())
+    changed = True
+    while changed:
+        changed = False
+        for stopword in _HEARD_LEADING_STOPWORDS:
+            if normalized.startswith(stopword):
+                normalized = normalized[len(stopword) :]
+                changed = True
+        if normalized.startswith("pair of "):
+            normalized = normalized[len("pair of ") :]
+            changed = True
+    return normalized.strip()
+
+
 # Pre-filter: possessive/ownership/wear language + clothing nouns. Still a cheap
 # PRE-FILTER, not the precision gate — the gpt-4o-mini call + the 0.75 confidence
 # threshold downstream are what actually decide what gets written. The job here is
@@ -90,7 +114,7 @@ async def extract_and_save_entries(
                 if not text or not isinstance(text, str) or extract_conf < CONFIDENCE_THRESHOLD:
                     continue
 
-                normalized = text.lower().strip()
+                normalized = _normalize_heard_name(text)
                 item_type = item.get("item_type")
 
                 # Cross-session dedup: skip if the user already has an ACTIVE heard row for the

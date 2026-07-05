@@ -1082,7 +1082,8 @@ class ClosetDatabase:
         "color, style, season, material, brand, size, semantic_data, "
         "purchase_date, purchase_price, wear_count, last_worn_date, is_favorite, "
         "layer_position, lifecycle_state, is_signature_candidate, signature_confidence, "
-        "signature_source, notes, tags, image_url, display_image_url, created_at, updated_at"
+        "signature_source, notes, tags, image_url, display_image_url, created_at, updated_at, "
+        "source, confidence, last_referenced_at"
     )
     # Light cols + embeddings, without heavy image BYTEA columns.
     _EMB_COLS = _LIGHT_COLS + ", image_embedding, text_embedding"
@@ -1230,6 +1231,7 @@ class ClosetDatabase:
             "text_embedding",
             "semantic_data",
             "layer_position",
+            "last_referenced_at",  # internal-closet recency bump (touch_fn on re-sighting)
         ]
 
         updates = []

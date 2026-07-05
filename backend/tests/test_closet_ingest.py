@@ -6,12 +6,24 @@ injected fakes (no models/DB/loop). `spawn_closet_ingest`'s ship-safe gate is ve
 
 from __future__ import annotations
 
+import asyncio
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.closet_ingest import _row_to_seen_item, ingest_frame, spawn_closet_ingest
+import controller.closet_ingest as ingest_mod
+from controller.closet_ingest import (
+    _build_ingest_deps,
+    _get_segmenter,
+    _ingest_enabled,
+    _row_to_seen_item,
+    ingest_frame,
+    spawn_closet_ingest,
+)
 from services.closet.seen_item import SeenItem
 
 
@@ -151,3 +163,236 @@ def test_spawn_closet_ingest_noop_without_user_id(monkeypatch):
         user_id = None
 
     assert spawn_closet_ingest(_Sess(), b"frame") is None
+
+
+# ---------------------------------------------------------------------------
+# #10 — CLOSET_INGEST_ENABLED is a real on/off switch, not a presence check.
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("value", ["1", "true", "TRUE", "yes", "on", "enabled", " 1 "])
+def test_ingest_enabled_true_values(monkeypatch, value):
+    monkeypatch.setenv("CLOSET_INGEST_ENABLED", value)
+    assert _ingest_enabled() is True
+
+
+@pytest.mark.parametrize("value", ["0", "false", "FALSE", "no", "off", "", "  "])
+def test_ingest_enabled_false_values(monkeypatch, value):
+    # The whole point: CLOSET_INGEST_ENABLED=0 / =false must DISABLE, not enable.
+    monkeypatch.setenv("CLOSET_INGEST_ENABLED", value)
+    assert _ingest_enabled() is False
+
+
+def test_ingest_enabled_unset_is_false(monkeypatch):
+    monkeypatch.delenv("CLOSET_INGEST_ENABLED", raising=False)
+    assert _ingest_enabled() is False
+
+
+def test_spawn_closet_ingest_noop_when_flag_is_zero(monkeypatch):
+    # Even with a valid user_id, "0" must be a no-op (regression guard for the truthy-string bug).
+    monkeypatch.setenv("CLOSET_INGEST_ENABLED", "0")
+
+    class _Sess:
+        user_id = "u1"
+
+    assert spawn_closet_ingest(_Sess(), b"frame") is None
+
+
+# ---------------------------------------------------------------------------
+# #6 — recency: new items are stamped last_referenced_at; merges call touch_fn.
+# ---------------------------------------------------------------------------
+def test_ingest_frame_stamps_last_referenced_at_on_new_items():
+    seg = _FakeSegmenter([_FakeExt("top", [1.0, 0.0])])
+    insert_fn, inserted = _recording_db()
+    now = datetime(2026, 7, 5, tzinfo=timezone.utc)
+    ingest_frame(
+        "frame",
+        user_id="u1",
+        segmenter=seg,
+        embed_fn=_embed_from_sentinel,
+        existing_fetch=lambda uid: [],
+        insert_fn=insert_fn,
+        now=now,
+    )
+    assert inserted[0].last_referenced_at == now  # not NULL — decay/ordering have a basis
+
+
+def test_ingest_frame_merge_calls_touch_fn_with_now():
+    existing = [SeenItem(item_id="e1", user_id="u1", category="top", image_embedding=_embed_from_sentinel([1.0, 0.0]))]
+    seg = _FakeSegmenter([_FakeExt("top", [1.0, 0.0])])
+    insert_fn, inserted = _recording_db()
+    touched = []
+    now = datetime(2026, 7, 5, tzinfo=timezone.utc)
+    summary = ingest_frame(
+        "frame",
+        user_id="u1",
+        segmenter=seg,
+        embed_fn=_embed_from_sentinel,
+        existing_fetch=lambda uid: existing,
+        insert_fn=insert_fn,
+        touch_fn=lambda target, when: touched.append((target, when)),
+        now=now,
+    )
+    assert summary["merged"] == 1
+    assert inserted == []
+    assert touched == [(existing[0], now)]  # recency bump on the matched row, with our clock
+
+
+# ---------------------------------------------------------------------------
+# #11 — dedup scope (ACTIVE+ARCHIVED) + resurrect-on-re-sight, in _build_ingest_deps.
+# ---------------------------------------------------------------------------
+class _FakeDB:
+    def __init__(self):
+        self.get_calls = []
+        self.lifecycle_calls = []
+        self.update_calls = []
+
+    def get_user_items(self, uid, **kwargs):
+        self.get_calls.append((uid, kwargs))
+        return []
+
+    def update_lifecycle_state(self, item_id, new_state):
+        self.lifecycle_calls.append((item_id, new_state))
+        return {"success": True}
+
+    def update_item(self, item_id, user_id=None, **kwargs):
+        self.update_calls.append((item_id, user_id, kwargs))
+        return True
+
+
+@pytest.fixture
+def fake_deps(monkeypatch):
+    fake_db = _FakeDB()
+    monkeypatch.setattr("services.storage.closet_db.ClosetDatabase", lambda: fake_db)
+    # Avoid importing/constructing the real segmenter (would pull CV deps).
+    monkeypatch.setattr(ingest_mod, "_get_segmenter", lambda: object())
+    deps = _build_ingest_deps("u1")
+    return fake_db, deps
+
+
+def test_existing_fetch_scopes_to_active_and_archived(fake_deps):
+    fake_db, deps = fake_deps
+    deps["existing_fetch"]("u1")
+    _uid, kwargs = fake_db.get_calls[0]
+    assert kwargs["lifecycle_states"] == ["ACTIVE", "ARCHIVED"]  # excludes OFFBOARDING/REMOVED
+    assert kwargs["include_embeddings"] is True
+
+
+def test_touch_fn_resurrects_archived_then_bumps_recency(fake_deps):
+    fake_db, deps = fake_deps
+    now = datetime(2026, 7, 5, tzinfo=timezone.utc)
+    target = SeenItem(item_id="e1", user_id="u1", lifecycle_state="ARCHIVED")
+    deps["touch_fn"](target, now)
+    assert fake_db.lifecycle_calls == [("e1", "ACTIVE")]  # camera evidence brings it back
+    assert fake_db.update_calls == [("e1", "u1", {"last_referenced_at": now})]
+
+
+def test_touch_fn_active_bumps_recency_without_resurrecting(fake_deps):
+    fake_db, deps = fake_deps
+    now = datetime(2026, 7, 5, tzinfo=timezone.utc)
+    target = SeenItem(item_id="e1", user_id="u1", lifecycle_state="ACTIVE")
+    deps["touch_fn"](target, now)
+    assert fake_db.lifecycle_calls == []  # already active — no transition
+    assert fake_db.update_calls == [("e1", "u1", {"last_referenced_at": now})]
+
+
+def test_touch_fn_noop_without_item_id(fake_deps):
+    fake_db, deps = fake_deps
+    deps["touch_fn"](SeenItem(item_id=None, user_id="u1", lifecycle_state="ARCHIVED"), datetime.now(timezone.utc))
+    assert fake_db.lifecycle_calls == []
+    assert fake_db.update_calls == []
+
+
+# ---------------------------------------------------------------------------
+# #4 — the GPT-4V classify builds a FRESH async client inside each asyncio.run
+#      loop (a client cached across loops fails on frame 2+).
+# ---------------------------------------------------------------------------
+def test_classify_fn_builds_fresh_client_per_call(monkeypatch):
+    monkeypatch.setattr(ingest_mod, "_segmenter", None)
+
+    created = []
+    closed = []
+
+    class _FakeClient:
+        def __init__(self):
+            created.append(self)
+
+        async def analyze_frame_comprehensive_async(self, image_data, include_clipseg_prompt=False):
+            return {"image_type": "worn", "items_detected": []}
+
+        async def close(self):
+            closed.append(self)
+
+    monkeypatch.setattr("services.llm.openai_client.OpenAIClient", _FakeClient)
+
+    captured = {}
+
+    class _FakeSeg:
+        def __init__(self, classify_fn=None):
+            captured["classify_fn"] = classify_fn
+
+    monkeypatch.setattr("controller.local_segmenter.LocalSegmenter", _FakeSeg)
+
+    _get_segmenter()
+    classify_fn = captured["classify_fn"]
+
+    # Two frames = two asyncio.run loops = two distinct clients, each closed (no reuse).
+    classify_fn(b"frame1")
+    classify_fn(b"frame2")
+    assert len(created) == 2
+    assert created[0] is not created[1]
+    assert len(closed) == 2
+
+
+class _LoopBoundClient:
+    """Models AsyncOpenAI's httpx-pool loop affinity: the first event loop it runs on becomes its
+    owner; a call from any LATER loop raises, exactly like a pool bound to a now-closed loop. This
+    is the real shape of the #4 bug — a process-cached client reused across asyncio.run() loops."""
+
+    instances: list = []
+
+    def __init__(self):
+        self._owner_loop = None
+        _LoopBoundClient.instances.append(self)
+
+    async def analyze_frame_comprehensive_async(self, image_data, include_clipseg_prompt=False):
+        loop = asyncio.get_running_loop()
+        if self._owner_loop is None:
+            self._owner_loop = loop
+        elif self._owner_loop is not loop:
+            raise RuntimeError("Event loop is closed")  # httpx pool bound to the first loop
+        return {"image_type": "worn", "items_detected": [], "ok": True}
+
+    async def close(self):
+        pass
+
+
+def test_loop_bound_client_fixture_actually_models_the_bug():
+    # Guard: prove the fixture has teeth. A SINGLE client reused across two asyncio.run() loops
+    # (the pre-fix pattern) must fail on the second call — otherwise the fix-test below is vacuous.
+    _LoopBoundClient.instances = []
+    client = _LoopBoundClient()
+    assert asyncio.run(client.analyze_frame_comprehensive_async(b"f1"))["ok"] is True
+    with pytest.raises(RuntimeError):
+        asyncio.run(client.analyze_frame_comprehensive_async(b"f2"))
+
+
+def test_classify_fn_survives_across_loops(monkeypatch):
+    # #4 regression: with the fix (client built INSIDE each asyncio.run loop), a second frame
+    # classifies successfully instead of silently degrading to the generic fallback.
+    monkeypatch.setattr(ingest_mod, "_segmenter", None)
+    _LoopBoundClient.instances = []
+    monkeypatch.setattr("services.llm.openai_client.OpenAIClient", _LoopBoundClient)
+
+    captured = {}
+
+    class _FakeSeg:
+        def __init__(self, classify_fn=None):
+            captured["classify_fn"] = classify_fn
+
+    monkeypatch.setattr("controller.local_segmenter.LocalSegmenter", _FakeSeg)
+
+    _get_segmenter()
+    classify_fn = captured["classify_fn"]
+
+    assert classify_fn(b"frame1")["ok"] is True
+    assert classify_fn(b"frame2")["ok"] is True  # would raise (pre-fix) if the client were reused
+    assert len(_LoopBoundClient.instances) == 2  # a fresh client per loop
