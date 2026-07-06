@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import contextlib
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -44,23 +45,46 @@ with contextlib.suppress(Exception):  # optional in headless/test contexts
 
 mcp = FastMCP("eura-sandbox")
 
-# The live Sandbox is built lazily on first use (it pulls torch + a DB connection). Tests inject a
-# fake by setting `_sandbox_instance` directly, so the tool bodies stay exercisable offline.
+# The live Sandbox is built lazily on first use (it pulls a DB connection; the ~100s CV load is
+# deferred further, to the first `show` / the prewarm below). Tests inject a fake by setting
+# `_sandbox_instance` directly, so the tool bodies stay exercisable offline.
 _sandbox_instance: Any = None
+_sandbox_lock = threading.Lock()
 
 # Frozen replay mode for the lazily-built live sandbox (env override; default record).
 _REPLAY = False
 
 
 def _sandbox() -> Any:
-    """The active Sandbox — the injected instance if set (tests), else a lazily-built live one."""
+    """The active Sandbox — the injected instance if set (tests), else a lazily-built live one.
+    Thread-safe (the startup prewarm and a tool call can race), and lightweight: building the sandbox
+    does NOT load CV — that's deferred to `show`/`prewarm`, so the first tool call returns quickly."""
     global _sandbox_instance
-    if _sandbox_instance is None:
-        with contextlib.redirect_stdout(sys.stderr):  # keep model/DB chatter off the JSON-RPC stream
-            from services.sim.harness.live import build_live_sandbox
+    if _sandbox_instance is not None:
+        return _sandbox_instance
+    with _sandbox_lock:
+        if _sandbox_instance is None:
+            with contextlib.redirect_stdout(sys.stderr):  # keep model/DB chatter off the JSON-RPC stream
+                from services.sim.harness.live import build_live_sandbox
 
-            _sandbox_instance = build_live_sandbox(replay=_REPLAY)
+                _sandbox_instance = build_live_sandbox(replay=_REPLAY)
     return _sandbox_instance
+
+
+def _prewarm() -> None:
+    """Load the heavy stack in the BACKGROUND at startup so no tool call blocks on it (mirrors
+    eura_mcp's prewarm). Warms (1) the CV capture seams (FASHN + FashionCLIP, ~100s — the first
+    `show` would otherwise blow the MCP tool timeout) and (2) the coaching controller imports (torch)
+    the first `coach` turn needs. Best-effort; the lazy paths still work if this fails."""
+    with contextlib.suppress(Exception), contextlib.redirect_stdout(sys.stderr):
+        _sandbox().prewarm()  # build the CV capture seams up front
+    with contextlib.suppress(Exception):
+        import importlib
+
+        importlib.import_module("eura_mcp.controller_pool")  # warm the coaching stack's imports
+
+
+threading.Thread(target=_prewarm, name="eura-sandbox-prewarm", daemon=True).start()
 
 
 def _flush() -> None:

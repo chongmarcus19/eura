@@ -186,15 +186,17 @@ def build_live_sandbox(
 
     # The real ingest seams (segmenter/embed/fetch/insert) are USER-AGNOSTIC — the closures take
     # uid/item as args and never close over the constructor's user_id — so one deps dict serves
-    # every sandbox user; CaptureSession scopes each ingest by passing user_id at call time.
-    capture_deps = build_capture_deps("")
-
+    # every sandbox user; CaptureSession scopes each ingest by passing user_id at call time. Wired
+    # as a LAZY FACTORY (not built here) so constructing the sandbox — which every MCP tool does on
+    # first use — does NOT pay the ~100s FASHN/FashionCLIP load. Only `show` (or `prewarm`) triggers
+    # it; the MCP server background-prewarms it so no tool call blocks on the model load.
     sandbox = Sandbox(
         state_store=JsonStateStore(store_dir or DEFAULT_STORE_DIR),
         reset_fn=mcp_server.reset,
         seed_fn=mcp_server.set_profile,
         send_fn=mcp_server.send_message,
-        capture_deps=capture_deps,
+        capture_deps={},
+        capture_deps_factory=lambda: build_capture_deps(""),
         profile_reader=DbProfileReader(),
         looks=looks if looks is not None else load_sandbox_looks(),
         budget_tier=budget_tier,

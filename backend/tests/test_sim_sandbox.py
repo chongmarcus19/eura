@@ -413,3 +413,34 @@ def test_show_still_runs_inline_without_a_loop(tmp_path):
     sb.create("test_sim_inline")
     out = sb.show("test_sim_inline", [_img("s1", ["denim jacket"])])
     assert out["captured"] == 1 and out["summary"]["inserted"] == 1
+
+
+def test_capture_deps_built_lazily_not_at_construction(tmp_path):
+    # MCP-responsiveness fix: the ~100s CV load must NOT run at construction (every tool builds the
+    # sandbox) nor on non-capture verbs — only the first show. Prove the factory is deferred + memoized.
+    calls = {"n": 0}
+    sb, *_ = make_offline_sandbox(tmp_path)
+    real_deps = sb.capture_deps
+    sb.capture_deps = {}
+    sb.capture_deps_factory = lambda: calls.__setitem__("n", calls["n"] + 1) or real_deps
+
+    sb.create("test_sim_lazy")
+    asyncio.run(sb.feed("test_sim_lazy"))
+    assert calls["n"] == 0  # create + feed never touched the CV factory
+
+    sb.show("test_sim_lazy", [_img("s1", ["denim jacket"])])
+    assert calls["n"] == 1  # first show built it
+    sb.show("test_sim_lazy", [_img("s2", ["white tee"])])
+    assert calls["n"] == 1  # memoized — not rebuilt
+
+
+def test_prewarm_builds_capture_deps_idempotently(tmp_path):
+    calls = {"n": 0}
+    sb, *_ = make_offline_sandbox(tmp_path)
+    real_deps = sb.capture_deps
+    sb.capture_deps = {}
+    sb.capture_deps_factory = lambda: calls.__setitem__("n", calls["n"] + 1) or real_deps
+    sb.prewarm()
+    sb.prewarm()  # idempotent — the CV load happens once
+    assert calls["n"] == 1
+    assert sb.capture_deps is real_deps

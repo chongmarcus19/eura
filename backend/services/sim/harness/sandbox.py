@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -70,9 +71,15 @@ class Sandbox:
     seed_fn: Callable[..., Any] = None  # type: ignore[assignment]
     send_fn: Callable[..., Awaitable[dict]] = None  # type: ignore[assignment]
 
-    # capture (uuid-scoped closet write path) + feed projection reader
+    # capture (uuid-scoped closet write path) + feed projection reader. `capture_deps` may be
+    # injected directly (offline tests) OR left empty with `capture_deps_factory` set — the factory
+    # builds the heavy CV seams (FASHN + FashionCLIP, ~100s) LAZILY on the first `show`, so the
+    # non-capture verbs (create/feed/react/view/…) never pay the model load. This is what keeps the
+    # MCP server responsive: an eager CV load on every tool call blows the client's tool timeout.
     capture_deps: dict[str, Any] = field(default_factory=dict)
+    capture_deps_factory: Callable[[], dict[str, Any]] | None = None
     profile_reader: Any = None
+    _capture_lock: Any = field(default_factory=threading.Lock, repr=False, compare=False)
 
     # looks candidates for the blended feed (Look objects; [] -> standalone-only, handled honestly)
     looks: list[Any] | None = None
@@ -200,7 +207,7 @@ class Sandbox:
         new wardrobe. Returns per-image capture records + a summary (the same instrumentation the
         graded episode reports)."""
         user_uuid = self._uuid(slug)
-        capture = CaptureSession(user_id=user_uuid, max_items=self.max_items, **self.capture_deps)
+        capture = CaptureSession(user_id=user_uuid, max_items=self.max_items, **self._ensure_capture_deps())
         records = self._run_capture(capture, images)
         self._mark_dirty(slug)
         return {
@@ -209,6 +216,22 @@ class Sandbox:
             "summary": capture_summary(records),
             "records": [_capture_view(r) for r in records],
         }
+
+    def _ensure_capture_deps(self) -> dict[str, Any]:
+        """Return the capture seams, building them from `capture_deps_factory` on first use (the
+        ~100s CV load) and memoizing. Thread-safe so a background prewarm and a `show` can't
+        double-load. If `capture_deps` was injected directly (offline tests), the factory is unused."""
+        if self.capture_deps or self.capture_deps_factory is None:
+            return self.capture_deps
+        with self._capture_lock:
+            if not self.capture_deps:
+                self.capture_deps = self.capture_deps_factory()
+        return self.capture_deps
+
+    def prewarm(self) -> None:
+        """Eagerly build the CV seams (background-thread this at MCP startup so the first `show`
+        doesn't pay the model load inside a tool call). Safe/no-op if already built or no factory."""
+        self._ensure_capture_deps()
 
     @staticmethod
     def _run_capture(capture: CaptureSession, images: list[Any]) -> list[Any]:
