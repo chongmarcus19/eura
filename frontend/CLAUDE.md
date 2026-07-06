@@ -1,7 +1,7 @@
 # Eura Frontend (iOS)
 <!-- Last verified: 2026-04-15 -->
 
-Native iOS app for Eura — the GRWM voice-first AI stylist. Expo SDK 54 + React Native 0.81 + TypeScript strict. The product is **Eura** in all user-facing strings; "Mira" remains in some internal filenames (e.g. `MiraOrb.tsx`) but new user-visible strings should always say Eura.
+Native iOS app for Eura — the GRWM voice-first AI stylist. Expo SDK 55 (`expo@55.0.14`) + React Native 0.83.4 + TypeScript strict. The product is **Eura** in all user-facing strings; "Mira" remains in some internal filenames (e.g. `MiraOrb.tsx`) but new user-visible strings should always say Eura.
 
 ## Running
 ```bash
@@ -24,13 +24,13 @@ iOS-only — no Android or web targets in production.
 index.js → App.tsx → ThemeProvider → AuthProvider → RootNavigator
                                                       ├── SidebarContext (custom nav, NOT tab bar)
                                                       ├── Screens (Live, Closet, OutfitLab, Mart, Profile, Onboarding...)
-                                                      └── Hooks (useHumeEVI, useEuraSidecar, useAddMode, useOutfits)
+                                                      └── Hooks (useHumeEVI, useEuraSidecar, useAddMode, useConversation)
 ```
 - **Navigation**: React Navigation 7 (NativeStack + BottomTabs with `tabBarStyle: { display: 'none' }`). Navigation happens via custom Sidebar — edge-swipe (<30px from left) or hamburger icon, not the tab bar.
 - **State**: React Context API (Auth, Theme, Sidebar) — no Redux/Zustand. Local component state with `useState`/`useCallback`/`useRef`.
 - **Styling**: NativeWind (Tailwind for RN) for layout/spacing + inline `style={{}}` for theme-dependent colors via `useTheme().colors`.
 - **HTTP**: Axios via `src/services/api/client.ts` with auto token refresh on 401.
-- **Persistence**: AsyncStorage (tokens, onboarding flag, preferences). No offline cache.
+- **Persistence**: Auth tokens (access + refresh) in `expo-secure-store` (iOS Keychain); user profile cache, onboarding flag, and preferences in AsyncStorage. No offline cache.
 
 ## Layout
 ```
@@ -39,8 +39,8 @@ frontend/
 ├── babel.config.js (reanimated plugin MUST be last), metro.config.js, tailwind.config.js
 └── src/
     ├── screens/        (LiveScreen — largest, ~1000+ lines; ClosetScreen ~1000; OnboardingScreen, etc.)
-    ├── components/     (MiraOrb, MiraLive, Sidebar, OutfitBuilder, AddMode*, onboarding/, ui/)
-    ├── hooks/          (useHumeEVI, useEuraSidecar, useAddMode, useOutfits, useVoiceActivation)
+    ├── components/     (MiraOrb, Sidebar, AddModeOverlay/AddModePill, Bridge* (bridge flow), CalendarGrid, CaptureShutter, GradeBadge, onboarding/, ui/, chat/, figma/, live/)
+    ├── hooks/          (useHumeEVI, useEuraSidecar, useAddMode, useConversation, useVoiceActivation, useBridgeTTS, useEuraLocation, usePostOnboardingBridge)
     ├── services/api/   (client.ts, config.ts, types.ts, *.service.ts per domain)
     ├── contexts/       (AuthContext)
     ├── theme/          (ThemeContext, colors.ts)
@@ -49,10 +49,10 @@ frontend/
 ```
 
 ## Eura Live screen (the flagship)
-- Camera + voice + Eura orb. States: idle / connecting / active coaching / waiting (after Eura suggests a swap) / sleep (muted or 60s silent).
+- Camera + voice + Eura orb. Connection states (`useHumeEVI.ts`): `disconnected` / `connecting` / `connected` / `error`. Agent states: `idle` / `listening` / `thinking` / `speaking`.
 - **Voice always on** for Eura's response — it's her identity. Subtitles always visible regardless of audio state.
-- Smart audio default: no headphones → audio off, subtitles on; headphones → audio on. Mute kills audio, keeps subtitles.
-- DJ mode = camera off but session active. The default state for new sessions; user opts into camera when ready to show something.
+- Mic mute is manual only (`isAudioEnabled`, defaults `true`) — there is no headphone-detection or automatic audio/subtitle default.
+- Camera defaults **on** (`isVideoEnabled` defaults `true` in `LiveScreen.tsx`) — there is no "DJ mode" (camera-off-by-default) concept in the codebase.
 
 ## Conventions
 - Functional components only, TypeScript strict mode
@@ -61,13 +61,12 @@ frontend/
 - API calls go through service files in `src/services/api/` — never use axios directly
 - New screens: add to `src/types/navigation.ts` param list FIRST, then create the screen, then register in `RootNavigator.tsx`
 - Icons: import from `lucide-react-native`
-- Typography: DM Sans for UI; **Cormorant Garamond light italic exclusively for Eura's voice** (chat bubbles, transcripts, style summaries, stat numbers)
 
 ## API Contract with Backend
 - Backend wraps all responses: `{"success": true, "data": ..., "error": ...}`
-- Frontend unwraps via `client.ts` interceptor → you get `response.data.data`
+- Frontend unwraps via a manual `request()` helper in `client.ts` (not an axios interceptor) → you get `response.data.data`
 - Backend sends camelCase field names (Pydantic aliases)
-- Auth tokens in AsyncStorage: `mira_access_token`, `mira_refresh_token`, `mira_user`
+- `mira_access_token`/`mira_refresh_token` are in `expo-secure-store` (Keychain); only `mira_user` is in AsyncStorage
 - Base URL: `https://api.eura.style` (override: `EXPO_PUBLIC_API_URL` env var)
 
 ## Key Files
@@ -77,7 +76,7 @@ frontend/
 - `src/contexts/AuthContext.tsx` — JWT auth, login/register/logout, onboarding flow gating
 - `src/services/api/client.ts` — Axios instance, token management, 401 auto-refresh + retry
 - `src/services/api/config.ts` — API base URL, storage keys, timeouts
-- `src/services/livekit/index.ts` — Legacy LiveKit token fetcher (kept while Hume migration completes)
+- `src/services/api/secureStorage.ts` — Token storage via `expo-secure-store` (Keychain); migrates any legacy AsyncStorage tokens on first read
 - `app.config.js` — Bundle ID, permissions (camera, mic, speech, background audio), plugins, deep links (`mira://pinterest-success`, `mira://pinterest-error`)
 
 ## Eura context
@@ -91,6 +90,6 @@ frontend/
 - Reanimated plugin must be **last** in `babel.config.js` plugins array
 - NativeWind: not all Tailwind classes work in RN (no `hover:`, limited `grid`)
 - No automated tests — manual testing on iOS Simulator only
-- `metro.config.js` has `resetCache: true` which slows cold starts — leave it; cache desync bites harder than the cost
-- Tokens stored in AsyncStorage (not Keychain) — known limitation; revisit before App Store launch
+- `metro.config.js` sets `resetCache = false` (changed 2026-05-28) — `true` was wiping Metro's transform cache on every start, forcing a full rebundle each launch
+- Auth tokens are in `expo-secure-store` (Keychain), not AsyncStorage — migrated via `secureStorage.ts`
 - LiveScreen and ClosetScreen each ~1000+ lines — read carefully before refactoring; many subtle state interactions
