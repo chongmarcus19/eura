@@ -1,5 +1,5 @@
 # Backend Services — Computer Vision
-<!-- Last verified: 2026-04-15 -->
+<!-- Last verified: 2026-07-06 -->
 
 Eura's perception layer. Converts images into embeddings, segments, and color signals so the rest of the system can reason in text/vector space. This is what fires when the user has the camera on during a GRWM session — "what is Eura looking at?"
 

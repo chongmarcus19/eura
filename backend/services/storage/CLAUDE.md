@@ -1,5 +1,5 @@
 # Backend Services — Storage (PostgreSQL + pgvector)
-<!-- Last verified: 2026-05-05 -->
+<!-- Last verified: 2026-07-06 -->
 
 The single source of truth for everything Eura persists: users, conversational entries, raw session logs, distilled sessions, taste ledger, outcome logs, product library. Every other module reads/writes via this layer.
 

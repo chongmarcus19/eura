@@ -1,5 +1,5 @@
 # Eura Frontend (iOS)
-<!-- Last verified: 2026-04-15 -->
+<!-- Last verified: 2026-07-06 -->
 
 Native iOS app for Eura — the GRWM voice-first AI stylist. Expo SDK 55 (`expo@55.0.14`) + React Native 0.83.4 + TypeScript strict. The product is **Eura** in all user-facing strings; "Mira" remains in some internal filenames (e.g. `MiraOrb.tsx`) but new user-visible strings should always say Eura.
 

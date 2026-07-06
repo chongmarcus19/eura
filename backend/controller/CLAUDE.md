@@ -1,5 +1,5 @@
 # Backend Controller — Eura's Orchestration Layer
-<!-- Last verified: 2026-05-05 -->
+<!-- Last verified: 2026-07-06 -->
 
 The controller is Eura's "brain": a thin async router that classifies user intent, delegates to handler mixins, and formats responses for voice/text. This is what every coaching turn flows through — both the API `/conversation/*` routes and the Hume CLM endpoint call `MiraController.process_user_request()`.
 

@@ -1,5 +1,5 @@
 # Backend API — RESTful Interface
-<!-- Last verified: 2026-04-15 -->
+<!-- Last verified: 2026-07-06 -->
 
 The HTTP boundary between the iOS app and Eura's backend logic. FastAPI router-based, JWT-authenticated, Pydantic-validated. **All client-visible behavior flows through here** — breaking schema changes break the iOS app immediately.
 

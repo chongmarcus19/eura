@@ -1,5 +1,5 @@
 # Backend Services — LLM (OpenAI Wrapper)
-<!-- Last verified: 2026-04-15 -->
+<!-- Last verified: 2026-07-06 -->
 
 OpenAI client + per-task model router. GPT-4o / GPT-4o-mini / Vision API calls flow through `openai_client.py`; `model_router.py` also routes several coaching/knowledge tasks (`persona_response`, `coaching_read`, `knowledge_rule_sourcing`, `brand_intake_research`, `need_generation`, `feed_judge`, `sim_coaching_judge`) to Anthropic's `claude-sonnet-4-6` — this layer is not OpenAI-only. Used by the controller (intent classification, response combining, persona), the methods layer (generation, rating), the API layer (image analysis), and the Hume CLM endpoint.
 

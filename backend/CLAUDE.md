@@ -1,5 +1,5 @@
 # Eura Backend
-<!-- Last verified: 2026-05-05 -->
+<!-- Last verified: 2026-07-06 -->
 
 FastAPI backend for Eura, the voice-first, taste-first AI style coach. The product is **Eura**; the codebase still uses "mira" in many file/class names (e.g. `MiraController`) — keep filenames as-is, but write user-facing strings as Eura.
 

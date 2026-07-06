@@ -1,5 +1,5 @@
 # Backend Services — Pinterest Integration
-<!-- Last verified: 2026-04-15 -->
+<!-- Last verified: 2026-07-06 -->
 
 Pinterest is the cold-start input for Eura's Style DNA. Users connect their Pinterest during onboarding (optional) → boards → fashion-only pins → FashionCLIP embeddings → K-Means clusters → GPT-4V semantic analysis of representatives → Style DNA stored on the user. This gives Eura something to work with on day one before sessions accumulate.
 

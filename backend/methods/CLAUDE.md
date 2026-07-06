@@ -1,5 +1,5 @@
 # Backend Methods — Eura's Fashion Intelligence
-<!-- Last verified: 2026-04-15 -->
+<!-- Last verified: 2026-07-06 -->
 
 Pure functions for outfit generation, retrieval, scoring, and visualization. Called by the controller and API. Outfit quality lives here — Eura's coaching credibility depends on it. The product around this code (GRWM voice coaching) is the differentiator, but if these functions produce bad outfits, no amount of warm conversation can save it.
 

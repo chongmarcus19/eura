@@ -1,5 +1,5 @@
 # Backend Utils — Configuration & Image Helpers
-<!-- Last verified: 2026-04-15 -->
+<!-- Last verified: 2026-07-06 -->
 
 Foundational utilities used across the backend. **Leaf module — no imports from other backend packages.** This is the first thing that loads, so keep it dependency-light.
 

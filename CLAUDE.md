@@ -1,5 +1,5 @@
 # Eura
-<!-- Last verified: 2026-04-28 -->
+<!-- Last verified: 2026-07-06 -->
 
 Eura is a voice-first, taste-first AI style coach for iOS. Users tap a button to
 talk to her, and she explicitly looks through the camera only when invited
