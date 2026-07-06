@@ -264,6 +264,32 @@ def _within_budget(p: Any, budget_max: float) -> bool:
     return amt is None or amt <= budget_max
 
 
+# --- Problem 8 R2, FIX 1: age/kids hard-drop (guarded) ---------------------------
+# Whole-word age markers, matched only in their PLURAL/possessive kids-apparel forms. Two
+# deliberate exclusions:
+#   - GENDER cross-terms (womens/ladies/mens) are absent — the engine's _apply_gender_filter
+#     already drops wrong-gender items on the resolved query gender (word-bounded, floor-
+#     backed) BEFORE products reach here, so duplicating them is dead work.
+#   - The SINGULAR "boy"/"girl"/"kid" are absent on purpose: kids listings say "Boys"/"Girls"/
+#     "Kids", while the singular is a false-positive trap — "Boy Smells", "Girlfriend
+#     Collective", "kid leather". "baby" (baby blue) and "junior" (juniors = women's sizing)
+#     are excluded for the same reason. boys/girls belong here because the engine's men's
+#     gender pattern drops "girls" but never "boys".
+_AGE_RE = re.compile(r"\b(?:kids'?|children'?s?|toddlers?|infants?|youth|boys'?|girls'?)\b", re.I)
+
+
+def _drop_age(products: list[Any], *, floor: int = 2) -> list[Any]:
+    """Drop kids/children's items by whole-word TITLE match. Keys off the title only (not the
+    source) so a retailer named e.g. "Kids Foot Locker" doesn't nuke its adult listings.
+    Never-empty guard: if the drop would leave fewer than `floor` products, keep the original
+    set and log — a thin drop signals the match is noise, not a reason to starve narration."""
+    keep = [p for p in products if not _AGE_RE.search(getattr(p, "title", "") or "")]
+    if len(keep) < floor:
+        logger.info("[SHOP] age-drop skipped (would leave %d < %d)", len(keep), floor)
+        return products
+    return keep
+
+
 # --- Fix B (board #25): demote brands not in the curated graph --------------------
 def _in_brand_graph(p: Any) -> bool:
     """True if the title matches a curated graph brand (same detection _resolve_brand
@@ -486,6 +512,11 @@ async def recommend_products(
         products = [p for p in products if not _matches_dislike(getattr(p, "title", "") or "", dislikes)]
     if budget_max:
         products = [p for p in products if _within_budget(p, budget_max)]
+    # Problem 8 R2, FIX 1: age/kids hard-drop (the only NEW set-size step). Gender is already
+    # filtered upstream by the engine; this fills the age gap. Runs after budget, before the
+    # source-quality stage. Guarded so it never empties the result.
+    if _cfg.EURA_SHOP_AGE_FILTER:
+        products = _drop_age(products)
     # CD #233 item 1: source quality — floor-backed DROP of pure-P2P resale (Poshmark/eBay/
     # Grailed listings of a real brand — wrong provenance, no affiliate attribution) plus a
     # retailer-rank demote of factory/outlet + mixed marketplaces. Applied UNCONDITIONALLY of
