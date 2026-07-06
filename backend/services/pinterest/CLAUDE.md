@@ -22,7 +22,7 @@ OAuth → access_token
   → fetch boards
   → BoardFilter: keep fashion boards (keyword + exclusion list, confidence threshold)
   → fetch pins (cap ~100 total)
-  → AsyncFashionCLIP: embed images, drop low-fashion-similarity (<0.12)
+  → AsyncFashionCLIP: embed images, drop low-fashion-similarity (<0.12) — NOTE: currently broken. `sync.py` imports `AsyncFashionCLIP` from `services.fashionclip.async_fashionclip`, a module that doesn't exist anywhere in the repo; wrapped in try/except, it silently falls back to `fashionclip = None`, making this step a no-op in production (see `services/computer_vision/CLAUDE.md`)
   → KMeans (6 clusters) → 2 representatives per cluster (12 images)
   → GPT-4V analyzes representatives → overall_style, color_palette, keywords
   → Aggregate embeddings (mean + L2 normalize) → 512-dim Style DNA vector
@@ -33,8 +33,8 @@ Cost: ~$0.20-0.30 per user (one-time).
 
 ## Conventions
 - **Async throughout** (httpx, asyncio.gather for concurrent image downloads)
-- **OAuth state tokens** stored in-memory with 10-min expiration (CSRF protection). No persistent token storage — Pinterest read-only, one-time use.
-- **No write operations** on Pinterest. Read-only API scopes.
+- **OAuth state tokens** stored in-memory with 10-min expiration (CSRF protection).
+- **Write operations do exist**: `client.py`'s `create_board()`/`create_pin()` are live, called from `sync.py`'s `_create_and_seed_eura_board`, triggered by the live `/pinterest/create-board` endpoint (called by the frontend when a user views their Taste Profile — it creates and seeds a re-pinned "Eura board"). `oauth.py`'s `DEFAULT_SCOPES` includes `boards:write`/`pins:write`, and the actual OAuth call uses them unmodified. (`utils/config.py`'s `PINTEREST_CONFIG["scopes"]` is read-only-only but isn't the scope list actually requested — a separate, minor config inconsistency.)
 - **Style DNA merging**: when user has both Pinterest + closet-derived signals, source becomes `"merged"` and `profile_computer.py` blends them. Pinterest weight decays over time as session signals accumulate.
 
 ## Eura context
