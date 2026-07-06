@@ -9,12 +9,18 @@ import random
 import re
 import time
 
-from controller.intent_classifier import classify_chat_type
+from controller.intent_classifier import _is_bare_confirm, classify_chat_type
 from controller.response_formatter import (
     format_general_chat_response,
 )
 from methods.retrieval import get_closet_items
-from services.mart.garment_vocab import first_garment_noun, has_garment_noun, split_shop_requests
+from services.mart.garment_vocab import (
+    COLOR_WORDS,
+    GARMENT_NOUNS,
+    first_garment_noun,
+    has_garment_noun,
+    split_shop_requests,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -300,6 +306,69 @@ def _clean_shop_query(text: str) -> str:
     return candidate or stripped
 
 
+# A PROACTIVE shop offer Eura volunteers mid-coaching ("...want me to find some?"). When
+# commerce is on she offers to search on a gap turn (prompts/eura_coaching_system.py
+# commerce_active) — but that offer is free LLM text and, unlike the multi-item split path,
+# arms NO pending state, so a bare "yeah" dead-ends in chat (board Problem 6). We detect the
+# offer on the coaching reply and arm the SAME shop_pending_* slot the multi-item path uses.
+#
+# Matches "want me to find", "I'll pull", "I could track down", "shall I source", etc.
+# Deliberately NOT commerce_ban's inline "if you want to grab one" — that says "want TO",
+# not "want ME to", and only renders when the flag is OFF (where the helper no-ops anyway).
+_OFFER_RE = re.compile(
+    r"\b(?:want me to|i(?:'ll| will| can| could)|shall i|should i)\s+(?:go\s+)?"
+    r"(?:find|pull|track\s+down|source|grab|dig\s+up|hunt\s+down|scout|round\s+up)\b",
+    re.IGNORECASE,
+)
+
+# A garment right after one of these is something the user already OWNS ("your navy knit"),
+# not the gap piece being offered — used to prefer the recommended item when a reply names both.
+_OWNERSHIP_CUES = frozenset({"your", "my", "you", "own", "owns", "owned", "have", "got", "wearing", "rocking"})
+
+_WORD_RE = re.compile(r"[A-Za-z][A-Za-z\-']*")
+
+
+def _extract_offered_garment(response: str) -> str:
+    """The garment phrase a proactive offer is about — usually named EARLIER in the reply
+    than the offer verb ("Olive trousers would anchor that. Want me to find some?"), so scan
+    the FULL response (across sentence boundaries), not the clause around the match.
+
+    Prefer a garment noun NOT flagged as owned ("your navy knit"); keep an adjacent color
+    adjective so style survives ("olive trousers"). Owned-only replies ("your chinos are
+    tired — want me to find fresh ones?") still arm the owned category (the correct search).
+    Returns "" only when NO garment noun appears at all — the caller then does not arm, so a
+    "yeah" is never routed into an empty query (board Problem 6; a documented v1 gap).
+    """
+    if not response:
+        return ""
+    m = _OFFER_RE.search(response)
+    cut = m.start() if m else len(response)
+    toks = list(_WORD_RE.finditer(response))
+
+    def _is_noun(tok) -> bool:
+        w = tok.group().lower()
+        return w in GARMENT_NOUNS or (w.endswith("s") and w[:-1] in GARMENT_NOUNS)
+
+    def _owned(i: int) -> bool:
+        # A possessive marks the noun as owned, but a color adjective can sit between them
+        # ("your navy knit") — skip color words when looking back for the ownership cue.
+        j = i - 1
+        while j >= 0 and toks[j].group().lower() in COLOR_WORDS:
+            j -= 1
+        return j >= 0 and toks[j].group().lower() in _OWNERSHIP_CUES
+
+    pre = [i for i, t in enumerate(toks) if t.start() < cut and _is_noun(t)]
+    hits = pre or [i for i, t in enumerate(toks) if _is_noun(t)]  # fallback: noun only after the verb
+    if not hits:
+        return ""
+    unowned = [i for i in hits if not _owned(i)]
+    idx = (unowned or hits)[0]  # gap item = first un-owned noun; else fall back to the owned category
+    noun = toks[idx].group()
+    if idx > 0 and toks[idx - 1].group().lower() in COLOR_WORDS:
+        return f"{toks[idx - 1].group()} {noun}".lower()
+    return noun.lower()
+
+
 # Spelled cardinals we honor as a product count (one..ten). Articles "a"/"an" are NOT here —
 # "find me a jacket" is one garment, not a request for one option (board commerce P4 review #2).
 _SHOP_COUNT_WORDS = {
@@ -388,18 +457,19 @@ class ChatHandlersMixin:
     async def _handle_general_chat(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: Greetings, thanks, casual conversation"""
 
-        # Second-item confirmation (board Problem 5): after Eura offers "want me to find
-        # <pending> too?", a BARE "yeah"/"sure" lands here (a garment-bearing "yeah find me
-        # pants too" routes to shop_for_item directly). One-turn TTL: consume/clear the pending
-        # item now regardless — if it's a confirmation, fire the stashed search; otherwise the
-        # user moved on and we fall through to normal chat. The <=5-word guard keeps this to
-        # short affirmatives (belt-and-suspenders over classify_chat_type's exact-string match).
+        # Second-item / proactive-offer confirmation (board Problem 5 + 6): after Eura offers
+        # "want me to find <pending>?", a bare "yeah"/"go for it" lands here (a garment-bearing
+        # "yeah find me pants too" routes to shop_for_item directly). One-turn TTL: consume/clear
+        # the pending item now regardless — if it's a confirm, fire the stashed search; otherwise
+        # the user moved on and we fall through to normal chat. _is_bare_confirm is the SAME
+        # predicate the classifier fast-path uses to force this turn here, so the two never
+        # diverge (a force-routed confirm is always recognized and never dead-ends).
         _state = getattr(self, "state", None)
         if _state is not None and _state.shop_pending_item and _state.shop_pending_offered:
             pending = _state.shop_pending_item
             _state.shop_pending_item = None
             _state.shop_pending_offered = False
-            if len(user_input.split()) <= 5 and classify_chat_type(user_input) == "confirmation":
+            if _is_bare_confirm(user_input):
                 return await self._handle_shop_for_item({"item": pending}, pending, context)
 
         chat_type = classify_chat_type(user_input)
@@ -639,6 +709,9 @@ Hard-to-pair items: {orphan_desc}.
                 "response", "Good question \u2014 can you give me a bit more detail so I can be specific?"
             )
 
+            # If Eura proactively offered to shop a gap here, arm the pending-shop slot so a
+            # follow-up "yeah" runs a real search instead of dead-ending in chat (Problem 6).
+            self._maybe_arm_shop_offer(response_text)
             return {"response": response_text, "data": {"question": user_input}}
 
         except Exception as e:
@@ -1212,6 +1285,31 @@ Hard-to-pair items: {orphan_desc}.
             response_text = f"{venue} reads {level}. What do you already have that could anchor this?"
 
         return {"response": response_text, "data": {"research": research}}
+
+    def _maybe_arm_shop_offer(self, response_text: str) -> None:
+        """If a coaching reply ends in a proactive shop offer ("...want me to find some?"),
+        arm the shop_pending_* slot so the bare-confirm intercept in _handle_general_chat
+        fires a real search on the next "yeah" (board Problem 6). Called at the return of the
+        coaching handlers that can surface an offer (suggest_improvements / fashion_question).
+
+        No-op unless commerce is on, the reply actually contains an offer, and a garment noun
+        is extractable — a "yeah" must never route into an empty query. Only writes the flags;
+        consumption/clearing (one-turn TTL) stays in _handle_general_chat.
+        """
+        from utils.config import EURA_SHOP_ENABLED  # call-time read; mirrors _handle_shop_for_item + commerce gating
+
+        if not EURA_SHOP_ENABLED:
+            return
+        state = getattr(self, "state", None)
+        if state is None or getattr(state, "shop_pending_offered", False):
+            return  # already armed this turn (explicit shop path) — never double-arm
+        if not response_text or not _OFFER_RE.search(response_text):
+            return
+        phrase = _extract_offered_garment(response_text)
+        if not phrase:
+            return  # no garment -> do NOT arm; a "yeah" must never hit an empty query
+        state.shop_pending_item = phrase
+        state.shop_pending_offered = True
 
     async def _handle_shop_for_item(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: 'find me a navy field jacket', 'where can I get chelsea boots under

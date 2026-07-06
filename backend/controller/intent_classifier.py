@@ -286,12 +286,69 @@ _REGEX_INTENTS = {
 }
 
 
+# Short affirmative that green-lights a pending shop offer. Broader than classify_chat_type's
+# exact tokens ("yeah"/"yes") because users confirm naturally: "yeah do it", "yes please",
+# "go for it". Kept as ONE predicate used by BOTH the classifier fast-path intercept and the
+# _handle_general_chat interception (chat_handlers.py imports it), so the two never diverge —
+# anything force-routed to general_chat is guaranteed to fire the search there.
+_CONFIRM_LEAD = frozenset(
+    {"yes", "yeah", "yep", "yup", "yea", "ya", "sure", "ok", "okay", "k", "absolutely", "definitely", "please"}
+)
+_CONFIRM_IDIOMS = ("go for it", "go ahead", "do it", "let's do it", "lets do it", "for sure", "why not", "go on")
+# Words that flip a short affirmative into a pivot/negation — block the confirm so a "yes but
+# what about jackets" or "yeah no" never fires the stale pending search.
+_CONFIRM_BLOCKERS = frozenset(
+    {
+        "no",
+        "not",
+        "nah",
+        "nope",
+        "don't",
+        "dont",
+        "stop",
+        "wait",
+        "actually",
+        "but",
+        "instead",
+        "nvm",
+        "nevermind",
+        "hold",
+        "what",
+        "about",
+        "how",
+        "why",
+        "which",
+        "rather",
+        "or",
+    }
+)
+
+
+def _is_bare_confirm(text: str) -> bool:
+    """True for a short, unambiguous affirmative (<=5 words) — the green-light for a pending
+    shop offer. Exact confirmation tokens, confirm idioms ("go for it"), or an affirmative
+    lead word ("yeah do it", "yes please"), as long as no pivot/negation word is present.
+    """
+    clean = (text or "").lower().strip().rstrip(".!?,;:").strip()
+    words = clean.split()
+    if not words or len(words) > 5:
+        return False
+    if any(w.strip(".!?,;:") in _CONFIRM_BLOCKERS for w in words):
+        return False
+    if classify_chat_type(text) == "confirmation":
+        return True
+    if any(clean == idiom or clean.startswith(idiom + " ") for idiom in _CONFIRM_IDIOMS):
+        return True
+    return words[0].strip(".!?,;:") in _CONFIRM_LEAD
+
+
 def _try_regex_fast_path(
     user_input: str,
     current_flow: str | None = None,
     fsm_state: str | None = None,
     camera_active: bool = False,
     shop_pending: bool = False,
+    shop_offer_pending: bool = False,
 ) -> list[dict] | None:
     """Match clearly-expressed intents via regex, skipping the LLM call.
 
@@ -314,6 +371,15 @@ def _try_regex_fast_path(
     # LLM, which could pick shop_for_item and cancel the live search.
     if shop_pending and _BRIDGE_FOLLOWUP_RE.search(text):
         return [{"intent": "general_chat", "params": {"bridge_followup": True}, "priority": 1}]
+
+    # Board Problem 6 (proactive-offer confirm): when Eura has a live proactive shop offer
+    # (shop_pending_item + shop_pending_offered), a bare "yeah" must reach _handle_general_chat
+    # so its bare-confirm interception fires the real search. Force it to general_chat here,
+    # before the LLM — in a fashion/wardrobe context the LLM labels "yeah" as fashion_question,
+    # and an active SEARCH flow (find_complementary) skips the confirmation fast-path upstream.
+    # Checked alongside the bridge guard so a pending offer is protected like an in-flight search.
+    if shop_offer_pending and _is_bare_confirm(text):
+        return [{"intent": "general_chat", "params": {"shop_offer_confirm": True}, "priority": 1}]
 
     # Bail out on likely multi-intent inputs — let the LLM decompose them
     lower = text.lower()
@@ -429,8 +495,20 @@ async def classify_intents(
     # Board commerce R2 P4: pass the pending-shop flag so a bridge follow-up is caught
     # here instead of reaching the LLM (which could route it to shop_for_item).
     shop_pending = bool(in_session_state.get("shop_search_pending")) if isinstance(in_session_state, dict) else False
+    # Board Problem 6: a live proactive offer (item stashed + offer spoken) lets a bare confirm
+    # force-route to general_chat below, where the interception fires the search.
+    shop_offer_pending = (
+        isinstance(in_session_state, dict)
+        and bool(in_session_state.get("shop_pending_item"))
+        and bool(in_session_state.get("shop_pending_offered"))
+    )
     regex_result = _try_regex_fast_path(
-        user_input, current_flow, fsm_state=fsm_state, camera_active=camera_active, shop_pending=shop_pending
+        user_input,
+        current_flow,
+        fsm_state=fsm_state,
+        camera_active=camera_active,
+        shop_pending=shop_pending,
+        shop_offer_pending=shop_offer_pending,
     )
     if regex_result is not None:
         # 2026-05-26: [PIPELINE] Stage 3 — method=regex_fast_path (no LLM call).

@@ -184,6 +184,17 @@ _BREVITY_TIGHT = (
 )
 _BREVITY_ROOMY = "RESPONSE LENGTH (this turn, strict): 2-3 sentences, 65 words maximum."
 
+# Appended to _BREVITY_TIGHT ONLY on TIGHT turns when commerce is live (board Problem 6).
+# The tight cap otherwise squeezes out the proactive "want me to find some?" offer; this one
+# sentence exempts that single trailing clause so the offer survives. Kept AFTER the verbatim
+# "35 words maximum" marker (not a replacement) — diagnostics._BREVITY_TIGHT_MARKER still hits.
+_BREVITY_TIGHT_COMMERCE = (
+    "\nException — commerce: when you land on a specific piece the user could buy, a short "
+    'trailing offer to find it ("want me to find some?") is allowed on top of the cap. '
+    "Compress the recommendation to make room; the whole turn still lands tight "
+    "(~20-35 words including the offer), never bloated."
+)
+
 
 def _brevity_directive(intent: str | None, modality: str, prior_substantive: bool = True) -> str:
     """Per-turn length cap for substantive voice turns, or '' when it doesn't apply
@@ -193,10 +204,21 @@ def _brevity_directive(intent: str | None, modality: str, prior_substantive: boo
     corpus's named specifics, which a tight cap drops (correctness audit). Every
     later substantive turn gets the tight cap. prior_substantive defaults True
     (tight) so a missing signal never over-grants the roomy cap.
+
+    On a TIGHT turn with commerce live (EURA_SHOP_ENABLED), the tight cap carries a
+    one-clause exemption so the proactive shop offer survives (board Problem 6). ROOMY
+    and non-commerce TIGHT are unchanged. The flag is read at call time so the harness/
+    tests can toggle it (mirrors _shop_enabled() / _maybe_arm_shop_offer).
     """
     if modality != "voice" or intent not in _SUBSTANTIVE_INTENTS:
         return ""
-    return _BREVITY_TIGHT if prior_substantive else _BREVITY_ROOMY
+    if not prior_substantive:
+        return _BREVITY_ROOMY
+    try:
+        from utils.config import EURA_SHOP_ENABLED
+    except Exception:
+        EURA_SHOP_ENABLED = False
+    return _BREVITY_TIGHT + _BREVITY_TIGHT_COMMERCE if EURA_SHOP_ENABLED else _BREVITY_TIGHT
 
 
 # ---------------------------------------------------------------------------

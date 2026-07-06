@@ -26,7 +26,9 @@ from controller import eura_persona
 from controller.handlers import chat_handlers
 from controller.handlers.chat_handlers import (
     ChatHandlersMixin,
+    _OFFER_RE,
     _clean_shop_query,
+    _extract_offered_garment,
     _parse_shop_budget,
 )
 from controller.intent_classifier import _try_regex_fast_path
@@ -869,6 +871,23 @@ async def test_bare_confirm_fires_pending_search(monkeypatch):
     assert me.state.shop_pending_offered is False
 
 
+async def test_natural_confirm_fires_pending_search(monkeypatch):
+    """board Problem 6: the interception shares _is_bare_confirm with the classifier, so a
+    NATURAL confirm ("yeah do it", not just exact "yeah") now fires the stashed search."""
+    for phrase in ["yeah do it", "go for it", "yes please"]:
+        captured = {}
+
+        async def reco(query, **kw):
+            captured["query"] = query
+            return [{"title": "T", "brand": "B", "price": "$100", "source": "s", "image_url": "i", "product_url": "u"}]
+
+        me = _general_chat_self(monkeypatch, reco)
+        out = await me._handle_general_chat({}, phrase, {})
+        assert "chinos" in captured.get("query", ""), phrase  # search ran for the pending item
+        assert out["data"] and out["data"]["products"], phrase
+        assert me.state.shop_pending_item is None, phrase  # consumed
+
+
 async def test_long_non_confirmation_does_not_fire(monkeypatch):
     """A long 'yeah but actually...' is neither <=5 words nor an exact confirmation, so the
     pending search does NOT fire — but the one-turn TTL still clears the stale pending."""
@@ -944,6 +963,176 @@ def test_clear_temporary_state_resets_pending_offer():
     s.clear_temporary_state()
     assert s.shop_pending_item is None
     assert s.shop_pending_offered is False
+
+
+# --- board Problem 6: proactive-offer arming ------------------------------------
+
+# The canonical bug line: gap diagnosis + owned reference + proactive offer, one reply.
+_BUG_OFFER = "Olive trousers would go straight into your navy knit — want me to find some?"
+
+
+def _offer_state_self(pending=None, offered=False):
+    """Minimal self exposing only the session state the arming helper reads/writes."""
+    s = types.SimpleNamespace()
+    s.state = types.SimpleNamespace(shop_pending_item=pending, shop_pending_offered=offered)
+    return s
+
+
+@pytest.mark.parametrize(
+    "response,expected",
+    [
+        (_BUG_OFFER, "olive trousers"),  # gap item, owned item stated after
+        # noun and offer verb in DIFFERENT sentences -> must scan the full response (review #1)
+        ("Olive trousers would anchor that. Want me to find some?", "olive trousers"),
+        # owned item stated FIRST -> still picks the un-owned gap item, past the color adjective
+        ("Your navy knit would love a pair of olive trousers. Want me to find some?", "olive trousers"),
+        # owned-ONLY reply -> arms the owned category (correct "replace your tired X" search), not "" (review #2)
+        ("Your chinos are getting tired. Want me to find some fresh ones?", "chinos"),
+        ("A chore coat would pull it together — want me to find you one?", "coat"),
+        ("Great direction — want me to find some?", ""),  # zero garment noun -> documented v1 gap
+        ("Nice fit. Nothing to change.", ""),  # no offer, no garment
+    ],
+)
+def test_extract_offered_garment(response, expected):
+    assert _extract_offered_garment(response) == expected
+
+
+def test_extract_offered_garment_skips_multiple_color_adjectives():
+    """The owned-noun check must skip MORE than one color word between the possessive and the
+    noun ("your navy blue knit"), else the owned item leaks into the un-owned set and, being
+    first, gets picked over the real gap item. Pins the `_owned` color-skip loop."""
+    got = _extract_offered_garment("Your navy blue knit would love olive chinos — want me to find some?")
+    assert got == "olive chinos"  # gap item, NOT the owned "navy blue knit"
+
+
+@pytest.mark.parametrize(
+    "text,should_match",
+    [
+        ("want me to find some?", True),
+        ("want me to pull a few?", True),
+        ("I'll pull some options", True),
+        ("I can source that", True),
+        ("I could track down a pair", True),
+        ("shall I find you one?", True),
+        ("should I grab a couple?", True),
+        ("want me to dig up some?", True),
+        ("want me to hunt down a pair?", True),
+        # commerce_ban's inline deflection: "want TO", not "want ME to" — must NOT match, or a
+        # flag-off "if you want to grab one" turn would falsely arm a pending search.
+        ("if you want to grab one from Uniqlo, it's there", False),
+        ("that jacket works well with it", False),
+    ],
+)
+def test_offer_re_detection(text, should_match):
+    assert bool(_OFFER_RE.search(text)) is should_match
+
+
+def test_proactive_offer_arms_pending_when_enabled(monkeypatch):
+    """Commerce on + an offer reply -> arms shop_pending_item/offered so a later 'yeah' searches."""
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    s = _offer_state_self()
+    ChatHandlersMixin._maybe_arm_shop_offer.__get__(s)(_BUG_OFFER)
+    assert s.state.shop_pending_item == "olive trousers"
+    assert s.state.shop_pending_offered is True
+
+
+def test_proactive_offer_noop_when_disabled(monkeypatch):
+    """Commerce off -> never arm (mirrors commerce_active gating)."""
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", False)
+    s = _offer_state_self()
+    ChatHandlersMixin._maybe_arm_shop_offer.__get__(s)(_BUG_OFFER)
+    assert s.state.shop_pending_item is None
+    assert s.state.shop_pending_offered is False
+
+
+def test_proactive_offer_no_garment_does_not_arm(monkeypatch):
+    """Offer with NO garment noun anywhere -> do not arm (the documented v1 silent-no-arm gap):
+    a 'yeah' must never route into an empty query."""
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    s = _offer_state_self()
+    ChatHandlersMixin._maybe_arm_shop_offer.__get__(s)("Great direction — want me to find some?")
+    assert s.state.shop_pending_item is None
+    assert s.state.shop_pending_offered is False
+
+
+def test_proactive_offer_no_offer_verb_does_not_arm(monkeypatch):
+    """A gap diagnosis with a garment but NO offer clause must not arm (regression guard)."""
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    s = _offer_state_self()
+    ChatHandlersMixin._maybe_arm_shop_offer.__get__(s)("Olive trousers would round this out nicely.")
+    assert s.state.shop_pending_item is None
+    assert s.state.shop_pending_offered is False
+
+
+def test_proactive_offer_does_not_double_arm(monkeypatch):
+    """A combined explicit-shop turn already armed shop_pending_offered — never overwrite it."""
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    s = _offer_state_self(pending="some slim chinos", offered=True)
+    ChatHandlersMixin._maybe_arm_shop_offer.__get__(s)(_BUG_OFFER)
+    assert s.state.shop_pending_item == "some slim chinos"  # untouched
+    assert s.state.shop_pending_offered is True
+
+
+async def test_proactive_offer_then_bare_confirm_fires_search(monkeypatch):
+    """The full Problem 6 loop: arm via the proactive-offer helper, then a bare 'yeah' runs a
+    real search for the offered garment and clears the pending state."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["query"] = query
+        return [{"title": "T", "brand": "B", "price": "$100", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    me = _general_chat_self(monkeypatch, reco)  # _patch_common inside sets EURA_SHOP_ENABLED True
+    me.state.shop_pending_item = None  # start clean, then arm via the proactive path (not multi-item)
+    me.state.shop_pending_offered = False
+    ChatHandlersMixin._maybe_arm_shop_offer.__get__(me)(_BUG_OFFER)
+    assert me.state.shop_pending_item == "olive trousers"
+
+    out = await me._handle_general_chat({}, "yeah", {})
+    assert "trousers" in captured["query"]  # the offered garment actually got searched
+    assert out["data"] and out["data"]["products"]
+    assert me.state.shop_pending_item is None  # consumed
+    assert me.state.shop_pending_offered is False
+
+
+async def test_fashion_question_call_site_arms_offer(monkeypatch):
+    """Placement: _handle_fashion_question arms the pending slot when its reply is an offer."""
+    _patch_common(monkeypatch, lambda *a, **k: [])
+    me = _fake_self()
+    me._maybe_arm_shop_offer = ChatHandlersMixin._maybe_arm_shop_offer.__get__(me)
+    me.state.shop_pending_item = None
+    me.state.shop_pending_offered = False
+
+    async def _offer(prompt, max_tokens, temperature, system_message):
+        return {"response": _BUG_OFFER}
+
+    me.persona_llm = types.SimpleNamespace(analyze_with_text_async=_offer)
+    # No closet keywords in the prompt -> needs_closet False, so no get_closet_items call.
+    await ChatHandlersMixin._handle_fashion_question.__get__(me)(
+        {}, "what pieces would round out a smart casual rotation", {}
+    )
+    assert me.state.shop_pending_item == "olive trousers"
+    assert me.state.shop_pending_offered is True
+
+
+async def test_improvement_suggestions_call_site_arms_offer(monkeypatch):
+    """Placement: _handle_improvement_suggestions arms the pending slot when its narration offers."""
+    from controller.handlers.selection_handlers import SelectionHandlersMixin
+
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    me = _fake_self()
+    me._maybe_arm_shop_offer = ChatHandlersMixin._maybe_arm_shop_offer.__get__(me)
+    me.state.shop_pending_item = None
+    me.state.shop_pending_offered = False
+    me.state.last_rating = {"improvements": ["lean into olive trousers"]}
+
+    async def _narrate(base, user_input, meta):
+        return _BUG_OFFER
+
+    me._narrate_selection_coaching = _narrate
+    await SelectionHandlersMixin._handle_improvement_suggestions.__get__(me)({}, "what would you change", {})
+    assert me.state.shop_pending_item == "olive trousers"
+    assert me.state.shop_pending_offered is True
 
 
 # silence unused-import lint when chat_handlers is only used via the mixin
