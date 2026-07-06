@@ -1,13 +1,15 @@
 # Backend Services — LLM (OpenAI Wrapper)
 <!-- Last verified: 2026-04-15 -->
 
-Centralized OpenAI client. All GPT-4o / GPT-4o-mini / Vision API calls flow through here. Used by the controller (intent classification, response combining), the methods layer (generation, rating), the API layer (image analysis), and the Hume CLM endpoint.
+OpenAI client + per-task model router. GPT-4o / GPT-4o-mini / Vision API calls flow through `openai_client.py`; `model_router.py` also routes several coaching/knowledge tasks (`persona_response`, `coaching_read`, `knowledge_rule_sourcing`, `brand_intake_research`, `need_generation`, `feed_judge`, `sim_coaching_judge`) to Anthropic's `claude-sonnet-4-6` — this layer is not OpenAI-only. Used by the controller (intent classification, response combining, persona), the methods layer (generation, rating), the API layer (image analysis), and the Hume CLM endpoint.
 
 ## Layout
 ```
 llm/
-├── openai_client.py   (949 lines)  — 🔴 OpenAIClient: sync + async wrapper, vision, batched analysis
-├── model_router.py    (~150 lines) — Per-task model routing (replaces the cut MCP server idea)
+├── openai_client.py   (990 lines)  — 🔴 OpenAIClient: sync + async wrapper, vision, batched analysis
+├── model_router.py    (219 lines)  — Per-task model routing (replaces the cut MCP server idea); MODEL_ROUTES dict, OpenAI + Anthropic
+├── persona_client.py  (337 lines)  — PersonaClient: task-routed Anthropic/OpenAI-compatible client used by mira_controller.py
+├── task_completer.py   (63 lines)  — complete(); used by brand_edge_intake.py, brand_graph_research.py, knowledge_intake.py, mart/sim harnesses
 ├── prompts/
 │   └── analyze_clothing_with_taxonomy.txt   — Semantic extraction template
 └── __init__.py        — Exports OpenAIClient
@@ -26,9 +28,9 @@ There's known tension between the sync `OpenAIClient` (used by methods) and `Asy
 ## Conventions
 - **Image data passed as `bytes`**, not file paths
 - **JSON responses are parsed defensively** — GPT sometimes wraps JSON in markdown code fences. Strip ``` markers before parsing.
-- **Token caps**: ~1000 max_tokens for batched comprehensive analysis, ~300 for semantic extraction. Don't bump these without a reason — output bloats prompt cost.
+- **Token caps**: 800 max_tokens for batched comprehensive analysis (`analyze_frame_comprehensive`/`_async`), ~300 for semantic extraction. Don't bump these without a reason — output bloats prompt cost.
 - **Logging**: log token counts and model name for cost tracking, never log raw image bytes or full responses.
-- **Model selection**: prefer mini for routing/classification, 4o only when the coaching read needs it. The `requires_4o` flag (track N2 in `EURA_CLAUDE_CODE_PLAN.md`) gates this — when in doubt, default to True.
+- **Model selection**: within `openai_client.py`, prefer mini for routing/classification, 4o only when a call genuinely needs vision/quality. The `requires_4o` flag (already live in `controller/intent_classifier.py`, not a future item) gates this — when in doubt, default to True. Separately, `model_router.py` routes the actual coaching read (`persona_response`/`coaching_read`) to Claude Sonnet 4.6, not gpt-4o at all.
 
 ## Output Schema (load-bearing)
 `analyze_frame_comprehensive()` returns:
