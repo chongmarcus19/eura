@@ -342,6 +342,47 @@ def _is_bare_confirm(text: str) -> bool:
     return words[0].strip(".!?,;:") in _CONFIRM_LEAD
 
 
+# Board Problem 7 — purchase facilitation on an ALREADY-SHOWN product. Consulted ONLY when the
+# caller passes products_shown=True (picks were narrated on a prior turn and not yet superseded).
+# Matches anaphoric requests for DIRECTIONS to a shown pick — "how do I buy it", "where can I get
+# that", "link me that one", "I'll take the first one" — which today either hit the shop_for_item
+# regex (firing a NEW search for a product already on screen) or fall to the LLM unhandled. The
+# object is deliberately permissive ("the first", "the cheaper one", "that one") so ordinal/
+# descriptor anaphora resolves against the stashed picks.
+_PURCHASE_OBJ = r"(?:it|that|this|these|those|them|one|that\s+one|the\s+\w+(?:\s+one)?)"
+_PURCHASE_INTENT_RE = re.compile(
+    "|".join(
+        [
+            rf"how\s+(?:do|can|would|should|could)\s+i\s+(?:buy|get|grab|order|cop|purchase)\s+{_PURCHASE_OBJ}",
+            rf"where\s+(?:can|do)\s+i\s+(?:buy|get|find|order|grab)\s+{_PURCHASE_OBJ}",
+            rf"(?:can|could|would)\s+you\s+(?:buy|get|order|grab|purchase)\s+{_PURCHASE_OBJ}",
+            r"(?:link|send)\s+me\b",
+            r"(?:what'?s|where'?s|drop|gimme|send)\s+(?:me\s+)?the\s+link",
+            rf"i(?:'?ll|\s+will)\s+take\s+{_PURCHASE_OBJ}",
+            rf"i\s+want\s+{_PURCHASE_OBJ}",
+            rf"(?:buy|order|cop|purchase)\s+{_PURCHASE_OBJ}\b",
+            rf"add\s+{_PURCHASE_OBJ}\s+to\s+(?:my\s+)?cart",
+        ]
+    ),
+    re.I,
+)
+# New-search language: presence of any of these flips a would-be purchase match back to a fresh
+# search, so "find me MORE options" / "show me OTHER ones" / something DIFFERENT still reach
+# shop_for_item instead of being intercepted as purchase intent.
+_PURCHASE_NEW_SEARCH_WORDS = frozenset({"more", "other", "another", "else", "different", "instead", "similar"})
+
+
+def _is_purchase_facilitation(text: str) -> bool:
+    """True for an anaphoric purchase request on a product Eura just showed. The caller gates this
+    on products_shown; a match force-routes to general_chat (no new search) so the commerce_purchase
+    prompt section directs the user to the shown pick. Excludes new-search phrasing (see
+    _PURCHASE_NEW_SEARCH_WORDS)."""
+    clean = (text or "").lower()
+    if _PURCHASE_NEW_SEARCH_WORDS.intersection(clean.split()):
+        return False
+    return bool(_PURCHASE_INTENT_RE.search(clean))
+
+
 def _try_regex_fast_path(
     user_input: str,
     current_flow: str | None = None,
@@ -349,6 +390,7 @@ def _try_regex_fast_path(
     camera_active: bool = False,
     shop_pending: bool = False,
     shop_offer_pending: bool = False,
+    products_shown: bool = False,
 ) -> list[dict] | None:
     """Match clearly-expressed intents via regex, skipping the LLM call.
 
@@ -380,6 +422,15 @@ def _try_regex_fast_path(
     # Checked alongside the bridge guard so a pending offer is protected like an in-flight search.
     if shop_offer_pending and _is_bare_confirm(text):
         return [{"intent": "general_chat", "params": {"shop_offer_confirm": True}, "priority": 1}]
+
+    # Board Problem 7 (purchase facilitation): when products were shown on a prior turn, an
+    # anaphoric purchase request ("how do I buy it", "where can I get that", "link me that one")
+    # must NOT fire a new search — "where can I get that" hits the shop_for_item regex below, and
+    # "how do I buy it" would fall to the LLM. Force it to general_chat so the commerce_purchase
+    # prompt section directs the user to the pick already on screen. Gated on products_shown so a
+    # bare "how do I buy a good jacket" with nothing shown stays a normal shop request.
+    if products_shown and _is_purchase_facilitation(text):
+        return [{"intent": "general_chat", "params": {"product_purchase_intent": True}, "priority": 1}]
 
     # Bail out on likely multi-intent inputs — let the LLM decompose them
     lower = text.lower()
@@ -502,6 +553,9 @@ async def classify_intents(
         and bool(in_session_state.get("shop_pending_item"))
         and bool(in_session_state.get("shop_pending_offered"))
     )
+    # Board Problem 7: products were narrated on a prior turn (stash still armed), so a purchase-
+    # intent utterance should route to general_chat instead of firing a new search.
+    products_shown = bool(in_session_state.get("products_shown")) if isinstance(in_session_state, dict) else False
     regex_result = _try_regex_fast_path(
         user_input,
         current_flow,
@@ -509,6 +563,7 @@ async def classify_intents(
         camera_active=camera_active,
         shop_pending=shop_pending,
         shop_offer_pending=shop_offer_pending,
+        products_shown=products_shown,
     )
     if regex_result is not None:
         # 2026-05-26: [PIPELINE] Stage 3 — method=regex_fast_path (no LLM call).

@@ -17,12 +17,12 @@ See `docs/analysis/EURA_PRODUCT_REPORT_UPDATED.md` and `docs/plans/EURA_CLAUDE_C
 
 ### Active high-risk files
 Critical, in active use, affect multiple systems. Never edit as a side effect of adjacent work:
-- `backend/controller/mira_controller.py` (392 lines — thin orchestration router)
-- `backend/controller/handlers/` (6 handler mixins + `__init__.py`, ~2,638 lines — handler logic)
+- `backend/controller/mira_controller.py` (1,874 lines — orchestration router)
+- `backend/controller/handlers/` (6 handler mixins + `__init__.py`, ~4,917 lines — handler logic)
 - `backend/prompts/eura_coaching_system.py` (coaching system prompt — taste identity, phrasing discipline)
 - `backend/api/auth.py` (372 lines — JWT auth, password hashing, rate limiter)
-- `backend/services/storage/closet_db.py` (2,257 lines — ThreadedConnectionPool, all DB access)
-- `backend/services/storage/schema.sql` (canonical DB schema)
+- `backend/services/storage/closet_db.py` (2,506 lines — ThreadedConnectionPool, all DB access)
+- `backend/services/storage/schema.sql` (base DB schema — NOTE: no longer fully canonical; missing tables added by migrations 027+ such as `conversational_entries`, `raw_session_logs`, `distilled_sessions`, `product_library`, `inspo_outfits`. Treat `migrations/*.sql` as the source of truth for current schema state, not this file alone.)
 - `backend/migrations/*.sql` (applied migrations)
 - `backend/api/routes/hume.py` — PRODUCTION CLM endpoint + WebSocket sidecar (mounted in the main app; this is what the phone hits via Railway)
 - `hume/clm_server.py` — standalone CLM server (port 8100, local-dev variant of `api/routes/hume.py`)
@@ -30,7 +30,7 @@ Critical, in active use, affect multiple systems. Never edit as a side effect of
 
 ### Dormant files
 Behind a feature gate or retired. Do not modify because they're not in active use, not because they're load-bearing:
-- `backend/methods/generation/` (8 modules + `__init__.py`, ~6,060 lines — outfit generation pipeline; disabled behind runtime gate)
+- `backend/methods/generation/` (9 modules + `__init__.py`, ~7,039 lines — outfit generation pipeline; disabled behind runtime gate)
 - `backend/methods/outfit_scorecard.py` (533 lines — outfit quality evaluation; dormant)
 
 ## Architecture
@@ -45,7 +45,7 @@ FastAPI Backend (port 8000)
     ├── prompts/                Coaching system prompts (eura_coaching_system.py)
     │                           + fashion_reasoning.py (structured fashion knowledge — live)
     ├── services/fashion/       Fashion knowledge layer (LIVE — center of gravity): curated
-    │                           corpus (knowledge_selector + knowledge_store, ~276 entries),
+    │                           corpus (knowledge_selector + knowledge_store, 277 entries),
     │                           brand_graph, and Tavily live-search enrichment (web_enrichment)
     ├── services/computer_vision/   Invocation-only camera scoring (gpt-4o-mini on explicit camera invoke)
     ├── methods/                Fashion AI logic (generation pipeline dormant — see "Dormant files")
@@ -57,7 +57,7 @@ Hume EVI Voice
       FastAPI app — what Railway runs). hume/clm_server.py + hume/sidecar.py are the
       standalone variant on port 8100 (local dev).
     → CLM wraps MiraController.process_user_request()
-    → Coaching LLM is Claude Haiku 4.5 (not GPT-4o, not Gemini — see services/llm/model_router.py)
+    → Coaching LLM is Claude Sonnet 4.6 (not GPT-4o, not Gemini — see services/llm/model_router.py)
     → Hume handles STT/TTS/VAD as a single service
 ```
 
@@ -70,9 +70,9 @@ Current phase priorities. Where work is happening now:
 
 1. **Phase A — Foundation:** ✅ Shipped (taste identity, phrasing discipline)
 2. **Phase B — Fashion Knowledge:** 🔄 Current priority (`services/fashion/`, `prompts/fashion_reasoning.py`)
-3. **Phase C — Visual Output + Mart v1:** Next
-4. **Phase D — Camera Invocation:** Next (parallel with C; replaces the retired passive-closet-building Phase D)
-5. **Phase E — Proactive Outreach:** Planned
+3. **Phase C — Visual Output + Mart v1:** 🔄 In progress, not "Next" — `mart_router` is live in `api/main.py`; `services/mart/` (harness, sim, cache) has dozens of shipped increments (taste-alignment scoring, source-quality stage, open-web-primary shop path, no-repeat windowing)
+4. **Phase D — Camera Invocation:** ✅ Live, not "Next" — `camera_active` is wired end-to-end through `MiraController` (see "Computer vision is invocation-only" above); `extract_seen_items` (`services/closet/extract.py`) is the current pipeline, superseding the deprecated `cv_gate.py`
+5. **Phase E — Proactive Outreach:** 🔄 Initial slice shipped 2026-07-05, not "Planned" — Eura proactively offers to shop a wardrobe gap and routes a bare confirm to a real product search (commits `97fb64e`, `6db97b6`, board "Problem 6")
 6. **Phase F — Expand to Women:** Planned (post-validation)
 
 ## Key Product Decisions
@@ -169,7 +169,7 @@ GitHub Actions workflow at `.github/workflows/ci.yml`. Runs on push/PR to `main`
 
 ### Engineering principles
 - Instrument before optimizing — add logging before changing thresholds.
-- Try a better prompt before a more expensive model. Coaching runs on Claude Haiku 4.5 (task-routed via `services/llm/model_router.py`; was Gemini 2.5 Flash until 2026-05-08); camera scoring on gpt-4o-mini (invocation-only). Don't reach for a heavier model on the coaching path without a strong reason.
+- Try a better prompt before a more expensive model. Coaching runs on Claude Sonnet 4.6 (task-routed via `services/llm/model_router.py`; was Gemini 2.5 Flash until 2026-05-08, then Claude Haiku 4.5 until 2026-06-18); camera scoring on gpt-4o-mini (invocation-only). Don't reach for a heavier model on the coaching path without a strong reason.
 - Taste Ledger extraction is explicitly conservative — never infer preferences from occasion requests.
 - Voice layer changes must ship with session-position verbosity awareness (first outfit = full explanation, subsequent = abbreviated, rapid iteration = minimal).
 

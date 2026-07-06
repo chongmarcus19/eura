@@ -682,6 +682,29 @@ You kicked off a product search and told the user you'd pull options, but the re
 Wrong: "Found a few — the Carhartt WIP Sid Pant at $120 is the standout."
 Right: "Still pulling those — give me a beat. Meanwhile, on the fit question: ..."
 Right: "Almost there, one more sec on the options. What's the occasion, so I can narrow them?\"""",
+    # Commerce purchase-facilitation (board Problem 7): conditionally injected ONLY when products
+    # were narrated on a PRIOR turn (products_shown=True in ctx) and not yet superseded by a new
+    # search. Its PRESENCE is the signal — absent on a normal turn, so ordinary commerce narration
+    # is unchanged. The user is asking how to BUY a pick already on screen, NOT for new options, so
+    # Eura hands them to it instead of re-searching. The {numbered_products} list is filled from the
+    # session stash so retailer + price readback is exact and "the first one" / "the cheaper one"
+    # resolves. Ordered after commerce_active so this override is recency-weighted against the
+    # narration rules (incl. the L646 soft-close, which governs UNSOLICITED narration, not an
+    # explicit ask to buy).
+    "commerce_purchase": """BUYING A PIECE YOU JUST SHOWED — THEY WANT THE ONE ON SCREEN, NOT NEW OPTIONS:
+The user is asking how to buy, get, order, or grab one of the products you JUST showed them. They already have it in front of them — do NOT run another search or pull different options.
+- Point them to the pick, don't re-shop. Read back the retailer and the rough price so they can find it. If a product card is on their screen, tell them it's right there to tap.
+- Read retailer + price FROM THE LIST BELOW — do not guess from memory. Resolve "the first one" / "the cheaper one" / "that one" against these exact entries.
+- If they ask you to buy it FOR them, you can't check out on their behalf — but frame it as help, never a missing feature: name where to grab it and the price, like a friend passing you the link.
+- One or two lines. This is a hand-off, not a new pitch — don't re-explain why the piece is good; they already decided.
+
+The products you just showed were:
+{numbered_products}
+
+User: "how do I buy the first one?"
+You: "That one's on [retailer] for about [price] — it's the card on your screen, tap through and it's yours."
+User: "can you buy that for me?"
+You: "I can't ring it up for you, but here's where to grab it: [retailer], about [price]. Two taps and done.\"""",
     "proactive_context": """PROACTIVE CONTEXT-BUILDING
 
 You learn about the user's life through natural conversation over time. Never through interrogation.
@@ -941,6 +964,10 @@ _CONDITIONAL_SECTIONS = {
     # narration-compatible turn). Ordered after commerce_active so the don't-narrate override
     # is recency-weighted against the narration instructions, like commerce_empty_search.
     "commerce_search_pending": lambda ctx: _shop_enabled() and ctx.get("shop_search_pending", False),
+    # Commerce purchase-facilitation (board Problem 7): only when commerce is active AND products
+    # were narrated on a prior turn (stash armed). Presence directs Eura to the shown pick instead
+    # of re-searching. Ordered after the other commerce overrides for recency weighting.
+    "commerce_purchase": lambda ctx: _shop_enabled() and ctx.get("products_shown", False),
     "proactive_context": lambda ctx: True,  # lightweight enough to always include
     # Phase A §2.5 / v3: TASTE IDENTITY block. Gated on BOTH confidence AND
     # the presence of renderable surface content (synthesized_anchor). A
@@ -982,6 +1009,34 @@ def _safe_confidence(identity) -> float:
 # matching but NOT surfaced proactively (root CLAUDE.md: heard-stale 0.3-0.5 = "not proactively
 # referenced, but available for matching"). Seen/bought are always surfaced.
 _HEARD_PROACTIVE_MIN = 0.5
+
+
+def _format_shop_products_for_prompt(products) -> str:
+    """Board Problem 7 — render the shown-products stash as a 1-indexed list with retailer + price
+    for the commerce_purchase section. Deterministic readback (not reconstructed from trimmable
+    history) and lets "the first one" / "the cheaper one" resolve against concrete entries. Caps at
+    5, tolerates missing fields, and never raises (a malformed stash yields a safe placeholder)."""
+    if not isinstance(products, list) or not products:
+        return "(no products on screen)"
+    lines = []
+    for i, p in enumerate(products[:5], start=1):
+        if not isinstance(p, dict):
+            continue
+        title = (p.get("title") or "").strip()
+        brand = (p.get("brand") or "").strip()
+        retailer = (p.get("source") or "").strip()
+        price = str(p.get("price") or "").strip()
+        name = title[:60] if title else (brand or "item")
+        tail = []
+        if retailer:
+            tail.append(retailer)
+        elif brand:
+            tail.append(brand)
+        if price:
+            tail.append(price if price.startswith("$") else f"~{price}")
+        line = f"{i}. {name}" + (" — " + ", ".join(tail) if tail else "")
+        lines.append(line)
+    return "\n".join(lines) if lines else "(no products on screen)"
 
 
 def _format_wardrobe_for_prompt(wardrobe) -> str:
@@ -1136,6 +1191,14 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
             phrasing_rendered = "no direct quotes yet"
         prompt_body = prompt_body.replace("{synthesized_anchor}", anchor)
         prompt_body = prompt_body.replace("{user_phrasing}", phrasing_rendered)
+
+    # Board Problem 7 — fill the commerce_purchase {numbered_products} token from the shown-products
+    # stash ONLY when that section is included (the _CONDITIONAL_SECTIONS gate guarantees a non-empty
+    # stash here). str.replace, not .format, so other curly-brace literals stay untouched.
+    if "commerce_purchase" in sections:
+        prompt_body = prompt_body.replace(
+            "{numbered_products}", _format_shop_products_for_prompt(context.get("shop_products"))
+        )
 
     fp = context.get("aesthetic_fingerprint") or {}
     escalation_offered = context.get("escalation_offered", [])

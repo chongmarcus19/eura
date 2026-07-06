@@ -80,6 +80,17 @@ class SessionState:
     Gates the one-turn TTL across the async narration gap — the pending item is only fired or
     dropped on the first user turn AFTER the offer is actually spoken. Session-only."""
 
+    last_shop_products: list[dict] = field(default_factory=list)
+    """Compact stash (title/brand/source/price/product_url) of the picks narrated on the most
+    recent NON-EMPTY shop turn (board Problem 7 — purchase facilitation). Two jobs: (1) gates the
+    classifier's purchase-facilitation fast-path so "how do I buy it" / "where can I get that"
+    routes to general_chat instead of firing a NEW search; (2) seeds the coaching context so Eura
+    reads back the retailer + price deterministically (not from trimmable history) and resolves
+    anaphora like "the first one". Cleared FIRE-TIME at the start of every shop turn (so the
+    async-bridge window reads empty — old picks gone, new not yet arrived), on an empty search,
+    and on session reset. Session-only, NEVER persisted. Kept armed across coaching turns until
+    the next search overwrites it — no one-turn TTL (purchase intent is anaphoric to the picks)."""
+
     # ============================================
     # CONVERSATION MEMORY
     # ============================================
@@ -425,6 +436,9 @@ class SessionState:
         # Clear any pending second-item offer (board Problem 5) so a fresh session starts clean
         self.shop_pending_item = None
         self.shop_pending_offered = False
+        # Clear the shown-products stash (board Problem 7) so a fresh session can't route a
+        # purchase-intent utterance against stale picks or read them back.
+        self.last_shop_products = []
 
     def is_duplicate_request(self, user_input: str, window_seconds: int = 5) -> bool:
         """
