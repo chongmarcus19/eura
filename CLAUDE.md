@@ -22,7 +22,7 @@ Critical, in active use, affect multiple systems. Never edit as a side effect of
 - `backend/prompts/eura_coaching_system.py` (coaching system prompt — taste identity, phrasing discipline)
 - `backend/api/auth.py` (372 lines — JWT auth, password hashing, rate limiter)
 - `backend/services/storage/closet_db.py` (2,506 lines — ThreadedConnectionPool, all DB access)
-- `backend/services/storage/schema.sql` (canonical DB schema)
+- `backend/services/storage/schema.sql` (base DB schema — NOTE: no longer fully canonical; missing tables added by migrations 027+ such as `conversational_entries`, `raw_session_logs`, `distilled_sessions`, `product_library`, `inspo_outfits`. Treat `migrations/*.sql` as the source of truth for current schema state, not this file alone.)
 - `backend/migrations/*.sql` (applied migrations)
 - `backend/api/routes/hume.py` — PRODUCTION CLM endpoint + WebSocket sidecar (mounted in the main app; this is what the phone hits via Railway)
 - `hume/clm_server.py` — standalone CLM server (port 8100, local-dev variant of `api/routes/hume.py`)
