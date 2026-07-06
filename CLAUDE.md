@@ -169,7 +169,7 @@ GitHub Actions workflow at `.github/workflows/ci.yml`. Runs on push/PR to `main`
 
 ### Engineering principles
 - Instrument before optimizing — add logging before changing thresholds.
-- Try a better prompt before a more expensive model. Coaching runs on Claude Haiku 4.5 (task-routed via `services/llm/model_router.py`; was Gemini 2.5 Flash until 2026-05-08); camera scoring on gpt-4o-mini (invocation-only). Don't reach for a heavier model on the coaching path without a strong reason.
+- Try a better prompt before a more expensive model. Coaching runs on Claude Sonnet 4.6 (task-routed via `services/llm/model_router.py`; was Gemini 2.5 Flash until 2026-05-08, then Claude Haiku 4.5 until 2026-06-18); camera scoring on gpt-4o-mini (invocation-only). Don't reach for a heavier model on the coaching path without a strong reason.
 - Taste Ledger extraction is explicitly conservative — never infer preferences from occasion requests.
 - Voice layer changes must ship with session-position verbosity awareness (first outfit = full explanation, subsequent = abbreviated, rapid iteration = minimal).
 
