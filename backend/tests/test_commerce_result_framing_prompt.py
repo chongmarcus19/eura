@@ -43,6 +43,24 @@ def test_result_framing_rules_present_when_shop_enabled(monkeypatch):
     assert '"I have a couple more if you want them."' in p
 
 
+def test_count_rule_agrees_with_high_count_narration(monkeypatch):
+    """The count-rule few-shot + prose (lines 639/644) were the load-bearing edit
+    for P12: they must agree with RULE 2's top-3+offer shape, not contradict it.
+    Guards against a reversion to 'narrate 5', which is exactly the collision that
+    re-breaks the wall-of-names / ceiling-breach failure."""
+    monkeypatch.setattr(ecs, "_shop_enabled", lambda: True)
+    p = build_coaching_prompt({})
+    # The 5-option few-shot must offer the rest, not dump all five.
+    assert 'narrate your top 3 with brand + reason + price, then "I have a couple more if you want them."' in p
+    # The count-rule prose must route 4-5 to the top-3+offer shape.
+    assert "If they ask for 4 or 5, narrate your top 3 and offer the rest in one line" in p
+    # The ceiling clause + >5 pushback are preserved alongside the new shape.
+    assert "never surface more than 5 in one turn" in p
+    assert "you are a stylist who curates, not a search engine that dumps a list" in p
+    # The old 'narrate 5' few-shot that collided with RULE 2 must be gone.
+    assert "narrate 5, each with brand" not in p
+
+
 def test_result_framing_rules_absent_on_commerce_ban(monkeypatch):
     # Flag-off branch renders commerce_ban, not commerce_active — the rules are gone.
     monkeypatch.setattr(ecs, "_shop_enabled", lambda: False)
