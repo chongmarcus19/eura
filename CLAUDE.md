@@ -18,7 +18,7 @@ See `docs/analysis/EURA_PRODUCT_REPORT_UPDATED.md` and `docs/plans/EURA_CLAUDE_C
 ### Active high-risk files
 Critical, in active use, affect multiple systems. Never edit as a side effect of adjacent work:
 - `backend/controller/mira_controller.py` (1,874 lines — orchestration router)
-- `backend/controller/handlers/` (6 handler mixins + `__init__.py`, ~4,893 lines — handler logic)
+- `backend/controller/handlers/` (6 handler mixins + `__init__.py`, ~4,917 lines — handler logic)
 - `backend/prompts/eura_coaching_system.py` (coaching system prompt — taste identity, phrasing discipline)
 - `backend/api/auth.py` (372 lines — JWT auth, password hashing, rate limiter)
 - `backend/services/storage/closet_db.py` (2,506 lines — ThreadedConnectionPool, all DB access)
@@ -70,9 +70,9 @@ Current phase priorities. Where work is happening now:
 
 1. **Phase A — Foundation:** ✅ Shipped (taste identity, phrasing discipline)
 2. **Phase B — Fashion Knowledge:** 🔄 Current priority (`services/fashion/`, `prompts/fashion_reasoning.py`)
-3. **Phase C — Visual Output + Mart v1:** Next
-4. **Phase D — Camera Invocation:** Next (parallel with C; replaces the retired passive-closet-building Phase D)
-5. **Phase E — Proactive Outreach:** Planned
+3. **Phase C — Visual Output + Mart v1:** 🔄 In progress, not "Next" — `mart_router` is live in `api/main.py`; `services/mart/` (harness, sim, cache) has dozens of shipped increments (taste-alignment scoring, source-quality stage, open-web-primary shop path, no-repeat windowing)
+4. **Phase D — Camera Invocation:** ✅ Live, not "Next" — `camera_active` is wired end-to-end through `MiraController` (see "Computer vision is invocation-only" above); `extract_seen_items` (`services/closet/extract.py`) is the current pipeline, superseding the deprecated `cv_gate.py`
+5. **Phase E — Proactive Outreach:** 🔄 Initial slice shipped 2026-07-05, not "Planned" — Eura proactively offers to shop a wardrobe gap and routes a bare confirm to a real product search (commits `97fb64e`, `6db97b6`, board "Problem 6")
 6. **Phase F — Expand to Women:** Planned (post-validation)
 
 ## Key Product Decisions
