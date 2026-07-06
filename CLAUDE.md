@@ -57,7 +57,7 @@ Hume EVI Voice
       FastAPI app — what Railway runs). hume/clm_server.py + hume/sidecar.py are the
       standalone variant on port 8100 (local dev).
     → CLM wraps MiraController.process_user_request()
-    → Coaching LLM is Claude Haiku 4.5 (not GPT-4o, not Gemini — see services/llm/model_router.py)
+    → Coaching LLM is Claude Sonnet 4.6 (not GPT-4o, not Gemini — see services/llm/model_router.py)
     → Hume handles STT/TTS/VAD as a single service
 ```
 
