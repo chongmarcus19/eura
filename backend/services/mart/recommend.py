@@ -21,7 +21,7 @@ import logging
 import re
 from typing import Any
 
-from services.mart.garment_vocab import detected_color, first_garment_noun
+from services.mart.garment_vocab import detected_color, first_garment_noun, has_garment_noun
 from services.mart.harness.domains import classify_source
 
 logger = logging.getLogger(__name__)
@@ -119,11 +119,27 @@ def _looks_like_domain(s: str) -> bool:
 
 
 def _brand_from_title(title: str) -> str:
-    """Leading proper-noun span of the title, up to the gender marker — the rough brand guess
-    (display-only). '' if the title doesn't start with a capitalized token."""
+    """Rough brand guess from the leading proper-noun span of the title (display-only). '' when
+    there's no trustworthy guess, so the caller falls back to the source.
+
+    Two guards keep it from over-extracting a product line as the brand (P8 polish — the
+    'Rick Owens Beatle' / 'Mega Bumper Geobasket' cases):
+      - GARMENT-NOUN gate: with no garment noun in the title (a bare sneaker model line like
+        'Mega Bumper Geobasket'), there's no brand/product boundary to trust -> '' (source).
+      - 2-WORD CAP: a designer brand that reaches this fallback (the graph missed it) is
+        near-always a 1-2 word name (Rick Owens, Todd Snyder); words past that are the product
+        line (Temple, Beatle) and are dropped. A wider net re-introduces the board #19 garbage.
+      - FULL-TITLE belt: if even the 2-word guess is ~the whole title, we probably grabbed the
+        product name itself -> '' (source).
+    """
     head = _GENDER_MARKER.split(title, 1)[0].strip() or title
     m = _PROPER_SPAN.match(head)
-    return m.group(0).strip() if m else ""
+    if not m or not has_garment_noun(title):
+        return ""
+    guess = " ".join(m.group(0).split()[:2]).strip()
+    if not guess or len(guess) >= 0.8 * len(title.strip()):
+        return ""
+    return guess
 
 
 def _resolve_brand(p: Any) -> str:

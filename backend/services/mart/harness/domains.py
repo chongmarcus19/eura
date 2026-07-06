@@ -97,15 +97,20 @@ JUNK_RESALE_DOMAINS: frozenset[str] = frozenset(
 JUNK_RESALE_NAMES: frozenset[str] = frozenset({"ebay", "poshmark", "mercari", "depop", "vinted"})
 
 # StockX + GOAT added Problem 8 R2 (authenticated sneaker/streetwear consignment — curated,
-# not junk). GOAT is DOMAIN-ONLY on purpose: a bare "goat" merchant-name token would
-# false-match product titles ("Goat Suede Chelsea Boot", "GOAT Edition"), so it is deliberately
-# absent from CURATED_RESALE_NAMES. A GOAT listing behind a Google redirect (no visible
-# goat.com host) is an accepted coverage gap, not a misclassification. Social Status is NOT
-# here — it sells new releases at retail, so flagging it as resale would mislabel new stock.
+# not junk). GOAT is kept OUT of CURATED_RESALE_NAMES: a bare "goat" merchant-name token would
+# false-match product titles ("Goat Suede Chelsea Boot", "GOAT Edition"). goat.com stays here as
+# a belt (in case SerpAPI ever exposes the real host), but recognition actually happens via the
+# exact source-field override (`_SOURCE_ONLY_CURATED_RESALE`) — live SerpAPI only ever gives
+# source="GOAT" behind a Google redirect. Social Status is NOT here — it sells new releases at
+# retail, so flagging it as resale would mislabel new stock.
 CURATED_RESALE_DOMAINS: frozenset[str] = frozenset(
     {"grailed.com", "therealreal.com", "vestiairecollective.com", "thredup.com", "stockx.com", "goat.com"}
 )
 CURATED_RESALE_NAMES: frozenset[str] = frozenset({"grailed", "realreal", "vestiaire", "thredup", "stockx"})
+# Curated-resale merchants matched ONLY as an exact, case-sensitive source-field value — never
+# via the (source, brand, title) name matcher — because the token collides with product-title
+# words. "GOAT" (the sneaker marketplace) vs "goat" (leather/animal in a title). See P8 polish.
+_SOURCE_ONLY_CURATED_RESALE: frozenset[str] = frozenset({"GOAT"})
 
 # Marketplaces that are not junk per se but mix first- and third-party sellers, so a hit
 # there is "uncertain provenance" rather than clean — DEMOTED, not dropped. Pure P2P resale
@@ -205,6 +210,13 @@ def classify_source(source: str = "", product_url: str = "", brand: str = "", ti
     Returns one of: 'junk', 'junk_resale', 'curated_resale', 'value', 'marketplace', 'ok'.
     Known-scam storefronts stay a separate hard override (`is_known_dropship`), not here.
     """
+    # Source-field-ONLY exact overrides (P8 polish). Some resale merchants can't go in the
+    # NAME set because the token also appears in product titles — "GOAT" the marketplace vs
+    # "goat" leather. Live SerpAPI never exposes goat.com (the product_url is a Google-Shopping
+    # redirect), so the domain belt below never fires; this exact, case-sensitive source-field
+    # match is what actually recognizes a GOAT listing, without any title-collision risk.
+    if source.strip() in _SOURCE_ONLY_CURATED_RESALE:
+        return "curated_resale"
     verdict = classify_domain(source)
     if verdict == "ok":
         verdict = classify_domain(product_url)

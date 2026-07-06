@@ -131,6 +131,20 @@ def test_card_sets_source_type_for_resale_only():
     assert rec._card(clean)["source_type"] == ""
 
 
+def test_goat_source_field_match_with_redirect_url():
+    # P8 polish: live SerpAPI gives source=GOAT + a Google-redirect URL (never goat.com), so
+    # the domain belt can't fire — the exact source-field override must catch it.
+    redirect = "https://www.google.com/shopping/product/1?ibp=oshop"
+    assert classify_source("GOAT", redirect, "Nike", "Air Max 90") == "curated_resale"
+
+
+def test_goat_title_token_is_not_resale():
+    # "goat" in a product title (goat leather) must NOT classify as resale — the override is
+    # source-field-only and case-sensitive.
+    assert classify_source("Nordstrom", "https://nordstrom.com/x", "Filson", "Goat Suede Chelsea Boot") == "ok"
+    assert classify_source("goat", "https://www.google.com/r", "x", "y") == "ok"  # lowercase != GOAT
+
+
 # --- FIX 3: brand fallback for domain-looking source ---------------------------------
 
 
@@ -143,9 +157,9 @@ def test_looks_like_domain():
 
 
 def test_resolve_brand_title_guess_on_domain_source():
-    # Graph miss + domain source -> a rough title proper-noun guess, not the URL.
+    # Graph miss + domain source -> a rough title proper-noun guess (2-word cap), not the URL.
     p = FakeProduct(title="Madeupbrand Rugged Field Jacket", source="somestore.com")
-    assert rec._resolve_brand(p) == "Madeupbrand Rugged Field"
+    assert rec._resolve_brand(p) == "Madeupbrand Rugged"
 
 
 def test_resolve_brand_keeps_clean_source():
@@ -158,6 +172,21 @@ def test_resolve_brand_domain_source_but_lowercase_title_falls_back():
     # No capitalized lead -> no garbage guess; fall back to the source unchanged.
     p = FakeProduct(title="3-pack ribbed crew socks", source="nordstrom.com")
     assert rec._resolve_brand(p) == "nordstrom.com"
+
+
+def test_resolve_brand_caps_span_at_two_words():
+    # P8 polish: over-extraction. The product line (Beatle) past the 2-word brand is dropped.
+    p = FakeProduct(title="Rick Owens Beatle Bogun Ankle Boots", source="rickowens.eu")
+    assert rec._resolve_brand(p) == "Rick Owens"
+    p2 = FakeProduct(title="Rick Owens Temple Pull-On Mega Tractor Boots", source="rickowens.eu")
+    assert rec._resolve_brand(p2) == "Rick Owens"
+
+
+def test_resolve_brand_falls_back_when_no_garment_noun():
+    # P8 polish: a bare model line with no garment noun ('Mega Bumper Geobasket') has no
+    # brand/product boundary to trust -> fall back to source, not the whole title.
+    p = FakeProduct(title="Mega Bumper Geobasket", source="rickowens.eu")
+    assert rec._resolve_brand(p) == "rickowens.eu"
 
 
 # --- Integration: all three fixes through recommend_products -------------------------
