@@ -101,13 +101,37 @@ def _card(p: Any) -> dict[str, Any]:
     }
 
 
+# Problem 8 R2 FIX 3 — a source that is a bare domain ("nordstrom.com", "LUISAVIAROMA.COM")
+# is worse in narration than a rough title guess. `_looks_like_domain` fires ONLY on that
+# domain-shaped case (a known TLD, no spaces), so "J.Crew" (a dotted brand name) and plain
+# names are left untouched. Kept deliberately narrow — board #19 dropped the unconditional
+# title-prefix heuristic because it produced garbage; this only substitutes when the
+# alternative is already a URL.
+_DOMAIN_LIKE = re.compile(r"^\S+\.(?:com|net|org|co|io|us|uk|store|shop|fashion|nyc|de|fr|it|jp|ca|eu|co\.uk)$", re.I)
+# Gender marker that ends the brand span; and the leading proper-noun run (up to 3 Cap tokens).
+_GENDER_MARKER = re.compile(r"\b(?:men'?s|women'?s|mens|womens)\b", re.I)
+_PROPER_SPAN = re.compile(r"[A-Z][A-Za-z&.\-]*(?:\s+[A-Z0-9][A-Za-z0-9&.\-]*){0,2}")
+
+
+def _looks_like_domain(s: str) -> bool:
+    """True if `s` is a bare retailer domain (known TLD, no whitespace), not a brand name."""
+    return bool(_DOMAIN_LIKE.match(s)) and " " not in s
+
+
+def _brand_from_title(title: str) -> str:
+    """Leading proper-noun span of the title, up to the gender marker — the rough brand guess
+    (display-only). '' if the title doesn't start with a capitalized token."""
+    head = _GENDER_MARKER.split(title, 1)[0].strip() or title
+    m = _PROPER_SPAN.match(head)
+    return m.group(0).strip() if m else ""
+
+
 def _resolve_brand(p: Any) -> str:
     """Replace the retailer-as-brand with the real brand.
 
-    (a) brand-graph match on the title -> canonical full_name; (b) else the raw source
-    (retailer) — at least a real entity name. The title-prefix heuristic was dropped
-    (board #19): it produced garbage on non-graph brands ("The Journeyman", "Heavyweight
-    Cotton") that's worse than the source. Revisit later with NER / a larger vocab.
+    (a) brand-graph match on the title -> canonical full_name; (b) else, when the raw source
+    is a bare DOMAIN, a title proper-noun guess (FIX 3, display-only, board #19-bounded);
+    (c) else the raw source (retailer) — at least a real entity name.
     """
     title = (getattr(p, "title", "") or "").strip()
     if title:
@@ -121,7 +145,13 @@ def _resolve_brand(p: Any) -> str:
                     return name
         except Exception:
             pass  # brand graph is best-effort enrichment, never fatal
-    return (getattr(p, "source", "") or "").strip()
+    source = (getattr(p, "source", "") or "").strip()
+    # FIX 3: only when the fallback would otherwise be a domain string, try a title guess.
+    if title and _looks_like_domain(source):
+        guess = _brand_from_title(title)
+        if guess:
+            return guess
+    return source
 
 
 def _is_major(p: Any) -> bool:
