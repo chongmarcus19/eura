@@ -8,7 +8,7 @@ The single source of truth for everything Eura persists: users, conversational e
 ## Layout
 ```
 storage/
-├── closet_db.py   (2,257 lines)  — 🔴 ClosetDatabase: ThreadedConnectionPool + all CRUD
+├── closet_db.py   (2,506 lines)  — 🔴 ClosetDatabase: ThreadedConnectionPool + all CRUD
 ├── schema.sql                    — 🔴 Canonical schema (don't edit; add migrations instead)
 ├── admin.py        (~270 lines)  — CLI: stats / dump / clear
 └── __init__.py                   — Exports ClosetDatabase
@@ -43,18 +43,19 @@ Migrations live in `backend/migrations/*.sql` and run on startup via `api/main.p
   ```
 - **Always parameterize**: `%s` placeholders only — never f-strings in SQL (injection risk).
 - **Always scope by `user_id`**: no cross-user reads. Cascading deletes enforce isolation.
-- **Embeddings are 512-dim FashionCLIP vectors** stored as `pgvector`. Use `<#>` (negative inner product) with `ivfflat` indexes — fastest for normalized embeddings.
+- **Embeddings are 512-dim FashionCLIP vectors** stored as `pgvector`. Use `<#>` (negative inner product) with **HNSW** indexes (`m=16, ef_construction=64`) — migration `017_add_vector_hnsw_indexes.sql` replaced the original `ivfflat` indexes; HNSW is what's live through migration 042 and in `schema.sql`.
 - **JSONB writes** use `Json(dict)` (psycopg2.extras) for proper escaping.
 - **Lifecycle transitions** are validated:
   ```
   ACTIVE  ↔ ARCHIVED
   ACTIVE/ARCHIVED → OFFBOARDING → REMOVED
+  OFFBOARDING → ARCHIVED ("changed mind")
   REMOVED is terminal
   ```
   Use `update_lifecycle_state(item_id, new_state)` — raises on invalid transition.
 
 ## Connection Pool
-Module-level `ThreadedConnectionPool(min=2, max=20)`. Created once on first `ClosetDatabase()`. The context manager checks out and returns connections — don't manually open `psycopg2.connect()`.
+Module-level `ThreadedConnectionPool(minconn=2, maxconn=30)`. Created once on first `ClosetDatabase()`. The context manager checks out and returns connections — don't manually open `psycopg2.connect()`.
 
 Railway kills idle connections at 120-300s, so keepalive params are set in the pool config.
 
@@ -62,7 +63,7 @@ Railway kills idle connections at 120-300s, so keepalive params are set in the p
 - [ ] Adding a column? Create a migration in `backend/migrations/NNN_description.sql` and add it to `migration_files` in `api/main.py`. Never edit `schema.sql` directly.
 - [ ] Adding a method? 22+ files import `ClosetDatabase` — additive changes only. Don't change existing method signatures without grepping consumers.
 - [ ] Adding a table for the GRWM product (e.g. session FSM state)? Default to **append-only** for behavioral data — distillation can clean up later. Don't lose raw signals.
-- [ ] Vector indexes use `lists = 100` — fine up to ~100K items; tune later.
+- [ ] Vector indexes use HNSW's `m=16, ef_construction=64` (not `lists`, an ivfflat-only parameter that no longer applies post-migration-017) — fine at current scale; tune later.
 
 ## Eura context
 - **Wardrobe knowledge** lives in `conversational_entries` and `known_facts` (in the distilled-session pipeline). Per #264 D1, `closet_items` is being revived as the unified seen/heard/bought internal-closet store (extended via add-only ALTERs), not a frozen legacy table — still silent/internal, never a user-facing upload surface.
@@ -70,7 +71,7 @@ Railway kills idle connections at 120-300s, so keepalive params are set in the p
 - The `style_dna` JSONB on `users` is editable by user during onboarding only. Post-onboarding, drift detection updates it via session distillation.
 
 ## Pitfalls
-- `closet_db.py` is 2,257 lines because it's a single class with all CRUD. Splitting it would be nice, but every consumer imports `ClosetDatabase` — refactor carefully.
+- `closet_db.py` is 2,506 lines because it's a single class with all CRUD. Splitting it would be nice, but every consumer imports `ClosetDatabase` — refactor carefully.
 - Old items (pre-FashionCLIP migration) may have NULL embeddings. Always handle that case.
 - `RealDictRow` results look like dicts but mutations don't persist to DB. Re-query if you need fresh state.
 - Synchronous psycopg2 — async migration is on the wishlist but not blocking anything yet.
