@@ -6,38 +6,39 @@ Pure functions for outfit generation, retrieval, scoring, and visualization. Cal
 ## Layout
 ```
 methods/
-├── generation/                (8 modules + __init__, ~6,060 lines) 🔴
+├── generation/                (9 modules + __init__, ~7,039 lines) 🔴
 │   ├── __init__.py            (141)  — Public API + USE_SCORECARD_GENERATION flag
 │   ├── core.py               (1878)  — Main create_outfit() + generation pipeline
 │   ├── scoring.py            (1260)  — score_outfits_batch (gpt-4o-mini), _adaptive_blend
 │   ├── targets.py            (1022)  — infer_outfit_targets (formality, vibes, palette)
+│   ├── inspo.py               (979)  — Inspo feed batch generation (N outfits, style rotation)
 │   ├── anchor.py              (722)  — Anchor item selection
 │   ├── profiles.py            (422)  — User profile preprocessing
 │   ├── complementary.py       (243)  — suggest_complementary_items
 │   ├── vibes.py               (216)  — Vibe taxonomy + matching
 │   └── composition.py         (156)  — Outfit composition rules
-├── outfit_scorecard.py        (533)  — 🔴 OutfitScorecard.evaluate_batch (gpt-4o, hardcoded)
-├── scorecard_gates.py         (~500) — Compatibility filtering gates
-├── scorecard_penalties.py     (~400) — Scoring penalties
-├── scorecard_adapter.py       (~400) — Adapter between scorecard + scoring path
-├── scorecard_fixes.py         (~200) — Fix recommendations
-├── rating.py                  (~900) — score_outfit_from_photo / from_items (Vision)
-├── retrieval.py               (~500) — Item fetching, filtering, similarity search
-├── closet_analysis.py        (~1300) — Wardrobe analysis, gap detection
-├── wardrobe_integration.py   (~1000) — Cross-category integration scoring
-├── reverse_search.py          (~700) — Reverse item search
-├── reverse_search_config.py    (~50) — Reverse search config
-├── rejection_extractor.py     (~250) — Extract rejection signals from user feedback
-├── visualization.py           (~150) — Wraps services/visualization (Gemini mannequin)
-├── outfit_preview.py           (~95) — Composite preview image
-├── utility.py                 (~150) — Debug helpers
+├── outfit_scorecard.py        (533)  — 🔴 OutfitScorecard.evaluate_batch (gpt-4o-mini default via SCORECARD_MODEL env var)
+├── scorecard_gates.py         (511)  — Compatibility filtering gates
+├── scorecard_penalties.py     (487)  — Scoring penalties
+├── scorecard_adapter.py       (493)  — Adapter between scorecard + scoring path
+├── scorecard_fixes.py          (95)  — Fix recommendations
+├── rating.py                 (1097)  — score_outfit_from_photo / from_items (Vision)
+├── retrieval.py                (594) — Item fetching, filtering, similarity search
+├── closet_analysis.py        (1171) — Wardrobe analysis, gap detection
+├── wardrobe_integration.py   (1021) — Cross-category integration scoring
+├── reverse_search.py           (757) — Reverse item search
+├── reverse_search_config.py    (121) — Reverse search config
+├── rejection_extractor.py      (223) — Extract rejection signals from user feedback
+├── visualization.py            (173) — Wraps services/visualization (Gemini mannequin)
+├── outfit_preview.py           (106) — Composite preview image
+├── utility.py                  (172) — Debug helpers
 └── prompts/                   — Prompt templates (.txt files)
 ```
 
 ## ⚠️ Dual Scoring Landmine
 Two independent outfit-scoring paths exist. Changes to one do NOT propagate to the other:
 - `generation/scoring.py::score_outfits_batch()` — gpt-4o-mini, env-configurable model
-- `outfit_scorecard.py::OutfitScorecard.evaluate_batch()` — gpt-4o, hardcoded
+- `outfit_scorecard.py::OutfitScorecard.evaluate_batch()` — gpt-4o-mini default, overridable via `SCORECARD_MODEL` env var
 - Toggled by `USE_SCORECARD_GENERATION` flag in `generation/__init__.py`
 - Track N9 in `EURA_CLAUDE_CODE_PLAN.md` will unify these. **Don't add more model routing complexity until then.**
 
