@@ -73,7 +73,7 @@ def some_method(...) -> dict:
 
 ## Key Rules
 - Prompt templates live in `methods/prompts/*.txt` and `services/llm/prompts/*.txt` — prefer editing prompts over code
-- `controller/handlers/` (6 mixins + `__init__`, ~2,638 lines) is the largest live surface. `controller/mira_controller.py` is a thin orchestration router.
+- `controller/handlers/` (6 mixins + `__init__`, ~4,917 lines) is the largest live surface. `controller/mira_controller.py` is 1,874 lines.
 - `methods/generation/` and the closet/scheduling handlers are routing-severed Phase 0 — files stay, no live entry points. Do not extend.
 - Tests in `tests/` use real DB (no test database) — be careful with test data
 - Test imports: `sys.path.insert(0, str(Path(__file__).parent.parent))`
@@ -88,7 +88,7 @@ def some_method(...) -> dict:
 - **Taste-first, not closet-first.** No closet upload, no inventory grid. Eura learns wardrobe through conversation. Items live as facts in `known_facts` and `wardrobe_knowledge` (source: conversational), not as catalog records.
 - Voice-first by default. Camera is invocation-only — turns on when the user explicitly asks ("rate me", "look at this"), CV pipeline only fires when `camera_active=True`.
 - The fashion knowledge layer (`services/fashion/`, LIVE) is the product's center of gravity — stylist-level conditional reasoning that makes Eura visibly better than ChatGPT. Curated corpus (`knowledge_selector`/`knowledge_store`) + `brand_graph` + Tavily live-search enrichment (`web_enrichment`), assembled into the coaching prompt via `prompts/fashion_reasoning.py`.
-- Coaching/persona LLM is **Claude Haiku 4.5** (task-routed via `services/llm/model_router.py`), not Gemini. Intent classification + memory (distillation/embedding/extraction) are OpenAI gpt-4o-mini.
+- Coaching/persona LLM is **Claude Sonnet 4.6** (task-routed via `services/llm/model_router.py`; was Haiku 4.5 until 2026-06-18), not Gemini. Intent classification and memory extraction/distillation are OpenAI gpt-4o-mini; memory embedding uses `text-embedding-3-small`.
 - The `MiraController.process_user_request()` signature is the contract the CLM endpoints (`api/routes/hume.py` in prod, `hume/clm_server.py` standalone) depend on — adding optional kwargs is safe; changing existing params is not.
 
 For detailed patterns in each subsystem, see the `CLAUDE.md` in each subdirectory.
