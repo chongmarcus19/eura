@@ -276,6 +276,21 @@ EURA_SHOP_SOURCE_QUALITY = os.getenv("EURA_SHOP_SOURCE_QUALITY", "on").strip().l
     "on",
 )
 
+# EURA_SHOP_AGE_FILTER (Problem 8 R2, FIX 1): hard-drop kids/children's items from the
+# conversational shop results by a whole-word title match on the PLURAL/possessive kids forms
+# (kids/childrens/toddler/infant/youth/boys/girls). GENDER cross-filtering is handled upstream by the
+# engine's _apply_gender_filter (resolved query gender, word-bounded, floor); this only fills
+# the AGE gap the engine doesn't cover. Never-empty guard: if the drop would leave < 2
+# products it's skipped and logged (a thin drop signals noise, not a reason to starve
+# narration). Runs post-fetch after the budget cap, before the source-quality stage. DEFAULT
+# ON; 0/false reverts to today's behavior.
+EURA_SHOP_AGE_FILTER = os.getenv("EURA_SHOP_AGE_FILTER", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 # EURA_SHOP_OPENWEB_PRIMARY (board commerce R2 P1): fix brand-OR-clause dilution. The
 # steered query appends ("BrandA" OR "BrandB" ...), and Google Shopping ranks hard on that
 # disjunction — drowning the user's style terms (a "rugged cargo pants" ask returns any

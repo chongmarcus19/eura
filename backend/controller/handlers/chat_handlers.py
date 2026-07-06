@@ -451,10 +451,11 @@ def _parse_shop_count(text: str) -> tuple[int | None, bool]:
     return (n, False)
 
 
-# Board Problem 7 — the five readback fields for the shown-products stash. Kept intentionally
+# Board Problem 7 — the readback fields for the shown-products stash. Kept intentionally
 # small: enough for Eura to read back retailer + price and for the future sidecar card to render,
-# without holding image bytes or the full SerpAPI payload in session state.
-_SHOP_STASH_FIELDS = ("title", "brand", "source", "price", "product_url")
+# without holding image bytes or the full SerpAPI payload in session state. `source_type`
+# (Problem 8 R2 FIX 2) rides along so a later turn can still frame a pick as secondhand.
+_SHOP_STASH_FIELDS = ("title", "brand", "source", "source_type", "price", "product_url")
 
 
 def _compact_shop_products(products: list) -> list[dict]:
@@ -1562,10 +1563,18 @@ Hard-to-pair items: {orphan_desc}.
         # picks it needs to name. (over_cap narrates the default, so it keeps the default 4.)
         summary_n = max(4, count or 0)
         lines = []
+        any_resale = False
         for p in products[:summary_n]:
             title = (p.get("title") or "").strip()
             price = p.get("price") or ""
-            lines.append(f"- {p.get('brand') or '?'}: {title[:60]}" + (f" ({price})" if price else ""))
+            line = f"- {p.get('brand') or '?'}: {title[:60]}" + (f" ({price})" if price else "")
+            # Problem 8 R2 FIX 2 — surface secondhand provenance so Eura can name it in her
+            # own voice ("this one's on Grailed"). Display flag set upstream in recommend._card.
+            if p.get("source_type") == "resale":
+                any_resale = True
+                src = (p.get("source") or "").strip()
+                line += f" — secondhand{f' via {src}' if src else ''}"
+            lines.append(line)
         picks_summary = "\n".join(lines)
 
         coaching_ctx = await self._build_coaching_context(user_input)
@@ -1618,6 +1627,15 @@ Hard-to-pair items: {orphan_desc}.
             f'User\'s exact phrasing: "{user_input[:400]}"\n\n'
             f"{count_instruction}"
         )
+
+        # Problem 8 R2 FIX 2 — some picks are secondhand (marked in the list). Let Eura note
+        # provenance naturally; don't force it on every pick or make it sound like a warning.
+        if any_resale:
+            user_msg += (
+                "\n\nItems marked 'secondhand' are from a resale marketplace (e.g. Grailed, "
+                "StockX). If you recommend one, you may mention it's secondhand in one natural "
+                "clause — it's a feature for this user, not a caveat."
+            )
 
         # Second-item offer (board Problem 5): the user named a second garment in the same
         # breath ("...and some chinos"). Thread an instruction so Eura offers to find it next,
