@@ -451,11 +451,38 @@ def _parse_shop_count(text: str) -> tuple[int | None, bool]:
     return (n, False)
 
 
+# Board Problem 7 — the five readback fields for the shown-products stash. Kept intentionally
+# small: enough for Eura to read back retailer + price and for the future sidecar card to render,
+# without holding image bytes or the full SerpAPI payload in session state.
+_SHOP_STASH_FIELDS = ("title", "brand", "source", "price", "product_url")
+
+
+def _compact_shop_products(products: list) -> list[dict]:
+    """Reduce narrated product dicts to the compact stash stored on SessionState.last_shop_products
+    (board Problem 7). Tolerates missing keys — a pick with no product_url still stashes cleanly."""
+    return [{k: p.get(k) for k in _SHOP_STASH_FIELDS} for p in (products or []) if isinstance(p, dict)]
+
+
+def _purchase_fallback_line(products: list | None) -> str:
+    """Deterministic buy-hand-off for board Problem 7 when the LLM is unavailable — reads the top
+    pick's retailer + price straight from the stash so a purchase request never dead-ends."""
+    top = products[0] if isinstance(products, list) and products else None
+    if isinstance(top, dict):
+        retailer = (top.get("source") or top.get("brand") or "").strip()
+        price = str(top.get("price") or "").strip()
+        if retailer and price:
+            return f"It's the card on your screen — {retailer}, around {price}. Tap through and it's yours."
+        if retailer:
+            return f"It's the card on your screen — head to {retailer} to grab it."
+    return "It's the card on your screen — tap through to grab it."
+
+
 class ChatHandlersMixin:
     """Mixin providing chat/question handler methods for MiraController."""
 
     async def _handle_general_chat(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: Greetings, thanks, casual conversation"""
+        params = params or {}  # tolerate a None params (mirrors _handle_shop_for_item's guard)
 
         # Second-item / proactive-offer confirmation (board Problem 5 + 6): after Eura offers
         # "want me to find <pending>?", a bare "yeah"/"go for it" lands here (a garment-bearing
@@ -471,6 +498,46 @@ class ChatHandlersMixin:
             _state.shop_pending_offered = False
             if _is_bare_confirm(user_input):
                 return await self._handle_shop_for_item({"item": pending}, pending, context)
+
+        # Board Problem 7 — purchase facilitation. The classifier force-routed an anaphoric purchase
+        # request ("how do I buy it", "where can I get that", "link me that one") here so it does
+        # NOT fire a new search for a product already on screen. The commerce_purchase system
+        # section (gated on products_shown) carries the shown picks + the hand-off rules; give this
+        # a purpose-built user_msg and a touch more room than the 50-token general-chat cap so the
+        # retailer + price readback isn't truncated. Deterministic stash fallback if the LLM fails.
+        if params.get("product_purchase_intent"):
+            from controller.eura_persona import get_system_prompt
+
+            coaching_ctx = await self._build_coaching_context(user_input)
+            system_msg = get_system_prompt(
+                "general_chat",
+                self.modality,
+                user_context_block=self._get_taste_context_block(),
+                coaching_context=coaching_ctx,
+            )
+            user_msg = (
+                f'The user just said: "{user_input[:2000]}"\n\n'
+                "They want to buy or get a product you JUST showed them — not new options. Follow "
+                "the BUYING A PIECE YOU JUST SHOWED rules in your context: point them to the pick "
+                "on their screen, read the retailer and rough price from the product list, and do "
+                "NOT run a new search. One or two lines.\n\n"
+                "Your response:"
+            )
+            try:
+                result = await self.persona_llm.analyze_with_text_async(
+                    prompt=user_msg,
+                    max_tokens=90,
+                    temperature=0.7,
+                    system_message=system_msg,
+                )
+                response_text = result.get("response", str(result)) if isinstance(result, dict) else str(result)
+                response_text = response_text.strip().strip('"')
+            except Exception as e:
+                logger.warning(f"LLM failed for purchase facilitation, using stash fallback: {e}")
+                response_text = ""
+            if not response_text:
+                response_text = _purchase_fallback_line(getattr(self.state, "last_shop_products", None))
+            return {"response": response_text, "data": None}
 
         chat_type = classify_chat_type(user_input)
 
@@ -1343,6 +1410,11 @@ Hard-to-pair items: {orphan_desc}.
         # one must not inherit True. Set True only at the empty determination sites below
         # (sync `not products` branch) and in the async path (_narrate_pending_shop).
         self.state.shop_search_empty = False
+        # Board Problem 7 — FIRE-TIME clear of the shown-products stash. The moment a new
+        # search starts, the previous picks are stale: purchase intent ("how do I buy it")
+        # must not route against them, and the async-bridge turn must read products_shown=False
+        # (old picks gone, new not yet arrived). Repopulated at narration in _narrate_shop_products.
+        self.state.last_shop_products = []
 
         # Requested product count (board commerce P4) — parse from the ORIGINAL utterance so the
         # async path (which narrates on a LATER turn) still honors the count stated now:
@@ -1577,5 +1649,12 @@ Hard-to-pair items: {orphan_desc}.
                 f"I'd start with the {top.get('brand') or 'first option'} — "
                 f"{(top.get('title') or '').strip()[:50]}. Want to see a few more?"
             )
+
+        # Board Problem 7 — stash the shown picks so the NEXT turn can (a) route a purchase-intent
+        # utterance to general_chat instead of a new search, and (b) read back retailer + price
+        # deterministically. Set AFTER _build_coaching_context above (which ran with the fire-time
+        # empty stash), so commerce_purchase does NOT render on this narration turn — only on the
+        # follow-up. Shared narration path: covers the sync, async, and harness entry points.
+        self.state.last_shop_products = _compact_shop_products(products)
 
         return {"response": response_text, "data": {"products": products, "query": query, "budget_max": budget_max}}
