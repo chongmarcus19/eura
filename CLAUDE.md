@@ -21,7 +21,7 @@ Critical, in active use, affect multiple systems. Never edit as a side effect of
 - `backend/controller/handlers/` (6 handler mixins + `__init__.py`, ~4,893 lines — handler logic)
 - `backend/prompts/eura_coaching_system.py` (coaching system prompt — taste identity, phrasing discipline)
 - `backend/api/auth.py` (372 lines — JWT auth, password hashing, rate limiter)
-- `backend/services/storage/closet_db.py` (2,257 lines — ThreadedConnectionPool, all DB access)
+- `backend/services/storage/closet_db.py` (2,506 lines — ThreadedConnectionPool, all DB access)
 - `backend/services/storage/schema.sql` (canonical DB schema)
 - `backend/migrations/*.sql` (applied migrations)
 - `backend/api/routes/hume.py` — PRODUCTION CLM endpoint + WebSocket sidecar (mounted in the main app; this is what the phone hits via Railway)
