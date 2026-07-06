@@ -6,28 +6,29 @@ The HTTP boundary between the iOS app and Eura's backend logic. FastAPI router-b
 ## Layout
 ```
 api/
-├── main.py        (460 lines)  — FastAPI app, middleware, lifespan, migration runner
+├── main.py        (519 lines)  — FastAPI app, middleware, lifespan, migration runner
 ├── auth.py        (372 lines)  — JWT issuance/validation, password hashing, rate limiter 🟡
 ├── schemas.py    (1345 lines)  — Pydantic request/response models 🟢
 ├── models.py     (2218 lines)  — DB models for auth/extended tables 🟡
-└── routes/       (19 files, ~10,888 lines total)
+└── routes/       (19 files, ~11,520 lines total)
     ├── auth.py            (581)  — register/login/refresh/reset 🟡
     ├── user.py            (350)  — profile, style preferences 🟢
     ├── closet.py         (2385)  — item CRUD, uploads, image serving 🔴
     ├── outfits.py        (1330)  — outfit CRUD, generation, scheduling, visualize 🔴
     ├── conversation.py    (691)  — text/voice chat, controller invocation 🟡
     ├── pinterest.py       (821)  — OAuth, board sync, Style DNA 🟡
-    ├── hume.py            (353)  — Hume EVI tokens, sidecar handshake 🟡
+    ├── hume.py            (620)  — Hume EVI tokens, sidecar handshake 🟡
     ├── bridge.py          (754)  — Post-onboarding bridge (mock-closet → outfit) 🟡
     ├── mart.py            (836)  — Eura Mart shopping discovery 🟡
     ├── tracking.py       (1079)  — User analytics + outcome logging 🟡
+    ├── inspo.py           (408)  — Inspo-feed outfit generation, swipe/tap tracking 🟡
     ├── memories.py        (132)  — User memory CRUD 🟢
     ├── daily_snaps.py     (131)  — Daily inspo snaps 🟢
     ├── photo_grading.py   (348)  — Photo quality scoring 🟢
     ├── color_analysis.py  (223)  — Selfie → seasonal palette 🟢
     ├── style_signals.py   (206)  — Pinterest-style reference uploads 🟢
     ├── profile.py         (408)  — Extended profile 🟢
-    ├── ec2_proxy.py       (132)  — Proxy to EC2_ML_HOST (Modal/EC2 CV) 🟢
+    ├── ec2_proxy.py       (130)  — Proxy to EC2_ML_HOST (Modal/EC2 CV) 🟢
     └── waitlist.py         (87)  — Waitlist signup 🟢
 ```
 
