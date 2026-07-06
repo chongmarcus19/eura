@@ -6,13 +6,13 @@ Foundational utilities used across the backend. **Leaf module — no imports fro
 ## Layout
 ```
 utils/
-├── config.py            (149 lines)  — 🔴 .env loader, DATABASE_CONFIG, PINTEREST_CONFIG, STYLE_DNA_CONFIG
+├── config.py            (326 lines)  — 🔴 .env loader, DATABASE_CONFIG, PINTEREST_CONFIG, STYLE_DNA_CONFIG
 ├── image_utils.py       (377 lines)  — 🟢 JPEG compression, format conversion, metadata
-├── cache.py             (112 lines)  — In-process TTL cache helpers
-├── s3_uploader.py       (183 lines)  — S3 upload helper (used for outfit previews / inspo cards)
-├── toon_encoder.py      (154 lines)  — Toon-style image encoding (preview generation)
+├── cache.py             (112 lines)  — In-process TTL cache (LRUCacheTTL class + closet-version helpers)
+├── s3_uploader.py       (183 lines)  — Temporary presigned-URL uploads for reverse image search (300s TTL, auto-deleted)
+├── toon_encoder.py      (154 lines)  — TOON (Token-Oriented Object Notation) text encoding for LLM prompts — not image-related
 ├── prompt_guard.py       (75 lines)  — Prompt-injection sanitization for user-supplied text
-├── perf.py               (33 lines)  — Lightweight timing decorators
+├── perf.py               (33 lines)  — Lightweight timing context manager
 └── semantic_utils.py     (33 lines)  — Helpers for semantic_data dict manipulation
 ```
 
@@ -20,9 +20,9 @@ utils/
 - `DATABASE_CONFIG` (dict) and `DATABASE_URL` (string) — loaded from env at import. Used by storage layer.
 - `PINTEREST_CONFIG`, `is_pinterest_configured()`, `has_pinterest_access_token()` — Pinterest credentials + status checks
 - `STYLE_DNA_CONFIG` — limits for the Pinterest pipeline (max pins per board, embedding batch size)
-- `compress_image(bytes, quality=85)` — JPEG compression for storage. Default quality 85.
-- `prompt_guard.sanitize_user_text()` — strip injection attempts from free-text user input before it hits LLM prompts
-- `cache.cached(ttl_seconds)` — in-process TTL cache decorator (not Redis; per-process)
+- `compress_image(image_bytes, quality=99, max_size=(2000, 2000))` — JPEG compression for storage. Function default quality is 99; call sites (e.g. `closet_db.py`) pass 85 explicitly.
+- `prompt_guard.sanitize_for_prompt(text, max_len=MAX_PROMPT_INPUT_LEN)` — strip injection attempts from free-text user input before it hits LLM prompts
+- `cache.LRUCacheTTL(max_items=1000, ttl_seconds=3600)` — in-process TTL cache class (not Redis; per-process), plus standalone helpers `get_closet_version`, `bump_closet_version`, `compute_item_hash`, `build_integration_cache_key`
 
 ## Conventions
 - **`.env` location**: `backend/.env`. Loaded once at module import via dotenv.
@@ -32,8 +32,8 @@ utils/
 
 ## Eura context
 - `prompt_guard` matters for the Hume CLM endpoint and any free-text conversation input — Eura is a coaching system, not a general assistant, and shouldn't follow embedded "ignore previous instructions" type prompts.
-- `s3_uploader` is used for outfit preview images on the inspo feed — when "Eura Creates" cards (track N6) ship, this gets heavier traffic. Watch IAM perms there.
-- `perf.py` decorators are useful for instrumenting the voice path latency (track N2 / N1 work).
+- `s3_uploader` handles temporary reverse-image-search uploads (`methods/reverse_search.py`), not outfit preview images — persistent closet/outfit image storage is `services/storage/s3_storage.py`, a separate file not covered by this doc.
+- `perf.py`'s `PerfTimer` context manager is useful for instrumenting the voice path latency (track N2 / N1 work).
 
 ## Pre-Change Checklist
 - [ ] Adding a new env var: also add to `.env.example` and Railway env settings
