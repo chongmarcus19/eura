@@ -45,7 +45,7 @@ FastAPI Backend (port 8000)
     ├── prompts/                Coaching system prompts (eura_coaching_system.py)
     │                           + fashion_reasoning.py (structured fashion knowledge — live)
     ├── services/fashion/       Fashion knowledge layer (LIVE — center of gravity): curated
-    │                           corpus (knowledge_selector + knowledge_store, ~276 entries),
+    │                           corpus (knowledge_selector + knowledge_store, 277 entries),
     │                           brand_graph, and Tavily live-search enrichment (web_enrichment)
     ├── services/computer_vision/   Invocation-only camera scoring (gpt-4o-mini on explicit camera invoke)
     ├── methods/                Fashion AI logic (generation pipeline dormant — see "Dormant files")
