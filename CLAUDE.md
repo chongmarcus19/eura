@@ -17,7 +17,7 @@ See `docs/analysis/EURA_PRODUCT_REPORT_UPDATED.md` and `docs/plans/EURA_CLAUDE_C
 
 ### Active high-risk files
 Critical, in active use, affect multiple systems. Never edit as a side effect of adjacent work:
-- `backend/controller/mira_controller.py` (392 lines — thin orchestration router)
+- `backend/controller/mira_controller.py` (1,874 lines — orchestration router)
 - `backend/controller/handlers/` (6 handler mixins + `__init__.py`, ~2,638 lines — handler logic)
 - `backend/prompts/eura_coaching_system.py` (coaching system prompt — taste identity, phrasing discipline)
 - `backend/api/auth.py` (372 lines — JWT auth, password hashing, rate limiter)
