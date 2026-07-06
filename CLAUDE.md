@@ -30,7 +30,7 @@ Critical, in active use, affect multiple systems. Never edit as a side effect of
 
 ### Dormant files
 Behind a feature gate or retired. Do not modify because they're not in active use, not because they're load-bearing:
-- `backend/methods/generation/` (8 modules + `__init__.py`, ~6,060 lines — outfit generation pipeline; disabled behind runtime gate)
+- `backend/methods/generation/` (9 modules + `__init__.py`, ~7,039 lines — outfit generation pipeline; disabled behind runtime gate)
 - `backend/methods/outfit_scorecard.py` (533 lines — outfit quality evaluation; dormant)
 
 ## Architecture
