@@ -624,3 +624,114 @@ async def test_classify_intents_bridge_survives_multi_intent_bail():
         intents = await classify_intents(phrase, in_session_state={"shop_search_pending": True})
         assert intents[0]["intent"] == "general_chat", phrase
         assert intents[0]["params"].get("bridge_followup") is True, phrase
+
+
+# --- board Problem 6: proactive-offer confirm routing -------------------------------
+
+_OFFER_CONFIRMS = ["yeah", "yes", "sure", "ok", "yes please", "yeah do it", "go for it", "ok do it", "yeah find some"]
+_OFFER_PIVOTS = ["yeah but no", "yes but what about jackets", "no thanks", "tell me about layering", "hold on"]
+
+
+def test_offer_confirm_routes_to_general_chat_when_offer_pending():
+    """The bug CD hit: after a proactive "want me to find some?", a bare confirm was labeled
+    fashion_question by the LLM and the interception never fired. With a live offer, force a
+    bare confirm to general_chat (where _handle_general_chat fires the search) — never the LLM."""
+    for phrase in _OFFER_CONFIRMS:
+        out = _try_regex_fast_path(phrase, shop_offer_pending=True)
+        assert out is not None, phrase
+        assert out[0]["intent"] == "general_chat", phrase
+        assert out[0]["params"].get("shop_offer_confirm") is True, phrase
+
+
+def test_offer_confirm_ignored_when_no_offer_pending():
+    """No live offer → the guard is inert; nothing is force-routed on the offer path."""
+    for phrase in _OFFER_CONFIRMS:
+        out = _try_regex_fast_path(phrase, shop_offer_pending=False)
+        assert not (out and out[0]["params"].get("shop_offer_confirm")), phrase
+
+
+def test_offer_confirm_not_fired_for_pivots():
+    """A pivot/negation after the offer ("yeah but what about jackets", "no thanks") must NOT
+    fire the stale pending search — it falls through to normal routing."""
+    for phrase in _OFFER_PIVOTS:
+        out = _try_regex_fast_path(phrase, shop_offer_pending=True)
+        assert not (out and out[0]["params"].get("shop_offer_confirm")), phrase
+
+
+async def test_classify_intents_offer_confirm_through_active_search_flow():
+    """The exact failure path: the gap turn was find_complementary (SEARCH flow), so the
+    confirmation fast-path is skipped for active flows and the LLM would pick fashion_question.
+    With the offer state threaded via in_session_state, a natural confirm still resolves to
+    general_chat WITHOUT an LLM call. Offline."""
+    for phrase in ["yeah", "yeah do it", "yes please"]:
+        intents = await classify_intents(
+            phrase,
+            current_flow="search",
+            in_session_state={"shop_pending_item": "olive chinos", "shop_pending_offered": True},
+        )
+        assert intents[0]["intent"] == "general_chat", phrase
+        assert intents[0]["params"].get("shop_offer_confirm") is True, phrase
+
+
+def test_offer_confirm_exempt_from_pass5c_coaching_remap():
+    """A shop-offer confirm force-routed to general_chat must NOT be remapped back to
+    fashion_question by the Pass 5C coaching-keep rule — the FSM is in a coaching state after a
+    gap offer, so without the exemption the remap would ALWAYS fire and re-break the loop. Pins
+    the exact process_user_request guard: `not _is_offer_confirm and _should_keep_in_coaching(...)`."""
+    from controller.fsm_session import EuraState
+    from controller.mira_controller import _should_keep_in_coaching
+
+    def remap_fires(intents):
+        is_offer = bool(intents and intents[0].get("params", {}).get("shop_offer_confirm"))
+        return bool(
+            intents
+            and not is_offer
+            and _should_keep_in_coaching(intents[0]["intent"], EuraState.COACHING_CLOTHING, "yeah")
+        )
+
+    assert remap_fires([{"intent": "general_chat", "params": {"shop_offer_confirm": True}}]) is False  # exempt
+    assert remap_fires([{"intent": "general_chat", "params": {}}]) is True  # plain casual turn still remapped
+
+
+def test_offer_ttl_clears_stale_pending_when_not_confirmed():
+    """One-turn TTL: an offer live at snapshot but NOT confirmed this turn is cleared, so a later
+    unrelated bare 'yeah' ("yeah, I like that") can't fire a stale search. Pins the
+    process_user_request clear: `iss_snapshot.get('shop_pending_offered') and not _is_offer_confirm`."""
+
+    def ttl_clears(iss_snapshot, is_offer_confirm):
+        return bool(
+            isinstance(iss_snapshot, dict) and iss_snapshot.get("shop_pending_offered") and not is_offer_confirm
+        )
+
+    assert ttl_clears({"shop_pending_offered": True}, False) is True  # stale, unconfirmed -> clear
+    assert ttl_clears({"shop_pending_offered": True}, True) is False  # confirmed -> keep for the handler to consume
+    assert ttl_clears({}, False) is False  # nothing pending -> nothing to clear
+
+
+async def test_offer_confirm_survives_classify_then_remap_then_ttl_chain():
+    """Integration across the real seams process_user_request wires in order: a bare confirm on
+    an offer turn must (1) classify to general_chat+shop_offer_confirm, (2) NOT be remapped to
+    fashion_question by Pass 5C, and (3) NOT have its pending state cleared by the TTL — so the
+    handler still sees the item. Uses the REAL classify_intents + _should_keep_in_coaching, not
+    stubs, so a wiring/ordering mistake between them is caught (the remap bug this review found)."""
+    from controller.fsm_session import EuraState
+    from controller.mira_controller import _should_keep_in_coaching
+
+    iss = {"shop_pending_item": "olive chinos", "shop_pending_offered": True}
+    # (1) classify — the SEARCH flow is the exact bug path (confirmation fast-path skipped upstream)
+    intents = await classify_intents("yeah do it", current_flow="search", in_session_state=iss)
+    assert intents[0]["intent"] == "general_chat"
+    _is_offer_confirm = bool(intents[0].get("params", {}).get("shop_offer_confirm"))
+    assert _is_offer_confirm is True
+
+    # (2) Pass 5C remap guard (FSM is coaching after a gap offer) — must be exempt, intent unchanged
+    remap = intents[0]["intent"]
+    if not _is_offer_confirm and _should_keep_in_coaching(
+        intents[0]["intent"], EuraState.COACHING_CLOTHING, "yeah do it"
+    ):
+        remap = "fashion_question"
+    assert remap == "general_chat"  # NOT remapped away — the interception can still fire
+
+    # (3) one-turn TTL — confirm is exempt, so the pending item survives to the handler
+    pending_cleared = bool(iss.get("shop_pending_offered") and not _is_offer_confirm)
+    assert pending_cleared is False

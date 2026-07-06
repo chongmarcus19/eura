@@ -533,6 +533,9 @@ class SelectionHandlersMixin:
             {"kind": "improvements", "issues": improvements},
         )
 
+        # If Eura proactively offered to shop a gap here, arm the pending-shop slot so a
+        # follow-up "yeah" runs a real search instead of dead-ending in chat (Problem 6).
+        self._maybe_arm_shop_offer(response)
         return {"response": response, "data": improvements}
 
     async def _handle_complementary_search(self, params: dict, user_input: str, context: dict) -> dict:

@@ -721,6 +721,19 @@ class MiraController(
                             iss_snapshot = {}
                         iss_snapshot["shop_search_pending"] = True
 
+                    # Board Problem 6 (proactive-offer confirm): expose the pending-offer state
+                    # (set on self.state by _maybe_arm_shop_offer) so the classifier fast-path can
+                    # force a bare "yeah" to general_chat — where the interception fires the search —
+                    # even when an active SEARCH flow or fashion context would otherwise send it to
+                    # the LLM as fashion_question.
+                    if getattr(self.state, "shop_pending_item", None) and getattr(
+                        self.state, "shop_pending_offered", False
+                    ):
+                        if iss_snapshot is None:
+                            iss_snapshot = {}
+                        iss_snapshot["shop_pending_item"] = self.state.shop_pending_item
+                        iss_snapshot["shop_pending_offered"] = True
+
                     intents = await classify_intents(
                         user_input=user_input,
                         conversation_history=self.state.conversation_history,
@@ -760,12 +773,35 @@ class MiraController(
                 # for the beat) AND keeps the coaching state (fashion_question is in
                 # INTENT_STATE_MAP, so the transition below won't IDLE). Skip clean
                 # closes (greeting/goodbye/thanks) so "thanks, see you" stays clean.
-                if self.fsm and intents and _should_keep_in_coaching(intents[0]["intent"], self.fsm.state, user_input):
+                # Board Problem 6: a shop-offer confirm was force-routed to general_chat so the
+                # bare-confirm interception fires the search — it must NOT be remapped back to
+                # fashion_question here (that would re-break the loop). The FSM is in a coaching
+                # state after a gap offer, so without this guard the remap would always fire.
+                _is_offer_confirm = bool(intents and intents[0].get("params", {}).get("shop_offer_confirm"))
+                if (
+                    self.fsm
+                    and intents
+                    and not _is_offer_confirm
+                    and _should_keep_in_coaching(intents[0]["intent"], self.fsm.state, user_input)
+                ):
                     logger.info(
                         f"[PIPELINE] stage=coaching_route_keep | session={self.state.session_id} | "
                         f"from={intents[0]['intent']} | to=fashion_question | fsm={self.fsm.state.value}"
                     )
                     intents[0]["intent"] = "fashion_question"
+
+                # Board Problem 6 — one-turn TTL for a proactive offer. If an offer was live
+                # coming into this turn (snapshot) but the user did NOT confirm it this turn, clear
+                # it now so a later unrelated "yeah" can't fire a stale search. A fresh offer armed
+                # by THIS turn's handler isn't pending at snapshot time, so it survives; the confirm
+                # path is exempt so _handle_general_chat can still read + consume the pending item.
+                if (
+                    isinstance(iss_snapshot, dict)
+                    and iss_snapshot.get("shop_pending_offered")
+                    and not _is_offer_confirm
+                ):
+                    self.state.shop_pending_item = None
+                    self.state.shop_pending_offered = False
 
                 # 2026-05-26: [PIPELINE] Stage 3 — classified intent + latency.
                 # The fast-path vs LLM method is logged inside classify_intents
