@@ -38,8 +38,9 @@ def test_result_framing_rules_present_when_shop_enabled(monkeypatch):
     # Case A / Case B split rides in the same rule.
     assert "Case A — off-taste results" in p
     assert "Case B — thrift-preference user with NO stated budget floor" in p
-    # RULE 2's mid-narration check-in.
-    assert 'want to hear the rest?' in p
+    # RULE 2 caps narration at the top 3, then offers the rest in one line.
+    assert "narrate the top 3 one item per beat" in p
+    assert '"I have a couple more if you want them."' in p
 
 
 def test_result_framing_rules_absent_on_commerce_ban(monkeypatch):
