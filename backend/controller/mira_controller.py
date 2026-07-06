@@ -734,6 +734,17 @@ class MiraController(
                         iss_snapshot["shop_pending_item"] = self.state.shop_pending_item
                         iss_snapshot["shop_pending_offered"] = True
 
+                    # Board Problem 7 (purchase facilitation): expose that products were just shown
+                    # so the classifier fast-path can force a purchase-intent utterance ("how do I
+                    # buy it", "where can I get that") to general_chat instead of firing a NEW
+                    # search — the shop_for_item regex would otherwise re-search a product the user
+                    # already has on screen. Gated on the stash so a bare "how do I buy a jacket"
+                    # with nothing shown stays a normal shop request.
+                    if getattr(self.state, "last_shop_products", None):
+                        if iss_snapshot is None:
+                            iss_snapshot = {}
+                        iss_snapshot["products_shown"] = True
+
                     intents = await classify_intents(
                         user_input=user_input,
                         conversation_history=self.state.conversation_history,
@@ -778,10 +789,17 @@ class MiraController(
                 # fashion_question here (that would re-break the loop). The FSM is in a coaching
                 # state after a gap offer, so without this guard the remap would always fire.
                 _is_offer_confirm = bool(intents and intents[0].get("params", {}).get("shop_offer_confirm"))
+                # Board Problem 7: a purchase-intent turn was force-routed to general_chat so it
+                # DOESN'T fire a new search and the commerce_purchase section drives the reply. It
+                # must not be remapped back to fashion_question here — after a shop turn the FSM is
+                # in a coaching state, so without this exemption the remap would always fire and
+                # pull the turn into the coaching handler instead.
+                _is_purchase = bool(intents and intents[0].get("params", {}).get("product_purchase_intent"))
                 if (
                     self.fsm
                     and intents
                     and not _is_offer_confirm
+                    and not _is_purchase
                     and _should_keep_in_coaching(intents[0]["intent"], self.fsm.state, user_input)
                 ):
                     logger.info(
@@ -1733,6 +1751,14 @@ class MiraController(
             # all search attempts. Surfaced so the narration prompt can address an empty
             # result instead of going silent. Reset to False at the start of each shop turn.
             "shop_search_empty": getattr(self.state, "shop_search_empty", False),
+            # Board Problem 7 — purchase facilitation. products_shown gates the commerce_purchase
+            # prompt section (only rendered when picks were narrated on a prior turn and not yet
+            # superseded); shop_products carries the compact stash so the section can read back
+            # retailer + price deterministically (not from trimmable history) and resolve anaphora
+            # like "the first one". Both derive from the SAME state read so the gate and the data
+            # can't diverge (a rendered section with an empty list).
+            "products_shown": bool(getattr(self.state, "last_shop_products", None)),
+            "shop_products": getattr(self.state, "last_shop_products", []) or [],
             # Board commerce R2 P4 Fix A: a fired product search hasn't been narrated yet
             # (still in flight, or ready but this turn's intent deferred it). True here means
             # _narrate_pending_shop declined this turn — the coaching prompt must not present
