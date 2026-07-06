@@ -183,6 +183,18 @@ def sandbox_delta(user_id: str) -> dict:
 
 
 @mcp.tool()
+def sandbox_view(user_id: str, bake_images: bool = True) -> dict:
+    """Render the user's PERSISTED feed as a human-viewable HTML picture-board (each look + the
+    standalone pieces + the reaction/activity panel + saved shelf), write it to evals/sandbox/, and
+    return the path — open it in a browser to LOOK at what Eura is bringing this person. Does NOT
+    build a feed (call sandbox_feed first). `bake_images` inlines product photos (network)."""
+    try:
+        return _sandbox().view(user_id, bake_images=bake_images, write=True)
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
 def sandbox_snapshot(user_id: str) -> dict:
     """A legible read of the user's persisted state: the reshape ledger, saved shelf, feed summary,
     dirty status, and the recent interaction history."""

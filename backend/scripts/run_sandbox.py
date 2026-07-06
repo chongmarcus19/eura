@@ -68,6 +68,13 @@ async def _amain(args) -> int:
         out = await sb.react(args.user, signal=args.signal, ref=args.ref, feedback=args.feedback)
         getattr(sb, "_frozen", None) and sb._frozen.flush()
         _pp(out)
+    elif cmd == "view":
+        out = sb.view(args.user, bake_images=not args.no_images, write=True)
+        _pp(out)
+        if out.get("path") and not args.no_open:
+            import webbrowser
+
+            webbrowser.open(Path(out["path"]).resolve().as_uri())
     elif cmd == "delta":
         _pp(sb.delta(args.user))
     elif cmd == "snapshot":
@@ -82,7 +89,8 @@ async def _amain(args) -> int:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument(
-        "command", choices=["create", "show", "coach", "feed", "react", "delta", "snapshot", "reset", "list"]
+        "command",
+        choices=["create", "show", "coach", "feed", "react", "view", "delta", "snapshot", "reset", "list"],
     )
     ap.add_argument("user", nargs="?", default=None, help="the test_sim_* user slug (omit for `list`)")
     ap.add_argument("--persona", help="create: seed from a roster persona (marcus/dev/theo/cole)")
@@ -96,6 +104,8 @@ def main() -> None:
     ap.add_argument("--ref", help="react: the card ref (look_id / title / brand)")
     ap.add_argument("--feedback", help="react: typed feedback text")
     ap.add_argument("--replay", action="store_true", help="use frozen replay (offline, zero-cost)")
+    ap.add_argument("--no-images", action="store_true", help="view: skip image baking (placeholder tiles)")
+    ap.add_argument("--no-open", action="store_true", help="view: don't auto-open the board in a browser")
     args = ap.parse_args()
     if args.command != "list" and not args.user:
         ap.error(f"`{args.command}` requires a user slug")

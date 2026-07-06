@@ -285,6 +285,55 @@ class Sandbox:
         payload = self.state_store.load(slug) or {}
         return {"slug": slug, "delta": (payload.get("meta") or {}).get("last_delta")}
 
+    def view(
+        self,
+        slug: str,
+        *,
+        bake_images: bool = False,
+        fetch_fn: Any = None,
+        write: bool = True,
+        out_dir: Any = None,
+    ) -> dict[str, Any]:
+        """Render this user's PERSISTED feed as a human-viewable HTML picture-board (each look +
+        the standalone pieces + the reaction/activity panel + saved shelf). Does NOT build a feed —
+        if none exists yet, returns a note (call `feed` first) so viewing never costs a drop.
+
+        `bake_images=True` fetches + inlines product images (network; live smoke). Offline/default:
+        placeholder tiles, pure-string render. `write=True` writes the board to evals/sandbox/ and
+        returns its path; `write=False` returns the HTML string (for tests / an artifact)."""
+        from services.sim.harness.render import _default_fetch, render_feed_html, write_feed_report
+        from services.sim.harness.render import bake_images as _bake
+
+        mart, payload = self._load_mart(slug)
+        if mart.feed is None:
+            return {"slug": slug, "html": None, "note": "no feed yet — call feed() first"}
+        if bake_images:
+            fetch = fetch_fn or _default_fetch()
+            feed = mart.feed
+            _bake(feed.get("items") or [], fetch)
+            for le in feed.get("looks") or []:
+                _bake(le.get("items") or [], fetch)
+        meta = payload.get("meta") or {}
+        html = render_feed_html(
+            mart.feed,
+            who=meta.get("persona_id") or slug,
+            variant=meta.get("variant"),
+            taste=mart.profile.get("taste_identity"),
+            owns=mart.profile.get("owns"),
+            history=mart.history,
+            saved=mart.saved_collection,
+        )
+        out: dict[str, Any] = {
+            "slug": slug,
+            "size": (mart.feed or {}).get("size"),
+            "ratio": (mart.feed or {}).get("ratio"),
+        }
+        if write:
+            out["path"] = write_feed_report(html, slug, out_dir=out_dir)
+        else:
+            out["html"] = html
+        return out
+
     def snapshot(self, slug: str) -> dict[str, Any]:
         """A legible read of a user's persisted state (the reshape ledger + saved shelf + feed
         summary + the recent interaction history) — for inspection, not a full feed dump."""
