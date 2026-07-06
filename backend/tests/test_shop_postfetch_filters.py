@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import services.mart.recommend as rec
 import utils.config as cfg
+from controller.handlers.chat_handlers import _compact_shop_products
 from services.mart.harness.domains import classify_source
 from services.mart.harness.engine import Product
 
@@ -145,6 +146,42 @@ def test_goat_title_token_is_not_resale():
     assert classify_source("goat", "https://www.google.com/r", "x", "y") == "ok"  # lowercase != GOAT
 
 
+def test_classify_source_tolerates_none_source():
+    # The source-field override must not break classify_source's prior None-tolerance — it's a
+    # shared harness function (grader/engine) with a `source: str = ""` default.
+    assert classify_source(None, "https://grailed.com/x", "brand", "title") == "curated_resale"
+    assert classify_source(None, None, None, None) == "ok"
+
+
+def test_compact_shop_products_preserves_source_type():
+    # FIX 2 threading: source_type must survive into the later-turn stash (_SHOP_STASH_FIELDS)
+    # or a follow-up turn can't frame the pick as secondhand.
+    cards = [
+        {
+            "title": "Wool Coat",
+            "brand": "Our Legacy",
+            "source": "Grailed",
+            "source_type": "resale",
+            "price": "$400",
+            "product_url": "https://g/x",
+            "image_url": "y",
+            "category": "outerwear",
+        },
+        {
+            "title": "Sweater",
+            "brand": "Vince",
+            "source": "Nordstrom",
+            "source_type": "",
+            "price": "$120",
+            "product_url": "https://n/x",
+        },
+    ]
+    stashed = _compact_shop_products(cards)
+    assert stashed[0]["source_type"] == "resale"
+    assert stashed[1]["source_type"] == ""
+    assert "image_url" not in stashed[0]  # compaction still drops the heavy fields
+
+
 # --- FIX 3: brand fallback for domain-looking source ---------------------------------
 
 
@@ -187,6 +224,13 @@ def test_resolve_brand_falls_back_when_no_garment_noun():
     # brand/product boundary to trust -> fall back to source, not the whole title.
     p = FakeProduct(title="Mega Bumper Geobasket", source="rickowens.eu")
     assert rec._resolve_brand(p) == "rickowens.eu"
+
+
+def test_resolve_brand_full_title_belt_falls_back():
+    # Full-title belt: when even the 2-word guess is ~the whole (short) title, we've probably
+    # grabbed the product name itself -> fall back to source, not narrate a garment as a brand.
+    p = FakeProduct(title="Acme Tee", source="somestore.com")  # 2 words, has garment noun 'tee'
+    assert rec._resolve_brand(p) == "somestore.com"
 
 
 # --- Integration: all three fixes through recommend_products -------------------------

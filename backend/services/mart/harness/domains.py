@@ -215,7 +215,7 @@ def classify_source(source: str = "", product_url: str = "", brand: str = "", ti
     # "goat" leather. Live SerpAPI never exposes goat.com (the product_url is a Google-Shopping
     # redirect), so the domain belt below never fires; this exact, case-sensitive source-field
     # match is what actually recognizes a GOAT listing, without any title-collision risk.
-    if source.strip() in _SOURCE_ONLY_CURATED_RESALE:
+    if (source or "").strip() in _SOURCE_ONLY_CURATED_RESALE:
         return "curated_resale"
     verdict = classify_domain(source)
     if verdict == "ok":
