@@ -22,6 +22,7 @@ import re
 from typing import Any
 
 from services.mart.garment_vocab import detected_color, first_garment_noun
+from services.mart.harness.domains import classify_source
 
 logger = logging.getLogger(__name__)
 
@@ -76,12 +77,23 @@ def _card(p: Any) -> dict[str, Any]:
 
     `immersive_token` rides along so the retailer-link enrichment can resolve the
     real store URL; it's popped from the card before it's returned to the handler.
+
+    Problem 8 R2 FIX 2 — `source_type="resale"` labels curated/authenticated resale
+    (Grailed, The RealReal, StockX, GOAT…) and any floor-backfilled junk resale so
+    coaching can say "this one's secondhand via Grailed". This is a DISPLAY flag, not a
+    drop — and it is intentionally computed regardless of EURA_SHOP_SOURCE_QUALITY: the
+    label must hold even when source-quality FILTERING is off. `classify_source` is the
+    single source of truth (services/mart/harness/domains.py). `_card` runs only on the
+    final top_n slice, so this is at most top_n classifications.
     """
     return {
         "title": p.title,
         "brand": p.brand,
         "price": p.raw_price,
         "source": p.source,
+        "source_type": "resale"
+        if classify_source(p.source, p.product_url, p.brand, p.title) in ("curated_resale", "junk_resale")
+        else "",
         "image_url": p.image_url,
         "product_url": p.product_url,
         "category": getattr(p, "category", "") or "",

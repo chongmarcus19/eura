@@ -96,10 +96,16 @@ JUNK_RESALE_DOMAINS: frozenset[str] = frozenset(
 )
 JUNK_RESALE_NAMES: frozenset[str] = frozenset({"ebay", "poshmark", "mercari", "depop", "vinted"})
 
+# StockX + GOAT added Problem 8 R2 (authenticated sneaker/streetwear consignment — curated,
+# not junk). GOAT is DOMAIN-ONLY on purpose: a bare "goat" merchant-name token would
+# false-match product titles ("Goat Suede Chelsea Boot", "GOAT Edition"), so it is deliberately
+# absent from CURATED_RESALE_NAMES. A GOAT listing behind a Google redirect (no visible
+# goat.com host) is an accepted coverage gap, not a misclassification. Social Status is NOT
+# here — it sells new releases at retail, so flagging it as resale would mislabel new stock.
 CURATED_RESALE_DOMAINS: frozenset[str] = frozenset(
-    {"grailed.com", "therealreal.com", "vestiairecollective.com", "thredup.com"}
+    {"grailed.com", "therealreal.com", "vestiairecollective.com", "thredup.com", "stockx.com", "goat.com"}
 )
-CURATED_RESALE_NAMES: frozenset[str] = frozenset({"grailed", "realreal", "vestiaire", "thredup"})
+CURATED_RESALE_NAMES: frozenset[str] = frozenset({"grailed", "realreal", "vestiaire", "thredup", "stockx"})
 
 # Marketplaces that are not junk per se but mix first- and third-party sellers, so a hit
 # there is "uncertain provenance" rather than clean — DEMOTED, not dropped. Pure P2P resale
