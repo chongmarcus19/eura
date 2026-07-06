@@ -19,10 +19,22 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from sim_fakes import make_offline_sandbox, photo_bytes
+from sim_fakes import FakeSegmenter, make_offline_sandbox, photo_bytes
 
 from services.sim.harness.sourcer import SourcedImage
 from services.sim.harness.state_store import JsonStateStore, StateStoreError, require_sandbox_slug
+
+
+class _AsyncRunSegmenter:
+    """A segmenter that calls asyncio.run() internally — exactly what the real GPT-4V classify does.
+    It raises inside a running event loop unless the caller threads the capture off (the show fix)."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def segment(self, frame):
+        asyncio.run(asyncio.sleep(0))  # the classify's internal asyncio.run()
+        return self._inner.segment(frame)
 
 
 def _img(sha, garments, *, category="top", color="blue", subcategory="tee", desc=None):
@@ -373,3 +385,31 @@ def test_no_repeat_window_accumulates_across_a_reopened_instance(tmp_path):
     )
     asyncio.run(sb2.feed("test_sim_demo"))  # drop 2 from a new instance
     assert len(store.load("test_sim_demo")["ledger"]["drops_shown"]) == 2  # accumulated, not reset
+
+
+def test_show_survives_a_running_event_loop(tmp_path):
+    # REGRESSION (bug found in live coach smoke): the real classify calls asyncio.run() internally,
+    # which crashes with "asyncio.run() cannot be called from a running event loop" when show() is
+    # invoked from inside one — and the CLI (asyncio.run(_amain)) and MCP server both are. show must
+    # run the capture in a worker thread so the classify gets a fresh loop.
+    sb, *_ = make_offline_sandbox(tmp_path)
+    sb.capture_deps = {**sb.capture_deps, "segmenter": _AsyncRunSegmenter(FakeSegmenter())}
+    sb.create("test_sim_loop")
+    img = _img("s1", ["denim jacket"])
+
+    async def go():
+        return sb.show("test_sim_loop", [img])  # sync show from INSIDE a running loop (CLI/MCP path)
+
+    out = asyncio.run(go())
+    assert out["captured"] == 1
+    assert out["records"][0]["photo_failed"] is False  # threaded off -> the classify's asyncio.run worked
+    assert out["summary"]["inserted"] == 1
+
+
+def test_show_still_runs_inline_without_a_loop(tmp_path):
+    # the no-loop path (a plain sync caller) must still capture directly (not regressed by the fix).
+    sb, *_ = make_offline_sandbox(tmp_path)
+    sb.capture_deps = {**sb.capture_deps, "segmenter": _AsyncRunSegmenter(FakeSegmenter())}
+    sb.create("test_sim_inline")
+    out = sb.show("test_sim_inline", [_img("s1", ["denim jacket"])])
+    assert out["captured"] == 1 and out["summary"]["inserted"] == 1

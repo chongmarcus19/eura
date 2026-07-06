@@ -45,6 +45,8 @@ Every external is an INJECTED seam, so the whole sandbox runs OFFLINE with the s
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -199,7 +201,7 @@ class Sandbox:
         graded episode reports)."""
         user_uuid = self._uuid(slug)
         capture = CaptureSession(user_id=user_uuid, max_items=self.max_items, **self.capture_deps)
-        records = capture.ingest_all(images)
+        records = self._run_capture(capture, images)
         self._mark_dirty(slug)
         return {
             "slug": slug,
@@ -207,6 +209,22 @@ class Sandbox:
             "summary": capture_summary(records),
             "records": [_capture_view(r) for r in records],
         }
+
+    @staticmethod
+    def _run_capture(capture: CaptureSession, images: list[Any]) -> list[Any]:
+        """Run the (blocking) capture. The real GPT-4V classify calls `asyncio.run()` INTERNALLY,
+        which raises `RuntimeError: asyncio.run() cannot be called from a running event loop` when
+        `show` is invoked from inside one — and it always is on the paths that matter (the CLI wraps
+        commands in `asyncio.run`, the MCP server runs on an event loop, and callers drive the
+        async verbs alongside it). So if a loop is running, run the capture in a worker THREAD (a
+        fresh thread has no loop, so the classify's `asyncio.run()` works); otherwise run inline.
+        `show` therefore stays a plain sync method, safe to call from any context."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return capture.ingest_all(images)  # no running loop — run inline
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+            return ex.submit(capture.ingest_all, images).result()
 
     def _mark_dirty(self, slug: str) -> None:
         """Flip the persisted feed's dirty flag without a Mart rebuild (avoids a redundant DB

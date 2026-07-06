@@ -4,8 +4,8 @@
 Eura is a voice-first, taste-first AI style coach for iOS. Users tap a button to
 talk to her, and she explicitly looks through the camera only when invited
 ("Eura, look at this" / "rate me"). She learns taste through conversation —
-there is no closet to populate, no inventory to manage. The codebase still uses
-"Mira" in many filenames.
+there is no closet for the user to populate or manage (Eura keeps an internal
+wardrobe model she never surfaces). The codebase still uses "Mira" in many filenames.
 
 The product's center of gravity is the **fashion knowledge layer** — stylist-level
 judgment about proportion, color, occasion, layering, and brand positioning. That
@@ -48,6 +48,7 @@ FastAPI Backend (port 8000)
     │                           corpus (knowledge_selector + knowledge_store, 277 entries),
     │                           brand_graph, and Tavily live-search enrichment (web_enrichment)
     ├── services/computer_vision/   Invocation-only camera scoring (gpt-4o-mini on explicit camera invoke)
+    │                           + fire-and-forget wardrobe extraction into the internal closet
     ├── methods/                Fashion AI logic (generation pipeline dormant — see "Dormant files")
     ├── services/storage/       PostgreSQL + pgvector (ThreadedConnectionPool)
     └── services/llm/           OpenAI / Gemini / Anthropic clients, task-routed via model_router
@@ -63,7 +64,7 @@ Hume EVI Voice
 
 Voice transport runs on Hume EVI. The previous LiveKit + Deepgram STT + OpenAI TTS + Silero VAD stack has been retired; the `livekit/` directory has been removed.
 
-Computer vision is **invocation-only** — there is no continuous CV pipeline, no FashionCLIP embedding loop, no passive capture. The camera turns on for a 2–3 second window when the user explicitly asks ("Eura, look at this" / "rate me"), one follow-up look is allowed, then it's off.
+Computer vision is **invocation-only** — there is no continuous CV pipeline and no passive capture. The camera turns on for a 2–3 second window when the user explicitly asks ("Eura, look at this" / "rate me"), one follow-up look is allowed, then it's off. On each invocation a **fire-and-forget background pipeline** segments the visible garments (SegFormer/u2net) and FashionCLIP-embeds each crop into the **internal closet** (see Key Product Decisions) — full frames are discarded, only per-garment crops persist, and this never blocks the voice path.
 
 ## Roadmap
 Current phase priorities. Where work is happening now:
@@ -78,13 +79,14 @@ Current phase priorities. Where work is happening now:
 ## Key Product Decisions
 Resolved decisions that should shape suggestions and design:
 
-- **Taste-first, not closet-first.** No structured closet of any kind. No uploads, no inventory grid, no per-item catalog records. Wardrobe learning is conversational; Mart purchases are history, not inventory.
+- **Taste-first, not closet-first.** No *user-facing* closet — no uploads, no inventory grid, no wardrobe UI the user ever sees or manages. Internally Eura keeps a two-track wardrobe model: **seen items** (camera reads → segmented crops + FashionCLIP embeddings in `closet_items`) and **heard items** (conversation → lightweight text records, separate from `known_facts`). Mart purchases are bought-source closet items at highest confidence.
+- **Internal closet: design ratified (2026-07-02), build pending.** Seen-items schema settled (`closet_items`: description, role, category, source seen/bought, confidence with decay, color[], brand, status active/no_longer_owned, S3 crop, FashionCLIP `VECTOR 1536`). Heard-items persistence layer still **TBD (Marcus)** — separate table vs. new `memory_type`. Looks integration deferred ("look minus closet = shopping list", but separable). Users never see it.
 - **Fashion knowledge layer is the product's center of gravity.** Structured as conditional decision trees with exceptions (not prose). Highest build priority.
 - **Explicit camera invocation (Meta Ray-Ban model)**, not continuous capture. Camera off by default; clear UI signal when active.
 - **Button-activated voice**, not wake word. No "Hey Eura," no always-on mic.
 - **A2 positioning:** relationship at the door, discovery inside.
 - **Men-first launch** (under validation via interviews).
-- **Conversational wardrobe learning replaces all closet ingestion.**
+- **Wardrobe learning is silent and internal, two-track** — seen (camera, structured + visual) and heard (conversation, text-only). No user-facing ingestion or management surface.
 - **Visual artifacts are fire-and-forget** — never block voice on card rendering.
 
 ## Development Commands
@@ -159,12 +161,15 @@ GitHub Actions workflow at `.github/workflows/ci.yml`. Runs on push/PR to `main`
 
 ### Product principles
 - **Fashion knowledge is the product** — Eura's coaching must be visibly better than ChatGPT from session one. The difference is conditionals, opinions, and taste-relative application, not generic advice.
-- **No closet, no friction** — Eura learns wardrobe through conversation and patterns, not inventory. Every closet app in the space is failing because users won't populate the closet. Items live as facts in `known_facts` ("user mentioned navy blazer"); Mart purchases are logged as history, not catalog entries.
+- **Internal knowledge, no friction** — Eura builds wardrobe knowledge silently from camera reads and conversation; users never see, manage, or upload to an inventory. Every closet app in the space is failing because users won't populate the closet — Eura's closet is infrastructure, not a product surface. `known_facts` holds **identity facts only** (proportions, occupation, life context, style prefs); wardrobe items live in the internal closet, not `known_facts`.
 - **Eura only looks when invited** — explicit camera invocation (Meta Ray-Ban model), never passive capture. Privacy is a competitive advantage.
 - **Demonstrate taste, don't claim it** — daily outputs must pass the "would a real stylist say this?" test.
-- **Phrasing discipline by evidence level** (two-tier — there are no closet-confirmed items):
-  - Conversational mention → hedged ("you said you have a navy blazer…")
-  - Mart-purchased / unknown owned → higher confidence vs. suggested ("your navy blazer" vs. "try a navy blazer")
+- **Phrasing discipline by confidence tier** (four tiers, driven by the internal closet):
+  - Seen clearly (0.85+) → natural reference ("that navy blazer you showed me")
+  - Bought (0.95) → full confidence ("the Taylor Stitch blazer")
+  - Heard, recent (0.6–0.8) → hedged ("I think you have a navy blazer…")
+  - Heard, stale / low-clarity (0.3–0.5) → not proactively referenced, but available for matching
+  - `no_longer_owned` → never referenced; unknown → suggested ("try a navy blazer")
 - **Visual artifacts are fire-and-forget** — never block the voice path on card rendering or Mart fetches.
 
 ### Engineering principles

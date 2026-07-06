@@ -110,3 +110,52 @@ def test_mode_b_engine_routing_by_hint(tmp_path):
     source_web_item("white tee", "nonworn", search_fn=search_fn, fetch_fn=lambda u: _PNG, cache=None)
     assert engines[0][0] == "google_images" and "man wearing" in engines[0][1]  # worn -> on-body query
     assert engines[1][0] == "google_shopping"  # nonworn -> product thumbnail
+
+
+# --------------------------------------------------------------------------- #
+# default_search_fn live wiring (regression: stale import + unwired google_images)
+# --------------------------------------------------------------------------- #
+class _FakeSvcShoppingOnly:
+    """A SearchService stand-in with search_products but NO search_images (the current state)."""
+
+    def __init__(self, *a, **k):
+        pass
+
+    def search_products(self, query, max_results=8, **k):
+        return [{"title": f"{query} product", "image_url": "https://serpapi/x.jpg", "brand": "b"}][:max_results]
+
+
+class _FakeSvcWithImages(_FakeSvcShoppingOnly):
+    def search_images(self, query, max_results=8, **k):
+        return ["https://img/1.jpg", {"image_url": "https://img/2.jpg"}][:max_results]
+
+
+def test_default_search_fn_imports_real_module_and_maps_shopping(monkeypatch):
+    # regression: the import was `services.search.search_service` (nonexistent) -> ModuleNotFoundError.
+    import services.mart.search_service as ss
+    from services.sim.harness.sourcer import default_search_fn
+
+    monkeypatch.setattr(ss, "SearchService", _FakeSvcShoppingOnly)
+    fn = default_search_fn()  # must not raise ImportError
+    out = fn("denim jacket", engine="google_shopping", max_results=3)
+    assert out and out[0]["image_url"] == "https://serpapi/x.jpg"
+
+
+def test_default_search_fn_google_images_degrades_cleanly_when_unwired(monkeypatch):
+    # regression: unwired google_images called a missing method -> AttributeError; now a clean miss.
+    import services.mart.search_service as ss
+    from services.sim.harness.sourcer import default_search_fn
+
+    monkeypatch.setattr(ss, "SearchService", _FakeSvcShoppingOnly)
+    fn = default_search_fn()
+    assert fn("man wearing tee", engine="google_images", max_results=3) == []  # [] not a crash
+
+
+def test_default_search_fn_uses_search_images_when_present(monkeypatch):
+    import services.mart.search_service as ss
+    from services.sim.harness.sourcer import default_search_fn
+
+    monkeypatch.setattr(ss, "SearchService", _FakeSvcWithImages)
+    fn = default_search_fn()
+    out = fn("man wearing tee", engine="google_images", max_results=2)
+    assert [o["image_url"] for o in out] == ["https://img/1.jpg", "https://img/2.jpg"]

@@ -330,7 +330,7 @@ def default_search_fn() -> SearchFn:
     """Live search: wrap the mart SearchService. google_shopping uses the proven product path;
     google_images is the on-body engine (same params-dict pattern reverse_search.py uses). Built
     lazily (needs SERPAPI_KEY) so offline imports don't touch it."""
-    from services.search.search_service import SearchService
+    from services.mart.search_service import SearchService  # the SerpAPI product-search service
 
     svc = SearchService()
 
@@ -338,10 +338,14 @@ def default_search_fn() -> SearchFn:
         if engine == "google_shopping":
             products = svc.search_products(query, max_results=max_results) or []
             return [p if isinstance(p, dict) else vars(p) for p in products]
-        # google_images: on-body photos. search_images is the ~40-line SearchService method the
-        # live wiring adds (params={"engine":"google_images","q":query}); until then this raises,
-        # which the sourcer treats as a miss.
-        images = svc.search_images(query, max_results=max_results) or []
+        # google_images: on-body photos. `search_images` is the ~40-line SearchService method the
+        # live wiring will add (params={"engine":"google_images","q":query}). Until it exists, this
+        # degrades to an empty result — a clean sourcer MISS — instead of an AttributeError.
+        search_images = getattr(svc, "search_images", None)
+        if search_images is None:
+            logger.debug("sourcer: google_images engine not wired on SearchService yet — miss")
+            return []
+        images = search_images(query, max_results=max_results) or []
         return [{"image_url": u} if isinstance(u, str) else u for u in images]
 
     return _search
