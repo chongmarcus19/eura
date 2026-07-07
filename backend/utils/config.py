@@ -253,10 +253,14 @@ EURA_SHOP_ASYNC = os.getenv("EURA_SHOP_ASYNC", "on").strip().lower() in (
 # canned bridge. A warm SerpAPI query returns sub-100ms, so most first-shop turns narrate
 # products in the SAME turn (fixing the ~80-90% bridge rate — and the prod CLM gap, since
 # the narration lands in result["response"], which api/routes/hume.py already speaks).
-# A cold query (>4s) still bridges and narrates on the next turn via _narrate_pending_shop
+# A cold query (>8s) still bridges and narrates on the next turn via _narrate_pending_shop
 # — the peek is non-consuming, so the background result survives. 0 disables the peek =>
 # exact current async bridge behavior (instant rollback). Call-time read (monkeypatchable).
-EURA_SHOP_INFLIGHT_AWAIT_SEC = float(os.getenv("EURA_SHOP_INFLIGHT_AWAIT_SEC", "4.0"))
+# Default 8.0 (board R3 P2 follow-up): cold SerpAPI queries land at ~4.5-7s, so a 4s window
+# caught almost none; 8s captures the majority of cold queries while staying under the voice
+# budget ceiling. Stopgap until affiliate-feed ingestion (Intent A) removes SerpAPI from the
+# critical path for vouched-brand queries.
+EURA_SHOP_INFLIGHT_AWAIT_SEC = float(os.getenv("EURA_SHOP_INFLIGHT_AWAIT_SEC", "8.0"))
 
 # EURA_SHOP_TASTE_REORDER (board P7): apply the mart feed's taste reorder to the
 # conversational shop path too. Without it, taste only ranks which brands enter the
