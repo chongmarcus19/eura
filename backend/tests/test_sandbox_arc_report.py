@@ -475,3 +475,72 @@ def test_has_existing_feed_broadened():
     assert s._has_existing_feed(_FakeSb({"ledger": {"turn": 2}}), "test_sim_z") is True
     assert s._has_existing_feed(_FakeSb({"ledger": {"drops_shown": [[["a", "b"]]]}}), "test_sim_z") is True
     assert s._has_existing_feed(_FakeSb({"ledger": {"history": [{"kind": "positive"}]}}), "test_sim_z") is True
+
+
+# --------------------------------------------------------------------------- #
+# local browser open (auto_open flag + sandbox_open_report tool)              #
+# --------------------------------------------------------------------------- #
+def test_open_local_uses_file_uri(tmp_path, monkeypatch):
+    from sandbox_mcp import server as s
+
+    calls = []
+    monkeypatch.setattr("webbrowser.open", lambda u: calls.append(u) or True)
+    f = tmp_path / "arc_test.html"
+    f.write_text("<html></html>", encoding="utf-8")
+    assert s._open_local(str(f)) is True
+    assert calls and calls[0].startswith("file://") and calls[0].endswith("arc_test.html")
+    # a missing path -> False, never raises
+    assert s._open_local(str(tmp_path / "nope.html")) is False
+
+
+def test_latest_arc_report_scoped(tmp_path, monkeypatch):
+    from sandbox_mcp import server as s
+
+    monkeypatch.setattr("services.sim.harness.arc_report.DEFAULT_REPORT_DIR", tmp_path)
+    (tmp_path / "arc_test_sim_a_20260101-000000.html").write_text("x", encoding="utf-8")
+    (tmp_path / "arc_test_sim_a_20260102-000000.html").write_text("x", encoding="utf-8")
+    (tmp_path / "arc_test_sim_b_20260103-000000.html").write_text("x", encoding="utf-8")
+    # scoped to a user -> that user's NEWEST (name sort == time sort)
+    assert s._latest_arc_report("test_sim_a").endswith("20260102-000000.html")
+    # unscoped -> newest overall
+    assert s._latest_arc_report().endswith("20260103-000000.html")
+    # none for a user -> ''
+    assert s._latest_arc_report("test_sim_zzz") == ""
+
+
+def test_sandbox_open_report_tool(tmp_path, monkeypatch, mcp_sandbox):
+    s, _sb = mcp_sandbox
+    calls = []
+    monkeypatch.setattr("webbrowser.open", lambda u: calls.append(u) or True)
+    f = tmp_path / "arc_manual.html"
+    f.write_text("<html></html>", encoding="utf-8")
+    out = s.sandbox_open_report(path=str(f))
+    assert out["opened"] is True and out["path"] == str(f) and calls
+    # nothing to open -> a graceful note, not a crash
+    monkeypatch.setattr("services.sim.harness.arc_report.DEFAULT_REPORT_DIR", tmp_path / "empty")
+    assert s.sandbox_open_report(user_id="test_sim_none")["opened"] is False
+
+
+def test_arc_report_auto_open_wiring(monkeypatch, mcp_sandbox):
+    """auto_open=True pops the report in the browser when the async build finishes (via the job's
+    on_success hook) — the one-shot report-then-see-it flow."""
+    s, sb = mcp_sandbox
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda u: opened.append(u) or True)
+
+    async def _seed():
+        sb.create("test_sim_open")
+        await sb.feed("test_sim_open")
+
+    asyncio.run(_seed())
+    kicked = s.sandbox_arc_report("test_sim_open", auto_open=True)
+    job_id = kicked["job_id"]
+    for _ in range(100):
+        status = s.sandbox_arc_report_status("test_sim_open", job_id)
+        if status["status"] != "building":
+            break
+        time.sleep(0.05)
+    assert status["status"] == "complete"
+    # the browser was popped with the written report path (auto_open wired through on_success)
+    basename = Path(status["path"]).name
+    assert opened and opened[0].startswith("file://") and basename in opened[0]

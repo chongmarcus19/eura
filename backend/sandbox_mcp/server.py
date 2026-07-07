@@ -12,8 +12,9 @@ Tools:
   sandbox_feed      rebuild the profile from the DB + fire a drop -> feed + delta
   sandbox_react     gesture / typed feedback -> writes the toward/away ledger (no regen)
   sandbox_delta     the last drop's feed diff
-  sandbox_arc_report  assemble the full evolution arc -> self-contained HTML + digest (async)
+  sandbox_arc_report  assemble the full evolution arc -> self-contained HTML + digest (async; auto_open)
   sandbox_arc_gallery one drop's full feed as a downscaled image board
+  sandbox_open_report open an arc report (latest or a given path) in the local default browser
   sandbox_snapshot  a legible read of the persisted state
   sandbox_reset     tear the user down (DB + local store, in lockstep)
   sandbox_list      every persisted sandbox user
@@ -299,8 +300,43 @@ def sandbox_view_status(user_id: str, job_id: str) -> dict:
     return {"status": job.get("status"), "job_id": job_id}
 
 
+def _open_local(path: str) -> bool:
+    """Open a file in the founder's DEFAULT BROWSER. This MCP runs locally on the founder's machine,
+    so this pops the report window on THEIR desktop straight from a CD tool call — no Chrome
+    extension / browser-automation MCP needed. A `file://` URI makes the browser (not a text editor)
+    render the HTML; falls back to the OS default handler on Windows. Best-effort: a headless/remote
+    host where no browser can launch returns False rather than raising (the `path` is still returned)."""
+    try:
+        p = Path(path)
+        if not p.exists():
+            return False
+        import webbrowser
+
+        if webbrowser.open(p.resolve().as_uri()):
+            return True
+        if os.name == "nt":  # webbrowser can no-op on some Windows setups — use the shell association
+            os.startfile(str(p))
+            return True
+        return False
+    except Exception:
+        return False
+
+
+def _latest_arc_report(user_id: str = "") -> str:
+    """The newest arc report on disk (arc filenames are timestamp-suffixed, so name sort == time
+    sort). Scoped to `user_id` when given, else the newest across all users. '' if none exist yet."""
+    from services.sim.harness.arc_report import DEFAULT_REPORT_DIR
+
+    d = Path(DEFAULT_REPORT_DIR)
+    if not d.exists():
+        return ""
+    pattern = f"arc_{user_id}_*.html" if user_id else "arc_*.html"
+    files = sorted(d.glob(pattern), key=lambda p: p.name)
+    return str(files[-1]) if files else ""
+
+
 @mcp.tool()
-def sandbox_arc_report(user_id: str) -> dict:
+def sandbox_arc_report(user_id: str, auto_open: bool = False) -> dict:
     """Assemble the user's FULL evolution arc into a self-contained HTML report + a compact text
     digest — makes an arc REVIEWABLE after the chat closes (CD #305/#307). Five sections: seed /
     per-SESSION blocks (interactions + the drop, with static-look visibility) / convergence / flags /
@@ -310,11 +346,39 @@ def sandbox_arc_report(user_id: str) -> dict:
     Bakes product images into the HTML (fetches over the network), which can approach the MCP ceiling,
     so it KICKS OFF in the background and returns `{status:'building', job_id}`; poll
     `sandbox_arc_report_status(user_id, job_id)`. On complete you get `{path, digest, sessions}` —
-    open `path` in a browser for the rich visual; the `digest` is the cheap inline read."""
+    open `path` in a browser for the rich visual; the `digest` is the cheap inline read.
+
+    `auto_open=True`: when the build finishes, POP the report in the founder's default browser
+    automatically (this MCP runs locally, so no browser extension is needed) — the one-shot
+    react -> regen -> report -> see-it flow. The status still returns the `path` either way."""
     try:
         sb = _sandbox()
-        job_id = _jobs.kickoff(f"arc:{user_id}", lambda: sb.arc_report(user_id, bake_images=True, write=True))
+        on_success = None
+        if auto_open:
+
+            def on_success(result: Any) -> None:
+                if isinstance(result, dict) and result.get("path"):
+                    _open_local(result["path"])
+
+        job_id = _jobs.kickoff(
+            f"arc:{user_id}", lambda: sb.arc_report(user_id, bake_images=True, write=True), on_success=on_success
+        )
         return {"slug": user_id, "status": "building", "job_id": job_id, "poll": "sandbox_arc_report_status"}
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+def sandbox_open_report(user_id: str = "", path: str = "") -> dict:
+    """Open an arc report in the founder's default browser (this MCP runs locally on their machine).
+    Pass an explicit `path`, or a `user_id` to open that user's NEWEST report in evals/sandbox/ (or
+    omit both for the newest report overall). Use this to re-open a past report, or after a plain
+    `sandbox_arc_report` when you didn't pass `auto_open`. Returns `{opened, path}`."""
+    try:
+        target = path or _latest_arc_report(user_id)
+        if not target:
+            return {"opened": False, "note": "no report found — run sandbox_arc_report first"}
+        return {"opened": _open_local(target), "path": target}
     except Exception as e:
         return _err(e)
 
