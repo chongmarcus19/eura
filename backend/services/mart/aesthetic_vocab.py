@@ -31,15 +31,15 @@ import re
 from services.mart.garment_vocab import COLOR_MODIFIERS, first_garment_noun
 
 # Schema per entry:
-#   aliases       – surface forms to detect in the utterance (canonical key is implicitly included).
-#   product_terms – ordered list; the query builder uses ONLY product_terms[0] as the general term.
+#   aliases       - surface forms to detect in the utterance (canonical key is implicitly included).
+#   product_terms - ordered list; the query builder uses ONLY product_terms[0] as the general term.
 #                   The rest are authoring alternates, NEVER concatenated into the query (stacking
 #                   over-constrains SerpAPI and returns near-zero results — board review #2).
-#   by_garment    – garment-noun (singular base, matching first_garment_noun) → a COMPLETE replacement
+#   by_garment    - garment-noun (singular base, matching first_garment_noun) to a COMPLETE replacement
 #                   phrase that already includes the garment ("technical shell jacket"). Preferred over
 #                   the general term when the query's garment noun has an entry, so garment-specific
-#                   vocab wins ("gorpcore sneakers" → "trail running shoe", not "technical shell sneaker").
-#   taste_tags    – brand-graph taste_direction tags (controlled vocab) for brand steering.
+#                   vocab wins ("gorpcore sneakers" -> "trail running shoe", not "technical shell sneaker").
+#   taste_tags    - brand-graph taste_direction tags (controlled vocab) for brand steering.
 AESTHETIC_VOCAB: dict[str, dict] = {
     "gorpcore": {
         "aliases": ("gorpcore", "gorp core", "gorp-core"),

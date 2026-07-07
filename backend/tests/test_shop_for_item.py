@@ -452,6 +452,59 @@ async def test_sync_path_threads_profile_gender(monkeypatch):
     assert captured["gender"] == "women"
 
 
+async def test_handler_normalizes_male_gender_to_men(monkeypatch):
+    """Board P0: a profile clothing_gender="male" must thread the engine's canonical "men" into
+    recommend_products (so the mens SerpAPI prefix survives). The sibling test above uses "women"
+    — already canonical — so it structurally could not catch the male/men convention regression."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["gender"] = kw.get("gender")
+        return [{"title": "T", "brand": "B", "price": "$90", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+
+    async def _tier1():
+        return None
+
+    me._ensure_tier1_loaded = _tier1
+    me._tier1_memory = {"known_facts": {"clothing_gender": "male"}}
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "sweater"}, "find me a sweater", {})
+    assert captured["gender"] == "men"
+
+
+async def test_handler_aesthetic_rewrite_reaches_query(monkeypatch):
+    """Board R4 P3: apply_aesthetic_vocab must be WIRED into the handler — "gorpcore jacket"
+    reaches recommend_products as technical/shell vocabulary, never the workwear paraphrase."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["query"] = query
+        return [{"title": "T", "brand": "B", "price": "$90", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    await ChatHandlersMixin._handle_shop_for_item(
+        _fake_self(), {"item": "gorpcore jacket"}, "find me a gorpcore jacket", {}
+    )
+    assert "technical" in captured["query"] and "shell" in captured["query"]
+    assert "rugged utility" not in captured["query"]
+
+
+async def test_handler_nounless_query_deflects_without_searching(monkeypatch):
+    """Board R4 P1: a non-empty but NOUN-LESS query (VAD-truncated "…Can you find me") must
+    deflect and never reach SerpAPI — the exact observed leak. Distinct from the empty-query
+    case, which already deflects via the falsy check."""
+
+    async def reco(query, **kw):
+        raise AssertionError("search should not run on a noun-less query")
+
+    _patch_common(monkeypatch, reco)
+    out = await ChatHandlersMixin._handle_shop_for_item(_fake_self(), {}, "I need a whole outfit. Can you find me", {})
+    assert out["data"] is None
+    assert "hunting for" in out["response"].lower()
+
+
 async def test_handler_empty_query_asks(monkeypatch):
     async def reco(query, **kw):
         raise AssertionError("search should not run on an empty query")
