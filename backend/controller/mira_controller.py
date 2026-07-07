@@ -1460,6 +1460,7 @@ class MiraController(
         dislikes: list[str] | None = None,
         narrate_count: int | None = None,
         over_cap: bool = False,
+        gender: str | None = "men",
     ) -> None:
         """Fire a background product search and store it on self._pending_shop so a later
         turn can narrate the results without the voice turn blocking on SerpAPI. Latest
@@ -1470,7 +1471,12 @@ class MiraController(
 
         `narrate_count`/`over_cap` (board commerce P4): the requested narration count parsed
         from the original shop utterance. Stashed on the pending slot so the LATER narration
-        turn honors a count stated now. None/False => the default 2-3 narration."""
+        turn honors a count stated now. None/False => the default 2-3 narration.
+
+        `gender` (board R3 P1): the effective account gender for the search — the shop handler
+        threads the profile's clothing_gender here (men-first fallback). Additive; defaults to
+        "men" so existing callers/tests are unchanged. resolve_query_gender still applies any
+        cross-gender utterance override downstream."""
         from services.mart.recommend import recommend_products
         from utils.config import EURA_SHOP_SEARCH_TIMEOUT
 
@@ -1497,7 +1503,7 @@ class MiraController(
                 recommend_products(
                     query,
                     taste_identity=taste_identity,
-                    gender="men",
+                    gender=gender,
                     budget_max=budget_max,
                     dislikes=dislikes,
                     top_n=5,
@@ -1555,6 +1561,38 @@ class MiraController(
             logger.warning("shop_async: await_pending_shop failed/timed out: %r", e)
             return []
 
+    async def peek_pending_shop(self, timeout: float) -> list | None:
+        """Board R3 P0 (same-turn delivery): bounded peek at the in-flight background shop
+        search WITHOUT consuming or cancelling it. Returns the products if the search finished
+        within `timeout`, else None (still in-flight / errored / no pending slot).
+
+        Deliberately uses asyncio.wait (not asyncio.wait_for): wait_for CANCELS the task on
+        timeout, which would kill the background fallback that _narrate_pending_shop narrates
+        on a later turn. asyncio.wait leaves the task running. It also does NOT clear
+        self._pending_shop — the caller consumes the slot (via _drop_pending_shop) only AFTER
+        narration returns, so a narration failure leaves the completed result intact for the
+        next-turn fallback."""
+        pending = self._pending_shop
+        if not pending or timeout <= 0:
+            return None
+        task = pending.get("task")
+        if task is None:
+            return None
+        done, _ = await asyncio.wait({task}, timeout=timeout)  # non-cancelling
+        if task in done and not pending.get("error"):
+            products = pending.get("products") or []
+            logger.info(
+                "shop_async: peek_pending_shop hit inflight_ms=%d -> %d products",
+                round((time.monotonic() - pending.get("fired_at", 0.0)) * 1000),
+                len(products),
+            )
+            return products  # non-consuming read; caller clears the slot post-narration
+        logger.info(
+            "shop_async: peek_pending_shop miss (still in-flight after %.1fs) — bridging",
+            timeout,
+        )
+        return None
+
     async def resolve_pending_shop_for_harness(self, user_input: str, timeout: float = 20.0) -> dict:
         """Harness immediate-mode (board #20/#23): await the background search AND narrate
         the products, so the harness `response` is the product narration (not the canned
@@ -1574,7 +1612,17 @@ class MiraController(
         narrated = await self._narrate_shop_products(
             query, budget_max, products, user_input, count=narrate_count, over_cap=over_cap
         )
-        return {"products": products, "response": narrated.get("response")}
+        # Board R3 P1 issue #1/#2: process_user_request already recorded THIS turn with the
+        # canned bridge (add_to_history ran before resolve). Since the narration is what
+        # actually shipped, rewrite the last history entry so the coaching model on later
+        # turns sees the products it narrated — not a bridge it "said" but then superseded.
+        # Without this the follow-up turn ("what did you find?") reads the bridge in history,
+        # believes nothing was delivered, and refills from training-data brands.
+        resp = narrated.get("response")
+        history = getattr(self.state, "conversation_history", None)
+        if resp and history and history[-1].get("user") == user_input:
+            history[-1]["mira"] = resp
+        return {"products": products, "response": resp}
 
     def _drop_pending_shop(self) -> None:
         """Cancel an in-flight background shop search (reset / eviction / session end).
