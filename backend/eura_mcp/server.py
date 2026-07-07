@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import sys
 import threading
 import time
@@ -108,7 +109,13 @@ def _prewarm() -> None:
         pass
 
 
-threading.Thread(target=_prewarm, name="eura-mcp-prewarm", daemon=True).start()
+# Prewarm loads the torch/CV stack (~27s import) so this server's own first send_message is fast.
+# It's harmless HERE (runs at idle startup before Desktop calls a tool), but another process that
+# IMPORTS this module (the sandbox MCP reuses set_profile/send_message in-process) would have this
+# 27s GIL-heavy load fire on ITS first tool call and starve ITS event loop. So the importer can
+# opt out via EURA_MCP_NO_PREWARM=1 and warm the stack on its own terms.
+if os.getenv("EURA_MCP_NO_PREWARM") != "1":
+    threading.Thread(target=_prewarm, name="eura-mcp-prewarm", daemon=True).start()
 
 
 @mcp.tool()

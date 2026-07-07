@@ -29,12 +29,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import sys
 import threading
 from pathlib import Path
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+
+# We reuse eura_mcp's set_profile/send_message IN-PROCESS (via build_live_sandbox). Importing
+# eura_mcp.server otherwise spawns its prewarm thread — a ~27s GIL-heavy torch import that would
+# fire on our FIRST tool call and starve this single-process asyncio server's event loop (so even
+# sandbox_list times out). Opt out: our coach path warms the coaching stack lazily off the loop.
+os.environ.setdefault("EURA_MCP_NO_PREWARM", "1")
 
 _BACKEND = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_BACKEND))

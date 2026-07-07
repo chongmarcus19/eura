@@ -218,3 +218,14 @@ def test_server_does_not_background_prewarm_and_show_is_async():
     assert not hasattr(s, "_prewarm")
     assert not any("prewarm" in (t.name or "") for t in threading.enumerate())
     assert inspect.iscoroutinefunction(s.sandbox_show)
+
+
+def test_sandbox_server_gates_eura_mcp_prewarm():
+    # The sandbox reuses eura_mcp in-process (build_live_sandbox imports eura_mcp.server). That
+    # import would otherwise spawn eura_mcp's prewarm thread — a ~27s GIL-heavy torch import that
+    # fires on the FIRST sandbox tool call and starves this single-process server's event loop, so
+    # even sandbox_list times out. sandbox_mcp.server sets EURA_MCP_NO_PREWARM=1 at import (before
+    # eura_mcp is ever imported), which eura_mcp honors. Regression guard for that contract.
+    import os
+
+    assert os.environ.get("EURA_MCP_NO_PREWARM") == "1"  # set by `import sandbox_mcp.server` (module `s`)
