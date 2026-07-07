@@ -119,6 +119,15 @@ def test_resolve_brand_matches_walmart_substore_suffix():
     assert rc._resolve_brand(p) == "Wrangler"
 
 
+def test_resolve_brand_gender_led_generic_title_falls_back_to_retailer():
+    # Mass-retailer white-label titles lead with the gender marker and have NO brand before it.
+    # Extracting the leading descriptor would surface "Men" / "Womens Quilted" as the brand
+    # (worse than the retailer). Board criterion C: keep the source, no worse than today.
+    assert rc._resolve_brand(FakeProduct(title="Men's Slim Fit Dress Shirt", source="Target")) == "Target"
+    assert rc._resolve_brand(FakeProduct(title="Mens Cargo Pants", source="Kohls")) == "Kohls"
+    assert rc._resolve_brand(FakeProduct(title="Womens Quilted Puffer Jacket", source="Walmart")) == "Walmart"
+
+
 def test_resolve_brand_non_listed_retailer_still_falls_back_to_source():
     # Huckberry is NOT on the board list -> retailer path never fires, source is preserved
     # (guards the pre-existing graph-miss fallback contract).
@@ -126,11 +135,32 @@ def test_resolve_brand_non_listed_retailer_still_falls_back_to_source():
     assert rc._resolve_brand(p) == "Huckberry"
 
 
+def test_p8_bare_domain_path_keeps_garment_gate():
+    # Regression pin for "P8 FIX 3 bare-domain path unchanged": a bare domain (NOT a known
+    # retailer display-name) still routes through the conservative _brand_from_title, whose
+    # garment-noun gate rejects an accessory title -> falls back to the domain. The retailer
+    # path is the ONLY one that drops that gate — so the same title under a known-retailer
+    # source resolves to the brand. The pair proves the two paths stayed distinct.
+    assert rc._resolve_brand(FakeProduct(title="Longchamp Le Pliage", source="nordstrom.com")) == "nordstrom.com"
+    assert rc._resolve_brand(FakeProduct(title="Longchamp Le Pliage", source="Nordstrom")) == "Longchamp"
+
+
+def test_resolve_brand_dotted_retailer_uses_retailer_extractor():
+    # "amazon.com" / "6pm.com" are on the board list AND domain-shaped. The retailer check runs
+    # FIRST, so they use the (gate-free) retailer extractor and recover a real brand from a
+    # no-garment title, instead of the conservative domain path returning the domain.
+    assert rc._resolve_brand(FakeProduct(title="Anker Powerline Cable", source="amazon.com")) == "Anker"
+    assert rc._resolve_brand(FakeProduct(title="Skechers Go Walk Shoe", source="6pm.com")) == "Skechers"
+
+
 def test_is_known_retailer_is_not_substring_matched():
     # "Reiss" (a real brand as source) must not match the "rei" retailer entry.
     assert not rc._is_known_retailer("Reiss")
     assert rc._is_known_retailer("REI")
     assert rc._is_known_retailer("Walmart - Digital Aboard")
+    # empty / whitespace-only source -> not a retailer (diff-introduced early return).
+    assert not rc._is_known_retailer("")
+    assert not rc._is_known_retailer("   ")
 
 
 # --- Part B: dedup -------------------------------------------------------------------

@@ -213,7 +213,15 @@ def _brand_from_retailer_title(title: str) -> str:
     """
     parts = _GENDER_MARKER.split(title, 1)
     has_gender = len(parts) > 1
-    head = parts[0].strip() or title
+    head = parts[0].strip()
+    # A gender marker at the START of the title means no brand precedes it — mass-retailer
+    # white-label titles like "Men's Slim Fit Dress Shirt" or "Womens Quilted Puffer Jacket".
+    # Extracting the leading descriptor here would surface "Men" / "Womens Quilted" as the
+    # brand, WORSE than the retailer name, so bail and let the caller keep the source (board
+    # criterion C: no worse than today).
+    if has_gender and not head:
+        return ""
+    head = head or title
     m = _PROPER_SPAN.match(head)
     if not m:
         return ""
