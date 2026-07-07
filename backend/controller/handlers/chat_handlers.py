@@ -14,12 +14,15 @@ from controller.response_formatter import (
     format_general_chat_response,
 )
 from methods.retrieval import get_closet_items
+from services.mart.aesthetic_vocab import apply_aesthetic_vocab
 from services.mart.garment_vocab import (
     COLOR_MODIFIERS,
     COLOR_WORDS,
     GARMENT_NOUNS,
+    MATERIAL_MODIFIERS,
     first_garment_noun,
     has_garment_noun,
+    normalize_gender,
     reinject_modifiers,
     split_shop_requests,
 )
@@ -357,6 +360,14 @@ def _maybe_adjust_prior_query(utterance: str, prior: str | None) -> str | None:
     if color:
         kept = [w for w in prior.split() if w.lower() not in COLOR_MODIFIERS]
         return _cap_query_words(" ".join([color, *kept]))
+
+    # Material (board R4 P2): swap the requested fabric into prior (drop any existing material
+    # modifier first), so last_shop_query="bomber jacket" + "do they have that in leather?" ->
+    # "leather bomber jacket". Mirrors the color branch; a named garment already bailed above.
+    material = next((t for t in tokens if t in MATERIAL_MODIFIERS), "")
+    if material:
+        kept = [w for w in prior.split() if w.lower() not in MATERIAL_MODIFIERS]
+        return _cap_query_words(" ".join([material, *kept]))
 
     # Vibe: append the descriptor (skip if prior already carries it — no duplicate churn).
     vibe = _ADJ_VIBE_RE.search(text)
@@ -1522,11 +1533,21 @@ Hard-to-pair items: {orphan_desc}.
                 # dropped, then re-cap (the helper can't import the controller-side cap).
                 base = _clean_shop_query(raw_query or user_input)
                 query = _cap_query_words(reinject_modifiers(base, user_input))
-        if not query:
+        # Board R4 P1: deflect a NOUN-LESS query, not just an empty one. A VAD-truncated or
+        # vague ask ("I need a whole outfit. Can you find me…") leaves _clean_shop_query with
+        # non-empty but noun-less text ("whole outfit. can you find me") that would otherwise
+        # reach SerpAPI as a raw "mens ..." query. No nameable piece -> ask, don't search.
+        if not query or not has_garment_noun(query):
             return {
                 "response": "What are you hunting for? Name the piece and I'll pull some options.",
                 "data": None,
             }
+
+        # Board R4 P3 — translate an aesthetic ("gorpcore") into concrete product vocabulary
+        # ("technical shell jacket") before the search fires. The aesthetic word survives only in
+        # the raw utterance (the classifier collapses it out of `item`), so read user_input here.
+        # No-op when no aesthetic is named, so ordinary requests are unchanged.
+        query = apply_aesthetic_vocab(query, user_input)
 
         # Budget ceiling (board #25 Fix A / board #4 Fix B / board #8): upstream
         # (process_user_request) parses EVERY turn and persists any stated budget to
@@ -1568,7 +1589,10 @@ Hard-to-pair items: {orphan_desc}.
         try:
             await self._ensure_tier1_loaded()
             kf = (getattr(self, "_tier1_memory", None) or {}).get("known_facts") or {}
-            gender = kf.get("clothing_gender") or "men"
+            # Canonicalize to the engine's "men"/"women" convention (board P0 regression): a profile
+            # value like "male" would otherwise be dropped downstream and blank the mens/womens
+            # SerpAPI prefix. normalize_gender("male") -> "men"; unknown/unset -> "" -> men-first.
+            gender = normalize_gender(kf.get("clothing_gender")) or "men"
         except Exception as e:
             logger.warning(f"shop_for_item: gender load failed (non-critical, using men): {e}")
 
