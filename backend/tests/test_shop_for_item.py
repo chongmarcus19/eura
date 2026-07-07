@@ -574,6 +574,17 @@ def test_clear_temporary_state_resets_shop_budget():
     assert s.shop_budget_max is None
 
 
+def test_clear_temporary_state_resets_last_shop_query():
+    """board R3 P2: an expired session must not resolve an adjustment against a stale prior
+    query. clear_temporary_state() runs on expiry, so it must reset last_shop_query."""
+    from controller.session_state import SessionState
+
+    s = SessionState(user_id="u")
+    s.last_shop_query = "rugged utility jacket"
+    s.clear_temporary_state()
+    assert s.last_shop_query is None
+
+
 def test_clear_temporary_state_resets_shop_search_empty():
     """board commerce P2/P3: an expired session must not carry a stale empty-search flag
     into the next one. clear_temporary_state() runs on expiry, so it must reset it."""
