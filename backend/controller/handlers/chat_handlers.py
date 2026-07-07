@@ -1719,6 +1719,13 @@ Hard-to-pair items: {orphan_desc}.
         picks_summary = "\n".join(lines)
 
         coaching_ctx = await self._build_coaching_context(user_input)
+        # R4 Pass 3 (Problem 8): surface modality into the coaching context so the
+        # commerce_text_list_format section can gate on it. get_system_prompt takes
+        # modality as its own arg but does not thread it into build_coaching_prompt's
+        # context, and _build_coaching_context never sets it — so the section's
+        # `ctx.get("modality") == "text"` gate would never fire on the narration turn
+        # without this. Scoped to the narrator (the only path that renders products).
+        coaching_ctx["modality"] = self.modality
         system_msg = get_system_prompt(
             "general_chat",
             self.modality,
@@ -1798,6 +1805,11 @@ Hard-to-pair items: {orphan_desc}.
                 max_tokens=max_tokens,
                 temperature=0.7,
                 system_message=system_msg,
+                # R4 Pass 3 (Problem 9): honor the per-count budget computed above
+                # (180 / 320) instead of the 150 coaching ceiling — commerce
+                # narration enforces its own density via count_instruction. Without
+                # this, a 5-item request was clamped to 150 and clipped the 5th pick.
+                bypass_response_ceiling=True,
             )
             response_text = result.get("response", str(result)) if isinstance(result, dict) else str(result)
             response_text = response_text.strip().strip('"')

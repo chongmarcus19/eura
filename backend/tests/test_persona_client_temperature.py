@@ -219,6 +219,37 @@ async def test_persona_response_normal_finish_not_trimmed():
 
 
 @pytest.mark.asyncio
+async def test_bypass_response_ceiling_lets_commerce_budget_through():
+    """R4 Pass 3 (Problem 9) — commerce product narration sizes its own budget
+    per requested item count (320 for 5 picks) and enforces density in-prompt.
+    bypass_response_ceiling=True must let that 320 reach the LLM instead of the
+    150 coaching ceiling clipping the last pick. Default (no flag) still caps."""
+    from services.llm.persona_client import PersonaClient
+
+    pc = PersonaClient(task="persona_response")
+    if pc.provider != "anthropic":
+        pytest.skip(f"ceiling is on the Anthropic path only (got {pc.provider})")
+
+    captured: dict = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _make_mock_response()
+
+    pc._client.messages.create = fake_create
+
+    # Default: 320 is clamped to the 150 ceiling.
+    await pc.analyze_with_text_async(prompt="x", system_message="y", max_tokens=320)
+    assert captured["max_tokens"] == 150, f"default should clamp 320 → 150; got {captured['max_tokens']}"
+
+    # Bypass: the caller's 320 is honored.
+    await pc.analyze_with_text_async(prompt="x", system_message="y", max_tokens=320, bypass_response_ceiling=True)
+    assert captured["max_tokens"] == 320, (
+        f"bypass_response_ceiling should honor caller's 320; got {captured['max_tokens']}"
+    )
+
+
+@pytest.mark.asyncio
 async def test_other_tasks_get_their_full_max_tokens_budget():
     """coaching_read, taste extraction, distillation etc. need longer outputs.
     The ceiling is task-scoped — they must not be capped."""

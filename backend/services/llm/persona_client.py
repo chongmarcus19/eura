@@ -160,6 +160,7 @@ class PersonaClient:
         system_message: str | None = None,
         model: str | None = None,
         response_format: dict | None = None,
+        bypass_response_ceiling: bool = False,
     ) -> dict:
         """Drop-in replacement for OpenAIClient.analyze_with_text_async.
 
@@ -185,7 +186,19 @@ class PersonaClient:
         # Fix 19b — task-scoped max_tokens ceiling. Caps the caller's value
         # to PERSONA_RESPONSE_MAX_TOKENS via min() so a caller that
         # intentionally requests fewer tokens still wins.
-        if self.task == "persona_response" and max_tokens > self.PERSONA_RESPONSE_MAX_TOKENS:
+        #
+        # R4 Pass 3 (Problem 9): bypass_response_ceiling lets commerce product
+        # narration opt out. That path already sizes its budget per requested
+        # item count (180 / 320) and enforces its own density via prompt rules
+        # ("keep each pick to one tight line"), so the 150 coaching ceiling was
+        # silently truncating multi-item narration (e.g. 5 picks clipped to 4).
+        # The flag is intent-agnostic — the caller declares its budget is
+        # authoritative; this client stays ignorant of commerce/intent.
+        if (
+            self.task == "persona_response"
+            and not bypass_response_ceiling
+            and max_tokens > self.PERSONA_RESPONSE_MAX_TOKENS
+        ):
             logger.debug(
                 f"PersonaClient[{self.task}] max_tokens ceiling: {max_tokens} → {self.PERSONA_RESPONSE_MAX_TOKENS}"
             )
