@@ -130,7 +130,7 @@ def test_delta_and_snapshot_tools(sandbox):
     async def go():
         await s.sandbox_feed("test_sim_demo")
         await s.sandbox_react("test_sim_demo", feedback="less streetwear, more old-money")
-        await s.sandbox_feed("test_sim_demo")
+        await s.sandbox_feed("test_sim_demo", wait="sync")  # regen — force sync for a deterministic delta
 
     asyncio.run(go())
     assert s.sandbox_delta("test_sim_demo")["delta"] is not None
@@ -195,7 +195,7 @@ def test_full_persistent_lifecycle_through_mcp(sandbox):
         f1 = await s.sandbox_feed("test_sim_life")
         assert f1["first"] is True
         await s.sandbox_react("test_sim_life", signal="negative", ref="wool sweater item")
-        f2 = await s.sandbox_feed("test_sim_life")
+        f2 = await s.sandbox_feed("test_sim_life", wait="sync")  # regen — force sync here
         assert f2["regenerated"] is True and f2["first"] is False
         assert s.sandbox_delta("test_sim_life")["delta"] is not None
         assert s.sandbox_snapshot("test_sim_life")["turn"] >= 1
@@ -229,3 +229,74 @@ def test_sandbox_server_gates_eura_mcp_prewarm():
     import os
 
     assert os.environ.get("EURA_MCP_NO_PREWARM") == "1"  # set by `import sandbox_mcp.server` (module `s`)
+
+
+# --------------------------------------------------------------------------- #
+# async-kickoff (CD #301/#302): regen-feed + baked-view go async + *_status   #
+# --------------------------------------------------------------------------- #
+def _poll(status_fn, user_id, job_id, timeout=6.0):
+    import time as _t
+
+    end = _t.time() + timeout
+    while _t.time() < end:
+        st = status_fn(user_id, job_id)
+        if st.get("status") != "building":
+            return st
+        _t.sleep(0.02)
+    raise AssertionError("status never left 'building'")
+
+
+def test_feed_first_is_sync_in_auto_mode(sandbox):
+    s.sandbox_create("test_sim_demo")
+    out = asyncio.run(s.sandbox_feed("test_sim_demo"))  # no existing feed -> sync fast path
+    assert out.get("first") is True and "job_id" not in out and out["size"] is not None
+
+
+def test_feed_regen_kicks_off_async_and_status_completes(sandbox):
+    s.sandbox_create("test_sim_demo")
+
+    async def go():
+        await s.sandbox_feed("test_sim_demo")  # first (sync) — now a feed exists
+        return await s.sandbox_feed("test_sim_demo")  # regen (auto) -> async
+
+    out = asyncio.run(go())
+    assert out["status"] == "building" and out["job_id"] and out["poll"] == "sandbox_feed_status"
+    done = _poll(s.sandbox_feed_status, "test_sim_demo", out["job_id"])
+    assert done["status"] == "complete" and done["regenerated"] is True and "delta" in done
+
+
+def test_feed_regen_wait_sync_stays_synchronous(sandbox):
+    s.sandbox_create("test_sim_demo")
+
+    async def go():
+        await s.sandbox_feed("test_sim_demo")
+        return await s.sandbox_feed("test_sim_demo", wait="sync")
+
+    out = asyncio.run(go())
+    assert out["regenerated"] is True and "job_id" not in out
+
+
+def test_view_baked_kicks_off_async_and_status_returns_path(sandbox):
+    s.sandbox_create("test_sim_demo")
+    asyncio.run(s.sandbox_feed("test_sim_demo"))
+    out = s.sandbox_view("test_sim_demo", bake_images=True)
+    assert out["status"] == "building" and out["job_id"] and out["poll"] == "sandbox_view_status"
+    done = _poll(s.sandbox_view_status, "test_sim_demo", out["job_id"])
+    assert done["status"] == "complete" and done["path"].endswith(".html")
+
+
+def test_view_unbaked_is_sync(sandbox):
+    s.sandbox_create("test_sim_demo")
+    asyncio.run(s.sandbox_feed("test_sim_demo"))
+    out = s.sandbox_view("test_sim_demo", bake_images=False)
+    assert out["path"].endswith(".html") and "job_id" not in out
+
+
+def test_status_unknown_job_id(sandbox):
+    st = s.sandbox_feed_status("test_sim_demo", "test_sim_demo:deadbeef")
+    assert st["status"] == "unknown"
+
+
+def test_async_status_tools_registered():
+    names = {t.name for t in asyncio.run(s.mcp.list_tools())}
+    assert {"sandbox_feed_status", "sandbox_view_status"} <= names

@@ -51,6 +51,8 @@ with contextlib.suppress(Exception):  # optional in headless/test contexts
 
     load_dotenv(_BACKEND / ".env")
 
+from sandbox_mcp.jobs import JobRegistry  # noqa: E402 — after sys.path/env setup above
+
 mcp = FastMCP("eura-sandbox")
 
 # The live Sandbox is built lazily on first use (it pulls a DB connection; the ~100s CV load is
@@ -86,6 +88,12 @@ def _sandbox() -> Any:
 # the event loop via asyncio.to_thread, so the server stays responsive to every other tool.
 
 
+# Async-kickoff registry (CD #301/#302): sandbox_feed(regen) + sandbox_view(baked) do work that can
+# exceed the MCP 4-min ceiling, so they run in a background thread and return a job_id the caller
+# polls via *_status. Fast paths (first-feed, unbaked-view) stay synchronous.
+_jobs = JobRegistry()
+
+
 def _flush() -> None:
     """Persist the frozen record stores after a drop so identical queries replay for free."""
     sb = _sandbox_instance
@@ -93,6 +101,17 @@ def _flush() -> None:
     if frozen is not None:
         with contextlib.suppress(Exception):
             frozen.flush()
+
+
+def _has_existing_feed(sb: Any, slug: str) -> bool:
+    """True if this user already has a persisted feed — i.e. the next `feed` is a REGEN (the slow,
+    async path) rather than the first build (fast, sync). Read from the local state store only (no
+    DB, no build), so the sync-vs-async decision itself is near-instant."""
+    try:
+        payload = sb.state_store.load(slug) or {}
+        return bool((payload.get("ledger") or {}).get("feed"))
+    except Exception:
+        return False
 
 
 def _err(e: Exception) -> dict[str, Any]:
@@ -173,16 +192,44 @@ async def sandbox_coach(
 
 
 @mcp.tool()
-async def sandbox_feed(user_id: str, regen: bool = True) -> dict:
-    """Build (or return) the user's feed. Rebuilds the profile from the DB first (so clothes shown +
-    taste learned this session move the drop), then fires a DROP (regen=True) returning the v0->v1
-    delta, or returns the persisted drop as-is (regen=False, no silent regen — mart.py fix a)."""
+async def sandbox_feed(user_id: str, regen: bool = True, wait: str = "auto") -> dict:
+    """Build (or return) the user's feed. Rebuilds the profile from the DB first, then fires a DROP
+    (regen=True) returning the v0->v1 delta, or returns the persisted drop as-is (regen=False).
+
+    A REGEN drop can exceed the MCP 4-min ceiling, so by default (`wait='auto'`) the FIRST feed
+    returns synchronously (it's fast) while a REGEN kicks off in the background and returns
+    `{status:'building', job_id}` — poll `sandbox_feed_status(user_id, job_id)` until complete.
+    `wait='sync'` forces the blocking build; `wait='async'` forces the kickoff."""
     try:
-        out = await _sandbox().feed(user_id, regen=regen)
-        _flush()
-        return out
+        sb = _sandbox()
+        go_async = wait == "async" or (wait == "auto" and regen and _has_existing_feed(sb, user_id))
+        if not go_async:
+            out = await sb.feed(user_id, regen=regen)
+            _flush()
+            return out
+
+        def _build() -> dict:
+            import asyncio as _a  # the async build runs in a worker thread with its own loop
+
+            return _a.run(sb.feed(user_id, regen=regen))
+
+        job_id = _jobs.kickoff(user_id, _build, on_success=lambda _r: _flush())
+        return {"slug": user_id, "status": "building", "job_id": job_id, "poll": "sandbox_feed_status"}
     except Exception as e:
         return _err(e)
+
+
+@mcp.tool()
+def sandbox_feed_status(user_id: str, job_id: str) -> dict:
+    """Poll a `sandbox_feed` kickoff. Returns `{status:'building'}` (still working), the full feed
+    payload on `complete`, `{status:'failed', error}`, or `{status:'unknown'}` if the id is stale
+    (server restarted — re-trigger `sandbox_feed`). Each poll is instant."""
+    job = _jobs.get(job_id)
+    if job.get("status") == "complete":
+        return {"status": "complete", **(job.get("result") or {})}
+    if job.get("status") == "failed":
+        return {"status": "failed", "error": job.get("error")}
+    return {"status": job.get("status"), "job_id": job_id}
 
 
 @mcp.tool()
@@ -215,11 +262,33 @@ def sandbox_view(user_id: str, bake_images: bool = True) -> dict:
     """Render the user's PERSISTED feed as a human-viewable HTML picture-board (each look + the
     standalone pieces + the reaction/activity panel + saved shelf), write it to evals/sandbox/, and
     return the path — open it in a browser to LOOK at what Eura is bringing this person. Does NOT
-    build a feed (call sandbox_feed first). `bake_images` inlines product photos (network)."""
+    build a feed (call sandbox_feed first).
+
+    `bake_images=True` inlines product photos (fetches ~17 images) — that can exceed the MCP 4-min
+    ceiling, so it kicks off in the background and returns `{status:'building', job_id}`; poll
+    `sandbox_view_status(user_id, job_id)`. `bake_images=False` renders instantly (placeholder tiles)
+    and returns the path synchronously."""
     try:
-        return _sandbox().view(user_id, bake_images=bake_images, write=True)
+        sb = _sandbox()
+        if not bake_images:
+            return sb.view(user_id, bake_images=False, write=True)
+        job_id = _jobs.kickoff(user_id, lambda: sb.view(user_id, bake_images=True, write=True))
+        return {"slug": user_id, "status": "building", "job_id": job_id, "poll": "sandbox_view_status"}
     except Exception as e:
         return _err(e)
+
+
+@mcp.tool()
+def sandbox_view_status(user_id: str, job_id: str) -> dict:
+    """Poll a `sandbox_view` (baked) kickoff. Returns `{status:'building'}`, `{status:'complete',
+    path, ...}` (the written HTML board), `{status:'failed', error}`, or `{status:'unknown'}` if the
+    id is stale. Open the returned `path` in a browser."""
+    job = _jobs.get(job_id)
+    if job.get("status") == "complete":
+        return {"status": "complete", **(job.get("result") or {})}
+    if job.get("status") == "failed":
+        return {"status": "failed", "error": job.get("error")}
+    return {"status": job.get("status"), "job_id": job_id}
 
 
 @mcp.tool()
