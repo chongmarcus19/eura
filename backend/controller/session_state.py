@@ -91,6 +91,15 @@ class SessionState:
     and on session reset. Session-only, NEVER persisted. Kept armed across coaching turns until
     the next search overwrites it — no one-turn TTL (purchase intent is anaphoric to the picks)."""
 
+    last_shop_query: str | None = None
+    """The cleaned garment phrase of the most recent NON-EMPTY shop turn (board R3 P2). Written
+    at narration (alongside last_shop_products) so only successful searches carry forward, and
+    read on the next turn to resolve an adjustment ("cheaper", "in olive", "show me more") by
+    MODIFYING this prior query instead of re-extracting from a context-less utterance. Fuses
+    type + modifiers + brands in one string; budget carries separately via shop_budget_max,
+    gender is recomputed each turn. NOT cleared fire-time (unlike last_shop_products) — it must
+    survive so the current turn can read it at query-build. Session-only, NEVER persisted."""
+
     # ============================================
     # CONVERSATION MEMORY
     # ============================================
@@ -439,6 +448,9 @@ class SessionState:
         # Clear the shown-products stash (board Problem 7) so a fresh session can't route a
         # purchase-intent utterance against stale picks or read them back.
         self.last_shop_products = []
+        # Clear the prior shop query (board R3 P2) so an expired session can't resolve an
+        # adjustment ("cheaper", "in olive") against a stale garment type.
+        self.last_shop_query = None
 
     def is_duplicate_request(self, user_input: str, window_seconds: int = 5) -> bool:
         """

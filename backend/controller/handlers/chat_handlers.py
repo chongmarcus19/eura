@@ -15,10 +15,12 @@ from controller.response_formatter import (
 )
 from methods.retrieval import get_closet_items
 from services.mart.garment_vocab import (
+    COLOR_MODIFIERS,
     COLOR_WORDS,
     GARMENT_NOUNS,
     first_garment_noun,
     has_garment_noun,
+    reinject_modifiers,
     split_shop_requests,
 )
 
@@ -304,6 +306,71 @@ def _clean_shop_query(text: str) -> str:
     # a pure lead-in ("find me") strips to "" and the handler's empty-query deflect
     # fires BEFORE any search — so empty is safe and never becomes a bare "mens" query.
     return candidate or stripped
+
+
+def _cap_query_words(query: str) -> str:
+    """Clip a query to _SHOP_QUERY_MAX_WORDS (shared by the fresh-extraction re-inject and the
+    adjustment builder, both of which can grow a query past the cap)."""
+    words = query.split()
+    return " ".join(words[:_SHOP_QUERY_MAX_WORDS]) if len(words) > _SHOP_QUERY_MAX_WORDS else query
+
+
+# Board R3 P2 — adjustment cues that MODIFY the prior shop query instead of starting fresh.
+# Budget cue: reuse the prior type (any stated number already rode into shop_budget_max upstream).
+_ADJ_BUDGET_RE = re.compile(
+    r"\b(?:cheap(?:er)?|less\s+expensive|more\s+affordable|budget|under|below|lower|max)\b", re.IGNORECASE
+)
+# General re-search: "show me more", "other options", "what else", "anything different".
+_ADJ_GENERAL_RE = re.compile(r"\b(?:more|other|another|others|else|different|similar|options?)\b", re.IGNORECASE)
+# Vibe cue: an explicit descriptor to append. A curated list (NOT a blanket \w+er, which would
+# swallow budget words like "cheaper"/"lower") plus the common comparatives.
+_ADJ_VIBE_RE = re.compile(
+    r"\b(?:dress(?:y|ier)|casual|formal|relaxed|structured|rugged|slim(?:mer)?|oversized|"
+    r"baggy|baggier|boxy|cropped|warmer|lighter|heavier|darker|longer|shorter|looser|"
+    r"tighter|sleeker|sharper)\b",
+    re.IGNORECASE,
+)
+
+
+def _maybe_adjust_prior_query(utterance: str, prior: str | None) -> str | None:
+    """Board R3 P2. If `utterance` ADJUSTS the prior shop turn (rather than naming a new garment),
+    build the next query by modifying `prior`. Returns None to fall through to normal extraction
+    when there is no prior, the user named a garment (fresh search / type switch), or no
+    adjustment cue is present.
+
+    - color ("same but in olive", "any in navy") -> swap/add the color on `prior`
+    - vibe ("something more structured", "dressier") -> append the descriptor to `prior`
+    - budget ("cheaper", "under 80") + general re-search ("show me more", "other options") ->
+      re-run `prior` unchanged (the budget cap already rode into shop_budget_max upstream)
+    """
+    if not prior:
+        return None
+    text = (utterance or "").lower()
+    # A named garment is a FRESH request (a type switch like "cheaper sweaters"), not an adjustment.
+    if has_garment_noun(text):
+        return None
+
+    tokens = re.findall(r"[a-z][a-z\-]*", text)
+
+    # Color: swap the requested color into prior (drop any existing color modifier first).
+    color = next((t for t in tokens if t in COLOR_MODIFIERS), "")
+    if color:
+        kept = [w for w in prior.split() if w.lower() not in COLOR_MODIFIERS]
+        return _cap_query_words(" ".join([color, *kept]))
+
+    # Vibe: append the descriptor (skip if prior already carries it — no duplicate churn).
+    vibe = _ADJ_VIBE_RE.search(text)
+    if vibe:
+        term = vibe.group(0).lower()
+        if term in {w.lower() for w in prior.split()}:
+            return prior
+        return _cap_query_words(f"{prior} {term}")
+
+    # Budget / general re-search: reuse prior verbatim.
+    if _ADJ_BUDGET_RE.search(text) or _ADJ_GENERAL_RE.search(text):
+        return prior
+
+    return None
 
 
 # A PROACTIVE shop offer Eura volunteers mid-coaching ("...want me to find some?"). When
@@ -1442,7 +1509,19 @@ Hard-to-pair items: {orphan_desc}.
             query = _clean_shop_query(segments[0])
             self.state.shop_pending_item = segments[1]  # e.g. "some slim chinos"
         else:
-            query = _clean_shop_query(raw_query or user_input)
+            # Board R3 P2: an adjustment ("cheaper", "in olive", "show me more") reuses the prior
+            # garment type instead of re-extracting from a context-less utterance. Only when this
+            # returns None (no prior / named a garment / no cue) do we extract fresh.
+            adj = _maybe_adjust_prior_query(user_input, getattr(self.state, "last_shop_query", None))
+            if adj is not None:
+                query = adj
+            else:
+                # Board R3 P5: the gpt-4o-mini `item` sometimes over-collapses a modifier phrase
+                # ("dark knit sweaters" -> "sweaters"); the cleaner can't re-add words that never
+                # reached it. Re-inject color/material modifiers the utterance stated but `item`
+                # dropped, then re-cap (the helper can't import the controller-side cap).
+                base = _clean_shop_query(raw_query or user_input)
+                query = _cap_query_words(reinject_modifiers(base, user_input))
         if not query:
             return {
                 "response": "What are you hunting for? Name the piece and I'll pull some options.",
@@ -1712,5 +1791,10 @@ Hard-to-pair items: {orphan_desc}.
         # empty stash), so commerce_purchase does NOT render on this narration turn — only on the
         # follow-up. Shared narration path: covers the sync, async, and harness entry points.
         self.state.last_shop_products = _compact_shop_products(products)
+        # Board R3 P2 — stash the cleaned query so the NEXT turn can resolve an adjustment
+        # ("cheaper", "in olive", "show me more") by modifying THIS type instead of re-extracting
+        # from a context-less utterance. Same shared narrator -> carries on all three result paths
+        # (inline peek-success, sync, async next-turn); only successful searches overwrite it.
+        self.state.last_shop_query = query
 
         return {"response": response_text, "data": {"products": products, "query": query, "budget_max": budget_max}}

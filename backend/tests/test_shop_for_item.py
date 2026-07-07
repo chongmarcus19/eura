@@ -92,6 +92,94 @@ def test_clean_shop_query(text, expected):
     assert _clean_shop_query(text) == expected
 
 
+# --- board R3 P5: modifier reconciliation (reinject_modifiers) -------------------
+
+
+@pytest.mark.parametrize(
+    "item,utterance,expected",
+    [
+        # the canonical bug: gpt-4o-mini collapsed "dark knit sweaters" -> "sweaters"
+        ("sweaters", "dark knit sweaters", "dark knit sweaters"),
+        ("boots", "black leather boots", "black leather boots"),
+        ("trousers", "navy wool trousers", "navy wool trousers"),
+        # order preserved, dropped modifiers restored ahead of the item
+        ("jacket", "waxed cotton chore jacket", "waxed cotton jacket"),
+        # nothing dropped -> item unchanged (no reordering churn)
+        ("navy field jacket", "navy field jacket", "navy field jacket"),
+        # item already carries the modifier -> no duplicate injection
+        ("dark sweaters", "dark knit sweaters", "knit dark sweaters"),
+        # noun-only item, nothing missing -> untouched (knit is a garment noun here)
+        ("knit", "find me a knit", "knit"),
+        # plain query, no modifiers anywhere -> untouched
+        ("jeans", "find me jeans", "jeans"),
+        # NO garment noun in the item -> never graft (guards the noun-less fallback)
+        ("something nice", "dark something nice", "something nice"),
+        # empty item -> untouched (handler's empty-query deflect owns it)
+        ("", "dark knit sweaters", ""),
+    ],
+)
+def test_reinject_modifiers(item, utterance, expected):
+    from services.mart.garment_vocab import reinject_modifiers
+
+    assert reinject_modifiers(item, utterance) == expected
+
+
+def test_reinject_modifiers_no_substring_false_positive():
+    """Token membership only: 'tan' must not fire on 'tanning', and a color inside a longer
+    word must not be injected (guards against the substring class of bugs)."""
+    from services.mart.garment_vocab import reinject_modifiers
+
+    assert reinject_modifiers("boots", "tanning boots") == "boots"  # "tanning" != "tan"
+
+
+# --- board R3 P2: adjustment detection (_maybe_adjust_prior_query) ----------------
+
+
+@pytest.mark.parametrize(
+    "utterance,expected",
+    [
+        # budget adjustment -> reuse prior type (the cap already rides on shop_budget_max)
+        ("got any cheaper options", "rugged utility jacket"),
+        ("anything less expensive", "rugged utility jacket"),
+        ("something under 80", "rugged utility jacket"),
+        # general re-search -> re-run prior
+        ("show me more", "rugged utility jacket"),
+        ("what else you got", "rugged utility jacket"),
+        ("any other options", "rugged utility jacket"),
+        # color adjustment -> swap/add the color onto prior
+        ("any in olive", "olive rugged utility jacket"),
+        ("same but in navy", "navy rugged utility jacket"),
+        # vibe adjustment -> append the descriptor
+        ("something more structured", "rugged utility jacket structured"),
+        ("can it be dressier", "rugged utility jacket dressier"),
+        # named garment -> fresh search (returns None), even with an adjustment word present
+        ("cheaper sweaters", None),
+        ("show me more jackets", None),
+        # no adjustment cue at all -> None (fall through to normal extraction)
+        ("thanks that works", None),
+    ],
+)
+def test_maybe_adjust_prior_query(utterance, expected):
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    assert _maybe_adjust_prior_query(utterance, "rugged utility jacket") == expected
+
+
+def test_maybe_adjust_prior_query_no_prior_falls_through():
+    """No prior query -> None, so a first-turn 'show me more' extracts normally instead of
+    resolving against nothing."""
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    assert _maybe_adjust_prior_query("got any cheaper options", None) is None
+
+
+def test_maybe_adjust_prior_query_dedupes_vibe():
+    """A vibe already in the prior query is not appended twice."""
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    assert _maybe_adjust_prior_query("something more rugged", "rugged utility jacket") == "rugged utility jacket"
+
+
 # --- recommend_products: card mapping + engine filtering (fake search) -----------
 
 
@@ -270,6 +358,75 @@ async def test_handler_happy_path(monkeypatch):
     assert captured["kw"]["taste_identity"] == "rugged heritage"
     assert captured["kw"]["gender"] == "men"
     assert captured["kw"]["budget_max"] == 300.0
+
+
+async def test_handler_stashes_last_shop_query(monkeypatch):
+    """Board R3 P2: a successful narrated search stashes the cleaned query on session state so
+    the next turn can resolve an adjustment against it."""
+
+    async def reco(query, **kw):
+        return [{"title": "T", "brand": "B", "price": "$90", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+    me.state.last_shop_query = None
+    await ChatHandlersMixin._handle_shop_for_item(
+        me, {"item": "rugged utility jacket"}, "find me a rugged utility jacket", {}
+    )
+    assert me.state.last_shop_query == "rugged utility jacket"
+
+
+async def test_handler_adjustment_reuses_prior_type(monkeypatch):
+    """Board R3 P2 end-to-end: after a jacket search, 'got any cheaper options' searches the
+    prior type ('rugged utility jacket'), NOT the context-less 'cheaper options'."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["query"] = query
+        return [{"title": "T", "brand": "B", "price": "$70", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+    me.state.last_shop_query = "rugged utility jacket"
+    me.state.shop_budget_max = 80.0  # cap parsed upstream on this same utterance
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "options"}, "got any cheaper options under 80", {})
+    assert "jacket" in captured["query"]  # prior type carried, not "cheaper options"
+    assert "cheaper" not in captured["query"] and "options" not in captured["query"]
+
+
+async def test_handler_seam_cheaper_jackets_stays_on_type(monkeypatch):
+    """Seam guard (review #3): 'cheaper jackets' names a garment, so it takes the FRESH path
+    (not the adjustment path) — but still yields a jacket query with the budget cap applied."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["query"] = query
+        captured["budget_max"] = kw.get("budget_max")
+        return [{"title": "T", "brand": "B", "price": "$70", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+    me.state.last_shop_query = "rugged utility jacket"
+    me.state.shop_budget_max = 80.0
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "jackets"}, "any cheaper jackets", {})
+    assert "jacket" in captured["query"]  # fresh path still on-type
+    assert captured["budget_max"] == 80.0  # budget cap still applied
+
+
+async def test_handler_reinjects_dropped_modifiers(monkeypatch):
+    """Board R3 P5 end-to-end: when the classifier `item` over-collapses ('dark knit sweaters'
+    -> 'sweaters'), the handler re-injects the dropped modifiers from the utterance before
+    searching, so the SerpAPI query carries 'dark knit'."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["query"] = query
+        return [{"title": "T", "brand": "B", "price": "$90", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "sweaters"}, "find me some dark knit sweaters", {})
+    assert "dark" in captured["query"] and "knit" in captured["query"]
 
 
 async def test_sync_path_threads_profile_gender(monkeypatch):
@@ -514,6 +671,17 @@ def test_clear_temporary_state_resets_shop_budget():
     s.shop_budget_max = 150.0
     s.clear_temporary_state()
     assert s.shop_budget_max is None
+
+
+def test_clear_temporary_state_resets_last_shop_query():
+    """board R3 P2: an expired session must not resolve an adjustment against a stale prior
+    query. clear_temporary_state() runs on expiry, so it must reset last_shop_query."""
+    from controller.session_state import SessionState
+
+    s = SessionState(user_id="u")
+    s.last_shop_query = "rugged utility jacket"
+    s.clear_temporary_state()
+    assert s.last_shop_query is None
 
 
 def test_clear_temporary_state_resets_shop_search_empty():
