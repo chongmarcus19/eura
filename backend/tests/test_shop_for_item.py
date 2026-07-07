@@ -132,6 +132,54 @@ def test_reinject_modifiers_no_substring_false_positive():
     assert reinject_modifiers("boots", "tanning boots") == "boots"  # "tanning" != "tan"
 
 
+# --- board R3 P2: adjustment detection (_maybe_adjust_prior_query) ----------------
+
+
+@pytest.mark.parametrize(
+    "utterance,expected",
+    [
+        # budget adjustment -> reuse prior type (the cap already rides on shop_budget_max)
+        ("got any cheaper options", "rugged utility jacket"),
+        ("anything less expensive", "rugged utility jacket"),
+        ("something under 80", "rugged utility jacket"),
+        # general re-search -> re-run prior
+        ("show me more", "rugged utility jacket"),
+        ("what else you got", "rugged utility jacket"),
+        ("any other options", "rugged utility jacket"),
+        # color adjustment -> swap/add the color onto prior
+        ("any in olive", "olive rugged utility jacket"),
+        ("same but in navy", "navy rugged utility jacket"),
+        # vibe adjustment -> append the descriptor
+        ("something more structured", "rugged utility jacket structured"),
+        ("can it be dressier", "rugged utility jacket dressier"),
+        # named garment -> fresh search (returns None), even with an adjustment word present
+        ("cheaper sweaters", None),
+        ("show me more jackets", None),
+        # no adjustment cue at all -> None (fall through to normal extraction)
+        ("thanks that works", None),
+    ],
+)
+def test_maybe_adjust_prior_query(utterance, expected):
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    assert _maybe_adjust_prior_query(utterance, "rugged utility jacket") == expected
+
+
+def test_maybe_adjust_prior_query_no_prior_falls_through():
+    """No prior query -> None, so a first-turn 'show me more' extracts normally instead of
+    resolving against nothing."""
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    assert _maybe_adjust_prior_query("got any cheaper options", None) is None
+
+
+def test_maybe_adjust_prior_query_dedupes_vibe():
+    """A vibe already in the prior query is not appended twice."""
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    assert _maybe_adjust_prior_query("something more rugged", "rugged utility jacket") == "rugged utility jacket"
+
+
 # --- recommend_products: card mapping + engine filtering (fake search) -----------
 
 
@@ -328,6 +376,43 @@ async def test_handler_stashes_last_shop_query(monkeypatch):
     assert me.state.last_shop_query == "rugged utility jacket"
 
 
+async def test_handler_adjustment_reuses_prior_type(monkeypatch):
+    """Board R3 P2 end-to-end: after a jacket search, 'got any cheaper options' searches the
+    prior type ('rugged utility jacket'), NOT the context-less 'cheaper options'."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["query"] = query
+        return [{"title": "T", "brand": "B", "price": "$70", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+    me.state.last_shop_query = "rugged utility jacket"
+    me.state.shop_budget_max = 80.0  # cap parsed upstream on this same utterance
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "options"}, "got any cheaper options under 80", {})
+    assert "jacket" in captured["query"]  # prior type carried, not "cheaper options"
+    assert "cheaper" not in captured["query"] and "options" not in captured["query"]
+
+
+async def test_handler_seam_cheaper_jackets_stays_on_type(monkeypatch):
+    """Seam guard (review #3): 'cheaper jackets' names a garment, so it takes the FRESH path
+    (not the adjustment path) — but still yields a jacket query with the budget cap applied."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["query"] = query
+        captured["budget_max"] = kw.get("budget_max")
+        return [{"title": "T", "brand": "B", "price": "$70", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+    me.state.last_shop_query = "rugged utility jacket"
+    me.state.shop_budget_max = 80.0
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "jackets"}, "any cheaper jackets", {})
+    assert "jacket" in captured["query"]  # fresh path still on-type
+    assert captured["budget_max"] == 80.0  # budget cap still applied
+
+
 async def test_handler_reinjects_dropped_modifiers(monkeypatch):
     """Board R3 P5 end-to-end: when the classifier `item` over-collapses ('dark knit sweaters'
     -> 'sweaters'), the handler re-injects the dropped modifiers from the utterance before
@@ -340,9 +425,7 @@ async def test_handler_reinjects_dropped_modifiers(monkeypatch):
 
     _patch_common(monkeypatch, reco)
     me = _fake_self()
-    await ChatHandlersMixin._handle_shop_for_item(
-        me, {"item": "sweaters"}, "find me some dark knit sweaters", {}
-    )
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "sweaters"}, "find me some dark knit sweaters", {})
     assert "dark" in captured["query"] and "knit" in captured["query"]
 
 
