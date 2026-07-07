@@ -27,6 +27,7 @@ The CV + feed legs are live; the test_sim_* guardrail keeps the DB clean (prod-i
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import sys
 import threading
@@ -71,20 +72,11 @@ def _sandbox() -> Any:
     return _sandbox_instance
 
 
-def _prewarm() -> None:
-    """Load the heavy stack in the BACKGROUND at startup so no tool call blocks on it (mirrors
-    eura_mcp's prewarm). Warms (1) the CV capture seams (FASHN + FashionCLIP, ~100s — the first
-    `show` would otherwise blow the MCP tool timeout) and (2) the coaching controller imports (torch)
-    the first `coach` turn needs. Best-effort; the lazy paths still work if this fails."""
-    with contextlib.suppress(Exception), contextlib.redirect_stdout(sys.stderr):
-        _sandbox().prewarm()  # build the CV capture seams up front
-    with contextlib.suppress(Exception):
-        import importlib
-
-        importlib.import_module("eura_mcp.controller_pool")  # warm the coaching stack's imports
-
-
-threading.Thread(target=_prewarm, name="eura-sandbox-prewarm", daemon=True).start()
+# NB: we deliberately do NOT background-prewarm the CV models. Loading FASHN + FashionCLIP is a
+# ~2-minute, GIL-heavy torch operation; doing it in a background thread STARVES this single-process
+# server's asyncio event loop, so even a trivial tool (sandbox_list) can't respond and the client
+# marks the server dead. Instead CV stays lazy (first `show` only) and `sandbox_show` runs it OFF
+# the event loop via asyncio.to_thread, so the server stays responsive to every other tool.
 
 
 def _flush() -> None:
@@ -137,11 +129,14 @@ def sandbox_create(
 
 
 @mcp.tool()
-def sandbox_show(user_id: str, folder: str, limit: int = 0) -> dict:
+async def sandbox_show(user_id: str, folder: str, limit: int = 0) -> dict:
     """SHOW clothes: capture every image in `folder` into the user's closet through the REAL ingest
     pipeline (segment -> FashionCLIP -> closet_items source='seen'). Tags come from a sidecar
     manifest.json or the filename convention. `limit` caps images (0 = all). The next feed reflects
-    the new wardrobe."""
+    the new wardrobe.
+
+    NOTE: the FIRST show loads the CV models (~2 min); it's run OFF the event loop (asyncio.to_thread)
+    so the server stays responsive, and later shows are fast (models stay warm)."""
     try:
         from services.sim.harness.sourcer import source_local_folder
 
@@ -150,7 +145,9 @@ def sandbox_show(user_id: str, folder: str, limit: int = 0) -> dict:
             images = images[:limit]
         if not images:
             return {"slug": user_id, "captured": 0, "warning": f"no images found in {folder}"}
-        return _sandbox().show(user_id, images)
+        # capture is blocking + GIL-heavy (CV) — run it in a worker thread so the event loop (and
+        # every other tool) stays responsive while it runs.
+        return await asyncio.to_thread(_sandbox().show, user_id, images)
     except Exception as e:
         return _err(e)
 

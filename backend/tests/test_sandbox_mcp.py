@@ -85,7 +85,7 @@ def test_show_tool_sources_folder_and_captures(sandbox):
     _sb, _c, _r, _store, tmp_path = sandbox
     s.sandbox_create("test_sim_demo")
     folder = _photo_folder(tmp_path)
-    out = s.sandbox_show("test_sim_demo", folder)
+    out = asyncio.run(s.sandbox_show("test_sim_demo", folder))
     assert out["captured"] == 1 and out["summary"]["inserted"] == 1
 
 
@@ -94,7 +94,7 @@ def test_show_tool_empty_folder_warns(sandbox):
     s.sandbox_create("test_sim_demo")
     empty = tmp_path / "empty"
     empty.mkdir()
-    out = s.sandbox_show("test_sim_demo", str(empty))
+    out = asyncio.run(s.sandbox_show("test_sim_demo", str(empty)))
     assert out["captured"] == 0 and "warning" in out
 
 
@@ -190,7 +190,7 @@ def test_full_persistent_lifecycle_through_mcp(sandbox):
 
     async def go():
         assert s.sandbox_create("test_sim_life", persona_id="marcus")["status"] == "created"
-        assert s.sandbox_show("test_sim_life", folder)["captured"] == 1
+        assert (await s.sandbox_show("test_sim_life", folder))["captured"] == 1
         assert (await s.sandbox_coach("test_sim_life", "what should I wear to dinner?")).get("intent") == "coaching"
         f1 = await s.sandbox_feed("test_sim_life")
         assert f1["first"] is True
@@ -206,3 +206,15 @@ def test_full_persistent_lifecycle_through_mcp(sandbox):
         assert s.sandbox_list()["users"] == []
 
     asyncio.run(go())
+
+
+def test_server_does_not_background_prewarm_and_show_is_async():
+    # REGRESSION: a background CV prewarm thread loaded torch models (~2min, GIL-heavy), starving the
+    # single-process event loop so even sandbox_list couldn't respond and the client killed the
+    # server. Ensure no such thread is spawned and show runs capture OFF the loop (async).
+    import inspect
+    import threading
+
+    assert not hasattr(s, "_prewarm")
+    assert not any("prewarm" in (t.name or "") for t in threading.enumerate())
+    assert inspect.iscoroutinefunction(s.sandbox_show)
