@@ -79,6 +79,60 @@ def test_resolve_brand_falls_back_to_source_when_no_title():
     assert rc._resolve_brand(p) == "Journeys"
 
 
+# --- Part B: known-retailer brand recovery (R3 P4) -----------------------------------
+# A retailer display-name ("Nordstrom", "REI", "Kohls") is not domain-shaped, so P8 FIX 3's
+# domain gate never fired and the retailer landed as the brand. These titles' brands are all
+# OFF the brand graph, so they exercise `_brand_from_retailer_title`, not the graph path.
+
+
+def test_resolve_brand_two_word_brand_from_gender_marked_title():
+    # Gender marker -> clean pre-marker span, 2-word cap keeps the full brand.
+    p = FakeProduct(title="Topo Designs Mens Dirt Utility Jacket", source="Nordstrom")
+    assert rc._resolve_brand(p) == "Topo Designs"
+
+
+def test_resolve_brand_single_token_no_garment_noun():
+    # "Carryall" is not a garment noun; the retailer path drops that gate -> single leading token.
+    p = FakeProduct(title="YETI Camino 20 Carryall", source="DICKS Sporting Goods")
+    assert rc._resolve_brand(p) == "YETI"
+
+
+def test_resolve_brand_single_word_brand_not_over_extracted():
+    # No gender marker -> single token, so "KUHL" not "KUHL Renegade" (the old 2-word-cap bug).
+    p = FakeProduct(title="KUHL Renegade Recon Pants", source="REI")
+    assert rc._resolve_brand(p) == "KUHL"
+
+
+def test_resolve_brand_single_token_no_garment_noun_khaki():
+    p = FakeProduct(title="Haggar Wrinkle Free Khaki", source="Kohls")
+    assert rc._resolve_brand(p) == "Haggar"
+
+
+def test_resolve_brand_single_token_accessory():
+    p = FakeProduct(title="Longchamp Le Pliage Tote", source="Nordstrom")
+    assert rc._resolve_brand(p) == "Longchamp"
+
+
+def test_resolve_brand_matches_walmart_substore_suffix():
+    # "Walmart - Affordable Family Clothing" -> prefix-before-" - " matches "walmart".
+    p = FakeProduct(title="Wrangler ATG Utility Pant", source="Walmart - Affordable Family Clothing")
+    assert rc._resolve_brand(p) == "Wrangler"
+
+
+def test_resolve_brand_non_listed_retailer_still_falls_back_to_source():
+    # Huckberry is NOT on the board list -> retailer path never fires, source is preserved
+    # (guards the pre-existing graph-miss fallback contract).
+    p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Huckberry")
+    assert rc._resolve_brand(p) == "Huckberry"
+
+
+def test_is_known_retailer_is_not_substring_matched():
+    # "Reiss" (a real brand as source) must not match the "rei" retailer entry.
+    assert not rc._is_known_retailer("Reiss")
+    assert rc._is_known_retailer("REI")
+    assert rc._is_known_retailer("Walmart - Digital Aboard")
+
+
 # --- Part B: dedup -------------------------------------------------------------------
 
 
