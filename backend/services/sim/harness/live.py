@@ -166,7 +166,7 @@ def build_live_sandbox(
     budget_tier: str = "accessible",
     with_taste: bool = True,
     grade_looks: bool = True,
-    resolve_links: bool = True,
+    resolve_links: bool = False,  # CD #302: retailer-link resolution (~17 extra SerpAPI lookups/drop)
     use_vision: bool = False,
 ) -> Any:
     """Wire a real, PERSISTENT `Sandbox`: eura_mcp lifecycle + real CV capture + DB profile reader

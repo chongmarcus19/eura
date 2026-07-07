@@ -444,3 +444,14 @@ def test_prewarm_builds_capture_deps_idempotently(tmp_path):
     sb.prewarm()  # idempotent — the CV load happens once
     assert calls["n"] == 1
     assert sb.capture_deps is real_deps
+
+
+def test_live_sandbox_defaults_resolve_links_off():
+    # CD #302: retailer-link resolution adds ~17 SerpAPI lookups per drop — a big chunk of the regen
+    # time that blew the MCP 4-min ceiling — and the evolution test needs taste convergence, not
+    # retailer URLs. Guard the default so it isn't silently flipped back on.
+    import inspect
+
+    from services.sim.harness.live import build_live_sandbox
+
+    assert inspect.signature(build_live_sandbox).parameters["resolve_links"].default is False
