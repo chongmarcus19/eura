@@ -38,6 +38,8 @@ import math
 import re
 from typing import Any
 
+from services.mart.aesthetic_vocab import AESTHETIC_VOCAB
+
 logger = logging.getLogger(__name__)
 
 
@@ -151,6 +153,17 @@ _TASTE_ALIASES: dict[str, set[str]] = {
     "outdoor": {"outdoor"},
     "athletic": {"athletic"},
 }
+
+# Board R4 P3 — fold the aesthetic vocabulary's taste tags in as the SINGLE SOURCE OF TRUTH, so the
+# query-rewrite shelf (aesthetic_vocab.product_terms) and the brand steer (these tags) can't drift.
+# Each aesthetic alias resolves to its taste_tags; a pre-existing manual entry is preserved and only
+# augmented (setdefault), so "old money"/"streetwear"/etc. keep their hand-tuned tags. This is what
+# lets "gorpcore" finally steer to outdoor brands (Arc'teryx/Salomon/Patagonia) instead of resolving
+# to the empty set.
+for _aes_entry in AESTHETIC_VOCAB.values():
+    _aes_tags = set(_aes_entry.get("taste_tags") or ())
+    for _aes_alias in _aes_entry.get("aliases") or ():
+        _TASTE_ALIASES.setdefault(_aes_alias.lower(), set()).update(_aes_tags)
 
 _GRAPH_TAGS = {
     "casual-default",

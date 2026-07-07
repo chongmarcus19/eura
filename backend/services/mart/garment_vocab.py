@@ -61,6 +61,27 @@ GARMENT_NOUNS: frozenset[str] = frozenset(
         "chelsea",
         "derby",
         "oxford",
+        # Board R4 P1 — common single-word garments that were missing, so a bare request
+        # ("find me a bomber", "I want a windbreaker") is not wrongly deflected by the
+        # noun-less guard in _handle_shop_for_item. Deliberately excludes ambiguous
+        # material/color words (e.g. "flannel", already in MATERIAL_MODIFIERS) to avoid
+        # cross-contaminating the modifier-reinjection surface.
+        "bomber",
+        "windbreaker",
+        "puffer",
+        "anorak",
+        "peacoat",
+        "overcoat",
+        "raincoat",
+        "gilet",
+        "turtleneck",
+        "mockneck",
+        "joggers",
+        "jogger",
+        "sweatpants",
+        "sweatpant",
+        "tank",
+        "chino",
     }
 )
 
