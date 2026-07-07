@@ -12,6 +12,8 @@ Tools:
   sandbox_feed      rebuild the profile from the DB + fire a drop -> feed + delta
   sandbox_react     gesture / typed feedback -> writes the toward/away ledger (no regen)
   sandbox_delta     the last drop's feed diff
+  sandbox_arc_report  assemble the full evolution arc -> self-contained HTML + digest (async)
+  sandbox_arc_gallery one drop's full feed as a downscaled image board
   sandbox_snapshot  a legible read of the persisted state
   sandbox_reset     tear the user down (DB + local store, in lockstep)
   sandbox_list      every persisted sandbox user
@@ -35,7 +37,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
 
 # We reuse eura_mcp's set_profile/send_message IN-PROCESS (via build_live_sandbox). Importing
 # eura_mcp.server otherwise spawns its prewarm thread — a ~27s GIL-heavy torch import that would
@@ -104,12 +106,18 @@ def _flush() -> None:
 
 
 def _has_existing_feed(sb: Any, slug: str) -> bool:
-    """True if this user already has a persisted feed — i.e. the next `feed` is a REGEN (the slow,
-    async path) rather than the first build (fast, sync). Read from the local state store only (no
-    DB, no build), so the sync-vs-async decision itself is near-instant."""
+    """True if this user has ANY persisted evolution state — a feed, a prior drop/turn, recorded
+    drops, or interaction history. Under `wait='auto'` a regen with prior state takes the async path;
+    only a PRISTINE first build (no state at all) stays sync.
+
+    Broadened from a bare `ledger.feed` check (CD #307 gotcha): a regen fired after reactions-but-
+    before the first persisted feed — or when the stored feed was momentarily absent — was under-
+    detected as 'no existing feed', so it ran the heavy build SYNCHRONOUSLY and hit the 4-min MCP
+    ceiling. Any prior state now routes a regen async (the safe path); the caller polls. Read from
+    the local store only (no DB, no build), so the decision itself is near-instant."""
     try:
-        payload = sb.state_store.load(slug) or {}
-        return bool((payload.get("ledger") or {}).get("feed"))
+        ledger = (sb.state_store.load(slug) or {}).get("ledger") or {}
+        return bool(ledger.get("feed") or ledger.get("turn") or ledger.get("drops_shown") or ledger.get("history"))
     except Exception:
         return False
 
@@ -289,6 +297,97 @@ def sandbox_view_status(user_id: str, job_id: str) -> dict:
     if job.get("status") == "failed":
         return {"status": "failed", "error": job.get("error")}
     return {"status": job.get("status"), "job_id": job_id}
+
+
+@mcp.tool()
+def sandbox_arc_report(user_id: str) -> dict:
+    """Assemble the user's FULL evolution arc into a self-contained HTML report + a compact text
+    digest — makes an arc REVIEWABLE after the chat closes (CD #305/#307). Five sections: seed /
+    per-SESSION blocks (interactions + the drop, with static-look visibility) / convergence / flags /
+    signal-latency. PURE READ over the persisted store (delta_history / coaching_history / the
+    ledger) — it NEVER re-runs a feed, so it's fast + deterministic.
+
+    Bakes product images into the HTML (fetches over the network), which can approach the MCP ceiling,
+    so it KICKS OFF in the background and returns `{status:'building', job_id}`; poll
+    `sandbox_arc_report_status(user_id, job_id)`. On complete you get `{path, digest, sessions}` —
+    open `path` in a browser for the rich visual; the `digest` is the cheap inline read."""
+    try:
+        sb = _sandbox()
+        job_id = _jobs.kickoff(f"arc:{user_id}", lambda: sb.arc_report(user_id, bake_images=True, write=True))
+        return {"slug": user_id, "status": "building", "job_id": job_id, "poll": "sandbox_arc_report_status"}
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+def sandbox_arc_report_status(user_id: str, job_id: str) -> dict:
+    """Poll a `sandbox_arc_report` kickoff. Returns `{status:'building'}`, `{status:'complete', path,
+    digest, sessions}`, `{status:'failed', error}`, or `{status:'unknown'}` if the id is stale
+    (server restarted — re-trigger). Open the returned `path` in a browser; read the `digest` inline."""
+    job = _jobs.get(job_id)
+    if job.get("status") == "complete":
+        return {"status": "complete", **(job.get("result") or {})}
+    if job.get("status") == "failed":
+        return {"status": "failed", "error": job.get("error")}
+    return {"status": job.get("status"), "job_id": job_id}
+
+
+@mcp.tool()
+def sandbox_arc_gallery(user_id: str, drop: int = 1) -> list:
+    """The FULL feed for drop `drop` as a DOWNSCALED image board (CD #305) — see the actual clothing
+    Eura brought on that drop. `drop` is 1-indexed over the regen drops; `drop=0` is the seed feed.
+    Read-only over the persisted delta_history (no feed rebuild). Returns a mixed text+image board."""
+    try:
+        gallery = _sandbox().arc_gallery(user_id, drop)
+        return _arc_board(gallery)
+    except Exception as e:
+        return [f"error: {type(e).__name__}: {e}"]
+
+
+def _arc_board(gallery: dict) -> list:
+    """Render a gallery spec (one drop's feed) as a visual board: a header, then each look container
+    and standalone piece with a DOWNSCALED inlined image (reuses preview.py fetch + downscale)."""
+
+    from services.mart.harness.preview import downscale_image, fetch_image_bytes
+
+    if not gallery.get("found"):
+        return [gallery.get("note") or "drop not found"]
+
+    def _thumb(url: str):
+        got = fetch_image_bytes(url or "")
+        if not got:
+            return None
+        small = downscale_image(got[0], max_px=240, quality=55) or got
+        return Image(data=small[0], format=small[1])
+
+    feed = gallery.get("feed") or {}
+    delta = gallery.get("delta") or {}
+    board: list = [
+        f"{gallery.get('label')} — ratio {feed.get('ratio')} · size {feed.get('size')}"
+        + (f" · change_rate {delta.get('change_rate')}" if delta.get("change_rate") is not None else "")
+    ]
+    for le in feed.get("looks", []) or []:
+        board.append(
+            f"\n=== LOOK: {le.get('name')} [{le.get('taste_lane')}] — {le.get('covered')}/{le.get('role_total')} roles ==="
+        )
+        for it in le.get("items", []) or []:
+            board.append(
+                f"  · {it.get('slot')}: {(it.get('title') or '')[:56]} | {it.get('brand') or '?'} | {it.get('price') or '?'}"
+            )
+            img = _thumb(it.get("image_url") or "")
+            if img:
+                board.append(img)
+    if feed.get("items"):
+        board.append("\n=== STANDALONE PIECES ===")
+    for it in feed.get("items", []) or []:
+        reg = it.get("brand_graph_match") or "?"
+        board.append(
+            f"[{it.get('origin') or '?'}] {(it.get('title') or '')[:56]} | {it.get('brand') or '?'} ({reg}) | {it.get('price') or '?'}"
+        )
+        img = _thumb(it.get("image_url") or "")
+        if img:
+            board.append(img)
+    return board
 
 
 @mcp.tool()

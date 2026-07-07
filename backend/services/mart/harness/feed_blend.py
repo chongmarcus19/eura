@@ -385,4 +385,14 @@ async def build_blended_feed(
         "serp_calls": standalone.get("serp_calls"),
         "link_calls": standalone.get("link_calls"),
     }
+    # Per-need provenance the ITEM entries don't carry on their own — the SerpAPI queries Eura
+    # actually fired + the brand-gate diagnostics (ceiling / selected brands), keyed by need
+    # spec_id. build_feed computes these but drops them when it flattens to item entries; the
+    # persistent-sandbox arc report joins item.need -> this row to show the query + brand register
+    # behind each pick (CD #305). Purely additive metadata — selection/scoring/order are untouched,
+    # so the frozen measurement is unaffected.
+    blend["standalone_diag"] = {
+        "per_need": standalone.get("per_need") or [],
+        "queries": standalone.get("queries") or [],
+    }
     return blend

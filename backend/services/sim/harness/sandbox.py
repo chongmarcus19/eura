@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import datetime
 import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -56,6 +57,37 @@ from services.closet.profile import update_profile_from_images
 from services.mart.harness.mart import NO_REPEAT_WINDOW, Mart
 from services.sim.harness.capture import CaptureSession, capture_summary
 from services.sim.harness.state_store import JsonStateStore, StateStore
+
+
+def _now_iso() -> str:
+    """Wall-clock stamp for the arc timeline (display only; `seq` drives ordering)."""
+    return datetime.datetime.now().isoformat(timespec="seconds")
+
+
+def _next_seq(meta: dict[str, Any]) -> int:
+    """A monotonic per-user counter stamped on every timeline event (reaction / coaching turn /
+    drop). Ordering the arc report by `seq` is bulletproof — no clock ties, no cross-source skew —
+    where merging two append-only lists (mart.history + coaching_history) by wall-clock could
+    reorder events that landed in the same second."""
+    seq = int(meta.get("_seq") or 0) + 1
+    meta["_seq"] = seq
+    return seq
+
+
+def _compact_effective_profile(mart: Mart) -> dict[str, Any]:
+    """The taste profile Eura generated a drop UNDER — the preferences/rejections projected from
+    the ledger plus the raw reshape state (toward/away/rejected). Snapshotted per drop so the
+    report can show HOW the profile evolved even though `effective_profile()` only ever reflects
+    the CURRENT ledger."""
+    eff = mart.effective_profile()
+    return {
+        "taste_identity": eff.get("taste_identity"),
+        "preferences": eff.get("preferences"),
+        "rejections": eff.get("rejections"),
+        "owns": eff.get("owns"),
+        "color_palette": eff.get("color_palette"),
+        "state": mart.state_view(),
+    }
 
 
 @dataclass
@@ -174,9 +206,13 @@ class Sandbox:
         self.reset_fn(slug)  # clean DB slate
         self.state_store.delete(slug)  # ... and local, in lockstep (no stale ledger survives)
         self.seed_fn(slug, **seed)
-        meta = {}
+        meta: dict[str, Any] = {}
         if hasattr(persona_or_slug, "persona_id"):
             meta = {"persona_id": persona_or_slug.persona_id, "variant": getattr(persona_or_slug, "variant", None)}
+        # Snapshot the seed as Eura saw it at creation — the arc report's S1 "seed card" (the
+        # starting line). Captured here because the DB seed (taste/facts/occasion) isn't otherwise
+        # recoverable in the local store, and the occasion never reaches the Mart profile.
+        meta["seed"] = {k: v for k, v in seed.items() if v is not None}
         # persist an empty record so list_users/snapshot see the user before the first feed
         self.state_store.save(slug, {"slug": slug, "ledger": None, "meta": meta})
         return {"slug": slug, "status": "created", "seeded": {k: v for k, v in seed.items() if v is not None}}
@@ -260,8 +296,39 @@ class Sandbox:
     async def coach(self, slug: str, text: str, **send_kwargs: Any) -> dict[str, Any]:
         """One coaching turn through eura_mcp `send_message` (the real MiraController). Writes
         to the DB (heard items, session memory); the sandbox does not touch the Mart here. The
-        next `feed` picks up anything coaching wrote."""
-        return await self.send_fn(slug, text, **send_kwargs) or {}
+        next `feed` picks up anything coaching wrote. The turn is PERSISTED to coaching_history
+        (the controller returns it; the sandbox just wasn't saving it — CD #305) so the arc report
+        can interleave coaching with reactions + drops."""
+        out = await self.send_fn(slug, text, **send_kwargs) or {}
+        self._append_coaching(slug, text, out)
+        return out
+
+    def _append_coaching(self, slug: str, user_text: str, out: dict[str, Any]) -> None:
+        """APPEND one coaching turn to the local store's coaching_history (read-modify-write on the
+        payload meta — coach doesn't build a Mart). Best-effort: a persistence failure never breaks
+        the coaching reply. An error turn (send_fn returned `{"error": ...}`) is skipped."""
+        if not isinstance(out, dict) or out.get("error"):
+            return
+        try:
+            payload = self.state_store.load(slug) or {"slug": slug, "ledger": None, "meta": {}}
+            meta = payload.setdefault("meta", {})
+            meta.setdefault("coaching_history", []).append(
+                {
+                    "seq": _next_seq(meta),
+                    "ts": _now_iso(),
+                    "user_text": user_text,
+                    "response": out.get("response"),
+                    "intent": out.get("intent"),
+                    "knowledge_fired": out.get("knowledge_fired"),
+                    "knowledge_count": out.get("knowledge_count"),
+                    "latency_ms": out.get("latency_ms"),
+                    "state_diff": out.get("state_diff"),
+                    "build_loop": out.get("build_loop"),
+                }
+            )
+            self.state_store.save(slug, payload)
+        except Exception:  # persistence is a report nicety — never fail the coaching turn
+            pass
 
     async def feed(self, slug: str, *, regen: bool = True) -> dict[str, Any]:
         """Build (or return) this user's feed. REBUILDS the profile from the DB first (the frozen-
@@ -284,6 +351,32 @@ class Sandbox:
         else:
             await mart.ensure_feed()  # restored feed -> returned as-is, no rebuild
             regenerated = False
+        if regenerated:
+            # Decorate the just-built feed with the brand-graph-register indicator (vouched /
+            # retailer-as-brand / unknown) BEFORE snapshotting, so it persists on every item the
+            # report reads (CD #307 build-time verify — the field isn't on the raw feed items).
+            self._annotate_brand_match(mart.feed)
+            meta = payload.setdefault("meta", {})
+            seq = _next_seq(meta)
+            # Stamp the drop turn commit_drop just appended so it interleaves with reactions +
+            # coaching turns on the arc timeline (the first feed appends no history turn).
+            if not first and mart.history:
+                mart.history[-1].setdefault("seq", seq)
+                mart.history[-1].setdefault("ts", _now_iso())
+            # APPEND the drop to delta_history (stop discarding last_delta): the delta + the full
+            # feed snapshot + the effective-profile snapshot Eura generated it under, so the arc
+            # can be replayed drop-by-drop after the chat closes.
+            meta.setdefault("delta_history", []).append(
+                {
+                    "seq": seq,
+                    "ts": _now_iso(),
+                    "turn": mart.turn,
+                    "first": first,
+                    "delta": delta,
+                    "feed": mart.feed,
+                    "effective_profile": _compact_effective_profile(mart),
+                }
+            )
         self._save_mart(slug, mart, payload, meta_update={"last_delta": delta} if regenerated else None)
         feed = mart.feed or {}
         return {
@@ -310,6 +403,13 @@ class Sandbox:
             turn = await mart.apply_signal(signal, ref, regen_now=False)
         else:
             raise ValueError("react: pass either `signal` (+ ref) or `feedback`")
+        # Stamp the reaction turn mart just appended (seq + ts) so it orders correctly against
+        # coaching turns + drops on the arc timeline (the report reads history from the ledger).
+        meta = payload.setdefault("meta", {})
+        seq = _next_seq(meta)
+        if mart.history:
+            mart.history[-1].setdefault("seq", seq)
+            mart.history[-1].setdefault("ts", _now_iso())
         self._save_mart(slug, mart, payload)
         return {
             "slug": slug,
@@ -374,6 +474,62 @@ class Sandbox:
         else:
             out["html"] = html
         return out
+
+    # ----------------------------------------------------------------- arc report
+    # NB: NOT annotated — a plain class attribute so the dataclass doesn't treat it as a field;
+    # the graph-backed classifier is memoized onto the instance on first use (or injected in tests).
+    _brand_classifier = None
+
+    def _annotate_brand_match(self, feed: dict[str, Any] | None) -> None:
+        """Stamp each feed item (standalone + look-internal) with `brand_graph_match` (vouched /
+        retailer-as-brand / unknown), in place. Lazily builds a graph-backed classifier once and
+        memoizes on the instance; a graph-load failure degrades to no-op (the report shows the
+        indicator as 'unknown' rather than crashing). Injectable via `_brand_classifier` for tests."""
+        if feed is None:
+            return
+        from services.sim.harness.arc_report import annotate_brand_match, default_brand_classifier
+
+        if self._brand_classifier is None:
+            self._brand_classifier = default_brand_classifier()
+        annotate_brand_match(feed, self._brand_classifier)
+
+    def arc_report(
+        self,
+        slug: str,
+        *,
+        bake_images: bool = True,
+        fetch_fn: Any = None,
+        write: bool = True,
+        out_dir: Any = None,
+    ) -> dict[str, Any]:
+        """Assemble this user's full evolution arc into a self-contained HTML report + a compact
+        text digest. PURE READ over the persisted store (delta_history / coaching_history / the
+        ledger history) — it NEVER re-runs a feed, so the CD #307 `wait='auto'` regen-timeout gotcha
+        does not apply here. `bake_images` inlines the product photos (network); offline/default-off
+        renders placeholder tiles. Returns {path|html, digest, slug}."""
+        from services.sim.harness import arc_report as _ar
+
+        payload = self.state_store.load(slug) or {}
+        arc = _ar.assemble_arc(payload)
+        if bake_images:
+            _ar.bake_arc_images(arc, fetch_fn or _ar.default_fetch())
+        html = _ar.render_arc_html(arc)
+        digest = _ar.arc_digest(arc)
+        out: dict[str, Any] = {"slug": slug, "digest": digest, "sessions": len(arc.get("sessions") or [])}
+        if write:
+            out["path"] = _ar.write_arc_report(html, slug, out_dir=out_dir)
+        else:
+            out["html"] = html
+        return out
+
+    def arc_gallery(self, slug: str, drop: int = 1) -> dict[str, Any]:
+        """Return the FULL feed for drop `drop` (1-indexed over the regen drops; drop 0 = the seed
+        feed) so the MCP layer can render it as a downscaled image board (CD #305). Read-only over
+        delta_history — no feed rebuild."""
+        from services.sim.harness import arc_report as _ar
+
+        payload = self.state_store.load(slug) or {}
+        return _ar.gallery_for_drop(payload, drop)
 
     def snapshot(self, slug: str) -> dict[str, Any]:
         """A legible read of a user's persisted state (the reshape ledger + saved shelf + feed
