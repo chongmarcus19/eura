@@ -96,6 +96,61 @@ COLOR_WORDS: tuple[str, ...] = (
     "indigo",
 )
 
+# Modifier vocab for query reconciliation (board R3 P2). SEPARATE from COLOR_WORDS on purpose:
+# COLOR_WORDS feeds dedup / offer-extraction against PRODUCT TITLES (where "stone"->Stone Island
+# etc. collide), whereas these sets are matched ONLY against the user's own utterance in
+# reinject_modifiers — never against product data — so brand-name collisions can't reach them.
+# Kept as a distinct surface so the two never drift into one another.
+COLOR_MODIFIERS: frozenset[str] = frozenset(
+    {
+        "dark",
+        "black",
+        "white",
+        "navy",
+        "olive",
+        "burgundy",
+        "grey",
+        "gray",
+        "charcoal",
+        "tan",
+        "brown",
+        "cream",
+        "khaki",
+        "forest",
+        "maroon",
+        "camel",
+        "beige",
+    }
+)
+
+MATERIAL_MODIFIERS: frozenset[str] = frozenset(
+    {
+        "knit",
+        "leather",
+        "suede",
+        "cotton",
+        "wool",
+        "linen",
+        "denim",
+        "corduroy",
+        "flannel",
+        "canvas",
+        "silk",
+        "cashmere",
+        "quilted",
+        "waxed",
+        "brushed",
+        "ribbed",
+        "cable-knit",
+        "pique",
+        "terry",
+        "chambray",
+        "twill",
+        "gabardine",
+        "seersucker",
+    }
+)
+
 _TOKEN_RE = re.compile(r"[a-z][a-z\-]*")
 
 
@@ -151,3 +206,36 @@ def detected_color(text: str) -> str:
         if re.search(rf"\b{c}\b", low):
             return c
     return ""
+
+
+_MODIFIER_WORDS: frozenset[str] = COLOR_MODIFIERS | MATERIAL_MODIFIERS
+
+
+def reinject_modifiers(item: str, utterance: str) -> str:
+    """Re-add color/material modifiers the utterance stated but the extracted `item` dropped.
+
+    The gpt-4o-mini `item` extraction sometimes over-collapses ("dark knit sweaters" ->
+    "sweaters"); the deterministic cleaner can't re-add words that never reached it. This
+    restores any COLOR_MODIFIERS/MATERIAL_MODIFIERS token present in the raw utterance but
+    absent from `item`, prepended in utterance order ("dark knit sweaters").
+
+    Token-set membership only (never substring — "tan" never fires on "tanning"), and it reads
+    the USER UTTERANCE ONLY, never product titles, so the dedup/offer collision surface (Stone
+    Island etc.) is out of play. No-op unless the injection is safe:
+      - `item` empty (the handler's empty-query deflect owns that case), or
+      - `item` has no garment noun (don't graft modifiers onto a noun-less fallback), or
+      - nothing is missing.
+    Length is NOT capped here (no controller import); the caller re-caps to its word limit.
+    """
+    if not item or not has_garment_noun(item):
+        return item
+    item_tokens = set(_TOKEN_RE.findall(item.lower()))
+    missing: list[str] = []
+    seen: set[str] = set()
+    for tok in _TOKEN_RE.findall(utterance.lower()):
+        if tok in _MODIFIER_WORDS and tok not in item_tokens and tok not in seen:
+            missing.append(tok)
+            seen.add(tok)
+    if not missing:
+        return item
+    return " ".join(missing) + " " + item

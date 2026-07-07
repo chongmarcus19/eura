@@ -92,6 +92,46 @@ def test_clean_shop_query(text, expected):
     assert _clean_shop_query(text) == expected
 
 
+# --- board R3 P5: modifier reconciliation (reinject_modifiers) -------------------
+
+
+@pytest.mark.parametrize(
+    "item,utterance,expected",
+    [
+        # the canonical bug: gpt-4o-mini collapsed "dark knit sweaters" -> "sweaters"
+        ("sweaters", "dark knit sweaters", "dark knit sweaters"),
+        ("boots", "black leather boots", "black leather boots"),
+        ("trousers", "navy wool trousers", "navy wool trousers"),
+        # order preserved, dropped modifiers restored ahead of the item
+        ("jacket", "waxed cotton chore jacket", "waxed cotton jacket"),
+        # nothing dropped -> item unchanged (no reordering churn)
+        ("navy field jacket", "navy field jacket", "navy field jacket"),
+        # item already carries the modifier -> no duplicate injection
+        ("dark sweaters", "dark knit sweaters", "knit dark sweaters"),
+        # noun-only item, nothing missing -> untouched (knit is a garment noun here)
+        ("knit", "find me a knit", "knit"),
+        # plain query, no modifiers anywhere -> untouched
+        ("jeans", "find me jeans", "jeans"),
+        # NO garment noun in the item -> never graft (guards the noun-less fallback)
+        ("something nice", "dark something nice", "something nice"),
+        # empty item -> untouched (handler's empty-query deflect owns it)
+        ("", "dark knit sweaters", ""),
+    ],
+)
+def test_reinject_modifiers(item, utterance, expected):
+    from services.mart.garment_vocab import reinject_modifiers
+
+    assert reinject_modifiers(item, utterance) == expected
+
+
+def test_reinject_modifiers_no_substring_false_positive():
+    """Token membership only: 'tan' must not fire on 'tanning', and a color inside a longer
+    word must not be injected (guards against the substring class of bugs)."""
+    from services.mart.garment_vocab import reinject_modifiers
+
+    assert reinject_modifiers("boots", "tanning boots") == "boots"  # "tanning" != "tan"
+
+
 # --- recommend_products: card mapping + engine filtering (fake search) -----------
 
 
