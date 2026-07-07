@@ -108,14 +108,21 @@ def _card(p: Any) -> dict[str, Any]:
 # title-prefix heuristic because it produced garbage; this only substitutes when the
 # alternative is already a URL.
 _DOMAIN_LIKE = re.compile(r"^\S+\.(?:com|net|org|co|io|us|uk|store|shop|fashion|nyc|de|fr|it|jp|ca|eu|co\.uk)$", re.I)
+# R4 P4-C — a trailing country/region tag ("2tall.com US", "asos.com UK") breaks the bare-domain
+# match (the space fails `^\S+...$` and the `" " not in s` guard), so the raw URL surfaces as the
+# brand. Strip the suffix BEFORE the domain check so the fallback title-guess path fires instead.
+_COUNTRY_SUFFIX = re.compile(r"\s+(?:US|USA|UK|EU|CA|AU|DE|FR|IT|JP)$", re.I)
 # Gender marker that ends the brand span; and the leading proper-noun run (up to 3 Cap tokens).
 _GENDER_MARKER = re.compile(r"\b(?:men'?s|women'?s|mens|womens)\b", re.I)
 _PROPER_SPAN = re.compile(r"[A-Z][A-Za-z&.\-]*(?:\s+[A-Z0-9][A-Za-z0-9&.\-]*){0,2}")
 
 
 def _looks_like_domain(s: str) -> bool:
-    """True if `s` is a bare retailer domain (known TLD, no whitespace), not a brand name."""
-    return bool(_DOMAIN_LIKE.match(s)) and " " not in s
+    """True if `s` is a bare retailer domain (known TLD, no whitespace), not a brand name. A
+    trailing country tag ("2tall.com US") is stripped first so region-suffixed domains still
+    match — the country regex only fires on a genuine `<domain> <2-3 letter tag>` shape."""
+    base = _COUNTRY_SUFFIX.sub("", s.strip())
+    return bool(_DOMAIN_LIKE.match(base)) and " " not in base
 
 
 # R3 P4 — plain retailer DISPLAY-NAMES ("Kohls", "REI", "Target") that P8 FIX 3's domain gate
@@ -155,6 +162,21 @@ KNOWN_RETAILERS: frozenset[str] = frozenset(
         "urban outfitters",
         "anthropologie",
         "steep and cheap",
+        # R4 P4-A — retailers that branded their name onto product cards in Step 16
+        # (Frye->"Dillards", Kenneth Cole->"Mens Wearhouse"). Same lowercased, exact/
+        # prefix-matched convention as the rest of the set.
+        "dillards",
+        "mens wearhouse",
+        "men's wearhouse",  # `_is_known_retailer` doesn't strip apostrophes — cover both forms
+        "jos. a. bank",
+        "jos a bank",  # SerpAPI may omit the periods — cover the punctuation-less form too
+        "sierra",
+        "belk",
+        "burlington",
+        "costco",
+        "sams club",
+        "sam's club",
+        "overstock",
         # explicit Walmart sub-store variants (also caught by the prefix-before-" - " rule)
         "walmart - affordable family clothing",
         "walmart - digital aboard",
@@ -171,6 +193,40 @@ def _is_known_retailer(source: str) -> bool:
         return False
     base = norm.split(" - ", 1)[0].strip()
     return norm in KNOWN_RETAILERS or base in KNOWN_RETAILERS
+
+
+# R4 P5 — sources a real stylist would clearly avoid recommending from: liquidation/gray-market
+# marketplaces (Temu/Shein/Wish/AliExpress/DHgate) and unbranded formalwear discounters (MensUSA,
+# Contempo Suits, CALI Clothing, Fashion Nova) that surfaced in Step 16. Products from these are
+# DEMOTED below recognized-source products, never dropped (they may be the only results). Kept
+# deliberately conservative — legit small brands (Flint and Tinder, Thursday Boot Co.) are NOT
+# here. Lowercased, exact/prefix-matched like KNOWN_RETAILERS, never substring (a substring test
+# would false-match "wish" inside "Wishlist Boutique").
+LOW_CREDIBILITY_SOURCES: frozenset[str] = frozenset(
+    {
+        "mensusa",
+        "mensusa products",
+        "contempo suits",
+        "cali clothing",
+        "fashion nova",
+        "temu",
+        "shein",
+        "wish",
+        "aliexpress",
+        "dhgate",
+    }
+)
+
+
+def _is_low_credibility(source: str) -> bool:
+    """True if `source` is a low-credibility retailer to demote (reuses `_is_known_retailer`'s
+    exact / prefix-before-" - " matching, so "MensUSA - Formal Wear" -> "mensusa" is caught).
+    Case-insensitive, never substring."""
+    norm = source.strip().lower()
+    if not norm:
+        return False
+    base = norm.split(" - ", 1)[0].strip()
+    return norm in LOW_CREDIBILITY_SOURCES or base in LOW_CREDIBILITY_SOURCES
 
 
 def _brand_from_title(title: str) -> str:
@@ -469,6 +525,17 @@ def _partition_by_graph(products: list[Any]) -> list[Any]:
     return [p for p, ok in tagged if ok] + [p for p, ok in tagged if not ok]
 
 
+# --- R4 P5: demote low-credibility sources -----------------------------------------
+def _demote_low_credibility(products: list[Any]) -> list[Any]:
+    """Stable binary partition: recognized-source products first, `LOW_CREDIBILITY_SOURCES`
+    after, original order preserved WITHIN each group. A demote, never a drop (a lone
+    low-credibility result is still shown), so this can never empty the list. Runs LAST in the
+    reorder chain — after the taste reorder — so a low-credibility product can never be
+    re-lifted above a recognized one on taste score."""
+    tagged = [(p, _is_low_credibility(getattr(p, "source", "") or "")) for p in products]
+    return [p for p, low in tagged if not low] + [p for p, low in tagged if low]
+
+
 # --- Commerce R2 P1: open-web-primary shop path ----------------------------------
 # The steered query appends a brand OR-list ("BrandA" OR "BrandB" ...), and Google Shopping
 # ranks hard on that disjunction — drowning the user's style terms. When EURA_SHOP_OPENWEB_
@@ -704,6 +771,11 @@ async def recommend_products(
         products = _apply_taste_sourcing(products, spec, _safe_graph())
     else:
         products = _partition_by_graph(products)
+    # R4 P5: credibility demote runs LAST — after the taste reorder — so low-credibility
+    # sources (MensUSA, Temu, ...) always sink below recognized-source products regardless of
+    # taste score, while taste order is preserved WITHIN the recognized group. A stable
+    # partition, never a drop, so it can't empty the result before the slice.
+    products = _demote_low_credibility(products)
     cards = [_card(p) for p in products[: max(1, top_n)]]
     # Observability (board commerce R2 P1): measure the primary/fallback split and how many
     # on-brand items the open web actually returns, so EURA_SHOP_OPENWEB_NUM can be tuned.

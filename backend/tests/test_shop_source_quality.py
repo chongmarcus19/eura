@@ -100,3 +100,81 @@ async def test_shop_source_quality_independent_of_taste_reorder(monkeypatch):
 
     cards = await rec.recommend_products("chore coat", taste_identity="workwear", resolve_links=False)
     assert "poshmark.com" not in [c["source"] for c in cards]
+
+
+# --- R4 P5: low-credibility source demotion ------------------------------------------
+# LOW_CREDIBILITY_SOURCES (MensUSA, CALI Clothing, Temu, ...) sink BELOW recognized-source
+# products. A demote, never a drop — a lone low-credibility result is still shown.
+
+
+def test_is_low_credibility_matching_semantics():
+    # Exact + prefix-before-" - " match (case-insensitive); never substring; empty -> False.
+    assert rec._is_low_credibility("MensUSA")
+    assert rec._is_low_credibility("mensusa")  # case-insensitive
+    assert rec._is_low_credibility("MensUSA - Formal Wear")  # prefix-before-" - "
+    assert rec._is_low_credibility("Temu") and rec._is_low_credibility("Shein")
+    assert not rec._is_low_credibility("Wishlist Boutique")  # "wish" substring must NOT match
+    assert not rec._is_low_credibility("Nordstrom")
+    assert not rec._is_low_credibility("") and not rec._is_low_credibility("   ")
+
+
+async def test_shop_demotes_low_credibility_below_recognized(monkeypatch):
+    # Low-credibility source listed FIRST must end up LAST, below a recognized-source product.
+    products = [
+        _prod("Aldous Two Button Blazer", "Aldous", source="MensUSA"),  # low-credibility, input-first
+        _prod("Bratton Field Jacket", "Bratton", source="Nordstrom"),  # recognized
+    ]
+    monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", lambda *a, **k: list(products))
+    monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", False)
+    monkeypatch.setattr(cfg, "EURA_SHOP_SOURCE_QUALITY", False)
+    monkeypatch.setattr(cfg, "EURA_SHOP_TASTE_REORDER", False)
+
+    cards = await rec.recommend_products("blazer", taste_identity="tailored", resolve_links=False)
+    sources = [c["source"] for c in cards]
+    assert sources.index("Nordstrom") < sources.index("MensUSA")
+
+
+async def test_shop_low_credibility_still_shown_when_only_result(monkeypatch):
+    # Never filtered to zero: a lone MensUSA product is still returned.
+    products = [_prod("Aldous Two Button Blazer", "Aldous", source="MensUSA")]
+    monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", lambda *a, **k: list(products))
+    monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", False)
+
+    cards = await rec.recommend_products("blazer", taste_identity="tailored", resolve_links=False)
+    assert [c["source"] for c in cards] == ["MensUSA"]
+
+
+async def test_shop_legit_small_brand_not_demoted(monkeypatch):
+    # Flint and Tinder / Thursday Boot Co. are NOT in the low-credibility set — order preserved
+    # relative to a recognized retailer (no spurious demotion).
+    products = [
+        _prod("Flint and Tinder Waxed Trucker", "Flint and Tinder", source="huckberry.com"),
+        _prod("Thursday Captain Boot", "Thursday Boot Company", source="thursdayboots.com"),
+        _prod("Generic Slim Chino", "Generic", source="Nordstrom"),
+    ]
+    monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", lambda *a, **k: list(products))
+    monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", False)
+    monkeypatch.setattr(cfg, "EURA_SHOP_SOURCE_QUALITY", False)
+    monkeypatch.setattr(cfg, "EURA_SHOP_TASTE_REORDER", False)
+
+    cards = await rec.recommend_products("trucker jacket", taste_identity="workwear", resolve_links=False)
+    # none of the three are low-credibility -> nothing sinks; all present.
+    assert {"huckberry.com", "thursdayboots.com", "Nordstrom"} == set(c["source"] for c in cards)
+
+
+async def test_shop_demotion_holds_after_taste_reorder(monkeypatch):
+    # Placement guarantee: even when the taste reorder would lift an ON-taste low-credibility
+    # product (Filson via MensUSA), the credibility demote runs LAST and sinks it below the
+    # off-taste recognized product.
+    products = [
+        _prod("Filson Mackinaw Cruiser", "Filson", source="MensUSA"),  # on-taste but low-credibility
+        _prod("Dockers Signature Chino", "Dockers", source="Nordstrom"),  # off-taste, recognized
+    ]
+    monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", lambda *a, **k: list(products))
+    monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", False)
+    monkeypatch.setattr(cfg, "EURA_SHOP_SOURCE_QUALITY", False)
+    monkeypatch.setattr(cfg, "EURA_SHOP_TASTE_REORDER", True)
+
+    cards = await rec.recommend_products("jacket", taste_identity="workwear rugged", resolve_links=False)
+    sources = [c["source"] for c in cards]
+    assert sources.index("Nordstrom") < sources.index("MensUSA")

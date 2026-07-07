@@ -193,6 +193,22 @@ def test_looks_like_domain():
     assert not rec._looks_like_domain("Todd Snyder")
 
 
+def test_looks_like_domain_strips_country_suffix():
+    # R4 P4-C: a trailing region tag ("2tall.com US") must not defeat the domain gate.
+    assert rec._looks_like_domain("2tall.com US")
+    assert rec._looks_like_domain("2tall.com UK")
+    assert rec._looks_like_domain("asos.com EU")
+    # But a real two-word brand name is NOT a domain — the suffix strip only removes the tag,
+    # leaving a still-non-domain string.
+    assert not rec._looks_like_domain("Todd Snyder US")
+
+
+def test_resolve_brand_title_guess_on_country_suffixed_domain():
+    # "2tall.com US" -> treated as a domain -> brand recovered from the title (board acceptance).
+    p = FakeProduct(title="Skopes Mens Big Tall Wool Blend Suit Jacket", source="2tall.com US")
+    assert rec._resolve_brand(p) == "Skopes"
+
+
 def test_resolve_brand_title_guess_on_domain_source():
     # Graph miss + domain source -> a rough title proper-noun guess (2-word cap), not the URL.
     p = FakeProduct(title="Madeupbrand Rugged Field Jacket", source="somestore.com")
