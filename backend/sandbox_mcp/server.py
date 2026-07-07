@@ -8,7 +8,7 @@ graded `Episode`'s persistent cousin), which drives the SAME shared verbs the ha
 Tools:
   sandbox_create    seed (or re-seed) a durable test_sim_* user (persona preset or raw + kwargs)
   sandbox_show      capture a folder of garment photos into the user's closet (real ingest)
-  sandbox_coach     one coaching turn (real MiraController via eura_mcp)
+  sandbox_coach     one coaching turn (real MiraController via eura_mcp; async-kickoff)
   sandbox_feed      rebuild the profile from the DB + fire a drop -> feed + delta
   sandbox_react     gesture / typed feedback -> writes the toward/away ledger (no regen)
   sandbox_delta     the last drop's feed diff
@@ -189,15 +189,48 @@ async def sandbox_show(user_id: str, folder: str, limit: int = 0) -> dict:
 
 @mcp.tool()
 async def sandbox_coach(
-    user_id: str, text: str, shop: str = "default", camera_result: str | dict | None = None
+    user_id: str, text: str, shop: str = "default", camera_result: str | dict | None = None, wait: str = "auto"
 ) -> dict:
-    """One coaching turn through the real MiraController (eura_mcp send_message). Writes heard items
-    + session memory to the DB; the next feed picks them up. `shop`/`camera_result` pass through to
-    the build-loop gates (see eura_mcp.send_message)."""
+    """One coaching turn through the real MiraController (eura_mcp send_message). Writes the transcript
+    + session memory to the DB (durable taste/known_facts land at session distillation); the next feed
+    rebuilds from the DB. `shop`/`camera_result` pass through to the build-loop gates.
+
+    The FIRST turn pays a cold-start (controller + knowledge/memory + first LLM/embedding warmup) that
+    can exceed the MCP 4-min ceiling, so by default (`wait='auto'`) coaching KICKS OFF in the background
+    and returns `{status:'building', job_id}` — poll `sandbox_coach_status(user_id, job_id)` until it
+    returns the coaching reply. (Unlike sandbox_feed, the slow turn is the FIRST one, so auto == async
+    here.) `wait='sync'` forces the blocking turn (only for a warm controller you know is fast).
+
+    Concurrency: dedup is per user (`coach:<user>`) so two coach turns for one user can't run at once
+    and race the cached controller/session; poll the turn to complete before the next coach or feed."""
     try:
-        return await _sandbox().coach(user_id, text, shop=shop, camera_result=camera_result)
+        sb = _sandbox()
+        if wait == "sync":
+            return await sb.coach(user_id, text, shop=shop, camera_result=camera_result)
+
+        def _build() -> dict:
+            import asyncio as _a  # the async turn runs in a worker thread with its own loop
+
+            return _a.run(sb.coach(user_id, text, shop=shop, camera_result=camera_result))
+
+        job_id = _jobs.kickoff(f"coach:{user_id}", _build)
+        return {"slug": user_id, "status": "building", "job_id": job_id, "poll": "sandbox_coach_status"}
     except Exception as e:
         return _err(e)
+
+
+@mcp.tool()
+def sandbox_coach_status(user_id: str, job_id: str) -> dict:
+    """Poll a `sandbox_coach` kickoff. Returns `{status:'building'}` (still working), the full coaching
+    turn on `complete` (response / intent / knowledge_fired / latency_ms / state_diff / build_loop),
+    `{status:'failed', error}`, or `{status:'unknown'}` if the id is stale (server restarted — re-fire
+    sandbox_coach). Each poll is instant."""
+    job = _jobs.get(job_id)
+    if job.get("status") == "complete":
+        return {"status": "complete", **(job.get("result") or {})}
+    if job.get("status") == "failed":
+        return {"status": "failed", "error": job.get("error")}
+    return {"status": job.get("status"), "job_id": job_id}
 
 
 @mcp.tool()

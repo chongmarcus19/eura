@@ -100,8 +100,30 @@ def test_show_tool_empty_folder_warns(sandbox):
 
 def test_coach_tool(sandbox):
     s.sandbox_create("test_sim_demo")
-    out = asyncio.run(s.sandbox_coach("test_sim_demo", "heading to dinner, what works?"))
+    # wait='sync' forces the blocking turn (coach defaults to async-kickoff now)
+    out = asyncio.run(s.sandbox_coach("test_sim_demo", "heading to dinner, what works?", wait="sync"))
     assert out.get("intent") == "coaching"
+
+
+def test_coach_async_kickoff_lifecycle(sandbox):
+    import time
+
+    s.sandbox_create("test_sim_demo")
+    # default wait='auto' -> kicks off in the background (the cold controller can exceed the 4-min ceiling)
+    kicked = asyncio.run(s.sandbox_coach("test_sim_demo", "heading to dinner, what works?"))
+    assert kicked["status"] == "building" and "job_id" in kicked and kicked["poll"] == "sandbox_coach_status"
+    job_id = kicked["job_id"]
+    for _ in range(100):
+        status = s.sandbox_coach_status("test_sim_demo", job_id)
+        if status["status"] != "building":
+            break
+        time.sleep(0.02)
+    assert status["status"] == "complete" and status.get("intent") == "coaching"
+    # the turn was persisted to coaching_history (so the arc report can show it)
+    payload = s._sandbox().state_store.load("test_sim_demo")
+    assert len(payload["meta"]["coaching_history"]) == 1
+    # unknown job id -> a clean 'unknown', never an error
+    assert s.sandbox_coach_status("test_sim_demo", "coach:test_sim_demo:bogus")["status"] == "unknown"
 
 
 def test_feed_tool_first_build(sandbox):
@@ -191,7 +213,9 @@ def test_full_persistent_lifecycle_through_mcp(sandbox):
     async def go():
         assert s.sandbox_create("test_sim_life", persona_id="marcus")["status"] == "created"
         assert (await s.sandbox_show("test_sim_life", folder))["captured"] == 1
-        assert (await s.sandbox_coach("test_sim_life", "what should I wear to dinner?")).get("intent") == "coaching"
+        assert (await s.sandbox_coach("test_sim_life", "what should I wear to dinner?", wait="sync")).get(
+            "intent"
+        ) == "coaching"
         f1 = await s.sandbox_feed("test_sim_life")
         assert f1["first"] is True
         await s.sandbox_react("test_sim_life", signal="negative", ref="wool sweater item")
