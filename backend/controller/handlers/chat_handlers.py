@@ -22,6 +22,7 @@ from services.mart.garment_vocab import (
     MATERIAL_MODIFIERS,
     first_garment_noun,
     has_garment_noun,
+    normalize_gender,
     reinject_modifiers,
     split_shop_requests,
 )
@@ -1588,7 +1589,10 @@ Hard-to-pair items: {orphan_desc}.
         try:
             await self._ensure_tier1_loaded()
             kf = (getattr(self, "_tier1_memory", None) or {}).get("known_facts") or {}
-            gender = kf.get("clothing_gender") or "men"
+            # Canonicalize to the engine's "men"/"women" convention (board P0 regression): a profile
+            # value like "male" would otherwise be dropped downstream and blank the mens/womens
+            # SerpAPI prefix. normalize_gender("male") -> "men"; unknown/unset -> "" -> men-first.
+            gender = normalize_gender(kf.get("clothing_gender")) or "men"
         except Exception as e:
             logger.warning(f"shop_for_item: gender load failed (non-critical, using men): {e}")
 

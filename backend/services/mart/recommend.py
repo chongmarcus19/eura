@@ -21,7 +21,7 @@ import logging
 import re
 from typing import Any
 
-from services.mart.garment_vocab import detected_color, first_garment_noun, has_garment_noun
+from services.mart.garment_vocab import detected_color, first_garment_noun, has_garment_noun, normalize_gender
 from services.mart.harness.domains import classify_source
 
 logger = logging.getLogger(__name__)
@@ -571,6 +571,9 @@ async def recommend_products(
     user_context: dict[str, Any] = {}
     if taste_identity:
         user_context["taste_identity"] = taste_identity
+    # Canonicalize at the funnel too (defense in depth): any caller passing "male"/"female" is
+    # mapped to the engine's "men"/"women" so the mens/womens SerpAPI prefix is never dropped.
+    gender = normalize_gender(gender) or gender
     if gender in ("men", "women"):
         user_context["gender"] = gender
 

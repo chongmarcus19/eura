@@ -175,6 +175,34 @@ MATERIAL_MODIFIERS: frozenset[str] = frozenset(
 _TOKEN_RE = re.compile(r"[a-z][a-z\-]*")
 
 
+# Gender-value canonicalization. The mart engine's query gender (engine._gender_query /
+# resolve_query_gender / recommend_products) speaks EXACTLY "men"/"women"; profiles and other
+# callers use looser conventions ("male"/"female", gap_mapper's male/female). An unrecognized
+# value silently drops the mens/womens SerpAPI prefix (a non-canonical value is WORSE than an
+# unset one, which would fall back to the men-first default). Map every known spelling to the
+# engine's convention; unknown -> "" so the caller applies its own default.
+_GENDER_CANON: dict[str, str] = {
+    "men": "men",
+    "man": "men",
+    "male": "men",
+    "m": "men",
+    "mens": "men",
+    "menswear": "men",
+    "women": "women",
+    "woman": "women",
+    "female": "women",
+    "f": "women",
+    "womens": "women",
+    "womenswear": "women",
+}
+
+
+def normalize_gender(value: str | None) -> str:
+    """Canonicalize a free-form gender value to the engine's "men"/"women" convention.
+    Returns "" for empty/unknown so callers can apply their own default (men-first)."""
+    return _GENDER_CANON.get((value or "").strip().lower(), "")
+
+
 def _norm(tok: str) -> str:
     """Lowercase a token and strip a trailing plural 's' for noun matching."""
     return tok[:-1] if tok.endswith("s") and tok[:-1] in GARMENT_NOUNS else tok
