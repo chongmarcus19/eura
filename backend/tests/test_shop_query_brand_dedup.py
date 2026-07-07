@@ -128,6 +128,46 @@ def test_resolve_brand_gender_led_generic_title_falls_back_to_retailer():
     assert rc._resolve_brand(FakeProduct(title="Womens Quilted Puffer Jacket", source="Walmart")) == "Walmart"
 
 
+# --- R4 P4-A: newly-added known retailers recover the brand from the title -------------
+# Step 16 branded Frye as "Dillards" and Kenneth Cole as "Mens Wearhouse" because neither
+# retailer was in KNOWN_RETAILERS. Now they are, so the brand is recovered from the title.
+
+
+def test_new_known_retailers_recognized():
+    for src in ("Dillards", "Mens Wearhouse", "Men's Wearhouse", "Belk", "Costco", "Overstock", "Jos A Bank"):
+        assert rc._is_known_retailer(src), src
+
+
+def test_resolve_brand_from_new_known_retailer_source():
+    # Off-graph brand + newly-known retailer source -> brand recovered from the title, not the source.
+    p = FakeProduct(title="Kenneth Cole Mens Slim Fit Suit", source="Mens Wearhouse")
+    assert rc._resolve_brand(p) == "Kenneth Cole"
+
+
+# --- R4 P4-B: single-word brand before the gender marker (Braveman regression) --------
+# Board Step 16 saw "Braveman ... from Kohls" surface brand="Kohls". Investigation (R4 Pass 2)
+# found this was already fixed by R3 P4 (commit 0d8895f): the gender-marked path takes tokens[:2]
+# which degrades gracefully to a single token, so a 1-word pre-marker brand extracts correctly.
+# These pin that behavior so it can't silently regress. Brands are OFF the graph (retailer path).
+
+
+def test_resolve_brand_single_word_before_gender_marker_braveman():
+    p = FakeProduct(title="Braveman Mens Knee Length Wool Blend Overcoat", source="Kohls")
+    assert rc._resolve_brand(p) == "Braveman"
+
+
+def test_resolve_brand_single_word_before_gender_marker_variants():
+    # Analogous single-word-before-marker cases the board worried about.
+    assert rc._resolve_brand(FakeProduct(title="Nautica Mens Classic Fit Polo", source="Macys")) == "Nautica"
+    assert rc._resolve_brand(FakeProduct(title="Dockers Mens Straight Fit Pants", source="Kohls")) == "Dockers"
+
+
+def test_resolve_brand_two_word_before_gender_marker_unchanged():
+    # The 2-word extraction must still work (no regression from the 1-word case).
+    p = FakeProduct(title="Tommy Hilfiger Mens Slim Fit Chino", source="Macys")
+    assert rc._resolve_brand(p) == "Tommy Hilfiger"
+
+
 def test_resolve_brand_non_listed_retailer_still_falls_back_to_source():
     # Huckberry is NOT on the board list -> retailer path never fires, source is preserved
     # (guards the pre-existing graph-miss fallback contract).
