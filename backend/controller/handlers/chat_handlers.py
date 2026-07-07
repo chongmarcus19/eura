@@ -19,6 +19,7 @@ from services.mart.garment_vocab import (
     GARMENT_NOUNS,
     first_garment_noun,
     has_garment_noun,
+    reinject_modifiers,
     split_shop_requests,
 )
 
@@ -1442,7 +1443,15 @@ Hard-to-pair items: {orphan_desc}.
             query = _clean_shop_query(segments[0])
             self.state.shop_pending_item = segments[1]  # e.g. "some slim chinos"
         else:
-            query = _clean_shop_query(raw_query or user_input)
+            # Board R3 P5: the gpt-4o-mini `item` sometimes over-collapses a modifier phrase
+            # ("dark knit sweaters" -> "sweaters"); the cleaner can't re-add words that never
+            # reached it. Re-inject color/material modifiers the utterance stated but `item`
+            # dropped, then re-cap (the helper can't import the controller-side cap).
+            base = _clean_shop_query(raw_query or user_input)
+            query = reinject_modifiers(base, user_input)
+            _words = query.split()
+            if len(_words) > _SHOP_QUERY_MAX_WORDS:
+                query = " ".join(_words[:_SHOP_QUERY_MAX_WORDS])
         if not query:
             return {
                 "response": "What are you hunting for? Name the piece and I'll pull some options.",

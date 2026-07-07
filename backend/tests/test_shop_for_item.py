@@ -312,6 +312,24 @@ async def test_handler_happy_path(monkeypatch):
     assert captured["kw"]["budget_max"] == 300.0
 
 
+async def test_handler_reinjects_dropped_modifiers(monkeypatch):
+    """Board R3 P5 end-to-end: when the classifier `item` over-collapses ('dark knit sweaters'
+    -> 'sweaters'), the handler re-injects the dropped modifiers from the utterance before
+    searching, so the SerpAPI query carries 'dark knit'."""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["query"] = query
+        return [{"title": "T", "brand": "B", "price": "$90", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+    await ChatHandlersMixin._handle_shop_for_item(
+        me, {"item": "sweaters"}, "find me some dark knit sweaters", {}
+    )
+    assert "dark" in captured["query"] and "knit" in captured["query"]
+
+
 async def test_sync_path_threads_profile_gender(monkeypatch):
     """Board R3 P1: on the SYNC path (EURA_SHOP_ASYNC=0, the rollback path), the profile's
     clothing_gender is read from tier1 known_facts and threaded into recommend_products —
